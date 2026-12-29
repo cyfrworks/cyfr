@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use prima::Secret;
-use prima::locus::attested::{Incarnation, Vm};
+use prima::locus::attested::{Drawn, Vm};
 use prima::locus::pool::Held;
 use prima::locus::recipient::Vouched;
 use prima::mac::{WINDOW_MS, key_from_hex};
@@ -485,9 +485,9 @@ impl Case {
                     Json::Null => Some(None),
                     said => Some(Some(answer::Attested {
                         vm: Vm {
-                            disk: Incarnation::read(text(&said["disk_incarnation"])).unwrap(),
+                            disk: Drawn::read(text(&said["disk_incarnation"])).unwrap(),
                             checkpoint: integer(&said["checkpoint_seq"]),
-                            resumed: said["resumed"].as_bool().unwrap(),
+                            id: Drawn::read(text(&said["vm_id"])).unwrap(),
                         },
                         signature: text(&said["signature"]).to_owned(),
                     })),

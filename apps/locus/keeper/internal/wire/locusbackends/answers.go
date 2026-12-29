@@ -130,7 +130,7 @@ type OwnerReport struct {
 type VM struct {
 	Incarnation string `json:"disk_incarnation"`
 	Checkpoint  uint64 `json:"checkpoint_seq"`
-	Resumed     bool   `json:"resumed"`
+	ID          string `json:"vm_id"`
 	Signature   string `json:"signature"`
 }
 
@@ -351,8 +351,10 @@ func WriteRemoveDisk(a RemoveDiskAnswer) ([]byte, error) {
 
 // OpenAnswer answers an open: the session running for its lifetime, and
 // whether it was running before (Resumed), with what the Locus says of the VM it
-// runs in. Its status is running.
+// runs in. Its Status is running, or ended for one whose process was gone before
+// anything was said of its VM: what it wrote is there to read.
 type OpenAnswer struct {
+	Status  string `json:"status"`
 	Session string `json:"session"`
 	Resumed bool   `json:"resumed"`
 	VM      *VM    `json:"vm"`
@@ -416,8 +418,9 @@ var (
 // WriteOpen writes an open's answer.
 func WriteOpen(a OpenAnswer) ([]byte, error) {
 	c := &checker{}
+	c.wantOneOf(a.Status, sessionStatuses, "status")
 	c.sessionID(a.Session)
-	m := map[string]any{"status": "running", "session": a.Session, "resumed": a.Resumed}
+	m := map[string]any{"status": a.Status, "session": a.Session, "resumed": a.Resumed}
 	c.vm(m, a.VM, "")
 	return c.write(m, "session", MaxSessionBytes)
 }
@@ -427,14 +430,17 @@ func (c *checker) vm(m map[string]any, v *VM, p string) {
 	if v == nil {
 		return
 	}
-	if !attested.Incarnation(v.Incarnation) {
+	if !attested.Drawn(v.Incarnation) {
 		c.fail("invalid_field", p+"vm.disk_incarnation")
+	}
+	if !attested.Drawn(v.ID) {
+		c.fail("invalid_field", p+"vm.vm_id")
 	}
 	c.wantCount(v.Checkpoint, p+"vm.checkpoint_seq")
 	if !recipient.Signature(v.Signature) {
 		c.fail("invalid_field", p+"vm.signature")
 	}
-	m["vm"] = map[string]any{"disk_incarnation": v.Incarnation, "checkpoint_seq": v.Checkpoint, "resumed": v.Resumed, "signature": v.Signature}
+	m["vm"] = map[string]any{"disk_incarnation": v.Incarnation, "checkpoint_seq": v.Checkpoint, "vm_id": v.ID, "signature": v.Signature}
 }
 
 // WriteSessionStatus writes a send's, an input's or a resize's answer.

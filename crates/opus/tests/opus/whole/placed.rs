@@ -6,14 +6,18 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use compendium::BuildRunner;
+use opus::ops::{ProgramCreate, ProgramHandlers, ProgramSession};
 use opus::ports::{LocusPlaces, NoPlace, Placed, Room};
 use opus::testkit::Outside;
+use opus::testkit::locus::backends::Heard;
 use opus::testkit::locus::builds::Reply;
 use opus::testkit::locus::homes::Homes;
 use opus::testkit::locus::worker::report;
-use opus::{EgressPolicy, Loci, LocusClient};
+use opus::{DialedLocus, EgressPolicy, Loci, LocusClient, LocusDial, LocusEndpoint, NoLocus};
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 
@@ -85,7 +89,13 @@ async fn placed() -> (Home, [FakeLocus; 2], opus::ports::BuildClient) {
     ];
     let named = ["1", "2"].map(|n| n.repeat(32));
     let nodes = named.into_iter().zip(loci.clone().map(Some));
-    let nodes: Arc<dyn LocusPlaces> = Arc::new(Nodes(Mutex::new(nodes.collect())));
+    let nodes = Arc::new(Nodes(Mutex::new(nodes.collect())));
+    let (home, at) = hosted(None, nodes).await;
+    (home, loci, opus::ports::BuildClient::new(at))
+}
+
+/// A home with this Locus of its own, or none, that is given places by `nodes`.
+async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Home, Loci) {
     let parts = Parts {
         home: home(),
         tasks: Arc::new(Going),
@@ -97,8 +107,8 @@ async fn placed() -> (Home, [FakeLocus; 2], opus::ports::BuildClient) {
     let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
     let gate = lines(vec![LineAnswer::Allow; 4]);
     let sanctum = Arc::new(gate.sanctum(parts));
-    let none = Arc::new(LocusClient::new(home(), None));
-    let at = Loci::new(sanctum.clone(), none, Some(nodes));
+    let own = Arc::new(LocusClient::new(home(), own));
+    let at = Loci::new(sanctum.clone(), own, Some(nodes));
     let builds = Arc::new(compendium::testkit::FakeBuilds::default());
     let quota = Arc::new(NoQuota);
     let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), Vec::new());
@@ -123,7 +133,7 @@ async fn placed() -> (Home, [FakeLocus; 2], opus::ports::BuildClient) {
         tasks: Arc::default(),
         me: people().seated[0],
     };
-    (home, loci, opus::ports::BuildClient::new(at))
+    (home, at)
 }
 
 impl Home {
@@ -199,4 +209,128 @@ async fn a_node_speaks_for_no_run_of_another() {
     let (status, _) = report(&one.opus, Callback::RunnerExited, &gone.to_string()).await;
     assert_eq!(status, 200);
     assert!(!matches!(other.stands(run).await, RunState::Ended(_)));
+}
+
+/// The way to a Locus, and how often it was gone.
+struct Counts {
+    dial: Arc<dyn LocusDial>,
+    dials: Arc<AtomicUsize>,
+}
+
+impl LocusDial for Counts {
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>> {
+        self.dials.fetch_add(1, Ordering::Relaxed);
+        self.dial.dial()
+    }
+
+    fn comes_to(&self, told: Result<(), &NoLocus>) {
+        self.dial.comes_to(told);
+    }
+
+    fn vouches(&self, name: &str, statement: &str, signature: &[u8]) -> bool {
+        self.dial.vouches(name, statement, signature)
+    }
+}
+
+/// The node that serves the home, which runs virtual machines too: it is known
+/// there as it is by its own Locus.
+struct OwnNode {
+    locus: FakeLocus,
+    dials: Arc<AtomicUsize>,
+    released: Mutex<Vec<bool>>,
+}
+
+impl OwnNode {
+    fn endpoint(&self) -> LocusEndpoint {
+        let endpoint = self.locus.endpoint(home());
+        let dial = Arc::new(Counts {
+            dial: endpoint.dial,
+            dials: self.dials.clone(),
+        });
+        LocusEndpoint { dial, ..endpoint }
+    }
+}
+
+impl LocusPlaces for OwnNode {
+    fn place<'a>(
+        &'a self,
+        _handle: &'a str,
+        _room: Room,
+        _node: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Placed, NoPlace>> {
+        Box::pin(async move {
+            Ok(Placed {
+                node: "1".repeat(32),
+                endpoint: self.endpoint(),
+            })
+        })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _handle: &'a str,
+        _node: &'a str,
+        _memory_bytes: u64,
+        last: bool,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            self.released.lock().unwrap().push(last);
+            true
+        })
+    }
+}
+
+/// A home that is placed on its own node is on its Locus once, before, meanwhile and
+/// after.
+#[tokio::test(start_paused = true)]
+async fn a_home_that_is_placed_at_home_stays_on_its_own_locus() {
+    let locus = FakeLocus::of(Homes::of([(home(), [3; 32])]), Default::default()).await;
+    let node = Arc::new(OwnNode {
+        locus: locus.clone(),
+        dials: Arc::default(),
+        released: Mutex::default(),
+    });
+    let (one, _at) = hosted(Some(node.endpoint()), node.clone()).await;
+    locus.is_called_by(&one.opus);
+    locus.plays(HTTP, |guest| async move {
+        let called = guest.called_with();
+        guest.returns(&called).await.ok();
+    });
+    locus.backends().gives_vms();
+    locus
+        .backends()
+        .plays("the-shell", || |_: Heard<'_>| Vec::new());
+    let runs = async || {
+        let run = one.starts(json!({})).await;
+        assert!(matches!(one.ends(run).await, RunEnd::Completed(_)));
+        assert_eq!(node.dials.load(Ordering::Relaxed), 1);
+    };
+    runs().await;
+
+    let shell = json!({
+        "program": "shell", "way": "terminal", "command": "the-shell",
+        "folder": { "kept": { "megabytes": 64 } },
+    });
+    let created = one.does::<ProgramCreate>(shell, |opus, call| {
+        Box::pin(async move { ProgramHandlers::create(&*opus, call).await })
+    });
+    created.await;
+    let acts = async |act: serde_json::Value| {
+        let args = json!({ "program": "shell", "act": act });
+        let acted = one.does::<ProgramSession>(args, |opus, call| {
+            Box::pin(async move { ProgramHandlers::session(&*opus, call).await })
+        });
+        acted.await
+    };
+    let opened = acts(json!({ "open": { "columns": 80, "rows": 24 } })).await;
+    assert_eq!(locus.backends().running().len(), 1);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    runs().await;
+    let session = opened["opened"]["session"].as_str().unwrap();
+    acts(json!({ "close": { "session": session } })).await;
+    tokio::time::sleep(Duration::from_secs(200)).await;
+    assert_eq!(*node.released.lock().unwrap(), [true]);
+    runs().await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    runs().await;
 }

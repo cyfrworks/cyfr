@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use arca::testkit::read_by_hand;
 use opus::ports::{NoPlace, Placed, Room};
+use opus::testkit::locus::backends::Operation;
 use opus::testkit::locus::homes::{Homes, home as usual};
+
+use tokio::sync::Notify;
 
 use super::*;
 use crate::support::Folder;
@@ -43,6 +46,10 @@ struct State {
     gone: BTreeSet<String>,
     asked: Vec<Asked>,
     known: BTreeSet<String>,
+    /// Whether a place that was asked for is answered once a test says so, or
+    /// is not though it is had.
+    waits: Option<Arc<Notify>>,
+    is_unheard: bool,
 }
 
 impl Group {
@@ -51,6 +58,7 @@ impl Group {
         for (secret, node) in [(1, ONE), (2, OTHER)] {
             let homes = Homes::of([(usual(), [secret; 32])]);
             let backends = FakeBackends::serving(homes.clone()).await;
+            backends.gives_vms();
             backends.plays("the-shell", || echoes);
             nodes.insert(node.to_owned(), (homes, backends));
         }
@@ -60,6 +68,8 @@ impl Group {
             gone: BTreeSet::new(),
             asked: Vec::new(),
             known: BTreeSet::new(),
+            waits: None,
+            is_unheard: false,
         })))
     }
 
@@ -154,6 +164,10 @@ impl LocusPlaces for Group {
     ) -> BoxFuture<'a, Result<Placed, NoPlace>> {
         Box::pin(async move {
             assert!(room.memory_bytes > 0 && room.processors > 0);
+            let waits = self.state().waits.take();
+            if let Some(waits) = waits {
+                waits.notified().await;
+            }
             let mut state = self.state();
             state.asked.push(Asked::Place {
                 handle: handle.to_owned(),
@@ -175,6 +189,9 @@ impl LocusPlaces for Group {
                 return Err(NoPlace::Full);
             }
             state.known.insert(at.clone());
+            if state.is_unheard {
+                return Err(NoPlace::Unavailable);
+            }
             let (homes, backends) = &state.nodes[&at];
             let endpoint = endpoint(homes.root(usual()), backends.address());
             Ok(Placed { node: at, endpoint })
@@ -408,6 +425,143 @@ async fn a_program_on_a_node_asks_its_provider_from_there() {
     let _brain = of.asks().await;
     assert_eq!(of.why().await, None);
     assert_eq!(group.at(ONE).running().len(), 1);
+}
+
+/// On a node each person's programs run in a machine. One of which nothing is said
+/// is given nothing, whether or not it is said to have ended.
+#[tokio::test]
+async fn a_program_on_a_node_is_in_a_machine_that_is_vouched_for() {
+    for as_ended in [false, true] {
+        let group = Group::new().await;
+        let home = group.home();
+        home.creates(&shell()).await.unwrap();
+        group.at(ONE).hides_vms(as_ended);
+        let opened = home.opens("shell").await;
+        let no = match opened {
+            Ok(session) => home.types("shell", session, "typed").await.unwrap_err(),
+            Err(no) => no,
+        };
+        assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+        let running = group.at(ONE).running();
+        assert!(
+            running
+                .iter()
+                .all(|it| group.at(ONE).told(&it.0).is_empty())
+        );
+    }
+}
+
+/// Erases whose home it is, until nothing is left of them in its file.
+async fn erases(home: &Home, folder: &Path) {
+    let hears = home.runs("opus.purge");
+    sanctum::testing::purging(&home.sanctum, home.me).await;
+    while !read_by_hand(folder, "SELECT 1 FROM opus_programs").is_empty() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    hears.cancel();
+}
+
+/// An athanor that was erased while a place was had for it, or while its program
+/// was started there, has no disk any more that anybody knows of. The place goes
+/// back, and what the home was known by there with it.
+#[tokio::test]
+async fn nothing_is_written_down_of_an_athanor_that_was_erased_meanwhile() {
+    for is_there in [false, true] {
+        let (group, folder) = (Group::new().await, Folder::new());
+        let home = group.within(&folder, 1, None).await;
+        home.signs_for(&shell(), false).await;
+        let waits = Arc::new(Notify::new());
+        home.opus.start();
+        if is_there {
+            group.at(ONE).holds(Operation::Open);
+        } else {
+            group.state().waits = Some(waits.clone());
+        }
+        let erased = async {
+            if is_there {
+                group.at(ONE).until_heard(Operation::Open).await;
+            }
+            while group.state().waits.is_some() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            erases(&home, &folder).await;
+            group.at(ONE).lets_go(Operation::Open);
+            waits.notify_one();
+        };
+        let (opened, ()) = tokio::join!(home.opens("shell"), erased);
+        opened.unwrap_err();
+        let disks = read_by_hand(&folder, "SELECT 1 FROM opus_disks");
+        assert!(disks.is_empty(), "{is_there}");
+        if !is_there {
+            let given_back = async {
+                while group.released().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            };
+            let given_back = tokio::time::timeout(Duration::from_secs(10), given_back).await;
+            given_back.expect("nobody has it");
+            assert_eq!(group.released(), [(ONE.to_owned(), true)]);
+            assert!(group.state().known.is_empty());
+        }
+        home.gives_up().await;
+    }
+}
+
+/// A place that was had, and of which the home never heard, is given back where the
+/// home knows its node: as the last there, unless somebody has one.
+#[tokio::test]
+async fn a_place_nobody_heard_of_is_given_back() {
+    let (group, folder) = (Group::new().await, Folder::new());
+    let home = group.within(&folder, 1, None).await;
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    home.gives_up().await;
+    let home = group.within(&folder, 2, None).await;
+    home.opus.settle().await.unwrap();
+    group.state().known.clear();
+    group.state().is_unheard = true;
+    home.opens("shell").await.unwrap_err();
+    let given_back = async {
+        while !group.state().known.is_empty() || group.released().is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let given_back = tokio::time::timeout(Duration::from_secs(10), given_back).await;
+    given_back.expect("nobody has it");
+    assert_eq!(group.released(), [(ONE.to_owned(), true)]);
+    home.gives_up().await;
+}
+
+/// What is left on a node while that is being rid of what was left before is not
+/// forgotten with it.
+#[tokio::test]
+async fn what_is_left_while_a_node_is_cleared_is_cleared_after() {
+    let (group, folder) = (Group::new().await, Folder::new());
+    let home = group.within(&folder, 1, None).await;
+    for program in ["shell", "another"] {
+        let mut args = shell();
+        args["program"] = json!(program);
+        home.signs_for(&args, false).await;
+        home.opens(program).await.unwrap();
+    }
+    let node = group.at(ONE);
+    assert_eq!(node.kept().len(), 2);
+    node.holds(Operation::Home);
+    let _speaks = home.speaks();
+    home.deletes("shell").await.unwrap();
+    // The folder of the first is on its way out.
+    node.until_heard(Operation::Home).await;
+    home.deletes("another").await.unwrap();
+    node.lets_go(Operation::Home);
+    let left = "SELECT 1 FROM opus_disks_left";
+    let gone = async {
+        while !node.kept().is_empty() || !read_by_hand(&folder, left).is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let gone = tokio::time::timeout(Duration::from_secs(20), gone).await;
+    gone.expect("the node is rid of both");
+    home.gives_up().await;
 }
 
 /// What an erased athanor had on a node is removed there, also where the node is

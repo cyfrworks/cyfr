@@ -37,7 +37,7 @@
 //	{"v":17,"type":"identity","id":…}
 //	{"v":17,"type":"home_key","id":…,"home_id":…,"service":…}
 //	{"v":17,"type":"vouch","id":…,"boot":…,"public_key":…}
-//	{"v":17,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"wakes":…}
+//	{"v":17,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
 //
 // Keeper to client:
 //
@@ -61,7 +61,7 @@
 //	{"v":17,"type":"identified","id":…,"name":…,"tls_seed":…}
 //	{"v":17,"type":"home_keyed","id":…,"key":…}
 //	{"v":17,"type":"vouched","id":…,"name":…,"signature":…}
-//	{"v":17,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"resumed":…,"signature":…}}
+//	{"v":17,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -116,8 +116,8 @@
 // refused.
 //
 // An `attest` asks what this Locus says of the VM that the session of a place
-// runs in (package attested), for the start of the backends service that asks and
-// the opening of the home it asks for. `wakes` has a VM that sleeps wake first,
+// runs in (package attested), for the start of the backends service that asks, the
+// opening of the home it asks for, and the `nonce` that home drew for it. `wakes` has a VM that sleeps wake first,
 // and is work that comes to it; without it nothing of a VM that sleeps is said.
 // It is answered `attested`, whose `vm` is absent where the session runs in none,
 // or in one whose disk has no identity on record, and CodeUnavailable where the VM
@@ -407,6 +407,7 @@ import (
 	"strings"
 
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/wire/attested"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
@@ -884,9 +885,11 @@ type Request struct {
 	// asks. PublicKey is the key it drew as it started.
 	Boot      string `json:"boot,omitempty"`
 	PublicKey string `json:"public_key,omitempty"`
-	// Generation is the opening of the home that an attest is for, and Wakes
-	// whether a VM that sleeps is to wake for it.
+	// Generation is the opening of the home that an attest is for, Nonce what
+	// that home drew for this one question, and Wakes whether a VM that sleeps
+	// is to wake for it.
 	Generation uint64 `json:"generation,omitempty"`
+	Nonce      string `json:"nonce,omitempty"`
 	Wakes      *bool  `json:"wakes,omitempty"`
 
 	// part is a packs_put's data, decoded.
@@ -1257,8 +1260,8 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			return nil, refuse("public_key must be an uncompressed point of P-256 in base64url")
 		}
 	case TypeAttest:
-		if !req.only("id", "place", "boot", "generation", "wakes") {
-			return nil, refuse("attest carries only id, place, boot, generation and wakes")
+		if !req.only("id", "place", "boot", "generation", "nonce", "wakes") {
+			return nil, refuse("attest carries only id, place, boot, generation, nonce and wakes")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())
@@ -1271,6 +1274,9 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		}
 		if req.Generation == 0 || req.Generation > maxMeasuredBytes {
 			return nil, refuse(fmt.Sprintf("generation must be within 1..%d", uint64(maxMeasuredBytes)))
+		}
+		if !attested.Drawn(req.Nonce) {
+			return nil, refuse("nonce must be 16 bytes in hexadecimal")
 		}
 		if req.Wakes == nil {
 			return nil, refuse("attest says whether its VM wakes")
@@ -1890,7 +1896,7 @@ type Attested struct {
 type AttestedVM struct {
 	Incarnation string `json:"disk_incarnation"`
 	Checkpoint  uint64 `json:"checkpoint_seq"`
-	Resumed     bool   `json:"resumed"`
+	ID          string `json:"vm_id"`
 	Signature   string `json:"signature"`
 }
 

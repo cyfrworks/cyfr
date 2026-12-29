@@ -634,15 +634,17 @@ arca::statements! { OpusTables;
     // One that is on a node stays there.
     MOVE_DISK = update opus_disks set "node_id = :node_id, disk_incarnation = NULL, checkpoint_seq = NULL"
         where "athanor_id = :athanor_id AND node_id IS NULL";
+    // Another disk, or the same and no earlier than it was.
     SAY_DISK = update opus_disks set "disk_incarnation = :disk_incarnation, checkpoint_seq = :checkpoint_seq"
-        where "athanor_id = :athanor_id";
+        where "athanor_id = :athanor_id
+            AND (disk_incarnation IS NOT :disk_incarnation OR checkpoint_seq <= :checkpoint_seq)";
     // Neither another disk, nor the same as it was before.
     SAY_DISK_ON = update opus_disks set "checkpoint_seq = :checkpoint_seq"
         where "athanor_id = :athanor_id AND disk_incarnation = :disk_incarnation AND checkpoint_seq <= :checkpoint_seq";
-    IS_DISK_LEFT = query "SELECT count(*) AS n FROM opus_disks_left l WHERE l.node_id = :node_id";
     ADD_DISK_LEFT = insert opus_disks_left (node_id);
-    DISKS_LEFT = query "SELECT l.node_id FROM opus_disks_left l ORDER BY l.node_id";
-    DROP_DISK_LEFT = delete opus_disks_left where "node_id = :node_id";
+    MORE_DISKS_LEFT = update opus_disks_left set "rev = rev + 1" where "node_id = :node_id";
+    DISKS_LEFT = query "SELECT l.node_id, l.rev FROM opus_disks_left l ORDER BY l.node_id";
+    DROP_DISK_LEFT = delete opus_disks_left where "node_id = :node_id AND rev = :rev";
     ATHANORS_AT_WORK = query "SELECT DISTINCT a.athanor_id FROM opus_attached a
         WHERE a.ended IS NULL OR a.close_owed = 1";
     ATHANORS_THAT_RUN = query "SELECT DISTINCT l.athanor_id FROM opus_live l

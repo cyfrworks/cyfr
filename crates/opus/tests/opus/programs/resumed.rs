@@ -10,21 +10,19 @@ use std::time::Duration;
 use opus::testkit::locus::backends::Operation;
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{Brain, BrainPosted};
-use prima::locus::attested::{Incarnation, Vm};
+use prima::locus::attested::{Drawn, Vm};
 
 use super::brain::{COMMAND, going_on, hears, saying, starting, thinker};
 use super::*;
 
-const CHANGED: &str = "It could not be shown to have stayed as it was while it waited.";
+const CHANGED: &str = "What it runs in could not be shown to be as it was left.";
 
-/// The disk `n`, at so many checkpoints, and whether the last is of the machine
-/// that runs.
-fn vm(n: u8, checkpoint: u64, resumed: bool) -> Vm {
-    let disk = Incarnation::read(&format!("{n:032x}")).unwrap();
+/// The machine `id` with the disk `n`, at so many checkpoints.
+fn vm(n: u8, checkpoint: u64, id: u8) -> Vm {
     Vm {
-        disk,
+        disk: Drawn::of([n; 16]),
         checkpoint,
-        resumed,
+        id: Drawn::of([0x10 + id; 16]),
     }
 }
 
@@ -66,15 +64,15 @@ async fn works(brain: &mut Brain, n: u8) {
 /// and is asked for once before each time it is given work again.
 #[tokio::test]
 async fn a_brain_goes_on_with_the_machine_it_was_in() {
-    let (home, brain) = Home::in_a_machine(vm(1, 0, false)).await;
+    let (home, brain) = Home::in_a_machine(vm(1, 0, 1)).await;
     home.does_a_turn(1).await;
     let process = home.backends.running().remove(0).0;
     for (n, is) in [
-        (2, vm(1, 0, false)),
-        (3, vm(1, 1, true)),
-        (4, vm(1, 1, true)),
+        (2, vm(1, 0, 1)),
+        (3, vm(1, 1, 1)),
+        (4, vm(1, 1, 1)),
         // It was to be put to sleep twice, and the first came to nothing.
-        (5, vm(1, 3, true)),
+        (5, vm(1, 3, 1)),
     ] {
         home.is_in(Some(is));
         home.does_a_turn(n).await;
@@ -87,7 +85,7 @@ async fn a_brain_goes_on_with_the_machine_it_was_in() {
 /// One that runs in no machine never slept, and is asked for by nobody.
 #[tokio::test]
 async fn a_brain_in_no_machine_is_not_looked_for() {
-    let (home, brain) = Home::in_a_machine(vm(1, 0, false)).await;
+    let (home, brain) = Home::in_a_machine(vm(1, 0, 1)).await;
     home.is_in(None);
     home.does_a_turn(1).await;
     home.does_a_turn(2).await;
@@ -96,40 +94,59 @@ async fn a_brain_in_no_machine_is_not_looked_for() {
 }
 
 /// Each way it may not be the machine it was: the session is over, nothing is said
-/// to what is there, and the turn goes on with one that begins now.
+/// to what is there, and the turn goes on with one that begins now, unless
+/// nothing can begin by such a word either.
 #[tokio::test]
 async fn a_brain_whose_machine_is_another_is_begun_anew() {
     type Change = fn(&Home);
-    let ways: [(&str, Change); 7] = [
-        ("another disk", |home| home.is_in(Some(vm(2, 2, true)))),
-        ("another disk at the first", |home| {
-            home.is_in(Some(vm(2, 1, true)));
+    let ways: [(&str, bool, Change); 9] = [
+        ("another disk", true, |home| home.is_in(Some(vm(2, 2, 1)))),
+        ("another disk at the first", true, |home| {
+            home.is_in(Some(vm(2, 1, 2)));
         }),
-        ("it went back", |home| home.is_in(Some(vm(1, 0, false)))),
-        ("it slept, and another booted", |home| {
-            home.is_in(Some(vm(1, 2, false)));
+        ("another booted before it slept again", true, |home| {
+            home.is_in(Some(vm(1, 1, 2)));
         }),
-        ("another booted", |home| home.is_in(Some(vm(1, 1, false)))),
-        ("nothing is said of it", |home| home.is_in(None)),
-        ("somebody else says so", |home| {
-            home.is_in(Some(vm(1, 2, true)));
+        ("another booted, and slept once", true, |home| {
+            home.is_in(Some(vm(1, 2, 2)));
+        }),
+        // Nor is the disk any that something is to begin with.
+        ("it went back", false, |home| home.is_in(Some(vm(1, 0, 1)))),
+        ("nothing is said of it", false, |home| {
+            home.backends.hides_vms(false);
+        }),
+        ("it is said to have ended", true, |home| {
+            home.backends.hides_vms(true);
+        }),
+        ("somebody else says so", false, |home| {
+            home.is_in(Some(vm(1, 2, 1)));
             home.backends.is_forged();
         }),
+        ("what was said once is said again", false, |home| {
+            home.is_in(Some(vm(1, 2, 2)));
+            home.backends.repeats_itself();
+        }),
     ];
-    for (why, change) in ways {
-        let (home, brain) = Home::in_a_machine(vm(1, 1, true)).await;
+    for (why, begins, change) in ways {
+        let (home, brain) = Home::in_a_machine(vm(1, 1, 1)).await;
         home.does_a_turn(1).await;
         let process = home.backends.running().remove(0).0;
         let told = home.backends.told(&process);
         change(&home);
-        if why == "somebody else says so" {
-            // Nor does anything begin by that word.
+        if why == "it is said to have ended" {
+            // Whatever begins there is given nothing either.
             let turn = home.turn(2, 1);
             let refused = home.thinks(&turn, going_on("session-1", &[])).await;
             assert_eq!(refused.err().unwrap().reason.as_str(), "session_ended");
-        } else {
+            assert_eq!(brain.heard("start").len(), 1, "{why}");
+        } else if begins {
             home.does_a_turn(2).await;
             assert_eq!(brain.heard("start").len(), 2, "{why}");
+        } else {
+            let turn = home.turn(2, 1);
+            let refused = home.thinks(&turn, going_on("session-1", &[])).await;
+            assert_eq!(refused.err().unwrap().reason.as_str(), "session_ended");
+            assert_eq!(brain.heard("start").len(), 1, "{why}");
         }
         assert_eq!(home.backends.told(&process), told, "{why}");
         let listed = home.lists().await.remove(0);
@@ -141,20 +158,113 @@ async fn a_brain_whose_machine_is_another_is_begun_anew() {
     }
 }
 
+/// A renewal that was not heard and one that was, while a brain rests, spare it
+/// nothing: it may sleep after that, and is found again before its next turn.
+#[tokio::test(start_paused = true)]
+async fn a_resting_brain_that_was_seen_again_is_found_again() {
+    for (is, goes_on) in [(vm(1, 2, 1), true), (vm(1, 2, 2), false)] {
+        let (home, brain) = Home::in_a_machine(vm(1, 1, 1)).await;
+        home.does_a_turn(1).await;
+        let process = home.backends.running().remove(0).0;
+        let told = home.backends.told(&process);
+        let _speaks = home.speaks();
+        home.backends.loses(Operation::Renew);
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert_eq!(home.backends.seen_again(), 1);
+        home.is_in(Some(is));
+        home.does_a_turn(2).await;
+        assert_eq!(home.backends.found_again(), 1);
+        assert_eq!(brain.heard("start").len(), if goes_on { 1 } else { 2 });
+        assert_eq!(home.backends.told(&process) == told, !goes_on);
+    }
+}
+
+/// A service that was heard again and did not say what its machines are is asked
+/// until it does.
+#[tokio::test(start_paused = true)]
+async fn a_service_is_asked_what_its_machines_are_until_it_says() {
+    let home = Home::open().await;
+    home.is_in(Some(vm(1, 1, 1)));
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    home.opens("shell").await.unwrap();
+    let _speaks = home.speaks();
+    home.backends.loses(Operation::Renew);
+    home.backends.loses(Operation::Status);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    home.is_in(Some(vm(1, 1, 2)));
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let ended = ("ended".to_owned(), Some(CHANGED.to_owned()));
+    assert_eq!(home.stands().await, ended);
+}
+
+/// What begins anew takes no disk that has gone back, and is told so. Another
+/// disk begins at what it is.
+#[tokio::test]
+async fn nothing_begins_with_a_disk_that_went_back() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    for (is, begins) in [
+        (vm(1, 5, 1), true),
+        (vm(1, 1, 2), false),
+        (vm(1, 5, 2), true),
+        (vm(2, 0, 3), true),
+    ] {
+        home.is_in(Some(is.clone()));
+        match home.opens("shell").await {
+            Ok(session) => {
+                assert!(begins, "{is:?}");
+                home.types("shell", session, "typed").await.unwrap();
+            }
+            Err(no) => {
+                assert_eq!(refused(&no).1, "session_ended");
+                assert!(!begins, "{is:?}");
+            }
+        }
+    }
+}
+
+/// What ended before anything was said of its machine is what it was: what it
+/// wrote is read, and how it ended is its own doing.
+#[tokio::test]
+async fn a_program_that_ends_at_once_is_read_to_its_end() {
+    let home = Home::open().await;
+    home.is_in(Some(vm(1, 0, 1)));
+    home.backends.plays("the-shell", || {
+        |heard: Heard<'_>| match heard {
+            Heard::Started(_) => vec![Does::Writes(b"bye".to_vec()), Does::Exits(3)],
+            _ => Vec::new(),
+        }
+    });
+    home.creates(&shell()).await.unwrap();
+    home.backends.hides_vms(false);
+    let session = home.opens("shell").await.unwrap();
+    let no = home.types("shell", session, "typed").await.unwrap_err();
+    assert_eq!(refused(&no).1, "session_ended");
+    assert_ne!(home.stands().await.1.as_deref(), Some(CHANGED));
+}
+
 /// What one session heard of the disk holds for every other of its person: a
 /// machine that says less than any of them heard is an earlier one.
 #[tokio::test]
 async fn no_session_goes_back_behind_what_another_heard() {
-    let (home, brain) = Home::in_a_machine(vm(1, 1, true)).await;
+    let (home, brain) = Home::in_a_machine(vm(1, 1, 1)).await;
     home.backends.plays("the-shell", || echoes);
     home.creates(&shell()).await.unwrap();
     home.does_a_turn(1).await;
     // The terminal begins with what is there by then.
-    home.is_in(Some(vm(1, 5, true)));
+    home.is_in(Some(vm(1, 5, 1)));
     home.opens("shell").await.unwrap();
     // To the brain alone this would be a later one.
-    home.is_in(Some(vm(1, 3, true)));
-    home.does_a_turn(2).await;
+    home.is_in(Some(vm(1, 3, 1)));
+    let turn = home.turn(2, 1);
+    let no = home.thinks(&turn, going_on("session-1", &[])).await;
+    assert_eq!(no.err().unwrap().reason.as_str(), "session_ended");
+    // Nor does the next begin with it, until it is where it was heard to be.
+    assert_eq!(brain.heard("start").len(), 1);
+    home.is_in(Some(vm(1, 5, 1)));
+    home.does_a_turn(3).await;
     assert_eq!(brain.heard("start").len(), 2);
 }
 
@@ -162,9 +272,9 @@ async fn no_session_goes_back_behind_what_another_heard() {
 /// sight, and it is not over. Then it is what it is said to be.
 #[tokio::test(start_paused = true)]
 async fn a_terminal_out_of_sight_is_found_again_before_it_is_typed_at() {
-    for (is, goes_on) in [(vm(1, 2, true), true), (vm(1, 2, false), false)] {
+    for (is, goes_on) in [(vm(1, 2, 1), true), (vm(1, 2, 2), false)] {
         let home = Home::open().await;
-        home.is_in(Some(vm(1, 1, true)));
+        home.is_in(Some(vm(1, 1, 1)));
         home.backends.plays("the-shell", || echoes);
         home.creates(&shell()).await.unwrap();
         let session = home.opens("shell").await.unwrap();
@@ -193,9 +303,9 @@ async fn a_terminal_out_of_sight_is_found_again_before_it_is_typed_at() {
 /// or not anybody uses what runs there.
 #[tokio::test(start_paused = true)]
 async fn a_machine_that_was_changed_out_of_sight_ends_its_sessions_as_it_is_seen() {
-    for (is, goes_on) in [(vm(1, 1, true), true), (vm(2, 0, false), false)] {
+    for (is, goes_on) in [(vm(1, 1, 1), true), (vm(1, 1, 2), false)] {
         let home = Home::open().await;
-        home.is_in(Some(vm(1, 1, true)));
+        home.is_in(Some(vm(1, 1, 1)));
         home.backends.plays("the-shell", || echoes);
         home.creates(&shell()).await.unwrap();
         home.opens("shell").await.unwrap();

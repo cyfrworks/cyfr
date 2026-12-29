@@ -156,7 +156,7 @@ func (s *server) restOf(t *tended, line *memoryLine) *rester {
 			r.streams[sp.token] = sp.stream
 		}
 	}
-	r.manifest = checkpoint.Manifest{Athanor: m.athanor, Sessions: m.roster(), GuestBoot: m.bootID, Machine: s.identity(m)}
+	r.manifest = checkpoint.Manifest{Athanor: m.athanor, Sessions: m.roster(), VM: m.vmID, GuestBoot: m.bootID, Machine: s.identity(m)}
 	if m.whole == nil {
 		m.whole, m.drained = make(chan struct{}), false
 		s.ledger.Lend(m.entry, 0)
@@ -695,7 +695,7 @@ func (r *rester) resume() error {
 	old := m.vm.(*sleeper)
 	handed := make(chan struct{})
 	m.handing = handed
-	is := checkpoint.Manifest{Sequence: r.manifest.Sequence, Athanor: m.athanor, Sessions: m.roster(), GuestBoot: m.bootID, Machine: s.identity(m)}
+	is := checkpoint.Manifest{Sequence: r.manifest.Sequence, Athanor: m.athanor, Sessions: m.roster(), VM: m.vmID, GuestBoot: m.bootID, Machine: s.identity(m)}
 	b := m.booted
 	s.mu.Unlock()
 	defer func() {

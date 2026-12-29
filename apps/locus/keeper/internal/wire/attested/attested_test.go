@@ -24,7 +24,8 @@ type said struct {
 		Why         string `json:"why"`
 		Incarnation string `json:"disk_incarnation"`
 		Checkpoint  uint64 `json:"checkpoint_seq"`
-		Resumed     bool   `json:"resumed"`
+		ID          string `json:"vm_id"`
+		Nonce       string `json:"nonce"`
 		Statement   string `json:"statement"`
 		Signature   string `json:"signature"`
 	} `json:"said"`
@@ -53,7 +54,8 @@ func TestEveryStatementIsWhatTheVectorsHaveSigned(t *testing.T) {
 	v, key := vectors(t)
 	of := Of{Athanor: locushomes.In(v.Home, v.Athanor), Service: v.Service, Boot: v.Boot, Generation: v.Generation}
 	for _, one := range v.Said {
-		got, err := Statement(VM{Incarnation: one.Incarnation, Checkpoint: one.Checkpoint, Resumed: one.Resumed}, of)
+		of.Nonce = one.Nonce
+		got, err := Statement(VM{Incarnation: one.Incarnation, Checkpoint: one.Checkpoint, ID: one.ID}, of)
 		if err != nil || got != one.Statement {
 			t.Errorf("%s: the statement is %q, %v, and not %q", one.Why, got, err, one.Statement)
 		}
@@ -67,19 +69,20 @@ func TestEveryStatementIsWhatTheVectorsHaveSigned(t *testing.T) {
 // Whatever it is said of or to, another is another statement.
 func TestNoTwoStatementsAreOne(t *testing.T) {
 	v, _ := vectors(t)
-	vm := VM{Incarnation: v.Said[0].Incarnation, Checkpoint: 1, Resumed: true}
-	of := Of{Athanor: locushomes.In(v.Home, v.Athanor), Service: v.Service, Boot: v.Boot, Generation: 3}
+	vm := VM{Incarnation: v.Said[0].Incarnation, Checkpoint: 1, ID: v.Said[0].ID}
+	of := Of{Athanor: locushomes.In(v.Home, v.Athanor), Service: v.Service, Boot: v.Boot, Generation: 3, Nonce: v.Said[0].Nonce}
 	seen := map[string]bool{}
 	for _, change := range []func(*VM, *Of){
 		func(*VM, *Of) {},
 		func(v *VM, _ *Of) { v.Incarnation = "00000000000000000000000000000000" },
 		func(v *VM, _ *Of) { v.Checkpoint = 2 },
-		func(v *VM, _ *Of) { v.Resumed = false },
+		func(v *VM, _ *Of) { v.ID = "00000000000000000000000000000000" },
 		func(_ *VM, of *Of) { of.Athanor = locushomes.In("ponmlkjihgfedcba", v.Athanor) },
 		func(_ *VM, of *Of) { of.Athanor = locushomes.In(v.Home, "ath_another") },
 		func(_ *VM, of *Of) { of.Service = "loc_another" },
 		func(_ *VM, of *Of) { of.Boot = "bb_another" },
 		func(_ *VM, of *Of) { of.Generation = 4 },
+		func(_ *VM, of *Of) { of.Nonce = "00000000000000000000000000000000" },
 	} {
 		vm, of := vm, of
 		change(&vm, &of)
@@ -89,7 +92,7 @@ func TestNoTwoStatementsAreOne(t *testing.T) {
 		}
 		seen[statement] = true
 	}
-	if _, err := Statement(vm, Of{Athanor: of.Athanor, Service: "a b", Boot: of.Boot, Generation: 3}); err == nil {
+	if _, err := Statement(vm, Of{Athanor: of.Athanor, Service: "a b", Boot: of.Boot, Generation: 3, Nonce: of.Nonce}); err == nil {
 		t.Fatal("a name that no line carries is in one")
 	}
 }

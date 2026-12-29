@@ -355,7 +355,12 @@ fn every_control_message_is_signed_read_and_written_as_the_vectors_say() {
                 assert_eq!(program.home_bytes, Some(1_048_576));
                 assert_eq!(owners[0].vm, None);
                 let Statuses(owners) = answers(&case["answer_vm"]);
-                assert!(owners[0].vm.as_ref().is_some_and(|it| it.vm.resumed));
+                assert!(
+                    owners[0]
+                        .vm
+                        .as_ref()
+                        .is_some_and(|it| it.vm.checkpoint == 3)
+                );
             }
             Operation::Home => drop(answers::<HomeAnswer>(answer)),
             Operation::Homes => {
@@ -384,10 +389,13 @@ fn what_is_said_of_a_vm_reads_whole_or_not_at_all() {
     let vectors = vectors("locus_backends");
     let opened: Opened = answers(&vectors.section("open")["answer_vm"]);
     let (vm, said) = (opened.vm.unwrap(), &vectors.section("vm")["said"][1]);
-    assert!(opened.resumed && vm.vm.resumed);
+    assert!(opened.resumed && !opened.is_over);
+    assert_eq!(vm.vm.id.as_str(), text(&said["vm_id"]));
     assert_eq!(vm.vm.checkpoint, integer(&said["checkpoint_seq"]));
     assert_eq!(vm.vm.disk.as_str(), text(&said["disk_incarnation"]));
     assert_eq!(vm.signature, text(&said["signature"]));
+    let ended: Opened = answers(&vectors.section("open")["answer_ended"]);
+    assert!(ended.is_over && ended.vm.is_none());
     unread::<Opened>(&vectors.section("vm")["invalid"]);
 }
 
@@ -421,7 +429,7 @@ fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
         match read.say {
             Say::Open(open) => {
                 let opened: Opened = answers(answer);
-                assert!(!opened.resumed && opened.vm.is_none());
+                assert!(!opened.resumed && !opened.is_over && opened.vm.is_none());
                 let terminal = Size {
                     rows: 40,
                     cols: 120,

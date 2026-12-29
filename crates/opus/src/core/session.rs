@@ -216,7 +216,7 @@ impl Over {
             "unshown" => "What it writes cannot be shown safely just now.",
             "renewed" => "What it uses of your vault was renewed.",
             "unready" => "The program did not answer.",
-            "unattested" => "It could not be shown to have stayed as it was while it waited.",
+            "unattested" => "What it runs in could not be shown to be as it was left.",
             "busy" => "Too many programs that use a credential are open. Close one first.",
             "refused:capacity" => "There was no room to run it.",
             "refused:home_over_cap" => "Its folder is full.",

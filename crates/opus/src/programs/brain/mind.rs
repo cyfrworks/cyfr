@@ -19,7 +19,6 @@ use tokio::time::{Instant, sleep_until};
 use super::words::{BrainBegan, BrainOver, BrainPosted, BrainSaid, BrainStart, id};
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::Code;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::{Asked, Undone};
 use crate::locus::brain::command::{Command, Post, Tool};
@@ -400,8 +399,7 @@ impl Mind {
         let is_brain = |_: &_, session: &Row| session.way == Way::Brain;
         let (id, by) = (self.live.id, Some(self.generation));
         opus.admits(id, by, enter.clone(), is_brain).await?;
-        let (named, of) = opus.runs_as(&self.live).await?;
-        let locus = opus.loci.programs_now(self.live.athanor)?;
+        let reached = opus.gives_to(&self.live).await?;
         let now = self.now();
         let line = self.session.write(command, now).map_err(unwritten)?;
         self.out = Out::of(command);
@@ -409,12 +407,9 @@ impl Mind {
             self.later = Some(command.clone());
         }
         self.waits_there = false;
-        self.sending = Some(Box::pin(async move {
-            match locus.backends() {
-                Ok(backends) => backends.send(&of, &named, vec![line], false).await,
-                Err(_) => Err(Undone::Refused(Code::Unavailable.into())),
-            }
-        }));
+        self.sending = Some(Box::pin(
+            async move { reached.send(vec![line], false).await },
+        ));
         self.sent(opus).await
     }
 

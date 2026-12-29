@@ -249,12 +249,12 @@ func readAttested(v any) (*AttestedVM, bool) {
 	o, isObject := v.(map[string]any)
 	incarnation, isText := o["disk_incarnation"].(string)
 	checkpoint, isCount := wirejson.Uint(o["checkpoint_seq"], maxMeasuredBytes)
-	resumed, isBool := o["resumed"].(bool)
+	id, isName := o["vm_id"].(string)
 	signature, isSignature := o["signature"].(string)
-	if !isObject || len(o) != 4 || !isText || !attested.Incarnation(incarnation) || !isCount || !isBool || !isSignature || !recipient.Signature(signature) {
+	if !isObject || len(o) != 4 || !isText || !attested.Drawn(incarnation) || !isCount || !isName || !attested.Drawn(id) || !isSignature || !recipient.Signature(signature) {
 		return nil, false
 	}
-	return &AttestedVM{Incarnation: incarnation, Checkpoint: checkpoint, Resumed: resumed, Signature: signature}, true
+	return &AttestedVM{Incarnation: incarnation, Checkpoint: checkpoint, ID: id, Signature: signature}, true
 }
 
 // readHeld reads a `held` as Prima.LocusPool.read_held/1 does: exactly

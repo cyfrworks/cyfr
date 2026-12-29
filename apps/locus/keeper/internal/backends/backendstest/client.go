@@ -100,11 +100,22 @@ func (c *Client) Post(t testing.TB, route, header string, body []byte) Answer {
 	return a
 }
 
+// draws has a message that is answered with what is said of a VM carry a nonce, one
+// of its own where its caller gave none.
+func draws(members map[string]any) {
+	if typ := members["type"]; members["nonce"] == nil && (typ == "open" || typ == "status") {
+		members["nonce"] = fmt.Sprintf("%032x", drawn.Add(1))
+	}
+}
+
+var drawn atomic.Uint64
+
 // Control signs and sends a control message of type typ with members,
 // under the service's boot, or "-" for a hello.
 func (c *Client) Control(t testing.TB, typ string, members map[string]any) Answer {
 	t.Helper()
 	members["version"], members["type"] = lb.Version, typ
+	draws(members)
 	body, err := json.Marshal(members)
 	if err != nil {
 		t.Fatal(err)
@@ -180,6 +191,7 @@ func (c *Client) Signed(t testing.TB, o lb.Owner, members map[string]any) (strin
 	t.Helper()
 	members["version"], members["e"] = lb.Version, o.Epoch
 	members["owner"] = map[string]any{"athanor": o.Athanor, "server": o.Server}
+	draws(members)
 	body, err := json.Marshal(members)
 	if err != nil {
 		t.Fatal(err)

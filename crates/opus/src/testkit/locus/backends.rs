@@ -163,6 +163,8 @@ struct Serving {
     /// The start it is at.
     began: Mutex<Arc<Began>>,
     is_down: AtomicBool,
+    /// Whether each person has a VM of their own.
+    gives_vms: AtomicBool,
 }
 
 impl Serving {
@@ -180,12 +182,9 @@ impl Serving {
 
     fn made(&self, known: Option<Known>) -> Arc<Service> {
         let key = known.map(|known| BackendsKey::new(known.root().backends_key()));
-        Arc::new(Service::new(
-            key,
-            self.began(),
-            now_ms(),
-            self.parts.clone(),
-        ))
+        let made = Service::new(key, self.began(), now_ms(), self.parts.clone());
+        made.state().gives_vms = self.gives_vms.load(Ordering::Relaxed);
+        Arc::new(made)
     }
 
     /// What it has of `home`. Of one it does not know, or knows by something
@@ -259,6 +258,7 @@ impl FakeBackends {
             of: Mutex::default(),
             began: Mutex::new(Serving::starts()),
             is_down: AtomicBool::new(false),
+            gives_vms: AtomicBool::new(false),
         });
         let serves = serving.clone();
         let listening = tokio::spawn(async move {
@@ -406,6 +406,27 @@ impl FakeBackends {
         }
     }
 
+    /// Everybody's programs run in a VM of their own from here on, as on a node
+    /// that is there for that.
+    pub fn gives_vms(&self) {
+        self.serving.gives_vms.store(true, Ordering::Relaxed);
+        for (_, service) in lock(&self.serving.of).values() {
+            service.state().gives_vms = true;
+        }
+    }
+
+    /// What it says of a VM from here on is what it said of that athanor's first,
+    /// whatever it is asked.
+    pub fn repeats_itself(&self) {
+        self.service().state().repeats = true;
+    }
+
+    /// It leaves out what is said of a VM from here on, and says that each process
+    /// has ended where `as_ended`, though it runs.
+    pub fn hides_vms(&self, as_ended: bool) {
+        self.service().state().hides = Some(as_ended);
+    }
+
     /// What it says of a VM from here on is somebody else's word than its
     /// Locus's.
     pub fn is_forged(&self) {
@@ -415,6 +436,11 @@ impl FakeBackends {
     /// How often a process that runs was asked for again.
     pub fn found_again(&self) -> usize {
         self.service().state().found_again
+    }
+
+    /// How often it was asked how an owner of its fares.
+    pub fn seen_again(&self) -> usize {
+        self.service().state().seen_again
     }
 
     /// How many identities it has for processes that keep no home.

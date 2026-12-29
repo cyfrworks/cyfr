@@ -618,7 +618,7 @@ func (t *table) statusLocked(m *lb.StatusMessage, held *listener.Held, fx *later
 	if len(running) == 0 {
 		return written(lb.WriteStatus(a)), nil
 	}
-	return answer{}, t.status(fx, held, a, running)
+	return answer{}, t.status(fx, held, a, m.Nonce, running)
 }
 
 // programStatusLocked is failed while any of the program's keys is, else

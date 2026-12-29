@@ -58,15 +58,15 @@ func (s *server) attests(m *machine, req *protocol.Request) (*protocol.AttestedV
 	d := s.disks[m.athanor]
 	var is attested.VM
 	if runs && d != nil {
-		is = attested.VM{Incarnation: d.Incarnation, Checkpoint: d.Checkpoint, Resumed: d.Checkpoint > m.since}
+		is = attested.VM{Incarnation: d.Incarnation, Checkpoint: d.Checkpoint, ID: m.vmID}
 	}
 	s.mu.Unlock()
 	if !runs || is.Incarnation == "" {
 		return nil, runs, nil
 	}
-	statement, err := attested.Statement(is, attested.Of{Athanor: m.athanor, Service: s.locus.Name, Boot: req.Boot, Generation: req.Generation})
+	statement, err := attested.Statement(is, attested.Of{Athanor: m.athanor, Service: s.locus.Name, Boot: req.Boot, Generation: req.Generation, Nonce: req.Nonce})
 	if err != nil {
 		return nil, true, fmt.Errorf("its statement: %w", err)
 	}
-	return &protocol.AttestedVM{Incarnation: is.Incarnation, Checkpoint: is.Checkpoint, Resumed: is.Resumed, Signature: s.locus.Sign(statement)}, true, nil
+	return &protocol.AttestedVM{Incarnation: is.Incarnation, Checkpoint: is.Checkpoint, ID: is.ID, Signature: s.locus.Sign(statement)}, true, nil
 }

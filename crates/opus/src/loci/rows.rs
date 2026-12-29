@@ -10,7 +10,7 @@ use prima::locus::attested::Vm;
 use crate::rows::{HomeLooks, HomeRows};
 use crate::tables::{
     ADD_DISK, ADD_DISK_LEFT, ATHANORS_AT_WORK, ATHANORS_THAT_RUN, DISK, DISKS_LEFT, DROP_DISK_LEFT,
-    IS_DISK_LEFT, KEEPS_A_FOLDER, MOVE_DISK, SAY_DISK, SAY_DISK_ON,
+    KEEPS_A_FOLDER, MORE_DISKS_LEFT, MOVE_DISK, SAY_DISK, SAY_DISK_ON,
 };
 
 const CORRUPT: StoreError = StoreError::Corrupt {
@@ -42,11 +42,19 @@ impl Record for Count {
     }
 }
 
-struct Node(String);
+/// A node that may have something which is nobody's.
+pub(crate) struct Left {
+    pub(crate) node: String,
+    /// Another whenever something more was left there.
+    rev: i64,
+}
 
-impl Record for Node {
+impl Record for Left {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self(row.text("node_id")?.to_owned()))
+        Ok(Self {
+            node: row.text("node_id")?.to_owned(),
+            rev: row.integer("rev")?,
+        })
     }
 }
 
@@ -167,16 +175,21 @@ pub(super) fn is_on(
     }
 }
 
-/// The disk of `athanor` is what `vm` says, for whatever begins there now.
+/// The disk of `athanor` is what `vm` says, for whatever begins there now. False,
+/// and nothing is written, where it is the disk it was and has gone back.
 pub(crate) fn begins_with(
     home: &impl HomeRows,
     athanor: AthanorId,
     vm: &Vm,
-) -> Result<(), StoreError> {
-    if !says(home, SAY_DISK, athanor, vm)? {
-        add(home, athanor, None, Some(vm))?;
+) -> Result<bool, StoreError> {
+    if says(home, SAY_DISK, athanor, vm)? {
+        return Ok(true);
     }
-    Ok(())
+    if disk(home, athanor)?.is_some() {
+        return Ok(false);
+    }
+    add(home, athanor, None, Some(vm))?;
+    Ok(true)
 }
 
 /// The same for what goes on there. False, and nothing is written, where the
@@ -212,23 +225,25 @@ pub(crate) fn leaves(home: &impl HomeRows, athanor: AthanorId) -> Result<(), Sto
         return Ok(());
     };
     let of = || [("node_id", Value::Text(&node))];
-    let is_there: Option<Count> = home.look(IS_DISK_LEFT, of())?;
-    if is_there.is_none_or(|there| there.0 == 0) {
+    if home.run(MORE_DISKS_LEFT, of())?.0 == 0 {
         home.run(ADD_DISK_LEFT, of())?;
     }
     Ok(())
 }
 
 /// The nodes that may have something which is nobody's.
-pub(crate) fn left(home: &impl HomeLooks) -> Result<Vec<String>, StoreError> {
-    let nodes: Vec<Node> = home.looks(DISKS_LEFT, ())?;
-    Ok(nodes.into_iter().map(|node| node.0).collect())
+pub(crate) fn left(home: &impl HomeLooks) -> Result<Vec<Left>, StoreError> {
+    home.looks(DISKS_LEFT, ())
 }
 
-/// `node` has nothing that is nobody's any more.
-pub(crate) fn is_clear(home: &impl HomeRows, node: &str) -> Result<(), StoreError> {
-    home.run(DROP_DISK_LEFT, [("node_id", Value::Text(node))])
-        .map(drop)
+/// The node `left` names has nothing of what was nobody's as that was read. False
+/// where more was left there since, which it may have still.
+pub(crate) fn is_clear(home: &impl HomeRows, left: &Left) -> Result<bool, StoreError> {
+    let of = [
+        ("node_id", Value::Text(&left.node)),
+        ("rev", Value::Integer(left.rev)),
+    ];
+    Ok(home.run(DROP_DISK_LEFT, of)?.0 > 0)
 }
 
 /// Every athanor of which a program goes on or is still to be ended, and, for

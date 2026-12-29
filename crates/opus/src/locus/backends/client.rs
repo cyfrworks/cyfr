@@ -12,6 +12,7 @@ use std::time::Duration;
 use prima::HomeId;
 use prima::b64;
 use prima::digest::Digest;
+use prima::locus::attested::Drawn;
 use prima::locus::envelope::AUTH_HEADER;
 use prima::mac::InvalidField;
 use prima::teller::SessionOwner;
@@ -224,9 +225,15 @@ impl Backends {
     }
 
     /// How each owner fares that the service runs, of `MAX_STATUS_OWNERS`
-    /// at the most.
-    pub async fn status(&self, by: &Controller, owners: Vec<Owner>) -> Asked<Vec<OwnerReport>> {
-        let statuses: Statuses = self.said(by, &Control::Status { owners }).await?;
+    /// at the most. What is said of a VM is said for `nonce`.
+    pub async fn status(
+        &self,
+        by: &Controller,
+        owners: Vec<Owner>,
+        nonce: Drawn,
+    ) -> Asked<Vec<OwnerReport>> {
+        let status = Control::Status { owners, nonce };
+        let statuses: Statuses = self.said(by, &status).await?;
         Ok(statuses.0)
     }
 

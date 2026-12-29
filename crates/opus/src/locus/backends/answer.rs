@@ -10,13 +10,13 @@ use std::fmt;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::Value;
-use prima::locus::attested::{Incarnation, Vm};
+use prima::locus::attested::Vm;
 use prima::locus::pool::Held;
 use prima::locus::recipient::Vouched;
 
 use super::message::{
     CONTROL, Fields, Owner, OwnerEpoch, SESSION, STATUS_ANSWER, Unread, Why, digest, document,
-    each, home_id, named, positive, program_name, session_name, signed, text,
+    drawn, each, home_id, named, positive, program_name, session_name, signed, text,
 };
 use super::{
     Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_SESSION_BYTES,
@@ -327,15 +327,13 @@ impl Attested {
         let Some(vm) = fields.may("vm", Some)? else {
             return Ok(None);
         };
-        let names = ["disk_incarnation", "checkpoint_seq", "resumed", "signature"];
+        let names = ["disk_incarnation", "checkpoint_seq", "vm_id", "signature"];
         let said = Fields::of(vm, "vm")?.exactly(&names, &[])?;
         Ok(Some(Self {
             vm: Vm {
-                disk: said.field("disk_incarnation", |disk| {
-                    Incarnation::read(disk.as_text()?)
-                })?,
+                disk: said.field("disk_incarnation", drawn)?,
                 checkpoint: said.field("checkpoint_seq", Value::as_integer)?,
-                resumed: said.field("resumed", Value::as_bool)?,
+                id: said.field("vm_id", drawn)?,
             },
             signature: said.field("signature", signed)?,
         }))
@@ -469,13 +467,16 @@ impl Answer for DiskAnswer {
     }
 }
 
-/// A process that runs.
+/// A process that runs, or did until just now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     /// What the service calls it, for as long as this start of it lasts.
     pub session: String,
     /// Whether it ran already.
     pub resumed: bool,
+    /// Whether it ended before anything was said of its VM. What it wrote is
+    /// there to read.
+    pub is_over: bool,
     /// What is said of the VM it runs in, once that runs. None where it runs in
     /// none.
     pub vm: Option<Attested>,
@@ -487,12 +488,15 @@ impl Answer for Opened {
     const OPTIONAL: &'static [&'static str] = &["vm"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
-        fields.field("status", |status| {
-            (status.as_text() == Some("running")).then_some(())
+        let is_over = fields.field("status", |status| match status.as_text()? {
+            "running" => Some(false),
+            "ended" => Some(true),
+            _ => None,
         })?;
         Ok(Self {
             session: fields.field("session", session_name)?,
             resumed: fields.field("resumed", Value::as_bool)?,
+            is_over,
             vm: Attested::may(fields)?,
         })
     }

@@ -98,24 +98,20 @@ impl Programs<'_> {
                     return Err(NOT_TYPED);
                 }
                 let live = self.reaches(&write.session, program, enter).await?;
-                let (named, of) = self.opus.runs_as(&live).await?;
-                let locus = self.opus.loci.programs_now(live.athanor)?;
-                let backends = locus.backends()?;
+                let reached = self.opus.gives_to(&live).await?;
                 let _changes = self.opus.held.changes(&live.server);
-                let given = backends.input(&of, &named, bytes).await;
+                let given = reached.input(bytes).await;
                 self.opus.given(&live, given).await?;
                 Ok(Acted::Done(live.id))
             }
             program::Act::Resize(resize) => {
                 let live = self.reaches(&resize.session, program, enter).await?;
-                let (named, of) = self.opus.runs_as(&live).await?;
+                let reached = self.opus.gives_to(&live).await?;
                 let size = Size {
                     rows: resize.rows,
                     cols: resize.columns,
                 };
-                let locus = self.opus.loci.programs_now(live.athanor)?;
-                let backends = locus.backends()?;
-                let given = backends.resize(&of, &named, size).await;
+                let given = reached.resize(size).await;
                 self.opus.given(&live, given).await?;
                 Ok(Acted::Done(live.id))
             }

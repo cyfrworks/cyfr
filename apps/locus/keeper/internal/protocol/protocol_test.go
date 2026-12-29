@@ -540,8 +540,8 @@ func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 		NewHomeKeyed("61", "6f57f476c56fa5b23d3b6002a8d59c7866659a80e942550a69fe97f962822799"),
 		NewError("62", "", CodeUnknownHome),
 		NewVouched("63", "loc_c56becd6b425f543725007c8c3d3440c", "S98eHtBTnD6d05PHSmyLWcQvsCSC4FlZ11ataCJtEgNRU3vE6s6Lvb5bRkVBoU6tsDccgpRLd20K70BUwtWDBw"),
-		NewAttested("64", &AttestedVM{Incarnation: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Checkpoint: 3, Resumed: true,
-			Signature: "-fY4e7IkKAuMhKK3w60N5N2_75Iw_rHyYEiuB0VnTxF98kw4DiyKxm_PVVJ_Ep5-QzeBiPVzxKDzQbhvnK1KDw"}),
+		NewAttested("64", &AttestedVM{Incarnation: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Checkpoint: 3, ID: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+			Signature: "tmvGWqbLcYw9wcYINcIuBOuGmMRQnxWf9D6YOJnISyy5e2zPzPU7PNtq1NRMoGNRgk1wO1jGjUuTQ5yxfzoMBg"}),
 		NewAttested("65", nil),
 	}
 	want := loadVectors(t).Replies

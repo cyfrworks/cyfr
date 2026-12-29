@@ -5,25 +5,31 @@
 //!
 //! A program that waits for its next work may be asleep with its VM, saved
 //! and resumed since. The Locus says which disk that VM has, the last
-//! checkpoint that was made with it, and whether that is of the very VM that
-//! runs now. It signs that with the key its homes know it by (`identity`), for
-//! one athanor of one home, one start of its backends service and one opening
-//! of that home. The service carries it, and can make none.
+//! checkpoint that was made with it, and which VM it is. It signs that with the
+//! key its homes know it by (`identity`), for one athanor of one home, one start
+//! of its backends service, one opening of that home and one question of that.
+//! The service carries it, and can make none, nor tell one twice.
 //!
 //! What is signed is a label and the facts it is of, one on each line
 //! (`mac::lines`), as for a recipient's key (`recipient`).
 
 use crate::HomeId;
+use crate::digest::encode_hex;
 use crate::mac::{Field, InvalidField, lines};
 
 /// What the Locus's word for a VM begins with.
 pub(super) const VM: &str = "cyfr-locus/v1/backends/vm";
 
-/// A disk's own identity: 16 bytes in lowercase hexadecimal.
+/// 16 bytes that somebody drew, in lowercase hexadecimal: what a disk, a VM and
+/// a question about one are each known by.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Incarnation(String);
+pub struct Drawn(String);
 
-impl Incarnation {
+impl Drawn {
+    pub fn of(bytes: [u8; 16]) -> Self {
+        Self(encode_hex(&bytes))
+    }
+
     pub fn read(text: &str) -> Option<Self> {
         let of = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
         (text.len() == 32 && text.bytes().all(of)).then(|| Self(text.to_owned()))
@@ -38,13 +44,13 @@ impl Incarnation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vm {
     /// Which disk it has.
-    pub disk: Incarnation,
+    pub disk: Drawn,
     /// The sequence of the last checkpoint that was made with that disk, 0
     /// before any. It only rises.
     pub checkpoint: u64,
-    /// Whether that checkpoint is of the very VM that runs, which went on from
-    /// it or past it. False for one that booted since, and before any.
-    pub resumed: bool,
+    /// Which VM it is. The keeper draws it as the VM boots, and it stays the
+    /// VM's own however often that sleeps.
+    pub id: Drawn,
 }
 
 /// Whom it is said of, and to.
@@ -59,6 +65,8 @@ pub struct Of<'a> {
     pub boot: &'a str,
     /// The opening of the home it asked for.
     pub generation: u64,
+    /// What that home drew for this one question.
+    pub nonce: &'a Drawn,
 }
 
 /// What the Locus signs of `vm`.
@@ -68,10 +76,11 @@ pub fn statement(vm: &Vm, of: Of<'_>) -> Result<String, InvalidField> {
         Field::Text(of.athanor),
         Field::Text(vm.disk.as_str()),
         Field::Integer(vm.checkpoint),
-        Field::Text(if vm.resumed { "true" } else { "false" }),
+        Field::Text(vm.id.as_str()),
         Field::Text(of.service),
         Field::Text(of.boot),
         Field::Integer(of.generation),
+        Field::Text(of.nonce.as_str()),
     ];
     lines(VM, &fields)
 }
@@ -93,20 +102,28 @@ mod tests {
         let key = VerifyingKey::from_bytes(key).unwrap();
         let backends = vectors("locus_backends");
         let its = backends.section("vm");
+        let read = |name: &serde_json::Value| Drawn::read(text(name)).unwrap();
+        let nonce = read(&its["said"][0]["nonce"]);
         let of = Of {
             home: HomeId::parse(text(&its["home"])).unwrap(),
             athanor: text(&its["athanor"]),
             service: text(&its["service"]),
             boot: text(&its["boot"]),
             generation: integer(&its["generation"]),
+            nonce: &nonce,
         };
         let said = its["said"].as_array().unwrap();
-        assert_eq!(said.len(), 3);
+        assert_eq!(said.len(), 4);
         for case in said {
             let vm = Vm {
-                disk: Incarnation::read(text(&case["disk_incarnation"])).unwrap(),
+                disk: read(&case["disk_incarnation"]),
                 checkpoint: integer(&case["checkpoint_seq"]),
-                resumed: case["resumed"].as_bool().unwrap(),
+                id: read(&case["vm_id"]),
+            };
+            let nonce = read(&case["nonce"]);
+            let of = Of {
+                nonce: &nonce,
+                ..of
             };
             let statement = statement(&vm, of).unwrap();
             assert_eq!(statement, text(&case["statement"]), "{}", case["why"]);
@@ -116,20 +133,21 @@ mod tests {
             assert!(is_signed.is_ok(), "{}", case["why"]);
         }
         let vm = Vm {
-            disk: Incarnation::read(text(&said[0]["disk_incarnation"])).unwrap(),
+            disk: read(&said[0]["disk_incarnation"]),
             checkpoint: 0,
-            resumed: false,
+            id: read(&said[0]["vm_id"]),
         };
         let none = Of { boot: "a b", ..of };
         assert_eq!(statement(&vm, none), Err(InvalidField(6)));
     }
 
     #[test]
-    fn a_disk_has_one_way_to_be_written() {
+    fn what_was_drawn_has_one_way_to_be_written() {
         let one = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
-        assert_eq!(Incarnation::read(one).unwrap().as_str(), one);
+        assert_eq!(Drawn::read(one).unwrap().as_str(), one);
+        assert_eq!(Drawn::of([0xa7; 16]).as_str(), "a7".repeat(16));
         for none in ["", &one[2..], &one.to_uppercase(), &one.replace('f', "g")] {
-            assert_eq!(Incarnation::read(none), None, "{none}");
+            assert_eq!(Drawn::read(none), None, "{none}");
         }
     }
 }

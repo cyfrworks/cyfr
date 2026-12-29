@@ -140,7 +140,7 @@ fn attested(said: &Attested) -> Value {
     object([
         ("disk_incarnation", said.vm.disk.as_str().into()),
         ("checkpoint_seq", said.vm.checkpoint.into()),
-        ("resumed", Value::Bool(said.vm.resumed)),
+        ("vm_id", said.vm.id.as_str().into()),
         ("signature", said.signature.as_str().into()),
     ])
 }
@@ -184,7 +184,10 @@ impl Told for DiskAnswer {
 impl Told for Opened {
     fn members(&self) -> Vec<(&'static str, Value)> {
         let mut members = vec![
-            ("status", "running".into()),
+            (
+                "status",
+                if self.is_over { "ended" } else { "running" }.into(),
+            ),
             ("session", self.session.as_str().into()),
             ("resumed", Value::Bool(self.resumed)),
         ];

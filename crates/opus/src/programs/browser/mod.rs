@@ -169,11 +169,9 @@ impl Process {
 
     /// Writes `frame` whole. One that is cut is none to the driver.
     async fn writes(&self, frame: &[u8]) -> Result<(), Refusal> {
-        let (named, of) = self.opus.runs_as(&self.live).await?;
-        let locus = self.opus.loci.programs_now(self.live.athanor)?;
-        let backends = locus.backends()?;
+        let reached = self.opus.gives_to(&self.live).await?;
         for piece in frame.chunks(MAX_CHUNK_BYTES) {
-            let given = backends.input(&of, &named, piece.to_vec()).await;
+            let given = reached.input(piece.to_vec()).await;
             self.opus.given(&self.live, given).await?;
         }
         Ok(())

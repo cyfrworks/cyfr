@@ -128,7 +128,7 @@ func answerWithin(t *testing.T, done <-chan backendstest.Answer, what string) ba
 
 type holdingKeeper struct {
 	Keeper
-	kind             string // the ask held: drop, release, home_list or packs_hold
+	kind             string // the ask held: drop, release, home_list, packs_hold or attest
 	entered, proceed chan struct{}
 }
 
@@ -163,6 +163,9 @@ func (k *holdingKeeper) Ask(ctx context.Context, req protocol.Request) (any, err
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+	if k.kind == "attest" && req.Type == protocol.TypeAttest {
+		k.hold()
 	}
 	reply, err := k.Keeper.Ask(ctx, req)
 	if k.kind == "home_list" && req.Type == protocol.TypeHomeList {

@@ -19,6 +19,7 @@ use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
 
 use super::held::{Asked, Held, Holds, Live, New, Wanted, lock};
+use super::resume::nonce;
 use super::rows::{self, Opens, Program, Session};
 use super::{NO_PROGRAM, NO_SESSION, NOT_KNOWN, UNANSWERED, not_done};
 use crate::Opus;
@@ -410,6 +411,7 @@ impl Opus {
             };
             let opened = match self.holds_packs(live, &asked).await? {
                 Ok(packs) => {
+                    let nonce = nonce()?;
                     *lock(&live.packs) = packs;
                     // From here on it may run, whatever is heard of it.
                     *lock(&live.asked) = Some(asked.clone());
@@ -418,16 +420,20 @@ impl Opus {
                         argv: live.argv.clone(),
                         size: live.size,
                         packs,
+                        nonce: nonce.clone(),
                     };
-                    backends.open(&asked.owner.of, open).await
+                    let opened = backends.open(&asked.owner.of, open).await;
+                    opened.map(|opened| (opened, nonce))
                 }
                 Err(undone) => Err(undone),
             };
             match opened {
-                Ok(opened) => {
-                    self.begins_in(live, &asked.owner.of, opened.vm).await?;
+                Ok((opened, nonce)) => {
+                    let named = opened.session.clone();
+                    self.begins_in(live, &asked.owner.of, opened, &nonce)
+                        .await?;
                     self.runs_now(live).await?;
-                    return Ok(opened.session);
+                    return Ok(named);
                 }
                 Err(Undone::Lost) => return Err(UNANSWERED),
                 // Another start of the service never heard of it, and it was

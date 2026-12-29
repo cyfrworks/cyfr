@@ -72,10 +72,10 @@ func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open, he
 			case <-ctx.Done():
 				return answer{}
 			}
-			return t.openOutcome(ctx, step.join, inv.Generation, !step.admit)
+			return t.openOutcome(ctx, step.join, inv.Generation, m.Nonce, !step.admit)
 		case step.runs != nil:
 			t.park(ctx)
-			return t.opened(ctx, step.runs, inv.Generation, true)
+			return t.opened(ctx, step.runs, inv.Generation, m.Nonce, true)
 		case step.hold != nil:
 			left := heldUntil.Sub(t.clock.Now())
 			if left <= 0 {
@@ -270,8 +270,8 @@ func (own *owner) ranIn(ps *programState, id string) {
 }
 
 // openOutcome is the answer of an open that waited for s's start, for the home's
-// opening g.
-func (t *table) openOutcome(ctx context.Context, s *session, g uint64, resumed bool) answer {
+// opening g and its nonce.
+func (t *table) openOutcome(ctx context.Context, s *session, g uint64, nonce string, resumed bool) answer {
 	defer fatal("table.openOutcome")
 	t.mu.Lock()
 	if s.refusal != "" {
@@ -282,7 +282,7 @@ func (t *table) openOutcome(ctx context.Context, s *session, g uint64, resumed b
 		t.usedLocked(s)
 	}
 	t.mu.Unlock()
-	return t.opened(ctx, s, g, resumed)
+	return t.opened(ctx, s, g, nonce, resumed)
 }
 
 // unqueue takes a held open that ends out of its key's queue, the next

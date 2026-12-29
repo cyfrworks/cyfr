@@ -343,7 +343,7 @@ fn a_locuss_word_is_by_its_own_key_and_name() {
     let signature = b64::decode_url(said["signature"].as_str().unwrap()).unwrap();
     assert!(dial.vouches(name, statement, &signature));
     assert!(!dial.vouches("loc_other", statement, &signature));
-    assert!(!dial.vouches(name, &statement.replace("true", "false"), &signature));
+    assert!(!dial.vouches(name, &format!("{statement}0"), &signature));
     assert!(!dial.vouches(name, statement, &signature[1..]));
     assert!(!dial.vouches(name, statement, &[]));
     let other = Dial::to(nowhere(), named(name, &ed25519()));

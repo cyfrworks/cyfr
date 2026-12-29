@@ -171,7 +171,7 @@ func messageWire(t *testing.T, m any) map[string]any {
 		for _, o := range m.Owners {
 			owners = append(owners, owner(o))
 		}
-		w["owners"] = owners
+		w["owners"], w["nonce"] = owners, m.Nonce
 	case *Home:
 		w["op"], w["athanor"], w["home_id"] = m.Op, m.Athanor, m.HomeID
 		if m.AthanorMemoryBytes != 0 {
@@ -181,7 +181,7 @@ func messageWire(t *testing.T, m any) map[string]any {
 	case *RemoveDisk:
 		w["athanor"] = m.Athanor
 	case *Open:
-		w["owner"], w["e"], w["argv"] = owner(m.Owner), m.E, m.Argv
+		w["owner"], w["e"], w["argv"], w["nonce"] = owner(m.Owner), m.E, m.Argv, m.Nonce
 		lifetime(m.Program, m.HomeID, m.Key, m.Mode, m.Lifetime)
 		if m.Rows != 0 || m.Cols != 0 {
 			w["rows"], w["cols"] = m.Rows, m.Cols

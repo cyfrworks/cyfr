@@ -54,7 +54,7 @@ func TestEveryControlAnswerIsWrittenAsItsBytes(t *testing.T) {
 
 func TestEverySessionAnswerIsWrittenAsItsBytes(t *testing.T) {
 	v := loadCodec(t)
-	for _, answer := range []string{v.Open.Answer, v.Open.AnswerVM, v.OpenTerminal.Answer, v.OpenPacks.Answer} {
+	for _, answer := range []string{v.Open.Answer, v.Open.AnswerVM, v.Open.AnswerEnded, v.OpenTerminal.Answer, v.OpenPacks.Answer} {
 		writesAs(t, answer, WriteOpen)
 	}
 	for _, answer := range []string{v.Send.Answer, v.Send.AnswerMemory, v.Input.Answer, v.Resize.Answer} {
@@ -308,6 +308,11 @@ func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) 
 			a.VM.Incarnation = "disk"
 			return WriteOpen(a)
 		}, ReadError{Kind: "invalid_field", Name: "vm.disk_incarnation"}},
+		{"a VM of another form", func() ([]byte, error) {
+			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
+			a.VM.ID = "vm"
+			return WriteOpen(a)
+		}, ReadError{Kind: "invalid_field", Name: "vm.vm_id"}},
 		{"a VM past what JSON counts", func() ([]byte, error) {
 			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
 			a.VM.Checkpoint = 1 << 53
@@ -318,7 +323,7 @@ func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) 
 			a.Owners[0].VM.Signature = ""
 			return WriteStatus(a)
 		}, ReadError{Kind: "invalid_field", Name: "owners[0].vm.signature"}},
-		{"a session of no id", func() ([]byte, error) { return WriteOpen(OpenAnswer{Session: "ss_short"}) },
+		{"a session of no id", func() ([]byte, error) { return WriteOpen(OpenAnswer{Status: "running", Session: "ss_short"}) },
 			ReadError{Kind: "invalid_field", Name: "session"}},
 	} {
 		got, err := c.write()

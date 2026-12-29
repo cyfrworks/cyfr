@@ -94,6 +94,27 @@ struct Held {
     is_doubted: bool,
 }
 
+/// A place that may be had at `node`, and that nobody here holds.
+struct Owed {
+    handle: String,
+    node: String,
+    memory_bytes: u64,
+    /// Whether it was said to be.
+    is_had: bool,
+}
+
+/// Why no place is had, and what is owed for having asked.
+struct Unplaced {
+    why: Refusal,
+    owed: Option<Owed>,
+}
+
+impl From<Refusal> for Unplaced {
+    fn from(why: Refusal) -> Self {
+        Self { why, owed: None }
+    }
+}
+
 /// A node where the home has a place.
 struct Node {
     locus: Arc<LocusClient>,
@@ -281,6 +302,17 @@ impl Loci {
         self.held(&Whom::Athanor(athanor), false)
     }
 
+    /// Whether the programs of `athanor` are at a place, on a node that runs each
+    /// person's in a virtual machine.
+    pub(crate) fn is_placed(&self, athanor: AthanorId) -> bool {
+        self.known().held.contains_key(&Whom::Athanor(athanor))
+    }
+
+    /// Whether `athanor` was erased by this opening.
+    pub(crate) fn is_erased(&self, athanor: AthanorId) -> bool {
+        self.known().erased.contains(&athanor)
+    }
+
     /// Whether what `locus` says of a run of `athanor` is about one it has.
     pub(crate) fn has_runs(&self, locus: &Arc<LocusClient>, athanor: AthanorId) -> bool {
         self.runs_now(athanor)
@@ -355,29 +387,36 @@ impl Loci {
         let (tells, told) = oneshot::channel();
         let loci = self.clone();
         let asks = async move {
+            let (had, owed) = match loci.asks(&whom).await {
+                Ok(at) => (Ok(at), None),
+                Err(Unplaced { why, owed }) => (Err(why), owed),
+            };
             // Whoever asked may wait no more. It is let go of in its time.
-            drop(tells.send(loci.asks(whom).await));
+            drop(tells.send(had));
+            if let Some(owed) = owed {
+                loci.gives_back(owed).await;
+            }
         };
         let tasks = placing.sanctum.tasks();
         tasks.effect("opus.place", Box::pin(asks));
         told.await.unwrap_or(Err(UNAVAILABLE))
     }
 
-    async fn asks(&self, whom: Whom) -> Result<At, Refusal> {
+    async fn asks(&self, whom: &Whom) -> Result<At, Unplaced> {
         let placing = self.0.placing.as_ref().ok_or(UNAVAILABLE)?;
         let asking = self.known().asking.entry(whom.clone()).or_default().clone();
         let _first = asking.lock().await;
         let _any = placing.turn.read().await;
-        if let Some(at) = self.held(&whom, true) {
+        if let Some(at) = self.held(whom, true) {
             return Ok(at);
         }
-        let node = match &whom {
+        let node = match whom {
             Whom::Left(node) => Some(node.clone()),
             Whom::Athanor(athanor) => {
                 let athanor = *athanor;
                 let store = placing.sanctum.store();
                 let kept = store.read(move |tx| rows::kept(&tx.home::<OpusTables>(), athanor));
-                match kept.await? {
+                match kept.await.map_err(Refusal::from)? {
                     Kept::There(node) => Some(node),
                     Kept::Nowhere => None,
                     Kept::Here => {
@@ -391,9 +430,9 @@ impl Loci {
         let handle = {
             let known = self.known();
             if known.is_over {
-                return Err(UNAVAILABLE);
+                return Err(UNAVAILABLE.into());
             }
-            known.held.get(&whom).map(|held| held.handle.clone())
+            known.held.get(whom).map(|held| held.handle.clone())
         };
         let handle = match handle {
             Some(handle) => handle,
@@ -401,24 +440,55 @@ impl Loci {
         };
         let room = whom.room();
         let placed = placing.places.place(&handle, room, node.as_deref()).await;
-        let Placed { node: at, endpoint } = placed.map_err(|why| match why {
-            NoPlace::Full => FULL,
-            NoPlace::Unavailable => UNAVAILABLE,
-        })?;
+        let owed = |node, is_had| Owed {
+            handle: handle.clone(),
+            node,
+            memory_bytes: room.memory_bytes,
+            is_had,
+        };
+        let Placed { node: at, endpoint } = match placed {
+            Ok(placed) => placed,
+            Err(NoPlace::Full) => return Err(FULL.into()),
+            // It may have been had there for all that, and nobody heard.
+            Err(NoPlace::Unavailable) => {
+                return Err(Unplaced {
+                    why: UNAVAILABLE,
+                    owed: node.map(|node| owed(node, false)),
+                });
+            }
+        };
         if let Whom::Athanor(athanor) = whom
             && node.is_none()
-            && let Err(why) = self.is_on(placing, athanor, &at).await
+            && let Err(why) = self.is_on(placing, *athanor, &at).await
         {
-            // Another place of the home's may be there, or on its way.
-            placing
-                .places
-                .release(&handle, &at, room.memory_bytes, false)
-                .await;
-            return Err(why);
+            let owed = Some(owed(at, true));
+            return Err(Unplaced { why, owed });
         }
-        self.has(&whom, at, handle, endpoint);
+        self.has(whom, at, handle, endpoint);
         placing.more.notify_one();
-        self.held(&whom, true).ok_or(UNAVAILABLE)
+        Ok(self.held(whom, true).ok_or(UNAVAILABLE)?)
+    }
+
+    /// Gives back what nobody here has: the place, and what the home is known by
+    /// at its node where it has no other there.
+    async fn gives_back(&self, owed: Owed) {
+        let Some(placing) = &self.0.placing else {
+            return;
+        };
+        // Whatever else was on its way there has arrived by now, or never does.
+        let _alone = placing.turn.write().await;
+        let last = {
+            let known = self.known();
+            let mut held = known.held.values();
+            held.all(|held| held.node != owed.node)
+        };
+        if last || owed.is_had {
+            let released =
+                placing
+                    .places
+                    .release(&owed.handle, &owed.node, owed.memory_bytes, last);
+            released.await;
+        }
     }
 
     /// Writes down that the disk of `athanor` is on `node`, or refuses it where
@@ -590,7 +660,11 @@ impl Loci {
                     nodes.any(|node| Arc::ptr_eq(&node.locus, it))
                 };
                 told.retain(is_there);
-                let nodes = known.nodes.values().filter(|node| node.locus.has_runs());
+                // The home is on its own Locus by itself, wherever that is, and
+                // stays there once it has no place there.
+                let is_own = |node: &Node| Arc::ptr_eq(&node.locus, &self.0.own);
+                let nodes = known.nodes.values();
+                let nodes = nodes.filter(|node| node.locus.has_runs() && !is_own(node));
                 let is_new = |node: &&Node| !told.iter().any(|it| Arc::ptr_eq(it, &node.locus));
                 let new = nodes.filter(is_new);
                 new.map(|node| (node.locus.clone(), node.ended.clone()))

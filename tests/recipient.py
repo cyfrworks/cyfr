@@ -59,12 +59,11 @@ def session_context(home, owner, service, boot):
     return _lines("cyfr-locus/v1/backends/environment", home, *named, service, boot)
 
 
-def vm_statement(home, athanor, vm, service, boot, generation):
+def vm_statement(home, athanor, vm, service, boot, generation, nonce):
     """What the Locus `service` signs of the VM that `athanor` of `home` has, as an answer's `vm` says it, for its
-    backends service's start `boot` and that opening of the home."""
-    resumed = "true" if vm["resumed"] else "false"
-    return _lines("cyfr-locus/v1/backends/vm", home, athanor, vm["disk_incarnation"], vm["checkpoint_seq"], resumed,
-                  service, boot, generation)
+    backends service's start `boot`, that opening of the home and what it drew for this one question."""
+    return _lines("cyfr-locus/v1/backends/vm", home, athanor, vm["disk_incarnation"], vm["checkpoint_seq"], vm["vm_id"],
+                  service, boot, generation, nonce)
 
 
 def _lines(*fields):

@@ -158,6 +158,7 @@ impl Opus {
     /// every session that ran on it is over with it.
     pub(super) fn restarted(&self, boot: &str) {
         self.loci.restarted(boot);
+        self.held.resumes.restarted(boot);
         self.held.restarted(boot);
     }
 
@@ -471,30 +472,35 @@ impl Opus {
     /// Has each service remove the disk of each athanor that was erased, and each
     /// folder no program keeps. True once none is known to be left.
     async fn clears(&self) -> bool {
-        let erased = self.held.erased();
-        if !self.held.takes_sweep() && erased.is_empty() {
+        if !self.held.takes_sweep() && self.held.erased().is_empty() {
             return true;
         }
         let store = self.sanctum.store();
-        let left = store.read(|tx| loci::rows::left(&tx.home::<OpusTables>()));
+        // Asked in the writer's turn: an athanor whose disk is among what was left
+        // by then is one of those that were erased by then too. What is left after
+        // it has its node be asked again.
+        let left = store.write(Lane::Control, |tx| {
+            Ok::<_, Refusal>(loci::rows::left(&tx.home::<OpusTables>())?)
+        });
         let Ok(left) = left.await else {
             return false;
         };
+        let erased = self.held.erased();
         let mut is_clear = true;
         if self.locus.backends().is_ok() {
             is_clear &= self.clears_at(&self.locus, &erased).await;
         }
-        for node in left {
-            let is_node_clear = match self.loci.node(&node).await {
+        for left in left {
+            let is_node_clear = match self.loci.node(&left.node).await {
                 Ok(at) => self.clears_at(&at, &erased).await,
                 Err(_) => false,
             };
             is_clear &= is_node_clear;
             if is_node_clear {
                 let told = store.write(Lane::Control, move |tx| {
-                    loci::rows::is_clear(&tx.home::<OpusTables>(), &node)
+                    loci::rows::is_clear(&tx.home::<OpusTables>(), &left)
                 });
-                is_clear &= told.await.is_ok();
+                is_clear &= told.await.is_ok_and(|is_all| is_all);
             }
         }
         // A disk is with one of them, and nothing says any more with which.
