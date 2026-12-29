@@ -93,7 +93,7 @@ func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, er
 		if err != nil {
 			return nil, err
 		}
-		reply, err := protocol.HomesReply(d.homes, id, &req)
+		reply, err := protocol.HomesReply(d.homes, id, "runtime", &req)
 		if refused, isRefusal := reply.(protocol.ErrorReply); isRefusal {
 			return nil, &keeperclient.Refusal{Code: refused.Code}
 		}

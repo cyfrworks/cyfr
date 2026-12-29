@@ -403,12 +403,12 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 	// release (frozen at its end, within its allowance's time, as it was).
 	chargedAt := now()
 	k.s.mu.Lock()
-	chargeA := k.s.ledger.Report("backends", 0, chargedAt).Used
+	chargeA := k.s.ledger.Report("backends", 0, nil, chargedAt).Used
 	k.s.mu.Unlock()
 	othersCharged := func() uint64 {
 		k.s.mu.Lock()
 		defer k.s.mu.Unlock()
-		used := k.s.ledger.Report("backends", 0, chargedAt).Used
+		used := k.s.ledger.Report("backends", 0, nil, chargedAt).Used
 		select {
 		case <-mA.done:
 		default:

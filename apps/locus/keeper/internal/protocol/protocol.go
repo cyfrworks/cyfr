@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 14` and a `type`.
+// one JSON object per line, each carrying `"v": 15` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,49 +15,49 @@
 //
 // Client to keeper:
 //
-//	{"v":14,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":14,"type":"drop","place":…}
-//	{"v":14,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":14,"type":"rest","place":…,"rests":…}
-//	{"v":14,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":14,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":14,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":14,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":14,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":14,"type":"pool","id":…,"pool":…}
-//	{"v":14,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":14,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":14,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":14,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":14,"type":"home_list","id":…,"after":…}
-//	{"v":14,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":14,"type":"report","id":…,"after":…}
-//	{"v":14,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":14,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":14,"type":"identity","id":…}
-//	{"v":14,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":15,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":15,"type":"drop","place":…}
+//	{"v":15,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":15,"type":"rest","place":…,"rests":…}
+//	{"v":15,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":15,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":15,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":15,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":15,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":15,"type":"pool","id":…,"pool":…}
+//	{"v":15,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":15,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":15,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":15,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":15,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":15,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":15,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":15,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":15,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":15,"type":"identity","id":…}
+//	{"v":15,"type":"home_key","id":…,"home_id":…,"service":…}
 //
 // Keeper to client:
 //
-//	{"v":14,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":14,"type":"assigned","id":…}
-//	{"v":14,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":14,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":14,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":14,"type":"give_way","place":…}
-//	{"v":14,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":14,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":14,"type":"released","spawn_id":…}
-//	{"v":14,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":14,"type":"home_made","id":…,"uid":…}
-//	{"v":14,"type":"home_measured","id":…,"bytes":…}
-//	{"v":14,"type":"home_retired","id":…}
-//	{"v":14,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":14,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":14,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":14,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":14,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":14,"type":"home_keyed","id":…,"key":…}
+//	{"v":15,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":15,"type":"assigned","id":…}
+//	{"v":15,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":15,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":15,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":15,"type":"give_way","place":…}
+//	{"v":15,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":15,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":15,"type":"released","spawn_id":…}
+//	{"v":15,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":15,"type":"home_made","id":…,"uid":…}
+//	{"v":15,"type":"home_measured","id":…,"bytes":…}
+//	{"v":15,"type":"home_retired","id":…}
+//	{"v":15,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":15,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":15,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":15,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":15,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":15,"type":"home_keyed","id":…,"key":…}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -355,21 +355,23 @@
 // holds no pack. A keeper given no --kept-homes, and a role whose spawns
 // keep no home, refuse every packs request as CodeUnavailable.
 //
-// The role that serves homes (`--homes <role>:<folder>`) alone asks who this
-// Locus is and what a home is known by (package locushomes). An `identity`
-// is answered `identified` with the name the homes know the Locus by and the
-// seed of its TLS certificate's key. A `home_key` names a home by its own id,
-// `home_id`, and the `service` it is served by, and is answered `home_keyed`
-// with the key the two have, derived from the home's secret, which never
-// leaves the keeper; a home without a file, or with one that is not as it
-// should be, is refused as CodeUnknownHome, and one whose file this machine
-// could not read as CodeUnavailable. The file is read at each request, so a home
-// taken away is unknown from then on. Any other role's are refused as
-// CodeUnavailable. A `place` and an `assign` of an athanor whose home is unknown
-// so are refused as CodeUnknownHome too, and so are a `spawn` naming a place of a
-// home that is known no more, whose spawns the keeper ends, and a
-// `home_measure`, a `home_reset` and a `home_retire` that need such a home's
-// person's VM.
+// A keeper that has homes (`--homes <role>:<folder>`, package locushomes) runs
+// everything for one of them. A `home_key` asks what the role that sends it
+// knows a home by: it names the home by its own id, `home_id`, and, for a role
+// told apart by an id of its own, that `service`, and is answered `home_keyed`
+// with the key made for that role from the home's secret, which never leaves the
+// keeper. A home without a file, or with one that is not as it should be, is
+// refused as CodeUnknownHome, and one whose file this machine could not read as
+// CodeUnavailable. The file is read at each request, so a home taken away is
+// unknown from then on. An `identity`, of the role homes make their streams to
+// alone, is answered `identified` with the name they know the Locus by and the
+// seed of its TLS certificate's key.
+//
+// There an athanor is called by its home's id, a slash and what the home knows
+// it as, and every request that names one is refused as CodeUnknownHome where
+// that home is unknown, a `spawn` in a place of a home that is known no more
+// among them: the keeper ends that home's spawns. A `home_list` and a `report`
+// name the home they are of by `home_id`, and hold nothing of another's.
 //
 // The client's environment carries ChannelEnv, the name /proc/self/fd/3
 // links to for the channel socket (`socket:[inode]`), so a client whose
@@ -396,7 +398,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 14
+const Version = 15
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -853,8 +855,9 @@ type Request struct {
 	Data     *string `json:"data,omitempty"`
 	// Packs names the generation a spawn's space binds.
 	Packs *SpawnPacks `json:"packs,omitempty"`
-	// HomeID and Service are whose key a home_key asks for: a home by its
-	// own id, and the service it is served by.
+	// HomeID is whose key a home_key asks for, and whose a home_list and a
+	// report are, by the home's own id. Service is the id of the role that a
+	// home_key is for, where it has one.
 	HomeID  string `json:"home_id,omitempty"`
 	Service string `json:"service,omitempty"`
 
@@ -1126,14 +1129,17 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			return nil, refuse(err.Error())
 		}
 	case TypeHomeList:
-		if !req.only("id", "after") {
-			return nil, refuse("home_list carries only id and after")
+		if !req.only("id", "after", "home_id") {
+			return nil, refuse("home_list carries only id, after and home_id")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())
 		}
 		if req.present["after"] && !home.ValidID(req.After.ID()) {
 			return nil, refuse("after must be a kept home's id")
+		}
+		if err := validateHomeID(&req); err != nil {
+			return nil, refuse(err.Error())
 		}
 	case TypeDiskRemove:
 		if !req.only("id", "athanor") {
@@ -1146,14 +1152,17 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			return nil, refuse("athanor must match " + athanorPattern.String())
 		}
 	case TypeReport:
-		if !req.only("id", "after") {
-			return nil, refuse("report carries only id and after")
+		if !req.only("id", "after", "home_id") {
+			return nil, refuse("report carries only id, after and home_id")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())
 		}
 		if _, ok := req.After.Rev(); !ok {
 			return nil, refuse(fmt.Sprintf("after must be a whole number within 0..%d", uint64(MaxRev)))
+		}
+		if err := validateHomeID(&req); err != nil {
+			return nil, refuse(err.Error())
 		}
 	case TypePacksHold:
 		if !req.only("id", "athanor", "lifetime", "digest") {
@@ -1203,7 +1212,7 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		if !locusstream.HomeID(req.HomeID) {
 			return nil, refuse("home_id must be a home's id")
 		}
-		if !servicePattern.MatchString(req.Service) {
+		if req.present["service"] && !servicePattern.MatchString(req.Service) {
 			return nil, refuse("service must match " + servicePattern.String())
 		}
 	default:
@@ -1241,6 +1250,14 @@ func validateWhose(req *Request) error {
 	}
 	if req.present["subject"] && !idPattern.MatchString(req.Subject) {
 		return errors.New("subject must match " + idPattern.String())
+	}
+	return nil
+}
+
+// validateHomeID checks the home a request is of, where it names one.
+func validateHomeID(req *Request) error {
+	if req.present["home_id"] && !locusstream.HomeID(req.HomeID) {
+		return errors.New("home_id must be a home's id")
 	}
 	return nil
 }

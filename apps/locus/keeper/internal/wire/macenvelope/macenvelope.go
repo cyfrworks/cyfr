@@ -511,21 +511,30 @@ func (e Envelope) VerifyHeader(key Key, m Message, bodyHash, mac string) bool {
 	return ok && equal(EncodeURL(expected), mac)
 }
 
-// VerifyAt reads header as one of e's and verifies it with key at now
-// (Unix ms): Parse's error first (ErrUnknownVersion, ErrMalformed), then
-// ErrOutsideWindow for a ts further than windowMs from now either side (at
-// windowMs it verifies), then ErrBadMAC for a MAC that is not key's. It is
-// the one verify of every wire whose envelope signs a ts, each passing its
-// own window; the body is the caller's to check against the parsed hash
-// (VerifyBody). The zero Key verifies nothing. e must have an Integer
-// field ts.
-func (e Envelope) VerifyAt(key Key, header string, now, windowMs int64) (Parsed, error) {
+// ReadAt reads header as one of e's at now (Unix ms), and answers what it says,
+// which nobody vouches for: Parse's error first (ErrUnknownVersion,
+// ErrMalformed), then ErrOutsideWindow for a ts further than windowMs from now
+// either side (at windowMs it reads). Whose key it is to verify with is what it
+// is read for. e must have an Integer field ts.
+func (e Envelope) ReadAt(header string, now, windowMs int64) (Parsed, error) {
 	p, err := e.Parse(header)
 	if err != nil {
 		return Parsed{}, err
 	}
 	if d := int64(p.Message["ts"].(uint64)) - now; d < -windowMs || d > windowMs {
 		return Parsed{}, ErrOutsideWindow
+	}
+	return p, nil
+}
+
+// VerifyAt reads header as ReadAt does and verifies it with key: ErrBadMAC, last,
+// for a MAC that is not key's. It is the one verify of every wire whose envelope
+// signs a ts, each passing its own window; the body is the caller's to check
+// against the parsed hash (VerifyBody). The zero Key verifies nothing.
+func (e Envelope) VerifyAt(key Key, header string, now, windowMs int64) (Parsed, error) {
+	p, err := e.ReadAt(header, now, windowMs)
+	if err != nil {
+		return Parsed{}, err
 	}
 	if !e.VerifyHeader(key, p.Message, p.BodyHash, p.MAC) {
 		return Parsed{}, ErrBadMAC

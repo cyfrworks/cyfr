@@ -1494,7 +1494,7 @@ func (s *server) handleHomes(c *client, req *protocol.Request) {
 		return
 	}
 	go func() {
-		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, req)
+		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, c.role.spec.Name, req)
 		if err != nil {
 			s.homes.lock()
 			s.tells(req.HomeID, err)

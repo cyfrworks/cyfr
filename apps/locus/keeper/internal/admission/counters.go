@@ -281,12 +281,14 @@ func (cs *counters) sweep(now time.Time) {
 	}
 }
 
-// report is the role's counters past after, by rev, at most
-// ReportCounters, and the last one's rev when more follow.
-func (cs *counters) report(role string, after uint64) ([]Counter, uint64) {
+// report is the role's counters past after of the athanors that of says are
+// asked about, all of them for nil, by rev, at most ReportCounters, and the last
+// one's rev when more follow. Any other's are in no page of it, so that a page
+// is empty only where nothing follows.
+func (cs *counters) report(role string, after uint64, of func(athanor string) bool) ([]Counter, uint64) {
 	var page []Counter
 	for _, c := range cs.held {
-		if c.role == role && c.Rev > after {
+		if c.role == role && c.Rev > after && (of == nil || of(c.Athanor)) {
 			page = append(page, c.Counter)
 		}
 	}

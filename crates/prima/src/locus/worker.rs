@@ -22,6 +22,9 @@ use crate::seal::{self, IV_BYTES, Unsealable};
 use crate::secret::{Secret, eq_ct};
 
 pub(super) const LABEL: &str = "cyfr-locus/v1/runtime";
+/// What the keys of the two other roles are derived over.
+const BUILDS: &str = "cyfr-locus/v1/builds";
+const BACKENDS: &str = "cyfr-locus/v1/backends";
 pub(super) const ASSIGN: &str = "cyfr-locus/v1/runtime/assign";
 pub(super) const DISPATCH_SEAL: &str = "cyfr-locus/v1/runtime/dseal";
 pub(super) const ATTEMPT_CALL: &str = "cyfr-locus/v1/runtime/call";
@@ -79,7 +82,9 @@ impl Attempt {
     }
 }
 
-/// The secret every runtime key of a home comes from.
+/// The secret a home and its Locus share, which every key between the two comes
+/// from. The home and the keeper alone hold it: each role of the Locus is given
+/// the one key made for it.
 pub struct Root(Key);
 
 impl Root {
@@ -99,6 +104,18 @@ impl Root {
     /// The one secret the worker service `service` holds.
     pub fn worker_key(&self, service: &str) -> Result<WorkerKey, InvalidField> {
         mac::derive(&self.0, LABEL, &[Field::Text(service)]).map(WorkerKey)
+    }
+
+    /// What the builds role holds of the home: a request to it is signed with
+    /// this.
+    pub fn builds_key(&self) -> Key {
+        self.named(BUILDS)
+    }
+
+    /// What the backends role holds of the home: each key of the two's comes
+    /// from this.
+    pub fn backends_key(&self) -> Key {
+        self.named(BACKENDS)
     }
 
     /// The two keys the runner of `attempt` holds.

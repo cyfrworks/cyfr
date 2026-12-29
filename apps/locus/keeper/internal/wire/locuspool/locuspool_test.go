@@ -373,7 +373,7 @@ func TestEveryPoolRefusalIsAnsweredWithItsStatus(t *testing.T) {
 	reasons := map[string]error{
 		"unknown_version": macenvelope.ErrUnknownVersion, "malformed": macenvelope.ErrMalformed,
 		"outside_window": ErrOutsideWindow, "bad_mac": ErrBadMAC, "version": ErrVersion,
-		"declared": ErrDeclared, "read": ErrRead,
+		"declared": ErrDeclared, "read": ErrRead, "unknown_home": ErrUnknownHome,
 	}
 	for _, c := range w.Listener {
 		if !c.HTTP {

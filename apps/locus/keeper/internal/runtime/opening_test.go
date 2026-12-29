@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
@@ -201,7 +202,7 @@ func TestAnOpeningIsNotHeardAgainOnceItWasSilentForTooLong(t *testing.T) {
 	if o.hears() || o.silentFor() != endsAfter {
 		t.Fatal("a home silent for too long is heard")
 	}
-	if first := sinceStart(); sinceStart() < first {
+	if first := homekeys.SinceStart(); homekeys.SinceStart() < first {
 		t.Fatal("the machine's time goes back")
 	}
 }

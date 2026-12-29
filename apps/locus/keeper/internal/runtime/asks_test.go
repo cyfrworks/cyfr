@@ -170,28 +170,30 @@ func (k *reportingKeeper) Ask(ctx context.Context, req protocol.Request) (any, e
 	return k.Keeper.Ask(ctx, req)
 }
 
-// A home asks what its runs used of the machine after the rev it names, and
-// hears of its own athanors and of the fresh runners, which are nobody's:
-// nothing of another home's. It goes on from the rev the keeper says, though
-// all of a page was another's.
+// A home asks what its runs used of the machine after the rev it names: the
+// keeper is asked for that home's report alone, whatever the home said, and what
+// it says is the home's answer.
 func TestAHomeHearsWhatItsOwnRunsUsedAlone(t *testing.T) {
-	var asked []uint64
+	type question struct {
+		home  string
+		after uint64
+	}
+	var asked []question
 	report := protocol.Report{Boot: strings.Repeat("a", 32), Budget: 5, Work: 4, Floor: 3, Used: 2, Wall: "given", Next: 9}
 	var refuse error
 	r := startService(t, func(o *ServiceOptions) {
 		o.Keeper = &reportingKeeper{Keeper: o.Keeper, answer: func(req protocol.Request) (any, error) {
 			after, _ := req.After.Rev()
-			asked = append(asked, after)
+			asked = append(asked, question{req.HomeID, after})
 			return protocol.NewReported("r", report), refuse
 		}}
 	})
-	other := runtimetest.Start(t)
 	counter := func(rev uint64, athanor string) protocol.Counter {
 		return protocol.Counter{Rev: rev, Day: "2026-12-29", Kind: "run", Athanor: athanor, Bytes: rev}
 	}
 	warm := counter(3, "")
 	warm.Kind = "warm"
-	report.Counters = []protocol.Counter{counter(1, r.host.ID("ath_a")), counter(2, other.ID("ath_a")), warm, counter(4, r.host.ID("ath_b"))}
+	report.Counters = []protocol.Counter{counter(1, r.host.ID("ath_a")), warm, counter(4, r.host.ID("ath_b"))}
 	read := func() locuspool.Report {
 		t.Helper()
 		status, answer := askOver(t, r.stream, "pool", []byte(`{"v":2,"after":7}`))
@@ -212,11 +214,7 @@ func TestAHomeHearsWhatItsOwnRunsUsedAlone(t *testing.T) {
 	}
 	equal(t, "whose the counters are", athanors, []string{r.host.ID("ath_a"), "", r.host.ID("ath_b")})
 	equal(t, "the rest of the report", []any{got.Budget, got.Work, got.Floor, got.Used, got.Wall, got.Next}, []any{uint64(5), uint64(4), uint64(3), uint64(2), "given", uint64(9)})
-	report.Counters = report.Counters[1:2]
-	if got := read(); len(got.Counters) != 0 || got.Next != 9 {
-		t.Fatalf("a page of another home's reads %+v", got)
-	}
-	equal(t, "what the keeper was asked after", asked, []uint64{7, 7})
+	equal(t, "what the keeper was asked", asked, []question{{r.host.Home, 7}})
 	refuse = &keeperclient.Refusal{Code: protocol.CodeInternal}
 	for body, want := range map[string]string{
 		`{"v":2,"after":7}`: "503 " + unavailableAnswer, `{"v":1,"after":7}`: `400 {"v":4,"error":"unknown_version"}`,

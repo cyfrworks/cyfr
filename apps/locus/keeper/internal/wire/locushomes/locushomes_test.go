@@ -39,9 +39,11 @@ func TestTheFilesAreTheVectors(t *testing.T) {
 		} `json:"homes"`
 		HomesRefused []refused `json:"homes_refused"`
 		Keys         struct {
-			SecretHex string `json:"secret_hex"`
-			Service   string `json:"service"`
-			WorkerHex string `json:"worker_hex"`
+			SecretHex   string `json:"secret_hex"`
+			Service     string `json:"service"`
+			WorkerHex   string `json:"worker_hex"`
+			BuildsHex   string `json:"builds_hex"`
+			BackendsHex string `json:"backends_hex"`
 		} `json:"keys"`
 		Identity struct {
 			SeedHex    string `json:"seed_hex"`
@@ -69,10 +71,14 @@ func TestTheFilesAreTheVectors(t *testing.T) {
 		}
 	}
 	root, _ := macenvelope.DecodeRoot(v.Keys.SecretHex)
-	if key := WorkerKey(root, v.Keys.Service); hexOf(key) != v.Keys.WorkerHex {
-		t.Error("the worker key is another")
+	for role, of := range map[string]struct{ service, hex string }{
+		"runtime": {v.Keys.Service, v.Keys.WorkerHex}, "builds": {"", v.Keys.BuildsHex}, "backends": {"", v.Keys.BackendsHex},
+	} {
+		if key := RoleKey(root, role, of.service); hexOf(key) != of.hex {
+			t.Errorf("the %s role's key is another", role)
+		}
 	}
-	if !WorkerKey(root, "a service").Zero() {
+	if !RoleKey(root, "runtime", "a service").Zero() {
 		t.Error("an id no service has has a key")
 	}
 
@@ -164,6 +170,23 @@ func TestALocusDrawsItsIdentityOnce(t *testing.T) {
 	entries, err := os.ReadDir(f.identity())
 	if err != nil || len(entries) != 1 {
 		t.Errorf("%d files beside the seed (%v)", len(entries), err)
+	}
+}
+
+// An athanor is called by its home here, so that no two homes have one, and
+// nothing that no home's id begins is taken for one of a home's.
+func TestAnAthanorIsCalledByItsHome(t *testing.T) {
+	const home = "abcdefghijklmnop"
+	if of, local := Of(In(home, "ath_a")); of != home || local != "ath_a" {
+		t.Errorf("its home is %q, which knows it as %q", of, local)
+	}
+	if of, local := Of(In(home, "qrstuvwxyz234567/ath_a")); of != home || local != "qrstuvwxyz234567/ath_a" {
+		t.Errorf("one that names another home is of %q, as %q", of, local)
+	}
+	for _, other := range []string{"", "ath_a", "/", "/ath_a", home, home + "/", "../ath_a", "..", "ABCDEFGHIJKLMNOP/ath_a", "abcdefghijklmno/ath_a", home + "x/ath_a"} {
+		if of, local := Of(other); of != "" || local != other {
+			t.Errorf("%q is of %q, as %q", other, of, local)
+		}
 	}
 }
 

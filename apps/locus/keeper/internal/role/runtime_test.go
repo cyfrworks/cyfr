@@ -49,7 +49,7 @@ func playKeeper(t *testing.T, keeper net.Conn, size int, folder locushomes.Folde
 			case protocol.TypePool:
 				reply = protocol.NewPoolReply(req.ID, req.Pool, size, size, 0)
 			case protocol.TypeIdentity, protocol.TypeHomeKey:
-				reply, _ = protocol.HomesReply(folder, id, req)
+				reply, _ = protocol.HomesReply(folder, id, "runtime", req)
 			default:
 				continue
 			}

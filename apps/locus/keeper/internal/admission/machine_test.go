@@ -63,7 +63,7 @@ func TestAFirstSessionInAVMReservesItsAllowanceAndTheVMsOwn(t *testing.T) {
 	}
 	// The person's counters are the session's guest reading and the VM's
 	// own, its charge less that reading: together the VM's charge.
-	if r := l.Report("backends", 0, at(12.5)); r.Used != 450*mib {
+	if r := l.Report("backends", 0, nil, at(12.5)); r.Used != 450*mib {
 		t.Fatalf("the report's used %d, want the VM's reading", r.Used)
 	} else {
 		got := map[string]uint64{}
@@ -499,7 +499,7 @@ func TestTheLedgerOfAPersonsVMBesideTheFloor(t *testing.T) {
 				sum += l.charge(e, at(s))
 			}
 		}
-		r := l.Report("backends", 0, at(s))
+		r := l.Report("backends", 0, nil, at(s))
 		var counted uint64
 		for _, c := range r.Counters {
 			counted += c.Bytes
@@ -626,12 +626,12 @@ func TestAComputersDayMeasuresItsUseNotItsStartsRoom(t *testing.T) {
 	admitted(t, l.Place(a, at(0)), a)
 	l.Spawned(m, at(0))
 	l.Spawned(a, at(0))
-	l.Report("backends", 0, at(0))
+	l.Report("backends", 0, nil, at(0))
 	l.Read(a, 90*mib, false, 0, at(1))
 	l.Read(m, 200*mib, false, 0, at(1))
 	l.Read(m, 200*mib, false, 0, at(2))
 	var found bool
-	for _, c := range l.Report("backends", 0, at(2)).Counters {
+	for _, c := range l.Report("backends", 0, nil, at(2)).Counters {
 		if c.Kind == ComputerKind {
 			found = true
 			if c.MiBMs != 110*1000 || c.MeasuredMs != 1000 || c.PeakBytes != 110*mib {
@@ -658,7 +658,7 @@ func TestAnEndingComputersCounterHoldsItsChargeUntilItsRelease(t *testing.T) {
 	l.Read(m, 900*mib, false, 0, at(21))
 	l.Ending(m, at(22))
 	l.Drop(a, at(23))
-	r := l.Report("backends", 0, at(24))
+	r := l.Report("backends", 0, nil, at(24))
 	var sum uint64
 	for _, c := range r.Counters {
 		sum += c.Bytes

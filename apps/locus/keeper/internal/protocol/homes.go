@@ -10,10 +10,10 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
-// HomesReply is the reply to req, an identity or a home_key, of a keeper
-// whose Locus is id and whose homes have their files in f, and why a file did
-// not read, for the keeper's log.
-func HomesReply(f locushomes.Folder, id locushomes.Identity, req *Request) (any, error) {
+// HomesReply is the reply to req, an identity or a home_key of the role of
+// that name, of a keeper whose Locus is id and whose homes have their files in
+// f, and why a file did not read, for the keeper's log.
+func HomesReply(f locushomes.Folder, id locushomes.Identity, role string, req *Request) (any, error) {
 	if req.Type == TypeIdentity {
 		seed := id.Seed()
 		return NewIdentified(req.ID, id.Name, hex.EncodeToString(seed[:])), nil
@@ -27,6 +27,6 @@ func HomesReply(f locushomes.Folder, id locushomes.Identity, req *Request) (any,
 	case err != nil:
 		return NewError(req.ID, "", CodeUnavailable), err
 	}
-	key := locushomes.WorkerKey(secret, req.Service)
+	key := locushomes.RoleKey(secret, role, req.Service)
 	return NewHomeKeyed(req.ID, string(key.AppendHex(nil))), nil
 }

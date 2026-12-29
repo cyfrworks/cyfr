@@ -14,12 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
-	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 const (
@@ -29,15 +28,6 @@ const (
 	// maxOfOneHost is how many of them may be of one address, so that no
 	// neighbour keeps every home out.
 	maxOfOneHost = 16
-	// knownEvery is how often a home that is here is asked after again: one
-	// whose file is gone has nothing here within 5 seconds.
-	knownEvery = 4 * time.Second
-	// knownAgain is how soon it is asked after again where the keeper did not
-	// say. What the keeper last said is good for endsAfter: nobody is here for
-	// longer than that on a word that was not said again.
-	knownAgain = time.Second
-	// askedWithin is how long the keeper has to say what a home is known by.
-	askedWithin = 4 * time.Second
 	// looksEvery is how often an opening's silence is looked at at the most:
 	// a machine that slept shows by then.
 	looksEvery = time.Second
@@ -46,9 +36,6 @@ const (
 	maxUntaken  = 64
 	untakenKept = 10 * time.Minute
 )
-
-// errUnknownHome is a home this Locus has not, or no more.
-var errUnknownHome = errors.New("runtime: no such home")
 
 // Homes are the homes the service runs for, each by the one stream it makes:
 // they take a home's connection, hold its hello to the key its file gives,
@@ -66,11 +53,10 @@ type Homes struct {
 	tls     *tls.Config
 	log     Logger
 	ctx     context.Context
-	// The tests' own: the clock (sinceStart), how often a home is asked after
-	// (knownEvery, knownAgain) and what answers a home (Service.Serve).
-	clock                  func() time.Duration
-	knownEvery, knownAgain time.Duration
-	serve                  func(*Opening, *stream.Asked)
+	// keys are what the homes are known by here, whose clock is the openings'
+	// too, and serve what answers a home (Service.Serve), or a test's.
+	keys  *homekeys.Keys
+	serve func(*Opening, *stream.Asked)
 
 	mu        sync.Mutex
 	homes     map[string]*home
@@ -124,7 +110,7 @@ func NewHomes(ctx context.Context, service *Service, keeper Keeper, log Logger) 
 	if err != nil {
 		return nil, fmt.Errorf("runtime: %w", err)
 	}
-	h := &Homes{service: service, keeper: keeper, tls: config, log: log, clock: sinceStart, knownEvery: knownEvery, knownAgain: knownAgain, serve: service.Serve, ctx: ctx,
+	h := &Homes{service: service, keeper: keeper, tls: config, log: log, keys: homekeys.New(keeper, service.o.ServiceID), serve: service.Serve, ctx: ctx,
 		homes: map[string]*home{}, strangers: map[string]int{}, untaken: map[refusal]time.Duration{}}
 	if service.o.homes != nil {
 		service.o.homes(h)
@@ -193,7 +179,7 @@ func (h *Homes) entered(from string) {
 func (h *Homes) news(home, why string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	now := h.clock()
+	now := h.keys.Clock()
 	for it, met := range h.untaken {
 		if now-met >= untakenKept {
 			delete(h.untaken, it)
@@ -259,14 +245,9 @@ func (h *Homes) take(raw net.Conn, from string) {
 		refuse(locusstream.UnknownVersion)
 		return
 	}
-	said := h.clock()
-	key, err := h.keyOf(ctx, hello.Home)
-	if err == nil && ctx.Err() != nil {
-		// The keeper held it for longer than a hello has.
-		err = ctx.Err()
-	}
+	known, err := h.keys.Of(ctx, hello.Home)
 	switch {
-	case errors.Is(err, errUnknownHome):
+	case errors.Is(err, homekeys.ErrUnknown):
 		refuse(locusstream.UnknownHome)
 		return
 	case err != nil:
@@ -274,12 +255,12 @@ func (h *Homes) take(raw net.Conn, from string) {
 			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
 		}
 		return
-	case !hello.IsOf(key, exporter):
+	case !hello.IsOf(known.Key, exporter):
 		refuse(locusstream.BadMAC)
 		return
 	}
 	greeted()
-	o, why, err := h.welcomed(ctx, hello, key, said)
+	o, why, err := h.welcomed(ctx, hello, known)
 	switch {
 	case err != nil:
 		if h.news(hello.Home, "not in time") {
@@ -294,36 +275,11 @@ func (h *Homes) take(raw net.Conn, from string) {
 	h.stream(conn, o)
 }
 
-// keyOf is the key home and this service have, as the keeper reads it from
-// the home's file now. The keeper has askedWithin to say it, and a while longer
-// where it holds whoever asks (keeperclient.ChannelWriteBound).
-func (h *Homes) keyOf(ctx context.Context, home string) (macenvelope.Key, error) {
-	ctx, cancel := context.WithTimeout(ctx, askedWithin)
-	defer cancel()
-	reply, err := h.keeper.Ask(ctx, protocol.Request{Type: protocol.TypeHomeKey, HomeID: home, Service: h.service.o.ServiceID})
-	var refused *keeperclient.Refusal
-	switch {
-	case errors.As(err, &refused) && refused.Code == protocol.CodeUnknownHome:
-		return macenvelope.Key{}, errUnknownHome
-	case err != nil:
-		return macenvelope.Key{}, err
-	}
-	keyed, ok := reply.(protocol.HomeKeyed)
-	if !ok {
-		return macenvelope.Key{}, errors.New("the keeper answered with another reply")
-	}
-	key, ok := macenvelope.DecodeRoot(string(keyed.Key))
-	if !ok {
-		return macenvelope.Key{}, errors.New("the keeper gave no key")
-	}
-	return key, nil
-}
-
 // welcomed is the opening a hello that verified is of, or why the hello is
 // not taken, or ctx's error where what was before it had not ended by then.
-// Everything of an earlier opening ends first. said is when the keeper was
-// asked for key.
-func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, key macenvelope.Key, said time.Duration) (*Opening, locusstream.Unwelcome, error) {
+// Everything of an earlier opening ends first. known is what the hello was held
+// to.
+func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known homekeys.Known) (*Opening, locusstream.Unwelcome, error) {
 	h.mu.Lock()
 	it := h.homes[hello.Home]
 	if it == nil {
@@ -347,8 +303,8 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, key macen
 		switch {
 		case fenced.TakesOver:
 			h.endOpening(it, "a later one is here")
-		case !o.worker.Equal(key):
-			h.endOpening(it, knownByAnother)
+		case !o.worker.Equal(known.Key):
+			h.endOpening(it, homekeys.Another)
 		case o.hears():
 			return o, "", nil
 		default:
@@ -362,12 +318,12 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, key macen
 			return nil, "", ctx.Err()
 		}
 	}
-	o := NewOpening(h.ctx, hello.Home, next, key, h.clock)
+	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
 	o.reports = it.reports
 	h.service.begins(o)
 	it.opening, it.ended = o, nil
 	go h.listens(it, o)
-	go h.knows(it, o, said)
+	go h.knows(it, o, known)
 	h.log.Info("%s is here, opening %d", o.Home, o.Of.Generation)
 	return o, "", nil
 }
@@ -388,11 +344,8 @@ func (h *Homes) answers(o *Opening, a *stream.Asked) {
 	h.serve(o, a)
 }
 
-// Why an opening is ended.
-const (
-	tooSilent      = "nothing was heard of the home for too long"
-	knownByAnother = "the home is known by another key"
-)
+// tooSilent is why an opening is ended that was not heard of.
+const tooSilent = "nothing was heard of the home for too long"
 
 // endOpening ends it's opening and everything it runs; it's turn is its
 // caller's.
@@ -460,62 +413,10 @@ func (h *Homes) listens(it *home, o *Opening) {
 	}
 }
 
-// knows ends o once its home has no file here, or one that says another key
-// or is not as it should be, and itself with o. A keeper that does not answer,
-// or could not read the file, says nothing of the home, and is asked again
-// sooner. What it last said, as it was asked at said, is good for endsAfter,
-// which is timed here whatever the keeper does: it may hold whoever asks it
-// longer than they have, as while it does not read its channel, and is asked
-// once at a time.
-func (h *Homes) knows(it *home, o *Opening, said time.Duration) {
-	type word struct {
-		asked time.Duration
-		key   macenvelope.Key
-		err   error
-	}
-	words, asking := make(chan word, 1), false
-	ask := time.NewTimer(h.knownEvery)
-	defer ask.Stop()
-	for {
-		why := ""
-		left := endsAfter - (h.clock() - said)
-		if left <= 0 {
-			why = "nobody could say for too long that the home is known here"
-		} else {
-			select {
-			case <-ask.C:
-				if !asking {
-					asking = true
-					go func() {
-						asked := h.clock()
-						key, err := h.keyOf(o.ctx, o.Home)
-						words <- word{asked, key, err}
-					}()
-				}
-			case w := <-words:
-				asking = false
-				switch {
-				case errors.Is(w.err, errUnknownHome):
-					why = "the home's file is gone, or not as it should be"
-				case w.err != nil:
-					ask.Reset(h.knownAgain)
-				case !o.worker.Equal(w.key):
-					why = knownByAnother
-				case h.clock()-said >= endsAfter:
-					// It came once the opening's time was over, which it does not
-					// begin again: the next look ends it.
-				default:
-					said = w.asked
-					ask.Reset(h.knownEvery)
-				}
-			case <-time.After(min(left, looksEvery)):
-			case <-o.ctx.Done():
-				return
-			}
-		}
-		if why != "" {
-			h.ends(it, o, why, true)
-			return
-		}
+// knows ends o once its home is known here no more as it was when o was welcomed
+// (homekeys.Keys.Until), and itself with o.
+func (h *Homes) knows(it *home, o *Opening, known homekeys.Known) {
+	if why := h.keys.Until(o.ctx, o.Home, known); why != "" {
+		h.ends(it, o, why, true)
 	}
 }

@@ -44,7 +44,7 @@ func idleFor(t *testing.T, d time.Duration) {
 func (k *vmKeeper) usedNow() uint64 {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	return k.s.ledger.Report("backends", 0, now()).Used
+	return k.s.ledger.Report("backends", 0, nil, now()).Used
 }
 
 // A person's VM outlives their last session: a turn that starts after it

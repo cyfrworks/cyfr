@@ -4,8 +4,12 @@
 // Package locushomes is the files a Locus has with the homes it runs for,
 // in the one folder it is given (Folder): a file for each home, which
 // whoever makes the home writes; the seed the Locus draws once, for itself;
-// and the file the homes know it by. contracts/vectors/locus_homes.json
-// holds it to them. The keeper alone reads a home's file and the seed.
+// and the file that says who it is, which it alone writes.
+// contracts/vectors/locus_homes.json holds it to them. The keeper alone reads
+// a home's file and the seed.
+//
+// It is also how what is of a home is named here: an athanor by its home's id
+// before its own (In), so that no two homes have one athanor.
 package locushomes
 
 import (
@@ -38,9 +42,8 @@ const (
 	// maxLoci is how many Loci the public file may name.
 	maxLoci = 64
 
-	runtimeLabel = "cyfr-locus/v1/runtime"
-	tlsLabel     = "cyfr-locus/v1/identity/tls"
-	idLabel      = "cyfr-locus/v1/identity/id"
+	tlsLabel = "cyfr-locus/v1/identity/tls"
+	idLabel  = "cyfr-locus/v1/identity/id"
 )
 
 var (
@@ -97,16 +100,35 @@ func readHex(text string) (macenvelope.Key, bool) {
 	return macenvelope.DecodeRoot(text)
 }
 
-// WorkerKey is the key of the home whose secret is root for the service it
-// is served by (contracts/vectors/worker_auth.json's worker key), the zero
-// Key for an id no service has.
-func WorkerKey(root macenvelope.Key, service string) macenvelope.Key {
-	key, err := macenvelope.DeriveFields(root, runtimeLabel,
+// RoleKey is what the role of that name knows the home whose secret is root
+// by, and the one thing made of the secret that it is given: no role's is
+// another's, and none says anything of the secret. A role that is told apart
+// from others of its name by an id of its own has it over that too: the
+// runtime's is worker_auth.json's worker key. It is the zero Key for an id no
+// service has.
+func RoleKey(root macenvelope.Key, role, service string) macenvelope.Key {
+	if service == "" {
+		return macenvelope.Derive(root, macenvelope.Label(role))
+	}
+	key, err := macenvelope.DeriveFields(root, macenvelope.Label(role),
 		[]macenvelope.Field{{Name: "service", Type: macenvelope.String}}, macenvelope.Message{"service": service})
 	if err != nil {
 		return macenvelope.Key{}
 	}
 	return key
+}
+
+// In is what the athanor that home knows as local is called here.
+func In(home, local string) string { return home + "/" + local }
+
+// Of is the home that athanor is of, by what it is called here, and what that
+// home knows it as: "" and all of it for one that no home's id begins.
+func Of(athanor string) (home, local string) {
+	home, local, is := strings.Cut(athanor, "/")
+	if !is || local == "" || !locusstream.HomeID(home) {
+		return "", athanor
+	}
+	return home, local
 }
 
 // Identity is who a Locus is to its homes: its name, and the seed of the
@@ -184,7 +206,10 @@ type Folder string
 func (f Folder) homes() string    { return filepath.Join(string(f), "homes") }
 func (f Folder) identity() string { return filepath.Join(string(f), "identity") }
 
-// Public is where the homes read who their Locus is.
+// Public is where this Locus says who it is, in a file that it alone writes. A
+// home that has one Locus reads it there. One that may have another node's too
+// is given a file that names each, by whoever makes the home, who alone writes
+// that.
 func (f Folder) Public() string { return filepath.Join(string(f), "public", "locus.json") }
 
 // Serves is whether the folder is one homes have their files in, which is
@@ -261,10 +286,10 @@ func readFile(path string, max int64) ([]byte, error) {
 	return text, nil
 }
 
-// Identity is who the Locus of this folder is. The first time it is asked
-// for, its seed is drawn and kept in the folder, and every time the file its
-// homes know it by is written anew. A seed that is there and does not read
-// is not drawn again: the homes know the Locus by it.
+// Identity is who the Locus of this folder is, and Public says so once it is
+// asked for. The first time its seed is drawn and kept in the folder. A seed
+// that is there and does not read is not drawn again: the homes know the Locus
+// by it.
 func (f Folder) Identity() (Identity, error) {
 	if err := os.Mkdir(f.identity(), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return Identity{}, fmt.Errorf("the identity's folder: %w", err)

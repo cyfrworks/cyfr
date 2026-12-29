@@ -16,7 +16,7 @@ func atMs(n int64) time.Time { return t0.Add(time.Duration(n) * time.Millisecond
 // counted says the role's counters are exactly these, by rev.
 func counted(t *testing.T, l *Ledger, role string, want ...Counter) {
 	t.Helper()
-	got := l.Report(role, 0, t0).Counters
+	got := l.Report(role, 0, nil, t0).Counters
 	if len(got) == 0 && len(want) == 0 {
 		return
 	}
@@ -76,7 +76,7 @@ func TestNoReadingsShareIsLostToRoundingOrOverflow(t *testing.T) {
 	const big = 1<<63 + 12345
 	l.Read(huge, big, false, 0, atMs(398_000))
 	l.Read(huge, big, false, 0, atMs(400_000))
-	got := l.Report("backends", 0, t0).Counters
+	got := l.Report("backends", 0, nil, t0).Counters
 	if len(got) != 2 {
 		t.Fatalf("counters %+v", got)
 	}
@@ -206,7 +206,7 @@ func TestACounterGoesFortyEightHoursAfterItsLastChange(t *testing.T) {
 	l.Tick(atMs(1000).Add(CounterKeep - time.Millisecond))
 	subjects := func() []string {
 		var out []string
-		for _, c := range l.Report("backends", 0, t0).Counters {
+		for _, c := range l.Report("backends", 0, nil, t0).Counters {
 			out = append(out, c.Day+" "+c.Subject)
 		}
 		return out
@@ -246,7 +246,7 @@ func TestAtTheMostCountersTheOldestEmptyOfAPastDayGoes(t *testing.T) {
 	l.Tick(day2)
 	days := func() []string {
 		var out []string
-		for _, k := range l.Report("backends", 0, day2).Counters {
+		for _, k := range l.Report("backends", 0, nil, day2).Counters {
 			out = append(out, k.Day+" "+k.Subject)
 		}
 		return out
@@ -285,7 +285,7 @@ func TestAReportPagesARolesCountersByRev(t *testing.T) {
 	for i := range ReportCounters + 44 {
 		spawned(t, l, session("ath_a", fmt.Sprintf("p%03d", i)), 0, 1*mib)
 	}
-	first := l.Report("backends", 0, at(0))
+	first := l.Report("backends", 0, nil, at(0))
 	if len(first.Counters) != ReportCounters || first.Next != ReportCounters {
 		t.Fatalf("the first page: %d counters, next %d", len(first.Counters), first.Next)
 	}
@@ -294,21 +294,21 @@ func TestAReportPagesARolesCountersByRev(t *testing.T) {
 			t.Fatalf("the first page's counter %d: %+v", i, c)
 		}
 	}
-	second := l.Report("backends", first.Next, at(0))
+	second := l.Report("backends", first.Next, nil, at(0))
 	if len(second.Counters) != 44 || second.Next != 0 || second.Counters[0].Rev != ReportCounters+1 {
 		t.Fatalf("the second page: %d counters from rev %d, next %d", len(second.Counters), second.Counters[0].Rev, second.Next)
 	}
-	if last := l.Report("backends", ReportCounters+44, at(0)); len(last.Counters) != 0 || last.Next != 0 {
+	if last := l.Report("backends", ReportCounters+44, nil, at(0)); len(last.Counters) != 0 || last.Next != 0 {
 		t.Fatalf("past the last rev: %+v", last)
 	}
-	runtime := l.Report("runtime", 0, at(0))
+	runtime := l.Report("runtime", 0, nil, at(0))
 	if len(runtime.Counters) != 1 || runtime.Counters[0].Kind != "warm" {
 		t.Fatalf("the runtime's report: %+v", runtime.Counters)
 	}
 	if runtime.Work != 1<<50 || runtime.Floor != FloorBytes || runtime.Used != (ReportCounters+44)*Allowance(Session) {
 		t.Fatalf("the machine's numbers: work %d, floor %d, used %d", runtime.Work, runtime.Floor, runtime.Used)
 	}
-	if none := New(1<<30, false).Report("backends", 0, at(0)); none.Floor != 0 || none.Used != 0 || len(none.Counters) != 0 {
+	if none := New(1<<30, false).Report("backends", 0, nil, at(0)); none.Floor != 0 || none.Used != 0 || len(none.Counters) != 0 {
 		t.Fatalf("a keeper keeping no floor: %+v", none)
 	}
 }
@@ -358,7 +358,7 @@ func TestAVMsProcessorTimeIsItsVMMsCountedOnce(t *testing.T) {
 	l.Spawned(m, at(0))
 	l.Spawned(a, at(0))
 	cpu := func() (computer, session uint64) {
-		for _, c := range l.Report("backends", 0, at(0)).Counters {
+		for _, c := range l.Report("backends", 0, nil, at(0)).Counters {
 			switch c.Kind {
 			case ComputerKind:
 				computer += c.CPUMs

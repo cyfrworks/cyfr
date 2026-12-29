@@ -54,7 +54,7 @@ func knows(t *testing.T, folder locushomes.Folder, home, digit string) {
 }
 
 func placeOf(id, kind, athanor string) string {
-	return `{"v":14,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
+	return `{"v":15,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
 }
 
 // spawnFor is a spawn in the place, without a process: what is asked of it is
@@ -75,11 +75,11 @@ func TestAPlaceIsOfAHomeThatIsKnownHere(t *testing.T) {
 	k.expect(t, unknown("p1"), unknown("p2"))
 	knows(t, folder, aHome, "a")
 	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"), placeOf("p3", "run", otherHome+"/ath_1"),
-		`{"v":14,"type":"place","id":"p4","kind":"warm"}`)
+		`{"v":15,"type":"place","id":"p4","kind":"warm"}`)
 	k.expect(t, placedRunner("p1"), placedRunner("p2"), unknown("p3"), placedOf("p4", protocol.KindWarm))
 	// A runner that is nobody's becomes somebody's by the same rule.
-	write(t, client, `{"v":14,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
-		`{"v":14,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
+	write(t, client, `{"v":15,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
+		`{"v":15,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
 	k.expect(t, unknown("a1"), protocol.NewAssigned("a2"))
 }
 

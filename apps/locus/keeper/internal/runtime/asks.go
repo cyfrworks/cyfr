@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/listener"
@@ -164,10 +163,9 @@ func (s *Service) serveStatus(o *Opening, a *stream.Asked, args map[string]any) 
 	s.answer(o, a, http.StatusOK, workerwire.Ok(wire))
 }
 
-// servePool answers the role's report after the rev o's home asks after: the
-// counters of its own athanors and those of no athanor, the fresh runners',
-// alone. One asked for of a keeper that refuses or does not answer is 503
-// unavailable.
+// servePool answers the role's report after the rev o's home asks after, of that
+// home alone: the keeper leaves every other's counters out of it. One asked for
+// of a keeper that refuses or does not answer is 503 unavailable.
 func (s *Service) servePool(o *Opening, a *stream.Asked) {
 	body, ok := s.question(o, a, locuspool.MaxRequestBytes)
 	if !ok {
@@ -187,13 +185,6 @@ func (s *Service) servePool(o *Opening, a *stream.Asked) {
 		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
-	var its []locuspool.Counter
-	for _, c := range report.Counters {
-		if c.Athanor == "" || strings.HasPrefix(c.Athanor, o.Home+"/") {
-			its = append(its, c)
-		}
-	}
-	report.Counters = its
 	answer, err := locuspool.Answer(report)
 	if err != nil {
 		s.o.Log.Error("the keeper's report is not one the pool wire carries: %v", err)
@@ -218,7 +209,7 @@ func (s *Service) report(ctx context.Context, o *Opening, rev uint64) (locuspool
 	return listener.KeeperReport(ctx, func(ctx context.Context, req protocol.Request) (any, error) {
 		defer func() { <-o.reports }()
 		return s.o.Keeper.Ask(ctx, req)
-	}, rev)
+	}, o.Home, rev)
 }
 
 // refuse answers a refusal by its name, logged by the callback and the

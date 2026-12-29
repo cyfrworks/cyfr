@@ -86,7 +86,7 @@ func TestAPersonsSessionsRunInTheirOwnVM(t *testing.T) {
 	// within one VM's charge, its own allowance, which follows its guest's
 	// size, the keeper's rest, beside the first's.
 	k.s.mu.Lock()
-	used := k.s.ledger.Report("backends", 0, now()).Used
+	used := k.s.ledger.Report("backends", 0, nil, now()).Used
 	k.s.mu.Unlock()
 	if want := 2*(2*384<<20+admission.MachineBytes) - 384<<20; used != want {
 		t.Fatalf("the pool holds %d, want two VMs' charges %d", used, want)
@@ -319,7 +319,7 @@ func TestTheGuardsLossEndsTheVMsRoutedOverIt(t *testing.T) {
 		t.Fatal("the VM was not released after the guard's loss")
 	}
 	k.s.mu.Lock()
-	used := k.s.ledger.Report("backends", 0, now()).Used
+	used := k.s.ledger.Report("backends", 0, nil, now()).Used
 	k.s.mu.Unlock()
 	if used != 0 {
 		t.Fatalf("the pool holds %d after the VM's release, want none", used)
@@ -526,7 +526,7 @@ func TestAVMThatDoesNotStartWithdrawsItsRoute(t *testing.T) {
 		t.Fatalf("the guard was asked %v, want the route's admit and its clear", ops)
 	}
 	k.s.mu.Lock()
-	used, held := k.s.ledger.Report("backends", 0, now()).Used, m != nil && k.s.vms["ath_a"] == m
+	used, held := k.s.ledger.Report("backends", 0, nil, now()).Used, m != nil && k.s.vms["ath_a"] == m
 	k.s.mu.Unlock()
 	if used != 0 || held {
 		t.Fatalf("a VM that never started holds %d bytes, kept %t", used, held)

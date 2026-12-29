@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
@@ -279,18 +280,18 @@ func TestAHomeThatIsBackInTimeCarriesOn(t *testing.T) {
 // testClock is a clock a test sets, that goes on by itself too.
 type testClock struct{ ahead atomic.Int64 }
 
-func (c *testClock) now() time.Duration       { return sinceStart() + time.Duration(c.ahead.Load()) }
+func (c *testClock) now() time.Duration       { return homekeys.SinceStart() + time.Duration(c.ahead.Load()) }
 func (c *testClock) goes(d time.Duration)     { c.ahead.Add(int64(d)) }
-func (c *testClock) shapes(o *ServiceOptions) { o.homes = func(h *Homes) { h.clock = c.now } }
+func (c *testClock) shapes(o *ServiceOptions) { o.homes = func(h *Homes) { h.keys.Clock = c.now } }
 
 // asking has the keeper asked after each home so often, by the clock of a
 // machine and not c, which times what it says.
 func (c *testClock) asking(every time.Duration) func(*ServiceOptions) {
 	return func(o *ServiceOptions) {
-		o.homes = func(h *Homes) { h.clock, h.knownEvery, h.knownAgain = c.now, every, every }
+		o.homes = func(h *Homes) { h.keys.Clock, h.keys.Every, h.keys.Again = c.now, every, every }
 	}
 }
-func askedOften(o *ServiceOptions) { o.homes = func(h *Homes) { h.knownEvery = 20 * time.Millisecond } }
+func askedOften(o *ServiceOptions) { o.homes = func(h *Homes) { h.keys.Every = 20 * time.Millisecond } }
 func releasesWithoutGrace(log []string) []string {
 	var out []string
 	for _, line := range log {
