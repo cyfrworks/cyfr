@@ -12,11 +12,12 @@ use std::sync::Arc;
 
 use arca::AthanorRead;
 use compendium::ops::{
-    BuildCompile, BuildToolchains, BuildValidate, EntryActivate, EntryFork, EntryInspect,
-    EntryPublish, EntryPull, EntryRemove, EntrySearch, RegistryDefaults, RegistrySet, SourceWrite,
+    BuildCompile, BuildToolchains, BuildValidate, EntryActivate, EntryDeactivate, EntryFork,
+    EntryInspect, EntryPublish, EntryPull, EntryRemove, EntrySearch, RegistryDefaults, RegistrySet,
+    SourceWrite,
 };
 use compendium::ports::Facts;
-use prima::op::{CallerClass, Effect, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Effect, Reduces, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
@@ -207,6 +208,7 @@ impl Homes {
 async fn every_example_of_the_four_families_is_met_as_it_says_by_every_caller() {
     let mut homes = Homes::new().await;
     homes.operation::<EntryActivate>().await;
+    homes.operation::<EntryDeactivate>().await;
     homes.operation::<EntryFork>().await;
     homes.operation::<EntryInspect>().await;
     homes.operation::<EntryPublish>().await;
@@ -246,7 +248,7 @@ async fn every_example_of_the_four_families_is_met_as_it_says_by_every_caller() 
 fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
     let catalog = compendium::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 13);
+    assert_eq!(operations.len(), 14);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -286,6 +288,7 @@ fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked()
         these(&[
             "build.compile",
             "entry.activate",
+            "entry.deactivate",
             "entry.fork",
             "entry.pull",
             "source.write",
@@ -303,6 +306,11 @@ fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked()
             "entry.inspect",
             "entry.search",
         ])
+    );
+    // Of all of these, switching an entry off alone only takes away.
+    assert_eq!(
+        named(&|decl| decl.reduces_authority != Reduces::No),
+        these(&["entry.deactivate"])
     );
     assert_eq!(
         named(&|decl| decl.effect == Effect::External),

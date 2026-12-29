@@ -311,7 +311,7 @@ fn made(kind: EntryKind, files: &[(String, Vec<u8>)]) -> Vec<String> {
             ("size", (bytes.len() as u64).into()),
         ])
     };
-    let (named, language) = target(kind);
+    let (named, language) = target(kind).expect("the role builds it");
     let members = [
         ("language", language.into()),
         ("outputs", Value::List(files.iter().map(output).collect())),
@@ -416,7 +416,8 @@ impl Shared {
             let none_left = object([("budget_ms", 0.into())]);
             return Err((BuildRefusal::Timeout, none_left));
         }
-        if self.script().lacks.contains(&target(ordered.kind).1) {
+        let is_lacking = |(_, language)| self.script().lacks.contains(&language);
+        if target(ordered.kind).is_none_or(is_lacking) {
             let why = BuildRefusal::Unavailable;
             let reason = reason(&why);
             return Err((why, reason));
@@ -738,7 +739,7 @@ mod tests {
             let body = given(case).unwrap();
             let read = order(body.as_bytes()).unwrap_or_else(|why| panic!("{name}: {why:?}"));
             assert_eq!(read.athanor, fields["athanor_id"], "{name}");
-            let (of, language) = target(read.kind);
+            let (of, language) = target(read.kind).unwrap();
             assert_eq!((of, language), {
                 let text = |name: &str| fields[name].as_str().unwrap();
                 (text("target_type"), text("language"))

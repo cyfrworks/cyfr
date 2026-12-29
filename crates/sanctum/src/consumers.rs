@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What Sanctum does about what became of others' things: an entry whose
-//! active version is another one, or that is gone, and a run, a program's
+//! active version is another one or none, or that is gone, and a run, a program's
 //! session or a turn that ended. Each only takes away what stood on it.
 //!
 //! Whoever owns a kind of record here writes it with the payload that is
@@ -25,6 +25,9 @@ use crate::{Core, Entered, Reactions, Sanctum, deck, vault};
 /// Owed when another version of an entry becomes the active one of an
 /// athanor.
 pub const ENTRY_ACTIVATED: RecordKind = RecordKind::new("compendium.entry.activated");
+/// Owed when no version of an entry is active in an athanor any more, and all
+/// of them are kept.
+pub const ENTRY_DEACTIVATED: RecordKind = RecordKind::new("compendium.entry.deactivated");
 /// Owed when an entry is removed from an athanor.
 pub const ENTRY_REMOVED: RecordKind = RecordKind::new("compendium.entry.removed");
 /// Owed when a run has ended.
@@ -47,6 +50,15 @@ pub struct EntryActivated {
     /// entry's first, which the record says: one without it is not read.
     #[serde(deserialize_with = "Option::deserialize")]
     pub replaced: Option<Digest>,
+}
+
+/// What an `ENTRY_DEACTIVATED` record says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryDeactivated {
+    pub entry: EntryRef,
+    /// The manifest of the version that was active until here.
+    pub manifest: Digest,
 }
 
 /// What an `ENTRY_REMOVED` record says.
@@ -135,7 +147,7 @@ impl Consumer for EntryChanges {
     type Domain = SanctumTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "sanctum.entry",
-        subscribes: &[ENTRY_ACTIVATED, ENTRY_REMOVED],
+        subscribes: &[ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
     };
@@ -150,6 +162,9 @@ impl Consumer for EntryChanges {
                 entry, replaced, ..
             } = record.read()?;
             self.over(tx, record, &entry, replaced)?
+        } else if record.is(ENTRY_DEACTIVATED) {
+            let EntryDeactivated { entry, manifest } = record.read()?;
+            self.over(tx, record, &entry, [manifest])?
         } else {
             let EntryRemoved { entry, manifests } = record.read()?;
             self.over(tx, record, &entry, manifests)?

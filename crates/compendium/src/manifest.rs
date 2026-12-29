@@ -45,6 +45,18 @@ const MAX_WINDOW: u64 = 16_384;
 /// The most characters a preference that is a text may ask for.
 const MAX_PREFERENCE_CHARS: u64 = 256;
 
+/// What says how something runs, which no scroll does by itself: what a pack
+/// is given is said nowhere in it.
+const OF_WHAT_RUNS: [&str; 7] = [
+    "asks",
+    "caps",
+    "defaults",
+    "dependencies",
+    "examples",
+    "needs",
+    "tincture",
+];
+
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const STORAGE: [&str; 6] = ["read", "write", "append", "list", "delete", "exists"];
 /// What a canvas may do to a card of its thread.
@@ -606,6 +618,13 @@ impl Manifest {
         if let Some(category) = reading.may("category") {
             text(category, MAX_NAME_BYTES)?;
         }
+        if stored_as.kind == EntryKind::Scroll {
+            // It says that it is one, and nothing of it.
+            Reading::of(reading.need("scroll")?)?.done()?;
+            if OF_WHAT_RUNS.iter().any(|name| reading.may(name).is_some()) {
+                return Err(INVALID);
+            }
+        }
         reading.may("examples").map(examples).transpose()?;
         let asks = reading.may("asks").map(|it| asks(stored_as.kind, it));
         let (mut limits, mut egress) = (Limits::default(), Egress::default());
@@ -632,7 +651,7 @@ impl Manifest {
         };
         let page = reading.may("tincture").map(page).transpose()?;
         reading.done()?;
-        // A tincture has a page and a reagent has none, and a credential
+        // A tincture has a page and nothing else has one, and a credential
         // goes nowhere its entry does not.
         let reached = |host: &String| match host.strip_prefix("*.") {
             Some(base) => net::domain_allowed(&format!("any.{base}"), &egress.domains),
@@ -718,6 +737,45 @@ mod tests {
         // Bound to no node's limits, it is held to the least.
         assert_eq!(one.limits, Limits::default());
         assert!(one.egress.domains.is_empty());
+    }
+
+    #[test]
+    fn a_scroll_says_that_it_is_one_and_nothing_of_what_runs() {
+        const SCROLL: &str = "s:local.a:1.0.0";
+        let of = |more: &str| read(SCROLL, &format!("{SMALL}{more}}}"));
+        let whole = r#","scroll":{},"description":"A pack","tags":["a"],"category":"b""#;
+        let read_as = of(whole).unwrap();
+        assert_eq!(read_as.description, "A pack");
+        assert!(read_as.needs.is_empty() && read_as.page.is_none());
+        assert!(of(r#","scroll":{}"#).is_ok());
+        for more in [
+            "",
+            r#","scroll":true"#,
+            r#","scroll":[]"#,
+            // Where it is found is said by its name alone.
+            r#","scroll":{"mount":"cyfr"}"#,
+            r#","scroll":{},"mount":"cyfr""#,
+            r#","scroll":{},"asks":[]"#,
+            r#","scroll":{},"caps":{}"#,
+            r#","scroll":{},"defaults":{}"#,
+            r#","scroll":{},"dependencies":{}"#,
+            r#","scroll":{},"examples":{}"#,
+            r#","scroll":{},"needs":{}"#,
+            r#","scroll":{},"tincture":{"entry":"index.html"}"#,
+        ] {
+            assert_eq!(of(more).unwrap_err(), INVALID, "{more}");
+        }
+        // And nothing else is one.
+        for (stored_as, more) in [
+            ("r:local.a:1.0.0", r#","scroll":{}"#),
+            (
+                "t:local.a:1.0.0",
+                r#","scroll":{},"tincture":{"entry":"index.html"}"#,
+            ),
+        ] {
+            let refused = read(stored_as, &format!("{SMALL}{more}}}")).unwrap_err();
+            assert_eq!(refused, INVALID, "{stored_as}");
+        }
     }
 
     #[test]

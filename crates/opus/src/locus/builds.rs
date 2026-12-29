@@ -91,11 +91,13 @@ pub(crate) fn request_key(key: &Key) -> Result<Key, InvalidField> {
     mac::derive(key, LABEL, &[])
 }
 
-/// What an entry is to the role, and the language it builds one from.
-pub(crate) const fn target(kind: EntryKind) -> (&'static str, &'static str) {
+/// What an entry is to the role, and the language it builds one from. None
+/// for a scroll, which nothing builds: its source is what it holds.
+pub(crate) const fn target(kind: EntryKind) -> Option<(&'static str, &'static str)> {
     match kind {
-        EntryKind::Reagent => ("reagent", "rust"),
-        EntryKind::Tincture => ("tincture", "javascript"),
+        EntryKind::Reagent => Some(("reagent", "rust")),
+        EntryKind::Tincture => Some(("tincture", "javascript")),
+        EntryKind::Scroll => None,
     }
 }
 
@@ -264,13 +266,13 @@ fn counted(members: &Members, name: &str, least: u64) -> Result<u64, Unread> {
 /// built from.
 pub(crate) fn pairing(members: &Members) -> Result<EntryKind, Unread> {
     let (language, named) = (text(members, "language")?, text(members, "target_type")?);
-    let kind = [EntryKind::Reagent, EntryKind::Tincture]
-        .into_iter()
-        .find(|kind| target(*kind).0 == named)
+    let built = [EntryKind::Reagent, EntryKind::Tincture].into_iter();
+    let mut built = built.filter_map(|kind| Some((kind, target(kind)?)));
+    let (kind, (_, from)) = built
+        .find(|(_, (target, _))| *target == named)
         .filter(|_| LANGUAGES.contains(&language))
         .ok_or(Unread::InvalidField)?;
-    let paired = target(kind).1 == language;
-    paired.then_some(kind).ok_or(Unread::Unpaired)
+    (from == language).then_some(kind).ok_or(Unread::Unpaired)
 }
 
 /// Files as a request carries them.
@@ -286,7 +288,8 @@ fn files<'f>(files: impl Iterator<Item = &'f (String, Vec<u8>)>) -> Value {
 
 /// The body that orders a build for `athanor` to be over by `deadline`, in
 /// Unix milliseconds. None for an order past what a request carries, of
-/// which the role would read nothing.
+/// which the role would read nothing, and for one of an entry it builds none
+/// of.
 ///
 /// A library is sent with its own package alone: the packages below its
 /// `deps/` are none a build is made against. The role resolves a crate's
@@ -303,7 +306,7 @@ pub(crate) fn order(athanor: &str, order: &BuildOrder, deadline: u64) -> Option<
     if spans(&order.files) + inputs.sum::<usize>() > MAX_INPUT_BYTES {
         return None;
     }
-    let (named, language) = target(order.kind);
+    let (named, language) = target(order.kind)?;
     let mut body = Members::from([
         ("athanor_id".to_owned(), athanor.into()),
         ("deadline".to_owned(), deadline.into()),
@@ -699,8 +702,9 @@ impl LocusClient {
         home: HomeId,
         ordered: &BuildOrder,
     ) -> Result<Made, BuildRefusal> {
-        // The role is asked for a kind of entry, which it builds one way.
-        if ordered.toolchain != target(ordered.kind).1 {
+        // The role is asked for a kind of entry, which it builds one way, and
+        // for none that nothing builds.
+        if target(ordered.kind).is_none_or(|(_, language)| ordered.toolchain != language) {
             return Err(BuildRefusal::Unavailable);
         }
         let built = async {
@@ -877,7 +881,8 @@ pub(crate) mod tests {
         assert_eq!(text("reagent_wasm"), COMPONENT);
         assert_eq!(text("reagent_lockfile"), LOCKFILE);
         assert_eq!(format!("{}/", text("reagent_wit")), WIT);
-        let kinds = [EntryKind::Reagent, EntryKind::Tincture].map(target);
+        assert_eq!(target(EntryKind::Scroll), None);
+        let kinds = [EntryKind::Reagent, EntryKind::Tincture].map(|it| target(it).unwrap());
         let kinds = Json::from_iter(kinds.map(|(kind, language)| (kind, language)));
         assert_eq!(*wire().section("language_for"), kinds);
 
@@ -1034,8 +1039,9 @@ pub(crate) mod tests {
                 panic!("a result")
             };
             assert_eq!(read, kind);
-            assert_eq!(target(kind).0, lines[of]["target_type"]);
-            assert_eq!(target(kind).1, lines[of]["language"]);
+            let (target, language) = target(kind).unwrap();
+            assert_eq!(target, lines[of]["target_type"]);
+            assert_eq!(language, lines[of]["language"]);
             let named = named.into_iter().map(|(path, size, digest)| {
                 serde_json::json!({ "path": path, "size": size, "digest": digest })
             });
