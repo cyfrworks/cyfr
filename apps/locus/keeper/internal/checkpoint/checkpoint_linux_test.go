@@ -428,3 +428,33 @@ func TestASequenceIsPublishedOnceAndItsFilesGo(t *testing.T) {
 		t.Fatal("a volume has room for more than there is")
 	}
 }
+
+// A machine's folder is removed whole, what a VMM made beside its two files
+// among it, by a uid that may not list the folder every machine's is in.
+func TestAFolderIsRemovedByAUIDThatMayNotListItsParent(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root lists every folder")
+	}
+	s, _ := taken(t, t.TempDir())
+	folder, _, _ := made(t, s)
+	if err := os.MkdirAll(filepath.Join(folder, "more", "below"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	machines := filepath.Dir(folder)
+	if err := os.Chmod(machines, 0o333); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(machines, 0o700) })
+	if _, err := os.ReadDir(machines); err == nil {
+		t.Fatal("the case's folder can be listed, so it proves nothing")
+	}
+	if err := s.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("it is still there: %v", err)
+	}
+	if err := s.Remove(folder); err != nil {
+		t.Fatalf("removed twice: %v", err)
+	}
+}

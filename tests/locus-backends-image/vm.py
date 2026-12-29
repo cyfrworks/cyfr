@@ -1475,6 +1475,7 @@ def quiet_vm_gives_back(image):
 CHECKPOINTS = "/var/lib/cyfr-checkpoints"
 SLEEPS_SAID = "a person's VM sleeps: "
 AWAKE_SAID = "a person's VM is awake in "
+LEFT_SAID = "removed: "
 # How long a VM is left alone before it sleeps (admission.SleepAfter), and how much longer it may take.
 SLEEP_AFTER_S = 180
 # A process that counts five times a second into a file, and one that holds a word in its memory alone.
@@ -1569,7 +1570,7 @@ def sleeps_and_wakes(image):
         ran = (sleeps_at - counts_from) + (time.monotonic() - wakes_at)
         expect(5 * (slept - 10) * 0.8 < int(lines[0]) <= 5 * (ran + 1) and int(lines[0]) < int(lines[5]),
                "its processes stood still while it slept and go on where they were", [lines, ran, wakes_at - sleeps_at])
-        expect(saved_files(stack) == [], "awake, the volume holds nothing of it", saved_files(stack))
+        expect(saved_files(stack) == [] and LEFT_SAID not in logs, "awake, the volume holds nothing of it", [saved_files(stack), logs[-2000:]])
         expect(disk_record(stack, a)["resumable"] is False, "its disk's record says the checkpoint is spent")
         print(f"a VM left alone slept after {slept:.0f} s, its checkpoint {sizes[2]} MiB of {sizes[0]}, and answered its program's next "
               f"message in {took * 1000:.0f} ms; the keeper: " + "; ".join(
@@ -1600,7 +1601,8 @@ def sleeps_and_wakes(image):
         new_boot = boot_id(c, a, "k2")
         expect(new_boot not in (a_boot, b_boot) and sh(c, a, "cat kept", "k2")["stdout"].splitlines() == ["kept", "more"],
                "the next session boots the disk, whole")
-        expect(saved_files(stack) == [], "nothing of the checkpoint stays", saved_files(stack))
+        expect(saved_files(stack) == [] and LEFT_SAID not in stack.logs(), "nothing of the checkpoint stays",
+               [saved_files(stack), stack.logs()[-2000:]])
     finally:
         stack.down()
         volume.remove()

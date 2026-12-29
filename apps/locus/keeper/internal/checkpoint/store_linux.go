@@ -151,7 +151,19 @@ func (s *Store) Remove(folder string) error {
 	if !ok || filepath.Dir(folder) != filepath.Join(s.root, machinesDir) {
 		return fmt.Errorf("%s is no folder of the store", folder)
 	}
-	return home.AsFileIDs(int(st.Uid), int(st.Gid), func() error { return os.RemoveAll(folder) })
+	return home.AsFileIDs(int(st.Uid), int(st.Gid), func() error {
+		// A machine's uid lists its own folder and not the one it is in.
+		held, err := os.ReadDir(folder)
+		if err != nil {
+			return err
+		}
+		for _, e := range held {
+			if err := os.RemoveAll(filepath.Join(folder, e.Name())); err != nil {
+				return err
+			}
+		}
+		return os.Remove(folder)
+	})
 }
 
 // Empty removes a folder's two files, whose VMM has mapped what it needs of
