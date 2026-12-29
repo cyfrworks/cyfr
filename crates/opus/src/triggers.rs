@@ -64,6 +64,11 @@ const TOO_MANY: Refusal = Refusal::new(
     Reason::new("trigger_limit"),
     "You have as many schedules, webhooks and feeds as you may. End one first.",
 );
+const UNUSED: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("entry_not_active"),
+    "No version of this reagent is in use. Choose one first.",
+);
 const NO_FUNCTION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("function_unknown"),
@@ -347,23 +352,28 @@ pub(crate) fn has_room(rows: &impl ScopedRead) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether the athanor of `rows` holds `entry`, at the version it names or
-/// at any.
-pub(crate) fn is_held(
+/// Whether the athanor of `rows` holds `entry`, at the version it names, and
+/// uses it: some version of it is active. Nothing starts by itself what its
+/// person switched off, whichever version that names.
+pub(crate) fn is_used(
     opus: &Opus,
     rows: &impl ScopedRead,
     entry: &EntryRef,
 ) -> Result<bool, Refusal> {
-    match opus.compendium.entries().version(rows, entry) {
-        Ok(_) => Ok(true),
-        Err(why) if why.class == Class::NotFound => Ok(false),
-        Err(why) => Err(why),
+    let entries = opus.compendium.entries();
+    for entry in [entry, &entry.unversioned()] {
+        match entries.version(rows, entry) {
+            Ok(_) => {}
+            Err(why) if why.class == Class::NotFound => return Ok(false),
+            Err(why) => return Err(why),
+        }
     }
+    Ok(true)
 }
 
 /// Puts `id` back where it is found, now that its standing acts again: due
 /// at the next time it names, and not at one that passed meanwhile. One
-/// whose reagent is gone by now is paused, as the entry's removal pauses it.
+/// whose reagent is gone or switched off by now is paused, as that pauses it.
 pub(crate) fn wake<'x>(
     opus: &Opus,
     tx: &WriteTx<'x>,
@@ -373,7 +383,7 @@ pub(crate) fn wake<'x>(
     let rows = &tx.athanor(owner);
     let now = rows.now().0;
     let starts = |starts: &Starts| match starts {
-        Starts::Reagent(reagent) => is_held(opus, rows, &reagent.entry),
+        Starts::Reagent(reagent) => is_used(opus, rows, &reagent.entry),
         Starts::Thread(_) => Ok(true),
     };
     if let Some(schedule) = schedules::find(rows, id)? {
@@ -386,7 +396,7 @@ pub(crate) fn wake<'x>(
             return Ok(reached_at(rows, id, &webhook.slug)?);
         }
     } else if let Some(feed) = feeds::find(rows, id)? {
-        if is_held(opus, rows, &feed.version)? {
+        if is_used(opus, rows, &feed.version)? {
             return Ok(due_at(rows, id, Kind::Feed, Some(now))?);
         }
     } else {
@@ -520,14 +530,28 @@ pub(crate) fn page<T>(mut found: Vec<T>) -> (Vec<T>, bool) {
 }
 
 /// The function `name` of the reagent, as its version's functions document
-/// describes it, and that version: the one named, or the active one.
+/// describes it, and that version: the one named, or the active one. Nothing
+/// is set to start one of which no version is active.
 pub(crate) fn function(
     opus: &Opus,
     rows: &impl ScopedRead,
     entry: &EntryRef,
     name: &str,
 ) -> Result<(EntryRef, json::Value), Refusal> {
-    let held = opus.compendium.entries().inspect(rows, entry)?;
+    let entries = opus.compendium.entries();
+    let held = match entries.inspect(rows, entry) {
+        Err(why) if why.class == Class::NotFound && entry.version().is_none() => {
+            return Err(if entries.has_entry(rows, entry)? {
+                UNUSED
+            } else {
+                why
+            });
+        }
+        found => found?,
+    };
+    if entry.version().is_some() && !is_used(opus, rows, &entry.unversioned())? {
+        return Err(UNUSED);
+    }
     let functions = held.functions.ok_or(NO_FUNCTION)?;
     let mut functions = functions.as_list().unwrap_or_default().iter();
     let found = functions.find(|function| {
@@ -583,7 +607,8 @@ impl<'t, 'x> Acts<'t, 'x> {
     }
 
     /// Writes down a run of its own, which is given out once the transaction
-    /// has committed. None where its reagent is gone, which pauses it.
+    /// has committed. None where its reagent is gone or switched off, which
+    /// pauses it.
     pub(crate) fn begins(
         &self,
         origin: Origin,
@@ -608,9 +633,13 @@ impl<'t, 'x> Acts<'t, 'x> {
         function: &str,
         input: &json::Value,
     ) -> Result<Result<Begun, Refusal>, Refusal> {
-        let begun = self.opus.begin(
-            &self.rows,
-            NewRun {
+        // Read in the transaction that begins it: whoever pauses what starts
+        // an entry hears of it later.
+        let begun = is_used(self.opus, &self.rows, entry).and_then(|is_used| {
+            if !is_used {
+                return Err(UNUSED);
+            }
+            let new = NewRun {
                 person: self.live.person(),
                 standing: Some(self.id),
                 origin,
@@ -618,8 +647,9 @@ impl<'t, 'x> Acts<'t, 'x> {
                 function,
                 input,
                 key: None,
-            },
-        );
+            };
+            self.opus.begin(&self.rows, new)
+        });
         match begun {
             Err(why) if undecided(&why) => Err(why),
             Err(why) if why.class == Class::NotFound => {

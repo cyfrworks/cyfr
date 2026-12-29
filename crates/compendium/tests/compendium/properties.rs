@@ -87,6 +87,8 @@ proptest! {
     ) {
         manifest("t:local.a:1.0.0", &any);
         manifest("t:local.a:1.0.0", pieces.as_bytes());
+        manifest("s:local.a:1.0.0", &any);
+        manifest("s:local.a:1.0.0", pieces.as_bytes());
         manifest("t:local.canvas:0.15.6", &canvas);
         manifest("r:local.openai:2.0.3", &openai);
     }

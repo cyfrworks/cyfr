@@ -184,6 +184,8 @@ prima::lengths_only! {
 /// The most characters of one fact, and the most facts a text is shown in.
 const PIECE_CHARS: usize = 512;
 const PIECES: usize = 8;
+/// The most facts a list of names is shown in, beside how many they are.
+const NAME_PIECES: usize = 3;
 
 impl Fact {
     /// Something this home itself says.
@@ -215,6 +217,43 @@ impl Fact {
         match left.count() {
             0 => {}
             more => facts.push(Self::said("Not shown", format!("{more} more characters"))),
+        }
+        facts
+    }
+}
+
+impl Fact {
+    /// Names that a model or an outsider wrote: how many there are, as many of
+    /// them as there is room for, and how many are not shown. None of them is
+    /// shown in part, but for one that is longer than a fact by itself.
+    pub fn names(label: &str, names: &[String]) -> Vec<Self> {
+        if names.is_empty() {
+            return vec![Self::said(label, "None")];
+        }
+        let mut facts = vec![Self::said(label, names.len())];
+        let mut pieces: Vec<String> = Vec::new();
+        let mut shown = 0;
+        for name in names {
+            let name = deck::shortened(&spelled(name), PIECE_CHARS);
+            let joined = pieces.last().map(|piece| format!("{piece}, {name}"));
+            let joined = joined.filter(|it| it.chars().count() <= PIECE_CHARS);
+            if let Some(joined) = joined {
+                pieces.pop();
+                pieces.push(joined);
+            } else if pieces.len() == NAME_PIECES {
+                break;
+            } else {
+                pieces.push(name);
+            }
+            shown += 1;
+        }
+        facts.extend(pieces.into_iter().map(|piece| Self {
+            untrusted: true,
+            ..Self::said(label, piece)
+        }));
+        match names.len() - shown {
+            0 => {}
+            more => facts.push(Self::said("Not shown", format!("{more} more"))),
         }
         facts
     }
@@ -882,14 +921,17 @@ impl Cards {
     /// removed in `tx`: every standing answer, and what was allowed once and
     /// is not done yet. What waits to be answered about it is withdrawn.
     /// Another entry may be made by that name, and is asked about as any,
-    /// though it is the same to the byte.
+    /// though it is the same to the byte. With `doing`, all of it that was
+    /// allowed to that operation alone: the entry stays, and is to be asked
+    /// about before that is done to it again.
     pub fn forgets<'x>(
         &self,
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
         entry: &EntryRef,
+        doing: Option<&OpName>,
     ) -> Result<(), Refusal> {
-        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry)
+        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry, doing)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if
@@ -1167,5 +1209,30 @@ mod tests {
         assert!(long[..PIECES].iter().all(|it| it.untrusted));
         assert_eq!(long[PIECES].value, "3 more characters");
         assert!(Fact::pieces("Said", "").is_empty());
+
+        let of = |names: &[String]| -> Vec<_> {
+            let facts = Fact::names("Hooks", names).into_iter();
+            facts
+                .map(|it| (it.label, it.value, it.untrusted))
+                .collect::<Vec<_>>()
+        };
+        let label = || "Hooks".to_owned();
+        assert_eq!(of(&[]), [(label(), "None".to_owned(), false)]);
+        let hidden = of(&["a\u{202e}b".to_owned(), "c".to_owned()]);
+        assert_eq!(hidden[0], (label(), "2".to_owned(), false));
+        assert_eq!(hidden[1], (label(), "a\\u{202e}b, c".to_owned(), true));
+        assert_eq!(hidden.len(), 2);
+        // Every one is shown or counted.
+        let many: Vec<_> = (0..1_000).map(|at| format!("hooks/{at:04}.sh")).collect();
+        let many = of(&many);
+        assert_eq!(many.len(), 1 + NAME_PIECES + 1);
+        let pieces = &many[1..=NAME_PIECES];
+        assert!(pieces.iter().all(|it| it.1.chars().count() <= PIECE_CHARS));
+        let shown: usize = pieces.iter().map(|it| it.1.split(", ").count()).sum();
+        let more = format!("{} more", 1_000 - shown);
+        assert_eq!(many.last().unwrap(), &("Not shown".to_owned(), more, false));
+        // One that no fact has room for is there all the same.
+        let long = of(&["\u{202e}".repeat(200)]);
+        assert_eq!((long.len(), long[1].1.chars().count()), (2, PIECE_CHARS));
     }
 }

@@ -141,6 +141,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -407,10 +413,12 @@ dependencies = [
  "prima",
  "proptest",
  "sanctum",
+ "saphyr-parser",
  "serde",
  "serde_json",
  "static_assertions",
  "tokio",
+ "toml",
  "trybuild",
  "wasmparser 0.263.0",
  "wit-component",
@@ -1775,6 +1783,16 @@ dependencies = [
  "static_assertions",
  "tokio",
  "trybuild",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27fbff2b37a9ac0b496eff9046f702203a77d64c5364f7ada7191ed0d02d9b07"
+dependencies = [
+ "arraydeque",
+ "thiserror",
 ]
 
 [[package]]

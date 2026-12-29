@@ -629,7 +629,27 @@
               "card": { "$ref": "#/$defs/Card" },
               "once_only": {
                 "anyOf": [
-                  { "const": "turn_approval" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["declared", "entries"],
+                    "properties": {
+                      "declared": { "const": "turn_approval" },
+                      "entries": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["operation", "kind"],
+                          "properties": {
+                            "operation": { "$ref": "#/$defs/Name" },
+                            "kind": { "enum": ["r", "t", "s"] }
+                          }
+                        }
+                      }
+                    }
+                  },
                   { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } }
                 ]
               },

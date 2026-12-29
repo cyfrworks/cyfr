@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! none -- activate --> v, follows -- activate(v2) --> v2, pinned
+//!                       |-- deactivate --> none, every version kept
 //!                       `-- remove --> none
 //! ```
 //!
@@ -46,6 +47,8 @@ pub(crate) struct Active {
     pub(crate) follows: Follows,
     /// Its person changed one of the version's defaults.
     pub(crate) customized: bool,
+    /// Risen with each activation of the entry for as long as that is there,
+    /// also of one that ran no version meanwhile.
     pub(crate) revision: Revision,
 }
 
@@ -61,25 +64,25 @@ pub(crate) enum Release {
 }
 
 impl Active {
-    /// The first activation of an entry, as a release ships it.
-    pub(crate) fn shipped(version: &str) -> Self {
+    /// An activation of an entry as a release ships it, after the one that
+    /// stood at `last`.
+    pub(crate) fn shipped(version: &str, last: Revision) -> Self {
         Self {
             version: version.to_owned(),
             follows: Follows::Release,
             customized: false,
-            revision: Revision(1),
+            revision: Revision(last.0 + 1),
         }
     }
 
-    /// Its person's choice of `version`, which no release changes again.
-    /// What they changed of the defaults they keep unless `customized` says
-    /// what they are now.
-    pub(crate) fn chosen(before: Option<&Self>, version: &str, customized: Option<bool>) -> Self {
+    /// Its person's choice of `version`, which no release changes again,
+    /// after the activation that stood at `last`.
+    pub(crate) fn chosen(version: &str, customized: bool, last: Revision) -> Self {
         Self {
             version: version.to_owned(),
             follows: Follows::Pinned,
-            customized: customized.unwrap_or(before.is_some_and(|it| it.customized)),
-            revision: Revision(before.map_or(0, |it| it.revision.0) + 1),
+            customized,
+            revision: Revision(last.0 + 1),
         }
     }
 
@@ -102,7 +105,8 @@ mod tests {
 
     #[test]
     fn a_release_advances_only_what_was_left_as_it_shipped() {
-        let shipped = Active::shipped("1.0.0");
+        let shipped = Active::shipped("1.0.0", Revision(0));
+        assert_eq!(shipped.revision, Revision(1));
         assert_eq!(shipped.met_by("1.1.0", false), Release::Advance);
         assert_eq!(shipped.met_by("1.1.0", true), Release::Offer);
         assert_eq!(shipped.met_by("1.0.0", false), Release::Keep);
@@ -113,21 +117,12 @@ mod tests {
         };
         assert_eq!(changed.met_by("1.1.0", false), Release::Offer);
         // Chosen by a person, though it be the version that shipped.
-        let chosen = Active::chosen(Some(&shipped), "1.0.0", None);
+        let chosen = Active::chosen("1.0.0", false, shipped.revision);
         assert_eq!(
             (chosen.follows, chosen.revision),
             (Follows::Pinned, Revision(2))
         );
         assert_eq!(chosen.met_by("2.0.0", false), Release::Offer);
-    }
-
-    #[test]
-    fn what_a_person_changed_outlives_the_version_they_changed_it_in() {
-        let first = Active::chosen(None, "1.0.0", Some(true));
-        assert!(first.customized);
-        assert!(Active::chosen(Some(&first), "2.0.0", None).customized);
-        assert!(!Active::chosen(Some(&first), "2.0.0", Some(false)).customized);
-        assert_eq!(first.revision, Revision(1));
     }
 
     #[test]

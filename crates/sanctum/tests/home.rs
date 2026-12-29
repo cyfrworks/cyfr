@@ -417,6 +417,7 @@ fn home_of_parts(
             .with::<places::Draw>()
             .with::<approvals::Fetch>()
             .with::<approvals::Discard>()
+            .with::<approvals::Activate>()
             .with::<approvals::Look>()
             .with_stream::<threads::Said>()
             .with::<standings::Administer>()

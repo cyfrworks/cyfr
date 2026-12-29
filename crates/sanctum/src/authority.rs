@@ -11,6 +11,7 @@
 
 use std::sync::OnceLock;
 
+use prima::entry::EntryKind;
 use prima::op::{CallerClass, Effect, Fresh, ScopeClass, TurnApproval};
 use prima::{OpDecl, Plane, StreamDecl};
 use serde::Deserialize;
@@ -179,13 +180,27 @@ struct CeilingRow {
 enum OnceOnly {
     /// What is done, by its word.
     These(Vec<String>),
-    Declared(Declared),
+    /// Each operation's own declaration says it, and these are so besides.
+    Declared {
+        #[serde(rename = "declared")]
+        _by: Declared,
+        entries: Vec<OfEntries>,
+    },
+}
+
+/// An operation that is asked about each time where the entry it is done to
+/// is of this kind.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfEntries {
+    operation: String,
+    /// The kind's letter.
+    kind: char,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Declared {
-    /// Each operation's own declaration says it.
     TurnApproval,
 }
 
@@ -398,20 +413,27 @@ impl Tables {
     }
 
     /// The card a guarded call of `line` is asked on, where `what` of it is
-    /// done: an act of storage by its word. `approval` is what the operation
-    /// a line is about declares.
+    /// done: an act of storage by its word, and an operation by its name.
+    /// `approval` is what that operation declares, and `entry` the kind of the
+    /// entry it is done to or with: where nobody says, it may be any.
     pub fn card_of(
         &self,
         line: LineName,
         what: &str,
         approval: Option<TurnApproval>,
+        entry: Option<EntryKind>,
     ) -> Option<Card> {
         let mut rows = self.lines.iter();
         let row = rows.find(|row| row.line == line)?;
         let each_time = match &row.once_only {
             OnceOnly::These(these) => holds(these, what),
             // One that nobody declares is asked about as strictly as any.
-            OnceOnly::Declared(Declared::TurnApproval) => approval != Some(TurnApproval::Scoped),
+            OnceOnly::Declared { entries, .. } => {
+                let is_it = |it: &OfEntries| {
+                    it.operation == what && entry.is_none_or(|kind| kind.letter() == it.kind)
+                };
+                approval != Some(TurnApproval::Scoped) || entries.iter().any(is_it)
+            }
         };
         Some(if each_time { Card::LineOnce } else { row.card })
     }

@@ -6,7 +6,7 @@
       "guest_error": ["crates/opus", "crates/prima"],
       "host_api": ["crates/opus", "crates/prima"],
       "instance_wire": ["crates/prima"],
-      "keeper_protocol": ["crates/opus", "crates/prima"],
+      "keeper_protocol": ["crates/compendium", "crates/opus", "crates/prima"],
       "locus_pool": ["crates/opus", "crates/prima"],
       "locus_roles": [],
       "locus_settings": [],

@@ -17,6 +17,8 @@ pub enum EntryKind {
     Reagent,
     /// `t`: a page that is shown.
     Tincture,
+    /// `s`: a pack of files that a program reads.
+    Scroll,
 }
 
 impl EntryKind {
@@ -24,6 +26,7 @@ impl EntryKind {
         match self {
             Self::Reagent => 'r',
             Self::Tincture => 't',
+            Self::Scroll => 's',
         }
     }
 }
@@ -169,6 +172,7 @@ impl EntryRef {
         let kind = match kind {
             "r" => EntryKind::Reagent,
             "t" => EntryKind::Tincture,
+            "s" => EntryKind::Scroll,
             _ => return Err(InvalidEntryRef),
         };
         let (path, version) = match rest.split_once(':') {
