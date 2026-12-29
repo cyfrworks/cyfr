@@ -5,6 +5,7 @@ package locus
 
 import (
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -53,9 +54,8 @@ func (l *Loci) guard(home store.Home) map[string]any {
 		"Image": l.Image, "Labels": map[string]string{label: home.ID},
 		"Entrypoint": []string{"cyfr-locus", "guard-control"},
 		"Env": []string{
-			// The machine is what no run is to reach, but for the home on it.
+			// The machine is what no run is to reach, and the home is on it.
 			"CYFR_GUARD_CONTROL_PLANE=" + machine.String(),
-			fmt.Sprintf("CYFR_GUARD_HOST_API=%s:%d", machine, homePort),
 			"CYFR_GUARD_CONTROL=" + controlFolder + "/guard.sock",
 			"CYFR_PRIVATE_EGRESS_TARGETS=locus",
 		},
@@ -78,8 +78,7 @@ func (l *Loci) guard(home store.Home) map[string]any {
 	}
 }
 
-func (l *Loci) keeper(home store.Home, guard, key string) map[string]any {
-	_, machine, _ := l.addresses(home)
+func (l *Loci) keeper(home store.Home, guard string) map[string]any {
 	options := []string{"no-new-privileges:true", "writable-cgroups=true", "seccomp=" + string(l.Keeper)}
 	if l.AppArmor != "" {
 		options = append(options, "apparmor="+l.AppArmor)
@@ -89,9 +88,8 @@ func (l *Loci) keeper(home store.Home, guard, key string) map[string]any {
 		"Env": []string{
 			// The home knows one service of its Locus, the runtime. The others
 			// have no key, and do not start.
-			"LOCUS_RUNTIME_KEY=" + key, "LOCUS_RUNTIME_SERVICE_ID=" + service,
-			fmt.Sprintf("LOCUS_RUNTIME_HOST_API_URL=http://%s:%d", machine, homePort),
-			"LOCUS_RUNTIME_BIND=0.0.0.0", fmt.Sprintf("LOCUS_RUNTIME_PORT=%d", workerPort),
+			"LOCUS_RUNTIME_SERVICE_ID=" + service,
+			"LOCUS_RUNTIME_BIND=0.0.0.0", fmt.Sprintf("LOCUS_RUNTIME_PORT=%d", runtimePort),
 			// What it may have is its container's, whatever the machine has.
 			"LOCUS_CORE_RESERVE_BYTES=0", fmt.Sprintf("LOCUS_SERVICE_BYTES=%d", serviceBytes),
 			fmt.Sprintf("LOCUS_RUNTIME_CPU_LIMIT=%d", l.Processors),
@@ -113,6 +111,8 @@ func (l *Loci) keeper(home store.Home, guard, key string) map[string]any {
 			"Mounts": []any{
 				volume(home, kept, "/var/lib/locus/kept", false), volume(home, socket, controlFolder, true),
 				volume(home, guest, "/var/lib/locus/guest", false),
+				// Which home it runs for, and who it is.
+				map[string]any{"Type": "bind", "Source": filepath.Join(home.Folder, folder), "Target": "/srv/locus"},
 			},
 			"Memory": l.Memory, "MemorySwap": l.Memory, "NanoCpus": int64(l.Processors) * 1e9,
 		}),

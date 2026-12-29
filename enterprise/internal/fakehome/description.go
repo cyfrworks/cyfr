@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/netip"
 	"path/filepath"
 	"regexp"
@@ -194,6 +195,14 @@ func inTheClear(value any) (string, bool) {
 	return said, clear.MatchString(said)
 }
 
+// dialled is a host or an address, and the port that is dialled there.
+func dialled(value any) (string, bool) {
+	said, _ := text(value)
+	_, port, _ := net.SplitHostPort(said)
+	number, err := strconv.ParseUint(port, 10, 16)
+	return said, err == nil && number > 0 && clear.MatchString("http://"+said)
+}
+
 func key(value any) (string, bool) {
 	said, ok := text(value)
 	return said, ok && !strings.ContainsFunc(said, func(r rune) bool { return r <= ' ' || r > '~' })
@@ -341,15 +350,10 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	may(top, "private_hosts", hosts)
 	if value, there := may(top, "locus", anything); there {
 		m := object("locus.", value)
-		d.Locus = need(m, "worker", inTheClear)
+		d.Locus = need(m, "address", dialled)
 		need(m, "service", text)
-		need(m, "host_api", inTheClear)
-		at := need(m, "host_bind", bind)
+		need(m, "identities", path)
 		need(m, "secret", secret)
-		if !internal(at.Addr()) {
-			m.wrong("host_bind", "is not an address of a network of its own")
-		}
-		places = append(places, place{"locus.host_bind", at.String()})
 		for _, name := range []string{"builds", "backends"} {
 			if value, there := may(m, name, anything); there {
 				role := object(m.of+name+".", value)

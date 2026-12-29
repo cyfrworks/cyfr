@@ -336,7 +336,7 @@ func (i *islands) Endpoint(store.Home) *control.Locus {
 		return nil
 	}
 	return &control.Locus{
-		Worker: "http://10.212.0.2:4200", Service: "wrk_locus", HostAPI: "http://10.212.0.1:4300", HostBind: "10.212.0.1:4300", Secret: islandSecret,
+		Address: "10.212.0.2:4200", Service: "wrk_locus", Identities: "/islands/locus.json", Secret: islandSecret,
 	}
 }
 
@@ -351,7 +351,7 @@ func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
 			t.Errorf("it did %v, and not %v", did, want)
 		}
 	}
-	if got := n.ask(home.Host, "/"); got.Locus != "http://10.212.0.2:4200" {
+	if got := n.ask(home.Host, "/"); got.Locus != "10.212.0.2:4200" {
 		t.Errorf("it is told that its Locus is at %q", got.Locus)
 	}
 	if err := n.close(home); err != nil {

@@ -35,13 +35,13 @@ type Listener struct {
 	Hosts [1]string `json:"hosts"`
 }
 
-// Locus is where the home's runs are, and what it is known by there.
+// Locus is where the home dials for its runs, the file of whom it takes there
+// for its Locus, and what it is known by itself.
 type Locus struct {
-	Worker   string `json:"worker"`
-	Service  string `json:"service"`
-	HostAPI  string `json:"host_api"`
-	HostBind string `json:"host_bind"`
-	Secret   Secret `json:"secret"`
+	Address    string `json:"address"`
+	Service    string `json:"service"`
+	Identities string `json:"identities"`
+	Secret     Secret `json:"secret"`
 }
 
 // Limits are the connections one listener of the home takes at once, and how
