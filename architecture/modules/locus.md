@@ -131,6 +131,11 @@ A session that ends with its VM exits by `SIGKILL` with no memory cause. The rea
 
 | Claim | Where |
 |---|---|
+| What a home is known by, how soon that is over, and who is asked meanwhile | `internal/homekeys` |
+| Two homes whose people have one id: a disk, a VM, packs, a report and an end each | `internal/serve/homes_apart_linux_test.go`, `internal/home/homes_linux_test.go` |
+| Two homes at the builds and the backends role: keys, nonces, sessions, output, and an end that is one's alone | `internal/builds/homes_test.go`, `internal/backends/parts_test.go` |
+| Two homes' programs on one real Locus: apart in all they keep and are told, and one's end within 5 seconds with the other's going on | `tests/locus-backends-image/homes.py` |
+| The same of two homes' builds, and of two people's VMs | `tests/builder-image/isolation.py`, `tests/locus-backends-image/vm.py two_homes_in_vm` |
 | Which volumes are taken as encrypted | `internal/checkpoint` |
 | Sleep, waking, single use, tampering, releases, room | `internal/serve/machine_sleep_linux_test.go` |
 | The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |
