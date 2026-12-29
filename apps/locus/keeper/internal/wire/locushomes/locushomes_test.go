@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -214,8 +215,8 @@ func TestAHomeIsKnownByItsFile(t *testing.T) {
 	if err := os.Chmod(path, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Home(home); err != nil || f.Any() != nil {
-		t.Errorf("the home by its file as it was: %v, and any: %v", err, f.Any())
+	if _, err := f.Home(home); err != nil {
+		t.Errorf("the home by its file as it was: %v", err)
 	}
 	if os.Geteuid() == 0 {
 		if err := os.Chown(path, 1, 1); err != nil {
@@ -258,8 +259,11 @@ func TestAHomeIsKnownByItsFile(t *testing.T) {
 	if _, err := f.Home(home); !errors.Is(err, ErrUnread) {
 		t.Errorf("a file past its bound: %v", err)
 	}
-	if err := f.Any(); !errors.Is(err, ErrUnknownHome) {
-		t.Errorf("a folder without one file that reads: %v", err)
+	if err := os.WriteFile(filepath.Join(f.homes(), "notes.json"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if homes, err := f.Homes(); err != nil || !slices.Equal(homes, []string{pipe, home, socket, folder, "qrstuvwxyz234567"}) {
+		t.Errorf("the homes with a file: %v, %v", homes, err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

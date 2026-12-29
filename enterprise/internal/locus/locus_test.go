@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -252,6 +253,73 @@ func TestAHomeIsKnownAsTheContractHasIt(t *testing.T) {
 		if left, _ := os.ReadFile(path); string(left) != one.Text {
 			t.Errorf("%s: it is written over", one.Why)
 		}
+	}
+}
+
+// A home's secret is read from a file of this process's user's alone, as its
+// Locus reads it, and nothing else that is there is read, waited for or written
+// over: the home opens without a Locus.
+func TestAHomesSecretIsReadFromNoFileButItsOwn(t *testing.T) {
+	l, _, home, wrote := loci(t)
+	secret, err := l.secret(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home.Folder, "locus", "homes", id+".json")
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(home.Folder, "elsewhere.json")
+	if err := os.WriteFile(elsewhere, text, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	writes := func(text []byte, mode fs.FileMode) func() error {
+		return func() error { return errors.Join(os.WriteFile(path, text, 0o600), os.Chmod(path, mode)) }
+	}
+	cases := map[string]func() error{
+		"its group may read it":    writes(text, 0o440),
+		"anybody may read it":      writes(text, 0o644),
+		"anybody may write it":     writes(text, 0o602),
+		"a link":                   func() error { return os.Symlink(elsewhere, path) },
+		"a pipe":                   func() error { return syscall.Mkfifo(path, 0o400) },
+		"a folder":                 func() error { return os.Mkdir(path, 0o700) },
+		"longer than any is":       writes(append(bytes.Repeat([]byte(" "), 4096), text...), 0o400),
+		"as long as it has no end": func() error { return os.Symlink("/dev/zero", path) },
+	}
+	if os.Geteuid() == 0 {
+		cases["another user's"] = func() error { return errors.Join(writes(text, 0o400)(), os.Chown(path, 1, 1)) }
+	}
+	for name, makes := range cases {
+		if err := errors.Join(os.RemoveAll(path), makes()); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := make(chan *control.Locus, 1)
+		go func() { told <- l.Endpoint(home) }()
+		select {
+		case at := <-told:
+			if at != nil {
+				t.Errorf("%s: the home is told of its Locus", name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: it is waited for", name)
+		}
+		if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+			t.Errorf("%s: another is in its place", name)
+		}
+	}
+	if strings.Contains(wrote.String(), secret) {
+		t.Error("the secret is written down")
+	}
+	if err := errors.Join(os.RemoveAll(path), writes(text, 0o400)()); err != nil {
+		t.Fatal(err)
+	}
+	if at := l.Endpoint(home); at == nil || at.Secret != control.Secret(secret) {
+		t.Errorf("by its own file as it was the home is told of %v", at)
 	}
 }
 

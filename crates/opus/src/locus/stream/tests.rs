@@ -285,6 +285,37 @@ async fn bytes_that_come_one_by_one_take_no_more_room_than_at_once() {
     assert_eq!(asked.next().await, Some(Heard::Bytes(all)));
 }
 
+/// What is said of an exchange that is over here is late, and nobody's: an
+/// answer that came whole is whole still, at the status it had.
+#[tokio::test]
+async fn what_is_said_late_changes_nothing_of_an_answer_that_came_whole() {
+    let late = |bytes| Control::Answer(Answer { status: 503, bytes });
+    for says in [Control::CANCEL, late(Some(0)), late(None), Control::END] {
+        for read in [false, true] {
+            let mut raw = Raw::new(drop);
+            let mut asked = raw.home.opens("start", None, Vec::new()).unwrap();
+            raw.hears().await;
+            let answer = Answer {
+                status: 200,
+                bytes: Some(5),
+            };
+            raw.says(1, Control::Answer(answer.clone())).await;
+            if read {
+                assert_eq!(asked.next().await, Some(Heard::Answer(answer.clone())));
+            }
+            raw.sends(1, 5).await;
+            raw.says(1, says.clone()).await;
+            // What comes after it is taken after it: nobody answers this.
+            raw.opens(2, 0).await;
+            assert_eq!(raw.hears().await, control(2, Control::CANCEL), "{says:?}");
+            if !read {
+                assert_eq!(asked.next().await, Some(Heard::Answer(answer)), "{says:?}");
+            }
+            assert_eq!(asked.whole(5).await, Some(vec![b'x'; 5]), "{says:?}");
+        }
+    }
+}
+
 /// Who asks and waits no more is not somebody less at it here: no more work at
 /// once than may be open, however fast it is asked for.
 #[tokio::test]

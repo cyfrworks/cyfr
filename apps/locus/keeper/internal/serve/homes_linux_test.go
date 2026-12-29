@@ -84,8 +84,8 @@ func TestAPlaceIsOfAHomeThatIsKnownHere(t *testing.T) {
 }
 
 // The spawns of a home whose file is gone, or says another secret, are ended,
-// and no spawn is made in a place it had; another home's go on. What names no
-// home goes on while one is known.
+// and no spawn is made in a place it had; another home's go on, and so does what
+// names no home while one it may be of is known.
 func TestTheWorkOfAHomeThatIsKnownNoMoreEnds(t *testing.T) {
 	k, client, folder := homesKeeper(t)
 	knows(t, folder, aHome, "a")
@@ -118,20 +118,55 @@ func TestTheWorkOfAHomeThatIsKnownNoMoreEnds(t *testing.T) {
 	if got, _ := k.s.claimPlace(k.c, &protocol.Request{Place: "waits"}); got != claimUnknown {
 		t.Errorf("a spawn in a place of a home that is known no more comes to %v", got)
 	}
-	// Its secret is another's now, and with it whose work it was.
+	// Its secret is another's now, and with it whose work it was: what names no
+	// home was of one of the two.
 	ends(theirs)
+	ends(nameless)
 	knows(t, folder, otherHome, "c")
 	k.s.endUnknown()
-	if !unknown("theirs") || unknown("nameless") {
+	if !unknown("theirs") || !unknown("nameless") {
 		t.Errorf("by another secret theirs %v, nameless %v", unknown("theirs"), unknown("nameless"))
 	}
-	ends(nameless)
+}
+
+// What names no home is of one of those that were known as its place was made,
+// and goes on while one of them is by the secret it had then: another secret of
+// the only home ends it, and a home that came later is not one of them.
+func TestTheWorkOfNoNamedHomeEndsWithTheSecretsItWasMadeUnder(t *testing.T) {
+	k, client, folder := homesKeeper(t)
+	knows(t, folder, aHome, "a")
+	place := func(id string) (ends func() bool) {
+		t.Helper()
+		write(t, client, placeOf(id, "run", "ath_1"))
+		k.expect(t, placedRunner(id))
+		sp := k.spawnFor(t, id)
+		sp.retireOnce.Do(func() { close(sp.retired) })
+		return func() bool {
+			k.s.endUnknown()
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			return k.c.places[id].unknown
+		}
+	}
+	alone := place("alone")
+	if alone() {
+		t.Fatal("it ends while its home is known")
+	}
+	knows(t, folder, otherHome, "b")
+	knows(t, folder, aHome, "c")
+	if !alone() {
+		t.Error("it goes on under another secret of the only home it could be of")
+	}
+	either := place("either")
+	knows(t, folder, aHome, "d")
+	if either() {
+		t.Error("it ends while the other home it may be of is known as it was")
+	}
 	if err := os.Remove(homeFile(folder, otherHome)); err != nil {
 		t.Fatal(err)
 	}
-	k.s.endUnknown()
-	if !unknown("nameless") {
-		t.Error("what names no home goes on where none is known")
+	if !either() {
+		t.Error("it goes on though neither home it may be of is known as it was")
 	}
 }
 

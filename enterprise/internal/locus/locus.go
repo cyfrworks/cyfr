@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
@@ -290,7 +292,7 @@ func (k known) text() []byte {
 func (l *Loci) secret(home store.Home) (string, error) {
 	at := filepath.Join(home.Folder, folder)
 	path := filepath.Join(at, "homes", home.ID+".json")
-	text, err := os.ReadFile(path)
+	text, err := ownFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		var drawn [32]byte
 		_, _ = rand.Read(drawn[:]) // It never fails.
@@ -311,6 +313,38 @@ func (l *Loci) secret(home store.Home) (string, error) {
 		return "", fmt.Errorf("%s says no home", path)
 	}
 	return is.Secret, nil
+}
+
+// maxKnown is the most bytes the file of a home spans, as its Locus reads it.
+const maxKnown = 4096
+
+// ownFile is what the file at the path says, as the home's Locus reads it too:
+// a regular file of this process's user's, which nobody else may open. What is
+// no such file is only looked at, and neither followed nor waited for.
+func ownFile(path string) ([]byte, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	about, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	of, _ := about.Sys().(*syscall.Stat_t)
+	switch {
+	case !about.Mode().IsRegular():
+		return nil, fmt.Errorf("%s is no regular file", path)
+	case of == nil || int(of.Uid) != os.Geteuid():
+		return nil, fmt.Errorf("%s is another user's", path)
+	case about.Mode().Perm()&0o077 != 0:
+		return nil, fmt.Errorf("%s may be opened by others than its owner: its mode is %04o", path, about.Mode().Perm())
+	}
+	text, err := io.ReadAll(io.LimitReader(file, maxKnown+1))
+	if err == nil && len(text) > maxKnown {
+		err = fmt.Errorf("%s is longer than the file of a home", path)
+	}
+	return text, err
 }
 
 // isSecret is whether the text is 32 bytes in lowercase hexadecimal.

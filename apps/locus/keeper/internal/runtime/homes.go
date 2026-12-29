@@ -33,11 +33,9 @@ const (
 	// whose file is gone has nothing here within 5 seconds.
 	knownEvery = 4 * time.Second
 	// knownAgain is how soon it is asked after again where the keeper did not
-	// say, and knownFor how long what the keeper last said is good for before
-	// it is asked for the last time: with that ask, which has knownAgain,
-	// nobody is here for longer than endsAfter on a word not said again.
+	// say. What the keeper last said is good for endsAfter: nobody is here for
+	// longer than that on a word that was not said again.
 	knownAgain = time.Second
-	knownFor   = endsAfter - knownAgain
 	// askedWithin is how long the keeper has to say what a home is known by.
 	askedWithin = 4 * time.Second
 	// looksEvery is how often an opening's silence is looked at at the most:
@@ -259,7 +257,11 @@ func (h *Homes) take(raw net.Conn, from string) {
 		return
 	}
 	said := h.clock()
-	key, err := h.keyOf(ctx, hello.Home, askedWithin)
+	key, err := h.keyOf(ctx, hello.Home)
+	if err == nil && ctx.Err() != nil {
+		// The keeper held it for longer than a hello has.
+		err = ctx.Err()
+	}
 	switch {
 	case errors.Is(err, errUnknownHome):
 		refuse(locusstream.UnknownHome)
@@ -290,9 +292,10 @@ func (h *Homes) take(raw net.Conn, from string) {
 }
 
 // keyOf is the key home and this service have, as the keeper reads it from
-// the home's file now, and says so in time.
-func (h *Homes) keyOf(ctx context.Context, home string, in time.Duration) (macenvelope.Key, error) {
-	ctx, cancel := context.WithTimeout(ctx, in)
+// the home's file now. The keeper has askedWithin to say it, and a while longer
+// where it holds whoever asks (keeperclient.ChannelWriteBound).
+func (h *Homes) keyOf(ctx context.Context, home string) (macenvelope.Key, error) {
+	ctx, cancel := context.WithTimeout(ctx, askedWithin)
 	defer cancel()
 	reply, err := h.keeper.Ask(ctx, protocol.Request{Type: protocol.TypeHomeKey, HomeID: home, Service: h.service.o.ServiceID})
 	var refused *keeperclient.Refusal
@@ -456,31 +459,52 @@ func (h *Homes) listens(it *home, o *Opening) {
 // knows ends o once its home has no file here, or one that says another key
 // or is not as it should be, and itself with o. A keeper that does not answer,
 // or could not read the file, says nothing of the home, and is asked again
-// sooner; what it last said, as it was
-// asked at said, is good for knownFor and no longer.
+// sooner. What it last said, as it was asked at said, is good for endsAfter,
+// which is timed here whatever the keeper does: it may hold whoever asks it
+// longer than they have, as while it does not read its channel, and is asked
+// once at a time.
 func (h *Homes) knows(it *home, o *Opening, said time.Duration) {
-	wait := h.knownEvery
+	type word struct {
+		asked time.Duration
+		key   macenvelope.Key
+		err   error
+	}
+	words, asking := make(chan word, 1), false
+	ask := time.NewTimer(h.knownEvery)
+	defer ask.Stop()
 	for {
-		select {
-		case <-time.After(wait):
-		case <-o.ctx.Done():
-			return
-		}
-		asked := h.clock()
-		key, err := h.keyOf(o.ctx, o.Home, max(min(askedWithin, knownFor-(asked-said)), h.knownAgain))
-		left := knownFor - (h.clock() - said)
 		why := ""
-		switch {
-		case errors.Is(err, errUnknownHome):
-			why = "the home's file is gone, or not as it should be"
-		case err == nil && !o.worker.Equal(key):
-			why = knownByAnother
-		case err == nil:
-			said, wait = asked, h.knownEvery
-		case left <= 0:
+		left := endsAfter - (h.clock() - said)
+		if left <= 0 {
 			why = "nobody could say for too long that the home is known here"
-		default:
-			wait = min(h.knownAgain, left)
+		} else {
+			select {
+			case <-ask.C:
+				if !asking {
+					asking = true
+					go func() {
+						asked := h.clock()
+						key, err := h.keyOf(o.ctx, o.Home)
+						words <- word{asked, key, err}
+					}()
+				}
+			case w := <-words:
+				asking = false
+				switch {
+				case errors.Is(w.err, errUnknownHome):
+					why = "the home's file is gone, or not as it should be"
+				case w.err != nil:
+					ask.Reset(h.knownAgain)
+				case !o.worker.Equal(w.key):
+					why = knownByAnother
+				default:
+					said = w.asked
+					ask.Reset(h.knownEvery)
+				}
+			case <-time.After(min(left, looksEvery)):
+			case <-o.ctx.Done():
+				return
+			}
 		}
 		if why != "" {
 			h.ends(it, o, why, true)

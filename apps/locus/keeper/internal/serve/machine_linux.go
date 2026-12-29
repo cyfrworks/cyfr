@@ -34,6 +34,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/proc"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
@@ -199,6 +200,9 @@ type machineRef struct{ m *machine }
 // its own locks guard.
 type machine struct {
 	athanor string
+	// known is what the homes its athanor may be of were known by here as the
+	// first of its sessions was placed (knownBy).
+	known map[string]macenvelope.Key
 	// id names its route at the guard, its spawn id there: each boot's own.
 	id string
 	// entry is its own place in the ledger (admission.NewMachine), admitted

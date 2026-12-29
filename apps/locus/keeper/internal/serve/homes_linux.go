@@ -7,6 +7,8 @@ package serve
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,18 +33,23 @@ var homesEvery = 2 * time.Second
 // file cannot be read, for a reason that is not the file's own.
 const homeKnownFor = 15 * time.Second
 
-// homesRead is when each home's file was last read, and what the log was last
-// told of why it did not.
+// homesRead is what each home's file last said, and when, and what the log was
+// last told of why it did not read.
 type homesRead struct {
 	mu   sync.Mutex
-	at   map[string]time.Time
+	last map[string]homeRead
 	told map[string]string
+}
+
+type homeRead struct {
+	key macenvelope.Key
+	at  time.Time
 }
 
 func (r *homesRead) lock() {
 	r.mu.Lock()
-	if r.at == nil {
-		r.at, r.told = map[string]time.Time{}, map[string]string{}
+	if r.last == nil {
+		r.last, r.told = map[string]homeRead{}, map[string]string{}
 	}
 }
 
@@ -51,7 +58,8 @@ func (r *homesRead) lock() {
 func (s *server) servesHomes() bool { return s.locus.Name != "" }
 
 // homeOf is the home that athanor is of, or "" for an id of a wire that names
-// none: that is of whichever home has this Locus, and there while any does.
+// none: that is of one of the homes that are known here, and nobody can say of
+// which.
 func homeOf(athanor string) string {
 	home, _, _ := strings.Cut(athanor, "/")
 	if home == athanor {
@@ -60,36 +68,70 @@ func homeOf(athanor string) string {
 	return home
 }
 
-// knownAs is what home is known by here now, and false for one that is not. A
-// file that cannot be read for a reason of this machine's says nothing of its
-// home for homeKnownFor.
-func (s *server) knownAs(home string) (key macenvelope.Key, known bool) {
-	var err error
+// knownBy is home, or each that is here where that is "", as they are known here
+// now, each by its secret: none, where none is known here any more.
+func (s *server) knownBy(home string) map[string]macenvelope.Key {
+	homes := []string{home}
 	if home == "" {
-		err = s.cfg.Locus.Any()
-	} else {
-		key, err = s.cfg.Locus.Home(home)
+		homes = s.homesHere()
 	}
+	known := map[string]macenvelope.Key{}
+	for _, home := range homes {
+		if key, is := s.knownAs(home); is {
+			known[home] = key
+		}
+	}
+	return known
+}
+
+// homesHere are the homes with a file here, or those there were where this
+// machine cannot say.
+func (s *server) homesHere() []string {
+	homes, err := s.cfg.Locus.Homes()
+	if err == nil {
+		return homes
+	}
+	s.homes.lock()
+	defer s.homes.mu.Unlock()
+	return slices.Collect(maps.Keys(s.homes.last))
+}
+
+// knownAs is the secret home is known by here now, and false for one that is not
+// known. Where this machine cannot read its file, for a reason that is not the
+// file's own, what it last said is good for homeKnownFor.
+func (s *server) knownAs(home string) (key macenvelope.Key, known bool) {
+	key, err := s.cfg.Locus.Home(home)
 	r := &s.homes
 	r.lock()
 	defer r.mu.Unlock()
-	switch at, read := r.at[home]; {
+	switch last, read := r.last[home]; {
 	case err == nil:
-		r.at[home] = now()
+		r.last[home] = homeRead{key, now()}
 		delete(r.told, home)
 		return key, true
 	case errors.Is(err, locushomes.ErrUnknownHome):
-		delete(r.at, home)
+		delete(r.last, home)
 		delete(r.told, home)
 		return key, false
 	default:
 		s.tells(home, err)
-		if errors.Is(err, locushomes.ErrUnread) || !read || now().Sub(at) >= homeKnownFor {
-			delete(r.at, home)
+		if errors.Is(err, locushomes.ErrUnread) || !read || now().Sub(last.at) >= homeKnownFor {
+			delete(r.last, home)
 			return key, false
 		}
-		return macenvelope.Key{}, true
+		return last.key, true
 	}
+}
+
+// isKnown is whether one of the homes that known has is known here now by the
+// secret it has there: what is of them all is of a home that is known still.
+func isKnown(known, here map[string]macenvelope.Key) bool {
+	for home, key := range known {
+		if its, is := here[home]; is && its.Equal(key) {
+			return true
+		}
+	}
+	return false
 }
 
 // tells the log why the file of home did not read, once for as long as that is
@@ -101,13 +143,14 @@ func (s *server) tells(home string, err error) {
 	}
 }
 
-// admits is what the home of athanor is known by here, for a place of theirs,
-// and false where it is not known. A place that is nobody's yet is let in.
-func (s *server) admits(athanor string) (macenvelope.Key, bool) {
+// admits is what the homes athanor may be of are known by here, for a place of
+// theirs, and false where none is known. A place that is nobody's yet is let in.
+func (s *server) admits(athanor string) (map[string]macenvelope.Key, bool) {
 	if athanor == "" || !s.servesHomes() {
-		return macenvelope.Key{}, true
+		return nil, true
 	}
-	return s.knownAs(homeOf(athanor))
+	known := s.knownBy(homeOf(athanor))
+	return known, len(known) > 0
 }
 
 // unadmitted refuses what req asks for a home that is not known here.
@@ -131,17 +174,28 @@ func (s *server) watchHomes(stop <-chan struct{}) {
 	}
 }
 
-// endUnknown ends, with no grace, every spawn of a home that is known here no
-// more, or by another secret than when its place was made, of each role but the
-// one that serves homes, and has no place of its that waits for a spawn be named
-// by one. Its person's VM ends once the
-// last session in it has. A spawn that is being made as this looks is met the
-// next time.
+// endUnknown ends, with no grace, every spawn whose home is known here no more,
+// or by another secret than when its place was made, of each role but the one
+// that serves homes, and has no place of its that waits for a spawn be named by
+// one. Its person's VM ends once the last session in it has. A spawn that is
+// being made as this looks is met the next time.
 func (s *server) endUnknown() {
 	if !s.servesHomes() {
 		return
 	}
-	homes := map[string][]*place{}
+	// What is of one home, or of none that is named, is looked at together.
+	type work struct {
+		places   []*place
+		machines []*machine
+	}
+	all := map[string]*work{}
+	of := func(athanor string) *work {
+		home := homeOf(athanor)
+		if all[home] == nil {
+			all[home] = &work{}
+		}
+		return all[home]
+	}
 	s.mu.Lock()
 	for _, r := range s.roles {
 		if r.client == nil || r.spec.Homes {
@@ -149,29 +203,23 @@ func (s *server) endUnknown() {
 		}
 		for _, p := range r.client.places {
 			if p.whose.Athanor != "" {
-				home := homeOf(p.whose.Athanor)
-				homes[home] = append(homes[home], p)
+				w := of(p.whose.Athanor)
+				w.places = append(w.places, p)
 			}
 		}
 	}
-	machines := map[string][]*machine{}
 	for athanor, m := range s.vms {
-		home := homeOf(athanor)
-		machines[home] = append(machines[home], m)
-		if _, has := homes[home]; !has {
-			homes[home] = nil
-		}
+		w := of(athanor)
+		w.machines = append(w.machines, m)
 	}
 	s.mu.Unlock()
-	for home, places := range homes {
-		key, known := s.knownAs(home)
+	for home, w := range all {
+		here := s.knownBy(home)
 		var ended []*spawn
+		var idle []*machine
 		s.mu.Lock()
-		for _, p := range places {
-			if known && p.known.Zero() {
-				p.known = key
-			}
-			if known && (key.Zero() || p.known.Equal(key)) {
+		for _, p := range w.places {
+			if isKnown(p.known, here) {
 				continue
 			}
 			p.unknown = true
@@ -179,17 +227,20 @@ func (s *server) endUnknown() {
 				ended = append(ended, p.spawn)
 			}
 		}
+		for _, m := range w.machines {
+			if m.known == nil && len(here) == 0 || m.known != nil && !isKnown(m.known, here) {
+				idle = append(idle, m)
+			}
+		}
 		s.mu.Unlock()
 		if len(ended) > 0 {
-			s.log.Warn("the home %s is known here no more, or by another secret: %d of its spawns end", home, len(ended))
+			s.log.Warn("the home %q is known here no more, or by another secret: %d of its spawns end", home, len(ended))
 		}
 		for _, sp := range ended {
 			s.retire(sp, 0, true)
 		}
-		if !known {
-			for _, m := range machines[home] {
-				s.endMachine(m, "its home is known here no more")
-			}
+		for _, m := range idle {
+			s.endMachine(m, "its home is known here no more")
 		}
 	}
 }

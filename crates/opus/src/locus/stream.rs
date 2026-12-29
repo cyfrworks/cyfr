@@ -501,6 +501,14 @@ impl Line {
         let state = &mut *state;
         let exchange = frame.exchange();
         let took = state.ledger.takes(&frame)?;
+        if took == Took::Late {
+            // Its exchange is over here, whatever is still read of it, and
+            // nobody is left to take what comes of it.
+            return match frame {
+                Frame::Data { bytes, .. } => state.took(exchange, bytes.len()),
+                Frame::Control { .. } => Ok(()),
+            };
+        }
         let its = state.its.get_mut(&exchange);
         match frame {
             Frame::Data { bytes, .. } => match its.filter(|its| its.came == Came::Some) {

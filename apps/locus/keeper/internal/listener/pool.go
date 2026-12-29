@@ -133,7 +133,8 @@ func headerReason(err error) error {
 
 // KeeperReport is the keeper's report of the role's counters after rev, in
 // the pool wire's form, asked on a goroutine of its own within ReportWait;
-// false for a keeper that refuses, answers otherwise, or does not answer.
+// false for a keeper that refuses, answers otherwise, or does not answer, whose
+// ask, made once, then goes on by itself until it returns.
 // The keeper's client is an owner, and a panic inside it ends the role,
 // never a handler.
 func KeeperReport(ctx context.Context, ask func(context.Context, protocol.Request) (any, error), rev uint64) (locuspool.Report, bool) {

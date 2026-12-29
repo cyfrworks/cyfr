@@ -92,9 +92,12 @@ type poolKeeper struct {
 	places map[string]string // each place it made, as "kind athanor"
 	asked  []protocol.Request
 	// silent are the kinds of question it does not answer, by how long their
-	// asker is left to wait for that; waiting is how many wait now and waited
-	// the most that ever did.
+	// asker is left to wait for that, and wedged those whose asker is not let
+	// go of before the channel closes, whatever its context says, as by a
+	// write that does not end; waiting is how many wait now and waited the
+	// most that ever did.
 	silent          map[string]time.Duration
+	wedged          map[string]chan struct{}
 	waiting, waited int
 	spawns          map[string]*poolSpawn
 	releases        []string // "id grace", in order
@@ -208,6 +211,16 @@ func (k *poolKeeper) answerPlace(id string, err error) {
 func (k *poolKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	k.mu.Lock()
 	k.asked = append(k.asked, req)
+	if wedge := k.wedged[req.Type]; wedge != nil {
+		k.waiting++
+		k.waited = max(k.waited, k.waiting)
+		k.mu.Unlock()
+		<-wedge
+		k.mu.Lock()
+		k.waiting--
+		k.mu.Unlock()
+		return nil, keeperclient.ErrChannelLost
+	}
 	if long, silent := k.silent[req.Type]; silent {
 		k.waiting++
 		k.waited = max(k.waited, k.waiting)

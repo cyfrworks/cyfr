@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/listener"
+	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -181,7 +182,7 @@ func (s *Service) servePool(o *Opening, a *stream.Asked) {
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
 		return
 	}
-	report, ok := s.report(o, a, rev)
+	report, ok := s.report(a.Context(), o, rev)
 	if !ok {
 		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
 		return
@@ -203,16 +204,21 @@ func (s *Service) servePool(o *Opening, a *stream.Asked) {
 }
 
 // report asks the keeper for its report after rev, in one of o's places for
-// that. Whoever let go of the question waits for no place, and one that the
-// keeper was asked is waited for all the same: it is at work for it.
-func (s *Service) report(o *Opening, a *stream.Asked, rev uint64) (locuspool.Report, bool) {
+// that, for as long as ctx says that somebody waits for it. The place is given
+// up once the keeper lets go of the question, and not before: it may hold one
+// for longer than anybody waits.
+func (s *Service) report(ctx context.Context, o *Opening, rev uint64) (locuspool.Report, bool) {
+	ctx, cancel := context.WithTimeout(ctx, listener.ReportWait)
+	defer cancel()
 	select {
 	case o.reports <- struct{}{}:
-		defer func() { <-o.reports }()
-	case <-a.Context().Done():
+	case <-ctx.Done():
 		return locuspool.Report{}, false
 	}
-	return listener.KeeperReport(o.ctx, s.o.Keeper.Ask, rev)
+	return listener.KeeperReport(ctx, func(ctx context.Context, req protocol.Request) (any, error) {
+		defer func() { <-o.reports }()
+		return s.o.Keeper.Ask(ctx, req)
+	}, rev)
 }
 
 // refuse answers a refusal by its name, logged by the callback and the

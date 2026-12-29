@@ -71,10 +71,10 @@ type place struct {
 	// the wall is in (machineFor), whose one charge holds it; nil for a
 	// place on the host.
 	machine *machine
-	// known is what its athanor's home was known by here as it became
-	// theirs, and unknown that it is known so no more (endUnknown): no spawn
-	// may name the place then.
-	known   macenvelope.Key
+	// known is what the homes its athanor may be of were known by here as it
+	// became theirs (knownBy), and unknown that none is known so any more
+	// (endUnknown): no spawn may name the place then.
+	known   map[string]macenvelope.Key
 	unknown bool
 }
 
@@ -139,6 +139,9 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		if s.wall && c.role.spec.Kept && admission.Kinds[req.Kind] == admission.Session && req.Athanor != "" {
 			p.machine = s.machineFor(c.role, req.Athanor, req.AthanorMax)
 			p.machine.places++
+			if p.machine.known == nil {
+				p.machine.known = known
+			}
 			e.Machine = p.machine.entry
 		}
 		c.places[req.ID] = p

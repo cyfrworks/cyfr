@@ -33,7 +33,8 @@ stream the proof's home makes to it:
   work and rest are bounded at 0 and the container still turns healthy, its
   three roles running and answering, and stays so.
 - A program's session is over within 5 seconds of its home's file being
-  gone, whatever its lease, and runs again once the file is back.
+  gone or saying another secret, whatever its lease, and runs again once the
+  file is back.
 - A role killed starts again alone: the other two keep their processes and
   a program's session keeps running; the container started again serves
   all three.
@@ -369,22 +370,28 @@ def test_restart_alone(stack, c, victim):
 def test_home_gone(stack, c, plane):
     """A program's session, which the backends role runs for whoever has its key and whose lease has long to run, is over
     within 5 seconds of its home's file being gone, and none is opened from then on: the keeper holds every role to it.
-    With the file back the home has its programs again."""
+    With the file back the home has its programs again, and those are over as soon where the file says another secret."""
     def sessions():
         role = ROLES["backends"]
         return [p for p in stack.processes() if role["first_uid"] <= p["uids"][0] <= role["last_uid"]]
     held = c.mcp(OWNER, "scratch", key="held")
     expect(held.call("whoami", {})[0] == 200 and sessions(), "a program's session runs while its home is known", sessions())
+    def over(what):
+        began = time.monotonic()
+        eventually(lambda: not sessions(), f"the session to be over once {what}", timeout_s=30)
+        took = time.monotonic() - began
+        expect(took <= 5, f"it is over {took:.1f} s after {what}, within 5 s", took)
     stack.folder.forgets(plane.home)
-    began = time.monotonic()
-    eventually(lambda: not sessions(), "the session to be over once its home's file is gone", timeout_s=30)
-    took = time.monotonic() - began
-    expect(took <= 5, f"it is over {took:.1f} s after the file was gone, within 5 s", took)
+    over("its home's file is gone")
     refused = c.mcp(OWNER, "scratch", key="refused").call("whoami", {})
     expect(refused[0] != 200 and not sessions(), "no program of a home that is known no more is started", refused)
     stack.folder.knows(plane.home, plane.root.hex())
     eventually(lambda: c.mcp(OWNER, "scratch", key="back").call("whoami", {})[0] == 200,
                "a program of the home to run again once its file is back", timeout_s=30)
+    expect(sessions(), "a program's session runs under the secret the home has", sessions())
+    stack.folder.knows(plane.home, secrets.token_hex(32))
+    over("the only home's file says another secret")
+    stack.folder.knows(plane.home, plane.root.hex())
 
 
 def serving(stack):

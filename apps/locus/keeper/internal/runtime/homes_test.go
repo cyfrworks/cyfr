@@ -566,7 +566,7 @@ func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 	r.silent(map[string]time.Duration{protocol.TypeHomeKey: time.Millisecond})
 	again()
 	goes(10 * time.Second)
-	clock.goes(knownFor - 10*time.Second)
+	clock.goes(endsAfter - 10*time.Second)
 	select {
 	case <-r.stream.Over():
 	case <-time.After(bounded):
@@ -577,6 +577,105 @@ func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 	r.silent(nil)
 	if welcome, _ := r.dials(r.host); len(welcome.Attempts) != 0 {
 		t.Fatalf("the home is back with %v", welcome.Attempts)
+	}
+}
+
+// wedges has every question of the kind that the keeper is asked from now on
+// hold its asker, whatever that one's context says, until the test ends or what
+// it answers is called.
+func (r *serviceRig) wedges(kind string) (frees func()) {
+	wedge := make(chan struct{})
+	r.keeper.mu.Lock()
+	r.keeper.wedged = map[string]chan struct{}{kind: wedge}
+	r.keeper.mu.Unlock()
+	frees = sync.OnceFunc(func() {
+		r.keeper.mu.Lock()
+		r.keeper.wedged = nil
+		r.keeper.mu.Unlock()
+		close(wedge)
+	})
+	r.t.Cleanup(frees)
+	return frees
+}
+
+// A keeper that holds whoever asks it, as one that does not read its channel
+// does for as long as a write to it may take, holds no home here past what it
+// last said of it: the opening ends in its time, with one question out.
+func TestAHomeIsLetGoOfInTimeThoughTheKeeperHoldsWhoeverAsks(t *testing.T) {
+	var clock testClock
+	r := startService(t, func(o *ServiceOptions) {
+		o.homes = func(h *Homes) {
+			h.clock, h.knownEvery, h.knownAgain = clock.now, 20*time.Millisecond, 20*time.Millisecond
+		}
+	})
+	heard := func(ahead time.Duration) {
+		t.Helper()
+		clock.goes(ahead)
+		if status, _ := r.call("status", map[string]any{}); status != 200 {
+			t.Fatalf("the home is answered %d", status)
+		}
+	}
+	frees := r.wedges(protocol.TypeHomeKey)
+	out := func() (now, most int) {
+		r.keeper.mu.Lock()
+		defer r.keeper.mu.Unlock()
+		return r.keeper.waiting, r.keeper.waited
+	}
+	r.waitUntil("the keeper to hold a question", func() bool { now, _ := out(); return now == 1 })
+	// It goes on being heard, and is here until its time is over.
+	heard(7 * time.Second)
+	heard(7 * time.Second)
+	if r.opening(r.host).Ended() {
+		t.Fatalf("the home is let go of before its time; the log: %v", r.log.all())
+	}
+	clock.goes(time.Second)
+	began := time.Now()
+	select {
+	case <-r.stream.Over():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the home goes on for as long as the keeper holds whoever asks it")
+	}
+	if took := time.Since(began); took > 2*looksEvery {
+		t.Errorf("it was let go of %v after its time", took)
+	}
+	if _, most := out(); most != 1 {
+		t.Errorf("%d questions were out at once", most)
+	}
+	frees()
+	if welcome, _ := r.dials(r.host); len(welcome.Attempts) != 0 {
+		t.Errorf("the home is back with %v", welcome.Attempts)
+	}
+}
+
+// A question the keeper holds has its place until the keeper lets go of it, and
+// not only for as long as anybody waits: however often a home asks again, no
+// more than reportsAtOnce are ever out.
+func TestAReportTheKeeperHoldsKeepsItsPlace(t *testing.T) {
+	r := startService(t)
+	r.wedges(protocol.TypeReport)
+	o := r.opening(r.host)
+	for range 3 {
+		// Each round has as many as may be out, and lets all of them go; what
+		// they were asked with ends as the wait for a report does.
+		for range 2 * reportsAtOnce {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			reported := make(chan bool, 1)
+			go func() { _, ok := r.svc.report(ctx, o, 0); reported <- ok }()
+			select {
+			case ok := <-reported:
+				if ok {
+					t.Error("a report nobody gave")
+				}
+			case <-time.After(bounded):
+				t.Fatal("whoever let go of a report waits for it still")
+			}
+			cancel()
+		}
+	}
+	r.keeper.mu.Lock()
+	defer r.keeper.mu.Unlock()
+	if r.keeper.waited != reportsAtOnce {
+		t.Errorf("%d reports were out at once, of %d", r.keeper.waited, reportsAtOnce)
 	}
 }
 

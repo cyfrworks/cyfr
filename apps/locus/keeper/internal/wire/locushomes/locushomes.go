@@ -210,20 +210,19 @@ func (f Folder) Home(home string) (macenvelope.Key, error) {
 	return ReadHome(text)
 }
 
-// Any is nil where some home is known here, and ErrUnknownHome where none is.
-func (f Folder) Any() error {
+// Homes are the homes that have a file here, whether or not it reads.
+func (f Folder) Homes() ([]string, error) {
 	entries, err := os.ReadDir(f.homes())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
+	var homes []string
 	for _, entry := range entries {
-		if home, is := strings.CutSuffix(entry.Name(), ".json"); is {
-			if _, err := f.Home(home); err == nil {
-				return nil
-			}
+		if home, is := strings.CutSuffix(entry.Name(), ".json"); is && locusstream.HomeID(home) {
+			homes = append(homes, home)
 		}
 	}
-	return ErrUnknownHome
+	return homes, nil
 }
 
 // readFile is the bytes of a file that is this process's user's alone, of which
