@@ -152,16 +152,22 @@ func Start(config Config) (*Transfers, error) {
 // Stop has nothing be done any more, and answers once nothing is. Each transfer
 // is where its row has it.
 func (e *Transfers) Stop() {
+	e.mu.Lock()
 	e.end()
+	e.mu.Unlock()
 	e.work.Wait()
 }
 
-// goes has the transfer go on until it is over, or the node stops.
+// goes has the transfer go on until it is over, or the node stops. On a node that
+// has begun to stop it goes on once the next one starts.
 func (e *Transfers) goes(row store.Transfer) {
 	t := &under{Transfer: row, at: make(chan struct{}, 1), stirred: make(chan struct{}, 1)}
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ctx.Err() != nil {
+		return
+	}
 	e.under[row.ID] = t
-	e.mu.Unlock()
 	e.work.Go(func() { e.drives(t) })
 }
 
