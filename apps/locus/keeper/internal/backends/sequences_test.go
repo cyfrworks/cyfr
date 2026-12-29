@@ -173,6 +173,8 @@ type rig struct {
 	boot    string
 	clock   *testClock
 	keeper  *scriptKeeper
+	asked   *frontKeeper // what the service asks: keeper, or what a test puts before it
+	homes   *testHomes
 	svc     *Service
 	count   *count.Count
 	room    *count.Grant
@@ -212,19 +214,16 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 	r := &rig{t: t, v: v, boot: boot, clock: newTestClock(1789305250000), pending: map[string]*pendingRequest{},
 		byAddr: map[string]*pendingRequest{}, reading: make(chan struct{}, 16)}
 	r.keeper = newScriptKeeper(t, g.Keeper, g.Pool, g.Room, g.StderrBytes)
-	var keys lb.Keys
-	if !g.Keyless {
-		root, ok := macenvelope.DecodeRoot(v.KeyHex)
-		if !ok {
-			t.Fatal("the vector's key_hex is no key")
-		}
-		keys = lb.NewKeys(root)
+	r.asked = &frontKeeper{r.keeper}
+	r.homes = newTestHomes()
+	if !g.Keyless { // a service holding no key of the home is one that does not know it
+		r.homes.knows(vectorHome, v.KeyHex)
 	}
 	ids := append([]string{}, g.SessionIDs...)
 	var idMu sync.Mutex
 	r.count = count.New(int64(locusroles.Backends.Memory.Answering))
 	ctx, cancel := context.WithCancel(context.Background())
-	r.svc = New(ctx, Options{Keys: keys, Boot: boot, Keeper: r.keeper, Clock: r.clock, Count: r.count,
+	r.svc = New(ctx, Options{Keys: r.homes.keys(), Boot: boot, Keeper: r.asked, Clock: r.clock, Count: r.count,
 		Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t},
 		SessionID: func() string {
 			idMu.Lock()
@@ -238,13 +237,13 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 			id := ids[0]
 			ids = ids[1:]
 			return id
+		},
+		parked: func(ctx context.Context) {
+			r.parks.Add(1)
+			if p, ok := ctx.Value(parkKey{}).(*pendingRequest); ok {
+				p.parks.Add(1)
+			}
 		}})
-	r.svc.t.parked = func(ctx context.Context) {
-		r.parks.Add(1)
-		if p, ok := ctx.Value(parkKey{}).(*pendingRequest); ok {
-			p.parks.Add(1)
-		}
-	}
 	if g.AnswerRoom != nil {
 		r.setRoom(*g.AnswerRoom)
 	}
@@ -267,7 +266,13 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 	t.Cleanup(func() {
 		_ = srv.Close()
 		cancel()
-		r.svc.t.running.Wait()
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		for _, d := range r.svc.doors {
+			if d.part != nil {
+				d.part.t.running.Wait()
+			}
+		}
 	})
 	return r
 }
@@ -674,13 +679,15 @@ func (r *rig) holdNonces(t *testing.T, steps []step, n int) {
 		if header == "" || st.Route != "session" && st.Route != "close" {
 			continue
 		}
-		inv, _, reason := r.svc.o.Keys.VerifyInvoke(header, st.Now)
+		root, _ := macenvelope.DecodeRoot(r.v.KeyHex)
+		inv, _, reason := lb.NewKeys(root).VerifyInvoke(header, st.Now)
 		if reason != "" {
 			continue
 		}
+		p := r.part(t, inv.Home)
 		for i := 0; i < n; i++ {
 			held := lb.Invoke{Owner: inv.Owner, Nonce: "held-" + strconv.Itoa(i), Ts: uint64(st.Now) + 3_600_000}
-			if code := claim(r.svc.nonces, held, st.Now); code != "" {
+			if code := claim(p.nonces, held, st.Now); code != "" {
 				t.Fatalf("the rig could not hold nonce %d: %s", i, code)
 			}
 		}
@@ -692,6 +699,6 @@ func (r *rig) holdNonces(t *testing.T, steps []step, n int) {
 // claim claims inv's nonce at now as an admitted request does, its header
 // taken as judged.
 func claim(n *nonces, inv lb.Invoke, now int64) string {
-	_, _, code := n.admit(func() int64 { return now }, func(int64) (lb.Invoke, string) { return inv, "" })
+	_, _, code := n.admit(now, func(int64) (lb.Invoke, string) { return inv, "" })
 	return code
 }

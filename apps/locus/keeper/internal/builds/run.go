@@ -47,15 +47,16 @@ const (
 		"whose memory and cpu controllers reach the container)"
 )
 
-// Unanswered is a build that ends with no terminal line: its client left
-// (Cancelled), or its run failed (Failed), which is logged.
+// Unanswered is a build that ends with no terminal line: its client left or its
+// home is known here no more, either of which ends its context, or its run
+// failed (Failed), which is logged.
 type Unanswered struct{ Failed bool }
 
 func (u *Unanswered) Error() string {
 	if u.Failed {
 		return "builds: the build's run failed"
 	}
-	return "builds: the build's client left"
+	return "builds: nobody waits for the build any more"
 }
 
 // Built is a finished build: its files by path, size and digest, in the
@@ -66,11 +67,12 @@ type Built struct {
 	Outputs    []builderprotocol.Output
 }
 
-// Place makes the place a build of athanor runs in, before it is prepared:
+// Place makes the place a build of athanor, as it is called here
+// (locushomes.In), runs in, before it is prepared:
 // a build's, under an id of its own, answered once the keeper has room for
 // it. It answers the place's id and bound; a *Refused, no_memory with the
 // keeper's own account of what holds it, or unavailable for anything else;
-// or an *Unanswered when ctx ended first, the client gone.
+// or an *Unanswered when ctx ended first.
 func Place(ctx context.Context, k Keeper, athanor string, log Logger) (string, Placed, error) {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -132,7 +134,7 @@ type RunOptions struct {
 
 // Run runs a prepared build in its place and answers it once the keeper
 // has said nothing of it is left: its Built; a *Refused, its terminal
-// line's; or an *Unanswered, its client gone or its run failed. It gives
+// line's; or an *Unanswered, ctx over or its run failed. It gives
 // back what it holds on every path before it answers: its spawn released
 // and reported so, its standard input's writer joined, and its place,
 // named by the spawn and freed at the spawn's release, or dropped where no

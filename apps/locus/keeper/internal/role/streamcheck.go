@@ -21,7 +21,7 @@ import (
 // know this Locus by, and 1 with why where it does not. It says no hello, so
 // it is nobody's.
 func StreamCheckMain(args []string, stderr io.Writer) int {
-	return streamCheck(args, filepath.Dir(*locusroles.Runtime.Homes), stderr)
+	return streamCheck(args, filepath.Dir(locusroles.Runtime.Homes), stderr)
 }
 
 func streamCheck(args []string, folder string, stderr io.Writer) int {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package backendstest is a client of the backends wire for tests, signing
-// as CYFR signs (Prima.LocusBackends): control messages under the control
+// Package backendstest is a client of the backends wire for tests, one home's,
+// signing as CYFR signs (Prima.LocusBackends): control messages under the control
 // key, session messages and closes under their owner version's key, and a
 // sync's environment sealed to its owner and the service's boot.
 package backendstest
@@ -30,19 +30,22 @@ var (
 		{Name: "generation", Type: macenvelope.Integer}, {Name: "epoch", Type: macenvelope.Integer},
 	}
 	sealFields     = append(append([]macenvelope.Field{}, ownerFields...), macenvelope.Field{Name: "boot", Type: macenvelope.String})
+	homeField      = macenvelope.Field{Name: "home", Type: macenvelope.String}
 	invokeEnvelope = macenvelope.Envelope{Prefix: lb.Label, Kind: "invoke", Fields: []macenvelope.Field{
-		ownerFields[0], ownerFields[1], {Name: "generation", Type: macenvelope.Integer, Header: "gen"}, ownerFields[3],
+		homeField, ownerFields[0], ownerFields[1], {Name: "generation", Type: macenvelope.Integer, Header: "gen"}, ownerFields[3],
 		{Name: "boot", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String},
 	}}
 	controlEnvelope = macenvelope.Envelope{Prefix: lb.Label, Kind: "control", Fields: []macenvelope.Field{
-		{Name: "generation", Type: macenvelope.Integer, Header: "gen"}, {Name: "seq", Type: macenvelope.Integer},
+		homeField, {Name: "generation", Type: macenvelope.Integer, Header: "gen"}, {Name: "seq", Type: macenvelope.Integer},
 		{Name: "cyfr_boot", Type: macenvelope.String}, {Name: "boot", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer},
 	}}
 )
 
-// Client speaks to one backends service at Base, as generation G of a
-// CYFR whose boot is CyfrBoot, its instants from Now (Unix ms).
+// Client speaks to one backends service at Base, as generation G of the CYFR of
+// Home whose boot is CyfrBoot, its instants from Now (Unix ms). Root is what the
+// service is given of the home (locushomes.RoleKey of backends).
 type Client struct {
+	Home     string
 	Root     macenvelope.Key
 	Base     string
 	G        uint64
@@ -107,7 +110,7 @@ func (c *Client) Control(t testing.TB, typ string, members map[string]any) Answe
 	if typ == "hello" {
 		boot = "-"
 	}
-	m := macenvelope.Message{"generation": c.G, "seq": c.seq.Add(1), "cyfr_boot": c.CyfrBoot, "boot": boot, "ts": uint64(c.now())}
+	m := macenvelope.Message{"home": c.Home, "generation": c.G, "seq": c.seq.Add(1), "cyfr_boot": c.CyfrBoot, "boot": boot, "ts": uint64(c.now())}
 	header, err := controlEnvelope.Header(lb.NewKeys(c.Root).Control(), m, body)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +184,7 @@ func (c *Client) Signed(t testing.TB, o lb.Owner, members map[string]any) (strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := macenvelope.Message{"athanor": o.Athanor, "server": o.Server, "generation": o.Generation, "epoch": o.Epoch,
+	m := macenvelope.Message{"home": c.Home, "athanor": o.Athanor, "server": o.Server, "generation": o.Generation, "epoch": o.Epoch,
 		"boot": c.Boot, "ts": uint64(c.now()), "nonce": "n" + strconv.FormatUint(c.nonce.Add(1), 10)}
 	header, err := invokeEnvelope.Header(key, m, body)
 	if err != nil {

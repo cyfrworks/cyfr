@@ -24,9 +24,12 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/directchild"
 	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 // The direct launcher's run face, and real builds through it with this
@@ -88,7 +91,7 @@ func launch(t *testing.T, d *DirectLauncher, argv []string, env map[string]strin
 func TestADirectBuildSeesItsEnvironmentAloneAndAHomeOfItsOwn(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DL_ROLE_SECRET", "not for a build")
-	d := NewDirectLauncher(root)
+	d := NewDirectLauncher(root, "")
 	l := launch(t, d, []string{"/bin/sh", "-c", "env; echo HOME_IS=$HOME; ls -ld $HOME"}, map[string]string{"GIVEN": "1"}, nil)
 	var names []string
 	home := ""
@@ -119,7 +122,7 @@ func TestADirectBuildSeesItsEnvironmentAloneAndAHomeOfItsOwn(t *testing.T) {
 
 // A run delivers stdin, answers stdout and the exit status, and the log.
 func TestADirectBuildTakesItsStdinAndAnswersItsExit(t *testing.T) {
-	d := NewDirectLauncher(t.TempDir())
+	d := NewDirectLauncher(t.TempDir(), "")
 	l := launch(t, d, []string{"/bin/sh", "-c", "wc -c; printf 'hello\\npartial' >&2; exit 3"}, nil, bytes.Repeat([]byte("s"), 200_000))
 	if strings.TrimSpace(l.stdout) != "200000" || l.stderr != "hello\npartial" || l.exit.Code == nil || *l.exit.Code != 3 {
 		t.Fatalf("%+v", l)
@@ -129,7 +132,7 @@ func TestADirectBuildTakesItsStdinAndAnswersItsExit(t *testing.T) {
 // A release with no grace kills the build's whole group, its children
 // among them, before its exit is told.
 func TestADirectReleaseKillsTheBuildsGroup(t *testing.T) {
-	d := NewDirectLauncher(t.TempDir())
+	d := NewDirectLauncher(t.TempDir(), "")
 	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "sleep 30 & echo $!; sleep 30"}})
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +179,7 @@ func TestADirectReleaseKillsTheBuildsGroup(t *testing.T) {
 // directchild.PipeBound past its exit, its exit is told and its release
 // follows, where the process it left would hold them for 20 s.
 func TestADirectBuildWhoseOutputOutlivesItsGroupIsAnsweredWithinItsBound(t *testing.T) {
-	d := NewDirectLauncher(t.TempDir())
+	d := NewDirectLauncher(t.TempDir(), "")
 	// The process it leaves writes its pid once it has left the group, and
 	// only then does the build say it and exit.
 	script := `setsid sh -c 'echo $$ >"$HOME/left"; exec sleep 20' & ` +
@@ -244,7 +247,7 @@ func deadWithin(pid int, d time.Duration) bool {
 func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, map[string]string, []string) {
 	t.Helper()
 	var lines, log []string
-	built, err := Run(context.Background(), NewDirectLauncher(t.TempDir()), plan, RunOptions{Place: "build-direct",
+	built, err := Run(context.Background(), NewDirectLauncher(t.TempDir(), ""), plan, RunOptions{Place: "build-direct",
 		Deadline: time.Now().Add(deadline), BudgetMs: uint64(deadline.Milliseconds()), Cap: 2, Log: &testLog{},
 		Hand: func(line []byte) error {
 			var progress struct{ Type, Stage, Message string }
@@ -272,12 +275,13 @@ func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
 }
 
 // A tincture builds for real, from its lockfile, with npm, its dist/ its
-// outputs and its build's environment holding no credential of the role's.
+// outputs and its build's environment holding no setting of the role's and no
+// credential.
 func TestATinctureBuildsWithNpm(t *testing.T) {
 	if !availableHere("javascript") {
 		t.Skip("the javascript toolchain is not here: node and npm are not both on PATH")
 	}
-	t.Setenv("LOCUS_BUILDS_KEY", "a-builds-key")
+	t.Setenv("LOCUS_BUILDS_TIMEOUT_MS", "270001")
 	t.Setenv("NPM_TOKEN", "an-npm-token")
 	manifest := `{"name":"t","version":"1.0.0","scripts":{"build":"mkdir -p dist && echo hi > dist/index.html && env > dist/env.txt"}}`
 	lock := `{"name":"t","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"t","version":"1.0.0"}}}`
@@ -290,8 +294,7 @@ func TestATinctureBuildsWithNpm(t *testing.T) {
 		t.Fatalf("%v: %v", err, built)
 	}
 	if files["index.html"] != "hi\n" || !strings.Contains(files["env.txt"], "HOME=") ||
-		strings.Contains(files["env.txt"], "a-builds-key") || strings.Contains(files["env.txt"], "an-npm-token") ||
-		strings.Contains(files["env.txt"], "LOCUS_BUILDS_KEY") {
+		strings.Contains(files["env.txt"], "an-npm-token") || strings.Contains(files["env.txt"], "LOCUS_BUILDS_TIMEOUT_MS") {
 		t.Fatalf("built %v; env %q", built.Outputs, files["env.txt"])
 	}
 }
@@ -585,7 +588,7 @@ func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing
 	}
 	t.Setenv("PATH", stubs+":/usr/bin:/bin")
 	root := t.TempDir()
-	d := NewDirectLauncher(root)
+	d := NewDirectLauncher(root, "")
 	names := []string{"HOME", "CARGO_HOME", "npm_config_cache"}
 	var builds []map[string]string
 	for range 2 {
@@ -646,13 +649,13 @@ func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 	t.Setenv("LC_ALL", "C.UTF-8")
 	t.Setenv("LC_CTYPE", "C.UTF-8")
 	t.Setenv("HTTP_PROXY", "http://proxy.invalid")
-	t.Setenv("LOCUS_BUILDS_KEY", "a-builds-key")
+	t.Setenv("LOCUS_BUILDS_TIMEOUT_MS", "270001")
 	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var said []string
-	_, err = Run(context.Background(), NewDirectLauncher(t.TempDir()), plan, RunOptions{Place: "build-direct",
+	_, err = Run(context.Background(), NewDirectLauncher(t.TempDir(), ""), plan, RunOptions{Place: "build-direct",
 		Deadline: time.Now().Add(time.Minute), BudgetMs: 60_000, Cap: 2, Log: &testLog{},
 		Hand: func(line []byte) error {
 			var p struct {
@@ -690,7 +693,7 @@ func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 // refused.
 func TestABuildInFlightIsEndedWithItsGroupAndItsHomeAtClose(t *testing.T) {
 	root := t.TempDir()
-	d := NewDirectLauncher(root)
+	d := NewDirectLauncher(root, "")
 	t.Cleanup(d.Close)
 	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "sleep 600 & echo $!; sleep 600"}})
 	if err != nil {
@@ -747,7 +750,7 @@ func TestABuildInFlightIsEndedWithItsGroupAndItsHomeAtClose(t *testing.T) {
 // nothing the launcher started lives.
 func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
 	root := t.TempDir()
-	d := NewDirectLauncher(root)
+	d := NewDirectLauncher(root, "")
 	t.Cleanup(d.Close)
 	started := make(chan *directSpawn, 1)
 	goOn := make(chan struct{})
@@ -821,7 +824,7 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
 // build left to its start's own refusal would never be ended.
 func TestCloseReturnsOnlyOnceAStartItMetInFlightIsReapedAndItsHomeGone(t *testing.T) {
 	root := t.TempDir()
-	d := NewDirectLauncher(root)
+	d := NewDirectLauncher(root, "")
 	started := make(chan *directSpawn, 1)
 	goOn := make(chan struct{})
 	d.start = func(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error) {
@@ -865,5 +868,32 @@ func TestCloseReturnsOnlyOnceAStartItMetInFlightIsReapedAndItsHomeGone(t *testin
 	}
 	if left, _ := os.ReadDir(root); len(left) != 0 {
 		t.Fatalf("Close left %v under its root", left)
+	}
+}
+
+// The direct launcher says what a home is known by from the folder it was made
+// with, as the keeper does: the key of the builds role, a home without a file
+// unknown. It keeps no report.
+func TestTheDirectLauncherKnowsTheHomesOfItsFolder(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "homes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.Repeat("5c", 32)
+	file := `{"memory_bytes":null,"processors":null,"secret":"` + secret + `","v":1}`
+	if err := os.WriteFile(filepath.Join(folder, "homes", vectorHome+".json"), []byte(file), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	keys := homekeys.New(NewDirectLauncher(t.TempDir(), locushomes.Folder(folder)), "")
+	root, _ := macenvelope.DecodeRoot(secret)
+	if known, err := keys.Of(context.Background(), vectorHome); err != nil || !known.Key.Equal(locushomes.RoleKey(root, "builds", "")) {
+		t.Fatalf("the home is known by %v, %v", known, err)
+	}
+	if _, err := keys.Of(context.Background(), otherHome); !errors.Is(err, homekeys.ErrUnknown) {
+		t.Fatalf("a home without a file: %v", err)
+	}
+	after := protocol.AfterRev(0)
+	if reply, err := NewDirectLauncher(t.TempDir(), "").Ask(context.Background(), protocol.Request{Type: protocol.TypeReport, After: after}); err == nil {
+		t.Fatalf("a report: %+v", reply)
 	}
 }

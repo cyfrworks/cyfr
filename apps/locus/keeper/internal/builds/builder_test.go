@@ -392,7 +392,7 @@ func TestAPlanCarriesTheBuildsThreeNamesAlone(t *testing.T) {
 	t.Setenv("LC_ALL", "C.UTF-8")
 	t.Setenv("LC_CTYPE", "C.UTF-8")
 	t.Setenv("HTTP_PROXY", "http://proxy")
-	t.Setenv("LOCUS_BUILDS_KEY", "a key")
+	t.Setenv("LOCUS_BUILDS_TIMEOUT_MS", "270001")
 	plan, err := Prepare(context.Background(), request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"), Options{})
 	if err != nil {
 		t.Fatal(err)

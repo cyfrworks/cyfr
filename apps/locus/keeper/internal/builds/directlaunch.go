@@ -21,6 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // DirectLauncher is the test build's keeper of builds, for a machine
@@ -32,12 +33,13 @@ import (
 // this process's. Its standard input is a pipe its writes feed and EndStdin
 // closes, and its standard output and error are read a read at a time, each
 // owed its owner's word before the next. It places every build at once, with
-// no memory bound.
+// no memory bound, and it knows the homes by a Locus folder, as the keeper does.
 //
 // It is compiled only with the directlaunch build tag: the shipped binary
 // has none of it.
 type DirectLauncher struct {
-	root string
+	root  string
+	homes locushomes.Folder
 	// start starts one build: startDirect, but in a test that holds a start
 	// at its registration.
 	start func(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error)
@@ -51,9 +53,10 @@ type DirectLauncher struct {
 	starting sync.WaitGroup
 }
 
-// NewDirectLauncher runs builds with their homes under root.
-func NewDirectLauncher(root string) *DirectLauncher {
-	return &DirectLauncher{root: root, start: startDirect, live: map[*directSpawn]bool{}}
+// NewDirectLauncher runs builds, their own homes under root, for the homes that
+// have their files in homes.
+func NewDirectLauncher(root string, homes locushomes.Folder) *DirectLauncher {
+	return &DirectLauncher{root: root, homes: homes, start: startDirect, live: map[*directSpawn]bool{}}
 }
 
 // Close ends every build still running, killed now even when a release's
@@ -96,14 +99,21 @@ func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed,
 // Drop has nothing to free: no place is held.
 func (d *DirectLauncher) Drop(string) {}
 
-// Ask answers nothing the direct launcher holds: it keeps no counters, so
-// the pool route's report is refused unavailable, as a keeper that does not
-// answer.
-func (d *DirectLauncher) Ask(ctx context.Context, _ protocol.Request) (any, error) {
+// Ask answers what a home is known by, and nothing else: the direct launcher
+// keeps no counters, so the pool route's report is refused unavailable, as a
+// keeper that does not answer.
+func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
+	if req.Type != protocol.TypeHomeKey {
+		return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
+	}
+	reply, err := protocol.HomesReply(d.homes, locushomes.Identity{}, "builds", &req)
+	if refused, isRefusal := reply.(protocol.ErrorReply); isRefusal {
+		return nil, &keeperclient.Refusal{Code: refused.Code}
+	}
+	return reply, err
 }
 
 // Spawn starts req's build and answers its handle; one whose launcher has

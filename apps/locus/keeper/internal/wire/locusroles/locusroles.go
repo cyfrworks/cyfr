@@ -12,12 +12,10 @@ package locusroles
 // Role is a role's row of the role table, as locus_roles.json spells it: a
 // member the role does not have is null there and a nil pointer here.
 type Role struct {
-	// Name is the role's name, and Key the variable whose key starts it, none
-	// for the role that serves homes, which starts where Homes is, the folder
-	// they have their files in.
-	Name  string  `json:"name"`
-	Key   *string `json:"key"`
-	Homes *string `json:"homes"`
+	// Name is the role's name, and Homes the folder its homes have their files
+	// in, where it starts: it has no key of its own.
+	Name  string `json:"name"`
+	Homes string `json:"homes"`
 	// User and UID are the account its process runs as, its gid the same.
 	User string `json:"user"`
 	UID  int    `json:"uid"`
@@ -68,13 +66,16 @@ type Memory struct {
 	FetchHeadBytes      *uint64 `json:"fetch_head_bytes"`
 }
 
+// homes is the one folder homes have their files in, for every role.
+const homes = "/srv/locus/homes"
+
 // figure is a figure a row has.
 func figure(n uint64) *uint64 { return &n }
 
 // Runtime is the runtime role.
 var Runtime = Role{
 	Name:       "runtime",
-	Homes:      text("/srv/locus/homes"),
+	Homes:      homes,
 	User:       "locus-runtime",
 	UID:        10011,
 	Port:       4200,
@@ -100,7 +101,7 @@ var Runtime = Role{
 // Builds is the builds role.
 var Builds = Role{
 	Name:       "builds",
-	Key:        text("LOCUS_BUILDS_KEY"),
+	Homes:      homes,
 	User:       "locus-builds",
 	UID:        10012,
 	Port:       4100,
@@ -120,7 +121,7 @@ var Builds = Role{
 // people's machines, and an unread bound.
 var Backends = Role{
 	Name:         "backends",
-	Key:          text("LOCUS_BACKENDS_KEY"),
+	Homes:        homes,
 	User:         "locus-backends",
 	UID:          10013,
 	Port:         4101,
