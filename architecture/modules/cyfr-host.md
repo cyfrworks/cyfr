@@ -29,7 +29,7 @@
 
 ## 2. Layer, language, binary, and dependency rules
 
-`cyfrd` compiles as a thin, statically linked binary with no `unsafe` code, so workspace relinks remain fast.
+`cyfrd` compiles as a thin, statically linked binary with no `unsafe` code.
 
 | Property | Value |
 |---|---|
