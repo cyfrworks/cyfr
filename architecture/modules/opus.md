@@ -111,7 +111,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
-| `opus_disks_left` (`Home`) | The nodes that may have a folder or a disk which is nobody's any more, until each has none |
+| `opus_disks_left` (`Home`) | The nodes that may have a folder or a disk which is nobody's any more, until each has none, with a revision that rises with each that is left there |
 | `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and the `read_scopes` of whatever wrote it: the person's file tree under `data/` |
 | `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry |
 | `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim |
@@ -350,25 +350,25 @@ A home has a Locus of its own, or none. A home whose description has a `place` i
 
 - **A disk is on one node, and its athanor goes nowhere else.** The node is written to `opus_disks` before anything of the athanor runs there, and is named in every later question. If that node is full, is not to be had, or is no longer placed on, the program is refused, as `no_place` where it is only full, and nothing is begun elsewhere: there it would find an empty disk. An athanor whose folders the home's own Locus keeps stays with that one.
 - **Nobody is named.** The handle a place is asked for by is `h_` and random digits, drawn for each. Whose it is, only this process knows.
-- **A place is held while it is used.** It is let go of 60 seconds after the last of the athanor's programs, runs, and builds there ended, and so is one where nothing began. The last of a node's goes with `last`, which ends what the home is known by there. A home that closes lets go of them all, within 2 seconds.
+- **A place is held while it is used.** It is let go of 60 seconds after the last of the athanor's programs, runs, and builds there ended, and so is one where nothing began. The last of a node's goes with `last`, which ends what the home is known by there. A home that closes lets go of them all, within 2 seconds. A place that was had for nobody, since its athanor was erased meanwhile or the answer was not heard, goes back at once. Where neither the answer nor the node is known, it lasts until the home closes.
+- **A home's own node is one of them** where that runs VMs. The home is known there by its own secret, so it is the home's own Locus, on the one stream there is to it, which no end of a place ends.
 - **Each node has its own of everything.** Its own keys, stream, greeting, leases, and usage. One that is lost takes nothing of another's with it, and a Locus speaks only for the runs of athanors that are placed with it.
-- **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there and has the node remove it, again until the node has none.
+- **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there and has the node remove it, again until the node has none. What is left there meanwhile raises the row's revision, and the row goes only at the revision it was read at.
 
 ### 4.17 A program whose VM slept
 
-A program that waits for its next work may sleep with its VM ([locus.md](locus.md) §6). So may one whose service the home did not hear for a while. Before either is given anything, the home opens its lifetime again (`programs::resume`). The service answers once the VM runs, with what the Locus signed of it (`prima::locus::attested`): the disk's identity, the sequence of the last checkpoint made with it, and whether that checkpoint is of the very VM that runs.
+A program that waits for its next work may sleep with its VM ([locus.md](locus.md) §6). So may one whose service the home did not hear for a while. Before either is given anything, the home opens its lifetime again (`programs::resume`). The service answers once the VM runs, with what the Locus signed of it (`prima::locus::attested`): the disk's identity, the sequence of the last checkpoint made with it, and which VM it is.
 
 The session goes on only if all of this holds:
 
 1. The service has the same process, by the same session.
-2. The signature is that of the Locus that greeted the home, for this home and athanor, this start of the service, and this opening of the home.
-3. The disk is the one that the session began with.
+2. The signature is that of the Locus that greeted the home, for this home and athanor, this start of the service, this opening of the home, and the `nonce` that the home drew for this one `open`.
+3. The VM and the disk are the ones that the session began with.
 4. The sequence is no lower than the last one, of this session or of any other of the athanor (`opus_disks`).
-5. If it is the same, the VM is as it was said to be. If it is higher, the checkpoint is of this very VM.
 
-Anything else ends the session, as `unattested`, and is told to its person. The next session begins its program anew, with whatever the disk has. An answer that does not come ends nothing: the session waits, is given nothing, and is asked for again. A lease that is renewed wakes no VM, and a home that hears its service again asks what each VM is (`status`), so one that changed meanwhile is over at once.
+Anything else ends the session, as `unattested`, and is told to its person. The next session begins its program anew, with whatever the disk has. An answer that does not come ends nothing: the session waits, is given nothing, and is asked for again. A lease that is renewed wakes no VM, and a home that hears its service again asks what each VM is (`status`) until it is told, so a session whose VM is another is over at once. No such answer spares a session being found again: its VM may sleep after it.
 
-A session that begins takes the disk as it is said to be then. A program outside of a VM is said nothing of and never sleeps. A session outlives neither its keeper and its service nor the opening of its home.
+A session that begins takes the disk as it is said to be then, except that no session begins with the disk of `opus_disks` at an earlier checkpoint than is written there. A node whose disks were put back from an older copy therefore runs nothing for the athanors whose VMs slept since that copy, and nothing here lifts that. A program outside of a VM is said nothing of and never sleeps. That is no answer for an athanor that has a place on a node, or whose programs were said to run in a VM at that start of the service: a session of which nothing is said is `unattested` then. One whose process had ended first is given nothing, and is read to its end. A session outlives neither its keeper and its service nor the opening of its home.
 
 ## 5. Security rules
 

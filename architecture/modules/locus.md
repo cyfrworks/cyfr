@@ -84,7 +84,7 @@ The keeper holds no capability over files, so what the VMM writes is the VMM's u
 - the disk's **incarnation**, the uuid its filesystem was made with, and a digest of the disk's extents, holes and size;
 - the digests of `memory` and `vmstate`;
 - the image's digest, which covers the VMM and the guest's kernel, the host's kernel and processor, and the VM's configuration;
-- the guest's boot, the keeper's boot and the checkpoint's **sequence**.
+- the VM's own name (§9), the guest's boot, the keeper's boot and the checkpoint's **sequence**.
 
 The incarnation, the sequence and whether the checkpoint may still be resumed are in the disk's own record (`home.Disk`), written and synced by the keeper.
 
@@ -135,10 +135,11 @@ A session does not outlive the keeper.
 
 A home that finds a session of its where it left it cannot tell by that whether the VM is the one it was. So the Locus signs what each VM is, with the Ed25519 key its homes know it by (§1), and the home goes by that ([Opus](opus.md) §4.17).
 
-- **What is signed** is a label and the facts, one on each line (`internal/wire/attested`, `locus_backends.json`): the home, the athanor as that home knows it, the disk's identity, the sequence of its last checkpoint, whether that checkpoint is of the very VM that runs, what the Locus is called, the start of the backends service that asked, and the opening of the home it asked for.
-- **The keeper alone can.** It holds the key, reads the disk's identity and sequence from its own record, and knows by the sequence the VM booted at whether that VM went on from the last checkpoint. The backends service asks for a session or for a person's VM, names itself and the opening, and carries the answer. It can make none.
-- **It is of a VM that runs.** The answer to an `open` has it as `vm`, once the VM is awake. The report of an owner in a `status` has it where the VM runs, and wakes none: of one asleep, or on its way there or back, nothing is said. Where there is no VM there is no `vm`. If the keeper cannot say, the `open` is refused as `unavailable` and nothing ends.
-- **No signature is good for another.** One for another home, athanor, start of the service, or opening does not verify, so nothing that was said once can be told again after a restart.
+- **What is signed** is a label and the facts, one on each line (`internal/wire/attested`, `locus_backends.json`): the home, the athanor as that home knows it, the disk's identity, the sequence of its last checkpoint, which VM it is, what the Locus is called, the start of the backends service that asked, the opening of the home it asked for, and what that home drew for this one question (`nonce`).
+- **Each VM has a name of its own** (`vm_id`): 128 bits that the keeper draws as it boots. It is in the VM's checkpoints, so one that slept has it still, and every other VM of the disk has another, whether or not a checkpoint was made between them.
+- **The keeper alone can.** It holds the key, reads the disk's identity and sequence from its own record, and names the VM. The backends service asks for the VM of a session, names itself, the opening and the nonce, and carries the answer. It can make none.
+- **It is of a VM that runs.** The answer to an `open` has it as `vm`, once the VM is awake. The report of an owner in a `status` has it where the VM runs, and wakes none: of one asleep, or on its way there or back, nothing is said. Where there is no VM there is no `vm`. If the process had ended before anything was said, the `open` is answered with the status `ended`: nothing is given to it, and what it wrote is read. If the keeper cannot say, the `open` is refused as `unavailable` and nothing ends.
+- **No signature is good for another.** One for another home, athanor, start of the service, opening, or question does not verify, so the service that carries it can tell nothing twice.
 
 ## 10. Verification
 
@@ -154,7 +155,7 @@ A home that finds a session of its where it left it cannot tell by that whether 
 | The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |
 | A VM's end with the credential it was made under: asleep, being saved, waking, booting and running | `internal/serve/homes_machine_linux_test.go` |
 | What is signed of a VM, as both ends have it | `internal/wire/attested`, `internal/wire/locusbackends`, `locus_backends.json` |
-| Whose VM is attested, when it is, and that asking wakes none | `internal/serve/attest_linux_test.go`, `internal/backends/attest_test.go` |
+| Whose VM is attested, when it is, that asking wakes none, and that another VM of the disk has another name | `internal/serve/attest_linux_test.go`, `internal/backends/attest_test.go` |
 | The ledger's reservations | `internal/admission/sleep_test.go` |
 | A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were, and the Locus's word for it before and after | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
 | The same for another's room, a tampered checkpoint refused, and the next VM said to be another | `tests/locus-backends-image/vm.py sleeps_for_anothers_room` |
