@@ -425,7 +425,7 @@ func TestNoCertificateIsMadeForAHomeThatIsHeld(t *testing.T) {
 	if _, _, err := ca.asks(address, host, host); err != nil {
 		t.Fatal(err)
 	}
-	for _, state := range []store.State{store.Barred, store.Moving} {
+	for _, state := range []store.State{store.Barred, store.Moving, store.Standby} {
 		known.is(host, state)
 		known.is(other, state)
 		if conn, err := ca.connects(address, host); err != nil {
@@ -497,7 +497,7 @@ func TestTheCAIsAskedForNothingWhileAHomeIsHeld(t *testing.T) {
 	certificates := ca.certifies(known)
 	address, _ := ends(t, certificates, tells)
 	ca.asksAt = address
-	for _, state := range []store.State{store.Barred, store.Moving} {
+	for _, state := range []store.State{store.Barred, store.Moving, store.Standby} {
 		known.is(host, state)
 		for left, shown := range map[time.Duration]bool{-time.Hour: false, time.Hour: true, 200 * 24 * time.Hour: false} {
 			ca.had(certificates, host, left) // The last is of a time to come.
@@ -566,7 +566,7 @@ func TestAHomeThatIsHeldIsShownTheCertificateThatTheClientTakes(t *testing.T) {
 	if kind := shown(byRSA); kind != "RSA" {
 		t.Fatalf("it is shown one of %q", kind)
 	}
-	for _, state := range []store.State{store.Barred, store.Moving} {
+	for _, state := range []store.State{store.Barred, store.Moving, store.Standby} {
 		known.is(host, state)
 		if rsa, any, ecdsa := shown(byRSA), shown(byRSA, byECDSA), shown(byECDSA); rsa != "RSA" || any != "RSA" || ecdsa != "" {
 			t.Errorf("one that is %s is shown as %q, %q and %q", state, rsa, any, ecdsa)

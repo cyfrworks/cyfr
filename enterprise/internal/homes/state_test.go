@@ -15,7 +15,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
-var states = []store.State{store.Closed, store.Waking, store.Open, store.Draining, store.Barred, store.Moving, store.Removed}
+var states = []store.State{store.Closed, store.Waking, store.Open, store.Draining, store.Barred, store.Moving, store.Standby, store.Removed}
 var events = []Event{Asked, Answered, Dismissed, Ended, RestoreBegun, RestoreDeclared, HandedOver, Arrived, Reclaimed, Deleted}
 
 // Every state with every event: what is not here moves nothing.
@@ -54,7 +54,7 @@ func TestAHomeMovesAsItsTableHasIt(t *testing.T) {
 func TestARestartClosesWhatWasRunningAndNothingElse(t *testing.T) {
 	want := map[store.State]store.State{
 		store.Closed: store.Closed, store.Waking: store.Closed, store.Open: store.Closed, store.Draining: store.Closed,
-		store.Barred: store.Barred, store.Moving: store.Moving, store.Removed: store.Removed,
+		store.Barred: store.Barred, store.Moving: store.Moving, store.Standby: store.Standby, store.Removed: store.Removed,
 	}
 	for _, state := range states {
 		if got := Restarted(state); got != want[state] {
