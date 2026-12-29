@@ -50,7 +50,7 @@ docker build --tag cyfr:dev .
 scripts/prepare-home.sh --image cyfr:dev
 ```
 
-`prepare-home.sh` makes a home's folders under `data/`, with their owners, and writes `.env` with the image and the home's keys. It leaves a home that is there alone. `--host` gives the home another name than `home.localhost`, and `--directory` another account service than `https://cyfr.run`.
+`prepare-home.sh` makes a home's folders under `data/`, with their owners and the secret the home shares with its Locus, and writes `.env` with the image and the home's name. It leaves a home that is there alone. `--host` gives the home another name than `home.localhost`, and `--directory` another account service than `https://cyfr.run`.
 
 For Locus, which runs reagents and programs, build its image too, and name it in `.env`:
 
