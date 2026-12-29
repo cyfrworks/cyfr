@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package stream
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
+	ls "github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+)
+
+// GreetedWithin is how long a connection may take to be made and its hello
+// to be answered.
+const GreetedWithin = ls.GreetedWithinMs * time.Millisecond
+
+var (
+	// ErrUnknownLocus is a certificate of a key none of the home's Loci has.
+	ErrUnknownLocus = errors.New("stream: its key is none of the home's Loci's")
+	// ErrProtocol is an end that does not speak this protocol.
+	ErrProtocol = errors.New("stream: it does not speak " + ls.ALPN)
+)
+
+// Refused is a hello that Locus did not take.
+type Refused struct{ Why ls.Unwelcome }
+
+func (r Refused) Error() string { return "stream: the hello was refused: " + string(r.Why) }
+
+// ReadFrame reads one frame.
+func ReadFrame(r io.Reader) (ls.Frame, error) {
+	var first [ls.HeadBytes]byte
+	if _, err := io.ReadFull(r, first[:]); err != nil {
+		return ls.Frame{}, err
+	}
+	head, err := ls.ReadHead(first)
+	if err != nil {
+		return ls.Frame{}, err
+	}
+	payload := make([]byte, head.Bytes)
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return ls.Frame{}, err
+	}
+	return ls.ReadFrame(head, payload)
+}
+
+// Say writes one control frame of the connection itself.
+func Say(w io.Writer, c ls.Control) error {
+	b, err := ls.Frame{Says: &c}.Write()
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(b)
+	return err
+}
+
+// ServerTLS is how the Locus id takes a home's connection: TLS 1.3 alone,
+// under a certificate that says nothing but its key, which is all a home
+// reads of it, and with no ticket, so that every connection is made anew.
+func ServerTLS(id locushomes.Identity) (*tls.Config, error) {
+	key := id.Key()
+	certificate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: id.Name},
+		NotBefore: time.Unix(0, 0), NotAfter: time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+	}
+	made, err := x509.CreateCertificate(rand.Reader, certificate, certificate, key.Public(), key)
+	if err != nil {
+		return nil, fmt.Errorf("its certificate: %w", err)
+	}
+	return &tls.Config{
+		MinVersion: tls.VersionTLS13, NextProtos: []string{ls.ALPN}, SessionTicketsDisabled: true,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{made}, PrivateKey: key}},
+	}, nil
+}
+
+// clientTLS is how a home of loci dials: it takes the certificate of a key
+// one of them has, whatever else the certificate says, and of no other. That
+// whoever shows it has the key too is TLS's own proof, which is made before
+// this is asked.
+func clientTLS(loci map[string]ed25519.PublicKey) *tls.Config {
+	return &tls.Config{
+		MinVersion: tls.VersionTLS13, NextProtos: []string{ls.ALPN},
+		// The certificate is judged by its key alone, below.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(c tls.ConnectionState) error {
+			if len(c.PeerCertificates) != 1 {
+				return ErrUnknownLocus
+			}
+			key, isEd25519 := c.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
+			for _, its := range loci {
+				if isEd25519 && its.Equal(key) {
+					return nil
+				}
+			}
+			return ErrUnknownLocus
+		},
+	}
+}
+
+// Connect makes the connection to the Locus at address, one of loci, and
+// answers it once TLS is done.
+func Connect(ctx context.Context, address string, loci map[string]ed25519.PublicKey) (*tls.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, GreetedWithin)
+	defer cancel()
+	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	conn := tls.Client(raw, clientTLS(loci))
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	if conn.ConnectionState().NegotiatedProtocol != ls.ALPN {
+		_ = conn.Close()
+		return nil, ErrProtocol
+	}
+	return conn, nil
+}
+
+// Exported is a connection's own bytes, which no other has.
+func Exported(conn *tls.Conn) ([ls.ExporterBytes]byte, error) {
+	state := conn.ConnectionState()
+	b, err := state.ExportKeyingMaterial(ls.Exporter, nil, ls.ExporterBytes)
+	if err != nil {
+		return [ls.ExporterBytes]byte{}, err
+	}
+	return [ls.ExporterBytes]byte(b), nil
+}
+
+// Greet says the hello of this opening of home on conn, under worker, and
+// answers the welcome, or Refused. The connection is closed on any error.
+func Greet(conn *tls.Conn, worker macenvelope.Key, home string, opening ls.Opening) (welcome ls.Welcome, err error) {
+	defer func() {
+		if err != nil {
+			_ = conn.Close()
+		}
+	}()
+	_ = conn.SetDeadline(time.Now().Add(GreetedWithin))
+	exporter, err := Exported(conn)
+	if err != nil {
+		return ls.Welcome{}, err
+	}
+	hello, err := ls.Sign(worker, home, opening.Activation, opening.Generation, exporter)
+	if err != nil {
+		return ls.Welcome{}, err
+	}
+	if err := Say(conn, ls.Control{Hello: &hello}); err != nil {
+		return ls.Welcome{}, err
+	}
+	f, err := ReadFrame(conn)
+	switch {
+	case err != nil:
+		return ls.Welcome{}, err
+	case f.Says != nil && f.Says.Refused != "":
+		return ls.Welcome{}, Refused{f.Says.Refused}
+	case f.Says == nil || f.Says.Welcome == nil:
+		return ls.Welcome{}, ls.ErrOutOfOrder
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return *f.Says.Welcome, nil
+}

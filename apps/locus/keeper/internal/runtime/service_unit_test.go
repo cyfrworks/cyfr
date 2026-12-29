@@ -4,17 +4,12 @@
 package runtime
 
 import (
-	"bufio"
 	"fmt"
-	"net"
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
-	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
-	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
@@ -64,45 +59,23 @@ func TestTheServiceRemembersTheLastTenThousandIdsTheOldestDroppedFirst(t *testin
 	}
 }
 
-// A pool request declaring a body past the bound is refused 413 before a
-// byte of it is sent, its connection closed.
-func TestAPoolBodyDeclaredPastItsBoundIsRefusedBeforeAByteIsSent(t *testing.T) {
-	key := runtimetest.NewServiceKey(t, testService)
-	addr, _ := bareListener(t, key.Hex, &reportKeeper{})
-	body := make([]byte, locuspool.MaxRequestBytes+1)
-	worker, _ := macenvelope.DecodeRoot(key.Hex)
-	signed := poolHeader(t, macenvelope.Label("runtime")+"/pool", locuspool.HeldPoolKey("runtime", worker), time.Now().UnixMilli(), body)
-	c, err := net.Dial("tcp4", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	if _, err := fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: worker\r\nContent-Length: %d\r\nX-Cyfr-Auth: %s\r\n\r\n", locuspool.Route, len(body), signed); err != nil {
-		t.Fatal(err)
-	}
-	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
-	if err != nil || resp.StatusCode != 413 || !resp.Close {
-		t.Fatalf("answered %+v, %v", resp, err)
-	}
-}
-
 // A start a kill reached while its take was answered, the answer naming a
 // runner, never runs: that runner is tainted under the start's execution
 // with no grace, and the start answers unavailable. Run on the service's
 // state alone, its pool a mailbox the test reads.
 func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *testing.T) {
 	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
+	o := unreached(t, runtimetest.Start(t))
 	st := &serviceState{
 		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
-		held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
-		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
-		ended: newMemory(remembered),
+		held: map[*Handle]*holding{}, roots: map[named]*Handle{}, starting: map[named]*start{},
+		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[named]bool{},
+		ended: map[string]*memory{},
 	}
-	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_k", AthanorID: "ath_k"}, Deadline: time.Now().Add(time.Minute)},
+	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_k", AthanorID: "ath_k"}, Deadline: time.Now().Add(time.Minute), Opening: o},
 		reply: make(chan startAnswer, 1), resend: true}
 	st.onStart(s)
-	if !st.onKill("exec_k") {
+	if !st.onKill(named{o.Home, "exec_k"}) {
 		t.Fatal("a kill of a start under way was not ok")
 	}
 	runner := &Handle{id: "runner_k", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
@@ -132,19 +105,20 @@ func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *t
 // held: the kill came first.
 func TestAKillBetweenARefusedPlacesAnswerAndThePoolsWordLeavesTheStartUnavailable(t *testing.T) {
 	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
+	o := unreached(t, runtimetest.Start(t))
 	st := &serviceState{
 		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
-		held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
-		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
-		ended: newMemory(remembered),
+		held: map[*Handle]*holding{}, roots: map[named]*Handle{}, starting: map[named]*start{},
+		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[named]bool{},
+		ended: map[string]*memory{},
 	}
-	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_r", AthanorID: "ath_r"}, Deadline: time.Now().Add(time.Minute)},
+	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_r", AthanorID: "ath_r"}, Deadline: time.Now().Add(time.Minute), Opening: o},
 		reply: make(chan startAnswer, 1), resend: true}
 	st.onStart(s)
 	runner := &Handle{id: "runner_r", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
 	st.onPool(PoolEvent{Kind: PoolTaken, Label: s.label, Runner: runner})
 	st.onAssigned(assignDone{runner: runner, err: &Unsent{Reason: refusedPlace + "no_memory"}})
-	if !st.onKill("exec_r") {
+	if !st.onKill(named{o.Home, "exec_r"}) {
 		t.Fatal("the kill of a start awaiting the pool's word was not ok")
 	}
 	refusal := workerapi.KeeperRefusal("no_memory", map[string]any{"need": uint64(1), "free": uint64(0), "mine": []any{}, "others_bytes": uint64(0)})

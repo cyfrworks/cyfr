@@ -21,7 +21,7 @@ const ReportWait = 5 * time.Second
 
 // PoolOptions are what a service serves the pool route with.
 type PoolOptions struct {
-	// Service is the service's name on the pool wire: runtime, builds or backends.
+	// Service is the service's name on the pool wire: builds or backends.
 	Service string
 	// Key is the service's pool key (locuspool.HeldPoolKey of the key it
 	// holds).
@@ -102,7 +102,7 @@ func ServePool(w http.ResponseWriter, r *http.Request, now time.Time, o PoolOpti
 	if err != nil {
 		return refused(locuspool.BadBody, err, false)
 	}
-	report, ok := keeperReport(r.Context(), o.Ask, rev)
+	report, ok := KeeperReport(r.Context(), o.Ask, rev)
 	if !ok {
 		return refused(locuspool.Unavailable, nil, false)
 	}
@@ -131,12 +131,12 @@ func headerReason(err error) error {
 	return macenvelope.ErrMalformed
 }
 
-// keeperReport is the keeper's report of the role's counters after rev, in
+// KeeperReport is the keeper's report of the role's counters after rev, in
 // the pool wire's form, asked on a goroutine of its own within ReportWait;
 // false for a keeper that refuses, answers otherwise, or does not answer.
 // The keeper's client is an owner, and a panic inside it ends the role,
 // never a handler.
-func keeperReport(ctx context.Context, ask func(context.Context, protocol.Request) (any, error), rev uint64) (locuspool.Report, bool) {
+func KeeperReport(ctx context.Context, ask func(context.Context, protocol.Request) (any, error), rev uint64) (locuspool.Report, bool) {
 	ctx, cancel := context.WithTimeout(ctx, ReportWait)
 	defer cancel()
 	type asked struct {

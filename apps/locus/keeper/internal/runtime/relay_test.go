@@ -19,6 +19,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
@@ -138,14 +139,6 @@ func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *re
 // runner's relay of one service counts under the service's one count.
 func relayOn(t *testing.T, host *runtimetest.Host, answering *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return relayAt(t, host, answering, host.URL, options...)
-}
-
-// relayAt is relayOn's rig, its attempt minted on host and its relay bound
-// with configured as the address the service was given, where its calls go
-// when the assignment names none.
-func relayAt(t *testing.T, host *runtimetest.Host, answering *count.Count, configured string, options ...func(*runtimetest.AttemptOptions)) *relayRig {
-	t.Helper()
 	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: []byte("reagent")}
 	for _, option := range options {
 		option(&o)
@@ -157,10 +150,10 @@ func relayAt(t *testing.T, host *runtimetest.Host, answering *count.Count, confi
 	}
 	end := &relayEnd{t: t, channel: channel, wake: make(chan struct{}, 1)}
 	r := &relayRig{t: t, host: host, count: answering, log: &testLog{}, end: end, attempt: a}
-	r.relay = startRelay(RelayParams{Options: RelayOptions{Host: NewHostClient(), Count: r.count},
+	r.relay = startRelay(RelayParams{Options: RelayOptions{Count: r.count},
 		Runner: relayRunner, Spawn: end, Log: r.log})
 	t.Cleanup(func() { r.relay.stop(); <-r.relay.done })
-	if err := r.relay.bind(&binding{assignment: a.Assignment, keys: a.Keys, hostURL: configured}); err != nil {
+	if err := r.relay.bind(&binding{assignment: a.Assignment, keys: a.Keys, opening: openingOf(t, host)}); err != nil {
 		t.Fatalf("the relay's bind: %v", err)
 	}
 	return r
@@ -519,24 +512,20 @@ func TestACallWhoseAnswerIsLostIsAnsweredWithNoStatus(t *testing.T) {
 	if f := r.until("the answer", answerTo(0)); f.Status != 503 {
 		t.Fatalf("a refusal was answered %d", f.Status)
 	}
-	r.host.Close()
+	openingOf(t, r.host).close()
 	r.send(call{op: "renew"})
 	if f := r.until("the answer", answerTo(1)); f.Status != 0 || len(f.Body) != 0 {
 		t.Fatalf("a call that reached no CYFR was answered %d with %d bytes", f.Status, len(f.Body))
 	}
 }
 
-// A runner's call goes to the member its assignment names, not to the
-// address the service was configured with: the assignment is the only one
-// of the two that knows which member issued the work. That member verifies
-// and answers the call, and the configured address sees nothing of it.
-func TestARunnersCallGoesToTheMemberItsAssignmentNamesNotTheConfiguredAddress(t *testing.T) {
-	configured := runtimetest.Start(t)
-	issuer := runtimetest.Start(t)
-	r := relayAt(t, issuer, count.New(int64(locusroles.Runtime.Memory.Answering)), configured.URL)
-	if r.attempt.Assignment.HostURL != issuer.URL {
-		t.Fatalf("the assignment names %q", r.attempt.Assignment.HostURL)
-	}
+// A runner's call goes to the opening that started its attempt and to no
+// other home, and no attempt is bound to an opening it is not of: another
+// home's, a later one of its own home, or one whose ids name another home.
+func TestARunnersCallGoesToTheOpeningThatStartedItAlone(t *testing.T) {
+	issuer, other := runtimetest.Start(t), runtimetest.Start(t)
+	openingOf(t, other)
+	r := relayOn(t, issuer, count.New(int64(locusroles.Runtime.Memory.Answering)))
 	r.send(call{op: "renew"})
 	if f := r.until("the answer", answerTo(0)); f.Status != 200 {
 		t.Fatalf("the call was answered %d", f.Status)
@@ -544,28 +533,57 @@ func TestARunnersCallGoesToTheMemberItsAssignmentNamesNotTheConfiguredAddress(t 
 	if got := issuer.Requests("renew"); len(got) != 1 || got[0].Refused != "" || got[0].Fields["member"] != issuer.Member {
 		t.Fatalf("the issuer saw %v", got)
 	}
-	if got := configured.Requests(""); len(got) != 0 {
-		t.Fatalf("the configured address saw %v", got)
+	if got := other.Requests(""); len(got) != 0 {
+		t.Fatalf("another home saw %v", got)
+	}
+	a := issuer.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: []byte("reagent")})
+	for why, o := range map[string]*Opening{
+		"another home": openingOf(t, other), "a later opening": openingOf(t, issuer.Again()),
+	} {
+		if _, ok := boundOf(a.Assignment, a.Keys, o); ok {
+			t.Errorf("an attempt is bound to %s", why)
+		}
+	}
+	for why, bend := range map[string]func(*assignment.Assignment){
+		"its athanor":   func(a *assignment.Assignment) { a.AthanorID = other.ID("ath_test") },
+		"its execution": func(a *assignment.Assignment) { a.ExecutionID = other.ID("exec_1") },
+		"its attempt":   func(a *assignment.Assignment) { a.Attempt = other.ID("att_1") },
+		"its root":      func(a *assignment.Assignment) { a.RootExecutionID = other.ID("exec_1") },
+		"its parent":    func(a *assignment.Assignment) { a.ParentExecutionID = other.ID("exec_1") },
+	} {
+		bent, keys := a.Assignment, a.Keys
+		bend(&bent)
+		keys.Attempt = macenvelope.Message{"athanor_id": bent.AthanorID, "execution_id": bent.ExecutionID, "attempt": bent.Attempt,
+			"fence": bent.Fence, "generation": bent.Generation, "service": bent.Service}
+		if _, ok := boundOf(bent, keys, openingOf(t, issuer)); ok {
+			t.Errorf("an attempt is bound whose assignment names another home by %s", why)
+		}
+	}
+	if _, ok := boundOf(a.Assignment, a.Keys, openingOf(t, issuer)); !ok {
+		t.Error("an attempt is not bound to its own opening")
 	}
 }
 
-// A runner's call goes to the address the service was configured with when
-// its assignment names none: a deployment of one member never told its own
-// address posts where the service's credentials say, and the member it
-// names, which issued the work, verifies and answers the call there.
-func TestARunnersCallGoesToTheConfiguredAddressWhenTheAssignmentNamesNone(t *testing.T) {
-	host := runtimetest.Start(t)
-	r := relayAt(t, host, count.New(int64(locusroles.Runtime.Memory.Answering)), host.URL,
-		func(o *runtimetest.AttemptOptions) { o.NoHostURL = true })
-	if r.attempt.Assignment.HostURL != "" {
-		t.Fatalf("the assignment names %q", r.attempt.Assignment.HostURL)
+// A child that is not of its parent's opening is not carried, whatever home
+// answers for it.
+func TestAChildOfAnotherOpeningIsNotCarried(t *testing.T) {
+	r := newRelayRig(t)
+	stranger := runtimetest.Start(t)
+	parent := stranger.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: []byte("reagent")})
+	child := stranger.Attempt(runtimetest.AttemptOptions{Parent: &parent, Reagent: []byte("child")})
+	r.host.Answer("admit_child", runtimetest.Admitted(t, r.attempt, child))
+	r.send(call{op: "admit_child", args: map[string]any{"args": map[string]any{}, "child_key": "ck_1", "function": "compute",
+		"need": nil, "reference": "r:local.child:0.1.0"}})
+	r.until("the admission", answerTo(0))
+	childEnd := *r
+	childEnd.attempt = child
+	if err := r.end.channel.Admit(child.Assignment.Attempt); err != nil {
+		t.Fatal(err)
 	}
-	r.send(call{op: "renew"})
-	if f := r.until("the answer", answerTo(0)); f.Status != 200 {
-		t.Fatalf("the call was answered %d", f.Status)
-	}
-	if got := host.Requests("renew"); len(got) != 1 || got[0].Refused != "" || got[0].Fields["member"] != host.Member {
-		t.Fatalf("the configured address saw %v", got)
+	childEnd.send(call{op: "renew"})
+	r.until("the channel's close", isClose)
+	if got := stranger.Requests(""); len(got) != 0 {
+		t.Fatalf("the stranger saw %v", got)
 	}
 }
 

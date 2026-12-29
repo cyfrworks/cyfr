@@ -31,25 +31,23 @@ const (
 	// deadline, or half a second past it is failed (assignAnswer).
 	startAnswerRoom = time.Second
 	// callWait is how long a kill's or a status's caller waits for the
-	// service, GenServer.call's default.
+	// service.
 	callWait = 5 * time.Second
-	// remembered is how many ended executions the service remembers.
+	// remembered is how many ended executions of a home the service
+	// remembers.
 	remembered = 10_000
 )
 
 // ServiceOptions are what the runtime service starts with.
 type ServiceOptions struct {
-	// Credentials are the service's own.
-	Credentials Credentials
-	// Boot is this boot's id, which every assignment it takes names.
-	Boot string
+	// ServiceID is the service's own id, and Boot this boot's: every
+	// assignment it takes names both.
+	ServiceID, Boot string
 	// Keeper runs its runners, each the program Command names
 	// (RunnerCommand when empty).
 	Keeper  Keeper
 	Command []string
-	// Host posts its runners' calls and its own reports; Count counts what
-	// it holds for them.
-	Host  *HostClient
+	// Count counts what it holds of the homes' answers.
 	Count *count.Count
 	// IdleTTL is how long a runner is kept idle for its athanor,
 	// WatchdogGrace how far past a subtree's deadline a runner may hold it,
@@ -57,33 +55,27 @@ type ServiceOptions struct {
 	IdleTTL        time.Duration
 	WatchdogGrace  time.Duration
 	ReleaseGraceMs int64
-	// Nonces are the listener's: the nonces it has seen within its header
-	// window.
-	Nonces Nonces
 	// Log is the service's log.
 	Log Logger
 
-	// The tests' own: what shapes the pool's options, and the forwarder's
-	// wait (flushWait when 0).
+	// The tests' own: what shapes the pool's options and the homes, and the
+	// forwarder's wait (flushWait when 0).
 	pool        func(*PoolOptions)
+	homes       func(*Homes)
 	forwardWait time.Duration
 }
 
-// Nonces are a listener's nonces seen within its header window
-// (role.Nonces): Fresh records a nonce and answers whether it is seen for
-// the first time at now, in Unix milliseconds.
-type Nonces interface {
-	Fresh(nonce string, now int64) bool
-}
-
-// Service is the worker service: it takes each assignment CYFR dispatches,
+// Service is the worker service: it takes each assignment a home dispatches,
 // hands it to a runner of its pool, kills runners, and reports each runner
-// that ends holding attempts open. Its listener (Handler) is how CYFR
-// reaches it.
+// that ends holding attempts open. Homes (homes.go) is how a home reaches it.
+//
+// What it holds is each home's own: a home is told and given nothing of
+// another's, whatever ids it names. Whose a question is is the opening its
+// stream is of, which its hello proved, and never what the question says.
 //
 // One goroutine holds its state and is the pool's one owner: it reads,
-// from one mailbox and in order, what its listener's handlers ask (a
-// start, a kill, the attempts it holds), every event of the pool's (each
+// from one mailbox and in order, what the homes ask (a start, a kill, the
+// attempts it holds) and an opening's end, every event of the pool's (each
 // take's answer and what each runner it was given does), each assign's
 // outcome and each report's end, and it never waits on anything: a start's
 // take is asked of the pool without waiting, its assign runs on a
@@ -114,35 +106,55 @@ type Nonces interface {
 //
 // A runner that ends holding its subtree (its exit, its end without one,
 // its unclean completion, or a completion naming another execution than
-// its root) is reported once to the member that assigned it, at that member's address,
-// naming the runner the service assigned, every attempt it held (the root,
+// its root) is reported once to the opening that assigned it, naming the runner the service assigned, every attempt it held (the root,
 // then each child it said it started), then what its exit lists that the
 // service does not hold, cut at what one report can name
 // (workerwire.MaxReportAttempts); a child that would take what the service
 // holds past that bound ends the runner as a kill of its root does. A
 // report runs on a goroutine of its own, bounded by its calls' windows, and
-// ends with the service.
+// ends with its opening.
+//
+// An opening that ends takes everything it runs with it (EndOpening): its
+// starts are answered unavailable, its runners end with no grace, at work or
+// at rest, and nobody is told, since whoever would be has gone.
 type Service struct {
-	o      ServiceOptions
-	box    *mailbox[serviceMsg]
-	pool   *Pool
-	events *Forwarder
-	ctx    context.Context
+	o    ServiceOptions
+	box  *mailbox[serviceMsg]
+	pool *Pool
+	ctx  context.Context
 }
 
 type serviceMsg struct {
 	start    *start
 	kill     *killAsk
-	attempts chan []string
+	attempts *attemptsAsk
+	ends     *endAsk
+	retired  *endAsk
 	pool     *PoolEvent
 	assigned *assignDone
 	reported bool
 	await    chan struct{}
 }
 
+// named is something of one home's, by the id the home gave it.
+type named struct{ home, id string }
+
 type killAsk struct {
-	execution string
-	reply     chan bool
+	what  named
+	reply chan bool
+}
+
+type attemptsAsk struct {
+	home  string
+	reply chan []string
+}
+
+// endAsk is an opening's end; done closes once nothing it ran is left, its
+// runners in the pool first (retired).
+type endAsk struct {
+	opening *Opening
+	retired bool
+	done    chan struct{}
 }
 
 type assignDone struct {
@@ -167,6 +179,9 @@ type startAnswer struct {
 	refusal *workerapi.Refusal
 }
 
+// what is the start's execution.
+func (s *start) what() named { return named{s.work.Opening.Home, s.work.Assignment.ExecutionID} }
+
 // start is one start the service is serving.
 type start struct {
 	work   Work
@@ -182,14 +197,14 @@ type assigning struct {
 	buffered []PoolEvent
 }
 
-// holding is the subtree a runner holds: its root, the member and address
-// its report goes to, the children the runner said it started, in order,
+// holding is the subtree a runner holds: its root, the opening that started
+// it, which its report goes to, the children the runner said it started, in order,
 // with their attempts, and whether a child went past the report's bound.
 type holding struct {
 	runner    *Handle
 	execution string
 	attempt   string
-	at        at
+	opening   *Opening
 	children  map[string]string
 	order     []string
 	overBound bool
@@ -198,37 +213,30 @@ type holding struct {
 type serviceState struct {
 	s         *Service
 	held      map[*Handle]*holding
-	roots     map[string]*Handle
-	starting  map[string]*start
+	roots     map[named]*Handle
+	starting  map[named]*start
 	takes     map[int]*start
 	assigning map[*Handle]*assigning
 	refusing  map[*Handle]*start
-	killed    map[string]bool
-	ended     *memory
+	killed    map[named]bool
+	ended     map[string]*memory // by home
+	ending    []*endAsk
 	labels    int
 	reports   int
 	awaiting  []chan struct{}
 }
 
-// StartService starts the runtime service: the forwarder of its runners'
-// events, its pool (which asks the keeper for its uids and spawns the warm
-// floor's runners) and its own goroutine, each ending with ctx, which lasts
-// as long as the role. A pool that cannot start starts no service.
+// StartService starts the runtime service: its pool (which asks the keeper
+// for its uids and spawns the warm floor's runners) and its own goroutine,
+// each ending with ctx, which lasts as long as the role. A pool that cannot
+// start starts no service.
 func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 	s := &Service{o: o, box: newMailbox[serviceMsg](), ctx: ctx}
-	wait := o.forwardWait
-	if wait == 0 {
-		wait = flushWait
-	}
-	host, c, boot, count, log := o.Host, o.Credentials, o.Boot, o.Count, o.Log
-	s.events = startForwarder(ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
-		return host.reportEvents(ctx, c, boot, events, count, log)
-	}, wait, log)
 	po := PoolOptions{
-		ServiceID: c.ServiceID, Boot: boot, Keeper: o.Keeper, Command: o.Command,
+		ServiceID: o.ServiceID, Boot: o.Boot, Keeper: o.Keeper, Command: o.Command,
 		Owner:  func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
-		Events: s.events.Forward,
-		Relay:  RelayOptions{Host: host, Count: count}, WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: log,
+		Events: (*Opening).forward,
+		Relay:  RelayOptions{Count: o.Count}, WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log,
 	}
 	if o.pool != nil {
 		o.pool(&po)
@@ -239,17 +247,29 @@ func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 	}
 	s.pool = pool
 	st := &serviceState{
-		s: s, held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
-		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
-		ended: newMemory(remembered),
+		s: s, held: map[*Handle]*holding{}, roots: map[named]*Handle{}, starting: map[named]*start{},
+		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[named]bool{},
+		ended: map[string]*memory{},
 	}
 	go st.run()
 	return s, nil
 }
 
-// NewBoot is a fresh boot id, which a service carries on every header
-// beside its service id and which every assignment it takes names.
+// NewBoot is a fresh boot id, which a service welcomes every home with and
+// which every assignment it takes names.
 func NewBoot() string { return newID("boot") }
+
+// begins starts what an opening has of the service's own: the forwarder of
+// its runners' events, which ends with it.
+func (s *Service) begins(o *Opening) {
+	wait := s.o.forwardWait
+	if wait == 0 {
+		wait = flushWait
+	}
+	o.events = startForwarder(o.ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
+		return o.reportEvents(ctx, events, s.o.Count, s.o.Log)
+	}, wait, s.o.Log)
+}
 
 // Pool is the service's pool.
 func (s *Service) Pool() *Pool { return s.pool }
@@ -272,9 +292,14 @@ func (st *serviceState) handle(m serviceMsg) {
 	case m.start != nil:
 		st.onStart(m.start)
 	case m.kill != nil:
-		m.kill.reply <- st.onKill(m.kill.execution)
+		m.kill.reply <- st.onKill(m.kill.what)
 	case m.attempts != nil:
-		m.attempts <- st.attemptsHeld()
+		m.attempts.reply <- st.attemptsHeld(m.attempts.home)
+	case m.ends != nil:
+		st.onEnd(m.ends)
+	case m.retired != nil:
+		m.retired.retired = true
+		st.answerEnded()
 	case m.pool != nil:
 		st.onPool(*m.pool)
 	case m.assigned != nil:
@@ -289,34 +314,35 @@ func (st *serviceState) handle(m serviceMsg) {
 }
 
 // ---------------------------------------------------------------------------
-// What a handler asks
+// What a home asks
 // ---------------------------------------------------------------------------
 
-// checkStart reads a start's assignment, input and sealed keys as the
-// service takes them, or false: the assignment read, naming this service
-// and boot, its input the one its digest names and a JSON object, and its
-// keys opened under the dispatch seal key as the attempt it names on this
-// service. It holds no state, and runs on its caller's goroutine.
-func (s *Service) checkStart(token, input, sealed string, now time.Time) (Work, bool) {
+// checkStart reads the assignment, input and sealed keys of a start o asks
+// for as the service takes them, or false: the assignment read, naming this
+// service and boot and given out by o, every id in it o's home's own
+// (boundOf), its input the one its digest names and a JSON object, and its
+// keys opened under o's seal key as the attempt it names on this service. It
+// holds no state, and runs on its caller's goroutine.
+func (s *Service) checkStart(o *Opening, token, input, sealed string, now time.Time) (Work, bool) {
 	a, err := assignment.Read(token)
-	if err != nil || a.Service != s.o.Credentials.ServiceID || a.Boot != s.o.Boot {
+	if err != nil || a.Service != s.o.ServiceID || a.Boot != s.o.Boot {
 		return Work{}, false
 	}
 	sum := sha256.Sum256([]byte(input))
 	if a.InputDigest != "sha256:"+hex.EncodeToString(sum[:]) {
 		return Work{}, false
 	}
-	keys, err := workerauth.OpenAttemptKeys(s.o.Credentials.DispatchSeal, sealed)
+	keys, err := workerauth.OpenAttemptKeys(o.seal, sealed)
 	if err != nil {
 		return Work{}, false
 	}
-	if _, names := boundOf(a, keys, ""); !names {
+	if _, names := boundOf(a, keys, o); !names {
 		return Work{}, false
 	}
 	if _, err := wirejson.Object([]byte(input)); err != nil {
 		return Work{}, false
 	}
-	return Work{Assignment: a, Input: []byte(input), Keys: keys, HostURL: s.o.Credentials.HostURL, Deadline: deadline(a, now)}, true
+	return Work{Assignment: a, Input: []byte(input), Keys: keys, Opening: o, Deadline: deadline(a, now)}, true
 }
 
 // deadline is a start's one deadline: its assignment's claim_by, never
@@ -352,20 +378,28 @@ func (s *Service) Start(w Work) startAnswer {
 // errServiceBusy is a caller the service did not answer within callWait.
 var errServiceBusy = errors.New("runtime: the service did not answer")
 
-// Kill ends what holds executionID, and answers whether a runner of this
-// boot holds or held it.
-func (s *Service) Kill(executionID string) (bool, error) {
+// Kill ends what holds o's home's executionID, and answers whether a runner
+// of this boot holds or held it for that home.
+func (s *Service) Kill(o *Opening, executionID string) (bool, error) {
 	reply := make(chan bool, 1)
-	s.box.Put(serviceMsg{kill: &killAsk{execution: executionID, reply: reply}})
+	s.box.Put(serviceMsg{kill: &killAsk{what: named{o.Home, executionID}, reply: reply}})
 	return within(s.ctx, reply)
 }
 
-// Attempts are every attempt a runner of this boot holds: each subtree's
-// root and the children its runner said it started.
-func (s *Service) Attempts() ([]string, error) {
+// Attempts are every attempt a runner of this boot holds for o's home: each
+// subtree's root and the children its runner said it started.
+func (s *Service) Attempts(o *Opening) ([]string, error) {
 	reply := make(chan []string, 1)
-	s.box.Put(serviceMsg{attempts: reply})
+	s.box.Put(serviceMsg{attempts: &attemptsAsk{home: o.Home, reply: reply}})
 	return within(s.ctx, reply)
+}
+
+// EndOpening ends everything o runs here with no grace, once o has ended,
+// and closes what it answers when nothing of it is left.
+func (s *Service) EndOpening(o *Opening) <-chan struct{} {
+	done := make(chan struct{})
+	s.box.Put(serviceMsg{ends: &endAsk{opening: o, done: done}})
+	return done
 }
 
 // AwaitReports answers once no report of a runner's end is in flight:
@@ -397,17 +431,18 @@ func within[T any](ctx context.Context, reply <-chan T) (T, error) {
 	}
 }
 
-// Status is the service's status: its pool's runners counted, the memory
-// bound its keeper holds each to and the keeper's refusal, beside its
-// service, boot and every attempt it holds.
-func (s *Service) Status() (workerapi.Status, error) {
-	attempts, err := s.Attempts()
+// Status is the service's status as o's home has it: its pool's runners
+// counted, those of the home and the fresh ones, the memory bound its keeper
+// holds each to and the keeper's refusal, beside its service, boot and every
+// attempt it holds for the home.
+func (s *Service) Status(o *Opening) (workerapi.Status, error) {
+	attempts, err := s.Attempts(o)
 	if err != nil {
 		return workerapi.Status{}, err
 	}
-	p := s.pool.Status()
+	p := s.pool.Status(o.Home)
 	return workerapi.Status{
-		Service: s.o.Credentials.ServiceID, Boot: s.o.Boot, Runners: p.Runners, Attempts: attempts,
+		Service: s.o.ServiceID, Boot: s.o.Boot, Runners: p.Runners, Attempts: attempts,
 		MemoryBytes: p.MemoryBytes, Refusal: p.Refusal,
 	}, nil
 }
@@ -417,12 +452,18 @@ func (s *Service) Status() (workerapi.Status, error) {
 // ---------------------------------------------------------------------------
 
 func (st *serviceState) onStart(s *start) {
-	execution := s.work.Assignment.ExecutionID
-	if st.roots[execution] != nil || st.starting[execution] != nil {
+	what := s.what()
+	switch {
+	case s.work.Opening.Ended():
+		// Its opening's end was read before it, or is about to be: nothing
+		// of the opening's is begun.
+		s.reply <- startAnswer{outcome: startUnavailable}
+		return
+	case st.roots[what] != nil || st.starting[what] != nil:
 		s.reply <- startAnswer{outcome: startMalformed}
 		return
 	}
-	st.starting[execution] = s
+	st.starting[what] = s
 	st.take(s)
 }
 
@@ -446,7 +487,7 @@ func (st *serviceState) taken(s *start, e PoolEvent) {
 	execution := s.work.Assignment.ExecutionID
 	var refused *KeeperRefused
 	switch {
-	case st.killed[execution]:
+	case st.killed[s.what()]:
 		if e.Runner != nil {
 			st.s.pool.Taint(e.Runner.ID(), 0, execution)
 		}
@@ -478,7 +519,7 @@ func (st *serviceState) onAssigned(d assignDone) {
 	execution := s.work.Assignment.ExecutionID
 	var unsent *Unsent
 	switch {
-	case st.killed[execution]:
+	case st.killed[s.what()]:
 		if d.err == nil {
 			st.hold(d.runner, s)
 		}
@@ -516,7 +557,7 @@ const refusedPlace = "refused: "
 // answerRefused answers a start whose runner's place the keeper refused
 // with that refusal, and unavailable for any other end.
 func (st *serviceState) answerRefused(s *start, g Gone) {
-	if g.Kind == GoneRefused && g.Refusal != nil && !st.killed[s.work.Assignment.ExecutionID] {
+	if g.Kind == GoneRefused && g.Refusal != nil && !st.killed[s.what()] {
 		refusal := *g.Refusal
 		st.answer(s, startAnswer{outcome: startUnavailable, refusal: &refusal})
 		return
@@ -525,10 +566,10 @@ func (st *serviceState) answerRefused(s *start, g Gone) {
 }
 
 func (st *serviceState) answer(s *start, a startAnswer) {
-	execution := s.work.Assignment.ExecutionID
-	delete(st.starting, execution)
-	delete(st.killed, execution)
+	delete(st.starting, s.what())
+	delete(st.killed, s.what())
 	s.reply <- a
+	st.answerEnded()
 }
 
 // hold makes s's work the subtree runner holds, until its end.
@@ -536,10 +577,9 @@ func (st *serviceState) hold(runner *Handle, s *start) {
 	a := s.work.Assignment
 	st.held[runner] = &holding{
 		runner: runner, execution: a.ExecutionID, attempt: a.Attempt,
-		at:       at{member: a.Member, hostURL: atHost(a, s.work.HostURL)},
-		children: map[string]string{},
+		opening: s.work.Opening, children: map[string]string{},
 	}
-	st.roots[a.ExecutionID] = runner
+	st.roots[s.what()] = runner
 }
 
 // ---------------------------------------------------------------------------
@@ -611,23 +651,26 @@ func (st *serviceState) onPool(e PoolEvent) {
 // holds for it, unless it would take the root and every child past what
 // one report can name. Then it is remembered as ended, and the runner is
 // ended once, as a kill of its root ends it: its report names what the
-// service held.
+// service held. A child its opening did not give out is nothing the service
+// can hold for the runner, whose word it is: it is not held.
 func (st *serviceState) child(h *holding, execution, attempt string) {
 	_, known := h.children[execution]
 	switch {
+	case !h.opening.owns(execution) || !h.opening.owns(attempt):
+		st.s.o.Log.Warn("runner %s (%s) named a child of another home, which is not held", h.runner.ID(), h.execution)
 	case known || len(h.children)+2 <= workerwire.MaxReportAttempts:
 		if !known {
 			h.order = append(h.order, execution)
 		}
 		h.children[execution] = attempt
 	case h.overBound:
-		st.ended.remember(execution)
+		st.remember(h, execution)
 	default:
 		st.s.pool.Taint(h.runner.ID(), st.s.o.ReleaseGraceMs, h.execution)
 		st.s.o.Log.Warn("runner %s (%s) started a child past the %d attempts one report can name, and is ended",
 			h.runner.ID(), h.execution, workerwire.MaxReportAttempts)
 		h.overBound = true
-		st.ended.remember(execution)
+		st.remember(h, execution)
 	}
 }
 
@@ -635,31 +678,49 @@ func (st *serviceState) child(h *holding, execution, attempt string) {
 // of any of them is ok from now on.
 func (st *serviceState) forget(h *holding) {
 	delete(st.held, h.runner)
-	if st.roots[h.execution] == h.runner {
-		delete(st.roots, h.execution)
+	if root := (named{h.opening.Home, h.execution}); st.roots[root] == h.runner {
+		delete(st.roots, root)
 	}
-	st.ended.remember(h.execution)
+	st.remember(h, h.execution)
 	for _, c := range h.order {
-		st.ended.remember(c)
+		st.remember(h, c)
 	}
+}
+
+// remember writes down that an execution h's runner held has ended, for its
+// opening alone.
+func (st *serviceState) remember(h *holding, execution string) {
+	if h.opening.Ended() {
+		return
+	}
+	of := st.ended[h.opening.Home]
+	if of == nil {
+		of = newMemory(remembered)
+		st.ended[h.opening.Home] = of
+	}
+	of.remember(execution)
 }
 
 // ---------------------------------------------------------------------------
 // Killing
 // ---------------------------------------------------------------------------
 
-func (st *serviceState) onKill(execution string) bool {
-	if runner := st.roots[execution]; runner != nil {
+func (st *serviceState) onKill(what named) bool {
+	execution := what.id
+	if runner := st.roots[what]; runner != nil {
 		st.s.pool.Taint(runner.ID(), st.s.o.ReleaseGraceMs, execution)
 		return true
 	}
 	for _, h := range st.held {
+		if h.opening.Home != what.home {
+			continue
+		}
 		if _, holds := h.children[execution]; holds {
 			st.s.pool.CancelChildOf(h.runner.ID(), execution)
 			return true
 		}
 	}
-	if s := st.starting[execution]; s != nil {
+	if s := st.starting[what]; s != nil {
 		// A runner it is being assigned is tainted now, and a take waiting
 		// inside the pool on its runner's spawn withdrawn, either of which
 		// ends a runner still waiting for its place, so that place does not
@@ -669,19 +730,59 @@ func (st *serviceState) onKill(execution string) bool {
 		} else {
 			st.s.pool.Withdraw(execution)
 		}
-		st.killed[execution] = true
+		st.killed[what] = true
 		return true
 	}
-	if st.ended.has(execution) {
+	if of := st.ended[what.home]; of != nil && of.has(execution) {
 		return true
 	}
-	if len(st.held) > 0 {
-		// A child a runner started so recently that its word has not
-		// arrived is still reached: the kill found no runner holding it, so
-		// its cancel is offered to every busy runner.
-		st.s.pool.CancelChild(execution)
-	}
+	// A child a runner started so recently that its word has not arrived is
+	// still reached: the kill found no runner holding it, so its cancel is
+	// offered to every busy runner of the home's.
+	st.s.pool.CancelChild(what.home, execution)
 	return false
+}
+
+// onEnd ends everything the opening e names runs. Its starts are killed, so
+// that whatever comes of them is answered unavailable; its runners are the
+// home's in the pool, which ends each; and what they held is forgotten
+// untold. A home has one opening at a time, so what is its home's is its
+// own.
+func (st *serviceState) onEnd(e *endAsk) {
+	o := e.opening
+	for what, s := range st.starting {
+		if s.work.Opening != o {
+			continue
+		}
+		if st.assignedRunner(s) == nil {
+			st.s.pool.Withdraw(what.id)
+		}
+		st.killed[what] = true
+	}
+	delete(st.ended, o.Home)
+	st.ending = append(st.ending, e)
+	gone := st.s.pool.Retire(o.Home)
+	go func() {
+		<-gone
+		st.s.box.Put(serviceMsg{retired: e})
+	}()
+}
+
+// answerEnded answers each end of an opening whose runners are gone and
+// whose every start was answered.
+func (st *serviceState) answerEnded() {
+	st.ending = slices.DeleteFunc(st.ending, func(e *endAsk) bool {
+		if !e.retired {
+			return false
+		}
+		for _, s := range st.starting {
+			if s.work.Opening == e.opening {
+				return false
+			}
+		}
+		close(e.done)
+		return true
+	})
 }
 
 func (st *serviceState) assignedRunner(s *start) *Handle {
@@ -693,11 +794,13 @@ func (st *serviceState) assignedRunner(s *start) *Handle {
 	return nil
 }
 
-// attemptsHeld are every attempt a runner of this boot holds.
-func (st *serviceState) attemptsHeld() []string {
+// attemptsHeld are every attempt a runner of this boot holds for home.
+func (st *serviceState) attemptsHeld(home string) []string {
 	out := []string{}
 	for _, h := range st.held {
-		out = append(out, heldBy(h)...)
+		if h.opening.Home == home {
+			out = append(out, heldBy(h)...)
+		}
 	}
 	return out
 }
@@ -722,11 +825,15 @@ func heldBy(h *holding) []string {
 // code of the keeper's refusal of it or the memory limit that ended it, on
 // a goroutine of its own beside the service, which never waits on CYFR:
 // what the service held, then what open lists that it does not hold, cut
-// at what one report can name.
+// at what one report can name. Nobody is told what an opening held that has
+// ended.
 func (st *serviceState) report(h *holding, open []string, refusal string, memory *string) {
+	if h.opening.Ended() {
+		return
+	}
 	attempts := heldBy(h)
 	for _, a := range open {
-		if !slices.Contains(attempts, a) {
+		if h.opening.owns(a) && !slices.Contains(attempts, a) {
 			attempts = append(attempts, a)
 		}
 	}
@@ -740,8 +847,8 @@ func (st *serviceState) report(h *holding, open []string, refusal string, memory
 			s.o.Log.Warn("the exit of runner %s (%s) leaves %d attempts out of its report, past the %d one report can name; they lapse on their own leases",
 				runner, execution, leftOut, workerwire.MaxReportAttempts)
 		}
-		outcome, why := s.o.Host.runnerExited(s.ctx, s.o.Credentials, s.o.Boot, h.at, runner, attempts, refusal, memory, s.o.Count, s.o.Log)
-		if outcome != reportedOK {
+		outcome, why := h.opening.runnerExited(h.opening.ctx, runner, attempts, refusal, memory, s.o.Count, s.o.Log)
+		if outcome != reportedOK && !h.opening.Ended() {
 			s.o.Log.Error("the exit of runner %s (%s) was not reported: %s", runner, execution, why)
 		}
 	}()

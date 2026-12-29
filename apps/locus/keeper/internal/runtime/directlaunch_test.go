@@ -19,6 +19,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
@@ -27,7 +28,7 @@ import (
 // once Close has returned and every start has answered, nothing the launcher
 // started lives.
 func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
-	d := NewDirectLauncher(runnerPath)
+	d := NewDirectLauncher(runnerPath, locushomes.Folder(t.TempDir()))
 	t.Cleanup(d.Close)
 	started := make(chan *directSpawn, 1)
 	goOn := make(chan struct{})
@@ -79,7 +80,7 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
 // that group misses it, and never ends by itself, is still ended by Close's
 // kill, which returns with it reaped.
 func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
-	d := NewDirectLauncher(runnerPath)
+	d := NewDirectLauncher(runnerPath, locushomes.Folder(t.TempDir()))
 	t.Cleanup(d.Close)
 	// It joins a group the test makes for it, says so, and waits until it is
 	// ended.
@@ -142,7 +143,7 @@ func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 // directchild.PipeBound past its exit, where the process it left would hold
 // them for 20 s.
 func TestADirectRunnerWhoseStreamOutlivesItsGroupIsToldExitedWithinItsBound(t *testing.T) {
-	d := NewDirectLauncher(runnerPath)
+	d := NewDirectLauncher(runnerPath, locushomes.Folder(t.TempDir()))
 	t.Cleanup(d.Close)
 	// The process it leaves writes its pid once it has left the group, and
 	// only then does the runner say it and exit.
@@ -185,7 +186,7 @@ func TestADirectRunnerWhoseStreamOutlivesItsGroupIsToldExitedWithinItsBound(t *t
 // The launcher answers its pool's size as its own small number, not the
 // image's range: a suite on it keeps no more runners than that at once.
 func TestTheDirectLaunchersPoolIsItsOwnSmallNumber(t *testing.T) {
-	d := NewDirectLauncher(runnerPath)
+	d := NewDirectLauncher(runnerPath, locushomes.Folder(t.TempDir()))
 	t.Cleanup(d.Close)
 	reply, err := d.Ask(context.Background(), protocol.Request{Type: protocol.TypePool, ID: "p", Pool: RunnerPool})
 	whole := locusroles.Runtime.LastUID - locusroles.Runtime.FirstUID + 1

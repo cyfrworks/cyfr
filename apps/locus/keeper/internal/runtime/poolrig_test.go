@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
@@ -118,7 +118,7 @@ type spawnRefusal struct {
 }
 
 func newPoolKeeper(t *testing.T) *poolKeeper {
-	launcher := NewDirectLauncher(runnerPath)
+	launcher := NewDirectLauncher(runnerPath, locushomes.Folder(t.TempDir()))
 	t.Cleanup(launcher.Close)
 	k := &poolKeeper{t: t, inner: launcher, held: map[string]chan error{}, places: map[string]string{},
 		spawns: map[string]*poolSpawn{}, unheld: map[string]bool{}, madeRelease: make(chan struct{})}
@@ -326,14 +326,6 @@ func (k *poolKeeper) refused() int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.refusals
-}
-
-// Pid and Signal are the direct launcher's: the control reads and signals
-// the runners' processes through them (processes).
-func (k *poolKeeper) Pid(runner string) int { return k.inner.Pid(runner) }
-
-func (k *poolKeeper) Signal(runner string, sig syscall.Signal) bool {
-	return k.inner.Signal(runner, sig)
 }
 
 func (k *poolKeeper) set(f func(k *poolKeeper)) {
@@ -586,10 +578,10 @@ type poolRig struct {
 // option.
 func startPool(t *testing.T, k *poolKeeper, options ...func(*PoolOptions)) *poolRig {
 	t.Helper()
-	p := &poolRig{t: t, keeper: k, log: &testLog{}, heard: newMailbox[PoolEvent]()}
+	p := &poolRig{t: t, keeper: k, log: &testLog{}, heard: newMailbox[PoolEvent](), host: runtimetest.Start(t)}
 	o := PoolOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: k, Command: poolRunner(""),
-		Owner: p.heard.Put, Relay: RelayOptions{Host: NewHostClient(), Count: count.New(int64(locusroles.Runtime.Memory.Answering))},
+		Owner: p.heard.Put, Relay: RelayOptions{Count: count.New(int64(locusroles.Runtime.Memory.Answering))},
 		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log,
 	}
 	for _, option := range options {
@@ -618,12 +610,18 @@ func scriptedClock(ms *atomic.Int64) func(*PoolOptions) {
 // fires, and waits until it has.
 func (p *poolRig) idleDue(h *Handle) {
 	p.pool.box.Put(poolMsg{timer: &poolTimer{kind: idleDue, runner: h.ID()}})
-	_ = p.pool.Status()
+	_ = p.status()
 }
+
+// status is the pool's status as the rig's home has it.
+func (p *poolRig) status() PoolStatus { return p.pool.Status(p.host.Home) }
 
 // ask asks for a runner for athanor's execution by deadline, and answers the
 // take's label.
 func (p *poolRig) ask(athanor, execution string, deadline time.Time) any {
+	if athanor != "" {
+		athanor = p.host.ID(athanor)
+	}
 	label := p.labels.Add(1)
 	p.pool.Take(Take{Athanor: athanor, ExecutionID: execution, Deadline: deadline, Label: label})
 	return label
@@ -681,7 +679,7 @@ func of(h *Handle, kind PoolEventKind) func(PoolEvent) bool {
 
 // told is every event of h the pool told, its kinds in order.
 func (p *poolRig) told(h *Handle) []string {
-	_ = p.pool.Status()
+	_ = p.status()
 	p.collect()
 	var out []string
 	for _, e := range p.all {
@@ -697,7 +695,7 @@ func (p *poolRig) told(h *Handle) []string {
 func (p *poolRig) toldNothingMore(h *Handle, d time.Duration) {
 	p.t.Helper()
 	time.Sleep(d) // sleep-ok: a span in which nothing more of h may be told
-	_ = p.pool.Status()
+	_ = p.status()
 	p.collect()
 	for _, e := range p.seen {
 		if e.Runner == h && e.Kind != PoolTaken {
@@ -708,7 +706,7 @@ func (p *poolRig) toldNothingMore(h *Handle, d time.Duration) {
 
 // counts is the status's counts, as "fresh N idle N busy N tainted N".
 func (p *poolRig) counts() string {
-	c := p.pool.Status().Runners
+	c := p.status().Runners
 	return fmt.Sprintf("fresh %d idle %d busy %d tainted %d", c["fresh"], c["idle"], c["busy"], c["tainted"])
 }
 
@@ -831,11 +829,8 @@ func (p *poolRig) idle(athanor, execution string) *Handle {
 
 // work is an assign's work of an attempt of athanor, on the rig's host.
 func (p *poolRig) work(athanor string, c []byte) (Work, runtimetest.Attempt) {
-	if p.host == nil {
-		p.host = runtimetest.Start(p.t)
-	}
 	a := p.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: c, AthanorID: athanor})
-	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, HostURL: p.host.URL, Deadline: time.Now().Add(30 * time.Second)}, a
+	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, Opening: openingOf(p.t, p.host), Deadline: time.Now().Add(30 * time.Second)}, a
 }
 
 // assign hands h work of athanor running c, and answers its root.

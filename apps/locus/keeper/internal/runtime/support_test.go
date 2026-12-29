@@ -50,6 +50,7 @@ func vector(t *testing.T, file string, v any) {
 
 const (
 	testService = "wrk_4f3c2a1e9d8b7c6a"
+	testHome    = "abcdefghijklmnop"
 	testBoot    = "boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d"
 )
 

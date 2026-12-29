@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
@@ -50,10 +52,10 @@ type PoolOptions struct {
 	// does (PoolEvent), in the order the pool decided them; it must not
 	// block or panic: a mailbox's Put.
 	Owner func(PoolEvent)
-	// Events takes each operator event a runner forwards; it must not block
-	// or panic.
-	Events func(runnerwire.Event)
-	// Relay is what each runner's relay posts with.
+	// Events takes each operator event a runner forwards, with the opening
+	// that started what it is of; it must not block or panic.
+	Events func(*Opening, runnerwire.Event)
+	// Relay is what each runner's relay asks with.
 	Relay RelayOptions
 	// WatchdogGrace is each handle's watch's grace.
 	WatchdogGrace time.Duration
@@ -266,7 +268,8 @@ type poolMsg struct {
 	taint    *taintCmd
 	withdraw *string
 	cancel   *cancelCmd
-	status   chan PoolStatus
+	retire   *retiral
+	status   *statusAsk
 	timer    *poolTimer
 	// control is the test build's (pool_directlaunch.go), run on the
 	// pool's goroutine; nothing in the shipped binary sends one.
@@ -279,8 +282,22 @@ type taintCmd struct {
 	executionID string
 }
 
+// retiral is every runner of one home's being ended; done closes once none
+// that was the home's as it was asked is left.
+type retiral struct {
+	home string
+	left map[*pooled]bool
+	done chan struct{}
+}
+
+type statusAsk struct {
+	home  string
+	reply chan PoolStatus
+}
+
 type cancelCmd struct {
-	runner      string // "" for every busy runner
+	home        string // for every busy runner of its
+	runner      string // for one, "" for every one
 	executionID string
 }
 
@@ -342,9 +359,10 @@ func (p *Pool) Taint(runner string, graceMs int64, executionID string) {
 // place given up.
 func (p *Pool) Withdraw(executionID string) { p.box.Put(poolMsg{withdraw: &executionID}) }
 
-// CancelChild sends every busy runner a cancel_child for executionID.
-func (p *Pool) CancelChild(executionID string) {
-	p.box.Put(poolMsg{cancel: &cancelCmd{executionID: executionID}})
+// CancelChild sends every busy runner of home's a cancel_child for
+// executionID.
+func (p *Pool) CancelChild(home, executionID string) {
+	p.box.Put(poolMsg{cancel: &cancelCmd{home: home, executionID: executionID}})
 }
 
 // CancelChildOf sends the runner named, if it is busy, a cancel_child for
@@ -353,16 +371,27 @@ func (p *Pool) CancelChildOf(runner, executionID string) {
 	p.box.Put(poolMsg{cancel: &cancelCmd{runner: runner, executionID: executionID}})
 }
 
-// Status is the pool's part of the service's status; a pool that has ended
+// Retire ends every runner that is home's with no grace, idle ones among
+// them, and closes what it answers once the keeper released each: nothing of
+// what the home ran is left then. A take of the home's that waits is answered
+// ErrWithdrawn; the home's service asks for no other meanwhile.
+func (p *Pool) Retire(home string) <-chan struct{} {
+	r := &retiral{home: home, left: map[*pooled]bool{}, done: make(chan struct{})}
+	p.box.Put(poolMsg{retire: r})
+	return r.done
+}
+
+// Status is the pool's part of the service's status as home has it: its own
+// runners, and the fresh ones, which are nobody's yet. A pool that has ended
 // answers nothing counted.
-func (p *Pool) Status() PoolStatus {
+func (p *Pool) Status(home string) PoolStatus {
 	reply := make(chan PoolStatus, 1)
-	p.box.Put(poolMsg{status: reply})
+	p.box.Put(poolMsg{status: &statusAsk{home: home, reply: reply}})
 	select {
 	case st := <-reply:
 		return st
 	case <-p.done:
-		return PoolStatus{Runners: countedByState(nil, false)}
+		return PoolStatus{Runners: countedByState(nil, "", false)}
 	}
 }
 
@@ -414,6 +443,7 @@ type poolState struct {
 
 	uids     int
 	runners  []*pooled // in the order they were spawned
+	retirals []*retiral
 	memory   uint64
 	refusal  *workerapi.Refusal
 	backoff  time.Duration
@@ -454,17 +484,19 @@ func (s *poolState) handle(m poolMsg) {
 		s.withdraw(*m.withdraw)
 	case m.cancel != nil:
 		for _, r := range s.runners {
-			if r.state == busy && (m.cancel.runner == "" || m.cancel.runner == r.id) {
+			if r.state == busy && (m.cancel.runner == r.id || m.cancel.runner == "" && isOf(m.cancel.home, r.athanor)) {
 				r.h.CancelChild(m.cancel.executionID)
 			}
 		}
+	case m.retire != nil:
+		s.retire(m.retire)
 	case m.status != nil:
-		st := PoolStatus{Runners: countedByState(s.runners, s.refusal == nil), MemoryBytes: s.memory}
+		st := PoolStatus{Runners: countedByState(s.runners, m.status.home, s.refusal == nil), MemoryBytes: s.memory}
 		if s.refusal != nil {
 			refusal := *s.refusal
 			st.Refusal = &refusal
 		}
-		m.status <- st
+		m.status.reply <- st
 	case m.timer != nil:
 		s.onTimer(*m.timer)
 	case m.control != nil:
@@ -472,12 +504,15 @@ func (s *poolState) handle(m poolMsg) {
 	}
 }
 
-// countedByState is runners counted by the states a status names: one still
-// spawning is fresh while a take could be given it, and every runner being
-// ended or refused once made is tainted.
-func countedByState(runners []*pooled, spawningFresh bool) map[string]uint64 {
+// countedByState is the runners of home and those of no home yet, counted by
+// the states a status names: one still spawning is fresh while a take could
+// be given it, and every runner being ended or refused once made is tainted.
+func countedByState(runners []*pooled, home string, spawningFresh bool) map[string]uint64 {
 	counts := map[string]uint64{"fresh": 0, "idle": 0, "busy": 0, "tainted": 0}
 	for _, r := range runners {
+		if r.athanor != "" && !isOf(home, r.athanor) {
+			continue
+		}
 		switch r.state {
 		case fresh:
 			counts["fresh"]++
@@ -496,6 +531,9 @@ func countedByState(runners []*pooled, spawningFresh bool) map[string]uint64 {
 	return counts
 }
 
+// isOf is whether id is one that home gave.
+func isOf(home, id string) bool { return strings.HasPrefix(id, home+"/") }
+
 func (s *poolState) find(id string) *pooled {
 	for _, r := range s.runners {
 		if r.id == id {
@@ -509,6 +547,7 @@ func (s *poolState) forget(r *pooled) {
 	for i, other := range s.runners {
 		if other == r {
 			s.runners = append(s.runners[:i:i], s.runners[i+1:]...)
+			s.left(r)
 			return
 		}
 	}
@@ -850,6 +889,45 @@ func (s *poolState) retireResting(r *pooled) {
 // yet being ended is tainted or released at rest.
 func (s *poolState) armRetire(r *pooled, graceMs int64) {
 	s.after(time.Duration(graceMs)*time.Millisecond+s.o.retireBound, poolTimer{kind: retireDue, runner: r.id})
+}
+
+// retire ends every runner of t's home. One whose spawn a take of the
+// home's waits on is nobody's still, and stays; one being ended already is
+// waited for too.
+func (s *poolState) retire(t *retiral) {
+	for _, r := range slices.Clone(s.runners) {
+		if w := r.waiter; w != nil && isOf(t.home, w.take.Athanor) {
+			s.withdraw(w.take.ExecutionID)
+		}
+	}
+	for _, r := range s.runners {
+		if !isOf(t.home, r.athanor) {
+			continue
+		}
+		t.left[r] = true
+		if r.state == idle {
+			s.retireResting(r)
+		} else {
+			s.taint(r, 0)
+		}
+	}
+	if len(t.left) == 0 {
+		close(t.done)
+		return
+	}
+	s.retirals = append(s.retirals, t)
+}
+
+// left is r gone from the pool: a retiral it was the last of is done.
+func (s *poolState) left(r *pooled) {
+	s.retirals = slices.DeleteFunc(s.retirals, func(t *retiral) bool {
+		delete(t.left, r)
+		if len(t.left) > 0 {
+			return false
+		}
+		close(t.done)
+		return true
+	})
 }
 
 func (s *poolState) onTimer(t poolTimer) {

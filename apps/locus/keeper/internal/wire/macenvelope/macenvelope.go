@@ -200,6 +200,27 @@ func DeriveFields(key Key, label string, fields []Field, m Message) (Key, error)
 	return Derive(key, text), nil
 }
 
+// Tag is the HMAC-SHA256 of key over what DeriveFields derives by, in
+// base64url: a proof, by whoever wrote it, that they have key and mean m.
+// The zero Key proves nothing.
+func Tag(key Key, label string, fields []Field, m Message) (string, error) {
+	text, err := lines(label, fields, m)
+	if err != nil {
+		return "", err
+	}
+	sum, ok := key.mac([]byte(text))
+	if !ok {
+		return "", ErrBadMAC
+	}
+	return EncodeURL(sum), nil
+}
+
+// VerifyTag is whether tag is Tag's of the same, compared in constant time.
+func VerifyTag(key Key, label string, fields []Field, m Message, tag string) bool {
+	made, err := Tag(key, label, fields, m)
+	return err == nil && equal(made, tag)
+}
+
 // Type is a field's type.
 type Type int
 

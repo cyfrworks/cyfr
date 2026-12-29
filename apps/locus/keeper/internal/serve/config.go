@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package serve is `cyfr-locus serve`: it checks its own privileges, starts
-// a process for each role whose key it is given, each in a space of its own
+// a process for each role whose key it is given, and for the one that serves
+// homes where it is given their folder, each in a space of its own
 // with a socketpair on fd 3, and answers each role's requests (package
 // protocol) on that role's channel by starting, signalling and retiring
 // processes under the uids of that role's pool.
@@ -30,6 +31,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/residue"
 	"github.com/cyfr/locus/keeper/internal/vm"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // Config is the parsed command line.
@@ -45,6 +47,10 @@ type Config struct {
 	// Kept is the kept-homes root and uid range, nil for a keeper that
 	// keeps no homes.
 	Kept *home.Kept
+	// Locus is the folder this Locus has with the homes it runs for
+	// (package locushomes), "" for a keeper none of whose roles serves
+	// homes. The keeper alone reads it: no space has it.
+	Locus locushomes.Folder
 	// Guard is the socket of the island's egress guard's control (package
 	// guard), which routes every role's space.
 	Guard string
@@ -62,7 +68,8 @@ type Config struct {
 }
 
 // RoleSpec is one --role: a process the keeper starts when its key is set,
-// under its own uid, which is its gid, listening on its port in its space,
+// or, for the one that serves homes (Homes, from --homes), when the homes'
+// folder is there, under its own uid, which is its gid, listening on its port in its space,
 // whose spawns draw from its one pool. Private gives its route the guard's
 // private reach; Kept makes it the one role whose sessions keep homes;
 // Floor the one role whose runners the warm floor keeps, whose spawns'
@@ -78,10 +85,11 @@ type RoleSpec struct {
 	Kept    bool
 	Floor   bool
 	Self    bool
+	Homes   bool
 }
 
-// KeyEnv is the role's key variable: the keeper starts the role only when
-// its environment holds it, not empty.
+// KeyEnv is the variable of the key of a role that has one: the keeper
+// starts it only when its environment holds it, not empty.
 func (r RoleSpec) KeyEnv() string { return r.envPrefix() + "KEY" }
 
 // envPrefix is the prefix of every variable of the role's.
@@ -175,15 +183,16 @@ func (n *nameFlags) Set(value string) error {
 }
 
 // Usage is the command line `serve` accepts.
-const Usage = "cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept] [--role …] [--self-role <name> …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] --guard <socket> [--resolver <ipv4>:<port>] [--memory <bytes>] [-- <command> [args…]]"
+const Usage = "cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept] [--role …] [--self-role <name> …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] [--homes <role>:<dir>] --guard <socket> [--resolver <ipv4>:<port>] [--memory <bytes>] [-- <command> [args…]]"
 
 // ParseArgs parses the arguments after `serve`. Pools and roles may repeat:
 // pools with distinct names and disjoint ranges, roles with distinct names,
 // uids and ports, each role's uid outside every pool and the kept range,
 // and each pool named by exactly one role. At most one role is kept, and it
 // names a routed pool; --kept-homes is given exactly when one is. At most
-// one role keeps the floor. Each --self-role names a role once, and the
-// command after -- is required exactly while a role is no self role.
+// one role keeps the floor. --homes names the one role that serves homes
+// and the clean absolute path of their folder. Each --self-role names a role
+// once, and the command after -- is required exactly while a role is no self role.
 func ParseArgs(args []string) (Config, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -195,7 +204,8 @@ func ParseArgs(args []string) (Config, error) {
 	fs.Var(&selfRoles, "self-role", "a role whose process is cyfr-locus's own `role <name>`")
 	fs.Var(&pools, "pool", "a uid pool and its spaces' reach, <name>:<first>-<last>:<relay|routed>")
 	fs.StringVar(&cfg.HomeRoot, "home-root", "", "directory holding a folder of each role's spawns' homes")
-	var kept string
+	var kept, homes string
+	fs.StringVar(&homes, "homes", "", "the role that serves homes and the folder they have their files in, <role>:<dir>")
 	fs.StringVar(&kept, "kept-homes", "", "the kept-homes root and the uids its homes own, <dir>:<first>-<last>")
 	fs.StringVar(&cfg.Guard, "guard", "", "the socket of the island's egress guard's control")
 	fs.StringVar(&cfg.Resolver, "resolver", "", "the resolver a routed spawn's hosts are asked of, <ipv4>:<port>")
@@ -236,6 +246,17 @@ func ParseArgs(args []string) (Config, error) {
 			return Config{}, fmt.Errorf("--self-role %s names no --role", name)
 		}
 		cfg.Roles[at].Self = true
+	}
+	if homes != "" {
+		name, dir, _ := strings.Cut(homes, ":")
+		at := slices.IndexFunc(cfg.Roles, func(r RoleSpec) bool { return r.Name == name })
+		switch {
+		case at < 0:
+			return Config{}, fmt.Errorf("--homes %q names no --role", homes)
+		case !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/":
+			return Config{}, fmt.Errorf("--homes %q names no folder by a clean absolute path", homes)
+		}
+		cfg.Roles[at].Homes, cfg.Locus = true, locushomes.Folder(dir)
 	}
 
 	if len(cfg.Pools) == 0 {
@@ -554,7 +575,7 @@ const (
 
 // RoleEnviron is a role process's whole environment, built from nothing:
 // imageEnv's variables as environ has them, every variable of the role's
-// own (LOCUS_<NAME>_…, its key among them) but its processors and, for the
+// own (LOCUS_<NAME>_…, its key among them where it has one) but its processors and, for the
 // floor's role, its runners', every LOCUS_LOG_ variable, HOME naming its
 // run folder, ChannelEnv naming its channel socket and RunDirEnv its run
 // folder. No other role's variable reaches it.
@@ -577,8 +598,13 @@ func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[strin
 	return env
 }
 
-// Keyed reports whether environ holds the role's key, not empty.
-func Keyed(environ []string, r RoleSpec) bool {
+// Starts reports whether the keeper starts r: the role that serves homes
+// where their folder is there, and any other where environ holds its key,
+// not empty.
+func (c Config) Starts(environ []string, r RoleSpec) bool {
+	if r.Homes {
+		return c.Locus.Serves()
+	}
 	for _, kv := range environ {
 		if name, value, _ := strings.Cut(kv, "="); name == r.KeyEnv() && value != "" {
 			return true

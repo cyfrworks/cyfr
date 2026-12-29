@@ -56,7 +56,7 @@ func TestThePoolsUidsAreTheKeepersRunnerPoolAskedOnce(t *testing.T) {
 	p.waitCounts("fresh 0 idle 0 busy 2 tainted 0")
 	// A runner still spawning counts busy: its spawn is waited for.
 	p.waitUntil("the keeper's second spawn", func() bool { return len(k.spawned()) >= 2 })
-	_ = p.pool.Status()
+	_ = p.status()
 	equal(t, "the spawns and asks", []int{len(k.spawned()), k.poolAsks}, []int{2, 1})
 
 	refusing := newPoolKeeper(t)
@@ -111,7 +111,7 @@ func TestARunnersPlaceIsWarmUntilItsWorkRunForItsAthanorWarmAgainAtACleanEndRunA
 	p.left(h)
 	_, kept := k.placeOf(h.ID())
 	equal(t, "the place's kinds", []any{fresh, taken, atRest, reused, kept},
-		[]any{"warm", "run ath_a", "warm ath_a", "run ath_a", false})
+		[]any{"warm", "run " + p.host.ID("ath_a"), "warm " + p.host.ID("ath_a"), "run " + p.host.ID("ath_a"), false})
 }
 
 // A clean completion whose place the keeper does not make warm again ends its
@@ -176,7 +176,7 @@ func TestARunnerRefusedOrWhoseHandleDiesBeforeItSpawnsLeavesNoPlace(t *testing.T
 	k := newPoolKeeper(t)
 	k.refuseSpawn = &spawnRefusal{code: "capacity"}
 	p := startPool(t, k)
-	p.waitUntil("the keeper's refusal heard", func() bool { return p.pool.Status().Refusal != nil })
+	p.waitUntil("the keeper's refusal heard", func() bool { return p.status().Refusal != nil })
 	equal(t, "the places, the runners", []any{k.placeIDs(), len(p.pool.Runners())}, []any{[]string(nil), 0})
 
 	dying := newPoolKeeper(t)
@@ -281,7 +281,7 @@ func TestTheStatusBoundIsTheKeepersAnswerToARunnersPlace(t *testing.T) {
 	k.memory = 402_653_184
 	p := startPool(t, k)
 	p.fresh()
-	st := p.pool.Status()
+	st := p.status()
 	equal(t, "the status", st, PoolStatus{Runners: map[string]uint64{"fresh": 1, "idle": 0, "busy": 0, "tainted": 0}, MemoryBytes: 402_653_184})
 	if s := k.spawned()[0]; s.Rlimits != nil {
 		t.Fatalf("the spawn named a bound: %v", s.Rlimits)
@@ -562,7 +562,7 @@ func TestAGiveWayEndsExactlyTheIdleRunnerItNames(t *testing.T) {
 	}
 	p.giveWay(taken)
 	p.giveWay(fresh)
-	_ = p.pool.Status()
+	_ = p.status()
 	time.Sleep(100 * time.Millisecond) // sleep-ok: a span in which an ask wrongly heard would release a runner
 	equal(t, "the releases and counts", []any{k.released(), p.counts()},
 		[]any{[]string{idle.ID() + " 0"}, "fresh 1 idle 0 busy 2 tainted 0"})
@@ -575,7 +575,7 @@ func TestAGiveWayNeverTakesTheFloorsOneFreshRunnerAndARunnerThatTurnedOneDownGoe
 	fresh := p.fresh()
 	p.giveWay(fresh)
 	p.giveWay(busy)
-	_ = p.pool.Status()
+	_ = p.status()
 	time.Sleep(100 * time.Millisecond) // sleep-ok: a span in which an ask wrongly heard would release a runner
 	equal(t, "the releases", k.released(), []string(nil))
 
@@ -693,7 +693,7 @@ func TestAsManyAthanorsAsUidsEachRunningAgainKeepTheirRunnersAndNoneIsSpawnedAga
 			}
 			own[athanor] = h
 			p.complete(h, execution, true)
-			_ = p.pool.Status()
+			_ = p.status()
 		}
 	}
 	equal(t, "the spawns asked for 4 athanors running 6 times each on 4 uids", len(k.spawned()), 4)

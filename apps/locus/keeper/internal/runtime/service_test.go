@@ -77,11 +77,11 @@ func TestAStartWhoseInputOrKeysAreNotItsOwnOrWhoseExecutionRunsIsMalformed(t *te
 	echo := reagent(t, "echo.wasm")
 	a := r.attempt(echo)
 	other := r.attempt(echo)
-	stranger := runtimetest.NewServiceKey(t, testService)
 	for why, args := range map[string]map[string]any{
 		"another input":           with(r.startArgs(a), "input", `{"function":"compute","args":{"input":"other"}}`),
 		"another attempt's keys":  with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, r.key, other)),
-		"keys of another service": with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, stranger, a)),
+		"keys of another service": with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, r.host.Key("wrk_other"), a)),
+		"keys of another home":    with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, runtimetest.Start(t).Key(testService), a)),
 		"keys not sealed":         with(r.startArgs(a), "sealed_keys", "not sealed"),
 	} {
 		if status, answer := r.call("start", args); status != 200 || answer != malformedAnswer {
@@ -275,7 +275,7 @@ func TestAStartWaitingForRoomIsServedOnceItsRunnerIsPlacedAndTheServiceAnswersMe
 	if got := r.attempts(); len(got) != 1 {
 		t.Fatalf("while a start waits the service holds %v", got)
 	}
-	if status, answer := r.kill("exec_nobody_holds"); status != 200 || answer != notFoundAnswer {
+	if status, answer := r.kill(r.host.ID("exec_nobody_holds")); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("a kill meanwhile was answered %d %s", status, answer)
 	}
 	select {
@@ -360,25 +360,25 @@ func TestAKillReachesTheRunnerHoldingAChildAloneAndFindsNothingNoRunnerHolds(t *
 	a := r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_a" })
 	b := r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_b" })
 	ha, hb := r.running(a), r.running(b)
-	r.frame(ha, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
-	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
-	if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
+	r.frame(ha, runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")})
+	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), r.host.ID("att_child")) })
+	if status, answer := r.kill(r.host.ID("exec_child")); status != 200 || answer != okAnswer {
 		t.Fatalf("the child's kill was answered %d %s", status, answer)
 	}
 	r.waitUntil("the cancel written", func() bool { return len(r.cancels(ha)) == 1 })
-	equal(t, "the cancels of the child's runner", r.cancels(ha), []string{"exec_child"})
+	equal(t, "the cancels of the child's runner", r.cancels(ha), []string{r.host.ID("exec_child")})
 	equal(t, "the cancels of the other", r.cancels(hb), []string(nil))
-	if status, answer := r.kill("exec_nobody_ran"); status != 200 || answer != notFoundAnswer {
+	if status, answer := r.kill(r.host.ID("exec_nobody_ran")); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("a kill of nothing was answered %d %s", status, answer)
 	}
 	r.frame(ha, runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
-	r.waitUntil("the child let go", func() bool { return !slices.Contains(r.attempts(), "att_child") })
-	for _, id := range []string{a.Assignment.ExecutionID, "exec_child"} {
+	r.waitUntil("the child let go", func() bool { return !slices.Contains(r.attempts(), r.host.ID("att_child")) })
+	for _, id := range []string{a.Assignment.ExecutionID, r.host.ID("exec_child")} {
 		if status, answer := r.kill(id); status != 200 || answer != okAnswer {
 			t.Fatalf("a kill of %s, ended, was answered %d %s", id, status, answer)
 		}
 	}
-	if status, answer := r.kill("exec_nobody_ran"); status != 200 || answer != notFoundAnswer {
+	if status, answer := r.kill(r.host.ID("exec_nobody_ran")); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("a kill of nothing was answered %d %s", status, answer)
 	}
 }
@@ -425,7 +425,7 @@ func TestAKillOfARootEndsItsRunnerWithTheGraceItsEndIsReportedOnceAndItIsOkAgain
 	if status, answer := r.kill(a.Assignment.ExecutionID); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill again was answered %d %s", status, answer)
 	}
-	if status, answer := r.kill("exec_never_here"); status != 200 || answer != notFoundAnswer {
+	if status, answer := r.kill(r.host.ID("exec_never_here")); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("a kill of nothing was answered %d %s", status, answer)
 	}
 	if got := r.attempts(); len(got) != 0 {
@@ -447,18 +447,18 @@ func TestAKillOfferedBeforeARunnerWasAssignedLeavesItsUncleanCompletionReported(
 	r := startService(t)
 	echo := reagent(t, "echo.wasm")
 	first := r.running(r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_first" }))
-	if status, answer := r.kill("exec_x"); status != 200 || answer != notFoundAnswer {
+	if status, answer := r.kill(r.host.ID("exec_x")); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
 	}
 	r.waitUntil("the cancel offered", func() bool { return len(r.cancels(first)) == 1 })
-	equal(t, "the cancels offered to the busy runner", r.cancels(first), []string{"exec_x"})
+	equal(t, "the cancels offered to the busy runner", r.cancels(first), []string{r.host.ID("exec_x")})
 	later := r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_later" })
 	h := r.running(later)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_x", Attempt: "att_x"})
-	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_x") })
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_x"), Attempt: r.host.ID("att_x")})
+	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), r.host.ID("att_x")) })
 	r.frame(h, runnerwire.Complete{ExecutionID: later.Assignment.ExecutionID, Clean: false})
 	report := r.report()
-	equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{later.Assignment.Attempt, "att_x"}))
+	equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{later.Assignment.Attempt, r.host.ID("att_x")}))
 	equal(t, "the report's runner", report["runner"], h.ID())
 }
 
@@ -470,10 +470,10 @@ func TestAnUncleanCompletionIsReportedThoughNoChildWasCancelled(t *testing.T) {
 	r := startService(t)
 	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"},
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")},
 		runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
 	report := r.report()
-	equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{a.Assignment.Attempt, "att_child"}))
+	equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{a.Assignment.Attempt, r.host.ID("att_child")}))
 	equal(t, "the report's runner", report["runner"], h.ID())
 	equal(t, "the report's member", report["member"], r.host.Member)
 	r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
@@ -500,11 +500,11 @@ func TestARunnerThatEndsWithoutAnExitIsReportedHoldingWhatItHeld(t *testing.T) {
 			r := startService(t)
 			a := r.attempt(reagent(t, "echo.wasm"))
 			h := r.running(a)
-			r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
-			r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
+			r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")})
+			r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), r.host.ID("att_child")) })
 			r.spawnOf(h).inject(keeperclient.Event{Kind: keeperclient.EventExited, Exit: c.exit})
 			report := r.report()
-			equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{a.Assignment.Attempt, "att_child"}))
+			equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{a.Assignment.Attempt, r.host.ID("att_child")}))
 			if _, has := report["refusal"]; has {
 				t.Fatalf("the report carries a refusal: %v", report)
 			}
@@ -569,16 +569,16 @@ func TestAnExitIsReportedUnderTheAssignedRunnerNamingWhatTheServiceHeld(t *testi
 	r := startService(t)
 	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"},
-		runnerwire.Child{ExecutionID: "exec_other", Attempt: "att_other"})
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")},
+		runnerwire.Child{ExecutionID: r.host.ID("exec_other"), Attempt: r.host.ID("att_other")})
 	r.waitUntil("the children held", func() bool { return len(r.attempts()) == 3 })
-	if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
+	if status, answer := r.kill(r.host.ID("exec_child")); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
 	}
-	r.frame(h, runnerwire.Exit{Runner: "runner_named_in_the_frame", Open: []string{a.Assignment.Attempt, "att_unheld"}})
+	r.frame(h, runnerwire.Exit{Runner: "runner_named_in_the_frame", Open: []string{a.Assignment.Attempt, r.host.ID("att_unheld")}})
 	report := r.report()
 	equal(t, "the report's runner", report["runner"], h.ID())
-	equal(t, "the report's attempts", attemptsOf(report), []string{a.Assignment.Attempt, "att_child", "att_other", "att_unheld"})
+	equal(t, "the report's attempts", attemptsOf(report), []string{a.Assignment.Attempt, r.host.ID("att_child"), r.host.ID("att_other"), r.host.ID("att_unheld")})
 
 	r2 := startService(t)
 	b := r2.attempt(reagent(t, "echo.wasm"))
@@ -600,32 +600,32 @@ func TestARunnerStartingAChildPastTheBoundIsEndedAndItsReportNamesWhatWasHeld(t 
 	var held []string
 	var frames []runnerwire.Message
 	for i := 1; i < max; i++ {
-		id := longID("att", i)
+		id := r.host.ID(longID("att", i))
 		held = append(held, id)
-		frames = append(frames, runnerwire.Child{ExecutionID: longID("exec", i), Attempt: id})
+		frames = append(frames, runnerwire.Child{ExecutionID: r.host.ID(longID("exec", i)), Attempt: id})
 	}
 	r.frame(h, frames...)
 	r.waitUntil("every child held", func() bool { return len(r.attempts()) == max })
 	if got := r.keeper.released(); len(got) != 0 {
 		t.Fatalf("released before the bound: %v", got)
 	}
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_past_1", Attempt: "att_past_1"},
-		runnerwire.Child{ExecutionID: "exec_past_2", Attempt: "att_past_2"})
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_past_1"), Attempt: r.host.ID("att_past_1")},
+		runnerwire.Child{ExecutionID: r.host.ID("exec_past_2"), Attempt: r.host.ID("att_past_2")})
 	r.waitUntil("the runner ended", func() bool { return len(r.keeper.released()) == 1 })
 	equal(t, "the releases", r.keeper.released(), []string{h.ID() + " 2000"})
-	for _, id := range []string{"exec_past_1", "exec_past_2"} {
+	for _, id := range []string{r.host.ID("exec_past_1"), r.host.ID("exec_past_2")} {
 		if status, answer := r.kill(id); status != 200 || answer != okAnswer {
 			t.Fatalf("a kill of %s was answered %d %s", id, status, answer)
 		}
 	}
-	r.frame(h, runnerwire.Exit{Runner: h.ID(), Open: []string{"att_past_1"}})
+	r.frame(h, runnerwire.Exit{Runner: h.ID(), Open: []string{r.host.ID("att_past_1")}})
 	report := r.report()
 	got := attemptsOf(report)
-	if len(got) != max || got[0] != a.Assignment.Attempt || slices.Contains(got, "att_past_1") || slices.Contains(got, "att_past_2") {
+	if len(got) != max || got[0] != a.Assignment.Attempt || slices.Contains(got, r.host.ID("att_past_1")) || slices.Contains(got, r.host.ID("att_past_2")) {
 		t.Fatalf("the report names %d attempts, first %s", len(got), got[0])
 	}
 	equal(t, "the children it names", sorted(got[1:]), sorted(held))
-	body := r.host.Requests("runner_exited")[0].Body
+	body := r.host.Requests("runner_exited")[0].Plain
 	if len(body) > workerwire.MaxBodyBytes {
 		t.Fatalf("the report's body is %d bytes", len(body))
 	}
@@ -647,13 +647,13 @@ func TestAnEndReportAtItsBoundWithEveryAttemptAtItsLongestFitsAndIsAccepted(t *t
 	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	max := workerwire.MaxReportAttempts
-	held := worstIDs(max - 1)
+	held := worstIDs(r.host.ID(""), max-1)
 	var frames []runnerwire.Message
 	for i, id := range held {
-		frames = append(frames, runnerwire.Child{ExecutionID: "exec_child_" + itoa(i+1), Attempt: id})
+		frames = append(frames, runnerwire.Child{ExecutionID: r.host.ID("exec_child_") + itoa(i+1), Attempt: id})
 	}
 	r.frame(h, frames...)
-	r.waitUntil("every child held", func() bool { got, _ := r.svc.Attempts(); return len(got) == max })
+	r.waitUntil("every child held", func() bool { got, _ := r.svc.Attempts(r.opening(r.host)); return len(got) == max })
 	code := 137
 	r.spawnOf(h).inject(keeperclient.Event{Kind: keeperclient.EventExited, Exit: protocol.NewExited("", &code, nil, ptr(protocol.MemoryMachine))})
 	report := r.report()
@@ -665,7 +665,7 @@ func TestAnEndReportAtItsBoundWithEveryAttemptAtItsLongestFitsAndIsAccepted(t *t
 		t.Fatalf("the report names %q first, not the root", got[0])
 	}
 	equal(t, "the children it names", sorted(got[1:]), sorted(held))
-	if body := r.host.Requests("runner_exited")[0].Body; len(body) > workerwire.MaxBodyBytes {
+	if body := r.host.Requests("runner_exited")[0].Plain; len(body) > workerwire.MaxBodyBytes {
 		t.Fatalf("the report's body is %d bytes", len(body))
 	}
 	for _, req := range r.host.Requests("") {
@@ -678,14 +678,14 @@ func TestAnEndReportAtItsBoundWithEveryAttemptAtItsLongestFitsAndIsAccepted(t *t
 	}
 }
 
-// worstIDs are n distinct ids, each the longest the protocol carries and
-// every byte of it one JSON writes as two: a report at its largest.
-func worstIDs(n int) []string {
+// worstIDs are n distinct ids that begin with home, each the longest the protocol carries and
+// every byte after it one JSON writes as two: a report at its largest.
+func worstIDs(home string, n int) []string {
 	escaped := strings.NewReplacer("0", `"`, "1", `\`)
 	out := make([]string, n)
 	for i := range out {
 		bits := escaped.Replace(fmt.Sprintf("%012b", i+1))
-		out[i] = strings.Repeat(`\`, macenvelope.MaxText-len(bits)) + bits
+		out[i] = home + strings.Repeat(`\`, macenvelope.MaxText-len(home)-len(bits)) + bits
 	}
 	return out
 }
@@ -700,16 +700,16 @@ func TestAnExitsUnheldIdsFollowTheHeldOnesUpToTheBound(t *testing.T) {
 	var frames []runnerwire.Message
 	var held []string
 	for i := 1; i <= 1500; i++ {
-		id := "att_held_" + itoa(i%1000) + "_" + itoa(i/1000)
+		id := r.host.ID("att_held_") + itoa(i%1000) + "_" + itoa(i/1000)
 		held = append(held, id)
-		frames = append(frames, runnerwire.Child{ExecutionID: "exec_held_" + itoa(i%1000) + "_" + itoa(i/1000), Attempt: id})
+		frames = append(frames, runnerwire.Child{ExecutionID: r.host.ID("exec_held_") + itoa(i%1000) + "_" + itoa(i/1000), Attempt: id})
 	}
 	r.frame(h, frames...)
 	r.waitUntil("every child held", func() bool { return len(r.attempts()) == 1501 })
 	open := []string{a.Assignment.Attempt, held[0]}
 	var unheld []string
 	for i := 0; i < 1022; i++ {
-		id := "att_unheld_" + itoa(i%1000) + "_" + itoa(i/1000)
+		id := r.host.ID("att_unheld_") + itoa(i%1000) + "_" + itoa(i/1000)
 		unheld = append(unheld, id)
 		open = append(open, id)
 	}
@@ -750,7 +750,8 @@ func TestAwaitingTheReportsAnswersOnceEveryReportInFlightIsAnswered(t *testing.T
 	<-done
 }
 
-// A report in flight ends with its service.
+// A report in flight ends with its service: its home hears that nobody
+// waits for its answer, well inside the report's call window.
 func TestAReportEndsWithItsService(t *testing.T) {
 	r := startService(t)
 	r.host.Script("runner_exited", func(map[string]any, runtimetest.Call) runtimetest.Answer {
@@ -761,14 +762,12 @@ func TestAReportEndsWithItsService(t *testing.T) {
 	r.frame(h, runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
 	r.waitUntil("the report posted", func() bool { return len(r.reports()) == 1 })
 	r.cancel()
-	// Well inside the report's call window: it ends with the service, not
-	// with its window.
 	deadline := time.Now().Add(5 * time.Second)
-	for !r.log.has("the exit of runner " + h.ID()) {
+	for r.host.Left("runner_exited") == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("the report outlived its service: %v", r.log.all())
 		}
-		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the log
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of what the home saw
 	}
 }
 
@@ -780,7 +779,7 @@ func TestARunnerHandedOutAgainHoldsTheNewSubtreeAlone(t *testing.T) {
 	echo := reagent(t, "echo.wasm")
 	first := r.attempt(echo)
 	h := r.running(first)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_first_child", Attempt: "att_first_child"},
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_first_child"), Attempt: r.host.ID("att_first_child")},
 		runnerwire.Complete{ExecutionID: first.Assignment.ExecutionID, Clean: true})
 	r.waitUntil("the runner idle", func() bool { return r.stateOf(h) == "idle" })
 	next := r.attempt(echo)
@@ -788,7 +787,7 @@ func TestARunnerHandedOutAgainHoldsTheNewSubtreeAlone(t *testing.T) {
 		t.Fatal("the next start of its athanor got another runner")
 	}
 	equal(t, "what the service holds", r.attempts(), []string{next.Assignment.Attempt})
-	for _, id := range []string{first.Assignment.ExecutionID, "exec_first_child"} {
+	for _, id := range []string{first.Assignment.ExecutionID, r.host.ID("exec_first_child")} {
 		if status, answer := r.kill(id); status != 200 || answer != okAnswer {
 			t.Fatalf("a kill of %s was answered %d %s", id, status, answer)
 		}

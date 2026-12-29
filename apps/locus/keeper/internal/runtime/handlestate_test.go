@@ -26,7 +26,7 @@ func TestTheEventsBudgetCountsAsTheElixirHandleCounts(t *testing.T) {
 	var at time.Duration
 	forwarded := 0
 	s := &handleState{o: HandleOptions{ID: "runner_budget", Clock: func() time.Time { return start.Add(at) },
-		Events: func(runnerwire.Event) { forwarded++ }, Log: &testLog{}},
+		Events: func(*Opening, runnerwire.Event) { forwarded++ }, Log: &testLog{}},
 		holds: map[string]bool{"exec_1": true}, budget: float64(runnerwire.EventBurst), clockZero: start}
 	ev := runnerwire.Event{Name: "engine.authority_entered", Measurements: map[string]uint64{},
 		Metadata: map[string]any{"execution_id": "exec_1", "reference": "r"}}

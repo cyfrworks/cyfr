@@ -211,7 +211,7 @@ func TestEveryBusyRunnerIsOfferedACancelChild(t *testing.T) {
 	p.assign(a, "ath_a", reagent(t, "echo.wasm"))
 	p.assign(b, "ath_b", reagent(t, "echo.wasm"))
 	fresh := p.fresh()
-	p.pool.CancelChild("exec_child")
+	p.pool.CancelChild(p.host.Home, "exec_child")
 	lines := func(h *Handle) []string {
 		data, _ := os.ReadFile(record)
 		var out []string
@@ -516,7 +516,7 @@ func (p *poolRig) watchedWork(athanor string) (Work, runtimetest.Attempt) {
 	}
 	a := p.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot,
 		Reagent: reagent(p.t, "echo.wasm"), AthanorID: athanor, Timeout: time.Second})
-	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, HostURL: p.host.URL, Deadline: time.Now().Add(30 * time.Second)}, a
+	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, Opening: openingOf(p.t, p.host), Deadline: time.Now().Add(30 * time.Second)}, a
 }
 
 // A runner that holds its subtree past its deadline and the grace is
@@ -632,7 +632,7 @@ func TestEveryHandleWhoseRelayEndsWhileItsRunnerWritesIsReleased(t *testing.T) {
 			h := StartHandle(HandleOptions{
 				ID: fmt.Sprintf("runner_relay_end_%d", i), ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
 				Command: []string{"/bin/sh", "-c", relayAfterUnbound}, Owner: heard.Put,
-				Relay: RelayOptions{Host: NewHostClient(), Count: r.count}, Log: &testLog{}, WatchdogGrace: 5 * time.Second,
+				Relay: RelayOptions{Count: r.count}, Log: &testLog{}, WatchdogGrace: 5 * time.Second,
 			})
 			wait := func(kind HandleEventKind, d time.Duration) bool {
 				until := time.After(d)
@@ -710,7 +710,7 @@ func TestAHandleThatFailsLoggingItsRunnersStandardErrorIsReleased(t *testing.T) 
 	h := StartHandle(HandleOptions{
 		ID: "runner_stderr_failure", ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
 		Command: []string{"/bin/sh", "-c", `printf 'a line\n' >&2; exec sleep 600`}, Owner: heard.Put,
-		Relay: RelayOptions{Host: NewHostClient(), Count: r.count}, Log: &panicOnStderrLog{}, WatchdogGrace: 5 * time.Second,
+		Relay: RelayOptions{Count: r.count}, Log: &panicOnStderrLog{}, WatchdogGrace: 5 * time.Second,
 	})
 	handleReleased(t, h, heard)
 }
@@ -724,7 +724,7 @@ func TestAHandleThatFailsWhileItsRunnerWritesOnIsReleased(t *testing.T) {
 	h := StartHandle(HandleOptions{
 		ID: "runner_writes_on", ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
 		Command: []string{"/bin/sh", "-c", `while :; do printf 'a line of the runner\n' >&2 || exit 0; done`}, Owner: heard.Put,
-		Relay: RelayOptions{Host: NewHostClient(), Count: r.count}, Log: &panicOnStderrLog{}, WatchdogGrace: 5 * time.Second,
+		Relay: RelayOptions{Count: r.count}, Log: &panicOnStderrLog{}, WatchdogGrace: 5 * time.Second,
 	})
 	handleReleased(t, h, heard)
 }

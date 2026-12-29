@@ -6,7 +6,7 @@
 package runtime
 
 import (
-	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -277,27 +277,22 @@ func (lr *loadRig) holdQuestions() {
 	lr.host.Answer("question_wait", runtimetest.After(questionHeld, runtimetest.Ok(map[string]any{"answer": "allowed"})))
 }
 
-// startQuiet posts a's start, signed, from any goroutine, and answers why
+// startQuiet asks for a's start from any goroutine, and answers why
 // it was not answered ok, "" when it was.
 func (lr *loadRig) startQuiet(a runtimetest.Attempt) string {
 	body, err := wirejson.Write(workerwire.RequestBody("start", lr.startArgs(a)))
 	if err != nil {
 		return err.Error()
 	}
-	req, err := http.NewRequest(http.MethodPost, lr.url+workerwire.WorkerRoute("start"), bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(context.Background(), runBound)
+	defer cancel()
+	reply, err := lr.stream.Ask(ctx, "start", "", body)
 	if err != nil {
 		return err.Error()
 	}
-	req.Header.Set(workerwire.AuthHeader, lr.sign(body))
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: runBound}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err.Error()
-	}
-	defer resp.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != 200 || string(answer) != `{"v":4,"ok":true}` {
-		return fmt.Sprintf("answered %d %s", resp.StatusCode, answer)
+	answer, _ := io.ReadAll(io.LimitReader(reply.Body, 64<<10))
+	if reply.Status != 200 || string(answer) != okAnswer {
+		return fmt.Sprintf("answered %d %s", reply.Status, answer)
 	}
 	return ""
 }

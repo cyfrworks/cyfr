@@ -23,20 +23,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
-	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
 // The test build's runtime role (D13): `cyfr-locus role runtime --runner
-// PATH`, booted without the keeper's channel, its runners the direct
-// launcher's, its test control on its listener alone.
+// PATH --locus DIR`, booted without the keeper's channel, its runners the
+// direct launcher's and its homes those of the folder DIR.
 
 // helperRunner, set, has a re-run of this test binary boot as the test
-// build's runtime role with that runner.
-const helperRunner = "ROLE_TEST_RUNNER"
+// build's runtime role with that runner, its homes in helperLocus's folder.
+const (
+	helperRunner = "ROLE_TEST_RUNNER"
+	helperLocus  = "ROLE_TEST_LOCUS"
+)
 
 // helperBuilds, set, has a re-run of this test binary boot as the test
 // build's builds role.
@@ -47,7 +49,7 @@ func TestMain(m *testing.M) {
 		os.Exit(run("builds", nil, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["builds"]))
 	}
 	if runner := os.Getenv(helperRunner); runner != "" {
-		os.Exit(run("runtime", []string{"--runner", runner}, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["runtime"]))
+		os.Exit(run("runtime", []string{"--runner", runner, "--locus", os.Getenv(helperLocus)}, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["runtime"]))
 	}
 	os.Exit(m.Run())
 }
@@ -66,46 +68,26 @@ func checkoutRunner(t *testing.T) string {
 }
 
 // The test build's role boots with no keeper's channel, prints its ready
-// line with the port it took, serves signed worker requests and its test
-// control on that one listener, and listens nowhere else: one socket, on
-// the address its setting binds.
+// line with the port it took, takes the homes of its folder on that one
+// listener, and listens nowhere else: one socket, on the address its setting
+// binds.
 func TestTheTestBuildsRuntimeRoleBootsWithoutTheKeeperAndListensOnlyWhereItBinds(t *testing.T) {
 	role := startTagged(t)
-	addr, port, keyHex := role.addr, role.port, role.keyHex
-
-	// The test control answers there, unsigned.
-	resp, err := http.Post("http://"+addr+runtime.ControlPrefix+"runners", "application/json", nil)
-	if err != nil {
-		t.Fatal(err)
+	if status := statusOf(t, role.home, role.addr, role.folder); status.Service != "wrk_local" {
+		t.Fatalf("the status is %+v", status)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.HasPrefix(string(b), `{"v":4,"ok":[`) {
-		t.Fatalf("the control answered %d %s", resp.StatusCode, b)
-	}
-	// A signed status answers there too.
-	key := runtimetest.ServiceKeyOf(t, "wrk_local", keyHex)
-	body := []byte(`{"args":{},"op":"status","v":4}`)
-	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+workerwire.WorkerRoute("status"), bytes.NewReader(body))
-	req.Header.Set(workerwire.AuthHeader, runtimetest.SignRequest(t, key, "wrk_local", "boot_any", time.Now().UnixMilli(), "n_tagged", body))
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatalf("the status was answered %d", resp.StatusCode)
-	}
-	equal(t, "the role's listening sockets", listening(t, role.cmd.Process.Pid), []string{"127.0.0.1:" + port})
+	equal(t, "the role's listening sockets", listening(t, role.cmd.Process.Pid), []string{"127.0.0.1:" + role.port})
 }
 
 // tagged is the test build's role booted as a process of its own: its
-// address, port and key, its standard input, which it reads as its
+// address and port, a home it knows and the folder it knows it by, its
+// standard input, which it reads as its
 // keeper's channel, and what it printed on its standard error.
 type tagged struct {
 	cmd        *exec.Cmd
 	addr, port string
-	keyHex     string
+	home       *runtimetest.Host
+	folder     locushomes.Folder
 	stdin      io.WriteCloser
 	stderr     *bytes.Buffer
 }
@@ -115,10 +97,12 @@ type tagged struct {
 // test closes it or ends.
 func startTagged(t *testing.T) *tagged {
 	t.Helper()
-	keyHex := hex.EncodeToString(bytes.Repeat([]byte{0xab}, 32))
+	folder := locushomes.Folder(t.TempDir())
+	home := runtimetest.Start(t)
+	home.Known(folder)
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{helperRunner + "=" + checkoutRunner(t), "LOCUS_RUNTIME_KEY=" + keyHex,
-		"LOCUS_RUNTIME_HOST_API_URL=http://127.0.0.1:9", "LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=127.0.0.1",
+	cmd.Env = []string{helperRunner + "=" + checkoutRunner(t), helperLocus + "=" + string(folder),
+		"LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=127.0.0.1",
 		"LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir(), "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(),
 		// The runners' homes go in a folder of the test's own, removed
 		// after the role and its runners have ended.
@@ -152,7 +136,7 @@ func startTagged(t *testing.T) *tagged {
 	}
 	addr := strings.TrimSpace(strings.TrimPrefix(line, "[Locus] runtime ready on "))
 	_, port, _ := strings.Cut(addr, ":")
-	return &tagged{cmd: cmd, addr: addr, port: port, keyHex: keyHex, stdin: stdin, stderr: stderr}
+	return &tagged{cmd: cmd, addr: addr, port: port, home: home, folder: folder, stdin: stdin, stderr: stderr}
 }
 
 // The test build's role ends ExitLost when its standard input ends, as a
@@ -164,7 +148,7 @@ func TestTheTestBuildsRoleEndsWithItsRunnersWhenItsInputEnds(t *testing.T) {
 	var pids []int
 	deadline := time.Now().Add(30 * time.Second)
 	for len(pids) == 0 {
-		pids = runnerPIDs(t, role.addr)
+		pids = childrenOf(t, role.cmd.Process.Pid)
 		if len(pids) == 0 && time.Now().After(deadline) {
 			t.Fatal("the role's pool spawned no runner")
 		}
@@ -195,27 +179,26 @@ func TestTheTestBuildsRoleEndsWithItsRunnersWhenItsInputEnds(t *testing.T) {
 	}
 }
 
-// runnerPIDs are the OS pids of the runners the role at addr holds, as its
-// test control lists them: those spawned so far.
-func runnerPIDs(t *testing.T, addr string) []int {
+// childrenOf are the processes pid started that run: the runners of a role
+// whose keeper is its own direct launcher.
+func childrenOf(t *testing.T, pid int) []int {
 	t.Helper()
-	resp, err := http.Post("http://"+addr+runtime.ControlPrefix+"runners", "application/json", nil)
+	threads, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", pid))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	var answer struct {
-		Ok []struct {
-			PID int `json:"pid"`
-		} `json:"ok"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
-		t.Fatal(err)
-	}
 	var pids []int
-	for _, r := range answer.Ok {
-		if r.PID > 0 {
-			pids = append(pids, r.PID)
+	for _, thread := range threads {
+		text, err := os.ReadFile(thread)
+		if err != nil {
+			continue
+		}
+		for _, field := range strings.Fields(string(text)) {
+			child, err := strconv.Atoi(field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pids = append(pids, child)
 		}
 	}
 	return pids
@@ -281,27 +264,27 @@ func equal(t *testing.T, what string, got, want any) {
 	}
 }
 
-// The test build's role takes the runner's absolute path, and nothing
-// else.
-func TestTheTestBuildsRoleTakesTheRunnersAbsolutePathAlone(t *testing.T) {
-	for _, args := range [][]string{{"runtime"}, {"runtime", "--runner"}, {"runtime", "--runner", "cyfr-runner"}, {"runtime", "--runner", "/x", "more"}} {
+// The test build's role takes the runner's absolute path and its homes'
+// folder's, and nothing else.
+func TestTheTestBuildsRoleTakesTheRunnersAndTheFoldersAbsolutePathsAlone(t *testing.T) {
+	for _, args := range [][]string{{"runtime"}, {"runtime", "--runner"}, {"runtime", "--runner", "/x"}, {"runtime", "--runner", "cyfr-runner", "--locus", "/y"},
+		{"runtime", "--runner", "/x", "--locus", "y"}, {"runtime", "--runner", "/x", "--homes", "/y"}, {"runtime", "--runner", "/x", "--locus", "/y", "more"}} {
 		if code := Main(args); code != ExitUsage {
 			t.Errorf("cyfr-locus role %q ended %d", args, code)
 		}
 	}
 }
 
-// The test build's role binds loopback alone: its test control is
-// unsigned, so a bind that is not loopback refuses the boot, naming the
+// The test build's role binds loopback alone, since nothing it runs is
+// isolated: a bind that is not loopback refuses the boot, naming the
 // variable.
 func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 	for _, bind := range []string{"0.0.0.0", "::", "192.0.2.1"} {
 		var stdout, stderr bytes.Buffer
-		env := []string{"LOCUS_RUNTIME_KEY=" + strings.Repeat("ab", 32), "LOCUS_RUNTIME_HOST_API_URL=http://127.0.0.1:9",
-			"LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=" + bind, "LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir()}
+		env := []string{"LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=" + bind, "LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir()}
 		ended := make(chan int, 1)
 		go func() {
-			ended <- run("runtime", []string{"--runner", "/nowhere/cyfr-runner"}, env, strings.NewReader(""), &stdout, &stderr, roles["runtime"])
+			ended <- run("runtime", []string{"--runner", "/nowhere/cyfr-runner", "--locus", "/nowhere/locus"}, env, strings.NewReader(""), &stdout, &stderr, roles["runtime"])
 		}()
 		var code int
 		select {
@@ -310,7 +293,7 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 			t.Fatalf("a bind of %s booted the role", bind)
 		}
 		if code != ExitConfig || stdout.Len() != 0 ||
-			stderr.String() != FatalPrefix+"LOCUS_RUNTIME_BIND="+bind+" is not a loopback address: the test build's runtime role, whose test control is unsigned, binds loopback alone\n" {
+			stderr.String() != FatalPrefix+"LOCUS_RUNTIME_BIND="+bind+" is not a loopback address: the test build's runtime role binds loopback alone\n" {
 			t.Errorf("a bind of %s ended %d, printing %q", bind, code, stderr.String())
 		}
 	}

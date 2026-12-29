@@ -110,7 +110,7 @@ func TestARunnerExitedBeforeItsRelayAttachedIsTaintedThoughItsReleaseNeverComes(
 			default:
 			}
 		},
-		Relay:         RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
+		Relay:         RelayOptions{Count: count.New(1 << 20)},
 		WatchdogGrace: time.Second, IdleTTL: time.Minute, Log: log, retireBound: bound})
 	if err != nil {
 		t.Fatal(err)
@@ -124,20 +124,20 @@ func TestARunnerExitedBeforeItsRelayAttachedIsTaintedThoughItsReleaseNeverComes(
 	poll := func(what string, within time.Duration, done func() bool) time.Time {
 		for until := time.Now().Add(within); !done(); {
 			if time.Now().After(until) {
-				t.Fatalf("%s: the pool counts %v; the log: %q", what, p.Status().Runners, log.all())
+				t.Fatalf("%s: the pool counts %v; the log: %q", what, p.Status(testHome).Runners, log.all())
 			}
 			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the pool's counts and its log
 		}
 		return time.Now()
 	}
 	tainted := poll("the runner whose exit the keeper reported is not tainted", 10*time.Second, func() bool {
-		return p.Status().Runners["tainted"] >= 1
+		return p.Status(testHome).Runners["tainted"] >= 1
 	})
-	if n := p.Status().Runners["fresh"]; n != 0 {
+	if n := p.Status(testHome).Runners["fresh"]; n != 0 {
 		t.Fatalf("the pool counts %d runner fresh, its only runner exited", n)
 	}
 
-	p.Take(Take{Athanor: "ath_exited", ExecutionID: "exe_exited", Deadline: time.Now().Add(30 * time.Second), Label: 1})
+	p.Take(Take{Athanor: testHome + "/ath_exited", ExecutionID: "exe_exited", Deadline: time.Now().Add(30 * time.Second), Label: 1})
 	var taken PoolEvent
 	for taken.Kind != PoolTaken {
 		select {

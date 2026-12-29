@@ -40,6 +40,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/residue"
 	"github.com/cyfr/locus/keeper/internal/retire"
 	"github.com/cyfr/locus/keeper/internal/stage"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // Exit statuses of `cyfr-locus serve`.
@@ -114,7 +115,7 @@ func Main(args []string) int {
 	}
 	environ := os.Environ()
 	cpus := make([]uint64, len(cfg.Roles))
-	var keyed []int
+	var starts []int
 	reserve, share, err := PoolMemory(environ)
 	if err != nil {
 		log.Error("refusing to start: %v", err)
@@ -132,16 +133,18 @@ func Main(args []string) int {
 				return ExitConfig
 			}
 		}
-		if Keyed(environ, r) {
-			keyed = append(keyed, i)
+		if cfg.Starts(environ, r) {
+			starts = append(starts, i)
 		}
 	}
-	if len(keyed) == 0 {
-		keys := make([]string, len(cfg.Roles))
+	if len(starts) == 0 {
+		wants := make([]string, len(cfg.Roles))
 		for i, r := range cfg.Roles {
-			keys[i] = r.KeyEnv()
+			if wants[i] = r.KeyEnv(); r.Homes {
+				wants[i] = "the homes in " + string(cfg.Locus)
+			}
 		}
-		log.Error("refusing to start: no role's key is set (%s), so no role would run", strings.Join(keys, ", "))
+		log.Error("refusing to start: no role has what starts it (%s), so none would run", strings.Join(wants, ", "))
 		return ExitConfig
 	}
 
@@ -262,6 +265,14 @@ func Main(args []string) int {
 			return ExitConfig
 		}
 	}
+	if cfg.Locus != "" && cfg.Locus.Serves() {
+		// Who this Locus is, which its homes read before they dial.
+		if s.locus, err = cfg.Locus.Identity(); err != nil {
+			log.Error("refusing to start: who this Locus is, in %s: %v", cfg.Locus, err)
+			return ExitConfig
+		}
+		log.Info("the homes in %s know this Locus as %s", cfg.Locus, s.locus)
+	}
 	netns, err := os.Readlink("/proc/self/ns/net")
 	if err != nil {
 		log.Error("refusing to start: reading this network namespace: %v", err)
@@ -290,7 +301,7 @@ func Main(args []string) int {
 		return ExitConfig
 	}
 	var roleCPUs []uint64
-	for _, i := range keyed {
+	for _, i := range starts {
 		spec, _ := poolOf(cfg.Pools, cfg.Roles[i].Pool)
 		s.roles = append(s.roles, &role{
 			spec:     cfg.Roles[i],
@@ -857,9 +868,11 @@ type client struct {
 }
 
 type server struct {
-	cfg      Config
-	log      *logx.Logger
-	self     string
+	cfg  Config
+	log  *logx.Logger
+	self string
+	// locus is who this Locus is to its homes, where a role serves any.
+	locus    locushomes.Identity
 	accounts map[int]Account
 	// roots are the writable mounts and the mqueue mount a pooled uid can
 	// leave something behind in.
@@ -1443,7 +1456,26 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleReport(c, req)
 	case protocol.TypePacksHold, protocol.TypePacksPut:
 		s.handlePacks(c, req)
+	case protocol.TypeIdentity, protocol.TypeHomeKey:
+		s.handleHomes(c, req)
 	}
+}
+
+// handleHomes answers the role that serves homes who this Locus is, and what
+// a home is known by, from the home's file as it is now, read beside the
+// role's channel. Any other role has no homes.
+func (s *server) handleHomes(c *client, req *protocol.Request) {
+	if !c.role.spec.Homes {
+		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
+		return
+	}
+	go func() {
+		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, req)
+		if err != nil {
+			s.log.Error("the file of the home %s: %v", req.HomeID, err)
+		}
+		s.send(c, reply)
+	}()
 }
 
 // heldSpawn is the spawn id when c holds it, nil for one another role

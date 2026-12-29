@@ -93,9 +93,6 @@ func payloadOf(a Assignment) map[string]any {
 		"attempt": a.Attempt, "fence": a.Fence, "root_execution_id": a.RootExecutionID, "athanor_id": a.AthanorID,
 		"input_digest": a.InputDigest, "timeout_ms": a.TimeoutMs, "deadline": a.Deadline, "lease_until": a.LeaseUntil,
 	}
-	if a.HostURL != "" {
-		p["host_url"] = a.HostURL
-	}
 	if a.ParentExecutionID != "" {
 		p["parent_execution_id"] = a.ParentExecutionID
 	}

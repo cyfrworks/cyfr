@@ -122,7 +122,7 @@ func TestTheNotStartedLineIsLoggedOnceUntilARunnerAttachesThoughAnotherRefusalCo
 	for _, reason := range []string{protocol.CodeMemoryUnavailable, protocol.CodeCapacity, protocol.CodeMemoryUnavailable} {
 		k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: reason} })
 		p.waitUntil(reason, func() bool {
-			r := p.pool.Status().Refusal
+			r := p.status().Refusal
 			return r != nil && r.Reason == reason
 		})
 	}
@@ -143,7 +143,7 @@ func TestTheNotStartedLineIsLoggedOnceThoughARunnerIsReleasedOrEndsBeforeItAttac
 	// line before it does.
 	refused := func(what string) {
 		p.waitUntil(what, func() bool {
-			r := p.pool.Status().Refusal
+			r := p.status().Refusal
 			return r != nil && r.Reason == protocol.CodeMemoryUnavailable
 		})
 	}
