@@ -4,7 +4,7 @@
 //
 // A stand-in for Claude Code, run by brain_claude_code.py as the person's own
 // `claude`: by the driver for its version and account, and by Anthropic's
-// Agent SDK, the image's own (0.3.353), for a session. It speaks to the SDK in
+// Agent SDK, the image's own (0.3.358), for a session. It speaks to the SDK in
 // the shapes Claude Code 2.1.353 was seen to speak to it, and keeps each
 // session where Claude Code documents its transcripts,
 // `<config>/projects/<the working folder, its marks as ->/<session>.jsonl`,
