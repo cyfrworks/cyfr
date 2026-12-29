@@ -351,10 +351,10 @@ func TestAVMThatIsNotSavedRunsOn(t *testing.T) {
 			f, conn := k.waits(t, "ath_a")
 			switch at {
 			case "the manifest":
-				if err := os.Chmod(filepath.Join(k.volume, "manifests"), 0o500); err != nil {
+				// Something stands where it is to be, which root meets too.
+				if err := os.Mkdir(filepath.Join(k.volume, "manifests", home.Person("ath_a")+"-1"), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _ = os.Chmod(filepath.Join(k.volume, "manifests"), 0o700) })
 			case "the route":
 				k.guard.mu.Lock()
 				k.guard.changes = []error{errors.New("refused")}
@@ -388,9 +388,6 @@ func TestAVMThatIsNotSavedRunsOn(t *testing.T) {
 			k.reaches(t, conn, "work")
 			if files := k.onVolume(t); len(files) != 0 {
 				t.Fatalf("the volume holds %q", files)
-			}
-			if at == "the manifest" {
-				return
 			}
 			k.rests("p-s-ath_a", true)
 			k.sleeps(t, "ath_a")
