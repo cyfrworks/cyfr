@@ -10,6 +10,8 @@
 //! a credential's value is in an answer only as the teller sealed it to a key
 //! of the runner's own (`recipient`).
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -24,6 +26,9 @@ use crate::seal::{self, IV_BYTES, Unsealable};
 
 /// The most bytes an answer spans.
 pub const MAX_ANSWER_BYTES: usize = 5 * 1024 * 1024;
+
+/// How long every caller waits for an answer.
+pub const ANSWER_WITHIN_MS: u64 = 30_000;
 
 /// What a runner or its worker service may ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -168,6 +173,9 @@ pub(super) const CALL: Envelope = Envelope {
     ],
 };
 
+/// The most bytes a call's header spans.
+pub const MAX_CALL_HEADER_BYTES: usize = CALL.max_bytes();
+
 /// What the opening that answers a call holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Standing<'a> {
@@ -277,6 +285,16 @@ impl CallFields {
             return Err(CallRefusal::MemberMismatch);
         }
         Ok((fields, keys, read.body()))
+    }
+
+    /// The call a header names, its MAC checked under `call`, a key its reader
+    /// holds already: whose it is, and at which opening, is theirs to hold it
+    /// to.
+    pub fn verify_under(call: &Key, header: &str, now: u64) -> Result<Self, Unverified> {
+        let read = CALL.parse(header)?;
+        let fields = Self::named(&read)?;
+        CALL.verify(call, &read, fields.ts, now)?;
+        Ok(fields)
     }
 
     /// One half of this call, sealed.
@@ -567,7 +585,8 @@ impl std::fmt::Debug for PinRequest {
     }
 }
 
-fn is_pin_id(text: &str) -> bool {
+/// A pin's id: 1 to 128 letters, digits, `_` or `-`.
+pub fn is_pin_id(text: &str) -> bool {
     (1..=128).contains(&text.len())
         && text
             .bytes()
@@ -670,10 +689,12 @@ impl std::fmt::Debug for AttachedRequest {
     }
 }
 
-const MAX_HEADERS: usize = 128;
-const MAX_HEADER_NAME_BYTES: usize = 256;
-const MAX_HEADER_VALUE_BYTES: usize = 8_192;
-const MAX_URL_BYTES: usize = 8_192;
+/// The most headers a request or its answer carries, and the bounds of each.
+pub const MAX_HEADERS: usize = 128;
+pub const MAX_HEADER_NAME_BYTES: usize = 256;
+pub const MAX_HEADER_VALUE_BYTES: usize = 8_192;
+/// The most bytes a request's URL spans.
+pub const MAX_URL_BYTES: usize = 8_192;
 
 fn method(text: &str) -> Option<Method> {
     Some(match text {
@@ -688,20 +709,27 @@ fn method(text: &str) -> Option<Method> {
     })
 }
 
-fn is_call_id(text: &str) -> bool {
+/// An attached request's id: 16 bytes in unpadded base64url.
+pub fn is_call_id(text: &str) -> bool {
     b64::decode_url(text).is_some_and(|bytes| bytes.len() == 16)
+}
+
+/// A header's name: an HTTP token.
+pub fn is_header_name(text: &str) -> bool {
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    (1..=MAX_HEADER_NAME_BYTES).contains(&text.len()) && text.bytes().all(token)
+}
+
+/// A header's value, in which a tab is the one control character.
+pub fn is_header_value(text: &str) -> bool {
+    text.len() <= MAX_HEADER_VALUE_BYTES && !text.chars().any(|c| c.is_ascii_control() && c != '\t')
 }
 
 fn header(value: &Value) -> Option<(String, String)> {
     let [Value::Text(name), Value::Text(value)] = value.as_list()? else {
         return None;
     };
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    let named = (1..=MAX_HEADER_NAME_BYTES).contains(&name.len()) && name.bytes().all(token);
-    // A tab is the one control character a value holds.
-    let said = value.len() <= MAX_HEADER_VALUE_BYTES
-        && !value.chars().any(|c| c.is_ascii_control() && c != '\t');
-    (named && said).then(|| (name.clone(), value.clone()))
+    (is_header_name(name) && is_header_value(value)).then(|| (name.clone(), value.clone()))
 }
 
 pub fn read_attached_fetch(args: &Members) -> Option<AttachedRequest> {
@@ -868,23 +896,55 @@ impl Place {
     }
 }
 
+/// The attempt's seal key, as whoever writes or reads its frames has it.
+enum Sealing<'a> {
+    Lent(&'a Key),
+    Shared(Arc<AttemptKeys>),
+}
+
+impl Sealing<'_> {
+    fn key(&self) -> &Key {
+        match self {
+            Self::Lent(key) => key,
+            Self::Shared(keys) => &keys.seal,
+        }
+    }
+}
+
 /// One answer's frames, written or read in order. Each is sealed as its
 /// call, its place and its kind.
 pub struct Frames<'a> {
-    seal: &'a Key,
+    seal: Sealing<'a>,
     call_id: String,
     seq: u64,
     place: Place,
 }
 
+impl Frames<'static> {
+    /// The frames of an answer read for as long as it takes to come: they hold
+    /// the attempt's keys with it.
+    pub fn shared(keys: Arc<AttemptKeys>, call_id: &str) -> Self {
+        Self::of(Sealing::Shared(keys), call_id)
+    }
+}
+
 impl<'a> Frames<'a> {
     pub fn new(seal: &'a Key, call_id: &str) -> Self {
+        Self::of(Sealing::Lent(seal), call_id)
+    }
+
+    fn of(seal: Sealing<'a>, call_id: &str) -> Self {
         Self {
             seal,
             call_id: call_id.to_owned(),
             seq: 0,
             place: Place::Head,
         }
+    }
+
+    /// The call the frames answer.
+    pub fn call_id(&self) -> &str {
+        &self.call_id
     }
 
     /// Whether the answer's last frame has passed.
@@ -926,8 +986,14 @@ impl<'a> Frames<'a> {
         };
         let place = self.place.after(kind).ok_or(FrameRefusal::OutOfSequence)?;
         let (_, byte, name) = Kind::ALL[kind as usize];
-        let sealed = seal::seal(self.seal, FRAME_LABEL, &self.fields(name), &plaintext, iv)
-            .map_err(|_| FrameRefusal::Malformed)?;
+        let sealed = seal::seal(
+            self.seal.key(),
+            FRAME_LABEL,
+            &self.fields(name),
+            &plaintext,
+            iv,
+        )
+        .map_err(|_| FrameRefusal::Malformed)?;
         let length = u32::try_from(1 + sealed.len())
             .ok()
             .filter(|length| *length as usize <= MAX_FRAME_BYTES)
@@ -952,14 +1018,15 @@ impl<'a> Frames<'a> {
             .ok_or(FrameRefusal::UnknownKind)?;
         let place = self.place.after(kind).ok_or(FrameRefusal::OutOfSequence)?;
         let sealed = std::str::from_utf8(sealed).map_err(|_| FrameRefusal::Unsealable)?;
-        let plaintext = seal::open(self.seal, FRAME_LABEL, &self.fields(name), sealed)
+        let mut plaintext = seal::open(self.seal.key(), FRAME_LABEL, &self.fields(name), sealed)
             .map_err(|_| FrameRefusal::Unsealable)?;
         let read = match kind {
             Kind::Head => read_head(&plaintext).ok_or(FrameRefusal::Malformed)?,
             Kind::Chunk if plaintext.len() > MAX_CHUNK_BYTES => {
                 return Err(FrameRefusal::FrameTooLarge);
             }
-            Kind::Chunk => Frame::Chunk(plaintext.to_vec()),
+            // Moved out and never copied: whoever reads it is its one holder.
+            Kind::Chunk => Frame::Chunk(std::mem::take(&mut *plaintext)),
             Kind::End if plaintext.is_empty() => Frame::End,
             Kind::End => return Err(FrameRefusal::Malformed),
             Kind::Error => read_error(&plaintext).ok_or(FrameRefusal::Malformed)?,
@@ -978,7 +1045,7 @@ fn two(first: (&str, &Value), second: (&str, &Value)) -> Vec<u8> {
 }
 
 fn read_head(plaintext: &[u8]) -> Option<Frame> {
-    let head = json::read_carried(plaintext).ok()?;
+    let head = Zeroizing::new(json::read_carried(plaintext).ok()?);
     let members = head.as_object()?;
     only(members, ["headers", "status"])?;
     let status = members.get("status")?.as_integer()?;
@@ -1000,7 +1067,7 @@ fn read_head(plaintext: &[u8]) -> Option<Frame> {
 }
 
 fn read_error(plaintext: &[u8]) -> Option<Frame> {
-    let error = json::read_carried(plaintext).ok()?;
+    let error = Zeroizing::new(json::read_carried(plaintext).ok()?);
     let members = error.as_object()?;
     only(members, ["message", "type"])?;
     let (kind, message) = (text(members, "type")?, text(members, "message")?);
@@ -1150,8 +1217,10 @@ mod tests {
                 vectors.section("retries")[callback.name()],
                 callback.retry().name()
             );
-            // A home answers within the time every caller waits.
-            assert_eq!(vectors.section("timeouts_ms")[callback.name()], 30_000);
+            assert_eq!(
+                vectors.section("timeouts_ms")[callback.name()],
+                ANSWER_WITHIN_MS
+            );
             assert_eq!(Callback::from_name(callback.name()), Some(callback));
         }
         assert_eq!(Callback::from_name(""), None);
@@ -1188,6 +1257,11 @@ mod tests {
             let (read, keys, hash) = verified.unwrap_or_else(|why| panic!("{why:?}"));
             assert_eq!(read, fields);
             assert_eq!(hash, Digest::of(sealed.as_bytes()));
+            // As who holds the attempt's key already reads it.
+            let under = |key: &Key| CallFields::verify_under(key, header, now);
+            assert_eq!(under(&keys.call).as_ref(), Ok(&fields));
+            assert_eq!(under(&keys.seal), Err(Unverified::BadMac));
+            assert!(header.len() <= MAX_CALL_HEADER_BYTES);
             assert_eq!(*read.open(&keys.seal, Half::Body, sealed).unwrap(), body);
             assert_eq!(read.open(&keys.seal, Half::Answer, sealed), Err(Unsealable));
             let args = read_call(callback, body).unwrap();
@@ -1516,11 +1590,11 @@ mod tests {
     fn host_api_frames() {
         let vectors = vectors("host_api");
         let frames = vectors.section("frame_cases");
-        let keys = root()
-            .attempt_keys(&fields(&vectors.cases("calls")[0]["fields"]).attempt)
-            .unwrap();
+        let named = fields(&vectors.cases("calls")[0]["fields"]).attempt;
+        let keys = Arc::new(root().attempt_keys(&named).unwrap());
         for case in crate::testkit::cases(&frames["cases"]) {
-            let mut reader = Frames::new(&keys.seal, text(&frames["call_id"]));
+            // As the runner holds it, beside the attempt it is for.
+            let mut reader = Frames::shared(keys.clone(), text(&frames["call_id"]));
             let mut read = Vec::new();
             let mut error = None;
             for frame in case["frames"].as_array().unwrap() {

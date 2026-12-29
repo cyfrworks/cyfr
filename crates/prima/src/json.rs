@@ -22,6 +22,7 @@ use std::fmt;
 use serde::de::{DeserializeSeed, EnumAccess, IntoDeserializer as _, VariantAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
+use zeroize::Zeroize;
 
 /// The most characters an integer is written in, its sign among them.
 pub const MAX_INTEGER_CHARS: usize = 1_024;
@@ -272,6 +273,27 @@ impl Value {
 
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.as_object()?.get(name)
+    }
+}
+
+/// Clears every text of a document that holds what must not be left in
+/// memory, its members' names and its integers' digits among them, and leaves
+/// null in its place.
+impl Zeroize for Value {
+    fn zeroize(&mut self) {
+        match self {
+            Self::Null | Self::Bool(_) | Self::Float(_) => {}
+            Self::Integer(value) => value.0.zeroize(),
+            Self::Text(text) => text.zeroize(),
+            Self::List(items) => items.iter_mut().for_each(Self::zeroize),
+            Self::Object(members) => {
+                for (mut name, (_, mut value)) in std::mem::take(&mut members.by_name) {
+                    name.zeroize();
+                    value.zeroize();
+                }
+            }
+        }
+        *self = Self::Null;
     }
 }
 
@@ -615,12 +637,23 @@ impl<'a> Reader<'a> {
 
 /// How `write_text` spells a control character that has no short escape.
 #[derive(Clone, Copy)]
-pub(crate) enum Hex {
+pub enum Hex {
     Upper,
     Lower,
 }
 
-pub(crate) fn write_text(text: &str, hex: Hex, out: &mut String) {
+/// The bytes `write_text` writes `text` in.
+pub fn text_len(text: &str) -> usize {
+    let written = |byte: u8| match byte {
+        b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+        0..=0x1f => 6,
+        _ => 1,
+    };
+    2 + text.bytes().map(written).sum::<usize>()
+}
+
+/// `text` as a JSON string, quoted and escaped, at the end of `out`.
+pub fn write_text(text: &str, hex: Hex, out: &mut String) {
     out.push('"');
     for character in text.chars() {
         match character {
@@ -1301,11 +1334,38 @@ mod tests {
     }
 
     #[test]
+    fn a_text_is_as_long_as_it_is_said_to_be() {
+        let every: String = (0..0x80u8).map(char::from).chain("é漢🙂".chars()).collect();
+        for text in ["", "plain", &every] {
+            for hex in [Hex::Upper, Hex::Lower] {
+                let mut written = String::new();
+                write_text(text, hex, &mut written);
+                assert_eq!(written.len(), text_len(text));
+                assert_eq!(read(written.as_bytes()), Ok(text.into()));
+            }
+        }
+    }
+
+    #[test]
     fn only_the_carried_wires_take_a_member_twice() {
         let twice = br#"{"a":1,"a":2}"#;
         assert_eq!(read(twice), Err(Unreadable::Duplicate));
         assert_eq!(read_carried(twice).unwrap(), object([("a", 1u64.into())]));
         assert_eq!(read(br#"{"a":{"b":1,"b":1}}"#), Err(Unreadable::Duplicate));
+    }
+
+    #[test]
+    fn a_cleared_document_is_null() {
+        for text in [
+            r#"{"a":[1,"b",{"c":1.5}],"d":null}"#,
+            "[true]",
+            r#""a""#,
+            "7",
+        ] {
+            let mut value = read(text.as_bytes()).unwrap();
+            value.zeroize();
+            assert_eq!(value, Value::Null, "{text}");
+        }
     }
 
     #[test]

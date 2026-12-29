@@ -9,7 +9,7 @@
 //! another would accept.
 
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::b64;
 use crate::digest::Digest;
@@ -176,11 +176,16 @@ pub fn open_attempt_keys(
         .and_then(|value| Attempt::from_json(&value))
         .ok_or(Unsealable)?;
     let plain = seal::open(dispatch_seal, ATTEMPT_KEYS, &attempt.fields(), sealed)?;
-    let (call, seal) = plain.split_first_chunk::<32>().ok_or(Unsealable)?;
-    let seal: &[u8; 32] = seal.try_into().map_err(|_| Unsealable)?;
+    let (call, seal) = plain.split_at_checked(32).ok_or(Unsealable)?;
+    let key = |bytes: &[u8]| {
+        Secret::written(|key: &mut [u8; 32]| {
+            let same = bytes.len() == key.len();
+            same.then(|| key.copy_from_slice(bytes)).ok_or(Unsealable)
+        })
+    };
     let keys = AttemptKeys {
-        call: Secret::new(*call),
-        seal: Secret::new(*seal),
+        call: key(call)?,
+        seal: key(seal)?,
     };
     Ok((attempt, keys))
 }
@@ -393,9 +398,9 @@ impl Status {
 }
 
 /// An assignment as it is handed over: `payload.mac`, both unpadded
-/// base64url.
+/// base64url. It is cleared when it is dropped.
 #[derive(Clone)]
-pub struct Token(String);
+pub struct Token(Zeroizing<String>);
 
 impl PartialEq for Token {
     fn eq(&self, other: &Self) -> bool {
@@ -408,7 +413,7 @@ impl Eq for Token {}
 impl Token {
     /// Text that may be a token. `Assignment::verify` says whether it is.
     pub fn from_wire(text: String) -> Self {
-        Self(text)
+        Self(Zeroizing::new(text))
     }
 
     pub fn as_str(&self) -> &str {
@@ -463,6 +468,15 @@ pub struct Assignment {
     pub lease_until: u64,
 }
 
+/// Clears whose run it is and what they may, which a runner keeps no longer
+/// than the run.
+impl Zeroize for Assignment {
+    fn zeroize(&mut self) {
+        self.actor.zeroize();
+        self.authority.zeroize();
+    }
+}
+
 impl std::fmt::Debug for Assignment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Assignment")
@@ -472,9 +486,10 @@ impl std::fmt::Debug for Assignment {
 }
 
 /// The version an assignment carries as `v`.
-const ASSIGNMENT_VERSION: u64 = 1;
-const MAX_NEEDS: usize = 256;
-const MAX_LIBRARIES: u64 = 2;
+pub const ASSIGNMENT_VERSION: u64 = 1;
+/// The most needs a reagent declares, and the most libraries composed into it.
+pub const MAX_NEEDS: usize = 256;
+pub const MAX_LIBRARIES: u64 = 2;
 
 /// Why a token is no assignment of this home's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -500,7 +515,7 @@ impl Assignment {
         }
         let payload = jcs::canonical(&wire).map_err(|_| Unassignable)?;
         let mac = mac::tag(assign, payload.as_bytes());
-        Ok(Token(format!(
+        Ok(Token::from_wire(format!(
             "{}.{mac}",
             b64::encode_url(payload.as_bytes())
         )))
@@ -520,11 +535,12 @@ impl Assignment {
         Ok(assignment)
     }
 
-    /// What `token` says, its MAC unchecked: a worker service reads one so.
+    /// What `token` says, its MAC unchecked: a worker service and a runner
+    /// read one so, and what it says authorizes nothing there.
     pub fn read(token: &Token) -> Result<Self, TokenRefusal> {
         let (payload, _) = split(token)?;
         let value = json::read_carried(&payload).map_err(|_| TokenRefusal::Malformed)?;
-        Self::from_json(&value)
+        Self::from_json(&Zeroizing::new(value))
     }
 
     fn to_json(&self) -> Value {
@@ -663,10 +679,10 @@ fn an_object(value: &Value) -> Option<Value> {
     value.as_object().map(|_| value.clone())
 }
 
-fn split(token: &Token) -> Result<(Vec<u8>, &str), TokenRefusal> {
+fn split(token: &Token) -> Result<(Zeroizing<Vec<u8>>, &str), TokenRefusal> {
     let read = || {
         let (payload, mac) = token.0.split_once('.')?;
-        let payload = b64::decode_url(payload)?;
+        let payload = Zeroizing::new(b64::decode_url(payload)?);
         (b64::decode_url(mac)?.len() == 32).then_some((payload, mac))
     };
     read().ok_or(TokenRefusal::Malformed)
@@ -687,7 +703,7 @@ impl Step {
 }
 
 /// A need's name: a lowercase letter, then up to 31 of `a-z0-9_-`.
-fn is_need(text: &str) -> bool {
+pub fn is_need(text: &str) -> bool {
     let rest = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-');
     (1..=32).contains(&text.len())
         && text.as_bytes()[0].is_ascii_lowercase()
@@ -845,7 +861,7 @@ mod tests {
     fn worker_auth_assignment() {
         let vectors = vectors("worker_auth");
         let (assign, case) = (root(&vectors).assign_key(), vectors.section("assignment"));
-        let token = Token(text(&case["token"]).to_owned());
+        let token = Token::from_wire(text(&case["token"]).to_owned());
         let now = integer(&case["now"]);
         let assignment = Assignment::verify(&token, &assign, now).unwrap();
         assert_eq!(assignment.sign(&assign), Ok(token.clone()));
@@ -877,7 +893,7 @@ mod tests {
         let vectors = vectors("worker_auth");
         let reads = vectors.section("assignment_reads");
         for case in reads["valid"].as_array().unwrap() {
-            let read = Assignment::read(&Token(text(&case["token"]).into()));
+            let read = Assignment::read(&Token::from_wire(text(&case["token"]).into()));
             assert!(read.is_ok(), "{}: {read:?}", case["why"]);
         }
         for case in reads["invalid"].as_array().unwrap() {
@@ -886,7 +902,7 @@ mod tests {
                 "unknown_version" => TokenRefusal::UnknownVersion,
                 other => panic!("{other}"),
             };
-            let read = Assignment::read(&Token(text(&case["token"]).into()));
+            let read = Assignment::read(&Token::from_wire(text(&case["token"]).into()));
             assert_eq!(read, Err(expected), "{}", case["why"]);
         }
     }
@@ -961,7 +977,7 @@ mod tests {
             let args = &sent["args"];
             let body = match text(&case["callback"]) {
                 "start" => Start {
-                    assignment: Token(text(&args["assignment"]).into()),
+                    assignment: Token::from_wire(text(&args["assignment"]).into()),
                     input: text(&args["input"]).into(),
                     sealed_keys: text(&args["sealed_keys"]).into(),
                 }

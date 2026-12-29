@@ -6,10 +6,14 @@
 //! A sealed value is `base64url(iv ‖ tag ‖ ciphertext)` under AES-256-GCM,
 //! its additional data a label and the fields it is bound to, one per line.
 //! The caller draws the IV, fresh for every value.
+//!
+//! Nothing of a key is left on the stack once a call returns: what the
+//! cipher made of it there is zeroed (`wipe_cipher_stack`), which takes
+//! `CIPHER_STACK_BYTES` of the thread's stack below the call.
 
 use aes_gcm::aead::{Aead as _, KeyInit as _, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::b64;
 use crate::mac::{Field, InvalidField, Key, lines};
@@ -35,9 +39,8 @@ pub fn seal(
         aad: aad.as_bytes(),
     };
     // The cipher writes the tag last, and the wire carries it first.
-    let sealed = cipher(key)
-        .encrypt(&Nonce::from(*iv), payload)
-        .expect("AES-GCM seals any message a wire carries");
+    let sealed =
+        gcm(key, iv, payload, Way::Seal).expect("AES-GCM seals any message a wire carries");
     let (ciphertext, tag) = sealed.split_at(sealed.len() - TAG_BYTES);
     Ok(b64::encode_url(&[iv.as_slice(), tag, ciphertext].concat()))
 }
@@ -58,8 +61,7 @@ pub fn open(
         msg: &message,
         aad: aad.as_bytes(),
     };
-    cipher(key)
-        .decrypt(&Nonce::from(*iv), payload)
+    gcm(key, iv, payload, Way::Open)
         .map(Zeroizing::new)
         .map_err(|_| Unsealable)
 }
@@ -69,8 +71,58 @@ pub const fn sealed_len(bytes: usize) -> usize {
     (IV_BYTES + TAG_BYTES + bytes) * 4 / 3 + if (bytes + 1).is_multiple_of(3) { 0 } else { 1 }
 }
 
-fn cipher(key: &Key) -> Aes256Gcm {
-    Aes256Gcm::new(key.expose_secret().into())
+#[derive(Clone, Copy)]
+enum Way {
+    Seal,
+    Open,
+}
+
+/// `payload` sealed or opened, and then the stack the cipher used wiped.
+fn gcm(
+    key: &Key,
+    iv: &[u8; IV_BYTES],
+    payload: Payload<'_, '_>,
+    way: Way,
+) -> Result<Vec<u8>, aes_gcm::Error> {
+    let done = gcm_below(key, iv, payload, way);
+    wipe_cipher_stack();
+    done
+}
+
+/// The cipher's whole life, its key's expansion included, in a frame of its
+/// own below `gcm`'s, so that the wipe reaches every copy it makes: built
+/// inline in its caller, the cipher's constructor expands the schedule into
+/// the caller's frame, which a wipe below that frame never reaches.
+#[inline(never)]
+fn gcm_below(
+    key: &Key,
+    iv: &[u8; IV_BYTES],
+    payload: Payload<'_, '_>,
+    way: Way,
+) -> Result<Vec<u8>, aes_gcm::Error> {
+    let cipher = Aes256Gcm::new(key.expose_secret().into());
+    match way {
+        Way::Seal => cipher.encrypt(&Nonce::from(*iv), payload),
+        Way::Open => cipher.decrypt(&Nonce::from(*iv), payload),
+    }
+}
+
+/// The most stack `gcm_below` writes below `gcm`'s frame on any backend `aes`
+/// picks at run time on x86_64 (VAES-512, VAES-256, AES-NI or its fixsliced
+/// software), in a debug or a release build: 18,912 bytes at most, VAES-512's
+/// in a debug build, rounded up to five pages.
+const CIPHER_STACK_BYTES: usize = 20 * 1024;
+
+/// Zeroes the stack an AES-GCM call just used below `gcm`'s frame. The
+/// cipher's constructor expands the key's schedule into `gcm_below`'s frame
+/// and the x86 backends copy it into their own (VAES-512 broadcasts each round
+/// key into a local the cipher's drop never reaches), and those frames stay in
+/// the thread's stack after the call.
+#[inline(never)]
+fn wipe_cipher_stack() {
+    let mut below = [0u64; CIPHER_STACK_BYTES / 8];
+    below.zeroize();
+    std::hint::black_box(&below);
 }
 
 #[cfg(test)]
