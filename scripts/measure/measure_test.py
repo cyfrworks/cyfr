@@ -377,8 +377,9 @@ class Hosting(unittest.TestCase):
                 raise SystemExit(130)
             return subprocess.CompletedProcess(args, 0, "", "")
 
-        with mock.patch.object(k11.stack.Stack, "compose", compose), contextlib.redirect_stdout(io.StringIO()):
-            locus = k11.Locus("image", mock.Mock(worker_key=b"", container_url=""))
+        # The home's file is another container's to write, before any of it.
+        with mock.patch.multiple(k11.stack.Stack, compose=compose, known=mock.Mock()), contextlib.redirect_stdout(io.StringIO()):
+            locus = k11.Locus("image", mock.Mock())
             try:
                 with mock.patch.object(threading.Thread, "start", signalled if before_its_thread else start), self.assertRaises(SystemExit) as ended:
                     locus.start_timed()

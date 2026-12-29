@@ -59,6 +59,7 @@ class Locus(stack.Stack):
 
     def start_timed(self):
         """Starts it, and answers the seconds until each milestone."""
+        self.known()
         began, wall = time.monotonic(), time.time()
         said = {}
 
@@ -89,7 +90,8 @@ class Locus(stack.Stack):
         until("started", runs)
         until("answers", lambda: run("docker", "exec", self.container, "locus-health", check=False).returncode == 0)
         self.guard = container(stack.GUARD)
-        self.base = "http://" + self.compose("port", stack.GUARD, str(stack.PORT)).stdout.strip()
+        # The runtime says how many runners it has to its home alone.
+        self.wait_listener()
         until("warm", self.is_warm)
         until("healthy", lambda: inspect(self.container)["State"]["Health"]["Status"] == "healthy")
         making.join()
