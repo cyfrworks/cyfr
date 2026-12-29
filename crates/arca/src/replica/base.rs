@@ -411,12 +411,12 @@ impl Copier {
             self.goes_on()?;
             shared.bucket.delete(key).then_some(()).ok_or(Undone)?;
         }
-        // What was too young goes once the youngest of it is old enough, all of it
-        // at once. What the copy took the place of was there before that: it is
-        // gone a day after the copy, whatever was left since.
+        // Each that was too young goes as soon as it is old enough, the oldest of
+        // them first: nothing that is left later, by another copy too, has it
+        // wait. One that is old enough is deleted above, and is none of these.
         let (now, day) = (shared.machine.wall().0, LEFT_S * 1_000);
-        let youngest = young.iter().map(|it| it.age_s).min();
-        let next = youngest.map(|age_s| now + day - age_s * 1_000);
+        let oldest = young.iter().map(|it| it.age_s).max();
+        let next = oldest.map(|age_s| now + day - age_s * 1_000);
         let copied = record.base.map(|base| base.made_at.saturating_add(day));
         let copied = copied.filter(|at| *at > now && *at < now + day);
         let next = next.map(|next| copied.map_or(next, |copied| next.min(copied)));

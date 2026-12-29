@@ -1477,25 +1477,13 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
 /// after that.
 #[tokio::test]
 async fn what_a_copy_left_goes_a_day_later_whatever_comes_between() {
-    const HOUR: u64 = 60 * 60 * 1_000;
     let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
     let replica = storage.replica("node-a");
-    let passes = |hours: u64| {
-        clock.advance_ms(hours * HOUR);
-        storage.age(hours * HOUR / 1_000);
-    };
-    let due = |opening: &Opening| {
-        eventually("the end of it", || !opening.store.upkeep().unwrap().goes_on);
-        opening.store.upkeep().unwrap().due.0
-    };
+    let passes = |hours: u64| passes(&storage, &clock, hours);
+    let due = next_look;
     let opening = kept(&folder, &clock, &replica).await;
     let made = due(&opening) - 24 * HOUR;
-    let base = record(&storage)
-        .get("base")
-        .unwrap()
-        .get("made_at")
-        .cloned();
-    assert_eq!(base.unwrap().as_integer(), Some(made));
+    assert_eq!(made_at(&storage), made);
     opening.lease.release().await.unwrap();
     let left = storage.keys();
     passes(23);
@@ -1521,6 +1509,113 @@ async fn what_a_copy_left_goes_a_day_later_whatever_comes_between() {
     let opening = opened(&folder, &clock, &replica).unwrap();
     assert_eq!(due(&opening), made + 7 * 24 * HOUR);
     assert!(!storage.keys().contains(&orphan));
+}
+
+const HOUR: u64 = 60 * 60 * 1_000;
+
+/// A home whose first copy is made now, just after a blob of it was erased, and
+/// the blob. What is there of that is to be gone a day from now.
+async fn erases(storage: &Storage, clock: &Clock, folder: &Path) -> (Opening, u64, BlobRef) {
+    let is_let = Arc::new(AtomicBool::new(false));
+    let lets = is_let.clone();
+    storage.fails(move |asked| {
+        while asked.key.starts_with("base/") && !lets.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Fault::None
+    });
+    let opening = kept(folder, clock, &storage.replica("node-a")).await;
+    let blob = attaches(&opening.store, 1, b"goes").await.unwrap();
+    let done = opening.store.write(Lane::Normal, |tx| {
+        let grant = testkit::athanor(tx, ids().0);
+        let rows = tx.athanor(&grant);
+        rows.run(DROP, seq(1))?;
+        rows.release_blob(HolderId("1".to_owned()))
+    });
+    done.await.unwrap();
+    opening.store.collect().await.unwrap();
+    assert!(is_shipped(&opening.store, LONG));
+    is_let.store(true, Ordering::SeqCst);
+    let made = opening.store.now().0;
+    assert_eq!(next_look(&opening), made + 24 * HOUR);
+    assert_eq!(made_at(storage), made);
+    (opening, made, blob)
+}
+
+/// When the last copy was made.
+fn made_at(storage: &Storage) -> u64 {
+    let base = record(storage).get("base").cloned().unwrap();
+    base.get("made_at").unwrap().as_integer().unwrap()
+}
+
+/// When the home is to look again at what is there, once it has.
+fn next_look(opening: &Opening) -> u64 {
+    eventually("the end of it", || !opening.store.upkeep().unwrap().goes_on);
+    opening.store.upkeep().unwrap().due.0
+}
+
+fn passes(storage: &Storage, clock: &Clock, hours: u64) {
+    clock.advance_ms(hours * HOUR);
+    storage.age(hours * HOUR / 1_000);
+}
+
+/// A home opens so often within a day that another copy is due. What the first
+/// left goes a day after the first, and not after the second.
+#[tokio::test]
+async fn a_second_copy_by_many_openings_has_nothing_wait_that_the_first_left() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let (opening, made, blob) = erases(&storage, &clock, &folder).await;
+    opening.lease.release().await.unwrap();
+    passes(&storage, &clock, 23);
+    let opens = || opened(&folder, &clock, &storage.replica("node-a")).unwrap();
+    let mut openings = 0;
+    while made_at(&storage) == made {
+        let opening = opens();
+        next_look(&opening);
+        opening.lease.release().await.unwrap();
+        openings += 1;
+        assert!(openings < 70, "no copy is due by them");
+    }
+    assert_eq!(made_at(&storage), made + 23 * HOUR);
+    let opening = opens();
+    assert_eq!(next_look(&opening), made + 24 * HOUR);
+    opening.lease.release().await.unwrap();
+    assert!(!keys_of(&storage, &blob).is_empty());
+    passes(&storage, &clock, 1);
+    let opening = opens();
+    let next = next_look(&opening);
+    assert_eq!(keys_of(&storage, &blob), [] as [String; 0]);
+    // What the second left is younger, and is looked for once more.
+    assert_eq!(next, made + 47 * HOUR);
+}
+
+/// The same of a home that stays open, whose log grows until another copy is
+/// due. It looks by itself.
+#[tokio::test]
+async fn a_second_copy_by_a_long_log_has_nothing_wait_that_the_first_left() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let (opening, made, blob) = erases(&storage, &clock, &folder).await;
+    passes(&storage, &clock, 23);
+    let mut number = 10;
+    while made_at(&storage) == made {
+        let long = opening.store.write(Lane::Normal, move |tx| {
+            let grant = testkit::athanor(tx, ids().0);
+            let rows = tx.athanor(&grant);
+            add(&rows, number, &"x".repeat(5 * 1024 * 1024))?;
+            rows.run(DROP, seq(number - 1)).map(drop)
+        });
+        long.await.unwrap();
+        assert!(is_shipped(&opening.store, LONG));
+        std::thread::sleep(Duration::from_millis(50));
+        number += 1;
+        assert!(number < 40, "no copy is due by it");
+    }
+    assert_eq!(next_look(&opening), made + 24 * HOUR);
+    assert_eq!(made_at(&storage), made + 23 * HOUR);
+    assert!(!keys_of(&storage, &blob).is_empty());
+    passes(&storage, &clock, 1);
+    eventually("the end of it", || keys_of(&storage, &blob).is_empty());
+    eventually("the next look", || next_look(&opening) == made + 47 * HOUR);
 }
 
 /// What nothing refers to goes once it is old, and nothing that anything does.
