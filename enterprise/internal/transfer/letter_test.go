@@ -49,7 +49,7 @@ func TestNothingIsHeededButWhatTheOtherNodeSaid(t *testing.T) {
 	trusts(t, third, b)
 	const home = "abcdefghijklmnop"
 	row := store.Transfer{ID: drawn(), Home: home, Host: host, From: a.key.ID(), To: b.key.ID(), State: store.TransferPreparing}
-	right := identity.Message{From: a.key.ID(), To: b.key.ID(), Kind: handedOff, About: row.ID}
+	right := identity.Message{From: a.key.ID(), To: b.key.ID(), Of: "transfer", Kind: handedOff, About: row.ID}
 	body := said{Home: home, Host: host, KID: "kid", Generation: 7}
 	hears := func(text []byte) *said {
 		t.Helper()
@@ -92,6 +92,7 @@ func TestNothingIsHeededButWhatTheOtherNodeSaid(t *testing.T) {
 		"a stranger's own":                            signed(t, stranger.key, with(func(m *identity.Message) { m.From = stranger.key.ID() }), body),
 		"a trusted node's that is not of it":          signed(t, third.key, with(func(m *identity.Message) { m.From = third.key.ID() }), body),
 		"one to another node":                         signed(t, a.key, with(func(m *identity.Message) { m.To = third.key.ID() }), body),
+		"one of a standby":                            signed(t, a.key, with(func(m *identity.Message) { m.Of = "standby" }), body),
 		"one of another transfer":                     signed(t, a.key, with(func(m *identity.Message) { m.About = drawn() }), body),
 		"one of another kind":                         signed(t, a.key, with(func(m *identity.Message) { m.Kind = prepare }), said{Home: home, Host: host}),
 		"one of another kind, by its body":            signed(t, a.key, right, said{Home: home, Host: host}),
@@ -213,7 +214,7 @@ func TestANodeSendsNoHomeButItsOwn(t *testing.T) {
 	third := at(t, bucket, hosttest.Root(t, ""), nil)
 	trusts(t, third, b)
 	for what, one := range map[string]struct{ id, home string }{"another's": {drawn(), home}, "nobody's": {drawn(), "abcdefghijklmnop"}} {
-		bucket.Put("group/transfers/"+one.id+"/"+prepare, signed(t, third.key, identity.Message{From: third.key.ID(), To: b.key.ID(), Kind: prepare, About: one.id}, said{Home: one.home, Host: host}))
+		bucket.Put("group/transfers/"+one.id+"/"+prepare, signed(t, third.key, identity.Message{From: third.key.ID(), To: b.key.ID(), Of: "transfer", Kind: prepare, About: one.id}, said{Home: one.home, Host: host}))
 		eventually(t, what+" is refused", func() bool { return bucket.Get("group/transfers/"+one.id+"/"+refused) != nil }, b)
 		eventually(t, what+" is over", func() bool { return b.transfer(one.id).State == store.TransferAbandoned }, b)
 	}
@@ -230,7 +231,7 @@ func TestANodeSendsNoHomeButItsOwn(t *testing.T) {
 // speaks has the node say something of the transfer, whatever it did.
 func speaks(t *testing.T, bucket *replicatest.Bucket, by *side, to, id, kind string, body said) {
 	t.Helper()
-	bucket.Put("group/transfers/"+id+"/"+kind, signed(t, by.key, identity.Message{From: by.key.ID(), To: to, Kind: kind, About: id}, body))
+	bucket.Put("group/transfers/"+id+"/"+kind, signed(t, by.key, identity.Message{From: by.key.ID(), To: to, Of: "transfer", Kind: kind, About: id}, body))
 }
 
 // A trusted node that says what its home's claim does not is not believed: the

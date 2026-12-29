@@ -299,13 +299,19 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		return e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() })
 	}
 	defer done()
-	claim, _, err := e.Group.Claim(ctx, home)
+	claim, version, err := e.Group.Claim(ctx, home)
 	if err != nil {
 		return fmt.Errorf("whose the home is by now is not known: %w", err)
 	}
-	if claim != nil && claim.Owner == e.self {
+	switch {
+	case claim != nil && claim.Owner == e.self && row.State == store.StandbyTaking:
 		return errors.New("the home is this node's by its claim, which took it over, and opens here")
+	case claim != nil && claim.Owner == e.self:
+		return errForged
+	case row.State == store.StandbyTaking && version == row.Pinned:
+		return errors.New("this node began to take the home over, and may have it at any time while the home's claim stands as it did then: `cyfr-hostd standby takeover` goes on with that")
 	}
+	row.State, row.Pinned = store.StandbyStanding, ""
 	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
 		return err
 	}
@@ -334,9 +340,28 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 	if row.State.Finished() {
 		return ErrNone
 	}
-	version, err := e.needs(ctx, t, row)
+	if row.State == store.StandbyTaking {
+		// It was begun before. Where the home is this node's by that, or opens still,
+		// that goes on. Else it is as if it had not been, but for what it wrote.
+		claim, _, err := e.Group.Claim(ctx, home)
+		if err != nil {
+			return fmt.Errorf("the home is not taken over: whose it is by now is not known: %w", err)
+		}
+		if own, err := went(claim, e.self, row.Covers); err != nil {
+			return err
+		} else if own || e.Homes.Opening(home) {
+			return e.opens(ctx, t, row, "")
+		}
+	}
+	row, version, err := e.needs(ctx, t, row)
 	if err != nil {
 		return fmt.Errorf("the home is not taken over: %w", err)
+	}
+	// It is on the disk that this node may have the home from here on, before anything
+	// is written that has it be so: by nothing else is the home opened here.
+	row.State, row.Pinned = store.StandbyTaking, version
+	if err := e.is(t, row); err != nil {
+		return err
 	}
 	e.Log.Warn("a home is taken over from the node that has it", "standby", row.ID, "home", row.Home, "primary", row.Primary)
 	return e.opens(ctx, t, row, version)

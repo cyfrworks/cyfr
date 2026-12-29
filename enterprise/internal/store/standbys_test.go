@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-var standing = []StandbyState{StandbyNaming, StandbyNamed, StandbyClearing, StandbyStanding}
+var standing = []StandbyState{StandbyNaming, StandbyNamed, StandbyClearing, StandbyStanding, StandbyTaking}
 
 func stand(id, home string) Stand {
 	return Stand{ID: id, Home: home, Host: home + ".example", Primary: node("one").ID, Node: node("two").ID, State: StandbyNaming, Started: 1789305249602}
@@ -33,7 +33,8 @@ func TestAStandbyIsWhereItWasAfterTheFileIsOpenedAgain(t *testing.T) {
 		one := stand(fmt.Sprint("s", i), "one")
 		must(t, s.AddStand(one))
 		for _, state := range append(standing, over) {
-			one.State, one.KID, one.Covers = state, "key-"+string(state), one.Covers+1
+			one.State, one.KID, one.Covers, one.Seq = state, "key-"+string(state), one.Covers+1, one.Seq+3
+			one.Pinned = map[StandbyState]string{StandbyTaking: `"a version"`}[state]
 			one.Now = Custody{one.Covers, "revision of " + string(state)}
 			moved := one
 			// What it is of does not change on the way.
@@ -85,7 +86,7 @@ func TestWhatAStandbyIsOfStaysUntilItIsOver(t *testing.T) {
 	must(t, s.Appoint(by, public("two")))
 	second := stand("s2", one.ID)
 	for _, state := range standing {
-		by.State = state
+		by.State, by.Pinned = state, map[StandbyState]string{StandbyTaking: "v1"}[state]
 		must(t, s.MoveStand(by))
 		told := map[StandbyState]string{StandbyNaming: by.Node, StandbyNamed: by.Node}[state]
 		if got := rows(t, s)[0]; got.Standby != told {
@@ -104,7 +105,13 @@ func TestWhatAStandbyIsOfStaysUntilItIsOver(t *testing.T) {
 			}
 		}
 	}
-	by.State = StandbyCleared
+	// What it takes the home over in the place of is there while it does, and only then.
+	for state, pinned := range map[StandbyState]string{StandbyTaking: "", StandbyStanding: "v1"} {
+		if by.State, by.Pinned = state, pinned; s.MoveStand(by) == nil {
+			t.Errorf("one that is %s has %q pinned", state, pinned)
+		}
+	}
+	by.State, by.Pinned = StandbyCleared, ""
 	must(t, s.MoveStand(by))
 	if got := rows(t, s)[0]; got.Standby != "" || len(stands(t, s)) != 1 || len(transfers(t, s)) != 0 {
 		t.Errorf("it holds %+v, %+v and %+v", got, stands(t, s), transfers(t, s))

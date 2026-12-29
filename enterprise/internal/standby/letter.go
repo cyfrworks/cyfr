@@ -50,6 +50,9 @@ type said struct {
 	Revision   string `json:"revision,omitempty"`
 	// Covers is the last opening of the home, by its claim, that this was so after.
 	Covers int64 `json:"covers,omitempty"`
+	// Seq counts what is said of that, by which what is old is known, and what the
+	// other node heard last of it.
+	Seq int64 `json:"seq,omitempty"`
 	// Why is why the node does not stand by.
 	Why string `json:"why,omitempty"`
 }
@@ -67,13 +70,13 @@ func (s said) Has(kind string) bool {
 	case appoint:
 		only.Bytes, is = s.Bytes, is && s.Bytes >= 0
 	case current:
-		only.Generation, only.Revision, only.Covers, is = s.Generation, s.Revision, s.Covers, is && kept && s.Covers > 0
+		only.Generation, only.Revision, only.Covers, only.Seq, is = s.Generation, s.Revision, s.Covers, s.Seq, is && kept && s.Covers > 0 && s.Seq > 0
 	case bundle:
 		only.KID, only.Bundle, only.Generation, only.Revision, is = s.KID, s.Bundle, s.Generation, s.Revision, is && kept && s.KID != "" && len(s.Bundle) > 0
 	case importKey:
 		// The first is of a node that has nothing yet.
 		none := s.custody() == store.Custody{}
-		only.Key, only.Generation, only.Revision, is = s.Key, s.Generation, s.Revision, is && s.Key != nil && s.Key.Whole() && (kept || none)
+		only.Key, only.Generation, only.Revision, only.Seq, is = s.Key, s.Generation, s.Revision, s.Seq, is && s.Key != nil && s.Key.Whole() && (kept || none) && s.Seq >= 0
 	case refused:
 		only.Why, is = s.Why, is && s.Why != ""
 	case dismiss:

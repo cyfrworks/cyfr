@@ -21,6 +21,9 @@ type Message struct {
 	// From and To are the ids of the two nodes.
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Of is the sort of thing that it is about, each of which has kinds of its own:
+	// what is said of a transfer is said of nothing else, whatever its kind and id.
+	Of string `json:"of"`
 	// Kind is what is said, and About the id of what it is said of, as a
 	// transfer has one.
 	Kind  string `json:"kind"`
@@ -32,7 +35,7 @@ type Message struct {
 // whole is whether the message has all that one has, each as the text it is
 // sent as. No node signs another, and none is read, whoever signed it.
 func (m Message) whole() bool {
-	for _, text := range []string{m.From, m.To, m.Kind, m.About} {
+	for _, text := range []string{m.From, m.To, m.Of, m.Kind, m.About} {
 		if text == "" || !utf8.ValidString(text) {
 			return false
 		}
@@ -57,7 +60,7 @@ func (k *Key) Sign(m Message) ([]byte, error) {
 		m.Body = []byte{}
 	}
 	if !m.whole() {
-		return nil, errors.New("a message says who it is from, to whom, of what kind and about what")
+		return nil, errors.New("a message says who it is from, to whom, of what sort and kind and about what")
 	}
 	said, err := m.signs()
 	if err != nil {

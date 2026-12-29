@@ -381,6 +381,15 @@ func (h *Host) Receives(ctx context.Context, row store.Home, standby string, bun
 		}
 		return errors.Join(ErrBundle, err)
 	}
+	// Each comes to an empty folder, whose teller has no floor to hold it to: the one
+	// that is there does. One that has nothing whole to say holds it to nothing.
+	now, err := h.keeps(ctx, row, at.teller())
+	if err != nil && !(errors.As(err, &refused) && refused.exit.Then() == control.Report) {
+		return err
+	}
+	if err == nil && now.Generation > is.Generation {
+		return fmt.Errorf("%w: it is of opening %d, and what is here is of %d", ErrBundle, is.Generation, now.Generation)
+	}
 	if err := unix.Renameat2(unix.AT_FDCWD, at.incoming(), unix.AT_FDCWD, at.teller(), unix.RENAME_EXCHANGE); err != nil {
 		return fmt.Errorf("having the teller's folder be the one that came: %w", err)
 	}

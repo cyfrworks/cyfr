@@ -26,6 +26,10 @@ type watch struct {
 // was there from no later than the answer on, and for no less than until the next
 // look began: whatever a look took is not counted.
 func (w *watch) sees(version string, began, answered time.Time) {
+	if version == "" {
+		*w = watch{} // There is none, and that does not stand.
+		return
+	}
 	if version != w.version {
 		*w = watch{version: version, since: answered}
 	}

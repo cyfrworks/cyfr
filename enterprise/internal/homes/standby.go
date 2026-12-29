@@ -90,7 +90,8 @@ func (n *Node) Seal(ctx context.Context, id, standby string, to Recipient) (seal
 
 // asks asks the home's teller something, one at a time: beside the home where that
 // is open, and where it is closed while nobody opens it. The home is left as it is,
-// and is not waited for: it is ErrAwake in any other state.
+// and is not waited for: it is ErrAwake in any other state, and while a restore of it
+// is under way or has yet to be run, whose files are not of one moment.
 func (n *Node) asks(ctx context.Context, id string, does func(ctx context.Context, home *Home, open bool) error) error {
 	home, err := n.home(id)
 	if err != nil {
@@ -110,7 +111,7 @@ func (n *Node) asks(ctx context.Context, id string, does func(ctx context.Contex
 	home.mu.Lock()
 	open := home.state == store.Open
 	if !open {
-		if home.state != store.Closed && home.state != store.Barred || home.life != nil || home.aside != nil {
+		if home.state != store.Closed || home.declared || home.life != nil || home.aside != nil {
 			home.mu.Unlock()
 			return ErrAwake
 		}
@@ -126,8 +127,12 @@ func (n *Node) asks(ctx context.Context, id string, does func(ctx context.Contex
 }
 
 // onStandby does something with a home that this node stands by for, and that
-// nobody else has meanwhile.
+// nobody else has meanwhile. It is ErrAwake while the home is being taken over, which
+// is not ended for it: only what does that begins it.
 func (n *Node) onStandby(ctx context.Context, id string, do func(context.Context, *Home) error) error {
+	if n.Opening(id) {
+		return ErrAwake
+	}
 	return n.held(ctx, id, []store.State{store.Standby}, do)
 }
 
@@ -159,11 +164,32 @@ func (n *Node) Receive(ctx context.Context, id, standby string, bundle []byte, i
 	})
 }
 
-// TakeOver opens a home that this node stands by for, in the place of that version
+// Holds is what the teller here has of a home that this node stands by for.
+func (n *Node) Holds(ctx context.Context, id string) (is store.Custody, err error) {
+	err = n.onStandby(ctx, id, func(ctx context.Context, home *Home) error {
+		is, err = n.Machine.Custody(ctx, home.row)
+		return err
+	})
+	return is, err
+}
+
+// Opening is whether a home that this node stands by for is being opened, by what
+// was begun of taking it over.
+func (n *Node) Opening(id string) bool {
+	home, err := n.home(id)
+	if err != nil {
+		return false
+	}
+	home.mu.Lock()
+	defer home.mu.Unlock()
+	return home.state == store.Standby && home.life != nil
+}
+
+// Claim opens a home that this node stands by for, in the place of that version
 // of its claim and of no other, and answers once it is open: it is this node's by
 // that. Where it does not open it is on standby as it was, unless its claim names
 // this node by then. version is empty for one whose claim does.
-func (n *Node) TakeOver(ctx context.Context, id, version string) error {
+func (n *Node) Claim(ctx context.Context, id, version string) error {
 	home, err := n.home(id)
 	if err != nil {
 		return err

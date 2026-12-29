@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,6 +176,9 @@ func TestAClaimHasToStandForTwentySeconds(t *testing.T) {
 		stood           int
 	}{
 		// What a look took is not counted, whichever look it is.
+		// Nor does what is not there stand, from the first look on.
+		{"", 0, 1, 0}, {"", 40, 41, 0},
+		{"one", 50, 53, 0}, {"one", 75, 76, 22}, {"", 77, 78, 0},
 		{"one", 0, 3, 0}, {"one", 5, 9, 2}, {"one", 23, 30, 20},
 		// Another version begins anew, and so does one that was there before.
 		{"two", 31, 32, 0}, {"two", 52, 53, 20}, {"one", 54, 55, 0}, {"", 80, 81, 0},
@@ -202,12 +206,36 @@ func TestAHomeIsNotTakenOverUnlessAllIsAsItHasToBe(t *testing.T) {
 		"it was handed to this one": {func(t *testing.T, s *sides) {
 			changes(t, s.bucket, s.home, func(c *replica.Claim) { c.OfferedTo = s.b.key.ID() })
 		}, "does not name this node"},
-		"it is removed":          {names(func(c *replica.Claim) { c.Retired, c.Open = true, false }), "does not name this node"},
-		"nobody stands by":       {names(func(c *replica.Claim) { c.Standby = "" }), "does not name this node"},
-		"another stands by":      {names(func(c *replica.Claim) { c.Standby = strings.Repeat("0", 32) }), "does not name this node"},
-		"another has it":         {names(func(c *replica.Claim) { c.Owner = strings.Repeat("0", 32) }), "does not name this node"},
-		"there is no copy of it": {names(func(c *replica.Claim) { c.Base, c.At, c.Runs = nil, nil, []replica.Run{} }), "is in the object storage yet"},
-		"it was opened since":    {names(func(c *replica.Claim) { c.Generation++ }), "was opened by"},
+		"it is removed":                         {names(func(c *replica.Claim) { c.Retired, c.Open = true, false }), "does not name this node"},
+		"nobody stands by":                      {names(func(c *replica.Claim) { c.Standby = "" }), "does not name this node"},
+		"another stands by":                     {names(func(c *replica.Claim) { c.Standby = strings.Repeat("0", 32) }), "does not name this node"},
+		"another has it":                        {names(func(c *replica.Claim) { c.Owner = strings.Repeat("0", 32) }), "does not name this node"},
+		"there is no copy of it":                {names(func(c *replica.Claim) { c.Base, c.At, c.Runs = nil, nil, []replica.Run{} }), "is in the object storage yet"},
+		"it is new, and there is no copy of it": {names(func(c *replica.Claim) { c.Base, c.At, c.Runs, c.Fresh = nil, nil, []replica.Run{}, true }), "is in the object storage yet"},
+		"the claim was put back": {func(t *testing.T, s *sides) {
+			old := bytes.Clone(s.bucket.Get(claimKey(s.home)))
+			s.a.starts()
+			is := s.a.is()
+			eventually(t, "it hears of the opening", func() bool { return s.b.stand(s.home).Covers == is.Generation && s.b.stand(s.home).Current() }, s.a, s.b)
+			s.a.stops()
+			s.bucket.Put(claimKey(s.home), old)
+		}, replica.ErrPutBack.Error()},
+		"what the teller keeps was changed here": {func(t *testing.T, s *sides) {
+			if err := fakehome.Rotates(filepath.Join(s.b.root, "homes", s.home, "teller")); err != nil {
+				t.Fatal(err)
+			}
+		}, "were changed on this machine"},
+		"what was said last is not to be had": {func(t *testing.T, s *sides) {
+			holds(s.bucket, func(method, key string, _ []byte) bool {
+				return method == http.MethodGet && strings.HasSuffix(key, "/"+current)
+			})
+		}, "what the home's teller kept last is not known"},
+		"what was said last is gone": {func(t *testing.T, s *sides) {
+			if err := s.b.box.Delete(t.Context(), s.b.stand(s.home).ID, current); err != nil {
+				t.Fatal(err)
+			}
+		}, "is not in the object storage any more"},
+		"it was opened since": {names(func(c *replica.Claim) { c.Generation++ }), "was opened by"},
 		"the storage is silent": {func(t *testing.T, s *sides) {
 			holds(s.bucket, func(_, key string, _ []byte) bool { return strings.HasSuffix(key, "/claim") })
 		}, "is not known"},
@@ -230,7 +258,12 @@ func TestAHomeIsNotTakenOverUnlessAllIsAsItHasToBe(t *testing.T) {
 				b.stands(bucket, home, SilentFor)
 			}
 			b.tries(bucket, home, what, one.says)
-			if stand := b.stand(home); stand.State != store.StandbyStanding {
+			// One that began, and was refused by the home itself, may be gone on with.
+			want := store.StandbyStanding
+			if strings.Contains(what, "restore") {
+				want = store.StandbyTaking
+			}
+			if stand := b.stand(home); stand.State != want {
 				t.Errorf("it is %+v", stand)
 			}
 		})

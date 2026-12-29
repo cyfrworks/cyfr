@@ -229,7 +229,7 @@ func (h *hosting) moves(says *slog.Logger) error {
 		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Group: h.group, Log: says})
 	}
 	if err == nil {
-		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h.Node, Rows: h.rows, Group: h.group, Log: says})
+		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h, Rows: h.rows, Group: h.group, Log: says})
 	}
 	return err
 }

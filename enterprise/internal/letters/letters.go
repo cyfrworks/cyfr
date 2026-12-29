@@ -37,7 +37,8 @@ type Box struct {
 	Key *identity.Key
 	// Trusted is the key that a node is known by, or store.ErrUntrusted.
 	Trusted func(node string) (ed25519.PublicKey, error)
-	// Kept is where they are, and Of what they are about, as the log has it.
+	// Kept is where they are, and Of what they are about, which each is signed with:
+	// one of another box is none of this one.
 	Kept replica.Letters
 	Of   string
 	Log  *slog.Logger
@@ -67,7 +68,7 @@ func (b *Box) Say(ctx context.Context, to, about, kind string, body Body) error 
 	if err != nil {
 		return err
 	}
-	text, err = b.Key.Sign(identity.Message{From: b.Key.ID(), To: to, Kind: kind, About: about, Body: text})
+	text, err = b.Key.Sign(identity.Message{From: b.Key.ID(), To: to, Of: b.Of, Kind: kind, About: about, Body: text})
 	if err != nil {
 		return err
 	}
@@ -94,7 +95,7 @@ func (b *Box) Hear(ctx context.Context, about, kind string, body Body) (from str
 	if unread != nil {
 		return "", unread
 	}
-	if err != nil || message.About != about || message.Kind != kind {
+	if err != nil || message.Of != b.Of || message.About != about || message.Kind != kind {
 		if identity.Addressed(text) == b.Key.ID() {
 			b.Doubt(about, kind)
 		} else if identity.IsID(identity.Addressed(text)) {

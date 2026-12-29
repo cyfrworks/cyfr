@@ -143,13 +143,15 @@ CREATE TABLE standbys (
 	host TEXT NOT NULL CHECK (host <> ''),
 	primary_node TEXT NOT NULL CHECK (primary_node <> ''),
 	standby_node TEXT NOT NULL CHECK (standby_node NOT IN ('', primary_node)),
-	state TEXT NOT NULL CHECK (state IN ('naming', 'named', 'clearing', 'standing', 'taken', 'cleared')),
+	state TEXT NOT NULL CHECK (state IN ('naming', 'named', 'clearing', 'standing', 'taking', 'taken', 'cleared')),
 	kid TEXT NOT NULL DEFAULT '',
 	holds_generation INTEGER NOT NULL DEFAULT 0,
 	holds_revision TEXT NOT NULL DEFAULT '',
 	now_generation INTEGER NOT NULL DEFAULT 0,
 	now_revision TEXT NOT NULL DEFAULT '',
 	covers_generation INTEGER NOT NULL DEFAULT 0,
+	seq INTEGER NOT NULL DEFAULT 0,
+	pinned_version TEXT NOT NULL DEFAULT '' CHECK ((state = 'taking') = (pinned_version <> '')),
 	started_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX one_standby ON standbys (home_id) WHERE state NOT IN ('taken', 'cleared');

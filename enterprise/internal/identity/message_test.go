@@ -22,7 +22,7 @@ func (g group) known(id string) (ed25519.PublicKey, bool) {
 }
 
 func message() Message {
-	return Message{From: "node-1", To: "node-2", Kind: "custody", About: "a transfer", Body: []byte("<sealed>\x00\xff")}
+	return Message{From: "node-1", To: "node-2", Of: "transfer", Kind: "custody", About: "a transfer", Body: []byte("<sealed>\x00\xff")}
 }
 
 func TestAMessageIsReadByWhomItIsToAndAsItWasSigned(t *testing.T) {
@@ -56,6 +56,7 @@ func TestAMessageThatSaysTooLittleIsNotSigned(t *testing.T) {
 	for what, change := range map[string]func(*Message){
 		"nobody":             func(m *Message) { m.From = "" },
 		"to nobody":          func(m *Message) { m.To = "" },
+		"of no sort":         func(m *Message) { m.Of = "" },
 		"of no kind":         func(m *Message) { m.Kind = "" },
 		"about nothing":      func(m *Message) { m.About = "" },
 		"what is no text":    func(m *Message) { m.About = "a\xff" },

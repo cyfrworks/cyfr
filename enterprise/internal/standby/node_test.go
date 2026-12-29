@@ -85,7 +85,9 @@ type side struct {
 	time *clock
 	// change is how it is another than the usual, each time it starts.
 	change func(*homes.Config, *Config)
-	runs   bool
+	// wraps has something be done as its homes are asked, or is nil.
+	wraps func(Homes) Homes
+	runs  bool
 }
 
 // at is a node of the bucket's with a hosting root of its own, which runs.
@@ -138,6 +140,9 @@ func (s *side) starts() {
 		s.Fatal(err)
 	}
 	s.rows, stands.Homes = rows, s.Node
+	if s.wraps != nil {
+		stands.Homes = s.wraps(s.Node)
+	}
 	if s.Standbys, err = Start(stands); err != nil {
 		s.Fatal(err)
 	}
@@ -344,6 +349,18 @@ func claimOf(t *testing.T, bucket *replicatest.Bucket, home string) replica.Clai
 	return claim
 }
 
+// heard is what a letter that is in the bucket, or was, says.
+func heard(t *testing.T, text []byte) (is said) {
+	t.Helper()
+	var whole struct {
+		Message struct{ Body []byte } `json:"message"`
+	}
+	if err := errors.Join(json.Unmarshal(text, &whole), json.Unmarshal(whole.Message.Body, &is)); err != nil {
+		t.Fatalf("%s: %v", text, err)
+	}
+	return is
+}
+
 // changes has the home's claim be another, whoever wrote it.
 func changes(t *testing.T, bucket *replicatest.Bucket, home string, change func(*replica.Claim)) {
 	t.Helper()
@@ -419,6 +436,15 @@ func (s *side) stands(bucket *replicatest.Bucket, home string, d time.Duration) 
 		return err == nil && sees() == version
 	}, s)
 	s.time.passes(d)
+}
+
+// only is the one standby that is under way on the node.
+func (s *side) only() (is *under) {
+	s.Standbys.mu.Lock()
+	defer s.Standbys.mu.Unlock()
+	for _, is = range s.under {
+	}
+	return is
 }
 
 func plants(t *testing.T, path, text string) {

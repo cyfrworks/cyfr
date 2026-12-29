@@ -35,7 +35,7 @@ func TestAHomeOnStandbyOpensByItsTakeoverAlone(t *testing.T) {
 		time.Sleep(24 * time.Hour)
 		b.did()
 		for _, says := range []string{"ended with 76", "ended with 78"} {
-			if err := b.node.TakeOver(b.Context(), "one", "v1"); err == nil || !strings.Contains(err.Error(), says) {
+			if err := b.node.Claim(b.Context(), "one", "v1"); err == nil || !strings.Contains(err.Error(), says) {
 				t.Errorf("it is taken over: %v", err)
 			}
 			b.is(store.Standby)
@@ -43,7 +43,7 @@ func TestAHomeOnStandbyOpensByItsTakeoverAlone(t *testing.T) {
 		}
 		// It is not kept waiting for how it went before: the version is another.
 		began := time.Now()
-		if err := b.node.TakeOver(b.Context(), "one", "v2"); err != nil {
+		if err := b.node.Claim(b.Context(), "one", "v2"); err != nil {
 			t.Error(err)
 		}
 		if took := time.Since(began); took != 0 {
@@ -53,7 +53,7 @@ func TestAHomeOnStandbyOpensByItsTakeoverAlone(t *testing.T) {
 		b.enter().Leave()
 		b.did("start replicated, in the place of v2", "row open act")
 		// It is this node's from then on.
-		if err := b.node.TakeOver(b.Context(), "one", ""); err != nil {
+		if err := b.node.Claim(b.Context(), "one", ""); err != nil {
 			t.Error(err)
 		}
 		if err := b.node.Settle("one"); err != nil {
@@ -72,11 +72,11 @@ func TestATakeoverGoesOnWithoutWhoeverAskedForIt(t *testing.T) {
 	goes(t, store.Standby, settled, func(b bench) {
 		gone, leave := context.WithTimeout(b.Context(), time.Second)
 		defer leave()
-		if err := b.node.TakeOver(gone, "one", "v1"); !errors.Is(err, context.DeadlineExceeded) {
+		if err := b.node.Claim(gone, "one", "v1"); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("it is over: %v", err)
 		}
 		b.is(store.Standby)
-		if err := b.node.TakeOver(b.Context(), "one", ""); err != nil {
+		if err := b.node.Claim(b.Context(), "one", ""); err != nil {
 			t.Error(err)
 		}
 		b.is(store.Open)
@@ -196,5 +196,44 @@ func TestWhatComesOfAHomeOnStandbyIsForNoOther(t *testing.T) {
 			t.Error("a home of this node's has another's keyring")
 		}
 		b.did()
+	}, lives)
+}
+
+// A home that is held for a restore, or whose restore has yet to be run, has files
+// that are not of one moment: its teller is asked for none of them, and nothing is
+// sealed. That nobody stands by for it any more may be said all the same.
+func TestATellerIsNotAskedInTheMiddleOfARestore(t *testing.T) {
+	goes(t, store.Barred, settled, func(b bench) {
+		asks := func(when string) {
+			t.Helper()
+			_, custody := b.node.Custody(b.Context(), "one")
+			_, sealed := b.node.Seal(b.Context(), "one", "standby", Recipient{"kid", "key"})
+			if !errors.Is(custody, ErrAwake) || !errors.Is(sealed, ErrAwake) {
+				t.Errorf("%s: it is asked with %v, and sealed with %v", when, custody, sealed)
+			}
+		}
+		asks("barred")
+		if err := b.node.Appoints(b.Context(), "one", "", func(context.Context) error { return nil }); err != nil {
+			t.Error(err)
+		}
+		b.is(store.Barred)
+		b.did()
+		b.machine.asks = func(context.Context, store.Home) (string, error) { return "rst", nil }
+		if _, _, err := b.node.Unbar(b.Context(), "one"); err != nil {
+			t.Fatal(err)
+		}
+		b.is(store.Closed)
+		b.take()
+		asks("declared")
+		b.did()
+		b.enter().Leave()
+		if err := b.node.Close(b.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		b.take()
+		if _, err := b.node.Custody(b.Context(), "one"); err != nil {
+			t.Errorf("once it has run: %v", err)
+		}
+		b.did("custody")
 	}, lives)
 }

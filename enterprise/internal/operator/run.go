@@ -514,7 +514,7 @@ func standbys(all []standby.Listed, asJSON bool) Answer {
 	for _, one := range all {
 		row := stood{one.Home, one.Host, one.Primary, one.Node, string(one.State), keys(one.Stand), nil, one.Started, one.Why}
 		since, why := "-", one.Why
-		if one.State == store.StandbyStanding {
+		if one.State == store.StandbyStanding || one.State == store.StandbyTaking {
 			ms := one.Stood.Milliseconds()
 			row.Unchanged, since = &ms, one.Stood.Truncate(time.Second).String()
 		}

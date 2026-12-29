@@ -106,7 +106,7 @@ func (h *home) claims() (*claimed, string, error) {
 			if _, err := os.Stat(filepath.Join(h.told.Folder, declaredFile)); err == nil {
 				return nil, "denied", errors.New("a restore of this home is declared")
 			}
-			if c.claim.Base == nil && !c.claim.Fresh {
+			if c.claim.Base == nil {
 				return nil, "unrestorable", errors.New("there is no whole copy of it")
 			}
 		}

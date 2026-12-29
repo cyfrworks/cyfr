@@ -11,7 +11,7 @@ import (
 
 // StandbyState is how far it has come that a node stands by for a home. The node
 // that has the home has it be one of the first three, and the one that stands by
-// has it be standing.
+// has it be standing, or taking.
 type StandbyState string
 
 const (
@@ -21,6 +21,9 @@ const (
 	StandbyNamed    StandbyState = "named"
 	StandbyClearing StandbyState = "clearing"
 	StandbyStanding StandbyState = "standing"
+	// StandbyTaking is from before the node first tries to take the home over until it
+	// has, or until nothing that it wrote for that can be done any more.
+	StandbyTaking StandbyState = "taking"
 	// StandbyTaken is over since the node took the home over, and StandbyCleared
 	// since it is not to stand by any more.
 	StandbyTaken   StandbyState = "taken"
@@ -55,6 +58,12 @@ type Stand struct {
 	// the home, by its claim, that Now was so after.
 	Holds, Now Custody
 	Covers     int64
+	// Seq counts what the two have of Now and Covers: another is a greater one, and
+	// what is said by one that is not greater is old.
+	Seq int64
+	// Pinned is the version of the home's claim that the node takes the home over in
+	// the place of, while it is taking, and empty else.
+	Pinned string
 	// Started is when it began, in Unix milliseconds.
 	Started int64
 }
@@ -73,7 +82,7 @@ var (
 
 // Standbys are all there are, the oldest first, those that are over too.
 func (s *Store) Standbys() ([]Stand, error) {
-	rows, err := s.db.Query(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, started_at
+	rows, err := s.db.Query(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, pinned_version, started_at
 		FROM standbys ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -82,7 +91,7 @@ func (s *Store) Standbys() ([]Stand, error) {
 	var all []Stand
 	for rows.Next() {
 		var b Stand
-		if err := rows.Scan(&b.ID, &b.Home, &b.Host, &b.Primary, &b.Node, &b.State, &b.KID, &b.Holds.Generation, &b.Holds.Revision, &b.Now.Generation, &b.Now.Revision, &b.Covers, &b.Started); err != nil {
+		if err := rows.Scan(&b.ID, &b.Home, &b.Host, &b.Primary, &b.Node, &b.State, &b.KID, &b.Holds.Generation, &b.Holds.Revision, &b.Now.Generation, &b.Now.Revision, &b.Covers, &b.Seq, &b.Pinned, &b.Started); err != nil {
 			return nil, err
 		}
 		all = append(all, b)
@@ -96,8 +105,8 @@ func (s *Store) AddStand(b Stand) error {
 }
 
 func addStand(tx *sql.Tx, b Stand) error {
-	_, err := tx.Exec(`INSERT INTO standbys (id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.ID, b.Home, b.Host, b.Primary, b.Node, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Started)
+	_, err := tx.Exec(`INSERT INTO standbys (id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, pinned_version, started_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.ID, b.Home, b.Host, b.Primary, b.Node, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Seq, b.Pinned, b.Started)
 	return unique(err, ErrStandby)
 }
 
@@ -105,8 +114,8 @@ func addStand(tx *sql.Tx, b Stand) error {
 // the node has and is to have of the home's teller. The rest of the row is as it
 // was made, and one that is over stays as it is.
 func (s *Store) MoveStand(b Stand) error {
-	return s.one("standby "+b.ID+" that is not over", `UPDATE standbys SET state = ?2, kid = ?3, holds_generation = ?4, holds_revision = ?5, now_generation = ?6, now_revision = ?7, covers_generation = ?8
-		WHERE id = ?1 AND state NOT IN ('taken', 'cleared')`, b.ID, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers)
+	return s.one("standby "+b.ID+" that is not over", `UPDATE standbys SET state = ?2, kid = ?3, holds_generation = ?4, holds_revision = ?5, now_generation = ?6, now_revision = ?7, covers_generation = ?8, seq = ?9, pinned_version = ?10
+		WHERE id = ?1 AND state NOT IN ('taken', 'cleared')`, b.ID, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Seq, b.Pinned)
 }
 
 // Appoint writes down that the node is to stand by for a home of this node's, if
