@@ -23,10 +23,13 @@ COPY crates/ crates/
 COPY wit/ wit/
 # The target is named, so that what runs in the build itself, a macro or a
 # build script, is not linked as the programs are. One that is not static
-# names the loader it needs, and is refused here.
+# names the loader it needs, and is refused here. The target outlives a build
+# and Cargo goes by a file's date, which scripts/image.sh gives them all alike:
+# what is the home's own is dated now, so that it is built from what is here.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     set -eu; \
+    find contracts crates wit -type f -exec touch {} +; \
     triple="$(rustc -vV | sed -n 's/^host: //p')"; \
     RUSTFLAGS='-C target-feature=+crt-static' \
       cargo build --locked --release --target "$triple" -p cyfrd -p teller --bins; \
