@@ -1045,6 +1045,44 @@ func TestASessionReleasedAsItsVMWakesIsReleasedFirst(t *testing.T) {
 	}
 }
 
+// A session released while the guest is still releasing another is released before
+// any program goes on too, and at once, as it runs no more.
+func TestASessionReleasedAsAnotherIsIsReleasedFirst(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	_, conn := k.waits(t, "ath_a")
+	id2, _ := k.session(t, "2", "ath_a", "vlt_ath_a1", nil)
+	id3, _ := k.session(t, "3", "ath_a", "vlt_ath_a1", nil)
+	k.settled(t, 900*mib)
+	k.rests("p-2", true)
+	k.rests("p-3", true)
+	k.sleeps(t, "ath_a")
+	k.release(t, id2)
+	k.expect(t, "released")
+	var releases []string
+	k.guest.mu.Lock()
+	k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] == protocol.TypeRelease {
+			releases = append(releases, fmt.Sprintf("%v ms, going on %t", req["grace_ms"], slices.Contains(f.steps(), "rest go again")))
+			if len(releases) == 1 {
+				k.release(t, id3)
+				vmEventually(t, "the second to be owed", func() bool {
+					k.s.mu.Lock()
+					defer k.s.mu.Unlock()
+					return len(k.s.vms["ath_a"].owed) == 1
+				})
+			}
+		}
+		return nil, false
+	}
+	k.guest.mu.Unlock()
+	k.reaches(t, conn, "work")
+	k.guest.mu.Lock()
+	defer k.guest.mu.Unlock()
+	if want := []string{"0 ms, going on false", "0 ms, going on false"}; !slices.Equal(releases, want) {
+		t.Fatalf("the guest released %q, want %q", releases, want)
+	}
+}
+
 // A signal to one session wakes its VM though another was released meanwhile:
 // the line that waits for the VM does not hold up the release that wakes it.
 func TestASignalWakesAVMThatOwesARelease(t *testing.T) {

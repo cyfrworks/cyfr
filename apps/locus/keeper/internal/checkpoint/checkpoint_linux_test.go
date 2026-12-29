@@ -461,15 +461,25 @@ func TestAFolderIsRemovedByAUIDThatMayNotListItsParent(t *testing.T) {
 	}
 }
 
-// changing is a file whose size becomes to as it is first read.
+// changing is a file whose size becomes to as it is first read, and then, where
+// that is not 0, again.
 type changing struct {
 	*os.File
-	to   int64
-	once sync.Once
+	to, then int64
+	mu       sync.Mutex
+	read     bool
 }
 
 func (c *changing) ReadAt(b []byte, at int64) (int, error) {
-	c.once.Do(func() { _ = c.Truncate(c.to) })
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.read {
+		c.read = true
+		_ = c.Truncate(c.to)
+		if c.then > 0 {
+			defer func() { _ = c.Truncate(c.then) }()
+		}
+	}
 	return c.File.ReadAt(b, at)
 }
 
@@ -482,6 +492,10 @@ func TestAFileThatChangesItsSizeHasNoDigest(t *testing.T) {
 		if got, err := digestOf(context.Background(), f, 1<<40, false); err == nil {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+	f := &changing{File: fileOf(t, int64(len(full)), map[int64]string{0: full}), to: 10, then: int64(len(full))}
+	if got, err := digestOf(context.Background(), f, 1<<40, false); err == nil {
+		t.Errorf("cut as it was read and as long as before after: %s", got)
 	}
 }
 
