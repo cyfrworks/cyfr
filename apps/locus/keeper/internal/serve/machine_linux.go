@@ -252,10 +252,10 @@ type machine struct {
 	whole   chan struct{}
 	drained bool
 	// checkpoint is its checkpoint while it sleeps, nil for a VM that runs,
-	// whose vm is a sleeper then; owed are the sessions released meanwhile, by
-	// the guest's name of each, which end in the guest as it wakes.
+	// whose vm is a sleeper then; owed are the sessions released meanwhile,
+	// which end in the guest as it wakes.
 	checkpoint *checkpointed
-	owed       []string
+	owed       []*spawn
 	// handing stands while its VMM is ended for its sleep or another is
 	// started for its waking: until it closes no end of vm is the machine's.
 	// waking is told whether it is let have what it takes to run, and refused
@@ -639,6 +639,8 @@ func (s *server) machineEnded(m *machine) {
 		s.mu.Unlock()
 		s.log.Error("a person's VM is not released, its place still charged and their next VM refused until the keeper starts again: its end left %v", left)
 	}
+	// Before its last session goes, which may release it.
+	s.dropCheckpoint(m)
 	if l != nil {
 		l.end(memory)
 	}
@@ -647,7 +649,6 @@ func (s *server) machineEnded(m *machine) {
 		sp.gone(memory)
 	}
 	s.withdrawRoute(m.routeID, &m.route)
-	s.dropCheckpoint(m)
 	s.finishMachine(m)
 }
 
@@ -682,7 +683,7 @@ func memoryOf(cause cgroup.Cause, err error) *string {
 }
 
 // finishMachine releases an ended m once its VMM's end cleared all it held
-// (m.left), its route is withdrawn on the guard's word and every session of
+// (m.left), its checkpoint, where it slept, is gone, its route is withdrawn on the guard's word and every session of
 // it has gone: its place leaves the
 // ledger, and the person's next session boots a VM again. One whose route
 // is not yet withdrawn is released by the sweep that withdraws it
@@ -690,7 +691,7 @@ func memoryOf(cause cgroup.Cause, err error) *string {
 func (s *server) finishMachine(m *machine) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !m.ending || m.left != nil || m.route != nil || len(m.sessions) > 0 {
+	if !m.ending || m.left != nil || m.route != nil || m.checkpoint != nil || len(m.sessions) > 0 {
 		return
 	}
 	select {

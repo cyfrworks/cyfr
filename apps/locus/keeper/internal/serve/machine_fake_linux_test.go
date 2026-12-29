@@ -139,12 +139,12 @@ func (c *carried) Write(b []byte) (int, error) {
 // fakeRest is a guest's rest: what its first process was asked, in order, and
 // what it holds to of it.
 type fakeRest struct {
-	mu             sync.Mutex
-	id             string
-	stands, seeded bool
-	asks           []string
-	seeds          []vm.RestAsk
-	again          map[string]bool
+	mu                   sync.Mutex
+	id                   string
+	stands, seeded, told bool
+	asks                 []string
+	seeds                []vm.RestAsk
+	again                map[string]bool
 }
 
 // carry has the guest carry conn as the stream of token.
@@ -266,7 +266,7 @@ func (f *fakeVM) restAnswer(q vm.RestAsk) vm.RestAnswer {
 	}
 	switch q.Ask {
 	case vm.AskHold:
-		r.id, r.stands, r.seeded = q.ID, false, false
+		r.id, r.stands, r.seeded, r.told = q.ID, false, false, false
 	case vm.AskStreams:
 		f.mu.Lock()
 		for token, c := range f.streams {
@@ -285,6 +285,10 @@ func (f *fakeVM) restAnswer(q vm.RestAsk) vm.RestAnswer {
 		r.seeds, r.seeded = append(r.seeds, q), true
 		a.Drawn = bytes.Repeat([]byte{byte(len(r.seeds))}, vm.SeedBytes)
 		a.Proof = vm.SeedProof(q.Entropy, q.ID, a.Drawn)
+	case vm.AskTell:
+		if r.told = r.stands && r.seeded && r.again[""]; !r.told {
+			a.Refused = "it is not seeded, or its control connection was not made again"
+		}
 	case vm.AskGo:
 		if q.Again {
 			for token, made := range r.again {
@@ -293,12 +297,12 @@ func (f *fakeVM) restAnswer(q vm.RestAsk) vm.RestAnswer {
 					return a
 				}
 			}
-			if !r.stands || !r.seeded {
-				a.Refused = "a machine resumed is seeded before its programs go on"
+			if !r.told {
+				a.Refused = "a machine resumed is seeded, and its keeper told what goes on, before its programs do"
 				return a
 			}
 		}
-		r.id, r.stands, r.seeded = "", false, false
+		r.id, r.stands, r.seeded, r.told = "", false, false, false
 	}
 	return a
 }
@@ -897,6 +901,13 @@ func newVMKeeper(t *testing.T) *vmKeeper {
 			for _, f := range g.booted() {
 				f.Kill()
 			}
+			s.mu.Lock()
+			for _, m := range s.vms {
+				if sl, asleep := m.vm.(*sleeper); asleep {
+					sl.Kill()
+				}
+			}
+			s.mu.Unlock()
 			s.retryClears()
 			s.finishMachines()
 			s.mu.Lock()
@@ -994,9 +1005,11 @@ func (k *vmKeeper) disk(t *testing.T, athanor string, homes ...string) {
 	if err := k.s.putDisk(d); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(k.kept.ImagePath(athanor), nil, home.ImageMode); err != nil && !os.IsExist(err) {
+	image, err := os.OpenFile(k.kept.ImagePath(athanor), os.O_CREATE|os.O_WRONLY, home.ImageMode)
+	if err != nil {
 		t.Fatal(err)
 	}
+	_ = image.Close()
 	if err := os.Chmod(k.kept.ImagePath(athanor), home.ImageMode); err != nil {
 		t.Fatal(err)
 	}

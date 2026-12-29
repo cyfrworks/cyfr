@@ -181,6 +181,7 @@ func (c *Conn) Again(conn net.Conn) bool {
 		return false
 	}
 	_ = c.conn.Close()
+	_ = conn.SetDeadline(time.Time{})
 	c.conn, c.in, c.out = conn, 0, 0
 	c.turn.Broadcast()
 	return true

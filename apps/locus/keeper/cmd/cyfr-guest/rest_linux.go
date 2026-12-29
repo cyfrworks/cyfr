@@ -38,9 +38,10 @@ import (
 type rests struct {
 	mu sync.Mutex
 	// id is the rest under way, "" for none; stands that it is ready to be
-	// saved, and seeded that it was seeded since.
-	id             string
-	stands, seeded bool
+	// saved, seeded that it was seeded since, and tells that its disk and its
+	// keeper go on since that.
+	id                    string
+	stands, seeded, tells bool
 	// relay asks the role's relay, and memory is the memory's connection.
 	relay  func(q vm.RestAsk) (vm.RestAnswer, error)
 	memory *memoryHost
@@ -111,7 +112,7 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 			_, rerr := r.relay(vm.RestAsk{Ask: vm.AskGo, ID: q.ID})
 			return refuse(errors.Join(err, rerr, r.freeze(false)))
 		}
-		r.id, r.stands, r.seeded = q.ID, false, false
+		r.id, r.stands, r.seeded, r.tells = q.ID, false, false, false
 	case vm.AskStreams:
 		got, err := r.relay(q)
 		if err != nil {
@@ -152,9 +153,20 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		}
 		a.Drawn, a.Proof = drawn, vm.SeedProof(q.Entropy, q.ID, drawn)
 		r.seeded = true
+	case vm.AskTell:
+		if !r.seeded || r.tells {
+			return refuse(errors.New("a machine resumed is seeded before its keeper goes on, once"))
+		}
+		if err := r.still(false); err != nil {
+			return refuse(err)
+		}
+		if _, err := r.relay(q); err != nil {
+			return refuse(err)
+		}
+		r.tells = true
 	case vm.AskGo:
-		if q.Again && !(r.stands && r.seeded) {
-			return refuse(errors.New("a machine resumed is seeded before its programs go on"))
+		if q.Again && !r.tells {
+			return refuse(errors.New("a machine resumed is seeded, and its keeper told what goes on, before its programs do"))
 		}
 		if q.Again {
 			if err := r.memory.awaitAgain(time.Now().Add(againWait)); err != nil {
@@ -166,6 +178,8 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		}
 		if r.stands {
 			r.memory.goOn()
+		}
+		if r.stands && !r.tells {
 			if err := r.still(false); err != nil {
 				return refuse(err)
 			}
@@ -173,7 +187,7 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		if err := r.freeze(false); err != nil {
 			return refuse(err)
 		}
-		r.id, r.stands, r.seeded = "", false, false
+		r.id, r.stands, r.seeded, r.tells = "", false, false, false
 	default:
 		return refuse(errors.New("it is not asked that"))
 	}

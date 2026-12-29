@@ -23,6 +23,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
+	"golang.org/x/sys/unix"
 )
 
 // A VM asleep. A person's VM whose programs all wait, and to which nothing has
@@ -163,7 +164,7 @@ func (s *server) restOf(t *tended, line *memoryLine) *rester {
 func (m *machine) roster() []checkpoint.Session {
 	all := make([]checkpoint.Session, 0, len(m.sessions)+len(m.owed))
 	for _, sp := range m.sessions {
-		if slices.Contains(m.owed, sp.guest) {
+		if slices.Contains(m.owed, sp) {
 			continue
 		}
 		of := checkpoint.Session{Guest: sp.guest, Spawn: sp.id, Home: sp.keptHome, Packs: sp.packsDigest}
@@ -174,7 +175,7 @@ func (m *machine) roster() []checkpoint.Session {
 	}
 	if m.checkpoint != nil {
 		for _, of := range m.checkpoint.manifest.Sessions {
-			if slices.Contains(m.owed, of.Guest) {
+			if slices.ContainsFunc(m.owed, func(sp *spawn) bool { return sp.guest == of.Guest }) {
 				all = append(all, of)
 			}
 		}
@@ -231,10 +232,13 @@ func (r *rester) sleep() *memoryLine {
 	ctx, came := r.untilWork()
 	err := r.save(ctx)
 	asleep := err == nil && r.end()
+	work := ctx.Err() != nil
 	came()
 	if !asleep {
-		if err != nil && ctx.Err() == nil {
+		if err != nil && !work {
 			s.log.Warn("a person's VM is not put to sleep, and runs on: %v", err)
+			// Until it has had work it is not tried again, and its programs
+			// are asked to end where their room is needed.
 			s.mu.Lock()
 			s.ledger.Sleeps(m.entry, false)
 			s.mu.Unlock()
@@ -725,20 +729,40 @@ func (r *rester) rejoin(g guestVM) error {
 	if err := r.open(); err != nil {
 		return err
 	}
-	// The guest's keeper runs, and is told of every session released meanwhile
-	// before their programs would go on.
+	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskTell, ID: r.rest}, deadline); err != nil {
+		return err
+	}
 	r.link.ctl.Conn().GoOn()
-	for _, guest := range owed {
-		var at int64
-		if err := r.link.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: guest, GraceMs: &at}); err != nil {
-			return fmt.Errorf("a session's release: %w", err)
-		}
+	if err := r.release(owed, deadline); err != nil {
+		return err
 	}
 	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskGo, ID: r.rest, Again: true}, deadline); err != nil {
 		return err
 	}
 	for _, c := range r.streams {
 		c.GoOn()
+	}
+	return nil
+}
+
+// release has the guest end every one of owed, released while the VM slept, and
+// waits until it has: its programs are held still, so none of them runs again.
+func (r *rester) release(owed []*spawn, deadline time.Time) error {
+	for _, sp := range owed {
+		var at int64
+		if err := r.link.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: sp.guest, GraceMs: &at}); err != nil {
+			return fmt.Errorf("a session's release: %w", err)
+		}
+	}
+	for _, sp := range owed {
+		// The first the guest says of it is its exit, before its release.
+		select {
+		case <-sp.guestEvents:
+		case <-r.link.ended:
+			return errors.New("its control connection ended as it released a session")
+		case <-time.After(time.Until(deadline)):
+			return fmt.Errorf("its guest did not end session %s, released while it slept", sp.id)
+		}
 	}
 	return nil
 }
@@ -752,10 +776,13 @@ func (s *server) releaseGuest(l *guestLink, sp *spawn, req protocol.Request) boo
 		s.mu.Lock()
 		_, asleep := m.vm.(*sleeper)
 		if asleep && m.handing == nil && m.waking == nil {
-			m.owed = append(m.owed, sp.guest)
+			m.owed = append(m.owed, sp)
 			s.mu.Unlock()
 			sp.unheld()
 			s.log.Info("spawn %s: ended while its person's VM sleeps, which it is released in as that wakes", sp.id)
+			// Its exit goes before its release, which follows at once.
+			killed := unix.SignalName(unix.SIGKILL)
+			s.guestExit(sp, nil, &killed, nil)
 			sp.gone(nil)
 			return true
 		}
@@ -852,7 +879,6 @@ func (s *server) dropCheckpoint(m *machine) {
 	}
 	s.mu.Lock()
 	kept, folder := m.checkpoint, m.booted.Save
-	m.checkpoint, m.owed = nil, nil
 	s.mu.Unlock()
 	if kept != nil {
 		s.dropManifest(m.athanor, kept.manifest.Sequence)
@@ -861,6 +887,9 @@ func (s *server) dropCheckpoint(m *machine) {
 		}
 	}
 	s.dropFolder(folder)
+	s.mu.Lock()
+	m.checkpoint, m.owed = nil, nil
+	s.mu.Unlock()
 }
 
 // dropManifest has athanor's checkpoint of sequence never be resumed. The

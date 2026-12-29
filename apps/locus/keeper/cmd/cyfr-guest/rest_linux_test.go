@@ -295,8 +295,10 @@ func TestAResumedMachineIsSeededBeforeItsProgramsGoOn(t *testing.T) {
 			t.Fatalf("%s: %+v", ask, a)
 		}
 	}
-	if a := r.answer(vm.RestAsk{Ask: vm.AskGo, ID: "r1", Again: true}); !strings.Contains(a.Refused, "seeded before") {
-		t.Fatalf("not seeded, its programs go on: %+v", a)
+	for _, q := range []vm.RestAsk{{Ask: vm.AskTell, ID: "r1"}, {Ask: vm.AskGo, ID: "r1", Again: true}} {
+		if a := r.answer(q); !strings.Contains(a.Refused, "is seeded") {
+			t.Fatalf("not seeded, it goes on at %s: %+v", q.Ask, a)
+		}
 	}
 	a := r.answer(seedAsk)
 	if a.Refused != "" || !hmac.Equal(a.Proof, vm.SeedProof(seedAsk.Entropy, "r1", a.Drawn)) {
@@ -305,6 +307,12 @@ func TestAResumedMachineIsSeededBeforeItsProgramsGoOn(t *testing.T) {
 	if a := r.answer(seedAsk); a.Refused == "" {
 		t.Fatal("it was seeded twice of one resume")
 	}
+	if a := r.answer(vm.RestAsk{Ask: vm.AskGo, ID: "r1", Again: true}); a.Refused == "" {
+		t.Fatal("its keeper told nothing, its programs go on")
+	}
+	if a := r.answer(vm.RestAsk{Ask: vm.AskTell, ID: "r1"}); a.Refused != "" {
+		t.Fatal(a.Refused)
+	}
 	r.memory.mu.Lock()
 	r.memory.fresh = true
 	r.memory.mu.Unlock()
@@ -312,7 +320,7 @@ func TestAResumedMachineIsSeededBeforeItsProgramsGoOn(t *testing.T) {
 		t.Fatal(a.Refused)
 	}
 	want := []string{"programs true", "relay hold", "relay streams", "disk true", "relay stand", "seed", "clock 77", "card 10.213.0.6",
-		"relay go", "disk false", "programs false"}
+		"disk false", "relay tell", "relay go", "programs false"}
 	if !slices.Equal(*did, want) {
 		t.Fatalf("it did %q, want %q", *did, want)
 	}
@@ -434,6 +442,51 @@ func TestAGroupIsFrozenOnceTheKernelSaysSo(t *testing.T) {
 	events("populated 1\nfrozen 1\n")
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The guest's keeper speaks with the host again, over the control connection made
+// in the last one's place, while the spawns' streams are still held.
+func TestTheKeeperSpeaksBeforeTheProgramsGoOn(t *testing.T) {
+	saved := againWait
+	againWait = 50 * time.Millisecond
+	t.Cleanup(func() { againWait = saved })
+	ss := &streams{}
+	ends := map[string]*net.UnixConn{}
+	for _, token := range []string{"", "tok"} {
+		_, inside := hostSide(t)
+		local, localInside := socketPair(t)
+		ends[token] = local
+		go ss.carry(token, inside, localInside)
+	}
+	guestEventually(t, "both streams", func() bool { n := 0; ss.each(func(*stream) { n++ }); return n == 2 })
+	ask(t, ss, vm.RestAsk{Ask: vm.AskHold})
+	ask(t, ss, vm.RestAsk{Ask: vm.AskStand})
+	if a := ss.answer(vm.RestAsk{Ask: vm.AskTell}); a.Refused == "" {
+		t.Fatal("its keeper speaks over the connection that ended")
+	}
+	hosts := map[string]*os.File{}
+	for token := range ends {
+		host, inside := hostSide(t)
+		if hosts[token] = host; !ss.again(token, inside) {
+			t.Fatalf("%q was not made again", token)
+		}
+	}
+	ask(t, ss, vm.RestAsk{Ask: vm.AskTell})
+	hears := func(token string) bool {
+		if _, err := ends[token].Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		_ = hosts[token].SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		n, _ := hosts[token].Read(make([]byte, 1))
+		return n == 1
+	}
+	if !hears("") || hears("tok") {
+		t.Fatal("the host does not hear the keeper alone")
+	}
+	ask(t, ss, vm.RestAsk{Ask: vm.AskGo, Again: true})
+	if !hears("tok") {
+		t.Fatal("the spawn's stream does not go on")
 	}
 }
 

@@ -361,8 +361,12 @@ const (
 	// sets its clock and gives its card its address, while its programs are
 	// held still.
 	AskSeed = "seed"
-	// AskGo has everything go on, once every connection is made again: the
-	// disk, then the programs. Asked before AskStand it takes AskHold back.
+	// AskTell, after a seed, has the person's disk take writes and the guest's
+	// keeper speak with the host again, the programs held still: one the host
+	// has it end now never runs again.
+	AskTell = "tell"
+	// AskGo has everything go on, once every connection is made again. Asked
+	// before the machine was saved it takes back what was asked of it.
 	AskGo = "go"
 )
 

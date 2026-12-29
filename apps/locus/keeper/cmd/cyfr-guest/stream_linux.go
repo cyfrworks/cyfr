@@ -219,6 +219,20 @@ func (s *stream) again(host io.ReadWriteCloser) bool {
 	return true
 }
 
+// awaitAgain waits until deadline for a connection made in the last one's place,
+// and answers whether there is one, or none is needed.
+func (s *stream) awaitAgain(deadline time.Time) bool {
+	for {
+		s.mu.Lock()
+		there := !s.standing || s.fresh || s.ended
+		s.mu.Unlock()
+		if there || !time.Now().Before(deadline) {
+			return there
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // goOn has everything go on, and the end of the host's connection be the
 // stream's again.
 func (s *stream) goOn() {
@@ -313,6 +327,15 @@ func (ss *streams) answer(q vm.RestAsk) vm.RestAnswer {
 		ss.mu.Lock()
 		ss.standing = true
 		ss.mu.Unlock()
+	case vm.AskTell:
+		ss.mu.Lock()
+		control := ss.all[""]
+		ss.mu.Unlock()
+		if control == nil || !control.awaitAgain(time.Now().Add(againWait)) {
+			a.Refused = "its control connection was not made again"
+			return a
+		}
+		control.goOn()
 	case vm.AskGo:
 		if q.Again {
 			if n := ss.awaitAgain(time.Now().Add(againWait)); n > 0 {
@@ -333,18 +356,11 @@ func (ss *streams) answer(q vm.RestAsk) vm.RestAnswer {
 // awaitAgain waits until deadline for every stream that stands to have another
 // connection, and answers how many have none.
 func (ss *streams) awaitAgain(deadline time.Time) int {
-	for {
-		left := 0
-		ss.each(func(s *stream) {
-			s.mu.Lock()
-			if s.standing && !s.fresh && !s.ended {
-				left++
-			}
-			s.mu.Unlock()
-		})
-		if left == 0 || !time.Now().Before(deadline) {
-			return left
+	left := 0
+	ss.each(func(s *stream) {
+		if !s.awaitAgain(deadline) {
+			left++
 		}
-		time.Sleep(time.Millisecond)
-	}
+	})
+	return left
 }
