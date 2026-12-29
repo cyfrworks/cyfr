@@ -405,38 +405,56 @@ func TestARefusalIsSaidByTheNextNode(t *testing.T) {
 	eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
 }
 
-// That a transfer was given up is not written, and the next try takes the home all
-// the way: why it was to be given up is nobody's to read then.
+// That a transfer was given up is not written, and what comes of it is another
+// thing: the home goes all the way, or its operator has it stay. Why it was to be
+// given up is nobody's to read then.
 func TestWhyATransferWasNotGivenUpAfterAllIsForgotten(t *testing.T) {
 	t.Parallel()
-	bucket := replicatest.New(t)
-	var keeps, fails atomic.Bool
-	a := at(t, bucket, hosttest.Root(t, ""), func(_ *homes.Config, h *homes.Host) {
-		h.Islands = islands{keeps: func() (bool, error) { return keeps.Load(), nil }}
-	})
-	b := at(t, bucket, hosttest.Root(t, ""), nil)
-	trusts(t, a, b)
-	home := a.makes(host)
-	was := a.is(host)
-	fails.Store(true)
-	a.wraps = func(rows Rows) Rows {
-		return between{Rows: rows, begins: func() {}, moves: func(row store.Transfer) error {
-			if row.State == store.TransferAbandoned && fails.CompareAndSwap(true, false) {
-				keeps.Store(false)
-				return errors.New("the disk is full")
+	for _, goes := range []bool{true, false} {
+		t.Run(map[bool]string{true: "it goes", false: "it stays by another's word"}[goes], func(t *testing.T) {
+			t.Parallel()
+			bucket := replicatest.New(t)
+			var keeps, failed atomic.Bool
+			a := at(t, bucket, hosttest.Root(t, ""), func(_ *homes.Config, h *homes.Host) {
+				h.Islands = islands{keeps: func() (bool, error) { return keeps.Load(), nil }}
+			})
+			b := at(t, bucket, hosttest.Root(t, ""), nil)
+			trusts(t, a, b)
+			home := a.makes(host)
+			was := a.is(host)
+			var free func()
+			a.wraps = func(rows Rows) Rows {
+				return between{Rows: rows, begins: func() {}, moves: func(row store.Transfer) error {
+					if row.State != store.TransferAbandoned || failed.Swap(true) {
+						return nil
+					}
+					keeps.Store(false)
+					if !goes {
+						free = holds(bucket, puts(bundle)) // It waits there for its operator.
+					}
+					return errors.New("the disk is full")
+				}}
 			}
-			return nil
-		}}
-	}
-	a.again()
-	free := holds(bucket, puts(importKey))
-	id := begins(t, a, b, home, false)
-	b.comes(id, store.TransferPreparing)
-	keeps.Store(true)
-	free()
-	arrives(t, bucket, a, b, home, id, was)
-	if fails.Load() || a.why(id) != "" {
-		t.Errorf("it is done, and waits since %q", a.why(id))
+			a.again()
+			let := holds(bucket, puts(importKey))
+			id := begins(t, a, b, home, false)
+			b.comes(id, store.TransferPreparing)
+			keeps.Store(true)
+			let()
+			if goes {
+				arrives(t, bucket, a, b, home, id, was)
+			} else {
+				a.comes(id, store.TransferDraining)
+				if err := a.Abandon(t.Context(), id); err != nil {
+					t.Error(err)
+				}
+				free()
+				b.comes(id, store.TransferAbandoned)
+			}
+			if why := a.why(id); !failed.Load() || why != "" {
+				t.Errorf("it is %s since %q", a.transfer(id).State, why)
+			}
+		})
 	}
 }
 
