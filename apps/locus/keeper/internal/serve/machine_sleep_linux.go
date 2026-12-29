@@ -529,7 +529,7 @@ func (r *rester) end() bool {
 	s.mu.Unlock()
 	r.line.close()
 	g.Reap()
-	left := g.Left()
+	how, left := g.HowEnded(), g.Left()
 	if left == nil {
 		s.withdrawRoute(m.routeID, &m.route)
 	}
@@ -537,7 +537,7 @@ func (r *rester) end() bool {
 	defer s.mu.Unlock()
 	// A VMM that ended by itself as it was to be ended is an end that came
 	// first.
-	if left != nil || m.route != nil || m.ending || m.lost || g.HowEnded() != vm.EndSaved {
+	if left != nil || m.route != nil || m.ending || m.lost || how != vm.EndSaved {
 		return false
 	}
 	kept := r.checkpointed

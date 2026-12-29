@@ -35,8 +35,9 @@ type Process interface {
 	// it leads, unless it has been reaped: then its pid and its group's id
 	// may be another's.
 	Kill(group bool)
-	// Signal sends sig to the process alone, as Kill does.
-	Signal(sig unix.Signal)
+	// Signal sends sig to the process alone, and answers whether it was sent
+	// while the process had not ended (SignalChild), reaped or not.
+	Signal(sig unix.Signal) bool
 }
 
 // Start forks and executes argv0 with argv, env, files and dir, as sys
@@ -91,23 +92,44 @@ func (p *own) Done() <-chan struct{}            { return p.done }
 func (p *own) Status() (unix.WaitStatus, error) { return p.status, p.err }
 
 func (p *own) Kill(group bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.reaped() {
+		return
+	}
 	pid := p.pid
 	if group {
 		pid = -pid
 	}
-	p.send(pid, unix.SIGKILL)
+	_ = unix.Kill(pid, unix.SIGKILL)
 }
 
-func (p *own) Signal(sig unix.Signal) { p.send(p.pid, sig) }
-
-func (p *own) send(pid int, sig unix.Signal) {
+func (p *own) Signal(sig unix.Signal) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return !p.reaped() && SignalChild(p.pid, sig)
+}
+
+// reaped says whether the process was, with p.mu held.
+func (p *own) reaped() bool {
 	select {
 	case <-p.done:
+		return true
 	default:
-		_ = unix.Kill(pid, sig)
+		return false
 	}
+}
+
+// SignalChild sends sig to the child pid, and answers whether it did: not to one
+// that has ended and only waits to be reaped, which takes every signal and ends by
+// none. The caller holds off the child's reaping.
+func SignalChild(pid int, sig unix.Signal) bool {
+	// Where no end waits to be taken, the kernel leaves the answer zero.
+	var end unix.Siginfo
+	if err := unix.Waitid(unix.P_PID, pid, &end, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil); err != nil || end.Signo != 0 {
+		return false
+	}
+	return unix.Kill(pid, sig) == nil
 }
 
 // ErrDeadline is a Run past its deadline, whose group was killed.

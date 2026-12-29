@@ -1309,7 +1309,11 @@ func (t tool) Kill(group bool) {
 	_ = unix.Kill(pid, unix.SIGKILL)
 }
 
-func (t tool) Signal(sig unix.Signal) { t.s.signalChild(t.c, sig) }
+func (t tool) Signal(sig unix.Signal) bool {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	return !t.c.reaped() && proc.SignalChild(t.c.pid, sig)
+}
 
 // signalChild signals one child unless it has been reaped.
 func (s *server) signalChild(c *child, sig syscall.Signal) {

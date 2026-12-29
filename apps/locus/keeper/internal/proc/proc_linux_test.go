@@ -78,15 +78,32 @@ func TestOwnKillsARunningProcess(t *testing.T) {
 	}
 }
 
-// A signal reaches the process alone, and none once it was reaped.
+// A signal reaches a running process, and is not said to have reached one that has
+// ended, reaped or not.
 func TestOwnSignalsARunningProcess(t *testing.T) {
 	p, _ := started(t, "read x")
-	p.Signal(unix.SIGTERM)
+	if !p.Signal(unix.SIGTERM) {
+		t.Fatal("a signal to a running process is not said to be sent")
+	}
 	ended(t, p)
 	if ws, err := p.Status(); err != nil || !ws.Signaled() || ws.Signal() != unix.SIGTERM {
 		t.Fatalf("a process sent SIGTERM ended %v, %v", ws, err)
 	}
-	p.Signal(unix.SIGTERM)
+	if p.Signal(unix.SIGTERM) {
+		t.Fatal("a signal to a reaped process is said to be sent")
+	}
+
+	// One that has ended, whose reap waits on the lock.
+	p, in := started(t, "read x")
+	p.mu.Lock()
+	_ = in.Close()
+	var end unix.Siginfo
+	err := unix.Waitid(unix.P_PID, p.pid, &end, unix.WEXITED|unix.WNOWAIT, nil)
+	sent := SignalChild(p.pid, unix.SIGTERM)
+	p.mu.Unlock()
+	if err != nil || sent {
+		t.Fatalf("a signal to an ended process is said to be sent: %t, %v", sent, err)
+	}
 }
 
 // A signal is named as an `exited` reply names it: its SIG name, or Go's
