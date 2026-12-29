@@ -138,9 +138,20 @@ impl fmt::Display for Followed {
     }
 }
 
+/// Whether `why` is that whoever is to pay has no room left.
+fn is_full(why: &Refusal) -> bool {
+    why.reason == Reason::new("storage_quota_reached")
+}
+
 impl Bringing {
     fn came(&self) -> MutexGuard<'_, Came> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `why` is that there is no room for what was to be stored: its
+    /// person has none, or the disk.
+    pub fn is_no_room(why: &Refusal) -> bool {
+        is_full(why) || why.reason == Refusal::from(StoreError::Depleted).reason
     }
 
     /// Whether `athanor` is passed over for now, since what was to be stored
@@ -150,12 +161,10 @@ impl Bringing {
     /// nobody who could make some. It has what it had, and the next opening
     /// owes it again.
     pub fn passes(self: &Arc<Self>, tx: &WriteTx<'_>, athanor: AthanorId, why: &Refusal) -> bool {
-        let is_full = why.reason == Reason::new("storage_quota_reached");
-        let is_stored = why.reason != Refusal::from(StoreError::Depleted).reason;
-        if !is_full && is_stored {
+        if !Self::is_no_room(why) {
             return false;
         }
-        let this = self.clone();
+        let (this, is_full) = (self.clone(), is_full(why));
         tx.after_commit(move || {
             let mut came = this.came();
             let of = if is_full {

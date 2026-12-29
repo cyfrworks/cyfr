@@ -17,15 +17,18 @@
 //   makes PERSON PORT MARK
 //       What is to outlast the update, each holding MARK: a note, a file of
 //       bytes that are drawn here, a message in a thread of their own, which
-//       their Aqua remembers, a credential, a reagent's run, which writes a file
-//       of its own once they allowed it to for good, and a reagent of theirs,
-//       built.
+//       their Aqua remembers, one of their crew, a credential, a reagent's run,
+//       which writes a file of its own once they allowed it to for good, and a
+//       reagent of theirs, built.
 //   reads PERSON PORT
 //       All of it as the home answers it now, one line of JSON: who they are,
 //       and each thing whole, a file by its size and its digest.
 //   runs PERSON PORT MARK
 //       A run begun now, which writes another file and does not ask: what they
 //       allowed for good stands.
+//   follows PERSON PORT
+//       Holds the home to what this tree ships: its scroll is in use, and their
+//       Aqua is told this release's soul.
 //   builds PERSON PORT VERSION
 //       That version of the reagent of theirs, by the Locus of the release that
 //       runs now. It needs no other crate, so that its build asks nobody
@@ -40,7 +43,7 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
@@ -48,9 +51,11 @@ import { Home } from "../lib/home.mjs";
 
 const NAME = "update-proof";
 const MARK = /^update-proof-[0-9a-f]{12}$/;
-const USAGE = "usage: person.mjs account|sets-up|makes|reads|runs|builds|program PERSON ...";
+const USAGE = "usage: person.mjs account|sets-up|makes|reads|runs|follows|builds|program PERSON ...";
 const FILES = "r:local.files";
 const BUILT = `r:local.${NAME}`;
+const SCROLL = "s:local.cyfr";
+const SEED = new URL("../../seed/", import.meta.url);
 const KEPT = `data/${NAME}/kept.bin`;
 const SAID = `data/${NAME}/said.txt`;
 const AGAIN = `data/${NAME}/again.txt`;
@@ -61,6 +66,14 @@ const WITHIN = 120_000;
 /** How a run and a turn end. */
 const RUN_ENDED = ["completed", "failed", "stopped", "lapsed", "uncertain"];
 const TURN_ENDED = ["answered", "stopped", "failed"];
+
+/** The soul this tree ships, as Aqua reads it (crates/aqua/src/seed.rs): what follows its settings, without the empty lines around that. */
+function soul() {
+  const file = readFileSync(new URL("aqua/aqua.md", SEED), "utf8");
+  const ends = file.indexOf("\n---\n");
+  assert.ok(file.startsWith("---\n") && ends > 0, "the soul has no settings before it");
+  return file.slice(ends + 5).replace(/^\n+|\n+$/g, "");
+}
 
 const kept = (person, name) => join(person, name);
 const keeps = (person, name, text) => writeFileSync(kept(person, name), text, { mode: 0o600 });
@@ -181,6 +194,7 @@ const commands = {
       return JSON.stringify(entries).includes(FILES) || undefined;
     });
     await session.call("note.add", { body: mark });
+    await session.call("crew.set", { name: NAME, text: mark });
     const bytes = randomBytes(BYTES);
     await session.call("file.write", { path: KEPT, content: { base64: bytes.toString("base64") } });
     const { created } = await session.call("thread.create", { title: mark });
@@ -198,6 +212,7 @@ const commands = {
     // What the home answers of them is what was given to it, before anything is asked to outlast an update.
     const all = await commands.reads(person, port);
     assert.deepEqual(all.notes.map(({ body }) => body), [mark]);
+    assert.deepEqual([all.member.text, all.member.revision], [mark, 1]);
     assert.deepEqual(all.file, { size: BYTES, sha256: createHash("sha256").update(bytes).digest("hex") });
     assert.deepEqual([all.thread.title, all.thread.messages[0].author, all.thread.messages[0].body], [mark, { person: all.person }, mark]);
     assert.deepEqual([all.memory.kind, all.memory.text], ["person", mark]);
@@ -211,6 +226,7 @@ const commands = {
     const made = held(person);
     const { athanor } = await session.call("athanor.get", {});
     const { notes } = await session.call("note.list", {});
+    const { crew } = await session.call("crew.list", {});
     const file = await read(session, KEPT);
     const { threads } = await session.call("thread.list", {});
     const thread = threads.threads.find(({ id }) => id === made.thread);
@@ -223,6 +239,7 @@ const commands = {
       athanor: athanor.athanor,
       administrator: athanor.administrator,
       notes: notes.notes,
+      member: crew.members.find(({ name }) => name === NAME),
       file: { size: file.length, sha256: createHash("sha256").update(file).digest("hex") },
       thread: { ...thread, ...spoken },
       memory: await remembered(session, spoken.messages[0]),
@@ -238,6 +255,17 @@ const commands = {
     const run = await writes(session, AGAIN, mark);
     assert.notEqual(run, held(person).run, "the run is the one before it");
     assert.equal((await read(session, AGAIN)).toString(), mark);
+  },
+
+  async follows(person, port) {
+    const session = sessionOf(person, port);
+    const [version] = readdirSync(new URL("entries/local/s/cyfr/", SEED));
+    const { entry } = await session.call("entry.inspect", { entry: SCROLL });
+    assert.deepEqual([entry.active, entry.origin], [version, "seed"]);
+    const { crew } = await session.call("crew.list", {});
+    const [aqua] = crew.members;
+    assert.deepEqual([aqua.name, aqua.shipped], ["aqua", true]);
+    assert.ok(aqua.text === soul(), "their Aqua is not told this release's soul");
   },
 
   async builds(person, port, version) {
@@ -300,6 +328,8 @@ function does(command, person, [first, second]) {
       return commands.reads(person, first);
     case "runs":
       return commands.runs(person, first, marked(second));
+    case "follows":
+      return commands.follows(person, first);
     case "builds":
       return commands.builds(person, first, second);
     case "program":

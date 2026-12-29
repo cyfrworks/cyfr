@@ -56,14 +56,15 @@ world reagent {
 
     /// Forecasts from the Example weather service.
     export api: interface {
-        record forecast {
+        /// One day's weather in one city.
+        record report {
             city: string,
             high-c: f64,
             low-c: f64,
             summary: string,
         }
 
-        /// Why a forecast was not given.
+        /// Why no report was given.
         variant failure {
             /// The service knows no such city.
             unknown-city,
@@ -74,7 +75,7 @@ world reagent {
         }
 
         /// The forecast for a city, `days` ahead (1 when none is given).
-        forecast: async func(city: string, days: option<u32>) -> result<forecast, failure>;
+        forecast: async func(city: string, days: option<u32>) -> result<report, failure>;
 
         /// A city's name as the service spells it.
         normalize: func(city: string) -> string;
@@ -82,7 +83,7 @@ world reagent {
 }
 ```
 
-A function may be `async func` or `func`. An `async func` may wait for CYFR's imports. A `func` only computes. CYFR's own WIT is [`wit/host.wit`](wit/host.wit).
+A function may be `async func` or `func`. An `async func` may wait for CYFR's imports. A `func` only computes. CYFR's own WIT is [`wit/host.wit`](https://github.com/cyfrworks/cyfr/blob/main/wit/host.wit).
 
 > **From WIT to Rust:** kebab-case becomes snake_case (`high-c` is `high_c`), and a type becomes CamelCase (`unknown-city` is `UnknownCity`).
 
@@ -93,12 +94,12 @@ wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
 
 mod weather; // the service's calls, below
 
-use exports::api::{Failure, Forecast, Guest};
+use exports::api::{Failure, Guest, Report};
 
 struct Reagent;
 
 impl Guest for Reagent {
-    async fn forecast(city: String, days: Option<u32>) -> Result<Forecast, Failure> {
+    async fn forecast(city: String, days: Option<u32>) -> Result<Report, Failure> {
         weather::forecast(&city, days.unwrap_or(1)).await
     }
 
@@ -145,13 +146,15 @@ A crate may have dependencies of its own. The build fetches them from crates.io.
 
 ### An HTTP call with a key
 
+This is `src/weather.rs`, the module above. What `generate!` made is at the crate's root, so a module names it from there.
+
 ```rust
-use cyfr::host::http::{self, Method, Request};
-use cyfr::host::types::Error;
-use exports::api::{Failure, Forecast};
+use crate::cyfr::host::http::{self, Method, Request};
+use crate::cyfr::host::types::Error;
+use crate::exports::api::{Failure, Report};
 use wit_bindgen::StreamResult;
 
-pub async fn forecast(city: &str, days: u32) -> Result<Forecast, Failure> {
+pub async fn forecast(city: &str, days: u32) -> Result<Report, Failure> {
     let request = Request {
         method: Method::Get,
         url: format!("https://api.example.com/v1/forecast?city={city}&days={days}"),
@@ -168,7 +171,7 @@ pub async fn forecast(city: &str, days: u32) -> Result<Forecast, Failure> {
     let bytes = read_to_end(&mut body, 1 << 20).await;
     drop(body);
     response.end.await.map_err(failure_of)?;
-    read_forecast(&bytes?) // your reading of the service's JSON
+    read_report(&bytes?) // your reading of the service's JSON
 }
 
 /// The body to its end, or none past `cap` bytes.
@@ -200,7 +203,7 @@ fn failure_of(error: Error) -> Failure {
 Every import is async, so a reagent can wait for several calls together with `futures::join!`, `join_all` or `select`. This runs two other reagents side by side:
 
 ```rust
-use cyfr::host::invoke::{self, Child};
+use crate::cyfr::host::invoke::{self, Child};
 use futures::future::join_all;
 use serde_json::json;
 
@@ -257,7 +260,7 @@ In Prism, **Entries** has all of it: the entry's source with **New file**, **Che
 
 **A library.** `build.compile` also takes `libraries`, at most two reagents you have, each at its version. The build composes them into yours, so their functions are called directly, with no run of their own. Your world imports each library's interface by its own package name. What a library does, it does as your reagent, under your manifest.
 
-**Test the logic on your own machine.** Put what the reagent needs from outside behind a trait of your own. Implement it once over `cyfr:host` and once with recorded answers, and run `cargo test --lib`. The shipped `http` and `files` reagents do so: their source is in [`seed/entries/local/r/`](seed/entries/local/r/).
+**Test the logic on your own machine.** Put what the reagent needs from outside behind a trait of your own. Implement it once over `cyfr:host` and once with recorded answers, and run `cargo test --lib`. The shipped `http` and `files` reagents do so: their source is in [`seed/entries/local/r/`](https://github.com/cyfrworks/cyfr/tree/main/seed/entries/local/r/).
 
 ## What comes of a run
 
@@ -619,7 +622,7 @@ The card is called **Allow what a reagent asks**. It names your reagent, the act
 
 More than 60 asks in a minute, counted over a run and all it started, wait their turn.
 
-**A worked example.** [`tests/wasm/question_probe/`](tests/wasm/question_probe/) asks before each statement it is handed. It reads a statement only when it is exactly one of two shapes, each one action, and declines anything else without asking.
+**A worked example.** [`tests/wasm/question_probe/`](https://github.com/cyfrworks/cyfr/tree/main/tests/wasm/question_probe/) asks before each statement it is handed. It reads a statement only when it is exactly one of two shapes, each one action, and declines anything else without asking.
 
 ```wit
 package test:question-probe@0.1.0;
@@ -838,7 +841,7 @@ Three things start a run that nobody watches. Prism has all three under **Automa
 - What went wrong is an `err`, in one fixed sentence.
 - A run starts with nothing of the one before. What must outlast it goes into a file under `data/`.
 
-**A webhook** (`webhook.create`) lets another service start something by sending to an address of its own, under `/hooks/`. A credential of the kind **Signing secret** checks each delivery's signature. The function takes a parameter called `webhook`, of the type `webhook-request` in [`wit/host.wit`](wit/host.wit), which has the body and a few headers. A delivery that comes twice is taken once.
+**A webhook** (`webhook.create`) lets another service start something by sending to an address of its own, under `/hooks/`. A credential of the kind **Signing secret** checks each delivery's signature. The function takes a parameter called `webhook`, of the type `webhook-request` in [`wit/host.wit`](https://github.com/cyfrworks/cyfr/blob/main/wit/host.wit), which has the body and a few headers. A delivery that comes twice is taken once.
 
 **A feed** (`feed.set`) keeps what one function returns fresh, for a page to read by name. It runs every so many minutes, a whole part of an hour such as 5, 15 or 30. It has fixed arguments of at most 4 KiB and a `shape`, which the result has to fit. A result that does not fit, or has more than 64 KiB, is not kept, and the one before it stays.
 
@@ -878,7 +881,7 @@ A new release brings newer versions. They become active by themselves only where
 
 ## The model reagents: `model:chat`
 
-A crew member that thinks with a model asks it through a reagent. `r:local.openai` and `r:local.openrouter` both export one interface for it, `model:chat/chat@1.0.0`. It is theirs and not CYFR's: its WIT is [`chat.wit`](seed/entries/local/r/openai/2.0.3/src/wit/chat.wit). A reagent of yours that exports the same interface can be a crew member's model too.
+A crew member that thinks with a model asks it through a reagent. `r:local.openai` and `r:local.openrouter` both export one interface for it, `model:chat/chat@1.0.0`. It is theirs and not CYFR's: its WIT is [`chat.wit`](https://github.com/cyfrworks/cyfr/blob/main/seed/entries/local/r/openai/2.0.3/src/wit/chat.wit). A reagent of yours that exports the same interface can be a crew member's model too.
 
 ```wit
 chat: async func(request: request) -> result<response, declined>;
@@ -974,7 +977,7 @@ The result:
 
 Only what it returns is complete.
 
-**Testing one.** [`contracts/vectors/model_chat.json`](contracts/vectors/model_chat.json) has the calls and the results in their JSON form. Aqua's tests and the model crate's own `cargo test --lib` both read it.
+**Testing one.** [`contracts/vectors/model_chat.json`](https://github.com/cyfrworks/cyfr/blob/main/contracts/vectors/model_chat.json) has the calls and the results in their JSON form. Aqua's tests and the model crate's own `cargo test --lib` both read it.
 
 ## When something is refused
 

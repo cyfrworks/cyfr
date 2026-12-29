@@ -870,6 +870,32 @@ pub(crate) mod tests {
         encoder.encode().unwrap()
     }
 
+    /// Every package that the scroll which ships shows whole is one a reagent
+    /// can be built from, beside `cyfr:host`: whoever reads it copies it.
+    #[test]
+    fn the_worlds_the_shipped_scroll_shows_are_read() {
+        let builder = root().join("seed/entries/local/s/cyfr/1.0.0/skills/builder");
+        let read = |shown: &str| {
+            let host = ("deps/cyfr-host/host.wit".to_owned(), HOST_WIT.into());
+            let world = ("world.wit".to_owned(), shown.into());
+            folder(&Files::from([host, world])).map(drop)
+        };
+        for (path, worlds) in [("SKILL.md", 1), ("references/reagent-guide.md", 2)] {
+            let text = std::fs::read_to_string(builder.join(path)).unwrap();
+            let shown = text.split("```wit\n").skip(1);
+            let shown = shown.map(|it| it.split_once("\n```").unwrap().0);
+            let shown: Vec<_> = shown.filter(|it| it.starts_with("package ")).collect();
+            assert_eq!(shown.len(), worlds, "{path}");
+            for world in shown {
+                assert_eq!(read(world), Ok(()), "{path}: {world}");
+                // A type and a function of one interface are not called alike.
+                let twice = "api: interface {\n        type api = u8;\n        api: func();";
+                let twice = world.replacen("api: interface {", twice, 1);
+                assert_eq!(read(&twice), Err(WIT_INVALID), "{path}: {twice}");
+            }
+        }
+    }
+
     /// The component that exports what the world `named` of `wit` does.
     pub(crate) fn component(wit: &Files, named: &str) -> Vec<u8> {
         let resolve = folder(wit).unwrap();

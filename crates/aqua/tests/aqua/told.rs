@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `seed/aqua`: what this release tells a person's Aqua, held to what a
-//! turn of theirs can do. Every tool it names is an operation of the catalog
-//! that a turn may call, or one a turn does itself, and every call it shows
-//! is one that operation takes.
+//! What this release tells a person's Aqua, in `seed/aqua` and in the scroll
+//! that ships, held to what a turn of theirs can do. Every tool it names is an
+//! operation of the catalog that a turn may call, or one a turn does itself,
+//! and every call it shows is one that operation takes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use aqua::Crew;
-use aqua::consumers::AthanorSeeder;
-use aqua::ports::Packs;
-use aqua::seed::{Seeder, Shipped};
-use arca::Lane;
 use compendium::Manifest;
-use opus::PackSource as _;
 use opus::testkit::Scripted;
 use prima::EntryRef;
-use sanctum::testing::{NoQuota, athanor_of};
+use sanctum::testing::athanor_of;
 use serde_json::Value;
 
 use super::turns::{home, me};
@@ -47,36 +40,31 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
-/// What `seed/<of>` tells in words, by its files.
-fn words(of: &str) -> BTreeMap<String, String> {
-    let files = files(&root().join("seed").join(of));
-    let texts = files.into_iter().filter(|(path, _)| path.ends_with(".md"));
+/// What a person's Aqua itself is told, from `seed/`.
+const SOUL: &str = "aqua/aqua.md";
+/// The scroll that ships, from there.
+const SCROLL: &str = "entries/local/s/cyfr/1.0.0/";
+/// What of it is for people as well, who have operations no turn does.
+const GUIDE: &str = "skills/builder/references/reagent-guide.md";
+
+/// What ships that is told in words, by its files: what every Aqua is told,
+/// and the scroll that comes to one that thinks with a program.
+fn words() -> BTreeMap<String, String> {
+    let seed = root().join("seed");
+    let of = ["aqua/", SCROLL].map(|folder| {
+        let files = files(&seed.join(folder)).into_iter();
+        files.map(move |(path, bytes)| (format!("{folder}{path}"), bytes))
+    });
+    let texts = of.into_iter().flatten();
+    let texts = texts.filter(|(path, _)| path.ends_with(".md") && !path.ends_with(GUIDE));
     texts
         .map(|(path, bytes)| (path, String::from_utf8(bytes).unwrap()))
         .collect()
 }
 
-/// A seed folder whose `aqua` is `seed/aqua`, as a release lays it out.
-struct Release(PathBuf);
-
-impl Release {
-    fn new() -> Self {
-        static MADE: AtomicU64 = AtomicU64::new(0);
-        let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
-        let release = Self(std::env::temp_dir().join(format!("cyfr-aqua-seed-{process}-{made}")));
-        for (path, bytes) in files(&root().join("seed/aqua")) {
-            let file = release.0.join("aqua").join(path);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, bytes).unwrap();
-        }
-        release
-    }
-}
-
-impl Drop for Release {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
+/// The guide to making a reagent, which is a file of that scroll.
+fn guide() -> String {
+    std::fs::read_to_string(root().join("seed").join(SCROLL).join(GUIDE)).unwrap()
 }
 
 /// What a tool takes: its arguments, and those it is not called without.
@@ -239,7 +227,8 @@ fn calls(text: &str, tools: &BTreeMap<String, Takes>) -> Vec<(String, Value)> {
     for (at, _) in text.match_indices(" {") {
         let before = &text[..at];
         let name = before.rsplit(['\n', '`', ' ']).next().unwrap();
-        if !tools.contains_key(name) {
+        // One that is shown with any arguments shows none.
+        if !tools.contains_key(name) || text[at..].starts_with(" {…}") {
             continue;
         }
         let mut read = serde_json::Deserializer::from_str(&text[at + 1..]).into_iter::<Value>();
@@ -270,7 +259,7 @@ fn tools() -> BTreeMap<String, Takes> {
 #[test]
 fn every_tool_it_names_is_one_a_turn_has() {
     let tools = tools();
-    let told = words("aqua");
+    let told = words();
     assert_eq!(told.len(), 11, "{:?}", told.keys());
     for (path, text) in &told {
         assert_eq!(unknown(text, &tools), BTreeSet::new(), "{path}");
@@ -283,8 +272,27 @@ fn every_tool_it_names_is_one_a_turn_has() {
         "put_cards",
         "card.list",
     ] {
-        assert!(told["aqua.md"].contains(&format!("`{named}`")), "{named}");
+        assert!(told[SOUL].contains(&format!("`{named}`")), "{named}");
     }
+}
+
+/// Of the catalog's families the guide names what a turn calls, one operation
+/// that is a person's alone, and WebAssembly's own word for more memory.
+#[test]
+fn every_operation_the_guide_names_is_there() {
+    let families = files(&root().join("contracts/catalog")).into_keys();
+    let families: BTreeSet<_> = families
+        .map(|path| path.strip_suffix(".yaml").unwrap().to_owned())
+        .collect();
+    let mut unknown = unknown(&guide(), &tools());
+    unknown.retain(|name| {
+        let family = name.split_once('.').map(|(family, _)| family);
+        family.is_some_and(|family| families.contains(family))
+    });
+    let others = ["memory.grow", "webhook.create"].map(str::to_owned);
+    assert_eq!(unknown, BTreeSet::from(others));
+    let webhooks = std::fs::read_to_string(root().join("contracts/catalog/webhook.yaml")).unwrap();
+    assert!(webhooks.contains("\n  webhook.create:\n"));
 }
 
 /// Whatever `text` names of `tools`.
@@ -301,7 +309,7 @@ fn named(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
 #[tokio::test]
 async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
     let of_turns = of_turns();
-    let told = words("aqua");
+    let told = words();
     let told: BTreeSet<_> = told.values().flat_map(|it| named(it, &of_turns)).collect();
     let home = home(Scripted::default());
     let who = home.sanctum.store().read(|tx| {
@@ -324,7 +332,7 @@ async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
 #[test]
 fn a_tool_there_is_not_is_found_wherever_it_is_named() {
     let tools = tools();
-    let soul = &words("aqua")["aqua.md"];
+    let soul = &words()[SOUL];
     for (planted, found) in [
         ("Use `aqua.skill_create`.", "aqua.skill_create"),
         ("Then crew.ask, and wait.", "crew.ask"),
@@ -353,7 +361,7 @@ fn a_tool_there_is_not_is_found_wherever_it_is_named() {
 fn every_call_it_shows_is_one_its_tool_takes() {
     let tools = tools();
     let mut shown = 0;
-    for (path, text) in words("aqua") {
+    for (path, text) in words().into_iter().chain([(GUIDE.to_owned(), guide())]) {
         for (name, args) in calls(&text, &tools) {
             shown += 1;
             let (takes, args) = (&tools[&name], args.as_object().unwrap());
@@ -393,7 +401,10 @@ fn every_call_it_shows_is_one_its_tool_takes() {
         }
         for shows in text.split("```json\n").skip(1) {
             let (shows, _) = shows.split_once("\n```").unwrap();
-            manifest(shows, &path);
+            // The guide shows what a model answers as well.
+            if path != GUIDE || shows.contains("\"publisher\"") {
+                manifest(shows, &path);
+            }
         }
     }
     assert!(shown > 20, "{shown}");
@@ -473,7 +484,7 @@ fn a_call_there_is_not_is_found_however_it_is_written() {
     let has = shipped_functions("r:local.github-actions").unwrap();
     assert!(has.contains("api#look") && !has.contains("api#read"));
     assert_eq!(shipped_functions("r:local.my-thing"), None);
-    let soul = functions(&words("aqua")["aqua.md"]);
+    let soul = functions(&words()[SOUL]);
     let look = ("r:local.github-actions".to_owned(), "api#look".to_owned());
     assert!(soul.contains(&look), "{soul:?}");
 }
@@ -487,49 +498,33 @@ fn manifest(text: &str, why: &str) {
     Manifest::read(&entry, text.as_bytes()).expect(why);
 }
 
-#[tokio::test]
-async fn it_is_read_whole_seeded_and_found_by_a_program_of_the_athanor() {
-    let release = Release::new();
-    let shipped = Shipped::read(&release.0).unwrap();
-    assert!(shipped.soul().starts_with("# Aqua\n"));
-    let held: Vec<_> = shipped.files().keys().cloned().collect();
-    let expected = files(&root().join("seed/aqua/scrolls"));
-    assert_eq!(held, expected.into_keys().collect::<Vec<_>>());
-    assert_eq!(
-        held.iter()
-            .filter(|path| path.ends_with("/SKILL.md"))
-            .count(),
-        9
-    );
-    for (path, bytes) in shipped.files() {
-        let Some(name) = path.strip_suffix("/SKILL.md") else {
-            continue;
-        };
-        let name = name.strip_prefix("cyfr/skills/").unwrap();
-        let text = std::str::from_utf8(bytes).unwrap();
+/// Each scroll says what it is called and what it is for before it begins,
+/// which is all a program reads of it until it is needed.
+#[test]
+fn every_scroll_that_ships_is_called_as_its_folder_is() {
+    let told = words();
+    let named = told.iter().filter_map(|(path, text)| {
+        let name = path.strip_prefix(SCROLL)?.strip_prefix("skills/")?;
+        Some((name.strip_suffix("/SKILL.md")?, text))
+    });
+    let mut met = Vec::new();
+    for (name, text) in named {
         let begins = format!("---\nname: \"{name}\"\ndescription: \"");
-        assert!(text.starts_with(&begins), "{path}");
+        assert!(text.starts_with(&begins), "{name}");
+        met.push(name);
     }
-
-    let home = home(Scripted::default());
-    let blobs = home.sanctum.store().blobs(Arc::new(NoQuota));
-    let seeder = Seeder::new(blobs.clone(), shipped.clone());
-    let all = shipped.files().keys().cloned().collect();
-    let seeding = seeder.stage(athanor_of(me()), all).await.unwrap();
-    let seeded = home.sanctum.store().write(Lane::Normal, move |tx| {
-        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
-        Crew::seed(&rows, seeding)?;
-        Crew::who(&rows, None)
-    });
-    let who = seeded.await.unwrap();
-    assert!(who.text.starts_with(shipped.soul()) && who.text.ends_with(shipped.rules()));
-    let mounts = home.sanctum.store().read(|tx| {
-        let grant = arca::testkit::athanor(tx, athanor_of(me()));
-        Packs.packs(tx, &grant)
-    });
-    let mut found = BTreeMap::new();
-    for mount in mounts.await.unwrap() {
-        found.insert(mount.path, blobs.read(&mount.blob).await.unwrap());
-    }
-    assert_eq!(found, *shipped.files());
+    assert_eq!(
+        met,
+        [
+            "avatars",
+            "browser",
+            "builder",
+            "canvas",
+            "capability-acquisition",
+            "packs",
+            "planner",
+            "research",
+            "web",
+        ]
+    );
 }

@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use arca::{AthanorGrant, BlobRef, ReadTx, Record, Row, ScopedRead, StoreError};
+use arca::{BlobRef, Record, Row, ScopedRead, StoreError};
 use prima::digest::Digest;
 use prima::json::{self, Value};
 use prima::{Class, EntryRef, Reason, Refusal};
@@ -203,13 +203,8 @@ impl Record for Active {
     }
 }
 
-/// The scrolls whoever `grant` lets into their athanor uses, by their names,
-/// as the transaction `tx` has them.
-pub(crate) fn active<'x>(
-    tx: &ReadTx<'x>,
-    grant: &AthanorGrant<'x>,
-) -> Result<Vec<ActiveScroll>, Refusal> {
-    let rows = tx.athanor(grant);
+/// The scrolls `rows` have active, by their names.
+pub(crate) fn active(rows: &impl ScopedRead) -> Result<Vec<ActiveScroll>, Refusal> {
     let found: Vec<Active> = rows.many(ACTIVE_SCROLLS, ())?;
     let scroll = |it: Active| ActiveScroll {
         mount: mount(&it.entry),

@@ -331,8 +331,8 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 
 | Kind | Committed when | Consumers and required actions |
 |---|---|---|
-| `sanctum.athanor.made` | A person is admitted | `compendium.fill` stores and activates the seed entries · `aqua.fill` seeds the soul, rules, and scrolls · `opus.usage` writes down whose athanor it is, so its work is counted |
-| `sanctum.athanor.follow` | Startup detects a newer shipped release for an existing live athanor | `compendium.fill` advances release-following seed entries (exiting `78` if a shipped version's bytes/WIT mutated in place) · `aqua.fill` updates unmodified shipped soul/scrolls and retires dropped scrolls |
+| `sanctum.athanor.made` | A person is admitted | `compendium.fill` stores and activates the seed entries · `aqua.fill` seeds the soul and the rules · `opus.usage` writes down whose athanor it is, so its work is counted |
+| `sanctum.athanor.follow` | Startup detects a newer shipped release for an existing live athanor | `compendium.fill` advances release-following seed entries (exiting `78` if a shipped version's bytes/WIT mutated in place) · `aqua.fill` updates an unmodified soul and rules |
 | `sanctum.athanor.purging` | Erasure of an archived athanor begins | `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` each delete all of their rows in that scope using a `PurgeCap` · `sanctum.purge` waits until all five pass the record, then deletes its own rows and the athanor last |
 | `sanctum.shared_thread.purging` | Erasure of a shared thread with no remaining members begins | `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` do the same for that shared thread, where Compendium keeps nothing · `sanctum.purge` waits until all four pass the record, then deletes its own rows and the thread last |
 | `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns |
