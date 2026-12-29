@@ -18,11 +18,12 @@ use crate::policy::Policy;
 use crate::transfer::Why;
 use crate::{floor, keyring, policy};
 
-/// The text of each file by its name, in the order it is sealed in.
+/// The text of each file by its name, one of `NAMES`, in the order it is sealed
+/// in.
 pub(crate) type Files = BTreeMap<String, Zeroizing<Vec<u8>>>;
 
 /// Every file there may be. The policy alone may be missing.
-const NAMES: [&str; 3] = [floor::FILE, keyring::FILE, policy::FILE];
+pub(crate) const NAMES: [&str; 3] = [floor::FILE, keyring::FILE, policy::FILE];
 
 pub(crate) struct Custody {
     pub(crate) files: Files,
@@ -44,18 +45,16 @@ impl Custody {
         Self::of(home, files)
     }
 
-    /// These files, if a teller of `home` would start on them: each is one it
-    /// has, of a length it reads.
+    /// These files, if a teller of `home` would start on them: each is of a
+    /// length it reads.
     pub(crate) fn of(home: HomeId, files: Files) -> Result<Self, Why> {
-        let is_its_own = |(name, text): (&String, &Zeroizing<Vec<u8>>)| {
-            NAMES.contains(&name.as_str()) && text.len() as u64 <= MAX_FILE_BYTES
-        };
+        let fits = |text: &Zeroizing<Vec<u8>>| text.len() as u64 <= MAX_FILE_BYTES;
         let text = |name| files.get(name).map(|text| text.as_slice());
         let served = floor::Floor::read(text(floor::FILE).ok_or(Why::NEVER_SERVED)?);
         let generation = served.map_err(|_| Why::UNREADABLE)?.probe(home);
         let generation = generation.map_err(|_| Why::OTHER_HOME)?;
         let generation = generation.ok_or(Why::NEVER_SERVED)?;
-        let reads = files.iter().all(is_its_own)
+        let reads = files.values().all(fits)
             && text(keyring::FILE).and_then(Keyring::read).is_some()
             && Policy::read(text(policy::FILE)).is_ok();
         let custody = Self { files, generation };

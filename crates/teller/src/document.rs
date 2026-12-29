@@ -59,6 +59,11 @@ fn is_in_segment(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@".contains(&b)
 }
 
+/// Whether a runner may ask a field by `name`.
+fn is_name(name: &str) -> bool {
+    (1..=MAX_NAME_BYTES).contains(&name.len()) && !name.bytes().any(|b| b.is_ascii_control())
+}
+
 /// Whether a credential of `kind` may be disclosed at all.
 const fn is_disclosed(kind: CredentialKind) -> bool {
     match kind {
@@ -77,7 +82,7 @@ pub(crate) const fn is_disclosable(binding: &Binding) -> bool {
 
 /// The character an escape spells, if it is the only spelling the canonical
 /// form has of it.
-fn escaped(chars: &mut std::str::CharIndices<'_>) -> Option<char> {
+fn escaped(chars: &mut std::str::Chars<'_>) -> Option<char> {
     let short = |c| match c {
         '"' | '\\' => Some(c),
         'b' => Some('\u{8}'),
@@ -87,13 +92,13 @@ fn escaped(chars: &mut std::str::CharIndices<'_>) -> Option<char> {
         'r' => Some('\r'),
         _ => None,
     };
-    let (_, c) = chars.next()?;
+    let c = chars.next()?;
     if c != 'u' {
         return short(c);
     }
     let mut code = 0;
     for _ in 0..4 {
-        let (_, digit) = chars.next()?;
+        let digit = chars.next()?;
         if digit.is_ascii_uppercase() {
             return None;
         }
@@ -106,34 +111,51 @@ fn escaped(chars: &mut std::str::CharIndices<'_>) -> Option<char> {
 /// The text `rest` begins with, and `rest` after it.
 fn text(rest: &mut &str) -> Option<Zeroizing<String>> {
     let body = rest.strip_prefix('"')?;
-    // Room for all of it, so that no part is left where it grew from.
-    let mut out = Zeroizing::new(String::with_capacity(body.len()));
-    let mut chars = body.char_indices();
+    let mut at = 0;
     loop {
-        match chars.next()? {
-            (at, '"') => {
-                *rest = &body[at + 1..];
-                return Some(out);
-            }
-            (_, '\\') => out.push(escaped(&mut chars)?),
-            (_, '\0'..='\u{1f}') => return None,
-            (_, c) => out.push(c),
+        match body.as_bytes().get(at)? {
+            b'"' => break,
+            // Whatever is escaped ends nothing.
+            b'\\' => at += 2,
+            _ => at += 1,
         }
     }
+    // Room for all of it, so that no part is left where it grew from, and for
+    // no more: a document's texts have less between them than it is long.
+    let mut out = Zeroizing::new(String::with_capacity(at));
+    let mut chars = body[..at].chars();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '\\' => escaped(&mut chars)?,
+            '\0'..='\u{1f}' => return None,
+            c => c,
+        });
+    }
+    *rest = &body[at + 1..];
+    Some(out)
 }
 
-/// The fields `document` spells, each name once and in order. No part of a
-/// text is anywhere that is not zeroed, whether or not all of it reads.
-pub(crate) fn fields(document: &str) -> Option<Vec<(String, Zeroizing<String>)>> {
+/// The fields `document` spells, each name once and in order. One over `most`,
+/// or whose name is none that `is_name`, is refused before its text is read. No
+/// part of a text is anywhere that is not zeroed, whether or not all of it
+/// reads.
+pub(crate) fn fields(
+    document: &str,
+    most: usize,
+    is_name: impl Fn(&str) -> bool,
+) -> Option<Vec<(String, Zeroizing<String>)>> {
     let mut rest = document.strip_prefix('{')?;
     let mut fields: Vec<(String, Zeroizing<String>)> = Vec::new();
     while rest != "}" {
+        if fields.len() == most {
+            return None;
+        }
         if !fields.is_empty() {
             rest = rest.strip_prefix(',')?;
         }
         let name = std::mem::take(&mut *text(&mut rest)?);
         let follows = |(last, _): &(String, _)| last.encode_utf16().lt(name.encode_utf16());
-        if !fields.last().is_none_or(follows) {
+        if !is_name(&name) || !fields.last().is_none_or(follows) {
             return None;
         }
         rest = rest.strip_prefix(':')?;
@@ -159,7 +181,7 @@ impl Document {
         if bytes.len() > MAX_DOCUMENT_BYTES {
             return None;
         }
-        let fields = fields(std::str::from_utf8(bytes).ok()?)?;
+        let fields = fields(std::str::from_utf8(bytes).ok()?, MAX_FIELDS, is_name)?;
         let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
         let is_one_of = match (kind, names.as_slice()) {
             (CredentialKind::ApiKey | CredentialKind::Registry, [VALUE])
@@ -168,16 +190,7 @@ impl Document {
             (CredentialKind::Chat, [VALUE]) => is_in_segment,
             (CredentialKind::Signing, [VALUE])
             | (CredentialKind::OauthClient, [] | [CLIENT_SECRET]) => is_printable,
-            (CredentialKind::Bundle, [_, ..]) if names.len() <= MAX_FIELDS => {
-                let is_name = |name: &&str| {
-                    (1..=MAX_NAME_BYTES).contains(&name.len())
-                        && !name.bytes().any(|b| b.is_ascii_control())
-                };
-                if !names.iter().all(is_name) {
-                    return None;
-                }
-                |_| true
-            }
+            (CredentialKind::Bundle, [_, ..]) => |_| true,
             _ => return None,
         };
         let fits =
@@ -347,6 +360,22 @@ mod tests {
         };
         assert!(bundle(MAX_FIELDS, 1).is_some() && bundle(MAX_FIELDS + 1, 1).is_none());
         assert!(bundle(2, 8000).is_some() && bundle(3, 8000).is_none());
+    }
+
+    /// However many fields a document has, all that is set aside for them is
+    /// less than it is long.
+    #[test]
+    fn what_is_read_takes_no_more_room_than_the_document() {
+        let spelt = |at: usize| format!(r#""f{at:04}":"v\n{}""#, "w".repeat(at % 40));
+        let document = format!(
+            "{{{}}}",
+            (0..2_000).map(spelt).collect::<Vec<_>>().join(",")
+        );
+        let read = fields(&document, 2_000, is_name).unwrap();
+        let room = |(name, text): &(String, Zeroizing<String>)| name.capacity() + text.capacity();
+        assert!(read.iter().map(room).sum::<usize>() < document.len());
+        assert!(fields(&document, 1_999, is_name).is_none());
+        assert!(fields(&document, 2_000, |name| name != "f1999").is_none());
     }
 
     /// The name is a client's attempt's, and any other's own to use.

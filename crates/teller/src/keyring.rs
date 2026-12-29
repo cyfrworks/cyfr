@@ -102,6 +102,13 @@ fn key(text: &str) -> Option<mac::Key> {
     <[u8; 32]>::try_from(bytes.as_slice()).ok().map(Secret::new)
 }
 
+/// What `text` says, a file that holds keys. None has an escape: serde would
+/// spell that out in memory that nothing zeroes, and borrow no key from it.
+pub(crate) fn borrowed<'a, T: Deserialize<'a>>(text: &'a [u8]) -> Option<T> {
+    let is_plain = !text.contains(&b'\\');
+    is_plain.then(|| serde_json::from_slice(text).ok())?
+}
+
 impl Intake {
     pub(crate) fn drawn() -> Self {
         let (private, _) = DhP256HkdfSha256::derive_keypair(random::<32>().as_slice());
@@ -181,7 +188,7 @@ impl Keyring {
 
     /// The keyring a file's `text` holds.
     pub(crate) fn read(text: &[u8]) -> Option<Self> {
-        let stored: Stored<'_> = serde_json::from_slice(text).ok()?;
+        let stored: Stored<'_> = borrowed(text)?;
         let mut keys = BTreeMap::new();
         for (label, text) in stored.keys {
             keys.insert(label.to_owned(), key(text)?);
@@ -326,6 +333,11 @@ mod tests {
         assert_eq!(Keyring::load(&folder, false).err(), Some(NoKeyring::Lost));
         let whole = Keyring::new().write();
         let whole = std::str::from_utf8(&whole).unwrap();
+        let of = |name: &str| whole.split_once(name).unwrap().1.split('"').next().unwrap();
+        let escaped = |text: &str| {
+            let first = format!("\"\\u{:04x}", text.as_bytes()[0]);
+            whole.replacen(&format!("\"{text}"), &(first + &text[1..]), 1)
+        };
         for broken in [
             "",
             "{}",
@@ -334,6 +346,9 @@ mod tests {
             &whole.replacen("\"intake\":{", "\"intake\":{\"x\":\"AA\",", 1),
             &whole.replacen("\"primary\"", "\"x\":1,\"primary\"", 1),
             &whole.replacen("\"since\"", "\"previous\":{},\"since\"", 1),
+            // The same keyring, a key or a name of it spelt with an escape.
+            &escaped(of("\"k1\":\"")),
+            &escaped("primary"),
         ] {
             folder.replace(FILE, broken.as_bytes(), 0o400).unwrap();
             assert_eq!(

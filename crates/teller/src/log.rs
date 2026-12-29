@@ -137,7 +137,8 @@ pub(crate) fn broke(why: WireRefusal) {
     line(&json!({ "job": null, "outcome": why.name() }));
 }
 
-/// A connection of a user who is not the one there is for it: `not_the_home`.
+/// A connection of a user who is not the one there is for it: `not_the_home`,
+/// or `not_the_teller`, of whom no more is said.
 pub(crate) fn stranger(outcome: &str, uid: Option<u32>) {
     line(&json!({ "job": null, "outcome": outcome, "uid": uid }));
 }

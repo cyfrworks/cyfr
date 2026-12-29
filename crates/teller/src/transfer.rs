@@ -93,7 +93,7 @@ fn pending(folder: &Folder, of: Move<'_>, other: Why) -> Result<Option<Intake>, 
     let Some(text) = text.map_err(Stop::failed("reading import.json"))? else {
         return Ok(None);
     };
-    let stored: Pending<'_> = serde_json::from_slice(&text).map_err(|_| Why::UNREADABLE)?;
+    let stored: Pending<'_> = keyring::borrowed(&text).ok_or(Why::UNREADABLE)?;
     if (stored.home, stored.transfer) != of {
         let is_ours = stored.home == of.0;
         return Err(if is_ours { other } else { Why::OTHER_HOME }.into());

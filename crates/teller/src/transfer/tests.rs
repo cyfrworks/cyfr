@@ -335,6 +335,11 @@ fn an_import_key_is_made_in_an_empty_folder_and_once_for_each_move() {
     assert_eq!(refused((home(), "move-2")), "other_transfer");
     assert_eq!(refused((other, MOVE)), "other_home");
     assert_eq!(all(scratch.path()), made);
+    // The same key, in a file that is spelt with an escape.
+    let escaped = made[PENDING].1.replacen("\"home\"", "\"\\u0068ome\"", 1);
+    assert_ne!(escaped, made[PENDING].1);
+    folder.replace(PENDING, escaped.as_bytes(), 0o400).unwrap();
+    assert_eq!(refused((home(), MOVE)), "custody_unreadable");
     let another = import_key(&Scratch::new().folder(), (home(), MOVE)).unwrap();
     assert_ne!(another.kid, key.kid);
 
@@ -520,6 +525,35 @@ fn files_that_are_spelt_another_way_are_not_opened() {
         let (_scratch, folder) = waiting();
         let came = import(&folder, (home(), MOVE), &sealed_by_anybody(&plain));
         assert_eq!(why(came), done, "{plain:.40}");
+    }
+}
+
+/// One that is no teller's is refused by its name, and so are as many as a
+/// bundle has room for, on either side of those that are.
+#[test]
+fn a_bundle_of_files_no_teller_has_is_not_opened() {
+    let vectors = vectors();
+    let files = vectors.cases("cases")[1]["files"].as_object().unwrap();
+    assert_eq!(files.len(), 2, "one more is as many as there may be");
+    let good = text(&vectors.cases("cases")[1]["plaintext"]);
+    let inner = &good[1..good.len() - 1];
+    let others = |first: char, count: usize| {
+        let of = |at| format!(r#""{first}{at:06}":"""#);
+        (0..count).map(of).collect::<Vec<_>>().join(",")
+    };
+    let limit = integer(&vectors.section("limits")["plaintext_bytes"]);
+    for count in [1, 150_000] {
+        for plain in [
+            format!("{{{},{inner}}}", others('a', count)),
+            format!("{{{inner},{}}}", others('z', count)),
+        ] {
+            assert!((plain.len() as u64) < limit);
+            let (scratch, folder) = waiting();
+            let before = all(scratch.path());
+            let came = import(&folder, (home(), MOVE), &sealed_by_anybody(&plain));
+            assert_eq!(why(came), "bundle_unopened", "{plain:.40}");
+            assert_eq!(all(scratch.path()), before);
+        }
     }
 }
 

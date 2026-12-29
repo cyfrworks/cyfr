@@ -116,7 +116,7 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 
 | File | Holds |
 |---|---|
-| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}}`, mode `0400` |
+| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}}`, mode `0400`. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
 | `floor` | Highest generation served, written via temporary file, `fsync`, and atomic rename |
 | `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
 | `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
@@ -274,7 +274,7 @@ Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `-
 
 - **Confinement:** `control.sock` is mode `0600` inside a `0700` directory that only Teller's UID enters, and Teller answers a peer only if the kernel says it has that same UID, and none at all where that UID is root's. The home's UID cannot reach the path.
 - **A Teller stays as it was:** asking a cold Teller leaves it cold, no one who asks counts as a job or keeps Teller from its idle exit, and four are answered at once. No more than two of them follow, so whoever asks once finds a place. A question is one whole line of at most 4 KiB, asked within 5 s, or it is answered nothing.
-- **What `follow` promises:** Teller first says that it takes the follower on. Until it has, a connection that ends is tried again. From then on each change is one whole line; the command exits `0` only if Teller ends between two of them, and `1` if a line is cut off or does not read.
+- **What `follow` promises:** Teller first says that it takes the follower on. Until it has, a connection that ends, or says anything else first, is tried again. From then on each change is one whole line; the command exits `0` only if Teller ends between two of them, and `1` if a line is cut off or does not read.
 - **Policy:** `policy.json` belongs to the operator, who replaces it whole (a rename). An export holds the file as it is on disk, which a Teller that is already running takes up only when it next starts. A policy that does not parse is refused, never moved. Anything in the place of one of the three that is no regular file, a FIFO above all, is refused at once and waited for by nobody.
 
 **The change signal.** `revision` is a 128-bit digest over the three files. It changes whenever any of them does and is the same for as long as none does, across restarts and whichever process computes it. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed floor or keyring at once and a changed policy within a second. The policy it watches is the one it last printed, and files that do not read are looked at again each second until they do. Whoever keeps a sealed copy current learns when to export again.

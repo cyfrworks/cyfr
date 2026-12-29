@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::{Move, Why};
-use crate::custody::Custody;
+use crate::custody::{self, Custody};
 use crate::document;
 use crate::hybrid::{self, Use, draws};
 use crate::keyring::Intake;
@@ -110,7 +110,9 @@ impl Bundle {
         if opened.len() > MAX_PLAINTEXT_BYTES {
             return None;
         }
-        let files = document::fields(std::str::from_utf8(opened).ok()?)?.into_iter();
+        let is_file = |name: &str| custody::NAMES.contains(&name);
+        let files = std::str::from_utf8(opened).ok()?;
+        let files = document::fields(files, custody::NAMES.len(), is_file)?.into_iter();
         // The same bytes, moved: no copy of them is made.
         let bytes = |mut text: Zeroizing<String>| std::mem::take(&mut *text).into_bytes();
         let files = files.map(|(name, text)| (name, Zeroizing::new(bytes(text))));

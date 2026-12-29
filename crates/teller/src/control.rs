@@ -94,7 +94,7 @@ fn is_own(uid: Option<u32>, own: u32) -> bool {
 pub(crate) async fn answers(teller: &Teller, stream: UnixStream) {
     let uid = stream.peer_cred().ok().map(|peer| peer.uid());
     if !is_own(uid, rustix::process::geteuid().as_raw()) {
-        return log::stranger("not_the_teller", uid);
+        return log::stranger("not_the_teller", None);
     }
     let (until, mut stream) = (Instant::now() + WITHIN, BufReader::new(stream));
     let line = timeout_at(until, heard(&mut stream, MAX_LINE_BYTES)).await;
@@ -184,12 +184,20 @@ pub(crate) async fn ask(
         let mut stream = BufReader::new(UnixStream::connect(folder.at(SOCKET)).await?);
         let text = json::text(asked).unwrap_or_default() + "\n";
         stream.write_all(text.as_bytes()).await?;
-        let (mut lines, mut all) = (Vec::new(), (&mut stream).take(MAX_ANSWER_BYTES));
-        while let Some(line) = heard(&mut all, MAX_ANSWER_BYTES).await? {
+        // Whoever follows is first said to follow, in one line and no other.
+        let most = if asked.follow {
+            MAX_LINE_BYTES
+        } else {
+            MAX_ANSWER_BYTES
+        };
+        let (mut lines, mut all) = (Vec::new(), (&mut stream).take(most));
+        while let Some(line) = heard(&mut all, most).await? {
             if line == DONE {
                 return Ok((stream, lines));
             } else if line.starts_with(REFUSED) {
                 return Ok((stream, vec![line]));
+            } else if asked.follow {
+                break;
             }
             lines.push(line);
         }
@@ -301,9 +309,22 @@ mod tests {
     #[test]
     fn who_follows_is_told_whole_lines_until_the_teller_ends() {
         // One that ends before it took this on is asked again.
-        for before in [&b""[..], b"DON", b"DONE", b"CYFR_CUSTODY={}\n"] {
+        let long = [&b"REFUSED "[..], &[b'x'; 5_000], b"\n"].concat();
+        for before in [
+            &b""[..],
+            b"DON",
+            b"DONE",
+            b"CYFR_CUSTODY={}\n",
+            // So is one that says anything before it, or more than a line has.
+            b"CYFR_CUSTODY={}\nDONE\n",
+            b"CYFR_CUSTODY={}\nREFUSED other_home: why\n",
+            b"\nDONE\n",
+            &long,
+        ] {
             assert_eq!(told(before, true), (Ok(false), Vec::new()));
         }
+        let refused = told(b"REFUSED other_home: why\n", true);
+        assert_eq!(refused, (Err("other_home: why".to_owned()), Vec::new()));
         assert_eq!(told(b"DONE\n", true), (Ok(true), Vec::new()));
         let one = || vec!["CYFR_CUSTODY={}".to_owned()];
         assert_eq!(told(b"DONE\nCYFR_CUSTODY={}\n", true), (Ok(true), one()));
@@ -328,7 +349,8 @@ mod tests {
     }
 
     /// One bound is on all of it: a teller that takes the question and says
-    /// nothing, or that never comes to an end, is given up on in time.
+    /// nothing, or that never comes to an end, is given up on in time. Whoever
+    /// follows waits for no second line.
     #[test]
     fn a_teller_that_does_not_end_its_answer_is_not_waited_for() {
         let within = Duration::from_millis(300);
@@ -348,7 +370,8 @@ mod tests {
                 });
                 assert_eq!(came, (Ok(false), Vec::new()));
                 let took = began.elapsed();
-                assert!(within <= took && took < 10 * within, "{took:?}");
+                assert_eq!(took < within, follow && says == b"x\n", "{took:?}");
+                assert!(took < 10 * within, "{took:?}");
             }
         }
         // Nor is one that takes no more connections.
@@ -384,11 +407,16 @@ mod tests {
 
     #[test]
     fn the_machines_own_user_is_nobodys_teller() {
+        let others = [
+            (Some(0), 0),
+            (Some(0), 7),
+            (Some(7), 0),
+            (Some(8), 7),
+            (None, 7),
+            (None, 0),
+        ];
         assert!(is_own(Some(7), 7));
-        for (uid, own) in [(Some(0), 0), (Some(0), 7), (Some(7), 0), (None, 7)] {
-            assert!(!is_own(uid, own), "{uid:?} {own}");
-        }
-        assert!(!is_own(Some(8), 7) && !is_own(None, 0));
+        assert_eq!(others.map(|(uid, own)| is_own(uid, own)), [false; 6]);
     }
 
     fn teller(scratch: &Scratch) -> Teller {
