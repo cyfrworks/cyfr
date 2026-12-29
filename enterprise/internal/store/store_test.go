@@ -109,7 +109,7 @@ func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 		t.Errorf("it holds %+v", got)
 	}
 	due := sql.Null[int64]{V: 1789305249602, Valid: true}
-	must(t, s.Closed(one.ID, Said{Generation: 7, NextWake: &due}))
+	must(t, s.Closed(one.ID, Closed, Said{Generation: 7, NextWake: &due}))
 	must(t, s.Close())
 
 	s = open(t, path)
@@ -120,12 +120,12 @@ func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 	// The generation is the highest of all, whatever is said last, and where
 	// nothing is said the home is due when it was.
 	for _, generation := range []int64{0, 6} {
-		must(t, s.Closed(one.ID, Said{Generation: generation}))
+		must(t, s.Closed(one.ID, Closed, Said{Generation: generation}))
 	}
 	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
 		t.Errorf("it holds %+v", got)
 	}
-	must(t, s.Closed(one.ID, Said{NextWake: new(sql.Null[int64]), Reported: true}))
+	must(t, s.Closed(one.ID, Closed, Said{NextWake: new(sql.Null[int64]), Reported: true}))
 	one.NextWake, one.Reported = sql.Null[int64]{}, true
 	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
 		t.Errorf("it holds %+v", got)
@@ -146,7 +146,7 @@ func TestAStandbyAndAReplicatedHomeAreSoAfterTheFileIsOpenedAgain(t *testing.T) 
 	must(t, s.Replicate(one.ID, true))
 	must(t, s.Move(one.ID, Waking))
 	must(t, s.Opened(one.ID, "act_1"))
-	must(t, s.Closed(one.ID, Said{}))
+	must(t, s.Closed(one.ID, Closed, Said{}))
 	must(t, s.Move(one.ID, Standby))
 	must(t, s.Close())
 	one.State, one.Activation, one.Replicated = Standby, "act_1", true
@@ -161,7 +161,7 @@ func TestAHomeThatIsReportedIsSoUntilItIsReleased(t *testing.T) {
 	s := open(t, path)
 	one := home(1)
 	must(t, s.Add(one))
-	must(t, s.Closed(one.ID, Said{Reported: true}))
+	must(t, s.Closed(one.ID, Closed, Said{Reported: true}))
 	must(t, s.Close())
 	s = open(t, path)
 	must(t, s.Move(one.ID, Closed)) // As a node does that finds it running.
@@ -209,7 +209,7 @@ func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
 	one := home(1)
 	must(t, s.Add(one))
 	due, island := sql.Null[int64]{V: 5, Valid: true}, sql.Null[int64]{V: 7, Valid: true}
-	must(t, s.Closed(one.ID, Said{Leased: 9}))
+	must(t, s.Closed(one.ID, Closed, Said{Leased: 9}))
 	must(t, s.Due(one.ID, due))
 	must(t, s.Settle(one.ID, island.V))
 	must(t, s.Move(one.ID, Barred))
@@ -340,7 +340,7 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	for what, err := range map[string]error{
 		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
-		"Closed": s.Closed("nobody", Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody", true),
+		"Closed": s.Closed("nobody", Closed, Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody", true),
 	} {
 		if err == nil {
 			t.Errorf("%s said nothing", what)
@@ -372,7 +372,7 @@ func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
 	is(Closed, true)
 	// Closed and moved, it is declared still: it has not opened.
 	must(t, s.Move(one.ID, Waking))
-	must(t, s.Closed(one.ID, Said{}))
+	must(t, s.Closed(one.ID, Closed, Said{}))
 	must(t, s.Close())
 	s = open(t, path)
 	is(Closed, true)

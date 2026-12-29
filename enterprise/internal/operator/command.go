@@ -23,6 +23,8 @@ import (
 	"strings"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
 
 // The exits a command has.
@@ -50,19 +52,31 @@ type Command struct {
 	// Confirm the hostname they typed for it when they were asked.
 	Yes     bool   `json:"yes,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
+	// Node is the id of another node of the hosting group, and Key the one that it
+	// is known by.
+	Node string `json:"node,omitempty"`
+	Key  string `json:"key,omitempty"`
+	// Transfer is the id of a home's way from one node to another.
+	Transfer string `json:"transfer,omitempty"`
+	// Without is the word that what a home's programs keep may be left behind.
+	Without bool `json:"without_programs,omitempty"`
 }
 
 // command is one there is: how it is typed, what follows it, and what it
 // does, in a line and in full.
 type command struct {
 	name, typed string
-	// least and most are how many homes follow it.
+	// least and most are how many homes follow it, and names what does where that
+	// is no home: a node, its key or a transfer.
 	least, most int
+	names       []string
+	// to is whether it is of a node that a home goes to.
+	to bool
 	// address is a new home's, asked an answer for a program, and sure the
 	// word that a home is to be deleted.
 	address, asked, sure bool
-	// changes is whether it does anything to a home, which is written down
-	// by whoever does it.
+	// changes is whether it does anything to a home, or to whom this node trusts,
+	// which is written down by whoever does it.
 	changes    bool
 	does, more string
 }
@@ -131,6 +145,30 @@ The home is closed for this once, and goes on while it is copied. Interrupted,
 the copy goes on by itself. It takes a cyfr-hostd that serves the homes.`,
 	},
 	{
+		name: "home transfer", typed: "home transfer HOME --to NODE [--without-programs]", least: 1, most: 1, to: true, changes: true,
+		does: "have the home go to another node of the hosting group",
+		more: `Has the home go to another node, with all it has but what its programs keep on
+this machine, and prints the transfer's id (CYFR_TRANSFER_ID=) once that is
+written down. It goes on by itself from there, also after either node was
+started again: ` + "`transfer list`" + ` says how far it is, and what it waits for.
+
+NODE is the other node's id. Each of the two nodes has to trust the other
+(` + "`node trust`" + `) and to be started with the same --replica-bucket, and the home has
+to be kept there (` + "`home replicate`" + `).
+
+The home is closed once the other node has a place for it, and answers nobody
+until it is open there: for as long as its files take to get there. From then on
+its name has to lead to the other node, in your DNS or your proxy. What is here
+of it is deleted.
+
+Files that the home's programs keep, and what they signed in with, do not go
+with it, and are deleted here. A home that has any is not sent before
+--without-programs says that this is meant.
+
+` + "`transfer abandon`" + ` takes it back until the home was handed over. It takes a
+cyfr-hostd that serves the homes, on both nodes.`,
+	},
+	{
 		name: "home remove", typed: "home remove HOME [--yes]", least: 1, most: 1, sure: true, changes: true,
 		does: "delete the home and all it has",
 		more: `Deletes the home with all it has: its folders, what its programs kept, what
@@ -141,7 +179,8 @@ At a terminal it asks for the home's hostname before anything is deleted.
 --yes is that answer where a program asks, and without either nothing is
 removed. It prints the id and the hostname of the home it removed.
 
-A barred home is not removed: ` + "`node unbar`" + ` ends that.`,
+A barred home is not removed: ` + "`node unbar`" + ` ends that. Nor is one that is on
+its way to another node or from one: ` + "`transfer list`" + ` says which.`,
 	},
 	{
 		name: "home list", typed: "home list [--json]", asked: true,
@@ -149,8 +188,8 @@ A barred home is not removed: ` + "`node unbar`" + ` ends that.`,
 		more: `Prints every home by its hostname: its id, its state, what its folders hold
 on the disk, and when it wakes next.
 
-STATE is closed, waking, open, draining, barred (held for a restore), moving,
-standby (a copy, for when the home's own node fails), or removed (not all of
+STATE is closed, waking, open, draining, barred (held for a restore), moving
+(on its way from one node to another: ` + "`transfer list`" + ` says how far it is), standby (a copy, for when the home's own node fails), or removed (not all of
 it is gone yet: ` + "`home remove`" + ` takes the rest away).
 "reported" beside it is a home that ended in a way its operator has to see
 to: it stays shut for everybody until ` + "`home open`" + ` releases it.
@@ -221,6 +260,74 @@ while no cyfr-hostd serves the homes and none of it can change: ` + "`node stop`
 first.
 
 --json prints the same for a program.`,
+	},
+	{
+		name: "node identity", typed: "node identity",
+		does: "print this node's id and its key, by which another node trusts it",
+		more: `Prints what the other nodes of the hosting group know this node by: its id
+(CYFR_NODE_ID=) and its public key (CYFR_NODE_KEY=). Neither is a secret. Type
+both after ` + "`cyfr-hostd node trust`" + ` at a node that is to trust this one, and take
+them there by a way that nobody else writes to: whoever is trusted by a key
+sends homes to that node and is sent its own.
+
+The key is made once and is this machine's alone. A copy of hostd.db, as a
+snapshot has one, is not this node.`,
+	},
+	{
+		name: "node trust", typed: "node trust NODE KEY", names: []string{"NODE", "KEY"}, changes: true,
+		does: "trust another node of the hosting group, by its id and its key",
+		more: `Has this node trust another one: it takes homes from that node, and sends homes
+to it where you say so. Whoever runs that node can read all that such a home has,
+the keys of its vault too.
+
+NODE and KEY are what ` + "`cyfr-hostd node identity`" + ` prints on that node. The id is
+worked out of the key, so one that was typed wrong is refused. What a node is
+trusted by never changes, whatever it says of itself.`,
+	},
+	{
+		name: "node untrust", typed: "node untrust NODE", names: []string{"NODE"}, changes: true,
+		does: "trust another node no more",
+		more: `Has this node heed nothing that the other one says from now on, and send no home
+to it. It is refused while a home is on its way between the two: ` + "`transfer list`" + `
+says which.`,
+	},
+	{
+		name: "node list", typed: "node list [--json]", asked: true,
+		does: "print the nodes that this one trusts",
+		more: `Prints every node of the hosting group that this one trusts: its id, the key it
+is known by, and what it said last of itself, if it has said anything.
+
+--json prints the same for a program: id, public_key, state, and reported_at in
+Unix milliseconds or null.`,
+	},
+	{
+		name: "transfer list", typed: "transfer list [--json]", asked: true,
+		does: "print the homes that go from one node to another, and how far each is",
+		more: `Prints every transfer of a home from this node or to it, the oldest first, those
+that are over too.
+
+STATE is preparing (the other node makes a place for the home, which serves here
+still), draining and shipped (the home is closed, and what it has is sent),
+handed_off (it is the other node's, and there is no way back), claimed (the other
+node has it), routed (it is open there), done, or abandoned.
+
+WHY is what a transfer waits for that does not go on, or why it was given up. It
+is known to the cyfr-hostd that serves, for as long as it does.
+
+--json prints the same for a program: id, home, host, from, to, state, started_at
+in Unix milliseconds, and why.`,
+	},
+	{
+		name: "transfer abandon", typed: "transfer abandon TRANSFER", names: []string{"TRANSFER"}, changes: true,
+		does: "have a home stay that was to go to another node",
+		more: `Has nothing come of a transfer: the home is this node's as it was, closed until it
+is asked for, and the other node deletes what it made for it. It is typed on the
+node that the home was to leave.
+
+TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer list`" + ` print it. Once
+the home was handed over it is refused, whatever became of the other node: that
+node alone may open the home by then. It takes a cyfr-hostd that serves the
+homes, and object storage that answers.`,
 	},
 }
 
@@ -317,13 +424,17 @@ func follows(group string) (words []string) {
 // groupHelp is what is said of the commands that begin with one word.
 func groupHelp(group string) Help {
 	var text strings.Builder
+	ends := rootIs
 	text.WriteString("usage: cyfr-hostd " + group + " <" + strings.Join(follows(group), "|") + "> [--root FOLDER]\n\n")
 	for _, one := range all {
 		if strings.HasPrefix(one.name, group+" ") {
 			fmt.Fprintf(&text, "  %-36s %s\n", one.typed, one.does)
+			if one.most > 0 {
+				ends = namedBy + rootIs
+			}
 		}
 	}
-	text.WriteString("\n" + namedBy + rootIs + "`cyfr-hostd " + group + " COMMAND --help` says more of one command.\n")
+	text.WriteString("\n" + ends + "`cyfr-hostd " + group + " COMMAND --help` says more of one command.\n")
 	return Help(text.String())
 }
 
@@ -394,6 +505,11 @@ func Read(args []string) (c Command, root string, err error) {
 	if about.sure {
 		flags.BoolVar(&c.Yes, "yes", false, "")
 	}
+	if about.to {
+		flags.StringVar(&c.Node, "to", "", "")
+		flags.BoolVar(&c.Without, "without-programs", false, "")
+	}
+	var words []string
 	// A flag may come before a home and after it.
 	for rest := args[2:]; ; {
 		if err := flags.Parse(rest); err != nil {
@@ -402,10 +518,18 @@ func Read(args []string) (c Command, root string, err error) {
 		if rest = flags.Args(); len(rest) == 0 {
 			break
 		}
-		c.Homes, rest = append(c.Homes, rest[0]), rest[1:]
+		words, rest = append(words, rest[0]), rest[1:]
 		if len(rest) == 0 {
 			break
 		}
+	}
+	if len(about.names) == 0 {
+		c.Homes = words
+	} else if len(words) != len(about.names) {
+		return wrong(fmt.Errorf("`%s` is followed by %s, and by nothing else", c.Do, strings.Join(about.names, " and ")))
+	}
+	for i, name := range about.names {
+		*map[string]*string{"NODE": &c.Node, "KEY": &c.Key, "TRANSFER": &c.Transfer}[name] = words[i]
 	}
 	if about.address {
 		if c.Host, err = hostOf(address); err != nil {
@@ -481,10 +605,36 @@ func (c Command) check() error {
 	if !about.address && c.Host != "" {
 		return fmt.Errorf("`%s` is of no new home's name", c.Do)
 	}
+	if c.Without && !about.to {
+		return fmt.Errorf("`%s` leaves nothing of a home's programs behind", c.Do)
+	}
+	for name, one := range map[string]struct {
+		text  string
+		is    func(string) bool
+		wants string
+	}{
+		"NODE":     {c.Node, identity.IsID, "no node's id, which is 32 digits, each from 0 to 9 or a letter from a to f: `cyfr-hostd node identity` prints it there"},
+		"KEY":      {c.Key, isKey, "no node's key, which is 64 digits, each from 0 to 9 or a letter from a to f: `cyfr-hostd node identity` prints it there"},
+		"TRANSFER": {c.Transfer, transfer.IsID, "no transfer's id, which is 32 digits, each from 0 to 9 or a letter from a to f: `cyfr-hostd transfer list` prints it"},
+	} {
+		switch wanted := slices.Contains(about.names, name) || about.to && name == "NODE"; {
+		case !wanted && one.text != "":
+			return fmt.Errorf("`%s` is of no %s", c.Do, name)
+		case wanted && about.to && one.text == "":
+			return errors.New("--to is needed: the id of the node that the home goes to")
+		case wanted && !one.is(one.text):
+			return fmt.Errorf("%q is %s", one.text, one.wants)
+		}
+	}
 	if about.address {
 		return homes.NewName(c.Host)
 	}
 	return nil
+}
+
+func isKey(text string) bool {
+	_, err := identity.ReadPublic(text)
+	return err == nil
 }
 
 // hostOf is the name in a new home's address, which is https:// and that

@@ -502,7 +502,7 @@ func TestItSaysWhatThereIsToType(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"help", "node"}, {"node", "--help"}} {
-		if out, err := hostd(t, args...).Output(); err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd node <status|stop|bar|unbar|parts>") {
+		if out, err := hostd(t, args...).Output(); err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd node <status|stop|bar|unbar|parts|identity|trust|untrust|list>") {
 			t.Errorf("%q printed %q, %v", args, out, err)
 		}
 	}

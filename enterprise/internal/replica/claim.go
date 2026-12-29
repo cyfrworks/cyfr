@@ -131,12 +131,31 @@ func (c Claim) whole() bool {
 	return isHome.MatchString(c.Home) && isName.MatchString(c.Write) && isName.MatchString(c.Owner) && c.Generation >= 1 && c.Runs != nil && by <= c.Generation
 }
 
+// anew is the claim as its owner writes it again: no version of it is one that
+// was there before, and whatever the owner wrote in the place of an earlier one is
+// not done any more. All else is as it was: only an opening has another
+// generation, and only the home itself says that all it had was acknowledged, by
+// a claim that is not open.
+func (c Claim) anew() Claim {
+	var random [16]byte
+	_, _ = rand.Read(random[:])
+	c.Write = hex.EncodeToString(random[:])
+	return c
+}
+
 // removed is the claim of a home that is this node's and is no more, for its
 // owner to write: nobody opens the home by it, this node among them.
 func (c Claim) removed() Claim {
-	var random [16]byte
-	_, _ = rand.Read(random[:])
-	c.Retired, c.Open, c.Write = true, false, hex.EncodeToString(random[:])
+	c = c.anew()
+	c.Retired, c.Open = true, false
+	return c
+}
+
+// offered is the claim of a home that its owner hands to the node to, which
+// alone opens it from then on: not the owner either.
+func (c Claim) offered(to string) Claim {
+	c = c.anew()
+	c.OfferedTo = to
 	return c
 }
 

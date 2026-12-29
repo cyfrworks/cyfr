@@ -6,7 +6,10 @@
 //
 //	cyfr-hostd serve --directory URL [...]   serves the homes: serve --help
 //	cyfr-hostd home ...                      has something done with one
-//	cyfr-hostd node ...                      or with all of them: help
+//	cyfr-hostd node ...                      or with all of them, or says which
+//	                                         other nodes this one trusts: help
+//	cyfr-hostd transfer ...                  says how far a home is that goes
+//	                                         from one node to another
 //	cyfr-hostd version                       says which cyfr-hostd it is
 //
 // It serves its homes' names by one of two modes. Behind a proxy it listens

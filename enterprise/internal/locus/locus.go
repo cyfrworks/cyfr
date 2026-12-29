@@ -211,6 +211,10 @@ const (
 	guest  = "guest"
 )
 
+// records is the folder among what is kept that a keeper has the record of each
+// person's disk in, and makes before there is any.
+const records = ".disks"
+
 // Make makes the home's network, its volumes and its key.
 func (l *Loci) Make(ctx context.Context, home store.Home) error {
 	if l.Image == "" {
@@ -439,12 +443,12 @@ func (l *Loci) turn(home store.Home, there bool) {
 func (l *Loci) sees(one *island) {
 	for wait := tryAgain; ; {
 		l.mu.Lock()
-		there, turns := one.there, one.turns
+		turns := one.turns
 		l.mu.Unlock()
 		last := l.isLast()
-		err := l.be(one, there)
+		err := l.be(one)
 		l.mu.Lock()
-		turned := one.turns != turns
+		there, turned := one.there, one.turns != turns
 		if !turned && (err == nil || last) {
 			one.busy = false
 			if err != nil {
@@ -479,14 +483,17 @@ func (l *Loci) isLast() bool {
 	}
 }
 
-func (l *Loci) be(one *island, there bool) error {
+// be has the island be as it is to be, by what was said last once nobody else is at
+// it: whoever was before this may have ended it for good, and looked at what it
+// left.
+func (l *Loci) be(one *island) error {
 	done, err := one.takes(l.ended)
 	if err != nil {
 		return err
 	}
 	defer done()
 	l.mu.Lock()
-	gone := one.gone
+	gone, there := one.gone, one.there
 	l.mu.Unlock()
 	if gone {
 		return nil
@@ -533,6 +540,42 @@ func (l *Loci) Kept(ctx context.Context, home store.Home) (string, error) {
 		return "", fmt.Errorf("what the home's programs keep: %w", err)
 	}
 	return volume.Mountpoint, nil
+}
+
+// Keeps is whether the home's programs keep anything: the volume of that has
+// something in it beside the folder a keeper makes for its own records, or has a
+// record there. It is asked of the disk. Of a home that is closed its Locus ends
+// first, which may keep something until then; of any other nothing is ended for it,
+// and there may be something a moment later.
+func (l *Loci) Keeps(ctx context.Context, home store.Home, closed bool) (bool, error) {
+	if !home.Island.Valid {
+		return false, nil
+	}
+	if closed {
+		done, err := l.of(home).takes(ctx)
+		if err != nil {
+			return false, err
+		}
+		defer done()
+		if err := l.stop(ctx, home); err != nil {
+			return false, fmt.Errorf("its Locus is there still: %w", err)
+		}
+	}
+	var volume struct{ Mountpoint string }
+	if err := gone(l.Engine.call(ctx, http.MethodGet, "/volumes/"+name(home, kept), nil, nil, &volume)); err != nil {
+		return false, fmt.Errorf("what the home's programs keep: %w", err)
+	}
+	if volume.Mountpoint == "" {
+		return false, nil
+	}
+	all, err := os.ReadDir(volume.Mountpoint)
+	if err == nil && len(all) == 1 && all[0].Name() == records && all[0].IsDir() {
+		all, err = os.ReadDir(filepath.Join(volume.Mountpoint, records))
+	}
+	if err != nil {
+		return false, fmt.Errorf("what the home's programs keep is not to be looked at: %w", err)
+	}
+	return len(all) > 0, nil
 }
 
 // found is a container of a home's.

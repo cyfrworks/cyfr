@@ -1,0 +1,615 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package transfer
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+// What happens between a look and what is written by it: the rows are those of a
+// node, and a test does something at the moment before or after one is written.
+
+type between struct {
+	Rows
+	// begins is called before a transfer is written down for the first time, and
+	// moved once one is in another state.
+	begins func()
+	moved  func(store.Transfer)
+	// moves may have one not be written in another state.
+	moves func(store.Transfer) error
+	// forgets has nothing be known of how far a home was.
+	forgets bool
+}
+
+func (r between) Generation(home string) (int64, error) {
+	if r.forgets {
+		return 0, nil
+	}
+	return r.Rows.Generation(home)
+}
+
+func (r between) Send(t store.Transfer, to ed25519.PublicKey) error {
+	r.begins()
+	return r.Rows.Send(t, to)
+}
+
+func (r between) Expect(home store.Home, t store.Transfer, from ed25519.PublicKey) error {
+	r.begins()
+	return r.Rows.Expect(home, t, from)
+}
+
+func (r between) MoveTransfer(t store.Transfer) error {
+	if r.moves != nil {
+		if err := r.moves(t); err != nil {
+			return err
+		}
+	}
+	err := r.Rows.MoveTransfer(t)
+	if err == nil && r.moved != nil {
+		r.moved(t)
+	}
+	return err
+}
+
+// An operator ends the trust in the other node after what it asked was read and
+// before anything is written: no transfer begins, on whichever side that is, and
+// the home is where it was. Else one node would hand over a home that the other
+// does not hear of.
+func TestTrustThatEndsAsATransferBeginsHasNoneBegin(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	ends := func(s *side, other string) func(Rows) Rows {
+		var once sync.Once
+		return func(rows Rows) Rows {
+			return between{Rows: rows, begins: func() {
+				once.Do(func() {
+					if err := s.rows.Untrust(other); err != nil {
+						t.Error(err)
+					}
+				})
+			}}
+		}
+	}
+	a.wraps, b.wraps = ends(a, b.key.ID()), ends(b, a.key.ID())
+	a.again()
+	b.again()
+	if _, err := a.Begin(t.Context(), home, b.key.ID(), false); !errors.Is(err, store.ErrUntrusted) || len(lettersIn(bucket)) != 0 {
+		t.Errorf("it goes: %v, and there is %q", err, lettersIn(bucket))
+	}
+	if err := a.rows.Trust(b.key.ID(), b.key.Public()); err != nil {
+		t.Fatal(err)
+	}
+	id := begins(t, a, b, home, false)
+	eventually(t, "the other trusts it no more", func() bool {
+		_, err := b.rows.Trusted(a.key.ID())
+		return errors.Is(err, store.ErrUntrusted)
+	}, b)
+	time.Sleep(5 * b.Listens)
+	if rows, err := b.rows.Homes(); err != nil || len(rows) != 0 || b.transfer(id).ID != "" {
+		t.Errorf("there is %+v, %v, by %+v", rows, err, b.transfer(id))
+	}
+	if state := a.transfer(id).State; state != store.TransferPreparing {
+		t.Errorf("it is %s", state)
+	}
+	a.is(host)
+	if err := b.rows.Trust(a.key.ID(), a.key.Public()); err != nil {
+		t.Fatal(err)
+	}
+	arrives(t, bucket, a, b, home, id, was)
+}
+
+// The bucket was put back to before the home's last opening, once the home had
+// closed: the claim there is one that the other node's teller refuses for good.
+// It is not handed over, and the transfer is abandoned as any is until then.
+func TestAHomeWhoseClaimWasPutBackIsNotHandedOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	// It is opened twice, so that there is an opening before the last.
+	if err := a.Node.Close(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	a.is(host)
+	free := holds(bucket, offers)
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferShipped)
+	old := claimOf(t, bucket, home)
+	last := old.Generation
+	old.Generation, old.At.Generation = last-1, last-1
+	text, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket.Put("group/homes/"+home+"/claim", text)
+	free()
+	eventually(t, "it is found out", func() bool { return strings.Contains(a.why(id), replica.ErrPutBack.Error()) }, a)
+	if claim := claimOf(t, bucket, home); claim.OfferedTo != "" || a.transfer(id).State != store.TransferShipped {
+		t.Errorf("it is %+v, by %+v", a.transfer(id), claim)
+	}
+	if err := a.Abandon(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	b.comes(id, store.TransferAbandoned)
+	b.gone(home)
+	// That the storage was put back is as plain as it was.
+	if claim := claimOf(t, bucket, home); claim.Generation != last-1 || claim.Owner != a.key.ID() {
+		t.Errorf("its claim is %+v", claim)
+	}
+}
+
+// hostd.db is a copy of another node's, whose transfers are of two nodes that this
+// one is not: none goes on, is answered, is abandoned or has anything of it taken
+// away, in whichever state it is.
+func TestATransferOfTwoOtherNodesIsNobodysHere(t *testing.T) {
+	t.Parallel()
+	bucket := replicatest.New(t)
+	s := at(t, bucket, hosttest.Root(t, ""), nil)
+	from, to := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	had := map[string]string{}
+	var rows []store.Transfer
+	for i, state := range []store.TransferState{
+		store.TransferPreparing, store.TransferDraining, store.TransferShipped, store.TransferHandedOff, store.TransferClaimed, store.TransferRouted, store.TransferDone, store.TransferAbandoned,
+	} {
+		row := store.Transfer{ID: drawn(), Home: "abcdefghijklmno" + string(rune('a'+i)), Host: host, From: from, To: to, State: state, KID: "kid", Predecessor: 7, Claimed: 8, Started: 1}
+		if err := s.rows.AddTransfer(row); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+		for _, kind := range kinds {
+			key := "group/transfers/" + row.ID + "/" + kind
+			had[key] = "what one of the two said"
+			bucket.Put(key, []byte(had[key]))
+		}
+	}
+	claims := watches(bucket)
+	s.again()
+	time.Sleep(10 * s.Listens)
+	for _, row := range rows {
+		if is := s.transfer(row.ID); is != row {
+			t.Errorf("it is %+v, and was %+v", is, row)
+		}
+		err := s.Abandon(t.Context(), row.ID)
+		if !row.State.Finished() && !errors.Is(err, errOthers) || err == nil {
+			t.Errorf("one that is %s is abandoned: %v", row.State, err)
+		}
+		if why := s.why(row.ID); (why == "") != row.State.Finished() {
+			t.Errorf("one that is %s is so since %q", row.State, why)
+		}
+	}
+	for key, text := range had {
+		if is := bucket.Get(key); string(is) != text {
+			t.Errorf("%s is %q", key, is)
+		}
+	}
+	if len(claims.said) != 0 || len(lettersIn(bucket)) != len(had) {
+		t.Errorf("it said %q", claims.said)
+	}
+}
+
+// That a home does not come is heard before it was asked a place for, as it may
+// be: what asks for that comes later, also to a node that was started again, and
+// has none by it. It is refused, as whoever asks is told.
+func TestAPlaceThatIsAskedForTooLateIsNotGiven(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	id := drawn()
+	speaks(t, bucket, a, b.key.ID(), id, abandon, said{Home: home, Host: host})
+	eventually(t, "it is heard", func() bool { return len(lettersIn(bucket)) == 0 }, b)
+	late := func(what, id, host string, had int) {
+		t.Helper()
+		if row := b.transfer(id); row.State != store.TransferAbandoned || row.Home != home || row.Host != host || row.From != a.key.ID() || row.To != b.key.ID() {
+			t.Errorf("%s: it is written down as %+v", what, row)
+		}
+		b.again()
+		speaks(t, bucket, a, b.key.ID(), id, prepare, said{Home: home, Host: host, Bytes: 1})
+		eventually(t, what+": it is refused", func() bool { return slices.Contains(lettersIn(bucket), "group/transfers/"+id+"/"+refused) }, b)
+		time.Sleep(3 * b.Listens)
+		if row := b.transfer(id); row.State != store.TransferAbandoned {
+			t.Errorf("%s: it is %+v by then", what, row)
+		}
+		if rows, err := b.rows.Homes(); err != nil || len(rows) != had {
+			t.Errorf("%s: there is %+v, %v", what, rows, err)
+		}
+	}
+	late("abandoned", id, host, 0)
+	// Nor by one that was refused, once why was heard and taken away, though there
+	// is a place by then.
+	const taken = "taken.example"
+	there, err := b.Create(t.Context(), taken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = drawn()
+	speaks(t, bucket, a, b.key.ID(), id, prepare, said{Home: home, Host: taken, Bytes: 1})
+	eventually(t, "it is refused", func() bool { return b.transfer(id).State == store.TransferAbandoned }, b)
+	time.Sleep(3 * b.Listens)
+	if said := lettersIn(bucket); !slices.Contains(said, "group/transfers/"+id+"/"+refused) {
+		t.Errorf("why is taken away before it was heard: %q", said)
+	}
+	if err := errors.Join(b.Node.Remove(t.Context(), there), a.host.Group.(*replica.Group).Letters().Delete(t.Context(), id, kinds...)); err != nil {
+		t.Fatal(err)
+	}
+	late("refused", id, taken, 0)
+}
+
+// Whoever reads that a transfer was given up reads why, from the very moment that
+// it is written down.
+func TestWhyATransferWasGivenUpIsThereAsSoonAsThatIs(t *testing.T) {
+	t.Parallel()
+	_, a, b, home := two(t)
+	whys := make(chan string, 8)
+	a.wraps = func(rows Rows) Rows {
+		return between{Rows: rows, begins: func() {}, moved: func(row store.Transfer) {
+			if row.State == store.TransferAbandoned {
+				whys <- a.why(row.ID)
+			}
+		}}
+	}
+	a.again()
+	if _, err := b.Create(t.Context(), host); err != nil {
+		t.Fatal(err)
+	}
+	begins(t, a, b, home, false)
+	if why := <-whys; !strings.Contains(why, "another home has this name") {
+		t.Errorf("it was given up since %q", why)
+	}
+}
+
+// What the other node refused is taken away before what asked it: whichever of
+// the two this node ends between, the rest goes too.
+func TestARefusalIsNotLeftBehind(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	if _, err := b.Create(t.Context(), host); err != nil {
+		t.Fatal(err)
+	}
+	// Of all that is to be taken away the first is, and nothing after it.
+	var mu sync.Mutex
+	gone := 0
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if method == "DELETE" && strings.HasPrefix(key, letters) {
+			gone++
+			return gone > 1
+		}
+		return false
+	})
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferAbandoned)
+	eventually(t, "the first is gone", func() bool { mu.Lock(); defer mu.Unlock(); return gone > 1 }, a)
+	a.again()
+	free()
+	eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+}
+
+// refusing is a home that the other node does not take, since another has its name
+// there, and what has that not be so any more.
+func refusing(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home string, room func()) {
+	t.Helper()
+	bucket, a, b, home = two(t)
+	there, err := b.Create(t.Context(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bucket, a, b, home, func() {
+		t.Helper()
+		if err := b.Node.Remove(t.Context(), there); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// stays fails unless the home is here as it was, and the other node has none of it
+// and took it for refused.
+func stays(t *testing.T, a, b *side, home, id string) {
+	t.Helper()
+	a.comes(id, store.TransferAbandoned)
+	b.comes(id, store.TransferAbandoned)
+	a.is(host)
+	b.gone(home)
+}
+
+// The other node said no and did not hear that this arrived. It is no all the same:
+// once the first has taken all away, what it asked is said again, with room for the
+// home by then, and the home does not come.
+func TestARefusalThatNobodyHeardOfIsOneAllTheSame(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home, room := refusing(t)
+	var asked []byte
+	bucket.Loses(func(key string, text []byte) bool {
+		if strings.HasSuffix(key, "/"+prepare) {
+			asked = slices.Clone(text)
+		}
+		return strings.HasSuffix(key, "/"+refused)
+	})
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferAbandoned)
+	if why := a.why(id); !strings.Contains(why, "another home has this name") {
+		t.Errorf("it was given up since %q", why)
+	}
+	eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	bucket.Loses(nil)
+	room()
+	b.again()
+	bucket.Put("group/transfers/"+id+"/"+prepare, asked)
+	eventually(t, "nothing is left of what was said again", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	stays(t, a, b, home, id)
+}
+
+// What said no arrives late, when there is room for the home: it was no from the
+// moment that it was decided, and no yes is said between.
+func TestARefusalThatIsLateDoesNotMeetAnAcceptance(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home, room := refusing(t)
+	first := make(chan []byte, 1)
+	free := holds(bucket, func(method, key string, text []byte) bool {
+		if !puts(refused)(method, key, text) {
+			return false
+		}
+		select {
+		case first <- slices.Clone(text):
+		default:
+		}
+		return true
+	})
+	id := begins(t, a, b, home, false)
+	late := <-first
+	room()
+	time.Sleep(5 * b.Listens)
+	if row := b.transfer(id); row.State != store.TransferAbandoned || slices.Contains(lettersIn(bucket), "group/transfers/"+id+"/"+importKey) {
+		t.Errorf("it comes after all: %+v, and there is %q", row, lettersIn(bucket))
+	}
+	if state := a.transfer(id).State; state != store.TransferPreparing {
+		t.Errorf("it is %s before it heard", state)
+	}
+	free()
+	stays(t, a, b, home, id)
+	eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	// And once more, after all of it was taken away.
+	bucket.Put("group/transfers/"+id+"/"+refused, late)
+	eventually(t, "nothing is left of what came late", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	stays(t, a, b, home, id)
+}
+
+// The other node ended after it had written down that it does not take the home,
+// and before it said so. It says so once it is there again, though it does not know
+// why any more.
+func TestARefusalIsSaidByTheNextNode(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home, room := refusing(t)
+	free := holds(bucket, puts(refused))
+	id := begins(t, a, b, home, false)
+	b.comes(id, store.TransferAbandoned)
+	if why := b.why(id); !strings.Contains(why, "another home has this name") {
+		t.Errorf("there it is refused since %q", why)
+	}
+	b.stops()
+	free()
+	if state := a.transfer(id).State; state != store.TransferPreparing {
+		t.Errorf("it is %s before it heard", state)
+	}
+	b.starts()
+	a.comes(id, store.TransferAbandoned)
+	if why := a.why(id); !strings.Contains(why, before) {
+		t.Errorf("it was given up since %q", why)
+	}
+	room()
+	stays(t, a, b, home, id)
+	eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+}
+
+// That a transfer was given up is not written, and what comes of it is another
+// thing: the home goes all the way, or its operator has it stay. Why it was to be
+// given up is nobody's to read then.
+func TestWhyATransferWasNotGivenUpAfterAllIsForgotten(t *testing.T) {
+	t.Parallel()
+	for _, goes := range []bool{true, false} {
+		t.Run(map[bool]string{true: "it goes", false: "it stays by another's word"}[goes], func(t *testing.T) {
+			t.Parallel()
+			bucket := replicatest.New(t)
+			var keeps, failed atomic.Bool
+			a := at(t, bucket, hosttest.Root(t, ""), func(_ *homes.Config, h *homes.Host) {
+				h.Islands = islands{keeps: func() (bool, error) { return keeps.Load(), nil }}
+			})
+			b := at(t, bucket, hosttest.Root(t, ""), nil)
+			trusts(t, a, b)
+			home := a.makes(host)
+			was := a.is(host)
+			var free func()
+			a.wraps = func(rows Rows) Rows {
+				return between{Rows: rows, begins: func() {}, moves: func(row store.Transfer) error {
+					if row.State != store.TransferAbandoned || failed.Swap(true) {
+						return nil
+					}
+					keeps.Store(false)
+					if !goes {
+						free = holds(bucket, puts(bundle)) // It waits there for its operator.
+					}
+					return errors.New("the disk is full")
+				}}
+			}
+			a.again()
+			let := holds(bucket, puts(importKey))
+			id := begins(t, a, b, home, false)
+			b.comes(id, store.TransferPreparing)
+			keeps.Store(true)
+			let()
+			if goes {
+				arrives(t, bucket, a, b, home, id, was)
+			} else {
+				a.comes(id, store.TransferDraining)
+				if err := a.Abandon(t.Context(), id); err != nil {
+					t.Error(err)
+				}
+				free()
+				b.comes(id, store.TransferAbandoned)
+			}
+			if why := a.why(id); !failed.Load() || why != "" {
+				t.Errorf("it is %s since %q", a.transfer(id).State, why)
+			}
+		})
+	}
+}
+
+// The storage was put back to the middle of the home's last opening, and the
+// transfer is abandoned: the claim says still that the home was open, so the next
+// transfer has the home send what the storage lacks before it goes.
+func TestAHomeThatStaysIsNotTakenForSent(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	free := holds(bucket, offers)
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferShipped)
+	middle := claimOf(t, bucket, home)
+	middle.Open = true
+	restores(t, bucket, middle)
+	free()
+	eventually(t, "it waits", func() bool { return strings.Contains(a.why(id), replica.ErrUnsettled.Error()) }, a)
+	if err := a.Abandon(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if claim := claimOf(t, bucket, home); !claim.Open || claim.Generation != middle.Generation {
+		t.Errorf("its claim is %+v", claim)
+	}
+	b.comes(id, store.TransferAbandoned)
+	last := a.transfer(id).Predecessor
+	id = begins(t, a, b, home, false)
+	arrives(t, bucket, a, b, home, id, was)
+	if row := a.transfer(id); row.Predecessor <= last {
+		t.Errorf("it went by opening %d with nothing sent since %d", row.Predecessor, last)
+	}
+}
+
+// restores has the storage say that of the home's claim, whoever wrote it when.
+func restores(t *testing.T, bucket *replicatest.Bucket, claim replica.Claim) {
+	t.Helper()
+	text, err := json.Marshal(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket.Put("group/homes/"+claim.Home+"/claim", text)
+}
+
+// The home was on the other node before and came back. The storage is put back to
+// then while the home goes there again: what it says is of the first time, and has
+// neither node take the home for handed over now.
+func TestWhatTheStorageSaidTheFirstTimeIsNotHeededTheSecond(t *testing.T) {
+	t.Parallel()
+	for what, of := range map[string]func(a, b string, claim replica.Claim) bool{
+		"its claim there": func(_, b string, claim replica.Claim) bool {
+			return claim.Owner == b && claim.OfferedTo == "" && !claim.Open
+		},
+		"the offer it had by": func(a, b string, claim replica.Claim) bool { return claim.Owner == a && claim.OfferedTo == b },
+	} {
+		for when, one := range map[string]struct {
+			refuses  func(method, key string, text []byte) bool
+			from, to store.TransferState
+		}{
+			"before it is handed over": {offers, store.TransferShipped, store.TransferPreparing}, "after": {puts(handedOff), store.TransferHandedOff, store.TransferPreparing},
+		} {
+			t.Run(what+", "+when, func(t *testing.T) {
+				t.Parallel()
+				bucket, a, b, home := two(t)
+				claims := watches(bucket)
+				arrives(t, bucket, a, b, home, begins(t, a, b, home, false), a.is(host))
+				arrives(t, bucket, b, a, home, begins(t, b, a, home, false), b.is(host))
+				was := a.is(host)
+				claims.mu.Lock()
+				i := slices.IndexFunc(claims.all, func(claim replica.Claim) bool { return of(a.key.ID(), b.key.ID(), claim) })
+				old := claims.all[i]
+				claims.mu.Unlock()
+				free := holds(bucket, one.refuses)
+				id := begins(t, a, b, home, false)
+				a.comes(id, one.from)
+				now := claimOf(t, bucket, home)
+				restores(t, bucket, old)
+				free()
+				waits := a
+				if one.from == store.TransferHandedOff {
+					waits = b
+				}
+				eventually(t, "it is found out", func() bool { return strings.Contains(waits.why(id), replica.ErrPutBack.Error()) }, a, b)
+				if one.from == store.TransferShipped {
+					if err := a.Abandon(t.Context(), id); !errors.Is(err, replica.ErrPutBack) || errors.Is(err, replica.ErrHanded) {
+						t.Errorf("it is abandoned: %v", err)
+					}
+				}
+				if from, to := a.transfer(id).State, b.transfer(id).State; from != one.from || to != one.to || claimOf(t, bucket, home).Write != old.Write {
+					t.Errorf("it is %s and %s, by %+v", from, to, claimOf(t, bucket, home))
+				}
+				a.refuses("nobody has it by that")
+				b.refuses("nobody has it by that")
+				// Put right, it goes on.
+				restores(t, bucket, now)
+				arrives(t, bucket, a, b, home, id, was)
+			})
+		}
+	}
+}
+
+// The same while the home is draining, where nothing of this transfer was handed
+// over yet: it is not abandoned by what the storage said then, nor taken for handed
+// over, though this node may not know how far the home was. Put right, it goes on.
+func TestATransferThatDrainsIsNotTakenForHandedOver(t *testing.T) {
+	t.Parallel()
+	for what, of := range map[string]func(a, b string, claim replica.Claim) bool{
+		"its claim there": func(_, b string, claim replica.Claim) bool {
+			return claim.Owner == b && claim.OfferedTo == "" && !claim.Open
+		},
+		"the offer it had by": func(a, b string, claim replica.Claim) bool { return claim.Owner == a && claim.OfferedTo == b },
+	} {
+		for _, forgets := range []bool{false, true} {
+			t.Run(what+map[bool]string{true: ", with nothing known of the last opening"}[forgets], func(t *testing.T) {
+				t.Parallel()
+				bucket, a, b, home := two(t)
+				claims := watches(bucket)
+				arrives(t, bucket, a, b, home, begins(t, a, b, home, false), a.is(host))
+				arrives(t, bucket, b, a, home, begins(t, b, a, home, false), b.is(host))
+				was := a.is(host)
+				claims.mu.Lock()
+				i := slices.IndexFunc(claims.all, func(claim replica.Claim) bool { return of(a.key.ID(), b.key.ID(), claim) })
+				old := claims.all[i]
+				claims.mu.Unlock()
+				a.wraps = func(rows Rows) Rows { return between{Rows: rows, begins: func() {}, forgets: forgets} }
+				a.again()
+				free := holds(bucket, puts(bundle))
+				id := begins(t, a, b, home, false)
+				a.comes(id, store.TransferDraining)
+				now := claimOf(t, bucket, home)
+				restores(t, bucket, old)
+				for range 2 {
+					if err := a.Abandon(t.Context(), id); !errors.Is(err, replica.ErrPutBack) || errors.Is(err, replica.ErrHanded) {
+						t.Errorf("it is abandoned: %v", err)
+					}
+				}
+				if row := a.transfer(id); row.State != store.TransferDraining || claimOf(t, bucket, home).Write != old.Write {
+					t.Errorf("it is %+v, by %+v", row, claimOf(t, bucket, home))
+				}
+				a.refuses("nobody has it by that")
+				restores(t, bucket, now)
+				if forgets {
+					a.again()
+				}
+				free()
+				arrives(t, bucket, a, b, home, id, was)
+			})
+		}
+	}
+}
