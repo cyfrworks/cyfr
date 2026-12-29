@@ -9,10 +9,11 @@
 //
 // A request is POST Route, its body {"v": 2, "after": rev} within
 // MaxRequestBytes, signed in macenvelope.AuthHeader as Prima.MacEnvelope
-// signs: the prefix cyfr-locus/v1/SERVICE/pool, the kind pool, the field
-// ts within WindowMs of the listener's clock, and the body's hash, under
-// the service's pool key, derived over the same label from the key the
-// service holds (HeldPoolKey). No nonce is kept: the call reads only. The
+// signs: the prefix cyfr-locus/v1/SERVICE/pool, the kind pool, the fields home,
+// whose request it is, and ts within WindowMs of the listener's clock, and the
+// body's hash, under that home's pool key at the service, derived over the same
+// label from the key the service holds of the home (HeldPoolKey). The report is
+// of that home alone. No nonce is kept: the call reads only. The
 // answer is {"v": 2, "report": report}, plain.
 package locuspool
 
@@ -22,6 +23,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
@@ -47,6 +49,8 @@ var (
 	// ErrBadMAC is a header whose MAC is not the service's pool key's, or
 	// a body that is not the one its header hashed.
 	ErrBadMAC = macenvelope.ErrBadMAC
+	// ErrUnknownHome is a header of a home that is not known here.
+	ErrUnknownHome = errors.New("unknown_home")
 	// ErrVersion is a request body at another version, or at none: read
 	// before anything else of it.
 	ErrVersion = errors.New("version")
@@ -65,15 +69,30 @@ func envelope(service string) macenvelope.Envelope {
 	return macenvelope.Envelope{
 		Prefix: macenvelope.Label(service) + "/pool",
 		Kind:   "pool",
-		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}},
+		Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}},
 	}
 }
 
-// HeldPoolKey is service's pool key, derived over its pool label from the
-// key the service holds: the runtime's worker key, the builds service's
-// request key (as Prima.LocusPool.pool_key/2 derives it).
+// HeldPoolKey is a home's pool key at service, derived over its pool label from
+// the key the service holds of the home: at builds its request key (as
+// Prima.LocusPool.pool_key/2 derives it).
 func HeldPoolKey(service string, held macenvelope.Key) macenvelope.Key {
 	return macenvelope.Derive(held, envelope(service).Prefix)
+}
+
+// HomeOf is the home a request's header says it is of, which nothing vouches
+// for before VerifyHeader does with that home's key, and VerifyHeader's error of
+// a header that is no such request's whatever the key.
+func HomeOf(service, header string, now int64) (string, error) {
+	p, err := envelope(service).ReadAt(header, now, WindowMs)
+	if err != nil {
+		return "", err
+	}
+	home := p.Message["home"].(string)
+	if !locusstream.HomeID(home) {
+		return "", macenvelope.ErrMalformed
+	}
+	return home, nil
 }
 
 // VerifyHeader is the body hash a request's header names, once the header
@@ -391,7 +410,7 @@ const (
 func (r Refusal) Status() (status int, code string, ok bool) {
 	switch r.Stage {
 	case Unauthorized:
-		for _, e := range []error{macenvelope.ErrUnknownVersion, macenvelope.ErrMalformed, ErrOutsideWindow, ErrBadMAC} {
+		for _, e := range []error{macenvelope.ErrUnknownVersion, macenvelope.ErrMalformed, ErrOutsideWindow, ErrUnknownHome, ErrBadMAC} {
 			if errors.Is(r.Reason, e) {
 				return 401, e.Error(), true
 			}

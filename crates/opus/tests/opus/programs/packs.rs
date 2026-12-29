@@ -201,12 +201,12 @@ async fn a_program_is_not_run_without_a_scroll_that_is_in_use() {
     let folder = Folder::new();
     let backends = FakeBackends::serve().await;
     FakeBrain::plays(&backends, COMMAND);
-    let at = backends.endpoint();
+    let at = backends.address();
     let home = Home::within(&folder, backends, at).await;
     home.signs_for(&thinker(), false).await;
     home.has_scrolls(&[(SUMS, &[SKILL])]).await;
     let backends = home.gives_up().await;
-    let at = backends.endpoint();
+    let at = backends.address();
     let gone = "UPDATE blobs SET state = 'dropping'";
     arca::testkit::by_hand(&folder, gone);
     let home = Home::within(&folder, backends, at).await;

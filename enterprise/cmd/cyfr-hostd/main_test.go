@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,8 +29,6 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -105,7 +102,9 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"the machine's own users": with("--first-user", "0"), "no users": with("--last-user", "20000"),
 		"a user that would be root":    with("--first-user", "4294967296", "--last-user", "4294987296"),
 		"a user that would be another": with("--first-user", "4294987296", "--last-user", "4295027295"),
-		"a last user past the last":    with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
+		"users that are a Locus's":     with("--first-user", "40001", "--last-user", "49999"), "one of a Locus's": with("--first-user", "49999"),
+		"users around a Locus's":    with("--first-user", "1000"),
+		"a last user past the last": with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
 		"a bucket of no region": with(bucket[:2:2]...), "one with no key": with(bucket[:4:4]...), "a key and no bucket": with(bucket[4:]...),
 		"a key from here": with(append(bucket[:4:4], "--replica-credentials", "bucket.env")...), "a bucket that is none": with(append(bucket[2:6:6], "--replica-bucket", "a/b")...),
 		"a storage that is reached in the clear": with(append(bucket, "--replica-endpoint", "http://s3.example")...), "one with a path": with(append(bucket, "--replica-endpoint", "https://s3.example/homes")...),
@@ -675,27 +674,27 @@ func TestASnapshotIsWhole(t *testing.T) {
 	d.ends(d.terminate)
 }
 
-// A snapshot has no key of a home's Locus, and the node that it is put back on
-// may give none: what its programs keep is a part of the next snapshot all the
-// same, and goes with the home.
-func TestWhatAHomeHadOfALocusIsKnownAfterARestore(t *testing.T) {
-	root, engine := daemons(t), locustest.New(t)
-	with := []string{"--engine", engine.Socket, "--locus", "cyfr-locus", "--locus-profiles", locustest.Profiles(t)}
-	d := must(t, root, with...)
+// A snapshot has nothing that a Locus knows a home by, and the node that it is
+// put back on may give its homes none: what a home's programs keep is a part of
+// the next snapshot all the same, and goes with the home.
+func TestWhatAHomeKeptInALocusIsKnownAfterARestore(t *testing.T) {
+	root := daemons(t)
+	d := must(t, root, "--locus", "locus.example")
 	id, _ := creates(t, root, "home.example")
 	d.ends(d.terminate)
+	kept := programsKept(t, root, id)
 	// All that no path of `node parts` is of.
-	for _, name := range []string{filepath.Join("homes", id, "locus"), filepath.Join("homes", id, "run"), "settings.json"} {
+	for _, name := range []string{"locus/homes", "locus/public", filepath.Join("homes", id, "run"), "settings.json"} {
 		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
-	d = must(t, root, with[:2]...)
+	d = must(t, root)
 	d.ends(d.terminate)
 	parts := func() {
 		t.Helper()
-		if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "programs  /var/lib/volumes/cyfr-"+id+"-homes") {
+		if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "programs  "+kept) {
 			t.Errorf("a snapshot is of\n%s", parts)
 		}
 	}
@@ -703,13 +702,24 @@ func TestWhatAHomeHadOfALocusIsKnownAfterARestore(t *testing.T) {
 	does(t, root, "node", "unbar")
 	t.Setenv("CYFR_RESTORE_INCOMPLETE", "")
 	parts()
-	d = must(t, root, with[:2]...)
+	d = must(t, root)
 	creates(t, root, "never.example")
 	does(t, root, "home", "remove", id, "--yes")
-	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
-		t.Errorf("there are %d networks and %d volumes", networks, volumes)
+	if _, err := os.Lstat(kept); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("what its programs kept: %v", err)
 	}
 	d.ends(d.terminate)
+}
+
+// programsKept has the home's programs have kept something, and is the folder of it.
+func programsKept(t *testing.T, root, id string) string {
+	t.Helper()
+	kept := filepath.Join(root, "locus", "private", "kept", id)
+	disk := filepath.Join(kept, strings.Repeat("0a", 32))
+	if err := errors.Join(os.MkdirAll(disk, 0o700), os.WriteFile(filepath.Join(disk, "note"), []byte("kept"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return kept
 }
 
 // A lease that another opening may have is not forgotten by a node that ends,
@@ -826,9 +836,8 @@ func TestADaemonThatCannotBeginSaysWhy(t *testing.T) {
 		args []string
 		says string
 	}{
-		"no profile":     {[]string{"--locus", "cyfr-locus", "--locus-profiles", "/none"}, "/none/"},
+		"no such folder": {[]string{"--locus", "10.0.0.2", "--locus-dir", "/none/locus"}, "/none/locus"},
 		"no certificate": {[]string{"--mode", "terminate", "--tls-certificate", "/none/c", "--tls-key", "/none/k"}, "/none/c"},
-		"no such net":    {[]string{"--locus-net", "8.8.0.0/16"}, "8.8.0.0/16"},
 	} {
 		_, err := starts(t, root, one.args...)
 		var ended *exec.ExitError
@@ -983,106 +992,145 @@ func TestWhatIsWrittenDownIsTheDaemonsOwn(t *testing.T) {
 	}
 }
 
-// What a home has of a Locus is made with it and goes with it, and what an
-// earlier node left running is ended by the next. The engine here runs nothing:
-// test/boot.sh --locus has the rest.
-func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
+// The node's Locus knows a home by a credential of that opening's own, for as long
+// as the home is open, and by nothing that is written down elsewhere. What an
+// earlier node left it to know, it knows no more. test/boot.sh --locus has a real
+// one.
+func TestTheNodesLocusKnowsAHomeWhileItIsOpen(t *testing.T) {
 	t.Parallel()
-	root, engine := daemons(t), locustest.New(t)
-	with := []string{"--locus", "cyfr-locus", "--locus-profiles", locustest.Profiles(t), "--engine", engine.Socket}
+	root := daemons(t)
+	with := []string{"--locus", "locus.example"}
 	d := must(t, root, with...)
 	id, _ := creates(t, root, "home.example")
-	if networks, volumes := engine.Kept(); networks != 1 || volumes != 3 {
-		t.Errorf("there are %d networks and %d volumes", networks, volumes)
-	}
-	var known struct{ Secret string }
-	text, err := os.ReadFile(filepath.Join(root, "homes", id, "locus", "homes", id+".json"))
-	if err := errors.Join(err, json.Unmarshal(text, &known)); err != nil || known.Secret == "" {
-		t.Fatalf("its Locus knows it by %q, %v", known.Secret, err)
-	}
-	if _, status := d.ask("home.example"); status != http.StatusOK {
-		t.Errorf("it answered %d", status)
-	}
-	if said := d.ends(d.terminate); strings.Contains(said, known.Secret) || strings.Contains(said, "a home opens without a Locus") {
-		t.Errorf("it wrote down\n%s", said)
-	}
-	leaves := func() {
+	knows := func(id string) (secret string) {
 		t.Helper()
-		earlier, err := locus.New(locus.Config{
-			Engine: locus.Engine{Socket: engine.Socket}, Image: "cyfr-locus", Net: netip.MustParsePrefix("10.212.0.0/16"), Log: slog.New(slog.DiscardHandler),
-		})
-		if err != nil {
-			t.Fatal(err)
+		text, err := os.ReadFile(filepath.Join(root, "locus", "homes", id+".json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return ""
 		}
-		earlier.Begin(rows(t, root)["home.example"])
-		eventually(t, "its Locus runs", func() bool { return len(engine.Containers()) == 2 })
-		_ = earlier.Settle(t.Context())
+		var known struct{ Secret string }
+		if err := errors.Join(err, json.Unmarshal(text, &known)); err != nil || known.Secret == "" {
+			t.Fatalf("its Locus knows it by %q, %v", text, err)
+		}
+		return known.Secret
 	}
-	leaves()
-	d = must(t, root, with...)
-	eventually(t, "it is ended", func() bool { return len(engine.Containers()) == 0 })
-	d.ends(d.terminate)
-	// One that is there still as the node ends is said, by whoever ends it.
-	leaves()
-	engine.Fail("POST /containers/", 1_000)
-	d = must(t, root, with...)
-	refuses(t, root, "were not ended", "node", "stop")
-	<-d.said
-	if err := d.cmd.Wait(); err == nil {
-		t.Error("it ended as if nothing was left")
+	if knows(id) != "" {
+		t.Error("a home that was never open is known")
 	}
-	engine.Fail("POST /containers/", 0)
-	// What is asked for is done all the same where nobody serves, and said.
-	engine.Fail("GET /containers/json", 1_000)
-	out, said, exit := types(t, root, "home", "setup-link", id)
-	if exit != operator.Done || !strings.HasPrefix(out, "CYFR_SETUP_LINK=") || !strings.Contains(said, "were not ended") {
-		t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
+	var had []string
+	for range 2 {
+		is, status := d.ask("home.example")
+		if status != http.StatusOK || is.Locus != "locus.example:4200" || is.Builds != "locus.example:4100" || is.Backends != "locus.example:4101" {
+			t.Errorf("it answered %d, and is told of %q, %q and %q", status, is.Locus, is.Builds, is.Backends)
+		}
+		had = append(had, knows(id))
+		does(t, root, "home", "close", id)
+		if knows(id) != "" {
+			t.Error("a home that has closed is known still")
+		}
 	}
-	refuses(t, root, "Locus", "node", "parts")
-	refuses(t, root, "were not ended", "node", "stop")
-	engine.Fail("GET /containers/json", 0)
-	does(t, root, "home", "remove", id, "--yes")
-	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 || len(engine.Containers()) != 0 {
-		t.Errorf("there are %d networks and %d volumes, and %v", networks, volumes, engine.Containers())
+	if had[0] == "" || had[0] == had[1] {
+		t.Error("two openings are known by one credential")
 	}
-	// An engine that is not there is in no home's way, but for a new one.
-	d = must(t, root, append(slices.Clone(with), "--engine", "/none")...)
-	refuses(t, root, "/none", "home", "create", "--address", "https://home.example")
-	d.ends(d.terminate)
+	d.ask("home.example")
+	had = append(had, knows(id))
+	d.kill()
+	if knows(id) != had[2] {
+		t.Error("a daemon that is killed took it away")
+	}
+	const other = "qrstuvwxyz234567"
+	if err := os.WriteFile(filepath.Join(root, "locus", "homes", other+".json"), []byte("{}"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	// Whether its homes have one or not.
+	next := must(t, root)
+	if knows(id) != "" || knows(other) != "" {
+		t.Error("the next node leaves homes known that are not open")
+	}
+	if is, _ := next.ask("home.example"); is.Locus != "" || knows(id) != "" {
+		t.Errorf("it is told that its Locus is at %q", is.Locus)
+	}
+	for _, said := range []string{next.ends(next.terminate), <-d.said} {
+		for _, secret := range had {
+			if strings.Contains(said, secret) {
+				t.Errorf("it wrote down\n%s", said)
+			}
+		}
+	}
 }
 
-// Whether homes have a Locus may change with each start of the node: what one
-// has kept or left of it is found all the same, and what one never had is not
-// missed.
-func TestWhatAHomeHasOfALocusIsFoundHoweverTheNodeIsStarted(t *testing.T) {
+// A home that is due wakes as its node begins, and is given its credential then.
+// What an earlier node left is swept before that, half written ones among it, or
+// the home's own may go with it.
+func TestNoHomeWakesBeforeItsLocusIsSwept(t *testing.T) {
 	t.Parallel()
-	root, engine, profiles := daemons(t), locustest.New(t), locustest.Profiles(t)
-	without := []string{"--engine", engine.Socket}
-	with := append([]string{"--locus", "cyfr-locus", "--locus-profiles", profiles}, without...)
-	d := must(t, root, without...)
-	never, _ := creates(t, root, "never.example")
-	before, _ := creates(t, root, "before.example")
-	d.ends(d.terminate)
-	d = must(t, root, with...)
-	id, _ := creates(t, root, "with.example")
-	for _, host := range []string{"before.example", "with.example"} {
-		if _, status := d.ask(host); status != http.StatusOK {
-			t.Errorf("%s answered %d", host, status)
-		}
+	root := daemons(t)
+	with := []string{"--locus", "locus.example"}
+	d := must(t, root, with...)
+	id, _ := creates(t, root, "home.example")
+	due := time.Now().Add(500 * time.Millisecond)
+	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s/rest?next_wake=%d", d.address, due.UnixMilli()), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	request.Host, request.Close = "home.example", true
+	got, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Body.Close()
+	does(t, root, "home", "close", id)
+	d.kill()
+	was := rows(t, root)["home.example"]
+	if was.State != store.Closed || was.NextWake.V != due.UnixMilli() {
+		t.Fatalf("it is left as %+v", was)
+	}
+	time.Sleep(time.Until(due))
+	// What cannot be swept ends the node as it begins.
+	stays := filepath.Join(root, "locus", "homes", "qrstuvwxyz234567.json.new")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := starts(t, root, with...); err == nil {
+		t.Errorf("it serves:\n%s", next.ends(next.terminate))
+	}
+	if is := rows(t, root)["home.example"]; is.State != store.Closed || is.Activation != was.Activation {
+		t.Errorf("it was opened: %+v, and was %+v", is, was)
+	}
+	if err := os.RemoveAll(stays); err != nil {
+		t.Fatal(err)
+	}
+	next := must(t, root, with...)
+	eventually(t, "it wakes", func() bool { return strings.Contains(does(t, root, "home", "list"), "home.example  open") })
+	if _, err := os.Lstat(filepath.Join(root, "locus", "homes", id+".json")); err != nil {
+		t.Errorf("its Locus does not know it: %v", err)
+	}
+	next.ends(next.terminate)
+}
+
+// Whether homes have a Locus may change with each start of the node: what the
+// programs of one have kept is found all the same, and what one never had is not
+// missed.
+func TestWhatAHomeKeepsIsFoundHoweverTheNodeIsStarted(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	never, _ := creates(t, root, "never.example")
+	id, _ := creates(t, root, "with.example")
 	d.ends(d.terminate)
-	for _, args := range [][]string{with, without} {
+	kept := programsKept(t, root, id)
+	for _, args := range [][]string{{"--locus", "10.0.0.2"}, nil} {
 		d = must(t, root, args...)
 		d.ends(d.terminate)
-		if parts := does(t, root, "node", "parts"); strings.Count(parts, "programs") != 1 || !strings.Contains(parts, "cyfr-"+id+"-homes") {
+		if parts := does(t, root, "node", "parts"); strings.Count(parts, "programs") != 1 || !strings.Contains(parts, kept) {
 			t.Errorf("with %q a snapshot is of\n%s", args, parts)
 		}
 	}
-	for _, id := range []string{never, before, id} {
+	for _, id := range []string{never, id} {
 		does(t, root, "home", "remove", id, "--yes")
 	}
-	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
-		t.Errorf("there are %d networks and %d volumes", networks, volumes)
+	if left, err := os.ReadDir(filepath.Dir(kept)); err != nil || len(left) != 0 {
+		t.Errorf("there is %v, %v", left, err)
 	}
 }
 

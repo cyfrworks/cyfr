@@ -8,12 +8,17 @@ import (
 	"math/bits"
 	"slices"
 	"time"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // The counters' numbers, each Prima.LocusPool's (its counters), which
 // contracts/vectors/locus_pool.json carries to this package's test.
 const (
-	// MaxCounters is the most counters the keeper holds at once.
+	// MaxCounters is the most counters the keeper holds at once, of every home
+	// together. At the most a new one takes the place of one of the home that has
+	// the most of them (counters.room), so no home's are many enough to keep
+	// another's from being counted.
 	MaxCounters = 16384
 	// ReportCounters is the most counters one report carries.
 	ReportCounters = 256
@@ -87,14 +92,17 @@ type counters struct {
 	// max is the most counters held, MaxCounters but in a test.
 	max  int
 	held map[counterKey]*counter
-	revs map[string]uint64
+	// homes is how many of them are each home's, by its id, "" for nobody's and
+	// for those of a keeper that runs for no home.
+	homes map[string]int
+	revs  map[string]uint64
 	// uncounted is how many uses went uncounted since the boot, with every
 	// counter held and none of them free to go.
 	uncounted uint64
 }
 
 func newCounters() counters {
-	return counters{max: MaxCounters, held: map[counterKey]*counter{}, revs: map[string]uint64{}}
+	return counters{max: MaxCounters, held: map[counterKey]*counter{}, homes: map[string]int{}, revs: map[string]uint64{}}
 }
 
 func dayOf(now time.Time) string { return now.UTC().Format(time.DateOnly) }
@@ -104,33 +112,84 @@ func (e *Entry) keyAt(now time.Time) counterKey {
 }
 
 // at is the counter of key, made if it is not held; nil when it cannot be
-// made, every counter held and none free to go. Making one at the most
-// first lets the oldest counter of a past day that holds no bytes go:
-// oldest by its last change, then by its role and rev, each unique.
+// made, every counter held and none to go for it (room).
 func (cs *counters) at(key counterKey, now time.Time) *counter {
 	if c := cs.held[key]; c != nil {
 		return c
 	}
-	if len(cs.held) >= cs.max {
-		var oldest *counter
-		var oldestKey counterKey
-		for k, c := range cs.held {
-			if c.Day >= key.day || c.Bytes > 0 {
-				continue
-			}
-			if oldest == nil || older(c, oldest) {
-				oldest, oldestKey = c, k
-			}
-		}
-		if oldest == nil {
-			cs.uncounted++
-			return nil
-		}
-		delete(cs.held, oldestKey)
+	if len(cs.held) >= cs.max && !cs.room(key) {
+		cs.uncounted++
+		return nil
 	}
 	c := &counter{Counter: Counter{Day: key.day, Athanor: key.athanor, Kind: key.kind, Subject: key.subject}, role: key.role}
 	cs.held[key] = c
+	cs.homes[key.home()]++
 	return c
+}
+
+// room lets one counter go for one of key, and answers whether one could. One that
+// holds bytes never goes. Of the others one of key's own home may, where it is of a
+// past day, and any of a home that has more counters than that one. The first to go
+// is one of the home that has the most (leaves.before). So what a home's many
+// athanors were counted for is lost to that home alone, of its own it loses nothing
+// of today, and a home whose counters all hold bytes keeps nobody from the room
+// that another can make.
+func (cs *counters) room(key counterKey) bool {
+	own := key.home()
+	var first leaves
+	for k, c := range cs.held {
+		it := leaves{key: k, counter: c, home: k.home(), past: c.Day < key.day}
+		it.has = cs.homes[it.home]
+		if c.Bytes > 0 || it.home == own && !it.past || it.home != own && it.has <= cs.homes[own] {
+			continue
+		}
+		if first.counter == nil || it.before(first) {
+			first = it
+		}
+	}
+	if first.counter == nil {
+		return false
+	}
+	cs.drop(first.key)
+	return true
+}
+
+// leaves is a counter that may go: its key, its home, how many that home has, and
+// whether it is of a past day.
+type leaves struct {
+	key counterKey
+	*counter
+	home string
+	has  int
+	past bool
+}
+
+// before is whether l goes before o: the home's that has more, by its id among
+// equals; of one home's the one of a past day; and of those the oldest by its last
+// change, then by its role and rev, each unique.
+func (l leaves) before(o leaves) bool {
+	if n := cmp.Or(cmp.Compare(o.has, l.has), cmp.Compare(l.home, o.home)); n != 0 {
+		return n < 0
+	}
+	if l.past != o.past {
+		return l.past
+	}
+	return older(l.counter, o.counter)
+}
+
+// drop lets the counter of key go.
+func (cs *counters) drop(key counterKey) {
+	delete(cs.held, key)
+	home := key.home()
+	if cs.homes[home]--; cs.homes[home] == 0 {
+		delete(cs.homes, home)
+	}
+}
+
+// home is the home that what the key counts is of (locushomes.Of).
+func (k counterKey) home() string {
+	home, _ := locushomes.Of(k.athanor)
+	return home
 }
 
 func older(a, b *counter) bool {
@@ -276,17 +335,19 @@ func (cs *counters) killed(e *Entry, cause string, now time.Time) {
 func (cs *counters) sweep(now time.Time) {
 	for k, c := range cs.held {
 		if c.Bytes == 0 && now.Sub(c.changed) >= CounterKeep {
-			delete(cs.held, k)
+			cs.drop(k)
 		}
 	}
 }
 
-// report is the role's counters past after, by rev, at most
-// ReportCounters, and the last one's rev when more follow.
-func (cs *counters) report(role string, after uint64) ([]Counter, uint64) {
+// report is the role's counters past after of the athanors that of says are
+// asked about, all of them for nil, by rev, at most ReportCounters, and the last
+// one's rev when more follow. Any other's are in no page of it, so that a page
+// is empty only where nothing follows.
+func (cs *counters) report(role string, after uint64, of func(athanor string) bool) ([]Counter, uint64) {
 	var page []Counter
 	for _, c := range cs.held {
-		if c.role == role && c.Rev > after {
+		if c.role == role && c.Rev > after && (of == nil || of(c.Athanor)) {
 			page = append(page, c.Counter)
 		}
 	}

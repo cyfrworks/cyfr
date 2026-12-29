@@ -6,9 +6,9 @@
 Run as docker-compose.yml's locus service, driven only by requests
 signed as CYFR signs them (harness.py). The keeper bounds every session at
 half of the pool's work, never under a session's least bound; the suite
-makes the work twice that least on this machine (`WORK`, through the reserve
-compose reads), so a session's bound is its least, and no setting names a
-bound:
+makes the work twice that least beside what the runtime's warm floor keeps of
+it, on this machine (`WORK`, through the reserve compose reads), so a
+session's bound is half of that, and no setting names a bound:
 
 - Every session's process runs in a cgroup of its own whose memory.max is
   that bound, inside the pool's rest.
@@ -31,8 +31,8 @@ no name of it anywhere in the answer. Once the first athanor's holder is
 released, its next start is served. Meanwhile the backends role's report
 on the pool wire holds a program's or a terminal's
 counters alone, each once: each holder under its athanor and row, holding
-what it holds, its time measured; a request signed with the runtime's or
-the builds' pool key, derived from the same key, is refused.
+what it holds, its time measured; a request signed with the pool key the
+same home has at the builds service is refused.
 
 And the service's own memory has a bound, in a service started afresh:
 
@@ -77,23 +77,28 @@ from harness import (  # noqa: E402
 )
 import imagesuite  # noqa: E402
 
-# The pool's work of the bound case: twice a session's least bound, so a
-# session's bound, half of the work, is that least. The hog's session and its
-# sibling's are charged their allowance (the least) together for their first
-# seconds, which is the whole work: a session opened beside them waits for
-# room until an allowance's time has passed, within the keeper's wait.
-WORK = 2 * imagesuite.LEAST_CAP_BYTES["session"]
+# The pool's work of the bound case: twice a session's least bound, beside
+# what the warm floor keeps, which no session has. A session's bound is half
+# of the work. The hog's session and its sibling's are charged their allowance
+# (the least) together for their first seconds, which is all but the floor's:
+# a session opened beside them waits for room until an allowance's time has
+# passed, within the keeper's wait.
+WORK = 2 * imagesuite.LEAST_CAP_BYTES["session"] + imagesuite.FLOOR_BYTES
 BOUND = imagesuite.cap_bytes("program", WORK)
 HOG, SIBLING = owner_of("hog"), owner_of("sibling")
 
 MIB = 1024 * 1024
 # The backends role's own memory and the figures every role shares, by the
-# role table: what the service keeps unread over every session and
-# answers at once, and what each spawn holds beside them; and the most one
-# session keeps unread, by the wire's bounds.
+# role table: what the service keeps unread over every session, answers at
+# once and holds of what it is asked, and what each spawn holds beside them; and
+# the most one session keeps unread, by the wire's bounds.
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 UNREAD_BOUND = MEMORY["unread"]
 ANSWERING_BOUND = MEMORY["answering"]
+BODIES_BOUND = MEMORY["bodies"]
+# How many ask the service at once here: the case itself, and the one that asks
+# after its health and its owners throughout (`Answering`).
+ASKING = 2
 SESSION_UNREAD = BOUNDS["max_buffer_bytes"]
 # The role sets no GOGC and no memory limit, so under Go's default its heap
 # may grow to twice what is live before a collection.
@@ -130,10 +135,13 @@ def held(spawns):
     """What the role's counts let it hold with `spawns` sessions open.
 
     The unread count, no more than each session's own bound together; the
-    answering count; and the one keeper frame each session's spawn is read
-    by at a time, its next handed only once the session took it.
+    answering count; the count of what its requests say, no more than
+    those who ask at once here say together, none of it more than a control
+    message; and the one keeper frame each session's spawn is read by at a
+    time, its next handed only once the session took it.
     """
-    return min(UNREAD_BOUND, spawns * SESSION_UNREAD) + ANSWERING_BOUND + spawns * SHARED["keeper_read_bytes"]
+    return (min(UNREAD_BOUND, spawns * SESSION_UNREAD) + ANSWERING_BOUND
+            + min(BODIES_BOUND, ASKING * BOUNDS["max_control_bytes"]) + spawns * SHARED["keeper_read_bytes"])
 
 
 def allowance(spawns):
@@ -187,7 +195,7 @@ def bounds_each_program(stack):
     """Every program's process held to its bound, alone, its sibling and the service untouched."""
     stack.up(work_bytes=WORK)
     work = imagesuite.read_output(stack.exec(f"cat {imagesuite.CGROUP}/work/memory.max"), "work's memory.max").strip()
-    expect(work == str(WORK), f"the pool's work is {WORK} bytes, so a session's bound is half of it, its least, {BOUND}", work)
+    expect(work == str(WORK), f"the pool's work is {WORK} bytes, so a session's bound is half of it, {BOUND}", work)
     c = stack.controller()
     expect(c.hello()[0] == 200, "the service is greeted")
     for owner in [HOG, SIBLING]:
@@ -419,7 +427,7 @@ def bounds_the_service(stack):
           f"{after_flood['current'] // MIB} MiB, its peak {after_flood['peak'] // MIB} MiB "
           f"({(after_flood['peak'] - idle['peak']) // MIB} MiB past idle, {after_flood['peak'] - idle['peak']} bytes, "
           f"of the {allowed} allowed: {GO_HEAP_GROWTH + 1} x {held(len(floods) + 1)} held (the unread and answering "
-          f"counts and {len(floods) + 1} keeper frames) + {len(floods) + 1} x {SHARED['relay_queue_bytes']} relay "
+          f"counts, what it is asked and {len(floods) + 1} keeper frames) + {len(floods) + 1} x {SHARED['relay_queue_bytes']} relay "
           f"queues + {BACKENDS_SLACK} measured); keeper events {after_flood['events']}, "
           f"container events {container}; {answering.asked} health asks, {rounds + 1} rounds read as they came")
 
@@ -516,14 +524,14 @@ def reports_its_programs(stack, holders, first_day):
     """The backends role's report holds its sessions' counters alone, each holder's under its athanor and row with
     what it holds, from `first_day`, the UTC day before the case's first session, to the day it is read; and the
     route refuses the other services' pool keys."""
-    _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "backends", stack.key), "backends")
+    _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "backends", stack.home), "backends")
     days = {first_day, utc_day()}
     for holder in holders:
         expect(counted_once(counters, holder, days),
                f"{holder['server']}'s program is counted once under its athanor and row on each UTC day the case "
                "spans, holding what it holds",
                {"days": sorted(days), "counted": [c for c in counters if c.get("subject") == holder["server"]]})
-    imagesuite.pool_refuses_others(stack.base, "backends", stack.key)
+    imagesuite.pool_refuses_others(stack.base, "backends", stack.home)
 
 
 def refuses_for_room(stack):

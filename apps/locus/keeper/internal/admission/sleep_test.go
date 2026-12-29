@@ -178,7 +178,7 @@ func TestSleepIsCountedAsNothing(t *testing.T) {
 	l := New(4096*mib, false)
 	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
 	sum := func(s float64) (bytes, mibMs, cpu uint64) {
-		for _, c := range l.Report("backends", 0, at(s)).Counters {
+		for _, c := range l.Report("backends", 0, nil, at(s)).Counters {
 			bytes, mibMs, cpu = bytes+c.Bytes, mibMs+c.MiBMs, cpu+c.CPUMs
 		}
 		return bytes, mibMs, cpu

@@ -29,7 +29,7 @@ func (h *Host) Key(id string) ServiceKey {
 	if !ok {
 		h.t.Fatal("the home's secret does not read")
 	}
-	return ServiceKey{ID: id, worker: locushomes.WorkerKey(root, id)}
+	return ServiceKey{ID: id, worker: locushomes.RoleKey(root, "runtime", id)}
 }
 
 // Worker is the worker key itself, as the keeper gives it.

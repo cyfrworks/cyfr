@@ -6,6 +6,7 @@
 package serve
 
 import (
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 const (
@@ -26,6 +28,13 @@ const (
 func homesKeeper(t *testing.T) (*keeper, *os.File, locushomes.Folder) {
 	t.Helper()
 	k, client := placesKeeper(t)
+	return k, client, runsForHomes(t, k.s, k.c.role)
+}
+
+// runsForHomes has s, whose roles are these, run for the homes that have their
+// files in the folder it answers.
+func runsForHomes(t *testing.T, s *server, roles ...*role) locushomes.Folder {
+	t.Helper()
 	folder := locushomes.Folder(t.TempDir())
 	if err := os.Mkdir(filepath.Join(string(folder), "homes"), 0o700); err != nil {
 		t.Fatal(err)
@@ -34,10 +43,26 @@ func homesKeeper(t *testing.T) (*keeper, *os.File, locushomes.Folder) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k.s.mu.Lock()
-	k.s.cfg.Locus, k.s.locus, k.s.roles = folder, id, []*role{k.c.role}
-	k.s.mu.Unlock()
-	return k, client, folder
+	s.mu.Lock()
+	s.cfg.Locus, s.locus, s.roles = folder, id, roles
+	s.mu.Unlock()
+	return folder
+}
+
+// aHomesRole has the keeper of ck run for aHome, and its role be the one of that
+// name: it answers what the role knows the home by.
+func aHomesRole(t *testing.T, ck *clientKeeper, name string) macenvelope.Key {
+	t.Helper()
+	folder := runsForHomes(t, ck.s, ck.c.role)
+	knows(t, folder, aHome, "a")
+	secret, err := folder.Home(aHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ck.s.mu.Lock()
+	ck.c.role.spec.Name = name
+	ck.s.mu.Unlock()
+	return locushomes.RoleKey(secret, name, "")
 }
 
 func homeFile(folder locushomes.Folder, home string) string {
@@ -54,7 +79,7 @@ func knows(t *testing.T, folder locushomes.Folder, home, digit string) {
 }
 
 func placeOf(id, kind, athanor string) string {
-	return `{"v":14,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
+	return `{"v":15,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
 }
 
 // spawnFor is a spawn in the place, without a process: what is asked of it is
@@ -66,41 +91,45 @@ func (k *keeper) spawnFor(t *testing.T, place string) *spawn {
 	return sp
 }
 
-// Whoever's work names its home is placed while that home has its file here,
-// and work that names none while any has.
+// Work is placed for a home that has its file here, and for no other: neither one
+// that is not known nor one that nobody names. A place of the role that keeps the
+// floor may be nobody's, and becomes somebody's by the same rule; any other role's
+// is somebody's from the start.
 func TestAPlaceIsOfAHomeThatIsKnownHere(t *testing.T) {
 	k, client, folder := homesKeeper(t)
 	unknown := func(id string) protocol.ErrorReply { return protocol.NewError(id, "", protocol.CodeUnknownHome) }
 	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"))
 	k.expect(t, unknown("p1"), unknown("p2"))
 	knows(t, folder, aHome, "a")
-	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"), placeOf("p3", "run", otherHome+"/ath_1"),
-		`{"v":14,"type":"place","id":"p4","kind":"warm"}`)
-	k.expect(t, placedRunner("p1"), placedRunner("p2"), unknown("p3"), placedOf("p4", protocol.KindWarm))
-	// A runner that is nobody's becomes somebody's by the same rule.
-	write(t, client, `{"v":14,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
-		`{"v":14,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
-	k.expect(t, unknown("a1"), protocol.NewAssigned("a2"))
+	const warm = `{"v":15,"type":"place","id":"p4","kind":"warm"}`
+	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"), placeOf("p3", "run", otherHome+"/ath_1"), warm)
+	k.expect(t, placedRunner("p1"), unknown("p2"), unknown("p3"), placedOf("p4", protocol.KindWarm))
+	write(t, client, `{"v":15,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
+		`{"v":15,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"ath_1"}`,
+		`{"v":15,"type":"assign","id":"a3","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
+	k.expect(t, unknown("a1"), unknown("a2"), protocol.NewAssigned("a3"))
+	k.c.role.spec.Floor = false
+	write(t, client, `{"v":15,"type":"place","id":"p5","kind":"build"}`)
+	k.expect(t, unknown("p5"))
 }
 
 // The spawns of a home whose file is gone, or says another secret, are ended,
-// and no spawn is made in a place it had; another home's go on, and so does what
-// names no home while one it may be of is known.
+// and no spawn is made in a place it had; another home's go on, though its people
+// have the same ids.
 func TestTheWorkOfAHomeThatIsKnownNoMoreEnds(t *testing.T) {
 	k, client, folder := homesKeeper(t)
 	knows(t, folder, aHome, "a")
 	knows(t, folder, otherHome, "b")
-	write(t, client, placeOf("mine", "run", aHome+"/ath_1"), placeOf("waits", "run", aHome+"/ath_1"),
-		placeOf("theirs", "run", otherHome+"/ath_1"), placeOf("nameless", "run", "ath_1"))
-	k.expect(t, placedRunner("mine"), placedRunner("waits"), placedRunner("theirs"), placedRunner("nameless"))
-	mine, theirs, nameless := k.spawnFor(t, "mine"), k.spawnFor(t, "theirs"), k.spawnFor(t, "nameless")
+	write(t, client, placeOf("mine", "run", aHome+"/ath_1"), placeOf("waits", "run", aHome+"/ath_1"), placeOf("theirs", "run", otherHome+"/ath_1"))
+	k.expect(t, placedRunner("mine"), placedRunner("waits"), placedRunner("theirs"))
+	mine, theirs := k.spawnFor(t, "mine"), k.spawnFor(t, "theirs")
 	unknown := func(place string) bool {
 		k.s.mu.Lock()
 		defer k.s.mu.Unlock()
 		return k.c.places[place].unknown
 	}
 	k.s.endUnknown()
-	for _, place := range []string{"mine", "waits", "theirs", "nameless"} {
+	for _, place := range []string{"mine", "waits", "theirs"} {
 		if unknown(place) {
 			t.Fatalf("%s is of a home that is known, and ends", place)
 		}
@@ -112,62 +141,66 @@ func TestTheWorkOfAHomeThatIsKnownNoMoreEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.s.endUnknown()
-	if !unknown("mine") || !unknown("waits") || unknown("theirs") || unknown("nameless") {
-		t.Errorf("what ends is mine %v, waits %v, theirs %v, nameless %v", unknown("mine"), unknown("waits"), unknown("theirs"), unknown("nameless"))
+	if !unknown("mine") || !unknown("waits") || unknown("theirs") {
+		t.Errorf("what ends is mine %v, waits %v, theirs %v", unknown("mine"), unknown("waits"), unknown("theirs"))
 	}
 	if got, _ := k.s.claimPlace(k.c, &protocol.Request{Place: "waits"}); got != claimUnknown {
 		t.Errorf("a spawn in a place of a home that is known no more comes to %v", got)
 	}
-	// Its secret is another's now, and with it whose work it was: what names no
-	// home was of one of the two.
+	// Its secret is another's now, and with it whose work it was; what is placed
+	// under that goes on.
 	ends(theirs)
-	ends(nameless)
 	knows(t, folder, otherHome, "c")
+	write(t, client, placeOf("next", "run", otherHome+"/ath_1"))
+	k.expect(t, placedRunner("next"))
 	k.s.endUnknown()
-	if !unknown("theirs") || !unknown("nameless") {
-		t.Errorf("by another secret theirs %v, nameless %v", unknown("theirs"), unknown("nameless"))
+	if !unknown("theirs") || unknown("next") {
+		t.Errorf("by another secret theirs %v, next %v", unknown("theirs"), unknown("next"))
 	}
 }
 
-// What names no home is of one of those that were known as its place was made,
-// and goes on while one of them is by the secret it had then: another secret of
-// the only home ends it, and a home that came later is not one of them.
-func TestTheWorkOfNoNamedHomeEndsWithTheSecretsItWasMadeUnder(t *testing.T) {
+// Each role is given a key of a home that is made for that role alone, by the
+// id of its own where it has one, and the role homes make their streams to is told
+// who this Locus is, which no other is. A keeper that runs for no home answers
+// neither.
+func TestEachRoleIsGivenItsOwnKeyOfAHome(t *testing.T) {
 	k, client, folder := homesKeeper(t)
 	knows(t, folder, aHome, "a")
-	place := func(id string) (ends func() bool) {
-		t.Helper()
-		write(t, client, placeOf(id, "run", "ath_1"))
-		k.expect(t, placedRunner(id))
-		sp := k.spawnFor(t, id)
-		sp.retireOnce.Do(func() { close(sp.retired) })
-		return func() bool {
-			k.s.endUnknown()
-			k.s.mu.Lock()
-			defer k.s.mu.Unlock()
-			return k.c.places[id].unknown
-		}
-	}
-	alone := place("alone")
-	if alone() {
-		t.Fatal("it ends while its home is known")
-	}
-	knows(t, folder, otherHome, "b")
-	knows(t, folder, aHome, "c")
-	if !alone() {
-		t.Error("it goes on under another secret of the only home it could be of")
-	}
-	either := place("either")
-	knows(t, folder, aHome, "d")
-	if either() {
-		t.Error("it ends while the other home it may be of is known as it was")
-	}
-	if err := os.Remove(homeFile(folder, otherHome)); err != nil {
+	secret, err := folder.Home(aHome)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !either() {
-		t.Error("it goes on though neither home it may be of is known as it was")
+	refused := func(id, code string) protocol.ErrorReply { return protocol.NewError(id, "", code) }
+	seen := map[string]bool{}
+	for _, r := range []struct{ name, service string }{{"runtime", "wrk_a"}, {"builds", ""}, {"backends", ""}} {
+		k.c.role.spec.Name, k.c.role.spec.Homes = r.name, r.name == "runtime"
+		service := ""
+		if r.service != "" {
+			service = `,"service":"` + r.service + `"`
+		}
+		key := locushomes.RoleKey(secret, r.name, r.service)
+		text := string(key.AppendHex(nil))
+		if text == "" || seen[text] || text == strings.Repeat("a", 64) {
+			t.Fatalf("%s's key is another's, or the secret", r.name)
+		}
+		seen[text] = true
+		write(t, client, `{"v":15,"type":"home_key","id":"k","home_id":"`+aHome+`"`+service+`}`)
+		k.expect(t, protocol.NewHomeKeyed("k", text))
+		write(t, client, `{"v":15,"type":"home_key","id":"o","home_id":"`+otherHome+`"`+service+`}`)
+		k.expect(t, refused("o", protocol.CodeUnknownHome))
+		write(t, client, `{"v":15,"type":"identity","id":"i"}`)
+		if r.name == "runtime" {
+			seed := k.s.locus.Seed()
+			k.expect(t, protocol.NewIdentified("i", k.s.locus.Name, hex.EncodeToString(seed[:])))
+		} else {
+			k.expect(t, refused("i", protocol.CodeUnavailable))
+		}
 	}
+	k.s.mu.Lock()
+	k.s.cfg.Locus, k.s.locus = "", locushomes.Identity{}
+	k.s.mu.Unlock()
+	write(t, client, `{"v":15,"type":"home_key","id":"k","home_id":"`+aHome+`"}`)
+	k.expect(t, refused("k", protocol.CodeUnavailable))
 }
 
 // What a home's file last said is good for so long where this machine cannot
@@ -213,9 +246,9 @@ func TestAHomesFileIsGoodForSoLongAndNoLonger(t *testing.T) {
 	}
 }
 
-// What the file of a home that has been taken away last said is forgotten as
-// soon as the folder is read without it, and good for nothing once that cannot
-// be.
+// What the file of a home that has been taken away last said is forgotten once it
+// is looked for, and good for nothing when the folder cannot be read after that;
+// another home's is.
 func TestAHomeTakenAwayIsNotKnownAgainByWhatItsFileSaid(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("nobody but root is kept from a folder of its own")
@@ -223,20 +256,22 @@ func TestAHomeTakenAwayIsNotKnownAgainByWhatItsFileSaid(t *testing.T) {
 	k, _, folder := homesKeeper(t)
 	knows(t, folder, aHome, "a")
 	knows(t, folder, otherHome, "b")
-	if known := k.s.knownBy(""); len(known) != 2 {
-		t.Fatalf("%d homes are known", len(known))
+	known := func(home string) bool { _, is := k.s.knownAs(home); return is }
+	if !known(aHome) || !known(otherHome) {
+		t.Fatal("a home with its file is not known")
 	}
 	if err := os.Remove(homeFile(folder, aHome)); err != nil {
 		t.Fatal(err)
 	}
-	k.s.knownBy("")
+	if known(aHome) {
+		t.Fatal("a home is known without its file")
+	}
 	homes := filepath.Dir(homeFile(folder, aHome))
 	if err := os.Chmod(homes, 0); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Chmod(homes, 0o700)
-	known := k.s.knownBy("")
-	if _, is := known[aHome]; is || len(known) != 1 {
-		t.Errorf("while the folder cannot be read, %d homes are known, the one taken away %v", len(known), is)
+	if known(aHome) || !known(otherHome) {
+		t.Errorf("while the folder cannot be read, the one taken away is known %t, the other %t", known(aHome), known(otherHome))
 	}
 }

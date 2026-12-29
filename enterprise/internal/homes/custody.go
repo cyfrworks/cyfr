@@ -412,8 +412,8 @@ func (h *Host) Free(root string) (int64, error) {
 // Programs is whether the home's programs keep something on this machine. Of a
 // home that is closed, nothing of its Locus is left that could keep more.
 func (h *Host) Programs(ctx context.Context, row store.Home, closed bool) (bool, error) {
-	if h.Islands == nil {
+	if h.Locus == nil {
 		return false, nil
 	}
-	return h.Islands.Keeps(ctx, row, closed)
+	return h.Locus.Keeps(ctx, row, closed)
 }

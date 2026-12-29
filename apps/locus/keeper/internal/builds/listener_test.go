@@ -145,12 +145,12 @@ func vectorService(t *testing.T, v buildsVectors, clock *atomic.Int64) *serviceR
 	return r
 }
 
-// signed is body's header under key, at ts, with nonce.
-func signed(t *testing.T, key macenvelope.Key, ts int64, nonce string, body []byte) string {
+// signed is body's header, of home under key, at ts, with nonce.
+func signed(t *testing.T, home string, key macenvelope.Key, ts int64, nonce string, body []byte) string {
 	t.Helper()
 	e := macenvelope.Envelope{Prefix: builderprotocol.Label, Kind: "request",
-		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
-	h, err := e.Header(key, macenvelope.Message{"ts": uint64(ts), "nonce": nonce}, body)
+		Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
+	h, err := e.Header(key, macenvelope.Message{"home": home, "ts": uint64(ts), "nonce": nonce}, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 	if len(v.Listener) < 30 {
 		t.Fatalf("%d listener cases", len(v.Listener))
 	}
-	key := builderprotocol.RequestKey(vectorKey(t))
+	_, key := vectorKeys(t)
 	backends, ok := macenvelope.DecodeRoot(v.BackendsRequestKeyHex)
 	if !ok {
 		t.Fatal("the backends request key")
@@ -252,7 +252,9 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 				} else {
 					body = []byte(strings.Repeat("x", *req.Body.Size))
 				}
-				sign := func(k macenvelope.Key) string { return signed(t, k, v.Request.Ts+req.TsOffsetMs, nonce, body) }
+				sign := func(k macenvelope.Key) string {
+					return signed(t, vectorHome, k, v.Request.Ts+req.TsOffsetMs, nonce, body)
+				}
 				var headers []string
 				switch req.Header {
 				case "signed":
@@ -374,7 +376,7 @@ func TestEveryInvalidBodyIsAnsweredWithTheVectorsLine(t *testing.T) {
 			// A declared length past the bound, none of the body sent.
 			cn := dial(t, r.addr)
 			cn.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n",
-				builderprotocol.BuildRoute, macenvelope.AuthHeader, signed(t, r.key, v.Request.Ts, fmt.Sprintf("n_invalid_%d", i), nil), *c.DeclaredBytes)))
+				builderprotocol.BuildRoute, macenvelope.AuthHeader, signed(t, r.home, r.key, v.Request.Ts, fmt.Sprintf("n_invalid_%d", i), nil), *c.DeclaredBytes)))
 			status, answer, _ = cn.answer()
 		default:
 			var body []byte
@@ -383,7 +385,7 @@ func TestEveryInvalidBodyIsAnsweredWithTheVectorsLine(t *testing.T) {
 			} else {
 				body = []byte(c.Synthesize.Text(t))
 			}
-			status, answer = post(t, r.addr, builderprotocol.BuildRoute, body, signed(t, r.key, v.Request.Ts, fmt.Sprintf("n_invalid_%d", i), body))
+			status, answer = post(t, r.addr, builderprotocol.BuildRoute, body, signed(t, r.home, r.key, v.Request.Ts, fmt.Sprintf("n_invalid_%d", i), body))
 		}
 		switch {
 		case status != c.Status:
@@ -451,6 +453,10 @@ func TestEveryRejectedHeaderAndEveryBackendsHeaderIsRefused(t *testing.T) {
 		if strings.HasPrefix(c.Name, "backends") {
 			crossed++
 		}
+		if c.Name == "another_home" {
+			// Known here too, by a key of its own.
+			r.k.set(func() { r.k.homes["qrstuvwxyz234567"], _ = macenvelope.KeyFromBytes(bytes.Repeat([]byte{9}, 32)) })
+		}
 		status, answer := post(t, r.addr, builderprotocol.BuildRoute, []byte(c.Body), c.Header)
 		if status != 401 || answer != refusalBytes(t, builderprotocol.Unauthorized(c.Refusal))+"\n" {
 			t.Errorf("%s: answered %d %s, want unauthorized %s", c.Name, status, answer, c.Refusal)
@@ -487,9 +493,10 @@ func TestEveryRejectedHeaderAndEveryBackendsHeaderIsRefused(t *testing.T) {
 }
 
 // Every pool listener case of locus_pool.json is answered at the builds
-// route in the builds wire's words, the keeper asked after its rev, the
-// connection closed or kept as the case says; and no log line carries the
-// configured key, the request key, any service's pool key or a header's MAC.
+// route in the builds wire's words, the keeper asked for its home's report after
+// its rev, the connection closed or kept as the case says; and no log line
+// carries the home's secret, its request key, any service's pool key of it or a
+// header's MAC.
 func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 	var v struct {
 		Wire struct {
@@ -525,6 +532,8 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 		"unavailable":        builderprotocol.Unavailable("the keeper did not answer"),
 	}
 	r := startService(t, nil, nil)
+	const unknown, unsaid = "qrstuvwxyz234567", "aaaaaaaaaaaaaaaa"
+	r.k.mute[unsaid] = true
 	poolKey := locuspool.HeldPoolKey(builderprotocol.Service, r.key)
 	prefix := macenvelope.Label(builderprotocol.Service) + "/pool"
 	var macs []string
@@ -544,9 +553,10 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 		r.k.mu.Unlock()
 		now := time.Now().UnixMilli()
 		body := []byte(c.Body)
-		sign := func(prefix string, key macenvelope.Key, ts int64, body []byte) string {
-			e := macenvelope.Envelope{Prefix: prefix, Kind: "pool", Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}}}
-			h, err := e.Header(key, macenvelope.Message{"ts": uint64(ts)}, body)
+		sign := func(prefix, home string, key macenvelope.Key, ts int64, body []byte) string {
+			e := macenvelope.Envelope{Prefix: prefix, Kind: "pool",
+				Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}}}
+			h, err := e.Header(key, macenvelope.Message{"home": home, "ts": uint64(ts)}, body)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -555,17 +565,24 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 		var header string
 		switch c.Header {
 		case "signed":
-			header = sign(prefix, poolKey, now, body)
+			header = sign(prefix, r.home, poolKey, now, body)
+		case "unknown_home":
+			header = sign(prefix, unknown, poolKey, now, body)
+		case "unsaid_home":
+			header = sign(prefix, unsaid, poolKey, now, body)
 		case "text":
 			header = c.HeaderText
 		case "late":
-			header = sign(prefix, poolKey, now-locuspool.WindowMs-1000, body)
+			header = sign(prefix, r.home, poolKey, now-locuspool.WindowMs-1000, body)
 		case "other_service":
-			header = sign(macenvelope.Label("runtime")+"/pool", poolKey, now, body)
+			header = sign(macenvelope.Label("runtime")+"/pool", r.home, poolKey, now, body)
 		case "given_key":
-			header = sign(prefix, r.key, now, body)
+			header = sign(prefix, r.home, r.key, now, body)
 		case "other_body":
-			header = sign(prefix, poolKey, now, []byte(`{"v":2,"after":1}`))
+			header = sign(prefix, r.home, poolKey, now, []byte(`{"v":2,"after":1}`))
+		case "none":
+		default:
+			t.Fatalf("%s: a header %q", c.Why, c.Header)
 		}
 		if _, mac, ok := strings.Cut(header, "mac="); ok && mac != "" {
 			macs = append(macs, mac)
@@ -597,10 +614,12 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 		if status != wantStatus || answer != want || closes != c.Closed {
 			t.Errorf("%s: answered %d %s (closes %v); want %d %s (closes %v)", c.Why, status, answer, closes, wantStatus, want, c.Closed)
 		}
-		reads := c.Refusal == nil || *c.Refusal == "unavailable"
+		// A keeper that cannot say what a home is known by is not asked for its
+		// report.
+		reads := c.Refusal == nil || *c.Refusal == "unavailable" && !c.Closed
 		select {
 		case req := <-asked:
-			if rev, _ := req.After.Rev(); !reads || req.Type != protocol.TypeReport || rev != 41 {
+			if rev, _ := req.After.Rev(); !reads || req.Type != protocol.TypeReport || req.HomeID != r.home || rev != 41 {
 				t.Errorf("%s: the keeper was asked %+v", c.Why, req)
 			}
 		default:
@@ -614,8 +633,8 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 		t.Fatalf("the refusals were not logged: %q", log)
 	}
 	secrets := macs
-	configured := vectorKey(t)
-	for _, key := range []macenvelope.Key{configured, r.key} {
+	secret, _ := vectorKeys(t)
+	for _, key := range []macenvelope.Key{secret, r.key} {
 		secrets = append(secrets, spellings(t, key)...)
 		for service := range v.Wire.Services {
 			secrets = append(secrets, spellings(t, locuspool.HeldPoolKey(service, key))...)
@@ -746,7 +765,7 @@ func TestARefusalBeforeTheBodyIsReadByAClientThatWritesItsWholeBodyFirst(t *test
 	other, _ := macenvelope.KeyFromBytes(bytes.Repeat([]byte{1}, 32))
 	body := bytes.Repeat([]byte("x"), builderprotocol.MaxRequestBytes)
 	if _, err := fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.BuildRoute,
-		macenvelope.AuthHeader, signed(t, other, r.s.o.Now().UnixMilli(), "n_whole", body), len(body), body); err != nil {
+		macenvelope.AuthHeader, signed(t, vectorHome, other, r.s.o.Now().UnixMilli(), "n_whole", body), len(body), body); err != nil {
 		t.Fatalf("the body's write failed: %v", err)
 	}
 	br := bufio.NewReader(c)
@@ -783,7 +802,7 @@ func TestAConnectionKeptAfterARefusalBeforeTheBodyAnswersItsNextRequestWhole(t *
 		c := dial(t, r.addr)
 		body := rustBody("ath_a", time.Minute)
 		c.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.BuildRoute,
-			macenvelope.AuthHeader, signed(t, other, r.s.o.Now().UnixMilli(), fmt.Sprintf("n_refused_%d", i), body), len(body), body)))
+			macenvelope.AuthHeader, signed(t, vectorHome, other, r.s.o.Now().UnixMilli(), fmt.Sprintf("n_refused_%d", i), body), len(body), body)))
 		if status, answer, closes := c.answer(); status != 401 || closes {
 			t.Fatalf("round %d: the refusal answered %d %s, closes %v", i, status, answer, closes)
 		}
@@ -857,14 +876,14 @@ func TestAHeaderThatDidNotVerifyKeepsNoNonce(t *testing.T) {
 	ts := r.s.o.Now().UnixMilli()
 	passed := refusalBytes(t, builderprotocol.Timeout(0)) + "\n"
 	for _, c := range []struct{ nonce, reason, header string }{
-		{"n_unverified", "bad_mac", signed(t, other, ts, "n_unverified", body)},
-		{"n_outside", "outside_window", signed(t, r.key, ts-builderprotocol.WindowMs-1, "n_outside", body)},
+		{"n_unverified", "bad_mac", signed(t, vectorHome, other, ts, "n_unverified", body)},
+		{"n_outside", "outside_window", signed(t, r.home, r.key, ts-builderprotocol.WindowMs-1, "n_outside", body)},
 	} {
 		if status, answer := post(t, r.addr, builderprotocol.BuildRoute, body, c.header); status != 401 ||
 			answer != refusalBytes(t, builderprotocol.Unauthorized(c.reason))+"\n" {
 			t.Errorf("%s: answered %d %s", c.reason, status, answer)
 		}
-		if status, answer := post(t, r.addr, builderprotocol.BuildRoute, body, signed(t, r.key, ts, c.nonce, body)); status != 504 || answer != passed {
+		if status, answer := post(t, r.addr, builderprotocol.BuildRoute, body, signed(t, r.home, r.key, ts, c.nonce, body)); status != 504 || answer != passed {
 			t.Errorf("%s, then verified: answered %d %s", c.reason, status, answer)
 		}
 	}

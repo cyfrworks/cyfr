@@ -16,6 +16,8 @@ use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half};
 use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Root, Token, open_attempt_keys};
 use tokio::sync::mpsc;
 
+use super::homes::{Homes, Shared};
+use super::pool::Pool;
 use super::runtime::{Pair, Question, Runtime, Told};
 use crate::Opus;
 use crate::locus::stream::Heard;
@@ -25,8 +27,10 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 
 pub const SERVICE: &str = "wrk_test";
 pub const BOOT: &str = "boot_test";
-const ROOT: [u8; 32] = [7; 32];
+/// What the usual home and its Locus share.
+pub const ROOT: Shared = [7; 32];
 
+/// What the usual home makes of it.
 pub fn root() -> Root {
     Root::new(Secret::new(ROOT))
 }
@@ -42,12 +46,16 @@ pub struct Started {
     pub token: String,
     pub input: String,
     pub keys: AttemptKeys,
+    /// What its home and its Locus share.
+    root: Root,
 }
 
 /// A worker service as a home meets one: it takes each start, whose keys it
 /// opens as a real one opens them.
 pub struct Worker {
     pub runtime: Runtime,
+    /// What it counted of its runs.
+    pub pool: Pool,
     pub started: mpsc::UnboundedReceiver<Started>,
     /// The id of each run it was told to end.
     pub killed: mpsc::UnboundedReceiver<String>,
@@ -55,20 +63,30 @@ pub struct Worker {
 
 impl Worker {
     pub fn serve() -> Self {
+        Self::of(Homes::default())
+    }
+
+    /// One that has these homes.
+    pub fn of(homes: Homes) -> Self {
         let (starts, started) = mpsc::unbounded_channel();
         let (kills, killed) = mpsc::unbounded_channel();
-        let runtime = Runtime::new(move |asked| {
-            let told = Self::answer(&asked, &starts, &kills);
+        let pool = Pool::runtime(homes.clone());
+        let (known, counted) = (homes.clone(), pool.clone());
+        let runtime = Runtime::of(homes, move |asked| {
+            let told = Self::answer(&known, &counted, &asked, &starts, &kills);
             async move { told }
         });
         Self {
             runtime,
+            pool,
             started,
             killed,
         }
     }
 
     fn answer(
+        homes: &Homes,
+        pool: &Pool,
         asked: &Question,
         starts: &mpsc::UnboundedSender<Started>,
         kills: &mpsc::UnboundedSender<String>,
@@ -78,7 +96,8 @@ impl Worker {
             "start" => {
                 let token = text("assignment");
                 let assignment = Assignment::read(&Token::from_wire(token.clone())).unwrap();
-                let worker = root().worker_key(SERVICE).ok().unwrap();
+                let root = homes.root(asked.home);
+                let worker = root.worker_key(SERVICE).ok().unwrap();
                 let sealed = text("sealed_keys");
                 let (attempt, keys) = open_attempt_keys(&worker.dispatch_seal(), &sealed)
                     .expect("the keys are sealed for this service");
@@ -90,11 +109,12 @@ impl Worker {
                     token,
                     input,
                     keys,
+                    root,
                 };
                 starts.send(started).ok();
             }
             "kill" => drop(kills.send(text("execution_id"))),
-            // It counted nothing.
+            "pool" => return Some(pool.tells(asked.home, &asked.body)),
             _ => return Some((503, envelope::write_error("unavailable", &Members::new()))),
         }
         Some((200, envelope::write_ok(&Value::Bool(true))))
@@ -196,10 +216,8 @@ pub async fn asks(
 impl Runner {
     /// The runner `started` is given to, which calls `opus`.
     pub fn of(opus: &Arc<Opus>, started: &Started, runner: &str) -> Self {
-        let keys = root()
-            .attempt_keys(&started.assignment.attempt)
-            .ok()
-            .unwrap();
+        let keys = started.root.attempt_keys(&started.assignment.attempt);
+        let keys = keys.ok().unwrap();
         assert!(keys.call.eq_ct(&started.keys.call) && keys.seal.eq_ct(&started.keys.seal));
         Self {
             attempt: started.assignment.attempt.clone(),

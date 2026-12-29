@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
@@ -67,7 +69,13 @@ type session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	stage    stage
+	stage stage
+	home  *home // the kept home it is in, from its admission; nil for none
+	// asked gives back the room its open's request had (listener.Held), which
+	// the session has until its spawn is asked for, or it is refused before: so
+	// many of a home's wait for their places as its requests have room.
+	asked    func()
+	turn     chan struct{} // the turn to write to its stdin, one write's at a time
 	placed   bool
 	spawn    Spawn
 	cause    cause
@@ -222,12 +230,47 @@ func (s *session) handle(e keeperclient.Event) {
 	}
 }
 
-// write writes data to the process's stdin within the request's wait.
-func (s *session) write(ctx context.Context, data []byte) error {
+// holds is whether anything of s is held yet, the table's lock its caller's.
+func (s *session) holds() bool { return s.stage != stageReleased && s.stage != stageRefused }
+
+// write writes data to the process's stdin within ctx, its request's: it waits
+// there for its turn, and once that has come it is written whole, apart from
+// every other write, whatever becomes of its request, since a part of a line is
+// none. It is handed on a frame at a time, so what waits of it for a program that
+// does not read waits here, and held, its request's room, with it.
+func (s *session) write(ctx context.Context, data []byte, held *listener.Held) error {
 	if s.spawn == nil {
 		return errors.New("backends: the session has no spawn")
 	}
-	return s.spawn.Write(ctx, frame.StreamStdin, data)
+	select {
+	case s.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil { // both had come
+		<-s.turn
+		return err
+	}
+	wrote, over := make(chan error, 1), held.Keep()
+	s.t.running.Add(1)
+	go func() {
+		defer s.t.running.Done()
+		defer over()
+		defer func() { <-s.turn }()
+		var err error
+		for piece := range slices.Chunk(data, frame.MaxPayload) {
+			if err = s.spawn.Write(s.t.ctx, frame.StreamStdin, piece); err != nil {
+				break
+			}
+		}
+		wrote <- err
+	}()
+	select {
+	case err := <-wrote:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // crashError is a crash's error as a status reports it: `exited

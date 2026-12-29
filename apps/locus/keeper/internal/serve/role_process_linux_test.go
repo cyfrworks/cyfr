@@ -65,9 +65,9 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 		pool.Spec{Name: runtime.RunnerPool, First: 39011, Last: 39012, Reach: reach}, nil)
 }
 
-// newGoRole is a keeper whose one role is rs, a self role, its spawns'
-// pool spec, its environment env and the role's key, or, for one that serves
-// homes, the keeper's Locus a folder of the test's.
+// newGoRole is a keeper whose one role is rs, a self role, its spawns' pool
+// spec and its environment env, which runs for the homes that have their files in
+// a folder of the test's.
 func newGoRole(t *testing.T, rs RoleSpec, spec pool.Spec, env map[string]string) *runtimeRole {
 	t.Helper()
 	k := newKeeper(t)
@@ -113,13 +113,9 @@ func newGoRole(t *testing.T, rs RoleSpec, spec pool.Spec, env map[string]string)
 	if err := makeRunDirs(k.s.runRoot, k.s.roles); err != nil {
 		t.Fatal(err)
 	}
-	if rs.Homes {
-		k.s.cfg.Locus = locushomes.Folder(t.TempDir())
-		if k.s.locus, err = k.s.cfg.Locus.Identity(); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		t.Setenv(rs.KeyEnv(), strings.Repeat("ab", 32))
+	k.s.cfg.Locus = locushomes.Folder(t.TempDir())
+	if k.s.locus, err = k.s.cfg.Locus.Identity(); err != nil {
+		t.Fatal(err)
 	}
 	for name, value := range env {
 		t.Setenv(name, value)
@@ -166,7 +162,7 @@ func (rr *runtimeRole) ask(t *testing.T, c *client, line string) {
 // spawnLine is a spawn of `/bin/sh -c script` in the role's pool at the
 // place of its own id, attaching in the role's run folder.
 func (rr *runtimeRole) spawnLine(id, script string) string {
-	return `{"v":14,"type":"spawn","id":"` + id + `","place":"` + id + `","pool":"` + rr.r.pool.Name + `","argv":["/bin/sh","-c","` + script + `"],"attach":{"path":"` +
+	return `{"v":15,"type":"spawn","id":"` + id + `","place":"` + id + `","pool":"` + rr.r.pool.Name + `","argv":["/bin/sh","-c","` + script + `"],"attach":{"path":"` +
 		filepath.Join(rr.r.runDir, "attach.sock") + `","token":"` + testToken + `"}}`
 }
 
@@ -203,7 +199,7 @@ func ended(t *testing.T, c *client) {
 func TestAGoRoleThatLosesItsChannelEndsAndStartsAgainAlone(t *testing.T) {
 	rr := newRuntimeRole(t, pool.ReachRelay)
 	first := rr.standing()
-	rr.ask(t, first, `{"v":14,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
+	rr.ask(t, first, `{"v":15,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
 	rr.s.handleSpawn(first, parsed(t, rr.spawnLine("s1", "exec sleep 600")))
 	var held *spawn
 	rr.s.mu.Lock()
@@ -253,7 +249,7 @@ func TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper(t *testing.T) {
 	var once sync.Once
 	release := func() { once.Do(func() { close(hold) }) }
 	t.Cleanup(release)
-	rr.ask(t, first, `{"v":14,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
+	rr.ask(t, first, `{"v":15,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
 	go rr.s.handleSpawn(first, parsed(t, rr.spawnLine("s1", "exec sleep 600")))
 	for deadline := time.Now().Add(20 * time.Second); !admitted(rr.guard); {
 		if time.Now().After(deadline) {

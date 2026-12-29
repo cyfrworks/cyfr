@@ -425,7 +425,7 @@ func TestWhyATransferWasNotGivenUpAfterAllIsForgotten(t *testing.T) {
 			bucket := replicatest.New(t)
 			var keeps, failed atomic.Bool
 			a := at(t, bucket, hosttest.Root(t, ""), func(_ *homes.Config, h *homes.Host) {
-				h.Islands = islands{keeps: func() (bool, error) { return keeps.Load(), nil }}
+				h.Locus = locus{keeps: func() (bool, error) { return keeps.Load(), nil }}
 			})
 			b := at(t, bucket, hosttest.Root(t, ""), nil)
 			trusts(t, a, b)

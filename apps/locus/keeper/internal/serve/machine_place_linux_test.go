@@ -45,7 +45,7 @@ func TestAPlaceDroppedWhileAMeasureBootsLeavesNothingWhenTheBootFails(t *testing
 		t.Fatalf("the measure answered %v", m)
 	}
 	k.s.mu.Lock()
-	used := k.s.ledger.Report("backends", 0, now()).Used
+	used := k.s.ledger.Report("backends", 0, nil, now()).Used
 	m := k.s.vms["ath_a"]
 	k.s.mu.Unlock()
 	if used != 0 || m != nil {
@@ -71,7 +71,7 @@ func TestAMeasureBootsNoVMItsPlacesDropLetGo(t *testing.T) {
 	code := k.s.bootMachine(m, keptAt{athanor: "ath_a", uid: os.Getuid(), image: true}, k.c.role, "a session")
 	k.s.endIdleMachines()
 	k.s.mu.Lock()
-	used := k.s.ledger.Report("backends", 0, now()).Used
+	used := k.s.ledger.Report("backends", 0, nil, now()).Used
 	known := k.s.vms["ath_a"] != nil
 	k.s.mu.Unlock()
 	if booted := k.guest.booted(); len(booted) != 0 || code != protocol.CodeUnavailable || known || used != 0 {
@@ -112,7 +112,7 @@ func TestAScratchSessionRunsInItsPersonsVMOnADiskMadeForIt(t *testing.T) {
 	if d == nil || d.Form != home.FormImage || len(d.Homes) != 0 || d.UID != os.Getuid() {
 		t.Fatalf("the person's disk is %+v: want an image of their uid holding no home", d)
 	}
-	if _, err := os.Stat(filepath.Join(k.kept.Root, home.DisksDir, home.Person("ath_a")+".json")); err != nil {
+	if _, err := os.Stat(recordAt(k.kept, "ath_a")); err != nil {
 		t.Fatalf("the person's disk's record: %v", err)
 	}
 	if err := home.CheckImage(k.kept.ImagePath("ath_a"), d.UID); err != nil {
@@ -154,7 +154,7 @@ func TestAScratchSessionsPlaceNeedsNoSecondVM(t *testing.T) {
 		t.Fatalf("a scratch session beside a kept one: %d VMs, %d sessions in the person's", n, sessionsOf(k, m))
 	}
 	k.s.mu.Lock()
-	used := k.s.ledger.Report("backends", 0, now()).Used
+	used := k.s.ledger.Report("backends", 0, nil, now()).Used
 	k.s.mu.Unlock()
 	if want := admission.Allowance(admission.Session)*2 + admission.MachineBytes; used != want {
 		t.Fatalf("the pool holds %d with the two starts under way in one VM, want %d: the VM's own once", used, want)
@@ -198,7 +198,7 @@ func TestAScratchOnlyPersonsDiskGoesWithItsVM(t *testing.T) {
 	k.guest.booted()[0].Kill()
 	k.expect(t, "released")
 	vmEventually(t, "the never-kept disk's retirement", func() bool { return diskOf(k, "ath_a") == nil })
-	for _, p := range []string{k.kept.ImagePath("ath_a"), filepath.Join(k.kept.Root, home.DisksDir, home.Person("ath_a")+".json")} {
+	for _, p := range []string{k.kept.ImagePath("ath_a"), recordAt(k.kept, "ath_a")} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("%s is still there after the never-kept disk's retirement: %v", p, err)
 		}

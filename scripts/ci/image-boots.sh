@@ -27,14 +27,14 @@
 #               it (its capabilities, options, the keeper's seccomp profile
 #               and the AppArmor profile cyfr-locus, which
 #               scripts/ci/apparmor-profile.sh loads, its tmpfs mounts and
-#               the kept homes' volume) with a fresh builds key alone, so
-#               the keeper starts the builds role, behind its egress guard
-#               as compose starts it (locus-guard: the same image as
+#               the kept homes' volume) with a folder of homes that none has
+#               its file in yet, so the keeper starts its three roles, behind
+#               its egress guard as compose starts it (locus-guard: the same image as
 #               `cyfr-locus guard-control`, NET_ADMIN alone, on a network of
 #               the script's own, its control on a volume the service reads),
 #               healthy by the image's own HEALTHCHECK (apps/locus/health.sh:
-#               the builds wire's health operation at the guard's address)
-#               once the guard is healthy by its own
+#               every role answers at the guard's address) once the guard is
+#               healthy by its own
 #
 # The containers, their volumes and their network are the script's own and
 # are removed however it ends; on a failure the last lines of each container
@@ -178,7 +178,8 @@ PY
       --tmpfs /run/locus/runtime:uid=10011,gid=10011,mode=0700,size=16m \
       --tmpfs /run/locus/builds:uid=10012,gid=10012,mode=0700,size=16m \
       --tmpfs /run/locus/backends:uid=10013,gid=10013,mode=0700,size=16m \
-      -e "LOCUS_BUILDS_KEY=$(openssl rand -hex 32)" \
+      --tmpfs /srv/locus:mode=0711,size=1m --tmpfs /srv/locus/homes:mode=0700,size=1m \
+      --env LOCUS_RUNTIME_BIND=0.0.0.0 \
       "$image" >/dev/null
     # The image's probe runs every 10 s from its start: healthy comes within
     # a minute of a good boot; three minutes bound a slow runner.

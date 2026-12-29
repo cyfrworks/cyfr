@@ -13,10 +13,10 @@ use std::time::Duration;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::{self, Value};
-use prima::locus::envelope::{self, AUTH_HEADER};
+use prima::locus::envelope::AUTH_HEADER;
 use prima::mac::InvalidField;
 use prima::teller::{Recipient, RecipientKey, SessionOwner, Variable};
-use prima::{Class, Reason, Refusal};
+use prima::{Class, HomeId, Reason, Refusal};
 
 use super::answer::{
     Answer, Closed, DiskAnswer, DiskState, Greeting, Healthy, HomeAnswer, HomeState, KeptHome,
@@ -32,13 +32,6 @@ use super::{
     OwnerVersion, Route,
 };
 use crate::locus::{http, now_ms, random};
-
-/// Where a home's backends service answers, and the secret the two share.
-pub struct BackendsEndpoint {
-    /// Its base URL.
-    pub url: String,
-    pub key: BackendsKey,
-}
 
 /// Whose word a control message is: one opening of the home, to one start of
 /// the service.
@@ -108,22 +101,28 @@ const OVERTAKEN: usize = 4;
 
 /// The one client of a home's backends service.
 pub struct Backends {
-    endpoint: BackendsEndpoint,
+    /// Whose word all of it is.
+    home: HomeId,
+    /// Where the service listens: a host and a port.
+    pub(crate) address: String,
+    /// What it holds of the home.
+    pub(crate) key: BackendsKey,
     /// The last control message's number. The service applies them in this
     /// order, whoever sent them.
     numbered: AtomicU64,
 }
 
 impl Backends {
-    pub fn new(endpoint: BackendsEndpoint) -> Self {
+    pub(crate) fn new(home: HomeId, address: String, key: BackendsKey) -> Self {
         Self {
-            endpoint,
+            home,
+            address,
+            key,
             numbered: AtomicU64::new(0),
         }
     }
 
-    /// Posts `body` as `operation` and reads its answer. The service's
-    /// listener is reached in the clear, on the island's own network.
+    /// Posts `body` to `route` and reads its answer.
     async fn post<A: Answer>(
         &self,
         route: Route,
@@ -131,13 +130,11 @@ impl Backends {
         body: &str,
         within_ms: u64,
     ) -> Asked<A> {
-        let base = envelope::base_url(&self.endpoint.url).ok_or(Undone::Lost)?;
-        let authority = base.strip_prefix("http://").ok_or(Undone::Lost)?;
         let mut headers = vec![("content-type", "application/json")];
         headers.extend(header.map(|header| (AUTH_HEADER, header)));
         let within = Duration::from_millis(within_ms);
         let posted = http::post_heard_early(
-            authority,
+            &self.address,
             route.path(),
             &headers,
             body.as_bytes(),
@@ -166,11 +163,12 @@ impl Backends {
         control: &Control,
     ) -> Asked<A> {
         let body = control.body()?;
-        let key = self.endpoint.key.control()?;
+        let key = self.key.control()?;
         let within = control.operation().within_ms();
         let mut answer = Err(Code::StaleControl.into());
         for _ in 0..OVERTAKEN {
             let header = ControlHeader {
+                home: self.home,
                 generation,
                 seq: self.numbered.fetch_add(1, Ordering::Relaxed) + 1,
                 opening: opening.to_owned(),
@@ -234,7 +232,7 @@ impl Backends {
         Ok(released.0)
     }
 
-    /// Lets go of every owner but those of `keep`, whichever home it was.
+    /// Lets go of every owner of the home but those of `keep`.
     pub async fn reconcile(
         &self,
         by: &Controller,
@@ -270,7 +268,7 @@ impl Backends {
         Ok(changed.state)
     }
 
-    /// Every kept home the service has, whichever home of ours it is of.
+    /// Every kept home the service has of this home, and none of another's.
     pub async fn homes(&self, by: &Controller) -> Asked<Vec<KeptHome>> {
         let homes: KeptHomes = self.said(by, &Control::Homes).await?;
         Ok(homes.0)
@@ -297,8 +295,9 @@ impl Backends {
         within_ms: u64,
     ) -> Asked<A> {
         let version = OwnerVersion::from(of);
-        let key = self.endpoint.key.owner(&version)?;
+        let key = self.key.owner(&version)?;
         let header = InvokeHeader {
+            home: self.home,
             of: version,
             boot: of.boot.clone(),
             ts: now_ms(),
@@ -448,7 +447,7 @@ impl Backends {
         programs: BTreeMap<String, BTreeMap<String, Variable>>,
     ) -> Result<Sealing, Refusal> {
         let texts = texts(&programs);
-        let key = self.endpoint.key.seal().map_err(|_| UNSEALED)?;
+        let key = self.key.seal().map_err(|_| UNSEALED)?;
         let to = Recipient::Session {
             key: RecipientKey::new(&key),
             owner: of,

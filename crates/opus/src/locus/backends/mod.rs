@@ -20,9 +20,9 @@ pub mod answer;
 pub mod client;
 pub mod message;
 
+use prima::HomeId;
 use prima::digest::Digest;
 use prima::mac::{self, Envelope, Field, FieldType, InvalidField, Key};
-use prima::secret::Secret;
 use prima::teller::SessionOwner;
 
 use message::Owner;
@@ -300,18 +300,13 @@ impl From<&SessionOwner> for OwnerVersion {
     }
 }
 
-/// The secret a home and its backends service share. Each key of the wire
-/// comes from it, and it never travels.
+/// What a backends service holds of a home. Each key of the wire comes from
+/// it, and it never travels.
 pub struct BackendsKey(Key);
 
 impl BackendsKey {
     pub fn new(key: Key) -> Self {
         Self(key)
-    }
-
-    /// The secret as an operator writes it: 64 hexadecimal digits.
-    pub fn from_hex(text: &Secret<String>) -> Option<Self> {
-        mac::key_from_hex(text).map(Self)
     }
 
     fn named(&self, name: &str, fields: &[Field<'_>]) -> Result<Key, InvalidField> {
@@ -349,6 +344,7 @@ pub(crate) const CONTROL: Envelope = Envelope {
     label: LABEL,
     kind: "control",
     fields: &[
+        ("home", FieldType::Text),
         ("gen", FieldType::Integer),
         ("seq", FieldType::Integer),
         ("cyfr_boot", FieldType::Text),
@@ -361,6 +357,7 @@ pub(crate) const INVOKE: Envelope = Envelope {
     label: LABEL,
     kind: "invoke",
     fields: &[
+        ("home", FieldType::Text),
         ("athanor", FieldType::Text),
         ("server", FieldType::Text),
         ("gen", FieldType::Integer),
@@ -374,6 +371,9 @@ pub(crate) const INVOKE: Envelope = Envelope {
 /// What a control message is signed as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlHeader {
+    /// Whose word it is. The service keeps each home's apart from every
+    /// other's.
+    pub home: HomeId,
     pub generation: u64,
     /// Its place among the control messages of its generation. The service
     /// applies each only if it is past every one applied before.
@@ -386,8 +386,9 @@ pub struct ControlHeader {
 }
 
 impl ControlHeader {
-    pub(crate) fn fields(&self) -> [Field<'_>; 5] {
+    pub(crate) fn fields(&self) -> [Field<'_>; 6] {
         [
+            Field::Text(self.home.as_str()),
             Field::Integer(self.generation),
             Field::Integer(self.seq),
             Field::Text(&self.opening),
@@ -404,6 +405,8 @@ impl ControlHeader {
 /// What a session message or a close is signed as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvokeHeader {
+    /// The home the owner is of.
+    pub home: HomeId,
     pub of: OwnerVersion,
     pub boot: String,
     pub ts: u64,
@@ -413,8 +416,9 @@ pub struct InvokeHeader {
 }
 
 impl InvokeHeader {
-    pub(crate) fn fields(&self) -> [Field<'_>; 7] {
+    pub(crate) fn fields(&self) -> [Field<'_>; 8] {
         [
+            Field::Text(self.home.as_str()),
             Field::Text(&self.of.owner.athanor),
             Field::Text(&self.of.owner.server),
             Field::Integer(self.of.generation),

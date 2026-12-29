@@ -7,18 +7,19 @@ Run as docker-compose.yml's locus service, its kept homes on the
 shipped `homes` volume under the keeper's `--kept-homes`, and driven only by
 requests signed as CYFR signs them (harness.py):
 
-- A person, an athanor, has one disk under the kept homes' root, named by
-  the SHA-256 of their athanor's id, under one uid of the kept range, never
-  a pool uid: a kept program's process runs with its row's home on it,
-  0700, as its HOME, and no uid of the pool is taken while only kept
-  sessions run. Two people's disks never share a uid.
+- A person, an athanor, has one disk in their home's folder of the kept
+  homes' root, named by the SHA-256 of their athanor's id as their home
+  knows it, under one uid of the kept range, never a pool uid: a kept
+  program's process runs with its row's home on it, 0700, as its HOME, and
+  no uid of the pool is taken while only kept sessions run. Two people's
+  disks never share a uid.
 - Two sessions of one row share its home and its uid, each a process of
   its own, and closing one leaves the other running.
 - A kept home survives retirement: what one session wrote is there for the
   next, once every process of its uid is gone.
 - No pooled uid and not the backends role's user can read a home, and the
-  role's user cannot list the kept homes' root: the keeper alone does, and
-  no role is of the root's group.
+  role's user cannot list the kept homes' root nor a home's folder in it:
+  the keeper alone does, and no role is of their group.
 - A tool one of the person's programs installs in /work, on npm's prefix,
   is on the PATH of their others and of no one else's: another person's
   program has a /work of its own, empty of it, under another uid, and finds
@@ -66,7 +67,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
     KEPT_FIRST, KEPT_LAST, KEPT_ROOT, POOL_FIRST, POOL_LAST, ROLE_USER, STATUSES, VERSION, WIRE, Stack, disk_of,
-    eventually, expect, home_of, owner_of, probe, require_docker, run, unb64,
+    eventually, expect, home_of, owner_of, person_of, probe, require_docker, run, unb64,
 )
 import imagesuite  # noqa: E402
 
@@ -176,7 +177,8 @@ def main():
                "closing one session leaves the other running under the shared uid")
         c.close(OWNER, c.mcp(OWNER, "probe", key="b", home_id=SHARED).session)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once both are closed")
-        expect(stack.present(a["home"]), "the home is still there with no process of its uid")
+        place = stack.home_of(OWNER, SHARED)
+        expect(stack.present(place), "the home is still there with no process of its uid")
 
         again = whoami(c, OWNER, key="a", home_id=SHARED)
         kept = sh(c, OWNER, 'cat "$HOME/kept.txt"', key="a", home_id=SHARED)
@@ -194,13 +196,13 @@ def main():
             text = answer["result"]["content"][0]["text"]
             # A pooled program's space holds no kept homes' root at all.
             expect('"ok":false' in text and "ENOENT" in text, f"a pooled uid finds no {path} in its space", text)
-        read = stack.exec(f"cat {a['home']}/kept.txt", user=ROLE_USER)
+        read = stack.exec(f"cat {place}/kept.txt", user=ROLE_USER)
         expect(read.returncode != 0 and "Permission denied" in read.stderr,
                f"the role's user, {ROLE_USER}, cannot read a home", [read.returncode, read.stdout, read.stderr])
-        listed = stack.exec(f"ls {KEPT_ROOT}", user=ROLE_USER)
-        expect(listed.returncode != 0 and "Permission denied" in listed.stderr,
-               f"{ROLE_USER} cannot list the kept homes' root, whose group it is not of",
-               listed.stdout + listed.stderr)
+        for root in (KEPT_ROOT, stack.kept_root()):
+            listed = stack.exec(f"ls {root}", user=ROLE_USER)
+            expect(listed.returncode != 0 and "Permission denied" in listed.stderr,
+                   f"{ROLE_USER} cannot list {root}, whose group it is not of", listed.stdout + listed.stderr)
 
         # ————— the person's tools, in /work, are theirs alone —————
         installed = sh(c, OWNER, TOOL, key="a", home_id=SHARED)
@@ -217,20 +219,20 @@ def main():
         apart_from = sh(c, NEIGHBOUR, f'command -v their-tool || echo none; '
                                       f'if n=$(find /work -mindepth 1 -maxdepth 1 -exec printf x \\;); then echo ${{#n}}; '
                                       f'else echo unread; fi; '
-                                      f'for p in "{a["home"]}/kept.txt" "{disk_of(OWNER)}/work" "{KEPT_ROOT}/.disks"; do '
+                                      f'for p in "{a["home"]}/kept.txt" "{disk_of(OWNER)}/work" "{stack.kept_root()}/.disks"; do '
                                       f'cat "$p" >/dev/null 2>&1 || ls "$p" >/dev/null 2>&1 && echo "reached $p" || echo "no $p"; done',
                         program="kept", key="t", home_id=THEIRS)
-        expect(apart_from["stdout"] == f"none\n0\nno {a['home']}/kept.txt\nno {disk_of(OWNER)}/work\nno {KEPT_ROOT}/.disks\n",
+        expect(apart_from["stdout"] == f"none\n0\nno {a['home']}/kept.txt\nno {disk_of(OWNER)}/work\nno {stack.kept_root()}/.disks\n",
                "another person's program has no tool of the person's, an empty /work, and reaches neither the "
                "person's sign-in, their /work nor the disks' records", apart_from)
 
         # ————— no session reaches the kept homes' root, on the kernel's own table —————
         for owner, program, key, row, who in [(OWNER, "probe", "a", SHARED, a), (NEIGHBOUR, "kept", "t", THEIRS, theirs)]:
             volume, under, roots = kept_mounts(c, owner, program, key, row, who["home"])
-            person = disk_of(owner).rsplit("/", 1)[1]
+            person = person_of(owner)
             expect([m for _r, m in volume] == sorted([who["home"], "/work"])
-                   and all(r.endswith(f"/{person}/programs/{row}") for r, m in volume if m == who["home"])
-                   and all(r.endswith(f"/{person}/work") for r, m in volume if m == "/work")
+                   and all(r.endswith(f"/{stack.home.id}/{person}/programs/{row}") for r, m in volume if m == who["home"])
+                   and all(r.endswith(f"/{stack.home.id}/{person}/work") for r, m in volume if m == "/work")
                    and under == [who["home"]],
                    f"{owner['athanor']}'s session holds the kept volume as its own home and its disk's /work alone",
                    [volume, under])
@@ -240,8 +242,8 @@ def main():
                       program=program, key=key, home_id=row)
             expect(seen["stdout"] == f"{person}\nprograms\n{row}\n",
                    f"under the root {owner['athanor']}'s session sees the path to its own home alone", seen)
-        owned = stack.observe(f'stat -c "%u %a" {disk_of(OWNER)} {disk_of(OWNER)}/work {KEPT_ROOT}/.disks; '
-                              f'stat -c "%u %a" {KEPT_ROOT}/.disks/{disk_of(OWNER).rsplit("/", 1)[1]}.json')
+        owned = stack.observe(f'stat -c "%u %a" {stack.disk_of(OWNER)} {stack.disk_of(OWNER)}/work '
+                              f'{stack.kept_root()}/.disks {stack.record_of(OWNER)}')
         expect(owned.stdout == f"{a['uid']} 700\n{a['uid']} 700\n0 700\n0 600\n",
                "the disk and its work folder are the person's uid's, 0700; the records' folder and the person's "
                "record are the keeper's alone", owned.stdout + owned.stderr)
@@ -349,13 +351,13 @@ def main():
                "a retire answers the home absent", retired)
         eventually(lambda: not any("sleep 100000" in p["cmd"] for p in stack.processes()),
                    "the retired program's processes to end, a detached one included")
-        expect(not stack.present(retiring["home"]), "the retired home's folder is gone")
+        expect(not stack.present(stack.home_of(OWNER, RETIRED)), "the retired home's folder is gone")
         status, answer = c.recv(OWNER, client.session, client.after, 0)
         expect(status == 200 and answer["running"] is False, "the retired home's session answers running: false",
                answer)
         survivor = whoami(c, OWNER, key="a", home_id=SHARED)
         kept = sh(c, OWNER, 'cat "$HOME/kept.txt"; their-tool', key="a", home_id=SHARED)
-        expect(survivor["pid"] == again["pid"] and survivor["uid"] == a["uid"] and stack.present(a["home"])
+        expect(survivor["pid"] == again["pid"] and survivor["uid"] == a["uid"] and stack.present(place)
                and kept["stdout"] == "kept-value\nshared-tool\n",
                "retiring one row's home leaves the person's other program running, with its home, /work and the uid",
                [survivor, kept])
@@ -365,7 +367,7 @@ def main():
             status, retired, _ = c.home(OWNER["athanor"], row, "retire")
             expect((status, retired["state"]) == (200, "absent"), f"{row}'s home is retired", retired)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once every row is retired")
-        expect(stack.observe(f"test -d {disk_of(OWNER)}/work && n=$(find {disk_of(OWNER)}/programs -mindepth 1 "
+        expect(stack.observe(f"test -d {stack.disk_of(OWNER)}/work && n=$(find {stack.disk_of(OWNER)}/programs -mindepth 1 "
                              f"-maxdepth 1 -exec printf x \\;) && echo ${{#n}}").stdout
                == "0\n", "the disk holds no home and keeps its work folder")
         # The service's sweep runs every second and the keeper's sweeper with it: a few of them pass.
@@ -390,8 +392,7 @@ def main():
         theirs_now = whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)
         neighbour = c.mcp(NEIGHBOUR, "kept", key="t", home_id=THEIRS)
         opened = (neighbour.session, neighbour.initializations)
-        record_of = lambda owner: f"{KEPT_ROOT}/.disks/{disk_of(owner).rsplit('/', 1)[1]}.json"  # noqa: E731
-        neighbours = imagesuite.read_output(stack.observe(f"cat {record_of(NEIGHBOUR)}"), "the neighbour's record")
+        neighbours = imagesuite.read_output(stack.observe(f"cat {stack.record_of(NEIGHBOUR)}"), "the neighbour's record")
         sh(c, OWNER, '(trap "" TERM; exec sleep 100000) >/dev/null 2>&1 &', key="back", home_id=BACK)
         expect(any("sleep 100000" in p["cmd"] for p in stack.under_uid(a["uid"])), "the person's detached process runs")
         status, removed, _ = c.remove_disk(OWNER["athanor"])
@@ -400,13 +401,13 @@ def main():
         expect(not stack.under_uid(a["uid"]),
                f"no process of uid {a['uid']} outlives the removal's answer, a detached one included",
                stack.under_uid(a["uid"]))
-        left = [path for path in (disk_of(OWNER), record_of(OWNER)) if stack.present(path)]
+        left = [path for path in (stack.disk_of(OWNER), stack.record_of(OWNER)) if stack.present(path)]
         expect(left == [], "the person's disk and its record are gone", left)
         theirs_after = whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)
         held = (neighbour.session, neighbour.initializations)
         expect(held == opened and theirs_after["pid"] == theirs_now["pid"]
-               and imagesuite.read_output(stack.observe(f"cat {record_of(NEIGHBOUR)}"), "the neighbour's record")
-               == neighbours and stack.present(theirs_now["home"]),
+               and imagesuite.read_output(stack.observe(f"cat {stack.record_of(NEIGHBOUR)}"), "the neighbour's record")
+               == neighbours and stack.present(stack.home_of(NEIGHBOUR, THEIRS)),
                "another person's session, opened after the restart, is the same session after the removal, its "
                "program not initialized again, on their disk and record as they were", [opened, held])
         status, again, _ = c.remove_disk(OWNER["athanor"])

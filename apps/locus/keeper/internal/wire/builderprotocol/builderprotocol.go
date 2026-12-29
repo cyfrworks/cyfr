@@ -3,12 +3,18 @@
 
 // Package builderprotocol is the builds service's side of
 // Prima.BuilderProtocol, the wire between CYFR's build client and the
-// builds role: the request key and the header's check, the request and
-// the health request read, every answer line written, and the refusals
-// with their statuses and sentences. Prima's module is the one
-// definition; contracts/vectors/locus_builds.json holds this package to it.
-// Signing a request is CYFR's and reading the answer's lines is the
-// client's: neither is here.
+// builds role: the header's check, the request and the
+// health request read, every answer line written, and the refusals with
+// their statuses and sentences. Prima's module is the one definition;
+// contracts/vectors/locus_builds.json holds this package to it. Signing a
+// request is CYFR's and reading the answer's lines is the client's: neither
+// is here.
+//
+// A request's header names the home it is of by that home's own id, and is
+// signed under the key the builds role is given of that home
+// (locushomes.RoleKey), its request key: whose it is, is read first (HomeOf),
+// and then held to that home's key (VerifyHeader). Its body names an athanor as
+// that home knows it.
 //
 // A body is read as Prima reads it (wirejson): the version first, only
 // the integer Version; then exactly the shape's members, an unknown one
@@ -40,6 +46,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
+	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/pathsafety"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -97,7 +104,7 @@ const (
 	maxText = 256
 )
 
-// Label is the label the request key derives over and its signature's
+// Label is the label a home's request key derives over and its signature's
 // prefix (macenvelope.Label of Service).
 const Label = macenvelope.Domain + "/" + Service
 
@@ -124,7 +131,11 @@ var statuses = map[string]int{
 	"memory":            507,
 }
 
-var unauthorizedReasons = []string{"unknown_version", "malformed", "outside_window", "bad_mac", "replayed"}
+var unauthorizedReasons = []string{"unknown_version", "malformed", "outside_window", UnknownHome, "bad_mac", "replayed"}
+
+// UnknownHome is the reason a request of a home that is not known here is
+// refused for.
+const UnknownHome = "unknown_home"
 
 // ————— authentication —————
 
@@ -132,40 +143,60 @@ var unauthorizedReasons = []string{"unknown_version", "malformed", "outside_wind
 var request = macenvelope.Envelope{
 	Prefix: Label,
 	Kind:   "request",
-	Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}},
+	Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}},
 }
 
-// RequestKey is the key build requests are signed with, derived from the
-// service key over Label; the zero Key derives none.
-func RequestKey(serviceKey macenvelope.Key) macenvelope.Key {
-	return macenvelope.Derive(serviceKey, Label)
-}
-
-// Auth is a verified header's fields.
+// Auth is a verified header's fields: the home the request is of, its instant
+// and its nonce.
 type Auth struct {
+	Home  string
 	Ts    uint64
 	Nonce string
 }
 
-// VerifyHeader verifies a request's x-cyfr-auth header under the request
-// key at now (Unix ms), before the body is read: its fields and the body
-// hash it names, or the reason it is refused, in Prima's order,
-// "unknown_version" (a version token other than v1), "malformed",
-// "outside_window", "bad_mac". The zero Key verifies nothing.
-func VerifyHeader(requestKey macenvelope.Key, header string, now int64) (Auth, string, string) {
-	p, err := request.VerifyAt(requestKey, header, now, WindowMs)
-	switch err {
-	case nil:
-		return Auth{Ts: p.Message["ts"].(uint64), Nonce: p.Message["nonce"].(string)}, p.BodyHash, ""
-	case macenvelope.ErrUnknownVersion:
-		return Auth{}, "", "unknown_version"
-	case macenvelope.ErrOutsideWindow:
-		return Auth{}, "", "outside_window"
-	case macenvelope.ErrBadMAC:
-		return Auth{}, "", "bad_mac"
-	default:
-		return Auth{}, "", "malformed"
+// readHeader reads a request's header at now, and answers what it says, which
+// nobody vouches for, or the reason of one that is no request's whatever the
+// key.
+func readHeader(header string, now int64) (macenvelope.Parsed, string) {
+	p, err := request.ReadAt(header, now, WindowMs)
+	switch {
+	case err == macenvelope.ErrUnknownVersion:
+		return macenvelope.Parsed{}, "unknown_version"
+	case err == macenvelope.ErrOutsideWindow:
+		return macenvelope.Parsed{}, "outside_window"
+	case err != nil || !locusstream.HomeID(p.Message["home"].(string)):
+		return macenvelope.Parsed{}, "malformed"
 	}
+	return p, ""
+}
+
+// HomeOf is the home a request's x-cyfr-auth header says it is of at now (Unix
+// ms), which nothing vouches for before VerifyHeader does with that home's key,
+// or VerifyHeader's reason of a header that is no request's whatever the key.
+func HomeOf(header string, now int64) (home, reason string) {
+	p, reason := readHeader(header, now)
+	if reason != "" {
+		return "", reason
+	}
+	return p.Message["home"].(string), ""
+}
+
+// VerifyHeader verifies a request's x-cyfr-auth header under its home's
+// request key at now (Unix ms), before the body is read: its fields and the
+// body hash it names, or the reason it is refused, in Prima's order,
+// "unknown_version" (a version token other than v1), "malformed" (a home that
+// is no home's id among it), "outside_window", "bad_mac". The zero Key verifies
+// nothing.
+func VerifyHeader(requestKey macenvelope.Key, header string, now int64) (Auth, string, string) {
+	p, reason := readHeader(header, now)
+	if reason != "" {
+		return Auth{}, "", reason
+	}
+	if !request.VerifyHeader(requestKey, p.Message, p.BodyHash, p.MAC) {
+		return Auth{}, "", "bad_mac"
+	}
+	m := p.Message
+	return Auth{Home: m["home"].(string), Ts: m["ts"].(uint64), Nonce: m["nonce"].(string)}, p.BodyHash, ""
 }
 
 // VerifyBody is whether body is the one a verified header named; another
@@ -852,8 +883,9 @@ func (r Refusal) Class() string { return r.class }
 // Malformed is a body that does not read, and why, a sentence.
 func Malformed(sentence string) Refusal { return Refusal{"malformed", sentence} }
 
-// Unauthorized is a header that does not verify, or a nonce seen: one of
-// unknown_version, malformed, outside_window, bad_mac, replayed.
+// Unauthorized is a header that does not verify, one of a home that is not
+// known here, or a nonce seen: one of unknown_version, malformed,
+// outside_window, unknown_home, bad_mac, replayed.
 func Unauthorized(reason string) Refusal { return Refusal{"unauthorized", reason} }
 
 // Capacity is every slot of the cap, max, taken.

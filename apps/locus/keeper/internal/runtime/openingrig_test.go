@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
@@ -30,7 +31,7 @@ func openingOf(t testing.TB, host *runtimetest.Host) *Opening {
 	if o := openings.of[host]; o != nil {
 		return o
 	}
-	o := NewOpening(context.Background(), host.Home, host.Of(), host.Key(testService).Worker(), sinceStart)
+	o := NewOpening(context.Background(), host.Home, host.Of(), host.Key(testService).Worker(), homekeys.SinceStart)
 	openings.of[host] = o
 	t.Cleanup(func() {
 		o.close()
@@ -89,7 +90,7 @@ func answers(answer func(*stream.Asked)) func(net.Conn) {
 // unreached is an opening that has no stream yet, whose home is host.
 func unreached(t testing.TB, host *runtimetest.Host) *Opening {
 	t.Helper()
-	o := NewOpening(context.Background(), host.Home, host.Of(), host.Key(testService).Worker(), sinceStart)
+	o := NewOpening(context.Background(), host.Home, host.Of(), host.Key(testService).Worker(), homekeys.SinceStart)
 	t.Cleanup(o.close)
 	return o
 }

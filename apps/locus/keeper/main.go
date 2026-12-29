@@ -3,9 +3,10 @@
 
 //go:build linux
 
-// Command cyfr-locus starts a process for each role whose key it is given,
-// and for the one that serves homes, and processes under uids on each one's behalf, every one in a space of
-// its own (a user, pid, IPC, mount, cgroup and network namespace each).
+// Command cyfr-locus starts a process for each of its roles, where the homes it
+// runs for have their folder, and processes under uids on each one's behalf, every
+// one in a space of its own (a user, pid, IPC, mount, cgroup and network namespace
+// each).
 //
 //	cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept|:floor] [--role …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] [--homes <role>:<dir>] --guard <socket> [--resolver <ipv4>:<port>] [--self-role <name> …] [-- <command> [args…]]
 //	cyfr-locus guard-control

@@ -20,7 +20,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
@@ -55,10 +55,6 @@ type hosting struct {
 	// made are the certificates that a CA makes, or made while this node's
 	// homes had them by it.
 	made *route.ACME
-	// loci are the homes' Loci, which end once, with the node.
-	loci  *locus.Loci
-	ends  sync.Once
-	ended error
 	// awake is how many homes had a process as the node was first told to
 	// stop, whoever told it.
 	stops sync.Once
@@ -91,17 +87,25 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 			err = errors.Join(err, h.rows.Close())
 		}
 	}()
-	if o.locus.Image != "" {
-		if err := o.locus.Read(o.profiles); err != nil {
-			return nil, err
+	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says}
+	if locus.Folder == "" {
+		locus.Folder = filepath.Join(o.root, "locus")
+	}
+	if locus.At != "" {
+		if err := locus.Make(); err != nil {
+			return nil, fmt.Errorf("--locus-dir: %w", err)
 		}
 	}
-	// Without an image too: a home may have had a Locus before.
-	o.locus.Log = says
-	if h.loci, err = locus.New(o.locus); err != nil {
-		return nil, err
+	// Before there is a home that wakes, which is given a credential then.
+	all, err := h.rows.Homes()
+	if err == nil {
+		err = locus.Sweep(all)
 	}
-	o.host.Islands = h.loci
+	if err != nil {
+		return nil, fmt.Errorf("what the node's Locus knows homes by that are not here: %w", err)
+	}
+	// Where homes have no Locus too: they may have had one before.
+	o.host.Locus = locus
 	if h.group, err = o.stores(ctx, alone, says); err != nil {
 		return nil, err
 	}
@@ -110,7 +114,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		return nil, err
 	}
 	h.Node, err = homes.New(ctx, homes.Config{
-		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, Islands: h.loci.Islands(), MostOpen: o.open,
+		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, MostOpen: o.open,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: o.quiet,
 		Barred: os.Getenv(homes.RestoreBar) != "", Alone: alone, Log: says,
 	})
@@ -345,12 +349,7 @@ func (h *hosting) Status() operator.Status {
 	return is
 }
 
-// settleWithin is how long the homes' Loci have to end once every home has:
-// as long as one of them may take, and a while.
-const settleWithin = time.Minute
-
-// Stop stops the node, and ends every home's Locus once the homes have. One
-// that is there still is an error each time: the next node finds it.
+// Stop stops the node.
 func (h *hosting) Stop(ctx context.Context) error {
 	h.stops.Do(func() {
 		in, _ := h.States()
@@ -362,13 +361,7 @@ func (h *hosting) Stop(ctx context.Context) error {
 	if h.standbys != nil {
 		h.standbys.Stop()
 	}
-	err := h.Node.Stop(ctx)
-	h.ends.Do(func() {
-		within, done := context.WithTimeout(ctx, settleWithin)
-		defer done()
-		h.ended = h.loci.Settle(within)
-	})
-	return errors.Join(err, h.ended)
+	return h.Node.Stop(ctx)
 }
 
 // close is the end of it, once the node has stopped.
@@ -498,8 +491,7 @@ func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (
 		operator.Record(slog.New(slog.NewJSONHandler(os.Stderr, nil)), c, of, answer.Exit)
 	}
 	// What was done is, and is answered, whatever else goes wrong: a link is
-	// made once. That a Locus of a home's is there still is what is wrong of
-	// ending the node, and of nothing else that is asked for.
+	// made once.
 	if err := h.Stop(ctx); err != nil && answer.Exit == operator.Done {
 		answer.Err += operator.Refusal(err).Err
 	}

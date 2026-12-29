@@ -66,7 +66,7 @@ func TestAVMWhoseClearWasRefusedOnceIsReleasedBySweeps(t *testing.T) {
 	case <-m.done:
 	case <-time.After(3 * time.Second):
 		k.s.mu.Lock()
-		held, ending, used := m.route != nil, k.s.vmsEnding[m], k.s.ledger.Report("backends", 0, now()).Used
+		held, ending, used := m.route != nil, k.s.vmsEnding[m], k.s.ledger.Report("backends", 0, nil, now()).Used
 		k.s.mu.Unlock()
 		t.Fatalf("the VM was never released after its route's clear succeeded on a sweep (route held %t, still ending %t, pool used %d)", held, ending, used)
 	}
@@ -97,7 +97,7 @@ func TestAVMWhoseClearWasRefusedOnceIsReleasedByALaterSweep(t *testing.T) {
 	}
 	k.s.mu.Lock()
 	_, uncleared := k.s.uncleared[m.id]
-	used := k.s.ledger.Report("backends", 0, now()).Used
+	used := k.s.ledger.Report("backends", 0, nil, now()).Used
 	k.s.mu.Unlock()
 	if uncleared {
 		t.Fatal("the guard never cleared the route: the test's premise does not hold")
@@ -129,7 +129,7 @@ func TestTheNextVMBootsAtTheLastOnesReleaseAndNotBefore(t *testing.T) {
 	})
 	k.s.finishMachines()
 	k.s.mu.Lock()
-	used := k.s.ledger.Report("backends", 0, now()).Used
+	used := k.s.ledger.Report("backends", 0, nil, now()).Used
 	k.s.mu.Unlock()
 	if released(m) || used == 0 {
 		t.Fatalf("a VM whose route the guard has not cleared was released %t, the pool holding %d bytes of it", released(m), used)

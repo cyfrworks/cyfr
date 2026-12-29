@@ -11,10 +11,15 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // scriptedGuard is a guard the test drives by hand: it greets with netns
@@ -224,6 +229,66 @@ func TestAnAdmitAnsweredWithTheWrongAddressesIsRefused(t *testing.T) {
 	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn, Inner: "10.213.0.2", Gateway: "10.213.0.1"})
 	if err := <-done; err == nil {
 		t.Fatal("a space admitted with a machine's addresses was taken")
+	}
+}
+
+// The files of an admit are open until the guard has them, though it is dialed
+// first and nobody else has them any more: what is collected is closed.
+func TestWhatIsHandedOverIsOpenUntilItIs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "guard.sock")
+	l, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	had := make(chan int, 2)
+	go func() {
+		for {
+			conn, err := l.AcceptUnix()
+			if err != nil {
+				return
+			}
+			for range 3 {
+				runtime.GC()
+				time.Sleep(10 * time.Millisecond)
+			}
+			hello, _ := Encode(Message{Type: TypeHello, Netns: "net:[1]"})
+			_, _ = conn.Write(hello)
+			var fds []int
+			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			_, _ = readPacket(conn, &fds)
+			had <- len(fds)
+			for _, fd := range fds {
+				_ = unix.Close(fd)
+			}
+			_ = conn.Close()
+		}
+	}()
+	null := func() *os.File {
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	hosts := []Host{{Name: "allowed.test", Addresses: []string{"203.0.113.50"}}}
+	for want, admit := range map[int]func(*Client) error{
+		3: func(c *Client) error {
+			_, err := c.Admit(testSpawn, ReachHosts, hosts, null(), null(), null())
+			return err
+		},
+		4: func(c *Client) error {
+			_, err := c.AdmitMachine(testSpawn, 40_001, ReachHosts, hosts, null(), null(), null(), null())
+			return err
+		},
+	} {
+		// It is sent, and its answer is none: the connection ends.
+		if err := admit(NewClient(path, "net:[1]", nil)); err == nil || strings.Contains(err.Error(), "sending") {
+			t.Errorf("an admit of %d files: %v", want, err)
+		}
+		if got := <-had; got != want {
+			t.Errorf("the guard was given %d files of %d", got, want)
+		}
 	}
 }
 

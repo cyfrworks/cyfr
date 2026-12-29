@@ -454,8 +454,8 @@ func bindWith(source, target string, set uint64) error {
 // and, read-only, the cgroup tree whose root is the space's own group; its
 // own /dev with the container's few device nodes, its own terminals and
 // /dev/shm; its own /tmp, /var/tmp and /run, the first two, and the sysfs,
-// those of its person's network where it shares them; its home, writable, at its
-// path, the only home it sees, and a kept home's work folder, writable, at
+// those of its person's network where it shares them; its home, writable, where
+// it sees it (Spec.SeenHome), the only home it sees, and a kept home's work folder, writable, at
 // home.WorkPath: nothing else of the kept homes' root, so no other home,
 // no other disk and no record; given packs, its person's pack generation
 // read only at scrolls.Path in its own /run; and a machine's space also its
@@ -544,7 +544,7 @@ func buildFiles(spec Spec) error {
 			if own == "" {
 				return nil
 			}
-			return bind(own, true)
+			return bindAt(own, filepath.Join(Root, spec.SeenHome()), true)
 		},
 		func() error {
 			if work == "" {
@@ -883,7 +883,7 @@ func Init() int {
 	}
 	_, terminal := unix.IoctlGetTermios(0, unix.TCGETS)
 	command, err := syscall.ForkExec(path, spec.Argv, &syscall.ProcAttr{
-		Dir:   spec.Home,
+		Dir:   spec.SeenHome(),
 		Env:   spec.Environ(),
 		Files: files,
 		Sys:   &syscall.SysProcAttr{Setsid: true, Setctty: terminal == nil, Ctty: 0},

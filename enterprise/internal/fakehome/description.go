@@ -32,8 +32,9 @@ type description struct {
 	ListenerFD, StatusFD   int    // 0 where it is told of none
 	Connections            int
 	PeerConnections        int
-	// Locus is where its runs are, if it has one.
-	Locus string
+	// Locus is where its runs are, and Builds and Backends where its builds and its
+	// programs are, if it has any.
+	Locus, Builds, Backends string
 	// Replica is how it is claimed in object storage, if it is kept in one.
 	Replica *control.Replica
 	// Opens is whether a home opens that is told so, where all it names is
@@ -195,22 +196,16 @@ func address(pathToo bool) func(any) (string, bool) {
 	}
 }
 
-// clear is the base address of a service of the island's: http, a host or an
-// IPv6 address and perhaps a port, nobody it is asked as, and nothing after
-// them but a slash. crates/prima/src/locus/envelope.rs has the same.
-var clear = regexp.MustCompile(`^http://([A-Za-z0-9._-]+|\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\])(:[0-9]+)?/?$`)
+// atHostAndPort is a host or an IPv6 address where a Locus is, and a port, with
+// nobody it is asked as.
+var atHostAndPort = regexp.MustCompile(`^([A-Za-z0-9._-]+|\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\]):[0-9]+$`)
 
-func inTheClear(value any) (string, bool) {
-	said, _ := text(value)
-	return said, clear.MatchString(said)
-}
-
-// dialled is a host or an address, and the port that is dialled there.
+// dialled is that, and the port that is dialled there.
 func dialled(value any) (string, bool) {
 	said, _ := text(value)
 	_, port, _ := net.SplitHostPort(said)
 	number, err := strconv.ParseUint(port, 10, 16)
-	return said, err == nil && number > 0 && clear.MatchString("http://"+said)
+	return said, err == nil && number > 0 && atHostAndPort.MatchString(said)
 }
 
 func key(value any) (string, bool) {
@@ -364,14 +359,8 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		need(m, "service", text)
 		need(m, "identities", path)
 		need(m, "secret", secret)
-		for _, name := range []string{"builds", "backends"} {
-			if value, there := may(m, name, anything); there {
-				role := object(m.of+name+".", value)
-				need(role, "url", inTheClear)
-				need(role, "secret", secret)
-				role.end()
-			}
-		}
+		d.Builds, _ = may(m, "builds", dialled)
+		d.Backends, _ = may(m, "backends", dialled)
 		m.end()
 	}
 	if value, there := may(top, "replica", anything); there {

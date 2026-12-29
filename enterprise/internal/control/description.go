@@ -36,10 +36,12 @@ type Listener struct {
 	Hosts [1]string `json:"hosts"`
 }
 
-// Locus is where the home dials for its runs, the file of whom it takes there
-// for its Locus, and what it is known by itself.
+// Locus is where the home dials for its runs, its builds and its programs, the
+// file of whom it takes there for its Locus, and what it is known by itself.
 type Locus struct {
 	Address    string `json:"address"`
+	Builds     string `json:"builds"`
+	Backends   string `json:"backends"`
 	Service    string `json:"service"`
 	Identities string `json:"identities"`
 	Secret     Secret `json:"secret"`

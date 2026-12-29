@@ -18,10 +18,11 @@
 # off. With --bench it says what twenty homes take to wake and have of memory, on a
 # volume of the container engine's disk.
 #
-# With --locus a home has a Locus of that image beside it, by the machine's own
-# engine. That container is on the machine's own network and has the engine's
-# socket, as cyfr-hostd has where it is installed, with the homes in a folder
-# that has one path in it and on the machine. It needs the AppArmor profile that
+# With --locus two homes share the one Locus of a machine, of that image, which
+# this starts as an operator does (enterprise/locus.compose.yml) and cyfr-hostd
+# knows nothing of but where it is and the folder the two share. The daemon's
+# container is on the machine's own network then, as cyfr-hostd is where it is
+# installed. It needs Compose, and the AppArmor profile that
 # scripts/ci/apparmor-profile.sh loads.
 #
 # It takes about a minute, and a quarter of one to measure. A home's process
@@ -50,7 +51,16 @@ done
 repository=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 image=ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
 built=$(mktemp -d "${TMPDIR:-/tmp}/cyfr-hostd-boot.XXXXXX")
-trap 'rm -rf "${built:?}"' EXIT
+project=''
+ends() {
+  if [ -n "$project" ]; then
+    of_locus down --volumes --timeout 45 >/dev/null 2>&1 || echo "error: the Locus of $project is there still" >&2
+    # What it kept and who it is are root's.
+    docker run --rm --volume "$built:/built" "$image" rm -rf /built/shared || true
+  fi
+  rm -rf "${built:?}"
+}
+trap ends EXIT
 chmod 755 "$built"
 install -m 755 "$programs/cyfrd" "$programs/cyfr-teller" "$built/"
 cd "$repository/enterprise"
@@ -72,8 +82,20 @@ if "$bench"; then
 fi
 if [ -n "$locus" ]; then
   # Its homes' own users pass through it, whatever this shell's mask is.
-  mkdir -m 755 "$built/homes"
-  more=(--network host --volume /var/run/docker.sock:/var/run/docker.sock --env "CYFR_LOCUS_IMAGE=$locus"
-    --volume "$built/homes:$built/homes" --env "TMPDIR=$built/homes")
-  within cmd/cyfr-hostd boot.test -test.v -test.timeout 4m -test.run '^TestARealHomeHasARealLocus$'
+  mkdir -m 755 "$built/shared"
+  export CYFR_LOCUS_IMAGE=$locus CYFRD_IMAGE=none CYFR_LOCUS_DIR=$built/shared/locus
+  CYFR_LOCUS_APPARMOR=$(cat "$repository/apps/codex/internal/apparmor/name")
+  export CYFR_LOCUS_APPARMOR CYFR_NET=${CYFR_NET:-10.212.77}
+  # The folders are cyfr-hostd's to make, before the Locus is there.
+  docker run --rm --volume "$built/shared:/shared" "$image" sh -c \
+    'umask 0 && mkdir -m 711 /shared/locus && cd /shared/locus && mkdir -m 700 homes identity private && mkdir -m 755 public && mkdir -m 1773 private/kept'
+  project=cyfr-hostd-boot-$$
+  of_locus() {
+    docker compose --project-name "$project" --project-directory "$repository" --file "$repository/docker-compose.yml" \
+      --file "$repository/enterprise/locus.compose.yml" --profile locus "$@"
+  }
+  of_locus up --detach --wait --wait-timeout 90 --quiet-pull locus
+  more=(--network host --volume "$built/shared:$built/shared" --env "TMPDIR=$built/shared"
+    --env "CYFR_LOCUS=$CYFR_NET.3" --env "CYFR_LOCUS_DIR=$CYFR_LOCUS_DIR")
+  within cmd/cyfr-hostd boot.test -test.v -test.timeout 4m -test.run '^TestRealHomesShareOneRealLocus$'
 fi

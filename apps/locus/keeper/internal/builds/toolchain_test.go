@@ -218,7 +218,7 @@ func TestABuildIsGivenTheThreeNamesAndNoOther(t *testing.T) {
 	role := map[string]string{
 		"RUSTUP_HOME": "/opt/rustup", "LANG": "C.UTF-8", "LC_ALL": "", "LC_CTYPE": "C.UTF-8",
 		"HTTP_PROXY": "http://proxy", "https_proxy": "http://proxy", "NO_PROXY": "x", "HOME": "/home/role",
-		"LOCUS_BUILDS_KEY": "a key", "CARGO_TARGET_DIR": "/tmp/x",
+		"LOCUS_BUILDS_TIMEOUT_MS": "270001", "CARGO_TARGET_DIR": "/tmp/x",
 	}
 	got := environment(func(name string) string { return role[name] })
 	if want := map[string]string{"RUSTUP_HOME": "/opt/rustup", "LANG": "C.UTF-8"}; !maps.Equal(got, want) {

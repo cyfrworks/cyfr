@@ -168,11 +168,12 @@ services:
         limits:
           memory: 256M
 
-  # The runtime starts, for the homes data/locus/homes has a file of, and each
-  # other role whose key is set, under a user of its own and in a space of its
-  # own; one whose key is empty is off. No role has anything of the home's but
-  # its own key. What each option is for is in the comments of
-  # the image's own Dockerfile.locus and of apps/locus.
+  # Its three roles start for the homes data/locus/homes has a file of, each
+  # under a user of its own and in a space of its own. The keeper alone reads
+  # that file, and gives each role of the home one key, made of the home's
+  # secret, which is no other role's. No key is in its environment. What each
+  # option is for is in the comments of the image's own Dockerfile.locus and of
+  # apps/locus.
   locus:
     profiles: ["locus"]
     image: ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
@@ -200,8 +201,6 @@ services:
       - path: .env.locus
         required: false
     environment:
-      - LOCUS_BUILDS_KEY=${CYFR_LOCUS_BUILDS_KEY:-}
-      - LOCUS_BACKENDS_KEY=${CYFR_LOCUS_BACKENDS_KEY:-}
       - LOCUS_RUNTIME_SERVICE_ID=${LOCUS_RUNTIME_SERVICE_ID:-wrk_locus}
       - LOCUS_RUNTIME_BIND=0.0.0.0
       - LOCUS_RUNTIME_PORT=4200

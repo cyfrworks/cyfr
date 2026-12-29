@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -37,8 +38,8 @@ const helperEnv = "ROLE_TEST_SERVICE"
 // testRoles are the roles a helper boots: the runtime as the binary
 // serves it (runtime_test.go plays the keeper it asks), a stand-in for it
 // that asks the keeper nothing, for what the role itself does whatever its
-// service, one whose owner fails outside any handler, and the builds role
-// as the binary serves it (builds_test.go).
+// service, one whose owner fails outside any handler, and the builds and
+// backends roles as the binary serves them (buildsrole_test.go).
 var testRoles = map[string]role{
 	"runtime": roles["runtime"],
 	"stand-in": runtimeRole(func(_ context.Context, _ Settings, _ runtime.Keeper, log *Log) (serving, error) {
@@ -50,14 +51,15 @@ var testRoles = map[string]role{
 			w.WriteHeader(http.StatusAccepted)
 		}), log), nil
 	}),
-	"builds": roles["builds"],
+	"builds":   roles["builds"],
+	"backends": roles["backends"],
 }
 
 func TestMain(m *testing.M) {
 	if name := os.Getenv(helperEnv); name != "" {
 		role := "runtime"
-		if name == "builds" {
-			role = "builds"
+		if _, its := roles[name]; its {
+			role = name
 		}
 		os.Exit(run(role, nil, os.Environ(), os.Stdin, os.Stdout, os.Stderr, testRoles[name]))
 	}
@@ -73,7 +75,6 @@ type settingsVectors struct {
 		Accepted    json.RawMessage `json:"accepted"`
 		Default     any             `json:"default"`
 		DefaultFrom string          `json:"default_from"`
-		Required    bool            `json:"required"`
 		Min         *int            `json:"min"`
 		Max         *int            `json:"max"`
 		MaxLength   *int            `json:"max_length"`
@@ -143,7 +144,7 @@ func TestTheRolesVariablesAreTheVectors(t *testing.T) {
 			def = float64(n)
 		}
 		if got.Name != want.Name || got.Setting != want.Setting || !reflect.DeepEqual(accepted, wantAccepted) ||
-			!reflect.DeepEqual(def, want.Default) || got.Required != want.Required {
+			!reflect.DeepEqual(def, want.Default) {
 			t.Errorf("variable %d is %+v, the vector's %+v", i, got, want)
 		}
 		if want.Min != nil && (got.Min != *want.Min || got.Max != *want.Max || got.MaxLength != *want.MaxLength) {
@@ -572,22 +573,52 @@ func TestTheLogKeepsItsLevelsLines(t *testing.T) {
 	}
 }
 
-// The nonce table refuses a nonce for two header windows from when it is
-// first seen, and takes it again after.
+// The nonce table refuses a home's nonce for two header windows from when it is
+// first seen, and takes it again after; another home's is another.
 func TestANonceIsFreshOnceForTwoHeaderWindows(t *testing.T) {
 	const window, at = 30_000, int64(1_789_305_250_000)
 	n := NewNonces(window)
 	for i, c := range []struct {
-		nonce string
-		now   int64
-		fresh bool
+		home, nonce string
+		now         int64
+		fresh       bool
 	}{
-		{"n_a", at, true}, {"n_a", at, false}, {"n_b", at + 1, true}, {"n_a", at + window, false},
-		{"n_a", at + 2*window, false}, {"n_a", at + 2*window + 1, true}, {"n_b", at + 2*window + 1, false}, {"n_b", at + 2*window + 2, true},
+		{"h", "n_a", at, true}, {"h", "n_a", at, false}, {"i", "n_a", at, true}, {"h", "n_b", at + 1, true}, {"h", "n_a", at + window, false},
+		{"h", "n_a", at + 2*window, false}, {"h", "n_a", at + 2*window + 1, true}, {"h", "n_b", at + 2*window + 1, false}, {"h", "n_b", at + 2*window + 2, true},
 	} {
-		if got := n.Fresh(c.nonce, c.now); got != c.fresh {
-			t.Errorf("case %d: %s at %d is fresh %t", i, c.nonce, c.now-at, got)
+		if got := n.Fresh(c.home, c.nonce, c.now); got != c.fresh {
+			t.Errorf("case %d: %s's %s at %d is fresh %t", i, c.home, c.nonce, c.now-at, got)
 		}
+	}
+}
+
+// A home that has as many nonces as one may is told of no other that it is fresh
+// until its oldest are let go of, and another home's are taken meanwhile.
+func TestTheNoncesOfAHomeAreBoundedForThatHomeAlone(t *testing.T) {
+	const window, at = 30_000, int64(1_789_305_250_000)
+	n := NewNonces(window)
+	for i := range maxHomeNonces {
+		if !n.Fresh("h", fmt.Sprint("n_", i), at+int64(i/2)) {
+			t.Fatalf("nonce %d is not fresh", i)
+		}
+	}
+	if n.Fresh("h", "one_more", at+2*window) {
+		t.Error("a home at its bound was told that one more nonce is fresh")
+	}
+	if !n.Fresh("i", "n_0", at+2*window) || n.Fresh("i", "n_0", at+2*window) {
+		t.Error("another home's nonce is not taken once while the first is at its bound")
+	}
+	if n.Fresh("h", "n_9", at+2*window) {
+		t.Error("a nonce of the home at its bound is fresh again")
+	}
+	// The first two are past their windows: the home has room for as many.
+	for i, fresh := range []bool{true, true, false} {
+		if got := n.Fresh("h", fmt.Sprint("more_", i), at+2*window+1); got != fresh {
+			t.Errorf("nonce %d past the bound, once two were let go of, is fresh %t", i, got)
+		}
+	}
+	if !n.Fresh("j", "n", at+10*window) || len(n.until) != 1 || len(n.held) != 1 || len(n.seen) != 1 {
+		t.Errorf("long after, %d nonces of %d homes are held", len(n.until), len(n.held))
 	}
 }
 

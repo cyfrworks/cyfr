@@ -85,6 +85,7 @@ impl Identities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::digest::encode_hex;
     use crate::locus::worker::Root;
     use crate::mac::key_from_hex;
     use crate::testkit::{hex, text, unhex, vectors};
@@ -134,5 +135,8 @@ mod tests {
         let given: [u8; 32] = unhex(&keys["worker_hex"]).try_into().unwrap();
         let given = WorkerKey::given(Secret::new(given));
         assert!(worker.dispatch_seal().eq_ct(&given.dispatch_seal()));
+        let of = |key: crate::mac::Key| encode_hex(key.expose_secret());
+        assert_eq!(of(root.builds_key()), text(&keys["builds_hex"]));
+        assert_eq!(of(root.backends_key()), text(&keys["backends_hex"]));
     }
 }

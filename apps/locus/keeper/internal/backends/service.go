@@ -5,29 +5,34 @@ package backends
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/listener"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
+	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 // Service is the backends role's service: its handler answers the four
 // routes and the pool's in the order Prima's text gives ("The listener").
 type Service struct {
-	o       Options
-	t       *table
-	bufs    *buffers
-	nonces  *nonces
-	count   *count.Count
-	poolKey macenvelope.Key
+	o     Options
+	ctx   context.Context
+	bufs  *buffers
+	count *count.Count
+	most  uint64 // the most a read's entries cost: what a home's share allows
+
+	mu    sync.Mutex
+	doors map[string]*door // by the home's id
 }
 
-// New is the service on o, its jobs and sessions running on ctx, which
-// lasts as long as the role.
+// New is the service on o, its homes' parts, their jobs and their sessions
+// running on ctx, which lasts as long as the role.
 func New(ctx context.Context, o Options) *Service {
 	if o.Clock == nil {
 		o.Clock = SystemClock{}
@@ -35,13 +40,14 @@ func New(ctx context.Context, o Options) *Service {
 	if o.SessionID == nil {
 		o.SessionID = randomSessionID
 	}
-	bufs := newBuffers(o.Unread)
-	s := &Service{o: o, bufs: bufs, t: newTable(ctx, o, bufs), nonces: newNonces(), count: o.Count}
-	if !o.Keys.Zero() {
-		s.poolKey = o.Keys.PoolKey()
+	if o.parked == nil {
+		o.parked = func(context.Context) {}
 	}
-	o.Clock.AfterFunc(sweepEvery, func() { go s.t.sweep() })
-	return s
+	if o.Bodies == nil {
+		o.Bodies = count.Shared(int64(*locusroles.Backends.Memory.Bodies), int64(*locusroles.Backends.Memory.BodiesShare))
+	}
+	return &Service{o: o, ctx: ctx, bufs: newBuffers(o.Unread), count: o.Count, most: min(lb.MaxSessionBytes, uint64(o.Count.Share())),
+		doors: map[string]*door{}}
 }
 
 // Handler is the service's handler.
@@ -94,154 +100,231 @@ func (s *Service) now() int64 { return unixMs(s.o.Clock.Now()) }
 // its body unread.
 func (s *Service) before(w http.ResponseWriter, code string) {
 	w.Header().Set("Connection", "close")
-	s.write(w, refuse(code))
+	s.refuse(w, code)
 	listener.CloseAfter(w)
 }
 
-// write answers a: its body at 200, or its refusal at the code's status.
-func (s *Service) write(w http.ResponseWriter, a answer) {
-	w.Header().Set("Content-Type", "application/json")
-	if a.code == "" {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(a.body)
-		return
-	}
-	body := lb.WriteRefusal(a.code)
-	if a.held != nil {
-		if held, err := lb.WriteCapacity(*a.held); err == nil {
-			body = held
-		}
-	}
-	status, _ := lb.Status(a.code)
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
+// refuse answers a refusal, which holds nothing and is no home's to end: a home
+// that is known here no more is told so.
+func (s *Service) refuse(w http.ResponseWriter, code string) {
+	s.write(context.Background(), w, refuse(code))
 }
 
-// body reads a request's body within max, refusing one declared or run
-// past it too_large and one that cannot be read bad_request: false where
-// it was refused.
-func (s *Service) body(w http.ResponseWriter, r *http.Request, max int) ([]byte, bool) {
-	if listener.DeclaredPast(r, max) {
-		s.before(w, "too_large")
-		return nil, false
+// write answers a: its body at 200, or its refusal at the code's status. An
+// answer its client does not take ends in its own time, or with ctx.
+func (s *Service) write(ctx context.Context, w http.ResponseWriter, a answer) {
+	status, body := http.StatusOK, a.body
+	if a.code != "" {
+		status, _ = lb.Status(a.code)
+		body = lb.WriteRefusal(a.code)
+		if a.held != nil {
+			if held, err := lb.WriteCapacity(*a.held); err == nil {
+				body = held
+			}
+		}
 	}
-	body, over, err := listener.ReadBody(w, r, max)
+	_ = listener.Answer(ctx, w, status, "application/json", body)
+}
+
+// none is a, of a wait that ended with its request's context.
+func (a answer) none() bool { return a.code == "" && a.body == nil }
+
+// finish answers v with a, or with nothing where a is none, since its caller
+// left, and gives back what the request has, held and the room of a, grant, once
+// a was taken or could not be: at the latest when v's home is known here no more,
+// where an answer under way ends. A request whose home is known here no more by
+// the word it was let in on has nothing from then on, and is answered that alone,
+// whatever came of it.
+func (s *Service) finish(w http.ResponseWriter, v *visit, a answer, grant *count.Grant, held *listener.Held) {
+	defer func() { grant.Return(); held.Return() }()
+	if code := v.word.refusal(); code != "" {
+		grant.Return()
+		held.Return()
+		s.refuse(w, code)
+	} else if !a.none() {
+		s.write(v.word.ctx, w, a)
+	}
+}
+
+// body reads the body of v's request, nil for one of no home's, within max, and
+// the room it has, its caller's to give back: false where it was refused, as
+// unavailable for one there is no room for, too_large for one declared or run
+// past max or that holds more than a home may, and bad_request for one that
+// cannot be read. A read that ends with v's home is refused as the home is. One of
+// no home's, a health request, says no more than its connection's own buffers
+// hold: no room is asked for it.
+func (s *Service) body(w http.ResponseWriter, r *http.Request, v *visit, max int) ([]byte, *listener.Held, bool) {
+	var body []byte
+	var held *listener.Held
+	var err error
+	gone := ""
+	if v == nil {
+		body, err = listener.ReadBody(r.Context(), w, r, max)
+	} else if body, held, err = listener.TakeBody(v.word.ctx, w, r, s.o.Bodies, v.home, max); err != nil {
+		gone = v.word.refusal()
+	}
 	switch {
-	case over:
+	case err == nil:
+		return body, held, true
+	case gone != "":
+		s.before(w, gone)
+	case errors.Is(err, listener.ErrDeclared):
+		s.before(w, "too_large")
+	case errors.Is(err, listener.ErrNoRoom):
+		s.before(w, "unavailable")
+	case errors.Is(err, listener.ErrOver):
 		w.Header().Set("Connection", "close")
-		s.write(w, refuse("too_large"))
+		s.refuse(w, "too_large")
 		listener.Drain(w, r, max)
-		return nil, false
-	case err != nil:
+	case errors.Is(err, listener.ErrHeavy):
+		s.refuse(w, "too_large")
+	default:
 		s.before(w, "bad_request")
-		return nil, false
 	}
-	return body, true
+	return nil, nil, false
 }
 
 // ————— health —————
 
 func (s *Service) health(w http.ResponseWriter, r *http.Request) {
-	body, ok := s.body(w, r, lb.MaxHealthBytes)
+	body, _, ok := s.body(w, r, nil, lb.MaxHealthBytes)
 	if !ok {
 		return
 	}
 	if err := lb.ReadHealth(body); err != nil {
-		s.write(w, refuse(err.Refusal()))
+		s.refuse(w, err.Refusal())
 		return
 	}
-	s.write(w, answer{body: lb.WriteHealth()})
+	s.write(r.Context(), w, answer{body: lb.WriteHealth()})
 }
 
 // ————— control —————
 
 func (s *Service) control(w http.ResponseWriter, r *http.Request) {
 	header, ok := listener.AuthHeader(r)
-	if !ok || s.o.Keys.Zero() {
+	if !ok {
 		s.before(w, "unauthorized")
 		return
 	}
-	h, hash, reason := s.o.Keys.VerifyControl(header, s.now())
-	switch {
-	case reason != "":
+	now := s.now()
+	home, reason := lb.HomeOfControl(header, now)
+	if reason != "" {
 		s.before(w, "unauthorized")
 		return
+	}
+	var h lb.Control
+	var hash string
+	v, code := s.enters(r.Context(), home, func(keys lb.Keys) bool {
+		var reason string
+		h, hash, reason = keys.VerifyControl(header, now)
+		return reason == ""
+	})
+	if code != "" {
+		s.before(w, code)
+		return
+	}
+	defer v.done()
+	switch {
 	case h.Boot != s.o.Boot && h.Boot != "-":
 		s.before(w, "stale_boot")
 		return
-	case s.t.passed(h.Generation, h.Seq):
+	case v.t.passed(h.Generation, h.Seq):
 		s.before(w, "stale_control")
 		return
 	}
-	body, ok := s.body(w, r, lb.MaxControlBytes)
+	body, held, ok := s.body(w, r, v, lb.MaxControlBytes)
 	if !ok {
 		return
 	}
+	defer held.Return()
 	if !lb.VerifyBody(hash, body) {
-		s.write(w, refuse("unauthorized"))
+		s.refuse(w, "unauthorized")
 		return
 	}
 	m, rerr := lb.ReadControl(body)
 	if rerr != nil {
-		s.write(w, refuse(rerr.Refusal()))
+		s.refuse(w, rerr.Refusal())
 		return
 	}
 	if (m.Type() == "hello") != (h.Boot == "-") {
-		s.write(w, refuse("stale_boot"))
+		s.refuse(w, "stale_boot")
 		return
 	}
-	a, wait := s.t.control(h, m)
-	if wait != nil {
-		s.t.park(r.Context())
-		select {
-		case a = <-wait:
-		case <-r.Context().Done():
-			return
-		}
-	}
-	if a.code == "" && m.Type() == "status" {
-		grant, ok := s.room(r.Context(), int64(len(a.body)), ms(lb.CloseWaitMs))
+	a, wait := v.t.control(v.word, h, m, held)
+	var grant *count.Grant
+	if a.code == "" && toldLater(m) {
+		grant, ok = s.room(v, lb.MaxControlBytes, ms(lb.CloseWaitMs))
 		switch {
 		case ok:
-			defer grant.Return()
-		case r.Context().Err() != nil:
-			return
-		default:
+			a, wait = v.t.tell(v.word, m, held)
+		case v.ctx.Err() == nil:
 			a = refuse("unavailable")
 		}
 	}
-	s.write(w, a)
+	if wait != nil {
+		s.o.parked(v.ctx)
+		select {
+		case a = <-wait:
+		case <-v.ctx.Done():
+		}
+	}
+	s.finish(w, v, a, grant, held)
 }
 
-// room is the answering count's grant of cost within wait on the role's
-// clock, or false where none came by its end or the request's.
-func (s *Service) room(ctx context.Context, cost int64, wait time.Duration) (*count.Grant, bool) {
-	askCtx, cancel := context.WithCancel(ctx)
+// room is the answering count's grant of cost for an answer of v's, within its
+// home's share and wait on the role's clock, or false where none came by its end
+// or the request's.
+func (s *Service) room(v *visit, cost int64, wait time.Duration) (*count.Grant, bool) {
+	ctx, cancel := context.WithCancel(v.ctx)
 	defer cancel()
 	stop := s.o.Clock.AfterFunc(wait, cancel)
 	defer stop.Stop()
-	s.t.park(ctx)
-	return s.count.Ask(askCtx, cost)
+	s.o.parked(v.ctx)
+	return s.count.AskOf(ctx, v.home, cost)
 }
 
 // ————— sessions and closes —————
 
-// invoke verifies a session message's or a close's header and its body.
-// Before the body, at one instant (nonces.admit): the header under its
-// owner version's key and within its window, the service's boot, the
-// owner's standing (for a session message), and its nonce, claimed. Then
+// invoke lets a session message or a close in and reads it: its visit, its
+// header, its body and the room it has, which is its caller's to give back.
+// Before the body, at one instant (nonces.admit): the
+// header under its owner version's key and within its window, the service's boot,
+// the owner's standing (for a session message), and its nonce, claimed. Then
 // the body, its hash and the owner's standing again; a refusal there
 // withdraws the claim, so the nonce is recorded once the body proves the
-// one hashed. false where it was refused.
-func (s *Service) invoke(w http.ResponseWriter, r *http.Request, max int, standing bool) (lb.Invoke, []byte, bool) {
+// one hashed. The visit is nil where it was refused.
+func (s *Service) invoke(w http.ResponseWriter, r *http.Request, max int, standing bool) (*visit, lb.Invoke, []byte, *listener.Held) {
 	header, ok := listener.AuthHeader(r)
-	if !ok || s.o.Keys.Zero() {
+	if !ok {
 		s.before(w, "unauthorized")
-		return lb.Invoke{}, nil, false
+		return nil, lb.Invoke{}, nil, nil
 	}
+	now := s.now()
+	home, reason := lb.HomeOfInvoke(header, now)
+	if reason != "" {
+		s.before(w, "unauthorized")
+		return nil, lb.Invoke{}, nil, nil
+	}
+	v, code := s.enters(r.Context(), home, func(keys lb.Keys) bool {
+		_, _, reason := keys.VerifyInvoke(header, now)
+		return reason == ""
+	})
+	if code != "" {
+		s.before(w, code)
+		return nil, lb.Invoke{}, nil, nil
+	}
+	inv, body, held, ok := s.admitted(w, r, v, header, now, max, standing)
+	if !ok {
+		v.done()
+		return nil, lb.Invoke{}, nil, nil
+	}
+	return v, inv, body, held
+}
+
+func (s *Service) admitted(w http.ResponseWriter, r *http.Request, v *visit, header string, now int64, max int, standing bool) (lb.Invoke, []byte, *listener.Held, bool) {
 	var hash string
-	inv, claim, code := s.nonces.admit(s.now, func(now int64) (lb.Invoke, string) {
-		inv, h, reason := s.o.Keys.VerifyInvoke(header, now)
+	inv, claim, code := v.nonces.admit(now, func(now int64) (lb.Invoke, string) {
+		inv, h, reason := v.word.keys.VerifyInvoke(header, now)
 		switch {
 		case reason != "":
 			return inv, "unauthorized"
@@ -250,32 +333,32 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, max int, standi
 		}
 		hash = h
 		if standing {
-			return inv, s.t.ownerCode(inv.Owner)
+			return inv, v.t.ownerCode(v.word, inv.Owner)
 		}
 		return inv, ""
 	})
 	if code != "" {
 		s.before(w, code)
-		return lb.Invoke{}, nil, false
+		return lb.Invoke{}, nil, nil, false
 	}
-	body, ok := s.body(w, r, max)
+	body, held, ok := s.body(w, r, v, max)
 	if !ok {
-		s.nonces.withdraw(claim)
-		return lb.Invoke{}, nil, false
+		v.nonces.withdraw(claim)
+		return lb.Invoke{}, nil, nil, false
 	}
+	code = ""
 	if !lb.VerifyBody(hash, body) {
-		s.nonces.withdraw(claim)
-		s.write(w, refuse("unauthorized"))
-		return lb.Invoke{}, nil, false
+		code = "unauthorized"
+	} else if standing {
+		code = v.t.ownerCode(v.word, inv.Owner)
 	}
-	if standing {
-		if code := s.t.ownerCode(inv.Owner); code != "" {
-			s.nonces.withdraw(claim)
-			s.write(w, refuse(code))
-			return lb.Invoke{}, nil, false
-		}
+	if code != "" {
+		v.nonces.withdraw(claim)
+		held.Return()
+		s.refuse(w, code)
+		return lb.Invoke{}, nil, nil, false
 	}
-	return inv, body, true
+	return inv, body, held, true
 }
 
 // names is whether a body's owner and epoch are its header's.
@@ -284,16 +367,18 @@ func names(inv lb.Invoke, owner lb.OwnerRef, e uint64) bool {
 }
 
 func (s *Service) session(w http.ResponseWriter, r *http.Request) {
-	inv, body, ok := s.invoke(w, r, lb.MaxSessionBytes, true)
-	if !ok {
+	v, inv, body, held := s.invoke(w, r, lb.MaxSessionBytes, true)
+	if v == nil {
 		return
 	}
+	defer v.done()
+	defer held.Return()
 	m, rerr := lb.ReadSession(body)
 	if rerr != nil {
-		s.write(w, refuse(rerr.Refusal()))
+		s.refuse(w, rerr.Refusal())
 		return
 	}
-	ctx := r.Context()
+	ctx := v.ctx
 	var a answer
 	var grant *count.Grant
 	switch m := m.(type) {
@@ -302,23 +387,23 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			a = refuse("bad_request")
 			break
 		}
-		a = s.t.open(ctx, inv, m)
+		a = v.t.open(ctx, v.word, inv, m, held)
 	case *lb.Send:
-		a = s.reached(inv, m.Owner, m.E, m.Session, "run", func(ss *session) answer { return s.t.send(ctx, ss, sendLines(m.Lines), m.Rests) })
+		a = s.reached(v, inv, m.Owner, m.E, m.Session, "run", func(ss *session) answer { return v.t.send(ctx, ss, sendLines(m.Lines), m.Rests, held) })
 	case *lb.Input:
-		a = s.reached(inv, m.Owner, m.E, m.Session, "terminal", func(ss *session) answer { return s.t.write(ctx, ss, m.Bytes) })
+		a = s.reached(v, inv, m.Owner, m.E, m.Session, "terminal", func(ss *session) answer { return v.t.write(ctx, ss, m.Bytes, held) })
 	case *lb.Resize:
-		a = s.reached(inv, m.Owner, m.E, m.Session, "terminal", func(ss *session) answer { return s.t.resize(ss, m.Rows, m.Cols) })
+		a = s.reached(v, inv, m.Owner, m.E, m.Session, "terminal", func(ss *session) answer { return v.t.resize(ss, m.Rows, m.Cols) })
 	case *lb.Recv:
-		a = s.reached(inv, m.Owner, m.E, m.Session, "run", func(ss *session) answer {
+		a = s.reached(v, inv, m.Owner, m.E, m.Session, "run", func(ss *session) answer {
 			var r answer
-			r, grant = s.read(ctx, ss, m.After, m.MaxWaitMs, false)
+			r, grant = s.read(v, ss, m.After, m.MaxWaitMs, false)
 			return r
 		})
 	case *lb.Output:
-		a = s.reached(inv, m.Owner, m.E, m.Session, "terminal", func(ss *session) answer {
+		a = s.reached(v, inv, m.Owner, m.E, m.Session, "terminal", func(ss *session) answer {
 			var r answer
-			r, grant = s.read(ctx, ss, m.After, m.MaxWaitMs, true)
+			r, grant = s.read(v, ss, m.After, m.MaxWaitMs, true)
 			return r
 		})
 	case *lb.PacksHold:
@@ -326,77 +411,74 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			a = refuse("bad_request")
 			break
 		}
-		a = s.t.packs(ctx, inv, m)
+		a = v.t.packs(ctx, v.word, inv, m, held)
 	case *lb.PacksPut:
 		if !names(inv, m.Owner, m.E) {
 			a = refuse("bad_request")
 			break
 		}
-		a = s.t.packs(ctx, inv, m)
+		a = v.t.packs(ctx, v.word, inv, m, held)
 	}
-	if ctx.Err() != nil && a.code == "" && a.body == nil {
-		grant.Return()
-		return
-	}
-	s.write(w, a)
-	grant.Return()
+	s.finish(w, v, a, grant, held)
 }
 
 // reached answers a message to one session: refused where its owner or
 // epoch is not its header's, or its session is not one of its owner's of
 // mode, else as do answers it.
-func (s *Service) reached(inv lb.Invoke, owner lb.OwnerRef, e uint64, id, mode string, do func(*session) answer) answer {
+func (s *Service) reached(v *visit, inv lb.Invoke, owner lb.OwnerRef, e uint64, id, mode string, do func(*session) answer) answer {
 	if !names(inv, owner, e) {
 		return refuse("bad_request")
 	}
-	ss, code := s.t.reach(inv, id, mode)
+	ss, code := v.t.reach(v.word, inv, id, mode)
 	if code != "" {
 		return refuse(code)
 	}
 	return do(ss)
 }
 
-// read answers a recv or an output: the entries past past once there is
-// one or the process ended, waiting up to maxWait, then the answering
-// count's grant for their cost within the same wait; with no grant by its
-// end, no entries and the session as it stands then (dropped, running and
-// its end read again). The grant is held until the answer is written.
-func (s *Service) read(ctx context.Context, ss *session, past, maxWait uint64, terminal bool) (answer, *count.Grant) {
+// read answers a recv or an output of v's: the entries past past once there is
+// one or the process ended, waiting up to maxWait, as many as a home's share of
+// the answering count allows, once the count has room for their cost within the
+// same wait; with none by its end, no entries and the session as it stands then
+// (dropped, and its end once nothing is left to give). The entries are taken once
+// there is room for them, so a reader that waits holds none that the buffer has
+// let go of. The grant is held until the answer is written.
+func (s *Service) read(v *visit, ss *session, past, maxWait uint64, terminal bool) (answer, *count.Grant) {
 	clock := s.o.Clock
 	end := clock.Now().Add(wireMs(maxWait))
 	bound, stopBound := after(clock, wireMs(maxWait))
 	defer stopBound()
-	var rd reading
 	for {
-		var ready bool
-		var wake <-chan struct{}
-		rd, ready, wake = s.bufs.read(ss.out, past, lb.MaxSessionBytes)
-		if ready {
-			break
-		}
-		s.t.park(ctx)
-		select {
-		case <-wake:
-			continue
-		case <-bound:
-		case <-ctx.Done():
-			return answer{}, nil
-		}
-		break
-	}
-	var grant *count.Grant
-	if rd.cost > 0 {
-		var granted bool
-		grant, granted = s.room(ctx, int64(rd.cost), end.Sub(clock.Now()))
-		if !granted {
-			if ctx.Err() != nil {
+		rd, ready, wake := s.bufs.read(ss.out, past, s.most)
+		if !ready {
+			s.o.parked(v.ctx)
+			select {
+			case <-wake:
+				continue
+			case <-bound:
+			case <-v.ctx.Done():
 				return answer{}, nil
 			}
-			rd, _, _ = s.bufs.read(ss.out, past, lb.MaxSessionBytes)
-			rd.entries = nil
+			rd, _, _ = s.bufs.read(ss.out, past, s.most)
+		}
+		cost := rd.cost
+		if cost == 0 {
+			return readAnswer(rd, terminal), nil
+		}
+		rd = reading{}
+		grant, granted := s.room(v, int64(cost), end.Sub(clock.Now()))
+		switch {
+		case granted:
+			if rd, _, _ = s.bufs.read(ss.out, past, cost); rd.cost <= cost {
+				return readAnswer(rd, terminal), grant
+			}
+			grant.Return() // the first is another, which costs more
+		case v.ctx.Err() != nil:
+			return answer{}, nil
+		default:
+			return readAnswer(s.bufs.stands(ss.out, past), terminal), nil
 		}
 	}
-	return readAnswer(rd, terminal), grant
 }
 
 func readAnswer(rd reading, terminal bool) answer {
@@ -415,30 +497,28 @@ func readAnswer(rd reading, terminal bool) answer {
 }
 
 func (s *Service) close(w http.ResponseWriter, r *http.Request) {
-	inv, body, ok := s.invoke(w, r, lb.MaxControlBytes, false)
-	if !ok {
+	v, inv, body, held := s.invoke(w, r, lb.MaxControlBytes, false)
+	if v == nil {
 		return
 	}
+	defer v.done()
+	defer held.Return()
 	m, rerr := lb.ReadClose(body)
 	if rerr != nil {
-		s.write(w, refuse(rerr.Refusal()))
+		s.refuse(w, rerr.Refusal())
 		return
 	}
 	if !names(inv, m.Owner, m.E) {
-		s.write(w, refuse("bad_request"))
+		s.refuse(w, "bad_request")
 		return
 	}
-	a := s.t.close(r.Context(), inv, m)
-	if r.Context().Err() != nil && a.code == "" && a.body == nil {
-		return
-	}
-	s.write(w, a)
+	s.finish(w, v, v.t.close(v.ctx, v.word, inv, m), nil, held)
 }
 
 // ————— the pool route —————
 
-// pool serves the role's report on the pool wire, a refusal answered in
-// this wire's codes.
+// pool serves the role's report of a home on the pool wire, a refusal answered
+// in this wire's codes.
 func (s *Service) pool(w http.ResponseWriter, r *http.Request) {
 	p := listener.ServePool(w, r, s.o.Clock.Now(), listener.PoolOptions{Service: lb.Service, Key: s.poolKey, Ask: s.o.Keeper.Ask})
 	if p == nil {
@@ -456,6 +536,6 @@ func (s *Service) pool(w http.ResponseWriter, r *http.Request) {
 	case locuspool.BadBody:
 		code = "bad_request"
 	}
-	s.write(w, refuse(code))
+	s.refuse(w, code)
 	p.After(w, r)
 }

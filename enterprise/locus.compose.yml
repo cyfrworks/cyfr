@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# The one Locus of a machine that hosts homes, and its egress guard. It is laid
+# over docker-compose.yml, a CYFR's own stack, whose two services it takes as they
+# are, with every right they have and have not: what differs on a hosting machine
+# is where the homes are, which run on the machine itself, and where the Locus and
+# the homes find each other.
+#
+#   docker compose --file docker-compose.yml --file locus.compose.yml \
+#     --profile locus up --detach locus
+#
+# from the folder of the two files, which the hosting image has at
+# /usr/local/share/cyfr/locus, with these in the environment or in .env:
+#
+#   CYFR_LOCUS_IMAGE     the release's Locus image
+#   CYFRD_IMAGE          anything: nothing of that image is started here
+#   CYFR_LOCUS_DIR       what `cyfr-hostd serve --locus-dir` names, which makes it:
+#                        cyfr-hostd is started first
+#   CYFR_LOCUS_APPARMOR  the profile that apparmor-profile names, once it is loaded
+#   CYFR_LOCUS_KVM, CYFR_LOCUS_TUN
+#                        /dev/kvm and /dev/net/tun, where the machine runs a VM for
+#                        each person
+#   CYFR_NET             the network it is on, as 172.16.241
+#
+# `cyfr-hostd serve --locus` is then CYFR_NET.3. Every home of the machine is in
+# it, each by a credential of its own that cyfr-hostd writes and takes away, and
+# it runs whether one is open or not.
+name: cyfr-locus
+
+services:
+  locus-guard:
+    # The machine is what no run is to reach, and the homes are on it.
+    environment:
+      - CYFR_GUARD_CONTROL_PLANE=${CYFR_NET:-172.16.241}.1
+    networks:
+      locus:
+        ipv4_address: ${CYFR_NET:-172.16.241}.3
+
+  # The Locus is root on this very machine, by its number, and so is
+  # cyfr-hostd. So it is given each part of the folder by itself and not the
+  # folder, in which it could put another thing at a part's name: what homes are
+  # known by, to read alone, who it is, and what programs keep. Each is there
+  # before it, with the mode that cyfr-hostd made it with, or it does not start.
+  locus:
+    volumes:
+      - type: tmpfs
+        target: /srv/locus
+        tmpfs: {mode: 0711, size: 65536}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR:?is the folder that cyfr-hostd serve --locus-dir names}/homes
+        target: /srv/locus/homes
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR}/identity
+        target: /srv/locus/identity
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR}/public
+        target: /srv/locus/public
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR}/private/kept
+        target: /var/lib/locus/kept
+        bind: {create_host_path: false}
+
+networks:
+  locus:
+    ipam:
+      config:
+        - subnet: ${CYFR_NET:-172.16.241}.0/25
+          ip_range: ${CYFR_NET:-172.16.241}.64/26
+          gateway: ${CYFR_NET:-172.16.241}.1

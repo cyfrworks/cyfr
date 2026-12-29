@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -48,9 +49,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 // buildKeeper is a keeper the test plays for the service: each place
 // answered as place says (at once, by default), each spawn a scripted one
-// the test drives, and the pool route's report as ask says.
+// the test drives, what each home is known by as homes says, mute the ones it
+// cannot say of, and the pool route's report as ask says.
 type buildKeeper struct {
 	mu     sync.Mutex
+	homes  map[string]macenvelope.Key
+	mute   map[string]bool
+	keyed  map[string]int // how often each home was asked after
 	place  func(context.Context, protocol.Request) (Placed, error)
 	ask    func(protocol.Request) (any, error)
 	places []protocol.Request
@@ -64,7 +69,33 @@ type keptSpawn struct {
 	req protocol.Request
 }
 
-func newBuildKeeper() *buildKeeper { return &buildKeeper{spawns: make(chan keptSpawn, 16)} }
+func newBuildKeeper() *buildKeeper {
+	return &buildKeeper{homes: map[string]macenvelope.Key{}, mute: map[string]bool{}, keyed: map[string]int{}, spawns: make(chan keptSpawn, 16)}
+}
+
+// set changes what the keeper says.
+func (k *buildKeeper) set(change func()) { k.mu.Lock(); defer k.mu.Unlock(); change() }
+
+func (k *buildKeeper) timesKeyed(home string) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.keyed[home]
+}
+
+// homeKey answers a home_key, as the keeper reads the home's file then.
+func (k *buildKeeper) homeKey(req protocol.Request) (any, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.keyed[req.HomeID]++
+	key, known := k.homes[req.HomeID]
+	switch {
+	case k.mute[req.HomeID]:
+		return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
+	case !known:
+		return nil, &keeperclient.Refusal{Code: protocol.CodeUnknownHome}
+	}
+	return protocol.NewHomeKeyed(req.ID, string(key.AppendHex(nil))), nil
+}
 
 func (k *buildKeeper) Place(ctx context.Context, req protocol.Request) (Placed, error) {
 	k.mu.Lock()
@@ -90,6 +121,9 @@ func (k *buildKeeper) Drop(id string) {
 }
 
 func (k *buildKeeper) Ask(_ context.Context, req protocol.Request) (any, error) {
+	if req.Type == protocol.TypeHomeKey {
+		return k.homeKey(req)
+	}
 	k.mu.Lock()
 	ask := k.ask
 	k.mu.Unlock()
@@ -139,39 +173,47 @@ type nonceTable struct {
 	seen map[string]bool
 }
 
-func (n *nonceTable) Fresh(nonce string, _ int64) bool {
+func (n *nonceTable) Fresh(home, nonce string, _ int64) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.seen[nonce] {
+	if n.seen[home+" "+nonce] {
 		return false
 	}
-	n.seen[nonce] = true
+	n.seen[home+" "+nonce] = true
 	return true
 }
 
-// serviceRig is a builds service on a loopback listener of the test's.
+// serviceRig is a builds service on a loopback listener of the test's, and the
+// home whose requests it is asked with, with the key that home is known by.
 type serviceRig struct {
 	t    *testing.T
 	s    *Service
 	k    *buildKeeper
 	log  *testLog
 	addr string
+	home string
 	key  macenvelope.Key
 	wrap func(http.Handler) http.Handler
 }
 
-// vectorKey is locus_builds.json's configured key.
-func vectorKey(t *testing.T) macenvelope.Key {
+// vectorHome is the home every header of locus_builds.json is of.
+const vectorHome = "abcdefghijklmnop"
+
+// vectorKeys are locus_builds.json's secret of that home, and the request key
+// the builds role is given of it.
+func vectorKeys(t *testing.T) (secret, request macenvelope.Key) {
 	t.Helper()
 	var v struct {
-		KeyHex string `json:"key_hex"`
+		KeyHex        string `json:"key_hex"`
+		RequestKeyHex string `json:"request_key_hex"`
 	}
 	wiretest.Load(t, "locus_builds.json", &v)
-	key, ok := macenvelope.DecodeRoot(v.KeyHex)
-	if !ok {
-		t.Fatal("the vectors' key")
+	secret, ok := macenvelope.DecodeRoot(v.KeyHex)
+	request, is := macenvelope.DecodeRoot(v.RequestKeyHex)
+	if !ok || !is {
+		t.Fatal("the vectors' keys")
 	}
-	return key
+	return secret, request
 }
 
 // startService starts a builds service of two slots whose keeper the test
@@ -180,9 +222,11 @@ func vectorKey(t *testing.T) macenvelope.Key {
 func startService(t *testing.T, setup func(*ServiceOptions), wrap func(http.Handler) http.Handler) *serviceRig {
 	t.Helper()
 	withRust(t)
-	r := &serviceRig{t: t, k: newBuildKeeper(), log: &testLog{}, key: builderprotocol.RequestKey(vectorKey(t))}
+	_, key := vectorKeys(t)
+	r := &serviceRig{t: t, k: newBuildKeeper(), log: &testLog{}, home: vectorHome, key: key}
+	r.k.homes[r.home] = r.key
 	o := ServiceOptions{
-		Key: r.key, TimeoutMs: 270_000, Cap: 2, Keeper: r.k, Log: r.log,
+		Keys: homekeys.New(r.k, ""), TimeoutMs: 270_000, Cap: 2, Keeper: r.k, Log: r.log,
 		Count:  count.New(int64(locusroles.Builds.Memory.Answering)),
 		Nonces: &nonceTable{seen: map[string]bool{}},
 	}
@@ -224,17 +268,11 @@ func rustBody(athanor string, in time.Duration) []byte {
 	return buildBody(athanor, "rust", "reagent", in, "src/lib.rs", "pub fn f() {}")
 }
 
-// header is body's header under the rig's key, at the service's clock,
-// with nonce.
+// header is body's header, of the rig's home under its key, at the service's
+// clock, with nonce.
 func (r *serviceRig) header(body []byte, nonce string) string {
 	r.t.Helper()
-	e := macenvelope.Envelope{Prefix: builderprotocol.Label, Kind: "request",
-		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
-	h, err := e.Header(r.key, macenvelope.Message{"ts": uint64(r.s.o.Now().UnixMilli()), "nonce": nonce}, body)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return h
+	return signed(r.t, r.home, r.key, r.s.o.Now().UnixMilli(), nonce, body)
 }
 
 // client is one request's connection and its answer as it comes.

@@ -193,7 +193,6 @@ pub(crate) fn home(
     let scopes = Scopes::new(root);
     let tasks: Arc<dyn Tasks> = Arc::new(scopes.domains.clone());
     let quota = base.quota();
-    let locus = Arc::new(LocusClient::new(prepared.locus));
     let (sending, receiving) = mailbox();
     let chats = prepared.bridges.iter();
     let chats = chats.map(|it| (it.platform(), it.needs())).collect();
@@ -211,7 +210,8 @@ pub(crate) fn home(
         witness,
         tasks: tasks.clone(),
     }));
-    let builds = Arc::new(BuildClient::new(locus.clone(), sanctum.store().home()));
+    let locus = Arc::new(LocusClient::new(sanctum.store().home(), prepared.locus));
+    let builds = Arc::new(BuildClient::new(locus.clone()));
     let (shipped, of_aqua) = prepared.seed.unzip();
     let shipped = shipped.unwrap_or_default();
     let compendium = Arc::new(Compendium::new(

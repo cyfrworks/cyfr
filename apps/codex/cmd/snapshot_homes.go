@@ -27,7 +27,8 @@ import (
 )
 
 // The folders programs keep (a person's disk on the Locus service's
-// kept-homes mount: a folder, or a sparse image where the machine gives
+// kept-homes mount, in the folder there of the CYFR they are a person of: a
+// folder, or a sparse image where the machine gives
 // each person a VM, beside the keeper's records and packs) are a part of
 // every snapshot of a configuration whose Locus service mounts them,
 // homes: one POSIX tar that GNU tar writes in a run through the stack,
@@ -61,7 +62,7 @@ var (
 )
 
 // keptNameMax is the longest name under keptRoot, as the read's tar and
-// find spell it from there (./<person>/work/...), that the restore's
+// find spell it from there (./<home>/<person>/work/...), that the restore's
 // extraction writes back: measured with the image's GNU tar 1.35, a file
 // or folder of 4,095 bytes comes back and one of 4,096 fails ("File name
 // too long"), the kernel's PATH_MAX of 4,096 with its NUL. A snapshot
@@ -235,8 +236,7 @@ func (u *updater) longNames(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		folder, _, _ := strings.Cut(rel, "/")
-		if !slices.Contains(folders, folder) {
+		if folder := keptFolder(rel); !slices.Contains(folders, folder) {
 			folders = append(folders, folder)
 		}
 	}
@@ -247,8 +247,15 @@ func (u *updater) longNames(ctx context.Context) error {
 	return fmt.Errorf("the folders programs keep hold a path too long for a restore to put back, in %s; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr %s' again", strings.Join(whose, " and in "), u.command)
 }
 
-// keptOwner names the person whose kept folder folder is: the athanor the
-// keeper's record for it names, where that record is there, no larger
+// keptFolder is the person's folder that rel, a name under keptRoot, is in
+// or is: "" for a name that is in none.
+func keptFolder(rel string) string {
+	return strings.TrimSuffix(personFolder.FindString(rel), "/")
+}
+
+// keptOwner names the person whose kept folder folder is (keptFolder): the
+// athanor the keeper's record for it names, which is in .disks beside it, where
+// that record is there, no larger
 // than the keeper writes one, and names an athanor's id (athanorID) whose
 // folder name it is; else that the keeper has no record of it. An edited
 // record restored from an edited archive can hold any text: only an id of
@@ -256,9 +263,10 @@ func (u *updater) longNames(ctx context.Context) error {
 // not the words.
 func (u *updater) keptOwner(ctx context.Context, folder string) string {
 	unknown := "a folder the keeper has no record of"
-	if !personFolder.MatchString(folder) {
+	if folder == "" {
 		return unknown
 	}
+	beside, name := path.Split(folder)
 	var record bytes.Buffer
 	err := u.runStack(ctx, stackCall{kept: true, mayFail: true, consume: func(r io.Reader) error {
 		tr := tar.NewReader(r)
@@ -271,14 +279,14 @@ func (u *updater) keptOwner(ctx context.Context, folder string) string {
 		}
 		_, err = io.Copy(&record, io.LimitReader(tr, keptRecordMax))
 		return err
-	}}, "tar", "-C", keptRoot, "-cf", "-", "--", ".disks/"+folder+".json")
+	}}, "tar", "-C", keptRoot, "-cf", "-", "--", beside+".disks/"+name+".json")
 	var disk struct {
 		Athanor string `json:"athanor"`
 	}
 	if err != nil || json.Unmarshal(record.Bytes(), &disk) != nil || !athanorID.MatchString(disk.Athanor) {
 		return unknown
 	}
-	if sum := sha256.Sum256([]byte(disk.Athanor)); hex.EncodeToString(sum[:]) != folder {
+	if sum := sha256.Sum256([]byte(disk.Athanor)); hex.EncodeToString(sum[:]) != name {
 		return unknown
 	}
 	return "the kept folder of athanor " + strconv.Quote(disk.Athanor)
@@ -294,9 +302,11 @@ var athanorID = regexp.MustCompile(`^[\x21-\x7E]{1,256}$`)
 // larger one (maxRecordBytes, apps/locus/keeper/internal/home/disk.go).
 const keptRecordMax = 1 << 20
 
-// personFolder is a person's folder's name on the kept-homes mount: the
-// SHA-256 of their athanor's id, in lowercase hex.
-var personFolder = regexp.MustCompile(`^[0-9a-f]{64}$`)
+// personFolder is a person's folder at the start of a name under keptRoot: the
+// SHA-256 of their athanor's id, in lowercase hex, in the folder of their home,
+// by its id. A home whose keeper gives none a folder of its own has them in
+// keptRoot itself, as an update finds the ones of the release it leaves.
+var personFolder = regexp.MustCompile(`^(?:[a-z2-7]{16}/)?[0-9a-f]{64}(?:/|$)`)
 
 // makeKeptSource makes the folder a bind the folders programs keep are on is
 // mounted from, as the person, where it is not there.

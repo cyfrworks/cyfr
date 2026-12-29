@@ -13,7 +13,7 @@ the service detected and when (its status counts, its reports, the
 runner's own host calls), what the control plane recorded as settled (the
 attempt's close, or its absence), and what the operating system shows
 inside the container (the runner's process gone, its uid free, its home
-scrubbed, the container's CPU flat).
+scrubbed, the runtime's CPU flat).
 
 - A spinning reagent assigned with a short deadline is stopped at the
   bound: the runner closes its attempt, the service retires the runner,
@@ -769,7 +769,7 @@ def test_home_out_of_reach(stack):
         for who, pid in (("the runtime role's namespace", role), ("the container's own namespace", None)):
             for port in (4000, 9):
                 met, said = dial(stack, pid, f"{home}:{port}")
-                expect(met == "unreachable", f"from {who} a connect to the home at {home}:{port} is refused at once ({met})", said)
+                expect(met == "unreachable", f"from {who} a connect to the home, at port {port}, is refused at once ({met})", said)
         sent = beside(stack, role, "node", "-e", DATAGRAM, home)
         expect(sent.returncode == 0, "a datagram to the home is sent from the runtime role's namespace", sent.stderr)
         time.sleep(0.5)
@@ -998,8 +998,7 @@ def test_shipped_model_attached_request(stack, plane):
                 rendered = rule["template"].replace("{value}", value)
                 expect(len(received) == 1 and received[0]["method"] == method and received[0]["path"] == path
                        and (rule["name"].lower(), rendered) in received[0]["headers"],
-                       f"{what}: the provider received the request with the value attached by the manifest's rule "
-                       f"({rule['name']})",
+                       f"{what}: the provider received the request with the value attached by the manifest's rule",
                        [{**r, "headers": [(k, v.replace(value, "<value>")) for k, v in r["headers"]]} for r in received])
 
                 # model:chat's results in their JSON form: `models` the listing,
@@ -1170,7 +1169,7 @@ def test_spinning_guest_killed_at_bound(stack, plane):
     expect(code == 200 and answer == {"v": 4, "ok": True}, "a spinning guest with a 2 s deadline starts", answer)
     runner = attached_runner(stack, plane, attempt)
     share = stack.cpu_share(1.0)
-    expect(share >= 0.5, f"the guest spins: the container uses {share:.2f} of a CPU over 1 s", share)
+    expect(share >= 0.5, f"the guest spins: the runtime uses {share:.2f} of a CPU over 1 s", share)
 
     # Detection: the attempt's own timeout kills the reagent's call and
     # closes the attempt failed as abandoned, at the deadline.
@@ -1213,7 +1212,7 @@ def test_spinning_guest_killed_at_bound(stack, plane):
     # OS cleanup: the process, its uid, its home and its CPU.
     os_cleanup(stack, runner, "cleanup")
     share = stack.cpu_share(2.0)
-    expect(share <= 0.25, f"cleanup: the container's CPU is flat afterwards ({share:.2f} of a CPU over 2 s)", share)
+    expect(share <= 0.25, f"cleanup: the runtime's CPU is flat afterwards ({share:.2f} of a CPU over 2 s)", share)
     return runner
 
 
@@ -1788,7 +1787,7 @@ def main(image):
         settled = {}
         wait_until(lambda: fresh_runners_booted(stack, settled, settle_s=6.0), BOOT_S, "the pool to settle", interval=0.5)
         share = stack.cpu_share(2.0)
-        expect(share <= 0.25, f"the container's CPU is flat at the end ({share:.2f} of a CPU over 2 s)", share)
+        expect(share <= 0.25, f"the runtime's CPU is flat at the end ({share:.2f} of a CPU over 2 s)", share)
     finally:
         stack.down()
     try:

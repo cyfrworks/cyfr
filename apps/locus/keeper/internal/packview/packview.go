@@ -7,9 +7,11 @@
 // read-only copy, one generation for each set digest the control plane
 // names, which a space binds at /run/cyfr/scrolls (package stage).
 //
-// A generation is <dir>/<a>/<d>/, where dir is <kept root>/.packs, <a> the
-// athanor's folder name, its disk's too (home.Person), and <d> the set
-// digest's hex. Its files are mode 0444, or 0555 with the executable bit; its folders 0555. dir and each <a> are 0711: a
+// A generation is <dir>/<a>/<d>/, where dir is .packs in the kept root of the
+// athanor's home (home.Kept.PacksOf), so that one home's packs are in no other's
+// folder, <a> the athanor's folder name, its disk's too (home.Person), and <d> the
+// set digest's hex. Its files are mode 0444, or 0555 with the executable bit; its
+// folders 0555. dir and each <a> are 0711: a
 // space's first process builds its files as the session's uid, which
 // passes through them by name and lists neither. Everything is the
 // keeper's own.
@@ -57,10 +59,10 @@
 // with its registration in one step, so the keeper's start removes every
 // one an earlier keeper left by its name alone (Sweep).
 //
-// The store's folder is made by the first put, not at the keeper's start:
-// a kept root that cannot take it leaves the keeper serving every program
-// that loads no packs, each hold answered missing and each put refused
-// (ErrNoStore), which the start it was for takes as packs not made ready.
+// A home's packs' folder is made by the first put of one of its people, not at
+// the keeper's start: a kept root that cannot take it leaves the keeper serving
+// every program that loads no packs, each hold answered missing and each put
+// refused (ErrNoStore), which the start it was for takes as packs not made ready.
 package packview
 
 import (
@@ -87,6 +89,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // Bounds of a generation, the store's (Aqua.Files.Packs.bounds/0), which
@@ -103,7 +106,7 @@ const (
 	MaxNameBytes = 240
 	// MaxPathBytes bounds a path inside its pack, as the store counts it.
 	MaxPathBytes = 255
-	// MaxPuts is the most puts in progress at once.
+	// MaxPuts is the most puts in progress at once, of every home's people.
 	MaxPuts = 16
 )
 
@@ -128,9 +131,6 @@ var MaxManifestBytes = func() int64 {
 // ManifestName is the stream's first entry; RecordName a pack's record,
 // which never leaves the store.
 const (
-	// DirName is the store's folder under the kept homes' root: no kept
-	// home's id begins with a dot (home.ValidID).
-	DirName      = ".packs"
 	ManifestName = ".cyfr-packs.json"
 	RecordName   = ".cyfr-pack.json"
 )
@@ -237,8 +237,8 @@ type put struct {
 
 // Store is the keeper's packs.
 type Store struct {
-	dir string
-	now func() time.Time
+	kept home.Kept
+	now  func() time.Time
 	// putFor is how long a put may run from its first part: HoldFor.
 	putFor time.Duration
 
@@ -247,40 +247,50 @@ type Store struct {
 	finishing func()
 
 	mu    sync.Mutex
-	holds map[string]map[string]hold // <a> -> lifetime -> hold
-	live  map[string]map[string]int  // <a> -> <d> -> live spawns
+	holds map[string]map[string]hold // athanor -> lifetime -> hold
+	live  map[string]map[string]int  // athanor -> <d> -> live spawns
 	// puts is the register: every put from its registration until it has
 	// settled, claimed or not.
 	puts map[*put]struct{}
-	// closed holds each person, by <a>, whose disk is being removed
+	// closed holds each person, by their athanor, whose disk is being removed
 	// (Close): their put, hold and acquire are refused under mu, the lock
 	// under which Remove takes their puts and holds, so a put either is
 	// registered before the close, and Remove drops it, or is refused.
 	closed map[string]bool
 }
 
-// New is the store at dir, which it does not touch: the folder is made by
-// the first put that needs it (ensure), so a keeper whose kept root cannot
-// take it boots and serves every program that loads no packs, and only a
-// put is refused.
-func New(dir string) *Store {
-	return &Store{dir: dir, now: time.Now, putFor: HoldFor, holds: map[string]map[string]hold{}, live: map[string]map[string]int{}, puts: map[*put]struct{}{},
+// New is the store of the packs under the kept root, of which it touches
+// nothing: a home's folder is made by the first put that needs it (ensure), so a
+// keeper whose kept root cannot take it boots and serves every program that loads
+// no packs, and only a put is refused.
+func New(kept home.Kept) *Store {
+	return &Store{kept: kept, now: time.Now, putFor: HoldFor, holds: map[string]map[string]hold{}, live: map[string]map[string]int{}, puts: map[*put]struct{}{},
 		closed: map[string]bool{}}
 }
 
 // Sweep removes every put folder an earlier keeper left, at the keeper's
-// start; a store whose folder is not there, or is no folder of the
-// keeper's own, has none to remove.
+// start; a home whose packs' folder is not there has none to remove. One whose
+// is no folder of the keeper's own is passed over, and is its error.
 func (s *Store) Sweep() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.usable(); err != nil {
+	homes, err := s.kept.Homes()
+	for _, of := range append([]string{""}, homes...) {
+		err = errors.Join(err, s.sweep(of))
+	}
+	return err
+}
+
+// sweep is Sweep of the home of's; s.mu is held.
+func (s *Store) sweep(of string) error {
+	if err := s.usable(of); err != nil {
 		if absent(err) {
 			return nil
 		}
 		return err
 	}
-	people, err := os.ReadDir(s.dir)
+	dir := s.dir(of)
+	people, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
@@ -288,13 +298,13 @@ func (s *Store) Sweep() error {
 		if !hexDigest.MatchString(p.Name()) {
 			continue
 		}
-		entries, err := os.ReadDir(filepath.Join(s.dir, p.Name()))
+		entries, err := os.ReadDir(filepath.Join(dir, p.Name()))
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
 			if partName.MatchString(e.Name()) {
-				if err := removeTree(filepath.Join(s.dir, p.Name(), e.Name())); err != nil {
+				if err := removeTree(filepath.Join(dir, p.Name(), e.Name())); err != nil {
 					return err
 				}
 			}
@@ -303,33 +313,50 @@ func (s *Store) Sweep() error {
 	return nil
 }
 
-// usable answers why the store's folder cannot be read now: absent, or no
-// folder of the keeper's own (a link, or an entry another uid made in the
-// kept root first), which is no store; s.mu is held.
-func (s *Store) usable() error {
+// dir is the packs' folder of the home of.
+func (s *Store) dir(of string) string { return filepath.Join(s.kept.Of(of).Root, home.PacksDir) }
+
+// usable answers why the packs' folder of the home of cannot be read now: it or
+// the home's is absent, or no folder of the keeper's own (a link, or an entry
+// another uid made in the kept root first), which is no store; s.mu is held.
+func (s *Store) usable(of string) error {
+	if err := s.kept.CheckFolder(of); err != nil {
+		return err
+	}
+	dir := s.dir(of)
 	var st unix.Stat_t
-	if err := unix.Lstat(s.dir, &st); err != nil {
+	if err := unix.Lstat(dir, &st); err != nil {
 		return err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int(st.Uid) != os.Geteuid() {
-		return fmt.Errorf("%s is not a folder of the keeper's own", s.dir)
+		return fmt.Errorf("%s is not a folder of the keeper's own", dir)
 	}
 	return nil
 }
 
-// ensure makes the store's folder, 0711, when it is not there yet, and
-// answers why it cannot be one; s.mu is held.
-func (s *Store) ensure() error {
-	if err := os.Mkdir(s.dir, 0o711); err != nil && !errors.Is(err, fs.ErrExist) {
+// ensure makes the packs' folder of the home of, 0711, when it is not there yet,
+// and answers why it cannot be one; s.mu is held.
+func (s *Store) ensure(of string) error {
+	dir := s.dir(of)
+	if err := s.kept.MakeFolder(of); err != nil {
 		return fmt.Errorf("%w: %v", ErrNoStore, err)
 	}
-	if err := s.usable(); err != nil {
+	if err := os.Mkdir(dir, 0o711); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%w: %v", ErrNoStore, err)
 	}
-	if err := os.Chmod(s.dir, 0o711); err != nil {
+	if err := s.usable(of); err != nil {
+		return fmt.Errorf("%w: %v", ErrNoStore, err)
+	}
+	if err := os.Chmod(dir, 0o711); err != nil {
 		return fmt.Errorf("%w: %v", ErrNoStore, err)
 	}
 	return nil
+}
+
+// homeOf is the home whose packs' folder athanor's are in.
+func homeOf(athanor string) string {
+	of, _ := locushomes.Of(athanor)
+	return of
 }
 
 // absent says err finds nothing there: no entry, or a path through one
@@ -337,9 +364,6 @@ func (s *Store) ensure() error {
 func absent(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR)
 }
-
-// Dir is the store's folder.
-func (s *Store) Dir() string { return s.dir }
 
 // digestHex is a set digest's folder name, <d>: "sha256:" and its hex.
 func digestHex(digest string) (string, bool) {
@@ -350,7 +374,7 @@ func digestHex(digest string) (string, bool) {
 // Path is the generation's folder.
 func (s *Store) Path(athanor, digest string) string {
 	d, _ := digestHex(digest)
-	return filepath.Join(s.dir, home.Person(athanor), d)
+	return filepath.Join(s.kept.PacksOf(athanor), d)
 }
 
 // Hold holds the generation athanor and digest name for lifetime when it
@@ -361,59 +385,60 @@ func (s *Store) Hold(athanor, lifetime, digest string) (bool, error) {
 	if !ok {
 		return false, ErrRefused
 	}
-	a := home.Person(athanor)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed[a] {
+	if s.closed[athanor] {
 		return false, ErrClosed
 	}
 	s.expire()
-	if s.usable() != nil {
+	if s.usable(homeOf(athanor)) != nil {
 		return false, nil
 	}
-	if err := s.clean(a, d); err != nil {
+	if err := s.clean(athanor, d); err != nil {
 		return false, err
 	}
-	info, err := os.Lstat(filepath.Join(s.dir, a, d))
+	path := s.Path(athanor, digest)
+	info, err := os.Lstat(path)
 	switch {
 	case absent(err):
 		return false, nil
 	case err != nil:
 		return false, err
 	case !info.IsDir():
-		return false, fmt.Errorf("%s/%s is not a folder", a, d)
+		return false, fmt.Errorf("%s is not a folder", path)
 	}
-	s.holdLocked(a, lifetime, d)
+	s.holdLocked(athanor, lifetime, d)
 	return true, nil
 }
 
-func (s *Store) holdLocked(a, lifetime, d string) {
-	if s.holds[a] == nil {
-		s.holds[a] = map[string]hold{}
+func (s *Store) holdLocked(athanor, lifetime, d string) {
+	if s.holds[athanor] == nil {
+		s.holds[athanor] = map[string]hold{}
 	}
-	s.holds[a][lifetime] = hold{digest: d, until: s.now().Add(HoldFor)}
+	s.holds[athanor][lifetime] = hold{digest: d, until: s.now().Add(HoldFor)}
 }
 
 // expire forgets every hold past its time; s.mu is held.
 func (s *Store) expire() {
 	now := s.now()
-	for a, byLifetime := range s.holds {
+	for athanor, byLifetime := range s.holds {
 		for lt, h := range byLifetime {
 			if !now.Before(h.until) {
 				delete(byLifetime, lt)
 			}
 		}
 		if len(byLifetime) == 0 {
-			delete(s.holds, a)
+			delete(s.holds, athanor)
 		}
 	}
 }
 
-// clean removes every generation of the person a but named that no hold
+// clean removes every generation of athanor's but named that no hold
 // and no live spawn holds; s.mu is held. A put folder is never its: each
 // is a registered put's or its claimant's to remove (put).
-func (s *Store) clean(a, named string) error {
-	entries, err := os.ReadDir(filepath.Join(s.dir, a))
+func (s *Store) clean(athanor, named string) error {
+	person := s.kept.PacksOf(athanor)
+	entries, err := os.ReadDir(person)
 	if absent(err) {
 		return nil
 	}
@@ -421,17 +446,17 @@ func (s *Store) clean(a, named string) error {
 		return err
 	}
 	kept := map[string]bool{named: true}
-	for _, h := range s.holds[a] {
+	for _, h := range s.holds[athanor] {
 		kept[h.digest] = true
 	}
-	for d, n := range s.live[a] {
+	for d, n := range s.live[athanor] {
 		if n > 0 {
 			kept[d] = true
 		}
 	}
 	for _, e := range entries {
 		if name := e.Name(); hexDigest.MatchString(name) && !kept[name] {
-			if err := removeTree(filepath.Join(s.dir, a, name)); err != nil {
+			if err := removeTree(filepath.Join(person, name)); err != nil {
 				return err
 			}
 		}
@@ -446,14 +471,13 @@ func (s *Store) Acquire(athanor, digest string) (path string, empty bool, releas
 	if !ok {
 		return "", false, nil, ErrAbsent
 	}
-	a := home.Person(athanor)
-	path = filepath.Join(s.dir, a, d)
+	path = s.Path(athanor, digest)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed[a] {
+	if s.closed[athanor] {
 		return "", false, nil, ErrClosed
 	}
-	if s.usable() != nil {
+	if s.usable(homeOf(athanor)) != nil {
 		return "", false, nil, ErrAbsent
 	}
 	f, err := os.Open(path)
@@ -468,20 +492,20 @@ func (s *Store) Acquire(athanor, digest string) (path string, empty bool, releas
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", false, nil, err
 	}
-	if s.live[a] == nil {
-		s.live[a] = map[string]int{}
+	if s.live[athanor] == nil {
+		s.live[athanor] = map[string]int{}
 	}
-	s.live[a][d]++
+	s.live[athanor][d]++
 	var once sync.Once
 	release = func() {
 		once.Do(func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if s.live[a][d]--; s.live[a][d] <= 0 {
-				delete(s.live[a], d)
+			if s.live[athanor][d]--; s.live[athanor][d] <= 0 {
+				delete(s.live[athanor], d)
 			}
-			if len(s.live[a]) == 0 {
-				delete(s.live, a)
+			if len(s.live[athanor]) == 0 {
+				delete(s.live, athanor)
 			}
 		})
 	}
@@ -511,7 +535,7 @@ func (s *Store) Put(owner *Owner, athanor, lifetime, digest string, seq uint64, 
 		// first: a put registered before its person was closed takes no
 		// part after it (Close).
 		s.mu.Lock()
-		closed := s.closed[home.Person(athanor)]
+		closed := s.closed[athanor]
 		p = s.current(key)
 		s.mu.Unlock()
 		if closed {
@@ -561,12 +585,11 @@ func (s *Store) Put(owner *Owner, athanor, lifetime, digest string, seq uint64, 
 // athanor in the register, one being finished or dropped among them,
 // refuses it ErrUnderWay.
 func (s *Store) begin(owner *Owner, key putKey, d string) (*put, error) {
-	a := home.Person(key.athanor)
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return nil, err
 	}
-	person := filepath.Join(s.dir, a)
+	person := s.kept.PacksOf(key.athanor)
 	r, w := io.Pipe()
 	p := &put{
 		key: key, owner: owner, pipe: w,
@@ -580,18 +603,18 @@ func (s *Store) begin(owner *Owner, key putKey, d string) (*put, error) {
 		if owner.ended {
 			return ErrRefused
 		}
-		if s.closed[a] {
+		if s.closed[key.athanor] {
 			return ErrClosed
 		}
 		for q := range s.puts {
-			if q != old && home.Person(q.key.athanor) == a {
+			if q != old && q.key.athanor == key.athanor {
 				return ErrUnderWay
 			}
 		}
 		if old == nil && len(s.puts) >= MaxPuts {
 			return ErrFull
 		}
-		if err := s.ensure(); err != nil {
+		if err := s.ensure(homeOf(key.athanor)); err != nil {
 			return err
 		}
 		// A space's first process passes through the person's folder as
@@ -714,15 +737,15 @@ func (s *Store) commit(p *put, d string) error {
 	if err == nil {
 		err = syncDir(p.dir)
 	}
-	a := home.Person(p.key.athanor)
-	target := filepath.Join(s.dir, a, d)
+	athanor := p.key.athanor
+	target := s.Path(athanor, p.key.digest)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil && p.owner.ended {
 		err = errors.New("its role ended")
 	}
 	// A person closed since the part's own reading takes no generation.
-	if err == nil && s.closed[a] {
+	if err == nil && s.closed[athanor] {
 		err = ErrClosed
 	}
 	if err != nil {
@@ -738,7 +761,7 @@ func (s *Store) commit(p *put, d string) error {
 			return err
 		}
 	}
-	s.holdLocked(a, p.key.lifetime, d)
+	s.holdLocked(athanor, p.key.lifetime, d)
 	return nil
 }
 
@@ -778,7 +801,7 @@ func (s *Store) End(owner *Owner) {
 func (s *Store) Close(athanor string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.closed[home.Person(athanor)] = true
+	s.closed[athanor] = true
 }
 
 // Open takes athanor's puts, holds and acquires again: their disk's record
@@ -786,7 +809,7 @@ func (s *Store) Close(athanor string) {
 func (s *Store) Open(athanor string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.closed, home.Person(athanor))
+	delete(s.closed, athanor)
 }
 
 // Remove removes every generation of athanor's packs and forgets their
@@ -797,9 +820,8 @@ func (s *Store) Open(athanor string) {
 // generation of the person's. A person with no packs, and a store not yet
 // made, have none to remove.
 func (s *Store) Remove(athanor string) error {
-	a := home.Person(athanor)
 	s.mu.Lock()
-	s.closed[a] = true
+	s.closed[athanor] = true
 	var theirs []*put
 	for p := range s.puts {
 		if p.key.athanor == athanor {
@@ -812,20 +834,21 @@ func (s *Store) Remove(athanor string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.live[a]) > 0 {
+	if len(s.live[athanor]) > 0 {
 		return ErrInUse
 	}
-	delete(s.holds, a)
-	if err := s.usable(); err != nil {
+	delete(s.holds, athanor)
+	if err := s.usable(homeOf(athanor)); err != nil {
 		if absent(err) {
 			return nil
 		}
 		return err
 	}
-	if err := removeTree(filepath.Join(s.dir, a)); err != nil {
+	person := s.kept.PacksOf(athanor)
+	if err := removeTree(person); err != nil {
 		return err
 	}
-	return syncDir(s.dir)
+	return syncDir(filepath.Dir(person))
 }
 
 // Extract reads a generation's stream from r into dir, as the package

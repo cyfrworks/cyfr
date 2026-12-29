@@ -20,13 +20,13 @@ own uids, with a client that speaks the keeper's protocol
 sends it:
 
 - a real build of an athanor whose id holds an `@`, a tincture's `npm run
-  build` holding what it built from, is placed `build` of that athanor;
-  while it runs, once the keeper has read its group, every measure of its
-  place answers a reading above zero naming `build` and exactly that
-  athanor, and the reading taken after
-  the build holds its memory counts it; after its `release`, a measure sent
-  with it is still answered with a reading before `released`, and one after
-  `released` is `unmeasured`;
+  build` holding what it built from, is placed `build` of that athanor, by
+  the name an athanor has here, its home's id before its own; while it runs,
+  once the keeper has read its group, every measure of its place answers a
+  reading above zero naming `build` and exactly that athanor, and the
+  reading taken after the build holds its memory counts it; after its
+  `release`, a measure sent with it is still answered with a reading before
+  `released`, and one after `released` is `unmeasured`;
 - a spawn naming its own memory bound or CPU quota, which the keeper sets
   by its kind, is refused as a bad request and nothing is spawned; the
   client drops its place;
@@ -74,9 +74,9 @@ here.
 
 `pool` asks the service for the builds role's report on the pool wire after a
 build of an athanor of its own: every counter is a build's, each once, the
-build's counted under its athanor with no subject, its bytes back to 0 once it
-ended; a request signed with the runtime's or the backends' pool key, derived
-from the same key, is refused.
+build's counted under its athanor, by the id its home knows it by, with no
+subject, its bytes back to 0 once it ended; a request signed with the pool key
+the same home has at the backends service is refused.
 
 Every case prints what it measured: the peak of the hostile tree (the
 resident sets of its uid's processes, sampled from /proc about ten times a
@@ -133,10 +133,11 @@ TREE_PROCESSES = 2 * BOUND // TREE_EACH
 # rising and falling; it prints HOLDING once it holds them. The client
 # measures it every MEASURE poll_ms until a reading the keeper took margin_ms
 # after the client saw HOLDING, and releases it with no grace, as the builder
-# ends a build. Its athanor holds an `@`, as an athanor's id may on every
-# Locus wire (1 to 256 printable ASCII characters, no space), and every
-# reading names exactly it.
-ATHANOR = "family@example"
+# ends a build. Its athanor is of HOME, whose file the second cyfr-locus has,
+# and holds an `@`, as an athanor's id may on every Locus wire (1 to 256
+# printable ASCII characters, no space), and every reading names exactly it.
+HOME = imagesuite.Home()
+ATHANOR = f"{HOME.id}/family@example"
 HELD = 32 * MIB
 HOLDING = "holding what it built from"
 MEASURED_BUILD = """set -eu
@@ -158,7 +159,7 @@ exec npm run build
 """ % (HELD, HOLDING)
 MEASURE = {"holding": HOLDING, "poll_ms": 200, "margin_ms": 100, "grace_ms": 0}
 # The keeper's protocol: every line carries its version.
-V = 14
+V = 15
 
 # The room case. A build's allowance, the room it needs
 # and its least charge until ten seconds after its spawn; the pool's work,
@@ -173,7 +174,7 @@ ROOM_HELD = BUILD_ALLOWANCE + 64 * MIB
 # `held` counts it only among everyone else's.
 ROOM_HOLDER = {"place": "holder", "athanor": ATHANOR, "subject": "holder"}
 ROOM_ASKERS = [{"name": "mine", "place": "ask-mine", "athanor": ATHANOR},
-               {"name": "other", "place": "ask-other", "athanor": "neighbour@example"}]
+               {"name": "other", "place": "ask-other", "athanor": f"{HOME.id}/neighbour@example"}]
 # How long a start waits for room before it is refused.
 # The refusal is sent at the ledger's first second after it; two seconds
 # bound that second and the line's way to the client.
@@ -381,9 +382,7 @@ server.listen(attach, () => {
     }
   });
   for (const s of spawns) {
-    const place = { v, type: "place", id: s.place, kind: "build" };
-    if (s.athanor) place.athanor = s.athanor;
-    channel.write(JSON.stringify(place) + "\n");
+    channel.write(JSON.stringify({ v, type: "place", id: s.place, kind: "build", athanor: s.athanor }) + "\n");
   }
 });
 
@@ -535,18 +534,20 @@ BOUNDED = ("sibling", "process", "tree", "home", "build")
 
 
 def scenario():
+    """The spawns, each at a place of ATHANOR's: the keeper makes none for nobody."""
     holders = (f"for i in $(seq 1 {TREE_PROCESSES}); do perl -e '$held = \"x\" x {TREE_EACH}; sleep 120' & done\n"
                "wait\n")
     sibling = "const held = Buffer.alloc(64 << 20, 1); setTimeout(() => console.log('held ' + held[5]), 8000);"
-    return [
+    spawns = [
         {"name": REFUSED[0], "argv": ["true"], "extra": {"memory_bytes": BOUND}},
         {"name": REFUSED[1], "argv": ["true"], "extra": {"cpu_quota": 100_000}},
         {"name": "sibling", "argv": bounded('exec node -e "$0"', sibling)},
         {"name": "process", "argv": bounded(DAEMON + f"exec node -e '{NODE_ALLOCATOR}'")},
         {"name": "tree", "argv": bounded(holders)},
         {"name": "home", "argv": bounded(FILL_HOME)},
-        {"name": "build", "athanor": ATHANOR, "measure": True, "argv": bounded(MEASURED_BUILD, "measured-build")},
+        {"name": "build", "measure": True, "argv": bounded(MEASURED_BUILD, "measured-build")},
     ]
+    return [dict(spawn, athanor=ATHANOR) for spawn in spawns]
 
 
 def reading(entry, athanor):
@@ -821,23 +822,31 @@ def write_client(canary, client, source, scenario_file, scenario_value):
     os.chmod(canary, 0o755)
 
 
-def start_probe(stack, guard, canary, name, client, scenario_file, work, total):
-    """A second cyfr-locus, in a container of its own under the service's options behind a guard of its own, whose
-    builds role is the client over the probe pool, relay spaces that need no route, its pool's work `work` bytes: the
-    machine's memory, `total`, less a reserve, with no share and no floor. Answers its container's id."""
+def probe_folder(stack, name):
+    """The folder a second cyfr-locus has with HOME, whose file starts its role and lets its places in."""
+    folder = imagesuite.LocusFolder(stack.image, name)
+    folder.knows(HOME.id, HOME.secret.hex())
+    return folder
+
+
+def start_probe(stack, guard, folder, canary, name, client, scenario_file, work, total):
+    """A second cyfr-locus, in a container of its own under the service's options behind a guard of its own and with
+    `folder` for its homes, whose one role, the builds, is the client over the probe pool, relay spaces that need no
+    route, its pool's work `work` bytes: the machine's memory, `total`, less a reserve, with no share and no floor.
+    Answers its container's id."""
     if total <= work:
         sys.exit(f"FAIL: this machine's {total} bytes do not hold a pool of {work} bytes")
     return run("docker", "run", "--detach", *imagesuite.run_name(name), *guard.keeper_args(),
-               "-v", f"{canary}:/canary:ro",
+               *folder.mounted(), "-v", f"{canary}:/canary:ro",
                "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
                "--security-opt", "no-new-privileges:true", "--security-opt", "writable-cgroups=true",
                "--security-opt", f"seccomp={os.path.join(ROOT, 'apps', 'locus', 'keeper', 'seccomp', 'keeper.json')}",
                "--security-opt", f"apparmor={imagesuite.APPARMOR}", "--security-opt", "systempaths=unconfined",
                "--read-only", "--ipc", "none", "--init", *imagesuite.role_mounts(RELEASE, ROLE),
-               "-e", f"{ROLE['key']}={stack.key}", "-e", f"LOCUS_CORE_RESERVE_BYTES={total - work}",
+               "-e", f"LOCUS_CORE_RESERVE_BYTES={total - work}",
                "-e", "LOCUS_SERVICE_BYTES=0",
                "--entrypoint", "cyfr-locus", stack.image, "serve",
-               "--role", imagesuite.role_spec(dict(ROLE, pool=PROBE_POOL)),
+               "--role", imagesuite.role_spec(dict(ROLE, pool=PROBE_POOL)), "--homes", f"{ROLE['name']}:{folder.PATH}",
                "--pool", f"{PROBE_POOL}:{PROBE_FIRST}-{PROBE_LAST}:relay", "--home-root", RELEASE["home_root"],
                "--guard", imagesuite.Guard.CONTROL, "--", "node", f"/canary/{client}",
                f"/canary/{scenario_file}").stdout.strip()
@@ -861,9 +870,10 @@ def test_keeper(stack, limit, canary):
                  {"v": V, "pool": PROBE_POOL, "timeout_ms": 90_000, "measure": MEASURE, "spawns": scenario(), "stay": True})
     # The pool's bound at the service's, which the hostile work meets beside its own.
     guard = imagesuite.Guard(stack.image, f"{stack.project}-keeper-guard")
+    folder = probe_folder(stack, f"{stack.project}-keeper")
     name = None
     try:
-        name = start_probe(stack, guard, canary, f"{stack.project}-keeper", "memory-client.mjs", "memory-scenario.json",
+        name = start_probe(stack, guard, folder, canary, f"{stack.project}-keeper", "memory-client.mjs", "memory-scenario.json",
                            limit, mem_total(stack))
         probe = await_probe(stack, name, limit)
         before = container_state(probe)
@@ -881,6 +891,7 @@ def test_keeper(stack, limit, canary):
         if name:
             run("docker", "rm", "--force", name, check=False)
         guard.down()
+        folder.down()
     report = json.loads(result.stdout.split("<<<", 1)[1].rsplit(">>>", 1)[0])
     spawns = {spawn["name"]: spawn for spawn in report["spawns"]}
 
@@ -951,9 +962,10 @@ def test_room(stack, canary):
     write_client(canary, "memory-room-client.mjs", ROOM_CLIENT, "memory-room.json", room_scenario())
     # The probe alone: the builds service is not needed, and its pool's work is the case's own.
     guard = imagesuite.Guard(stack.image, f"{stack.project}-room-guard")
+    folder = probe_folder(stack, f"{stack.project}-room")
     name = None
     try:
-        name = start_probe(stack, guard, canary, f"{stack.project}-room", "memory-room-client.mjs", "memory-room.json",
+        name = start_probe(stack, guard, folder, canary, f"{stack.project}-room", "memory-room-client.mjs", "memory-room.json",
                            ROOM_WORK, imagesuite.mem_total(stack.image))
         probe = await_probe(stack, name, ROOM_WORK)
         result = keeper_report(name, timeout_s=120)
@@ -965,6 +977,7 @@ def test_room(stack, canary):
         if name:
             run("docker", "rm", "--force", name, check=False)
         guard.down()
+        folder.down()
     report = json.loads(result.stdout.split("<<<", 1)[1].rsplit(">>>", 1)[0])
 
     print("--- room")
@@ -1046,14 +1059,12 @@ def test_build(stack, case, limit, measure):
 def test_pool_report(stack):
     """The builds role's report holds a build's counters alone, the build's under its athanor, and the route refuses
     the other services' pool keys."""
-    # The key the builds service was given (imagesuite.pool_key takes its request key first).
-    key = bytes.fromhex(stack.key)
     athanor = "ath_pool-report"
     status, answer = stack.build(SIBLING, "javascript", "tincture", athanor_id=athanor)
     expect(status == 200, "the build the report counts succeeds", brief(answer))
     deadline = time.monotonic() + 30
     while True:
-        _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "builds", key), "builds")
+        _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "builds", stack.home), "builds")
         mine = [c for c in counters if c.get("athanor") == athanor]
         if (mine and all(c["bytes"] == 0 for c in mine)) or time.monotonic() > deadline:
             break
@@ -1067,7 +1078,7 @@ def test_pool_report(stack):
            and max(c["peak_bytes"] for c in mine) >= 64 * MIB and sum(c["cpu_ms"] for c in mine) > 0,
            "the build is counted once a day under its athanor, with no subject, its 64 MiB at its peak, its time "
            "measured and its processor time counted, its bytes 0 once it ended", mine)
-    imagesuite.pool_refuses_others(stack.base, "builds", key)
+    imagesuite.pool_refuses_others(stack.base, "builds", stack.home)
     print("ok: the builds service reports its builds alone, each once, under its own pool key alone", flush=True)
 
 

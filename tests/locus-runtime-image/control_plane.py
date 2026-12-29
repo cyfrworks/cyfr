@@ -288,16 +288,11 @@ class Home:
         self.reader.join(5)
 
 
-def home_id():
-    """A new home's id."""
-    return base64.b32encode(random.token_bytes(10)).decode().lower()
-
-
 class ControlPlane:
     def __init__(self, root, service, generation=1):
         # The home the plane is, which every id it gives begins with, and its
         # secret, the root its keys with its Locus come of.
-        self.home = home_id()
+        self.home = imagesuite.Home().id
         self.root = root
         self.service = service
         self.generation = generation

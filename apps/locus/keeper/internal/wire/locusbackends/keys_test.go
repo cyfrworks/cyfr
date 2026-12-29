@@ -197,9 +197,9 @@ func TestTheProtocolsDataAndBoundsAreTheVectors(t *testing.T) {
 	}
 }
 
-// The control, seal and owner keys derive from the service key over the
-// label, and no format of the keys shows one.
-func TestTheKeysDeriveFromTheServiceKeyAndShowNone(t *testing.T) {
+// The control, seal and owner keys derive over the label from what the role is
+// given of the home, and no format of the keys shows one.
+func TestTheKeysDeriveFromWhatTheRoleIsGivenAndShowNone(t *testing.T) {
 	v := loadKeys(t)
 	k := NewKeys(rootKey(t, v.KeyHex))
 	if hexOf(k.Control()) != v.ControlKeyHex || hexOf(k.Seal()) != v.SealKeyHex {
@@ -249,13 +249,17 @@ func TestEverySignedMessageVerifiesHeaderFirstUnderItsKindsKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		var f struct {
-			Ts int64 `json:"ts"`
+			Home string `json:"home"`
+			Ts   int64  `json:"ts"`
 		}
 		_ = json.Unmarshal(c.Fields, &f)
 		isControl := contains(control, name)
-		var hash, refused string
+		var hash, refused, home, says string
 		if isControl {
-			_, hash, refused = k.VerifyControl(c.Header, f.Ts)
+			var verified Control
+			verified, hash, refused = k.VerifyControl(c.Header, f.Ts)
+			home = verified.Home
+			says, _ = HomeOfControl(c.Header, f.Ts)
 			if _, _, other := k.VerifyInvoke(c.Header, f.Ts); other == "" {
 				t.Errorf("%s verified as an invoke", name)
 			}
@@ -263,7 +267,10 @@ func TestEverySignedMessageVerifiesHeaderFirstUnderItsKindsKey(t *testing.T) {
 				t.Errorf("%s under the builds key: %q", name, b)
 			}
 		} else {
-			_, hash, refused = k.VerifyInvoke(c.Header, f.Ts)
+			var verified Invoke
+			verified, hash, refused = k.VerifyInvoke(c.Header, f.Ts)
+			home = verified.Home
+			says, _ = HomeOfInvoke(c.Header, f.Ts)
 			if _, _, other := k.VerifyControl(c.Header, f.Ts); other == "" {
 				t.Errorf("%s verified as a control message", name)
 			}
@@ -273,6 +280,9 @@ func TestEverySignedMessageVerifiesHeaderFirstUnderItsKindsKey(t *testing.T) {
 		}
 		if refused != "" || !VerifyBody(hash, []byte(c.Body)) || VerifyBody(hash, []byte(c.Body+" ")) {
 			t.Errorf("%s: refused %q, or its body is not the one hashed", name, refused)
+		}
+		if f.Home == "" || home != f.Home || says != f.Home {
+			t.Errorf("%s verifies as %q's and says it is %q's; the vectors %q's", name, home, says, f.Home)
 		}
 	}
 }
@@ -334,11 +344,18 @@ func TestEveryRejectedHeaderIsRefusedAtItsInstant(t *testing.T) {
 		t.Fatalf("only %d rejected headers", len(v.AuthRejected))
 	}
 	for _, c := range v.AuthRejected {
-		var hash, r string
+		var hash, r, home, early string
 		if c.Kind == "control" {
 			_, hash, r = k.VerifyControl(c.Header, c.Now)
+			home, early = HomeOfControl(c.Header, c.Now)
 		} else {
 			_, hash, r = k.VerifyInvoke(c.Header, c.Now)
+			home, early = HomeOfInvoke(c.Header, c.Now)
+		}
+		// Whose it is, is read of a header that is of its kind, and of no
+		// other: what refuses it whatever the keys refuses it there too.
+		if want := map[bool]string{true: "", false: c.Refusal}[c.Refusal == BadMAC]; early != want || (home == "") != (want != "") {
+			t.Errorf("%s: it says it is of %q, %q; %q is due", c.Name, home, early, want)
 		}
 		if r == "" && !VerifyBody(hash, []byte(c.Body)) {
 			r = BadMAC

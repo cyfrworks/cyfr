@@ -903,7 +903,7 @@ func (r *rester) release(rest *vm.Rest, deadline time.Time) error {
 		}
 		var at int64
 		for _, sp := range owed {
-			if err := l.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: sp.guest, GraceMs: &at}); err != nil {
+			if err := l.send(protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: sp.guest, GraceMs: &at}); err != nil {
 				return fmt.Errorf("a session's release: %w", err)
 			}
 		}
@@ -974,7 +974,7 @@ func (s *server) releaseGuest(l *guestLink, sp *spawn, req protocol.Request) boo
 		// Not yet past going on as it was, it does.
 		s.ledger.Stir(m.entry, now())
 		s.mu.Unlock()
-		err := l.ctl.Offer(req)
+		err := l.offer(req)
 		if err == nil {
 			return false
 		}

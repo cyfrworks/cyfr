@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 """A reagent that embeds libraries is built and composed with them in the image.
 
-Run against docker-compose.yml's locus service serving its builds role, as
+Run against docker-compose.yml's locus service, whose builds role it asks, as
 the other builder image suites are: tests/wasm/embed's embedder, its own
 Cargo.toml and lock, built with its two libraries, indicators and stats,
 each its bytes and its own package's WIT, answers a reagent.wasm the

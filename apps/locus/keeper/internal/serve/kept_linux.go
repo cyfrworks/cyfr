@@ -25,6 +25,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/stage"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 const (
@@ -65,11 +66,21 @@ type homeLock struct {
 	refs int
 }
 
-// lockHome takes the kept home id's lock and answers its release. The
-// entry lives in homeOps only while a request holds or waits for it, so a
-// home retired, or an id never made, leaves nothing behind.
-func (s *server) lockHome(id string) (unlock func()) {
-	return s.lockIn(&s.homeOps, id)
+// keptID is what the kept home that athanor's home knows as id is called here,
+// after that home, as its people are (locushomes.In): what another home calls
+// the same is another.
+func keptID(athanor, id string) string {
+	if home := homeOf(athanor); home != "" {
+		return locushomes.In(home, id)
+	}
+	return id
+}
+
+// lockHome takes the lock of the kept home id of athanor's home and answers its
+// release. The entry lives in homeOps only while a request holds or waits for
+// it, so a home retired, or an id never made, leaves nothing behind.
+func (s *server) lockHome(athanor, id string) (unlock func()) {
+	return s.lockIn(&s.homeOps, keptID(athanor, id))
 }
 
 // lockDisk takes the lock of the disk of athanor, which every change of its
@@ -134,14 +145,21 @@ func (s *server) keptMaps() {
 
 // loadDisks reads every disk's record (home.Kept.LoadDisks) into the
 // keeper's own index: the disk of each athanor, and whose disk holds each
-// home. A record the keeper cannot trust refuses its start.
+// kept home. A record the keeper cannot trust refuses its start. A home's folder
+// that is not as the keeper makes it refuses that home's disks alone, for the
+// keeper's life: what is recorded there is not known, so nothing is written over
+// it (putDisk).
 func (s *server) loadDisks() error {
-	disks, err := s.cfg.Kept.LoadDisks()
+	disks, refused, err := s.cfg.Kept.LoadDisks()
 	if err != nil {
 		return err
 	}
+	for home, why := range refused {
+		s.log.Error("the disks of the home %s are refused until the keeper starts again: %v", home, why)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.refusedHomes = refused
 	for a, d := range disks {
 		s.indexLocked(a, d)
 	}
@@ -149,13 +167,24 @@ func (s *server) loadDisks() error {
 }
 
 // putDisk records d on its disk (home.Kept.WriteDisk) and then in the
-// index; the disk's lock is held. A write that failed may still have put
-// its record in place, its rename done and its folder's sync not: the
-// index then takes what the record on disk says, so the two never disagree
-// about a uid, and a record that cannot be read back keeps d's uid
-// withheld from every draw for the keeper's life. Its error is answered
-// all the same.
+// index; the disk's lock is held. None is recorded of a home whose folder the
+// start refused (loadDisks), and none that was is written again where its home's
+// folder is gone (forgetGone): it is known no more. A write that failed may still have put its record in
+// place, its rename done and its folder's sync not: the index then takes what the
+// record on disk says, so the two never disagree about a uid, and a record that
+// cannot be read back keeps d's uid withheld from every draw for the keeper's
+// life. Its error is answered all the same.
 func (s *server) putDisk(d home.Disk) error {
+	s.mu.Lock()
+	refused, recorded := s.refusedHomes[homeOf(d.Athanor)], s.disks[d.Athanor] != nil
+	s.mu.Unlock()
+	if refused != nil {
+		return fmt.Errorf("the home's folder was refused at the keeper's start: %w", refused)
+	}
+	if recorded && s.cfg.Kept.Gone(homeOf(d.Athanor)) {
+		s.indexDisk(d.Athanor, nil)
+		return errors.New("the home's folder is gone, and the disk with it")
+	}
 	write := s.cfg.Kept.WriteDisk
 	if s.writeDisk != nil {
 		write = s.writeDisk
@@ -207,7 +236,7 @@ func (s *server) indexLocked(athanor string, d *home.Disk) {
 	}
 	if old := s.disks[athanor]; old != nil {
 		for _, id := range old.Homes {
-			delete(s.homeDisk, id)
+			delete(s.homeDisk, keptID(athanor, id))
 		}
 	}
 	delete(s.disks, athanor)
@@ -216,7 +245,7 @@ func (s *server) indexLocked(athanor string, d *home.Disk) {
 	}
 	s.disks[athanor] = d
 	for _, id := range d.Homes {
-		s.homeDisk[id] = athanor
+		s.homeDisk[keptID(athanor, id)] = athanor
 	}
 }
 
@@ -270,10 +299,11 @@ func (s *server) sweepKept() {
 // keptHome finds the kept home id of athanor on the disk that holds it,
 // from the keeper's index of the disks' records: never by a walk inside a
 // disk. It answers the refusal of a keeper that keeps no homes, or of a
-// role whose sessions keep none (CodeUnavailable), of a home no disk holds
-// (CodeHomeAbsent), of a home another athanor's disk holds
+// role whose sessions keep none (CodeUnavailable), of a kept home no disk of
+// athanor's home holds (CodeHomeAbsent), whatever another home's hold by that id,
+// of one that another athanor's disk of the same home holds
 // (CodeBadRequest), before anything else of that disk is looked at, and of
-// a home on a disk being removed (CodeUnavailable).
+// one on a disk being removed (CodeUnavailable).
 func (s *server) keptHome(c *client, id, athanor string) (keptAt, string) {
 	if s.cfg.Kept == nil || !c.role.spec.Kept {
 		return keptAt{}, protocol.CodeUnavailable
@@ -281,7 +311,7 @@ func (s *server) keptHome(c *client, id, athanor string) (keptAt, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.keptMaps()
-	a, ok := s.homeDisk[id]
+	a, ok := s.homeDisk[keptID(athanor, id)]
 	if !ok {
 		return keptAt{}, protocol.CodeHomeAbsent
 	}
@@ -307,7 +337,7 @@ func (s *server) lockKept(c *client, id, athanor string) (keptAt, string, func()
 	if _, code := s.keptHome(c, id, athanor); code == protocol.CodeBadRequest {
 		return keptAt{}, code, func() {}
 	}
-	unlock := s.lockHome(id)
+	unlock := s.lockHome(athanor, id)
 	at, code := s.keptHome(c, id, athanor)
 	return at, code, unlock
 }
@@ -1010,7 +1040,7 @@ func (s *server) recordDisk(what, athanor, homeID string) (home.Disk, string) {
 // a keeper killed between the two leaves a home its record lists and no
 // folder, which the next retirement, or a make, settles.
 func (s *server) retireHome(c *client, req *protocol.Request, at keptAt) {
-	if !s.endHomeSessions(req.Home) {
+	if !s.endHomeSessions(at) {
 		s.log.Warn("%s %s: a session of kept home %s outlived its group's kill", req.Type, req.ID, req.Home)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
 		return
@@ -1061,7 +1091,7 @@ func (s *server) homeRetired(c *client, req *protocol.Request, at keptAt) {
 	s.send(c, protocol.NewHomeRetired(req.ID))
 }
 
-// endHomeSessions ends every spawn the keeper holds in the kept home id, as
+// endHomeSessions ends every spawn the keeper holds in the kept home at, as
 // a release with homeRetireGrace does, and waits for each one's group to
 // end, by its kill's own bound: its relay drains, and its `released`
 // follows, on its reader's time, which the home's lock never waits for. It
@@ -1069,11 +1099,11 @@ func (s *server) homeRetired(c *client, req *protocol.Request, at keptAt) {
 // its group in the guest, whose keeper ends what is left of the home's
 // sessions there before it resets or retires the home: here it is ended
 // once it is retired.
-func (s *server) endHomeSessions(id string) bool {
+func (s *server) endHomeSessions(at keptAt) bool {
 	s.mu.Lock()
 	var sessions []*spawn
 	for _, sp := range s.spawns {
-		if sp.kept && sp.keptHome == id {
+		if sp.kept && sp.home == at.path {
 			sessions = append(sessions, sp)
 		}
 	}
@@ -1095,19 +1125,24 @@ func (s *server) endHomeSessions(id string) bool {
 	return ended
 }
 
-// handleHomeList answers a `home_list` with the page of kept homes after
-// its `after`, at most protocol.MaxHomeListIDs, naming the last as `next`
-// when more follow: every home a disk's record holds, with the athanor
-// whose disk holds it, from the keeper's index.
+// handleHomeList answers a `home_list` with the page of the kept homes of the
+// home it names after its `after`, at most protocol.MaxHomeListIDs, naming the
+// last as `next` when more follow: every one that a disk's record of that home
+// holds, with the athanor whose disk holds it, from the keeper's index.
 func (s *server) handleHomeList(c *client, req *protocol.Request) {
 	if s.keepsNoHomes(c, req) {
 		return
 	}
 	s.mu.Lock()
 	s.keptMaps()
-	homes := make([]protocol.KeptHome, 0, len(s.homeDisk))
-	for id, athanor := range s.homeDisk {
-		homes = append(homes, protocol.KeptHome{Home: id, Athanor: athanor})
+	homes := []protocol.KeptHome{}
+	for athanor, d := range s.disks {
+		if homeOf(athanor) != req.HomeID {
+			continue
+		}
+		for _, id := range d.Homes {
+			homes = append(homes, protocol.KeptHome{Home: id, Athanor: athanor})
+		}
 	}
 	s.mu.Unlock()
 	slices.SortFunc(homes, func(a, b protocol.KeptHome) int { return strings.Compare(a.Home, b.Home) })

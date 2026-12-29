@@ -54,22 +54,22 @@ it, given the two devices as `cyfr` writes them to .env on a machine that
 has them (CYFR_LOCUS_KVM, CYFR_LOCUS_TUN): /dev/kvm and /dev/net/tun for
 the locus container and /dev/net/tun for the guard; without them the same
 file gives /dev/null at those paths, as on a machine with none. Its pool's
-work is sized as memory.py sizes it. Every session runs the probe program from
+work is sized as memory.py sizes it, and each pool named here is what is left
+of it beside the runtime's warm floor. Every session runs the probe program from
 its environment (`vm_probe`): a VM's root is the image's programs alone,
 which hold nothing of the container's /probe mount.
 
-- The disk and the boot: the keeper says it gives the wall. A person's
-  first session makes their disk an image, a regular file of the disk's
-  uid and group, 0600, its record of the image form, and no disk folder,
-  and runs in a VM under that uid: its boot identity is not the
-  container's. Started again on the same kept volume without the devices,
-  the keeper says it gives spaces, and the person's next session is
-  refused, the keeper naming the disk image that runs only in a VM, with
-  no VM booted and nothing of the image changed. Then the README's way out
-  on such a machine: with Locus stopped, that person's disk's record in
-  `.disks` and its image beside it removed from the homes volume, the next
-  start makes them a new disk, of the directory form, and their session
-  opens on it.
+- The disk and the boot: the keeper says it gives the wall. A person's first
+  session makes their disk an image, a regular file of the disk's uid and
+  group, 0600, its record of the image form, and no disk folder, and runs in
+  a VM under that uid: its boot identity is not the container's. Started
+  again on the same kept volume without the devices, the keeper says it
+  gives spaces, and the person's next session is refused, the keeper naming
+  the disk image that runs only in a VM, with no VM booted and nothing of
+  the image changed. Then the README's way out on such a machine: with Locus
+  stopped, that person's disk's record in their home's `.disks` and its
+  image beside that removed from the homes volume, the next start makes them
+  a new disk, of the directory form, and their session opens on it.
 - Boot identity: one person's two sessions, each a space of its own, read
   one boot identity, and a second person's session another, each person's
   VM under their own disk's uid.
@@ -153,6 +153,12 @@ which hold nothing of the container's /probe mount.
   nothing of it is on the volume, none started for that, and one that runs
   has ended with its programs. Under the secret the home has now the person's
   next session boots the disk, which is whole, what was written last on it.
+- Two homes of one Locus, each with a person of the same athanor id: each
+  person's VM runs under the uid and on the image of a disk of their own,
+  each in its home's folder. One home's file removed, its person's VM is
+  over within 5 seconds, and the other's is the same VM, its program
+  writing all the while. With the file back that person's next session
+  boots their disk, which still has what they kept.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -224,7 +230,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
     CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HERE, HOME_ADDRESS, HOME_ROOT, KEPT_ROOT, NETWORK, NO_TLS, POOL_FIRST, POOL_LAST, PORT, REFUSED,
-    RELEASE, ROLE, SERVICE, TLS_PROBE, UNNAMED, VERSION, Stack, disk_of, eventually, expect, home_of, owner_of, require_docker,
+    RELEASE, ROLE, SERVICE, TLS_PROBE, UNNAMED, VERSION, Stack, disk_of, eventually, expect, home_of, owner_of, person_of,
+    require_docker,
 )
 import checkpoints  # noqa: E402
 import imagesuite  # noqa: E402
@@ -449,9 +456,10 @@ MIB = 1 << 20
 
 # What a person's first session holds while it starts: a session's allowance and the VM's own.
 FIRST_START = SESSION_ALLOWANCE + imagesuite.MACHINE_BYTES
-# The pool's work of a stack that gives the wall: two first starts at once fit it.
+# The pools below are the work that builds and programs have, beside what the runtime's warm floor keeps (`up_sized`).
+# A stack's that gives the wall: two first starts at once fit it.
 WORK = 2048 * MIB
-# The pool's work that holds one VM's first start and not a second beside a running VM: the least whole MiB that
+# The one that holds one VM's first start and not a second beside a running VM: the least whole MiB that
 # holds a first start in it and 16 MiB more.
 TIGHT_WORK = FIRST_START + 16 * MIB
 # How far apart the keeper's charge of a VM and the suite's own reading of its group may be: the two are read at
@@ -514,10 +522,17 @@ def wall_stack(name, image, checkpoints=None, homes=None):
     return Stack(f"locus-backends-vm-{name}", image, devices=True, checkpoints=checkpoints, homes=homes)
 
 
+def up_sized(stack, work):
+    """Starts the stack with `work` bytes for builds and programs, beside the warm floor's, and every role with its own
+    route in, so every other the guard holds from here on is a VM's."""
+    stack.up(work_bytes=work + imagesuite.FLOOR_BYTES)
+    stack.answering()
+
+
 def up_wall(stack, work=WORK):
-    """Starts the stack at the pool's work `work`, waits for the keeper to say it gives the wall, and holds its pool
+    """Starts the stack at the pool `work`, waits for the keeper to say it gives the wall, and holds its pool
     report to the same: the wall CYFR reads is the one the keeper's start decided."""
-    stack.up(work_bytes=work)
+    up_sized(stack, work)
     eventually(lambda: WALL_SAID in stack.logs(), "the keeper to say it gives the wall", timeout_s=30)
     expect(reported_wall(stack) == "given", "the keeper's pool report names the wall its start gave")
 
@@ -526,7 +541,7 @@ def reported_wall(stack):
     """The wall the backends role's pool report names, once the route answers."""
     def answered():
         try:
-            status, answer = imagesuite.pool_ask(stack.base, "backends", stack.key)
+            status, answer = imagesuite.pool_ask(stack.base, "backends", stack.home)
         except OSError:
             return None
         return answer if status == 200 else None
@@ -534,10 +549,10 @@ def reported_wall(stack):
     return eventually(answered, "the pool route to answer", timeout_s=30)["report"]["wall"]
 
 
-def synced(stack, owners):
-    """A controller of the stack that has greeted it and synced each owner's programs, `owners` being (owner,
-    programs) pairs."""
-    c = stack.controller()
+def synced(stack, owners, **options):
+    """A controller of the stack, with `options` as `Stack.controller` takes them, that has greeted it and synced each
+    owner's programs, `owners` being (owner, programs) pairs."""
+    c = stack.controller(**options)
     expect(c.hello()[0] == 200, "the service is greeted")
     for owner, programs in owners:
         status, answer, _ = c.sync(owner, programs, lease_ms=60_000)
@@ -575,18 +590,15 @@ def vmms(stack):
     return {p["pid"]: p["uids"][0] for p in stack.processes() if p["cmd"].split()[:1] == [FIRECRACKER]}
 
 
-def person_of(owner):
-    return disk_of(owner).rsplit("/", 1)[1]
+def image_of(stack, owner, home=None):
+    """The owner's person's disk image: <their home's kept root>/<sha256(athanor)>.img (the keeper's
+    home.Kept.ImagePath)."""
+    return stack.disk_of(owner, home) + ".img"
 
 
-def image_of(owner):
-    """The owner's person's disk image: <kept root>/<sha256(athanor)>.img (the keeper's home.Kept.ImagePath)."""
-    return disk_of(owner) + ".img"
-
-
-def disk_record(stack, owner):
+def disk_record(stack, owner, home=None):
     """The keeper's record of the owner's person's disk, read by the observer."""
-    path = f"{KEPT_ROOT}/.disks/{person_of(owner)}.json"
+    path = stack.record_of(owner, home)
     return json.loads(read_output(stack.observe(f"cat {path}"), f"the record {path}"))
 
 
@@ -605,18 +617,19 @@ def parse_stat(text, what):
 
 def image_stat(stack, owner):
     """The owner's disk image's stat, and whether a disk folder stands beside it, read by the observer."""
-    out = read_output(stack.observe(f"stat -c '{IMAGE_STAT}' {image_of(owner)}; "
-                                    f"test -e {disk_of(owner)} && echo folder || echo none"),
-                      f"the stat of {image_of(owner)}").splitlines()
-    return parse_stat(out[0], image_of(owner)), out[1] == "folder"
+    path = image_of(stack, owner)
+    out = read_output(stack.observe(f"stat -c '{IMAGE_STAT}' {path}; "
+                                    f"test -e {stack.disk_of(owner)} && echo folder || echo none"),
+                      f"the stat of {path}").splitlines()
+    return parse_stat(out[0], path), out[1] == "folder"
 
 
 def volume_image_stat(stack, image, owner):
     """The image's stat read from the kept volume by a container of its own, while the stack's Locus is stopped."""
     out = run("docker", "run", "--rm", *imagesuite.run_name(f"{stack.project}-stat"), "--network", "none",
               "--mount", f"type=volume,source={stack.project}_homes,target={KEPT_ROOT},readonly",
-              "--entrypoint", "stat", image, "-c", IMAGE_STAT, image_of(owner)).stdout
-    return parse_stat(out, f"the volume's {image_of(owner)}")
+              "--entrypoint", "stat", image, "-c", IMAGE_STAT, image_of(stack, owner)).stdout
+    return parse_stat(out, f"the volume's {image_of(stack, owner)}")
 
 
 def vmm_group(uid):
@@ -642,7 +655,7 @@ def group_gone(stack, uid):
 
 def pool_report(stack):
     """One page of the backends role's pool report: its used, work and counters at one instant."""
-    status, answer = imagesuite.pool_ask(stack.base, "backends", stack.key)
+    status, answer = imagesuite.pool_asks(stack.base, "backends", stack.home)(0)
     if status != 200 or not isinstance(answer, dict):
         sys.exit(f"FAIL: the pool route answers {status}: {answer}")
     report = answer["report"]
@@ -713,7 +726,7 @@ def disk_and_boot(image):
         stack.compose("stop", SERVICE)
         before = volume_image_stat(stack, image, owner)
         stack.devices = False
-        stack.up(work_bytes=WORK)
+        up_sized(stack, WORK)
         eventually(lambda: SPACES_SAID in stack.logs(), "the keeper without the devices to say it gives spaces",
                    timeout_s=30)
         expect(reported_wall(stack) == "lacking", "the keeper without the devices reports it lacks the wall")
@@ -730,23 +743,24 @@ def disk_and_boot(image):
         expect(disk_record(stack, owner) == record, "the disk's record is as it was")
 
         # The README's way out on a machine that no longer gives the devices: with Locus stopped, the person's disk
-        # removed by hand from the homes volume, its record in .disks and its image beside it, as root removes them;
+        # removed by hand from the homes volume, its record in their home's .disks and its image beside that, as root
+        # removes them;
         # the next start makes the person a new disk, of the directory form, and their session opens on it.
         stack.compose("stop", SERVICE)
         removed = run("docker", "run", "--rm", *imagesuite.run_name(f"{stack.project}-remove"), "--network", "none",
                       "-u", "0", "--mount", f"type=volume,source={stack.project}_homes,target={KEPT_ROOT}",
-                      "--entrypoint", "rm", image, f"{KEPT_ROOT}/.disks/{person_of(owner)}.json", image_of(owner),
+                      "--entrypoint", "rm", image, stack.record_of(owner), image_of(stack, owner),
                       check=False)
         expect(removed.returncode == 0, "the person's disk's record and image are removed from the homes volume",
                removed.stderr)
-        stack.up(work_bytes=WORK)
+        up_sized(stack, WORK)
         eventually(lambda: SPACES_SAID in stack.logs(), "the keeper's next start without the devices", timeout_s=30)
         c = synced(stack, [(owner, [vm_probe()])])
         again = sh(c, owner, 'id -u; ls -A "$HOME"', "again")
         renewed = disk_record(stack, owner)
         expect(again["status"] == 0 and renewed["form"] == "directory" and renewed["homes"] == [row_of(owner)],
                "the person's next session opens on a new disk, of the directory form", [again, renewed])
-        image_left = read_output(stack.observe(f"test -e {image_of(owner)} && echo present || echo absent"),
+        image_left = read_output(stack.observe(f"test -e {image_of(stack, owner)} && echo present || echo absent"),
                                  "the probe of the old image").strip()
         expect(image_left == "absent" and not vmms(stack), "the old image stays gone and no VM boots",
                [image_left, vmms(stack)])
@@ -846,10 +860,10 @@ def routes_and_names(image):
                    "and the session left is served by its own host as before", met)
         expect(stack.guard_exec("cyfr-locus guard-check").returncode == 0, "the host's guard is healthy with the VM's route in")
 
-        apart = sh(c, other, f"ls -A {KEPT_ROOT}; for p in {disk_of(person)} {image_of(person)} "
+        apart = sh(c, other, f"ls -A {KEPT_ROOT}; for p in {disk_of(person)} {disk_of(person)}.img "
                              f"{home_of(person, NPM_ROW)}; do test -e $p && echo reached $p || echo no $p; done")
         expect(person_of(person) not in apart["stdout"].splitlines()[:-3]
-               and apart["stdout"].splitlines()[-3:] == [f"no {disk_of(person)}", f"no {image_of(person)}",
+               and apart["stdout"].splitlines()[-3:] == [f"no {disk_of(person)}", f"no {disk_of(person)}.img",
                                                          f"no {home_of(person, NPM_ROW)}"],
                "another person's session finds nothing of the person's disk, image or homes", apart)
         print(f"another person's session lists under the kept root: {apart['stdout'].splitlines()[:-3]}", flush=True)
@@ -994,8 +1008,8 @@ def scratch_in_vm(image):
                 sys.exit(f"FAIL: {owner['athanor']}'s scratch session {key} reads no boot identity: {read!r}")
             return read
 
-        record_path = f"{KEPT_ROOT}/.disks/{person_of(alone)}.json"
-        expect(imagesuite.read_word(stack.observe(f"test -e {record_path} || test -e {image_of(alone)} && echo present "
+        record_path = stack.record_of(alone)
+        expect(imagesuite.read_word(stack.observe(f"test -e {record_path} || test -e {image_of(stack, alone)} && echo present "
                                                   "|| echo absent"), ("present", "absent"),
                                     "the probe of the disk's record and image") == "absent",
                "a person whose programs are all scratch has no disk: no record and no image")
@@ -1053,7 +1067,7 @@ def scratch_in_vm(image):
                      str(next(pid for pid, u in vmms(stack).items() if u == record["uid"])), check=False)
         expect(killed.returncode == 0, "the scratch-only person's VMM is killed", killed.stderr)
         eventually(lambda: stack.logs().count(RELEASED_SAID) > said, "the scratch-only person's VM's release")
-        eventually(lambda: imagesuite.read_word(stack.observe(f"test -e {record_path} || test -e {image_of(alone)} && "
+        eventually(lambda: imagesuite.read_word(stack.observe(f"test -e {record_path} || test -e {image_of(stack, alone)} && "
                                                               "echo present || echo absent"), ("present", "absent"),
                                                 "the probe of the disk's record and image") == "absent",
                    "the never-kept disk's retirement with its VM, its record and its image gone")
@@ -1246,7 +1260,7 @@ def ledger_pressure(image):
         up_wall(stack, TIGHT_WORK)
         c = synced(stack, [(first, [vm_probe()]), (second, [vm_probe()])])
         before = pool_report(stack)
-        free_before = before["work"] - before["used"]
+        free_before = before["work"] - before["floor"] - before["used"]
         routes_before = set(guard_routes(stack))
         a_boot = boot_id(c, first, "a")
         a_uid = disk_record(stack, first)["uid"]
@@ -1285,7 +1299,7 @@ def ledger_pressure(image):
         expect(len(routes) == len(routes_before) + 1, "of the two VMs' routes the guard holds the second's alone",
                [sorted(routes_before), sorted(routes)])
         report, current, reading = charged_at_reading(stack, b_uid, "the second VM to be charged its reading")
-        free = report["work"] - report["used"]
+        free = report["work"] - report["floor"] - report["used"]
         print(f"before the first boot used {before['used'] // MIB} MiB and free {free_before // MIB} MiB; with the "
               f"first VM released and the second's reading {reading / MIB:.1f} MiB, used "
               f"{report['used'] / MIB:.1f} MiB and free {free / MIB:.1f} MiB", flush=True)
@@ -1694,10 +1708,6 @@ def sleeps_for_anothers_room(image):
         volume.remove()
 
 
-# The one home a service knows, whose person's work names it nowhere: a session's id says no home.
-HOME = "abcdefghijklmnop"
-
-
 def released(stack):
     """When the keeper said each release of a VM, in seconds since the epoch, as Docker wrote it down."""
     logs = read_output(stack.compose("logs", "--no-color", "--no-log-prefix", "--timestamps", SERVICE, check=False),
@@ -1708,16 +1718,17 @@ def released(stack):
 
 
 def ends_with_its_homes_secret(image):
-    """Once the one home's file says another secret, or is gone, no VM made under the last is left within 5 seconds: one
+    """Once a home's file says another secret, or is gone, no VM made under the last is left within 5 seconds: one
     that sleeps is not resumed and leaves nothing on the volume, and one that runs leaves its person's disk whole."""
     volume = checkpoints.Volume()
-    stack = wall_stack("secret", image, checkpoints=volume.name, homes={HOME: secrets.token_hex(32)})
+    stack = wall_stack("secret", image, checkpoints=volume.name)
+    home = stack.home
     a, b = owner_of("vm-secret-a"), owner_of("vm-secret-b")
+    programs = [(a, [vm_probe()]), (b, [vm_probe()])]
     waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
     try:
-        # Beside the runtime, which has its floor of the pool.
-        up_wall(stack, TIGHT_WORK + imagesuite.FLOOR_BYTES)
-        c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+        up_wall(stack, TIGHT_WORK)
+        c = synced(stack, programs)
 
         def renewed():
             """Both people's leases, as their CYFR renews them all the while."""
@@ -1744,6 +1755,7 @@ def ends_with_its_homes_secret(image):
             renewed()
             said = len(released(stack))
             change()
+            began = time.monotonic()
             eventually(lambda: len(released(stack)) == said + 2, f"both VMs to be over once {what}", timeout_s=30)
             changed = answer_of(stack.observe(f"stat -c %.Y {imagesuite.LocusFolder.PATH}/homes"), "when the homes' files changed")
             took = released(stack)[-1] - float(changed)
@@ -1752,13 +1764,19 @@ def ends_with_its_homes_secret(image):
                    [vmms(stack), saved_files(stack)])
             expect(not disk_record(stack, a).get("resumable") and AWAKE_SAID not in stack.logs(), "the one asleep was not resumed",
                    stack.logs()[-2000:])
-            expect(ended(c, a, session), "its session is over")
+            # The service may go by what it last heard of the home until those seconds are over.
+            eventually(lambda: c.recv(a, session, 0, 0)[0] == 401, "what is signed as before to say nothing",
+                       timeout_s=5 - (time.monotonic() - began))
             return took
 
         session, a_boot, b_boot = two("k")
         # Not synced: it is on the disk only where the VM was asked to end.
         expect(sh(c, b, "echo last > last")["status"] == 0, "the running VM's program writes a file")
-        rotated = over(session, lambda: stack.folder.knows(HOME, secrets.token_hex(32)), "the home's file says another secret")
+        renewal = imagesuite.Home(home.id)
+        rotated = over(session, lambda: stack.folder.knows(home.id, renewal.secret.hex()), "the home's file says another secret")
+        # The home greets the role anew, as it does under every secret.
+        stack.home = renewal
+        c = synced(stack, programs, generation=2)
         # One after the other: the pool holds one VM at work.
         renewed()
         a_new = boot_id(c, a, "k2")
@@ -1769,12 +1787,65 @@ def ends_with_its_homes_secret(image):
         closed(c, b, "k2")
 
         session, _, _ = two("k3")
-        gone = over(session, lambda: stack.folder.forgets(HOME), "the home's file is gone")
+        gone = over(session, lambda: stack.folder.forgets(home.id), "the home's file is gone")
         print(f"a VM asleep and one that ran were over {rotated:.2f} s after their home's file said another secret, and "
               f"{gone:.2f} s after it was gone", flush=True)
     finally:
         stack.down()
         volume.remove()
+
+
+def two_homes_in_vm(image):
+    """Two homes of one Locus, each with a person of the same athanor id: each person's VM runs under a uid and on an
+    image of its own, and the end of one home is its person's VM's alone, within 5 seconds, the other's going on."""
+    one, other = imagesuite.Home(), imagesuite.Home()
+    stack = wall_stack("homes", image, homes=[one, other])
+    owner = owner_of("vm-of-both")
+    programs = [(owner, [vm_probe()])]
+    try:
+        up_wall(stack)
+        mine, theirs = synced(stack, programs, home=one), synced(stack, programs, home=other)
+        boots = [boot_id(c, owner) for c in (mine, theirs)]
+        uids = [disk_record(stack, owner, home)["uid"] for home in (one, other)]
+        expect(boots[0] != boots[1] and uids[0] != uids[1] and sorted(vmms(stack).values()) == sorted(uids),
+               "each home's person has a VM of their own, under the uid of a disk of their own", [boots, uids, vmms(stack)])
+        expect(all(stack.present(image_of(stack, owner, home)) for home in (one, other)),
+               "each disk's image is in its home's own folder", [image_of(stack, owner, home) for home in (one, other)])
+        for c, word in ((mine, "one"), (theirs, "other")):
+            expect(sh(c, owner, f"echo {word} > word && sync word")["status"] == 0, f"the {word} home's person keeps a file")
+        read = [sh(c, owner, "cat word")["stdout"].strip() for c in (mine, theirs)]
+        expect(read == ["one", "other"], "and finds their own", read)
+
+        sh(theirs, owner, "setsid sh -c 'while echo . >> ticks; do sleep 0.2; done' > /dev/null 2>&1 &")
+
+        def ticks():
+            return int(sh(theirs, owner, "wc -l < ticks")["stdout"])
+
+        eventually(lambda: ticks() > 2, "the other home's program to write as it goes")
+        theirs.running(owner, lease_ms=60_000)
+        said = len(released(stack))
+        stack.folder.forgets(one.id)
+        began = time.monotonic()
+        eventually(lambda: len(released(stack)) > said, "the VM of the home whose file is gone to be over", timeout_s=30)
+        changed = answer_of(stack.observe(f"stat -c %.Y {imagesuite.LocusFolder.PATH}/homes"), "when the homes' files changed")
+        took = released(stack)[-1] - float(changed)
+        expect(0 < took <= 5 and group_gone(stack, uids[0]), f"it is over {took:.1f} s after its home's file is gone, within 5 s", took)
+        # The service may go by what it last heard of the home until those seconds are over, and the keeper starts nothing.
+        asked = mine.open(owner, "probe", home_id=row_of(owner))
+        expect(asked[0] != 200 and list(vmms(stack).values()) == [uids[1]], "no VM of that home is started meanwhile", asked)
+        eventually(lambda: mine.hello()[0] == 401, "the service to know the home no more", timeout_s=5 - (time.monotonic() - began))
+        written = ticks()
+        eventually(lambda: ticks() > written, "the other home's program to go on writing")
+        expect(boot_id(theirs, owner) == boots[1] and list(vmms(stack).values()) == [uids[1]],
+               "the other home's VM is the one it was", vmms(stack))
+
+        stack.folder.knows(one.id, one.secret.hex())
+        mine = synced(stack, programs, home=one, generation=2)
+        expect(boot_id(mine, owner) not in boots and disk_record(stack, owner, one)["uid"] == uids[0],
+               "with the file back the home's person has a new VM on the disk they had", disk_record(stack, owner, one))
+        expect(sh(mine, owner, "cat word")["stdout"].strip() == "one", "which still has their file")
+    finally:
+        stack.down()
 
 
 def unencrypted_saves_nothing(image):
@@ -2051,7 +2122,7 @@ def removal_in_vm(image):
                "an administrator's removal of the person's disk answers it removed", removed)
         expect(list(vmms(stack).values()) == [their_record["uid"]] and group_gone(stack, record["uid"]),
                "the person's VMM is gone with its group before the answer, another person's runs", vmms(stack))
-        left = [path for path in (image_of(owner), disk_of(owner), f"{KEPT_ROOT}/.disks/{person_of(owner)}.json")
+        left = [path for path in (image_of(stack, owner), stack.disk_of(owner), stack.record_of(owner))
                 if stack.present(path)]
         expect(left == [], "the person's image and record are gone, and no disk folder stands", left)
         after, _ = image_stat(stack, other)
@@ -2263,7 +2334,7 @@ def set_digest(files):
 
 def allocated(stack, owner):
     """The image's allocated size, as du reads it, in MiB."""
-    return int(read_output(stack.observe(f"du -k {image_of(owner)}"), "the image's du").split()[0]) // 1024
+    return int(read_output(stack.observe(f"du -k {image_of(stack, owner)}"), "the image's du").split()[0]) // 1024
 
 
 def vmm_process(stack):
@@ -2555,7 +2626,7 @@ def machine_boots(image):
 # has each in one of its legs (tests/ci-guards-test.sh holds it).
 CASES = (machine_boots, disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm,
          ledger_pressure, cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room,
-         ends_with_its_homes_secret, unencrypted_saves_nothing,
+         ends_with_its_homes_secret, two_homes_in_vm, unencrypted_saves_nothing,
          two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
          keeper_lost, keeper_stopped, measurements)
 # replay is run by its name alone.

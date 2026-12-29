@@ -180,9 +180,16 @@ class Allowance(unittest.TestCase):
     """The flood's allowance is the Go role's figures: three times what its counts and keeper frames let it hold,
     each spawn's relay queue, and the measured slack."""
 
-    def test_with_no_spawn_it_is_three_answering_counts_and_the_slack(self):
+    def asked(self):
+        """What those who ask at once in the suite say together, which the role's own bound is far above."""
         own = memory.ROLE["memory"]
-        self.assertEqual(memory.allowance(0), 3 * own["answering"] + memory.BACKENDS_SLACK)
+        asked = 2 * memory.BOUNDS["max_control_bytes"]
+        self.assertLess(asked, own["bodies_share"])
+        return asked
+
+    def test_with_no_spawn_it_is_three_times_what_it_answers_and_is_asked_and_the_slack(self):
+        own = memory.ROLE["memory"]
+        self.assertEqual(memory.allowance(0), 3 * (own["answering"] + self.asked()) + memory.BACKENDS_SLACK)
 
     def test_each_spawn_adds_its_unread_share_three_keeper_frames_and_its_relay_queue(self):
         shared = memory.RELEASE["memory"]
@@ -193,7 +200,7 @@ class Allowance(unittest.TestCase):
         shared, own = memory.RELEASE["memory"], memory.ROLE["memory"]
         self.assertGreater(memory.SESSIONS * memory.SESSION_UNREAD, own["unread"])
         self.assertEqual(memory.held(memory.SESSIONS),
-                         own["unread"] + own["answering"] + memory.SESSIONS * shared["keeper_read_bytes"])
+                         own["unread"] + own["answering"] + self.asked() + memory.SESSIONS * shared["keeper_read_bytes"])
 
 
 class Answering(unittest.TestCase):

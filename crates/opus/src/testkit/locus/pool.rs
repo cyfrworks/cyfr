@@ -9,22 +9,25 @@ use arca::{Lane, Store, StoreError};
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::locus::envelope::{self, AUTH_HEADER};
+use prima::locus::instance;
 use prima::locus::pool::HolderKind;
+use prima::locus::worker::Root;
 use prima::mac::{Key, Unverified};
-use prima::{AthanorId, HomeId, PersonId, Secret};
+use prima::{AthanorId, HomeId, PersonId};
 use sanctum::testing::athanor_of;
 use tokio::io::BufReader;
 use tokio::net::TcpListener;
 
+use super::homes::{Homes, Unheard, heard};
 use super::http::{read_head, write_answer};
-use super::runtime::Pair;
-use super::worker::BOOT;
-use crate::Opus;
+use super::runtime::{Pair, Runtime};
+use super::worker::{BOOT, SERVICE};
 use crate::core::usage::Use;
 use crate::locus::http::read_exactly;
-use crate::locus::pool::{By, MAX_COUNTERS, ROUTE, Role, VERSION};
+use crate::locus::pool::{MAX_COUNTERS, ROUTE, Role, VERSION};
 use crate::locus::stream::Asked;
 use crate::locus::{At, LocusClient, now_ms};
+use crate::{LocusEndpoint, Opus};
 
 /// The most bytes a request's body spans.
 const MAX_REQUEST_BYTES: usize = 1_024;
@@ -32,7 +35,8 @@ const MAX_REQUEST_BYTES: usize = 1_024;
 /// Whose a counter is, and of what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Of {
-    /// As the wire writes an athanor (`Of::one`).
+    /// As the wire writes an athanor (`Of::one`). None for what is nobody's,
+    /// which every home hears of.
     pub athanor: Option<String>,
     /// Since 1970-01-01.
     pub day: u64,
@@ -70,16 +74,18 @@ struct Counted {
     /// It starts again once it has answered so often.
     restarts_after: Option<usize>,
     silent: bool,
+    leaks: bool,
 }
 
-/// One role, on a listener of its own. It takes what is signed for it, and
-/// answers a page of its counters. Clones are the same one.
+/// What one role counted. It takes what is signed for that role, and answers
+/// the home that signed it a page of its counters. Clones are the same one.
 ///
-/// It answers while a home reads it (`read_by`), and at no other time.
+/// A role that listens answers for it there. Of one by itself a home reads as
+/// a test says (`read_by`), and at no other time.
 #[derive(Clone)]
 pub struct Pool {
     role: Role,
-    listener: Arc<TcpListener>,
+    homes: Homes,
     counted: Arc<Mutex<Counted>>,
 }
 
@@ -118,30 +124,40 @@ pub async fn uses(
     written.await
 }
 
-/// What each role a test plays holds, as an operator gave it to both ends.
-fn held() -> Key {
-    Secret::new([9; 32])
+/// One turn of `opus` reading on what each role of its Locus counted.
+pub async fn reads(opus: &Opus) {
+    opus.usage().poll(&opus.locus.reporters()).await;
+}
+
+/// The key a home's requests to `role` are signed with, as the role makes it
+/// of the one it was given of that home's `root`.
+fn pool_key(role: Role, root: &Root) -> Option<Key> {
+    match role {
+        Role::Runtime => None,
+        Role::Builds => role.key(&root.builds_key()),
+        Role::Backends => role.key(&root.backends_key()),
+    }
 }
 
 impl Pool {
-    pub async fn runtime() -> std::io::Result<Self> {
-        Self::of(Role::Runtime).await
+    pub fn runtime(homes: Homes) -> Self {
+        Self::of(Role::Runtime, homes)
     }
 
-    pub async fn builds() -> std::io::Result<Self> {
-        Self::of(Role::Builds).await
+    pub fn builds(homes: Homes) -> Self {
+        Self::of(Role::Builds, homes)
     }
 
-    pub async fn backends() -> std::io::Result<Self> {
-        Self::of(Role::Backends).await
+    pub fn backends(homes: Homes) -> Self {
+        Self::of(Role::Backends, homes)
     }
 
-    async fn of(role: Role) -> std::io::Result<Self> {
-        Ok(Self {
+    fn of(role: Role, homes: Homes) -> Self {
+        Self {
             role,
-            listener: Arc::new(TcpListener::bind("127.0.0.1:0").await?),
+            homes,
             counted: Arc::default(),
-        })
+        }
     }
 
     fn counted(&self) -> MutexGuard<'_, Counted> {
@@ -172,6 +188,11 @@ impl Pool {
         self.counted().silent = silent;
     }
 
+    /// Whether it tells each home of every other's too, as no Locus does.
+    pub fn leaks(&self, leaks: bool) {
+        self.counted().leaks = leaks;
+    }
+
     /// The change each request it read was after, in their order.
     pub fn asked(&self) -> Vec<u64> {
         self.counted().asked.clone()
@@ -179,35 +200,36 @@ impl Pool {
 
     /// One turn of `opus` reading on what this role counted, answered here.
     pub async fn read_by(&self, opus: &Opus) {
+        let home = opus.sanctum.store().home();
+        let listener = TcpListener::bind("127.0.0.1:0").await;
+        let listener = listener.expect("a loopback port is free");
+        let at = listener.local_addr().expect("a listener has an address");
+        let endpoint = LocusEndpoint {
+            dial: Arc::new(Runtime::nowhere()),
+            service: SERVICE.to_owned(),
+            root: self.homes.root(home),
+            builds: Some(at.to_string()),
+            backends: Some(at.to_string()),
+        };
+        let locus = LocusClient::new(home, Some(endpoint));
+        let asked = self.clone();
+        let pair = Pair::new(drop, move |it| drop(answered(home, asked.clone(), it)));
+        locus.is(At::On {
+            line: pair.home.clone(),
+            boot: BOOT.to_owned(),
+        });
+        let mut reporters = locus.reporters();
+        reporters.retain(|(role, _)| *role == self.role);
         let usage = opus.usage();
-        if self.role == Role::Runtime {
-            let counted = self.counted.clone();
-            let pair = Pair::new(drop, move |asked| drop(tells(counted.clone(), asked)));
-            let locus = LocusClient::new(None);
-            locus.is(At::On {
-                line: pair.home.clone(),
-                boot: BOOT.to_owned(),
-            });
-            usage.poll(&[(self.role, By::Stream(&locus))]).await;
-            return;
-        }
-        let Ok(at) = self.listener.local_addr() else {
-            return;
-        };
-        let base = format!("http://{at}");
-        let Some(key) = self.role.key(&held()) else {
-            return;
-        };
-        let reporters = [(self.role, By::Http(&base, key))];
         tokio::select! {
             () = usage.poll(&reporters) => {}
-            () = self.answers() => {}
+            () = self.serves(&listener) => {}
         }
     }
 
-    /// Answers whoever asks, one after the other.
-    async fn answers(&self) {
-        while let Ok((stream, _)) = self.listener.accept().await {
+    /// Answers whoever asks at `listener`, one after the other.
+    async fn serves(&self, listener: &TcpListener) {
+        while let Ok((stream, _)) = listener.accept().await {
             let mut stream = BufReader::new(stream);
             let Ok(Some(head)) = read_head(&mut stream).await else {
                 continue;
@@ -218,9 +240,7 @@ impl Pool {
             };
             let there = head.method == "POST" && head.path == ROUTE;
             let (status, answer) = if there {
-                let now = now_ms();
-                self.counted()
-                    .answer(self.role, head.header(AUTH_HEADER), &body, now)
+                self.answers(head.header(AUTH_HEADER), &body)
             } else {
                 refused(404, "not_found")
             };
@@ -228,24 +248,36 @@ impl Pool {
             let _ = write_answer(&mut stream, status, "application/json", body).await;
         }
     }
+
+    /// What a request posted to its route is answered, and its status.
+    pub(crate) fn answers(&self, header: Option<&str>, body: &[u8]) -> (u16, String) {
+        let held = |home| {
+            let key = pool_key(self.role, &self.homes.known(home)?.root());
+            key.ok_or(Unheard::UnknownHome)
+        };
+        let mut counted = self.counted();
+        counted.answer(self.role, header, body, now_ms(), held)
+    }
+
+    /// What `home` is answered that asks `body` over its stream.
+    pub(crate) fn tells(&self, home: HomeId, body: &[u8]) -> (u16, String) {
+        self.counted().tell(home, body)
+    }
 }
 
-/// Answers what a home asks the runtime over its stream.
+/// Answers what `home` asks the runtime over its stream.
 #[expect(
     clippy::disallowed_methods,
     reason = "a test starts work of its own, under no home's scope"
 )]
-fn tells(counted: Arc<Mutex<Counted>>, asked: Asked) -> tokio::task::JoinHandle<()> {
+fn answered(home: HomeId, pool: Pool, asked: Asked) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let Asked { open, mut exchange } = asked;
         assert_eq!((open.op.as_str(), open.header), ("pool", None));
         let Some(body) = exchange.whole(MAX_REQUEST_BYTES).await else {
             return;
         };
-        let (status, answer) = {
-            let mut counted = counted.lock().unwrap_or_else(PoisonError::into_inner);
-            counted.tell(&body)
-        };
+        let (status, answer) = pool.tells(home, &body);
         exchange.answers(status, Some(answer.len()));
         let _ = exchange.sends(answer.into_bytes()).await;
     })
@@ -256,13 +288,27 @@ fn refused(status: u16, error: &str) -> (u16, String) {
     (status, envelope::write_error(error, &none))
 }
 
-/// What the header of a request to `role` says its body hashes to, once it
-/// is signed with the role's `key` at about `now`.
-fn verified(role: Role, key: &Key, header: &str, now: u64) -> Result<Digest, Unverified> {
+/// The home a request to `role` is of, and what its header says its body
+/// hashes to, once that home signed it at about `now` with the key `held`
+/// answers for it.
+fn verified(
+    role: Role,
+    header: &str,
+    now: u64,
+    held: impl FnOnce(HomeId) -> Result<Key, Unheard>,
+) -> Result<(HomeId, Digest), Unheard> {
     let envelope = role.envelope().ok_or(Unverified::Malformed)?;
-    let read = envelope.parse(header)?;
-    envelope.verify(key, &read, read.integer(0)?, now)?;
-    Ok(read.body())
+    let (home, read) = heard(envelope, header, now, held)?;
+    Ok((home, read.body()))
+}
+
+/// The status and the name a header is refused by.
+const fn unheard(why: Unheard) -> (u16, &'static str) {
+    match why {
+        Unheard::Unverified(why) => (401, why.name()),
+        Unheard::UnknownHome => (401, "unknown_home"),
+        Unheard::Unsaid => (503, "unavailable"),
+    }
 }
 
 /// The change a request's body asks after. Its version is read first.
@@ -305,14 +351,22 @@ impl Counted {
         (self.rev, self.held) = (0, Vec::new());
     }
 
-    /// What a request to `role` is answered at `now`, and its status.
-    fn answer(&mut self, role: Role, header: Option<&str>, body: &[u8], now: u64) -> (u16, String) {
-        let verified = role.key(&held()).map_or(Err(Unverified::BadMac), |key| {
-            verified(role, &key, header.unwrap_or_default(), now)
-        });
-        let over = match verified {
-            Ok(over) => over,
-            Err(why) => return refused(401, why.name()),
+    /// What a request to `role` is answered at `now`, and its status, where
+    /// `held` is the key each home's are signed with.
+    fn answer(
+        &mut self,
+        role: Role,
+        header: Option<&str>,
+        body: &[u8],
+        now: u64,
+        held: impl FnOnce(HomeId) -> Result<Key, Unheard>,
+    ) -> (u16, String) {
+        let (home, over) = match verified(role, header.unwrap_or_default(), now, held) {
+            Ok(read) => read,
+            Err(why) => {
+                let (status, name) = unheard(why);
+                return refused(status, name);
+            }
         };
         if body.len() > MAX_REQUEST_BYTES {
             return refused(413, "malformed");
@@ -320,11 +374,11 @@ impl Counted {
         if over != Digest::of(body) {
             return refused(401, Unverified::BadMac.name());
         }
-        self.tell(body)
+        self.tell(home, body)
     }
 
-    /// What `body` is answered, once whoever sent it is known.
-    fn tell(&mut self, body: &[u8]) -> (u16, String) {
+    /// What `home` is answered that sent `body`.
+    fn tell(&mut self, home: HomeId, body: &[u8]) -> (u16, String) {
         let after = match asked_after(body) {
             Ok(after) => after,
             Err("version") => return refused(400, "unknown_version"),
@@ -334,7 +388,7 @@ impl Counted {
         if self.silent {
             return refused(503, "unavailable");
         }
-        let answer = self.report(after);
+        let answer = self.report(home, after);
         match &mut self.restarts_after {
             Some(1) => {
                 self.restarts_after = None;
@@ -346,9 +400,16 @@ impl Counted {
         (200, answer)
     }
 
-    /// The page of its counters that goes on after the change `after`.
-    fn report(&self, after: u64) -> String {
-        let mut changed: Vec<_> = self.held.iter().filter(|held| held.0 > after).collect();
+    /// The page of the counters of `home` and of nobody that goes on after
+    /// the change `after`. Every other home's are left out of it.
+    fn report(&self, home: HomeId, after: u64) -> String {
+        let of = |(rev, of, _): &&(u64, Of, u64)| {
+            let its = |athanor: &str| {
+                self.leaks || instance::decode(athanor).is_ok_and(|(of, _)| of == home)
+            };
+            *rev > after && of.athanor.as_deref().is_none_or(its)
+        };
+        let mut changed: Vec<_> = self.held.iter().filter(of).collect();
         changed.sort_by_key(|held| held.0);
         let more = changed.len() > MAX_COUNTERS;
         changed.truncate(MAX_COUNTERS);
@@ -412,10 +473,15 @@ pub(crate) const READ: [&str; 7] = [
 
 #[cfg(test)]
 mod tests {
+    use prima::Secret;
+    use prima::mac::Field;
     use prima::testkit::{cases, integer, text, unhex, vectors};
 
     use super::*;
     use crate::locus::pool::read;
+
+    /// The home the file's headers name.
+    const HOME: &str = "abcdefghijklmnop";
 
     type Json = serde_json::Value;
 
@@ -446,8 +512,12 @@ mod tests {
         assert!(refused.iter().all(|case| named(case).is_err()));
         for case in [accepted, refused, verify].concat() {
             let now = integer(&case["now"]);
-            let read = verified(Role::Builds, &key(), text(&case["header"]), now);
-            let read = read.map(|over| over.hex()).map_err(Unverified::name);
+            let read = verified(Role::Builds, text(&case["header"]), now, |_| Ok(key()));
+            let read = read.map(|(home, over)| {
+                assert_eq!(home.as_str(), HOME);
+                over.hex()
+            });
+            let read = read.map_err(|why| unheard(why).1);
             assert_eq!(read, named(&case), "{}", case["why"]);
         }
         assert_eq!(integer(&wire()["window_ms"]), prima::mac::WINDOW_MS);
@@ -481,23 +551,31 @@ mod tests {
     fn locus_pool_wire_listener() {
         const NOW: u64 = 1_795_000_000_000;
         let role = Role::Backends;
+        let [known, unknown, unsaid] = [1, 2, 3].map(|n| HomeId::mint([n; 10]));
+        let homes = Homes::of([(known, [9; 32])]);
+        homes.says_nothing_of(unsaid);
+        let root = homes.root(known);
+        let held = |home| Ok(pool_key(role, &homes.known(home)?.root()).unwrap());
         for case in cases(&wire()["listener"]) {
             let (why, body) = (&case["why"], text(&case["body"]).as_bytes());
-            let signed = |role: Role, key: &Key, ts: u64, body: &[u8]| {
-                let ts = [prima::mac::Field::Integer(ts)];
-                Some(role.envelope()?.sign(key, &ts, body).unwrap())
+            let by = |home: HomeId, role: Role, key: &Key, ts: u64, body: &[u8]| {
+                let values = [Field::Text(home.as_str()), Field::Integer(ts)];
+                Some(role.envelope()?.sign(key, &values, body).unwrap())
             };
-            let own = role.key(&held()).unwrap();
+            let signed = |role, key: &Key, ts, body: &[u8]| by(known, role, key, ts, body);
+            let own = pool_key(role, &root).unwrap();
             let header = match text(&case["header"]) {
                 "signed" => signed(role, &own, NOW, body),
+                "unknown_home" => by(unknown, role, &own, NOW, body),
+                "unsaid_home" => by(unsaid, role, &own, NOW, body),
                 "none" => None,
                 "text" => Some(text(&case["header_text"]).to_owned()),
                 "late" => signed(role, &own, NOW - prima::mac::WINDOW_MS - 1, body),
                 "other_service" => {
                     let other = Role::Builds;
-                    signed(other, &other.key(&held()).unwrap(), NOW, body)
+                    signed(other, &pool_key(other, &root).unwrap(), NOW, body)
                 }
-                "given_key" => signed(role, &held(), NOW, body),
+                "given_key" => signed(role, &root.backends_key(), NOW, body),
                 "other_body" => signed(role, &own, NOW, b"another"),
                 other => panic!("{other}"),
             };
@@ -509,7 +587,7 @@ mod tests {
                 },
                 ..Counted::default()
             };
-            let (status, answer) = counted.answer(role, header.as_deref(), body, NOW);
+            let (status, answer) = counted.answer(role, header.as_deref(), body, NOW, held);
             assert_eq!(u64::from(status), integer(&case["status"]), "{why}");
             match case["error"].as_str() {
                 Some(error) => {

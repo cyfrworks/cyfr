@@ -3,22 +3,21 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The Locus container's health (Dockerfile.locus HEALTHCHECK): healthy when
-# every role that has what starts it, a key in this environment or the folder
-# homes have their files in, answers at its port, and with none, never. A role process listens in a space of its own,
-# which its guard forwards the role's port to from the guard's island
-# addresses alone (the guard's, reach `role`), so each probe asks the first
-# of those addresses, the way cyfr reaches the role:
+# each of its three roles answers at its port, and never without the folder
+# homes have their files in (/srv/locus/homes), which is what starts them. A
+# role process listens in a space of its own, which its guard forwards the
+# role's port to from the guard's island addresses alone (the guard's, reach
+# `role`), so each probe asks the first of those addresses, the way cyfr
+# reaches the role. None names a home or has a key of one, so a Locus that
+# has no home yet is asked as any other:
 #
-#   runtime   /srv/locus/homes    the connection a home makes, under the key
-#                                 the homes know this Locus by, but for the
-#                                 hello (cyfr-locus stream-check)
-#   builds    LOCUS_BUILDS_KEY    the builds wire's health operation, answered
-#                                 without a key (Prima.BuilderProtocol)
-#   backends  LOCUS_BACKENDS_KEY  the backends wire's health operation,
-#                                 answered without a key (Prima.LocusBackends)
+#   runtime   the connection a home makes, under the key the homes know this
+#             Locus by, but for the hello (cyfr-locus stream-check)
+#   builds    the builds wire's health operation (Prima.BuilderProtocol)
+#   backends  the backends wire's health operation (Prima.LocusBackends)
 #
 # Each wire refuses a health body at another version, so a step of a
-# wire's version moves its body here (Cyfr.StackShapeTest holds each to its
+# wire's version moves its body here (tests/imagesuite_test.py holds each to its
 # wire). It names the first role that does not answer, and exits 1.
 set -eu
 
@@ -48,34 +47,23 @@ island_address() {
   ' /proc/net/route /proc/net/fib_trie
 }
 
+if [ ! -d /srv/locus/homes ]; then
+  echo "locus: no role is started: the folder homes have their files in, /srv/locus/homes, is not there" >&2
+  exit 1
+fi
+
 address="$(island_address)"
 if [ -z "$address" ]; then
   echo "locus: no island address in this network namespace" >&2
   exit 1
 fi
 
-probed=0
+cyfr-locus stream-check "$address:4200" || exit 1
 
-if [ -d /srv/locus/homes ]; then
-  probed=1
-  cyfr-locus stream-check "$address:4200" || exit 1
-fi
+curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":4}' \
+  "http://$address:4100/locus/v1/builds/health" \
+  || { echo "locus: builds does not answer at $address:4100" >&2; exit 1; }
 
-if [ -n "${LOCUS_BUILDS_KEY:-}" ]; then
-  probed=1
-  curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":4}' \
-    "http://$address:4100/locus/v1/builds/health" \
-    || { echo "locus: builds does not answer at $address:4100" >&2; exit 1; }
-fi
-
-if [ -n "${LOCUS_BACKENDS_KEY:-}" ]; then
-  probed=1
-  curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":10}' \
-    "http://$address:4101/locus/v1/backends/health" \
-    || { echo "locus: backends does not answer at $address:4101" >&2; exit 1; }
-fi
-
-if [ "$probed" = 0 ]; then
-  echo "locus: no role has what starts it (/srv/locus/homes, LOCUS_BUILDS_KEY, LOCUS_BACKENDS_KEY)" >&2
-  exit 1
-fi
+curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":10}' \
+  "http://$address:4101/locus/v1/backends/health" \
+  || { echo "locus: backends does not answer at $address:4101" >&2; exit 1; }

@@ -13,9 +13,10 @@ use opus::Opus;
 use opus::ops::usage::{TheirsKind, UsedKind};
 use opus::ops::{UsageHandlers, UsageRead, UsageReadAnswer};
 use opus::testkit::Scripted;
+use opus::testkit::locus::homes::Homes;
 use opus::testkit::locus::pool::{Of, Pool, has, uses};
 use prima::locus::pool::HolderKind;
-use prima::{AthanorId, Catalog, GateRejection, HomeId, PersonId};
+use prima::{Catalog, GateRejection, HomeId, PersonId};
 use sanctum::testing::{
     AllowGate, NoQuota, Parts, athanor_of, bob, channel, chat_of, lets_in, people, person,
 };
@@ -35,7 +36,7 @@ struct Home {
 
 /// What somebody is told: theirs, by day, kind and amount, and everyone
 /// else's.
-type Told = (Vec<(u64, &'static str, u64)>, Vec<(u64, u64)>);
+pub(crate) type Told = (Vec<(u64, &'static str, u64)>, Vec<(u64, u64)>);
 
 impl Home {
     async fn open(with: &[PersonId]) -> Self {
@@ -108,7 +109,12 @@ async fn reads(
 }
 
 /// What `who`, who is no administrator, is told.
-async fn told(sanctum: &Sanctum, opus: &Arc<Opus>, who: &Caller, args: serde_json::Value) -> Told {
+pub(crate) async fn told(
+    sanctum: &Sanctum,
+    opus: &Arc<Opus>,
+    who: &Caller,
+    args: serde_json::Value,
+) -> Told {
     let UsageReadAnswer::Usage {
         yours,
         others,
@@ -137,9 +143,9 @@ async fn each_role_is_read_and_a_person_is_told_of_their_own_by_kind() {
     let [me, ..] = people().seated;
     let home = Home::open(&[me]).await;
     let roles = [
-        Pool::runtime().await.unwrap(),
-        Pool::builds().await.unwrap(),
-        Pool::backends().await.unwrap(),
+        Pool::runtime(Homes::default()),
+        Pool::builds(Homes::default()),
+        Pool::backends(Homes::default()),
     ];
     let [runtime, builds, backends] = &roles;
     runtime.counts(home.work(me, HolderKind::Run), 40_999);
@@ -177,7 +183,7 @@ async fn each_role_is_read_and_a_person_is_told_of_their_own_by_kind() {
 async fn a_person_is_told_of_the_others_together_or_not_at_all() {
     let [me, one, other] = people().seated;
     let home = Home::open(&[me, one, other]).await;
-    let runtime = Pool::runtime().await.unwrap();
+    let runtime = Pool::runtime(Homes::default());
     let on = |of, day| Of {
         day,
         ..home.work(of, HolderKind::Run)
@@ -206,24 +212,24 @@ async fn a_person_is_told_of_the_others_together_or_not_at_all() {
     assert_eq!(theirs, (vec![(before, "run", 4)], vec![]));
 }
 
-/// What a report says of another home, of nobody, and of an athanor this
-/// home does not have is read past, and is in no total.
+/// What a report says of nobody, and of an athanor this home does not have, is
+/// read past, and is in no total. What is another home's is in no report of
+/// this one's.
 #[tokio::test]
 async fn what_is_not_of_this_home_is_not_kept() {
     let [me, stranger, _] = people().seated;
     let home = Home::open(&[me]).await;
-    let runtime = Pool::runtime().await.unwrap();
+    let runtime = Pool::runtime(Homes::default());
     let mine = home.work(me, HolderKind::Run);
     let elsewhere = HomeId::mint([8; 10]);
     assert_ne!(elsewhere, home.this);
-    let of = |athanor| Of {
-        athanor,
+    let there = Of::one(elsewhere, athanor_of(me), home.today, HolderKind::Run);
+    let nobodys = Of {
+        athanor: None,
         ..mine.clone()
     };
-    let there: AthanorId = athanor_of(me);
-    runtime.counts(of(Some(format!("{elsewhere}/{there}"))), 7_000);
-    runtime.counts(of(Some(there.to_string())), 7_000);
-    runtime.counts(of(None), 7_000);
+    runtime.counts(there.clone(), 7_000);
+    runtime.counts(nobodys, 7_000);
     runtime.counts(home.work(stranger, HolderKind::Run), 7_000);
     runtime.counts(mine.clone(), 1_000);
     let warm = home.work(me, HolderKind::Warm);
@@ -232,8 +238,49 @@ async fn what_is_not_of_this_home_is_not_kept() {
     assert_eq!(home.today(me).await, (vec![("run", 1)], vec![]));
     let [_, _, onlooker] = people().seated;
     assert_eq!(home.today(onlooker).await, (vec![], vec![]));
+    // Nothing of its own follows, though another home's does.
+    runtime.counts(there, 8_000);
     runtime.read_by(&home.opus).await;
-    assert_eq!(runtime.asked(), [0, 6]);
+    runtime.read_by(&home.opus).await;
+    assert_eq!(runtime.asked(), [0, 5, 5]);
+}
+
+/// A Locus that tells a home of another's is believed in nothing: no counter of
+/// the page is kept, its own among them, and it is asked for again from the same
+/// place, until it is this home's alone.
+#[tokio::test]
+async fn a_report_that_says_anything_of_another_home_is_none() {
+    let [me, ..] = people().seated;
+    let home = Home::open(&[me]).await;
+    let of = |it: &Home, home, kind| Of::one(home, athanor_of(me), it.today, kind);
+    let stray = |athanor: String| Of {
+        athanor: Some(athanor),
+        ..of(&home, home.this, HolderKind::Build)
+    };
+    for role in [Pool::runtime, Pool::builds, Pool::backends] {
+        let (home, role) = (Home::open(&[me]).await, role(Homes::default()));
+        role.counts(of(&home, home.this, HolderKind::Run), 1_000);
+        role.read_by(&home.opus).await;
+        role.counts(of(&home, home.this, HolderKind::Run), 2_000);
+        role.counts(of(&home, HomeId::mint([8; 10]), HolderKind::Run), 7_000);
+        role.leaks(true);
+        role.read_by(&home.opus).await;
+        role.read_by(&home.opus).await;
+        assert_eq!(home.today(me).await, (vec![("run", 1)], vec![]));
+        role.leaks(false);
+        role.read_by(&home.opus).await;
+        assert_eq!(home.today(me).await, (vec![("run", 2)], vec![]));
+        assert_eq!(role.asked(), [0, 1, 1, 1]);
+    }
+    // Nor is one that names nobody whom a home could have.
+    for athanor in [athanor_of(me).to_string(), format!("{}/thr_1", home.this)] {
+        let builds = Pool::builds(Homes::default());
+        builds.leaks(true);
+        builds.counts(of(&home, home.this, HolderKind::Build), 9_000);
+        builds.counts(stray(athanor), 7_000);
+        builds.read_by(&home.opus).await;
+        assert_eq!(home.today(me).await, (vec![], vec![]));
+    }
 }
 
 /// What counts starts again between two pages of one turn. The first page
@@ -243,7 +290,7 @@ async fn what_is_not_of_this_home_is_not_kept() {
 async fn a_new_start_between_two_pages_loses_nothing() {
     let [me, ..] = people().seated;
     let home = Home::open(&[me]).await;
-    let backends = Pool::backends().await.unwrap();
+    let backends = Pool::backends(Homes::default());
     let program = |n: u32| home.work(me, HolderKind::Program).of(&format!("mcp_{n}"));
     (0..300).for_each(|n| backends.counts(program(n), 1_000));
     // It answers a page of 256, and forgets them all.
@@ -271,7 +318,7 @@ async fn a_new_start_between_two_pages_loses_nothing() {
 async fn a_role_that_says_nothing_is_read_on_when_it_does() {
     let [me, ..] = people().seated;
     let home = Home::open(&[me]).await;
-    let builds = Pool::builds().await.unwrap();
+    let builds = Pool::builds(Homes::default());
     builds.counts(home.work(me, HolderKind::Build), 1_000);
     builds.read_by(&home.opus).await;
     builds.counts(home.work(me, HolderKind::Build), 2_000);
@@ -291,7 +338,7 @@ async fn an_amount_past_the_wire_s_numbers_is_the_most_they_say() {
     const MOST: u64 = (1 << 53) - 1;
     let [me, one, other] = people().seated;
     let home = Home::open(&[me, one, other]).await;
-    let backends = Pool::backends().await.unwrap();
+    let backends = Pool::backends(Homes::default());
     backends.counts(home.work(me, HolderKind::Computer), MOST);
     for n in 0..1_001 {
         let whose = [me, one][n % 2];
@@ -317,7 +364,7 @@ async fn whoever_signs_in_is_counted_from_then_on() {
     let (home, me) = opened.await;
     let this = home.sanctum.store().home();
     let today = home.clock.now().0 / (24 * 60 * 60 * 1_000);
-    let runtime = Pool::runtime().await.unwrap();
+    let runtime = Pool::runtime(Homes::default());
     let work = || Of::one(this, home.athanor, today, HolderKind::Run);
     runtime.counts(work(), 1_000);
     runtime.read_by(&home.opus).await;

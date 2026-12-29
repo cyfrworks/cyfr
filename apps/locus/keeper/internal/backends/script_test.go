@@ -16,6 +16,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // ————— the scripted clock —————
@@ -130,9 +131,10 @@ type scriptKeeper struct {
 	held   map[string][]*heldAsk
 	spawns map[string]*scriptSpawn // by place, the session's id
 	order  []*scriptSpawn
-	made   map[string]string
+	made   map[keptBy]bool
 
-	asked       int // spawns asked
+	placed      []protocol.Request // each place asked for that was made
+	asked       int                // spawns asked
 	placesHeld  map[string]bool
 	releases    int
 	graces      []int64  // the grace of each release asked, in order
@@ -144,6 +146,9 @@ type scriptKeeper struct {
 	rests       []string // each word of a place's rest, in order: its id and what it said
 }
 
+// keptBy is a kept home the keeper made, and the athanor whose disk holds it.
+type keptBy struct{ athanor, home string }
+
 type heldAsk struct {
 	answer chan string
 }
@@ -154,7 +159,7 @@ type keeperGiven map[string]json.RawMessage
 func newScriptKeeper(t *testing.T, given keeperGiven, pool json.RawMessage, room *protocol.Held, stderr int) *scriptKeeper {
 	k := &scriptKeeper{t: t, script: map[string][]json.RawMessage{}, homesKept: true, poolSize: 64, poolFree: 64,
 		room: room, stderr: stderr, held: map[string][]*heldAsk{}, spawns: map[string]*scriptSpawn{},
-		made: map[string]string{}, placesHeld: map[string]bool{}}
+		made: map[keptBy]bool{}, placesHeld: map[string]bool{}}
 	for name, raw := range given {
 		switch name {
 		case "homes":
@@ -263,6 +268,7 @@ func (k *scriptKeeper) Place(ctx context.Context, req protocol.Request) error {
 	}
 	k.mu.Lock()
 	k.placesHeld[req.ID] = true
+	k.placed = append(k.placed, req)
 	k.mu.Unlock()
 	return nil
 }
@@ -284,7 +290,7 @@ func (k *scriptKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.asked++
-	sp := &scriptSpawn{k: k, place: req.Place, wake: make(chan struct{}, 1)}
+	sp := &scriptSpawn{k: k, req: req, place: req.Place, wake: make(chan struct{}, 1)}
 	code := "spawned"
 	if raw != nil {
 		var isText bool
@@ -357,7 +363,7 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 		return protocol.NewPoolReply(req.ID, req.Pool, k.poolSize, k.poolFree, k.quarant), nil
 	case protocol.TypeHomeMake:
 		k.mu.Lock()
-		k.made[req.Home] = req.Athanor
+		k.made[keptBy{req.Athanor, req.Home}] = true
 		k.mu.Unlock()
 		return protocol.NewHomeMade(req.ID, 20001), nil
 	case protocol.TypeHomeMeasure:
@@ -387,7 +393,7 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 		}
 		if req.Type == protocol.TypeHomeRetire {
 			k.mu.Lock()
-			delete(k.made, req.Home)
+			delete(k.made, keptBy{req.Athanor, req.Home})
 			k.mu.Unlock()
 			return protocol.NewHomeRetired(req.ID), nil
 		}
@@ -403,13 +409,18 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 				Next  string              `json:"next"`
 			}
 			_ = json.Unmarshal(raw, &page)
+			for i := range page.Homes { // the vectors name an athanor as its home does
+				page.Homes[i].Athanor = locushomes.In(req.HomeID, page.Homes[i].Athanor)
+			}
 			return protocol.NewHomes(req.ID, page.Homes, page.Next), nil
 		}
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		homes := make([]protocol.KeptHome, 0, len(k.made))
-		for id, athanor := range k.made {
-			homes = append(homes, protocol.KeptHome{Home: id, Athanor: athanor})
+		for it := range k.made {
+			if home, _ := locushomes.Of(it.athanor); home == req.HomeID {
+				homes = append(homes, protocol.KeptHome{Home: it.home, Athanor: it.athanor})
+			}
 		}
 		slices.SortFunc(homes, func(a, b protocol.KeptHome) int { return strings.Compare(a.Home, b.Home) })
 		return protocol.NewHomes(req.ID, homes, ""), nil
@@ -487,6 +498,9 @@ type scriptSpawn struct {
 	done    bool // Next answered ErrSpawnDone
 	wake    chan struct{}
 	panics  bool // Taken panics, once: a fault inside the session's loop
+
+	req    protocol.Request // what it was asked for with
+	graces []int64          // under k's lock: the grace of each release of it asked
 }
 
 func (s *scriptSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
@@ -575,6 +589,7 @@ func (s *scriptSpawn) Release(graceMs int64) {
 	s.k.mu.Lock()
 	s.k.releases++
 	s.k.graces = append(s.k.graces, graceMs)
+	s.graces = append(s.graces, graceMs)
 	s.k.mu.Unlock()
 }
 

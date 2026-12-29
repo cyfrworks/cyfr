@@ -156,7 +156,7 @@ impl World {
             service: SERVICE.to_owned(),
             root: shared_secret(),
             builds: None,
-            backends: Some(backends.endpoint()),
+            backends: Some(backends.address()),
         });
         let base = Foundation::new(opening.store, opening.cap);
         let root = Scope::root(Handle::current());

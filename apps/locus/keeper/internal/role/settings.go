@@ -6,7 +6,6 @@ package role
 import (
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,16 +14,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
-	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
-	"github.com/cyfr/locus/keeper/internal/wire/locusbackends"
-	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 )
 
 // Settings are the runtime role's, read from its environment by Runtime:
 // its id, its listener, its pool's durations, its attach directory and its
-// log's level and format. It has no key of its own: the keeper gives it each
-// home's.
+// log's level and format. No role has a key of its own: the keeper gives it
+// each home's.
 type Settings struct {
 	ServiceID       string
 	Bind            string // as written
@@ -39,14 +35,13 @@ type Settings struct {
 
 // Variable is one name a role reads: its setting, what it accepts
 // (Accepted, or for the log's two the values Values), its default, and a
-// whole number's range and longest spelling.
+// whole number's range and longest spelling. A role needs none of them set.
 type Variable struct {
 	Name      string
 	Setting   string
 	Accepted  string
 	Values    []string
-	Default   any // nil for a required one, or one with no default
-	Required  bool
+	Default   any // nil for one with no default
 	Min, Max  int
 	MaxLength int // 0 for a number read in any length
 }
@@ -86,7 +81,6 @@ var variables = append([]Variable{
 // in any length, as Elixir's Integer.parse/1 reads one.
 // contracts/vectors/locus_settings.json's builds section holds each.
 var buildsVariables = append([]Variable{
-	{Name: "LOCUS_BUILDS_KEY", Setting: "request_key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
 	{Name: "LOCUS_BUILDS_PORT", Setting: "port", Accepted: "a port from 0 to 65535", Default: 4100, Min: 0, Max: 65535},
 	{Name: "LOCUS_BUILDS_TIMEOUT_MS", Setting: "timeout_ms", Accepted: "a whole number of milliseconds", Default: 270000, Min: 1000, Max: 600000, MaxLength: maxWholeLength},
@@ -99,7 +93,6 @@ var buildsVariables = append([]Variable{
 // the builds role reads its own. contracts/vectors/locus_settings.json's
 // backends section holds each.
 var backendsVariables = append([]Variable{
-	{Name: "LOCUS_BACKENDS_KEY", Setting: "keys", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BACKENDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
 	{Name: "LOCUS_BACKENDS_PORT", Setting: "port", Accepted: "a port from 0 to 65535", Default: 4101, Min: 0, Max: 65535},
 }, logVariables...)
@@ -113,7 +106,7 @@ var logVariables = []Variable{
 // controlPlaneOnly are the names only CYFR's control plane may hold: a
 // role that sees one of them, whatever its value, was given more than it
 // holds.
-var controlPlaneOnly = []string{"CYFR_CRYPTO_KEYRING", "CYFR_LOCUS_RUNTIME_ROOT", "CYFR_LOCUS_BUILDS_KEY", "CYFR_LOCUS_BACKENDS_KEY"}
+var controlPlaneOnly = []string{"CYFR_CRYPTO_KEYRING", "CYFR_LOCUS_RUNTIME_ROOT"}
 
 var (
 	serviceIDPattern = regexp.MustCompile(`^wrk_[A-Za-z0-9_-]{1,64}$`)
@@ -123,9 +116,9 @@ var (
 
 // Runtime reads the runtime role's settings from environ, each value with
 // the white space around it trimmed and a value of white space alone
-// unset, or refuses them with the message the boot prints: it names the
-// variable, never its value where that could be a key. A control-plane name
-// or a LOCUS_ name the role does not read refuses whatever its value. The
+// unset, or refuses them with the message the boot prints, which names the
+// variable. A control-plane name or a LOCUS_ name the role does not read
+// refuses whatever its value, and its message shows none of it. The
 // attach directory is the run folder KEEPER_RUN_DIR names, read as written,
 // where LOCUS_RUNTIME_ATTACH_DIR names none, and DefaultAttachDir where
 // neither does.
@@ -185,14 +178,11 @@ func Runtime(environ []string) (Settings, error) {
 }
 
 // BuildsSettings are the builds role's, read from its environment by
-// Builds: the key build requests are verified with, its listener, a
-// build's ceiling, how many builds run at once, the Cargo home a Rust
-// build starts from, its keeper's attach directory and its log's level
-// and format. The configured key is kept nowhere: RequestKey is derived
-// from it once.
+// Builds: its listener, a build's ceiling, how many builds run at once, the
+// Cargo home a Rust build starts from, its keeper's attach directory and its
+// log's level and format.
 type BuildsSettings struct {
-	RequestKey    macenvelope.Key // builderprotocol.RequestKey of the configured key
-	Bind          string          // as written
+	Bind          string // as written
 	Port          int
 	TimeoutMs     int
 	MaxConcurrent int
@@ -202,25 +192,15 @@ type BuildsSettings struct {
 	LogFormat     string
 }
 
-// String is the settings as their names read them, the request key as
-// macenvelope.Key shows one, which is never its bytes.
-func (s BuildsSettings) String() string {
-	return fmt.Sprintf("{request_key: %v, bind: %s, port: %d, timeout_ms: %d, max_concurrent: %d, cargo_seed: %s, attach_dir: %s, log_level: %s, log_format: %s}",
-		s.RequestKey, s.Bind, s.Port, s.TimeoutMs, s.MaxConcurrent, s.CargoSeed, s.AttachDir, s.LogLevel, s.LogFormat)
-}
-
-// Format is String under every verb.
-func (s BuildsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
-
 // Builds reads the builds role's settings from environ as Runtime reads
 // the runtime's, or refuses them with the message the boot prints, which
-// names the variable and never the key. Its port is a decimal integer of
-// any length, a sign before it and leading zeros allowed. Where several
-// values refuse, the message is the first in this order: a control-plane
-// name, a LOCUS_ name the role does not read, the key, the bind, the port,
-// the timeout, the concurrency, no key at all, the log's level, the log's
-// format; then the attach directory, the keeper's run folder
-// (KEEPER_RUN_DIR), else DefaultAttachDir, which no LOCUS_BUILDS_ name sets.
+// names the variable. Its port is a decimal integer of any length, a sign
+// before it and leading zeros allowed. Where several values refuse, the
+// message is the first in this order: a control-plane name, a LOCUS_ name the
+// role does not read, the bind, the port, the timeout, the concurrency, the
+// log's level, the log's format; then the attach directory, the keeper's run
+// folder (KEEPER_RUN_DIR), else DefaultAttachDir, which no LOCUS_BUILDS_ name
+// sets.
 func Builds(environ []string) (BuildsSettings, error) {
 	env, err := environment(environ, buildsVariables)
 	if err != nil {
@@ -229,14 +209,6 @@ func Builds(environ []string) (BuildsSettings, error) {
 	named := func(name string) Variable { return variable(buildsVariables, name) }
 
 	var s BuildsSettings
-	text, keyed := trimmed(env, "LOCUS_BUILDS_KEY")
-	if keyed {
-		root, ok := macenvelope.DecodeRoot(text)
-		if !ok {
-			return BuildsSettings{}, errors.New("LOCUS_BUILDS_KEY must be " + named("LOCUS_BUILDS_KEY").Accepted + ".")
-		}
-		s.RequestKey = builderprotocol.RequestKey(root)
-	}
 	s.Bind = orDefault(env, buildsVariables, "LOCUS_BUILDS_BIND")
 	if _, ok := pinned.Family(s.Bind); !ok {
 		return BuildsSettings{}, fmt.Errorf("LOCUS_BUILDS_BIND=%s is not %s.", inspect(s.Bind), named("LOCUS_BUILDS_BIND").Accepted)
@@ -255,9 +227,6 @@ func Builds(environ []string) (BuildsSettings, error) {
 		return BuildsSettings{}, err
 	}
 	s.CargoSeed, _ = trimmed(env, "LOCUS_BUILDS_CARGO_SEED")
-	if !keyed {
-		return BuildsSettings{}, errNoBuildsKey
-	}
 	if s.LogLevel, s.LogFormat, err = logSettings(env); err != nil {
 		return BuildsSettings{}, err
 	}
@@ -270,10 +239,6 @@ func Builds(environ []string) (BuildsSettings, error) {
 	}
 	return s, nil
 }
-
-// errNoBuildsKey refuses a builds role that holds no builds key, so
-// serves nothing; it names that key alone, the one the role reads.
-var errNoBuildsKey = errors.New("LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).")
 
 // environment is environ as each name's last value, or the refusal of a
 // control-plane name in it or of a LOCUS_ name vars lacks, whatever its
@@ -296,7 +261,7 @@ func environment(environ []string, vars []Variable) (map[string]string, error) {
 		}
 	}
 	if len(refused) > 0 {
-		return nil, fmt.Errorf("Locus must not see %s: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's", strings.Join(refused, ", "))
+		return nil, fmt.Errorf("Locus must not see %s: the keyring and the runtime's root are CYFR's", strings.Join(refused, ", "))
 	}
 	var unknown []string
 	for _, name := range names {
@@ -500,12 +465,9 @@ func appendHex(b []byte, n uint32, digits int) []byte {
 }
 
 // BackendsSettings are the backends role's, read from its environment by
-// Backends: its keys, its listener, its keeper's attach directory and its
-// log's level and format. The configured key is held only within Keys,
-// which shows none of it: an owner's key is derived from it where a
-// header is verified (locusbackends).
+// Backends: its listener, its keeper's attach directory and its log's level
+// and format.
 type BackendsSettings struct {
-	Keys      locusbackends.Keys
 	Bind      string // as written
 	Port      int
 	AttachDir string
@@ -513,23 +475,13 @@ type BackendsSettings struct {
 	LogFormat string
 }
 
-// String is the settings as their names read them, the keys as Keys shows
-// them, which is never their bytes.
-func (s BackendsSettings) String() string {
-	return fmt.Sprintf("{keys: %v, bind: %s, port: %d, attach_dir: %s, log_level: %s, log_format: %s}",
-		s.Keys, s.Bind, s.Port, s.AttachDir, s.LogLevel, s.LogFormat)
-}
-
-// Format is String under every verb.
-func (s BackendsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
-
 // Backends reads the backends role's settings from environ as Builds reads
 // the builds role's, or refuses them with the message the boot prints,
-// which names the variable and never the key. Where several values
-// refuse, the message is the first in this order: a control-plane name, a
-// LOCUS_ name the role does not read, the key, the bind, the port, no key
-// at all, the log's level, the log's format, the keeper's run folder
-// (KEEPER_RUN_DIR), which is the attach directory, else DefaultAttachDir.
+// which names the variable. Where several values refuse, the message is the
+// first in this order: a control-plane name, a LOCUS_ name the role does not
+// read, the bind, the port, the log's level, the log's format, the keeper's
+// run folder (KEEPER_RUN_DIR), which is the attach directory, else
+// DefaultAttachDir.
 func Backends(environ []string) (BackendsSettings, error) {
 	env, err := environment(environ, backendsVariables)
 	if err != nil {
@@ -538,14 +490,6 @@ func Backends(environ []string) (BackendsSettings, error) {
 	named := func(name string) Variable { return variable(backendsVariables, name) }
 
 	var s BackendsSettings
-	text, keyed := trimmed(env, "LOCUS_BACKENDS_KEY")
-	if keyed {
-		root, ok := macenvelope.DecodeRoot(text)
-		if !ok {
-			return BackendsSettings{}, errors.New("LOCUS_BACKENDS_KEY must be " + named("LOCUS_BACKENDS_KEY").Accepted + ".")
-		}
-		s.Keys = locusbackends.NewKeys(root)
-	}
 	s.Bind = orDefault(env, backendsVariables, "LOCUS_BACKENDS_BIND")
 	if _, ok := pinned.Family(s.Bind); !ok {
 		return BackendsSettings{}, fmt.Errorf("LOCUS_BACKENDS_BIND=%s is not %s.", inspect(s.Bind), named("LOCUS_BACKENDS_BIND").Accepted)
@@ -556,9 +500,6 @@ func Backends(environ []string) (BackendsSettings, error) {
 		if s.Port, ok = integerIn(text, port.Min, port.Max); !ok {
 			return BackendsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, inspect(text), port.Accepted)
 		}
-	}
-	if !keyed {
-		return BackendsSettings{}, errNoBackendsKey
 	}
 	if s.LogLevel, s.LogFormat, err = logSettings(env); err != nil {
 		return BackendsSettings{}, err
@@ -572,7 +513,3 @@ func Backends(environ []string) (BackendsSettings, error) {
 	}
 	return s, nil
 }
-
-// errNoBackendsKey refuses a backends role given no key, which serves
-// nothing.
-var errNoBackendsKey = errors.New("LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).")

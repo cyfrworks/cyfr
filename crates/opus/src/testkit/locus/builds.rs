@@ -16,27 +16,29 @@ use compendium::BuildRefusal;
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::{self, Integer, Value, object};
-use prima::locus::worker::Root;
-use prima::mac::{Key, Unverified, is_value};
-use prima::{EntryRef, HomeId, Secret, b64};
+use prima::locus::envelope::AUTH_HEADER;
+use prima::mac::{Key, is_value};
+use prima::{EntryRef, HomeId, b64};
 use tokio::io::{AsyncReadExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
 
+use super::homes::{Homes, Unheard, heard};
 use super::http::{Chunked, read_head, write_answer};
+use super::pool::Pool;
 use super::runtime::Runtime;
+use super::worker::SERVICE;
 use crate::locus::builds::{
     BUILD, HEALTH, MAX_CHUNK_BYTES, MAX_INPUT_BYTES, MAX_REQUEST_BYTES, REQUEST, Unread, VERSION,
-    bytes, entry, exact, pairing, path, positive, request_key, target, text, versioned, whole,
+    bytes, entry, exact, pairing, path, positive, target, text, versioned, whole,
 };
 use crate::locus::http::{Broken, read_exactly};
 use crate::locus::now_ms;
+use crate::locus::pool::ROUTE;
 use crate::ports::BuildClient;
-use crate::{BuildsEndpoint, LocusClient, LocusEndpoint};
+use crate::{LocusClient, LocusEndpoint};
 
-/// The key the role and its home share.
-const KEY: [u8; 32] = [9; 32];
 const CONTENT_TYPE: &str = "application/x-ndjson";
 pub(crate) const MAX_SOURCE_FILES: usize = 512;
 const MAX_LIBRARIES: usize = 2;
@@ -72,7 +74,9 @@ pub struct Library {
 /// An order the role let in.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Ordered {
-    /// Whose it is, by the name the wire gives them under their home.
+    /// The home that ordered it.
+    pub home: HomeId,
+    /// Whose it is, by the name that home knows them by.
     pub athanor: String,
     pub kind: EntryKind,
     /// When it is to be over, in Unix milliseconds, whatever its size.
@@ -160,8 +164,9 @@ fn library(value: &Value, before: &[Library], spans: &mut usize) -> Result<Libra
     })
 }
 
-/// Reads the body of an order as strictly as the shipped role does.
-fn order(body: &[u8]) -> Result<Ordered, Unread> {
+/// Reads the body of an order of `home`'s as strictly as the shipped role
+/// does.
+fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
     if body.len() > MAX_REQUEST_BYTES {
         return Err(Unread::TooLarge);
     }
@@ -214,6 +219,7 @@ fn order(body: &[u8]) -> Result<Ordered, Unread> {
         }
     }
     Ok(Ordered {
+        home,
         athanor: athanor.to_owned(),
         kind,
         deadline,
@@ -223,12 +229,36 @@ fn order(body: &[u8]) -> Result<Ordered, Unread> {
     })
 }
 
-/// The nonce of a header that verifies, and the hash of the body it is over.
-fn verified(key: &Key, header: &str, now: u64) -> Result<(u64, String, Digest), Unverified> {
-    let read = REQUEST.parse(header)?;
-    let (ts, nonce) = (read.integer(0)?, read.text(1)?.to_owned());
-    REQUEST.verify(key, &read, ts, now)?;
-    Ok((ts, nonce, read.body()))
+/// What a header that verifies under the key `held` answers for its home says
+/// beside the body it is over.
+#[derive(Debug, PartialEq, Eq)]
+struct Signed {
+    home: HomeId,
+    ts: u64,
+    nonce: String,
+}
+
+fn verified(
+    header: &str,
+    now: u64,
+    held: impl FnOnce(HomeId) -> Result<Key, Unheard>,
+) -> Result<(Signed, Digest), Unheard> {
+    let (home, read) = heard(&REQUEST, header, now, held)?;
+    let (ts, nonce) = (read.integer(1)?, read.text(2)?.to_owned());
+    Ok((Signed { home, ts, nonce }, read.body()))
+}
+
+/// What a request whose header is not taken is refused as, and why.
+fn unheard(why: Unheard) -> (BuildRefusal, Value) {
+    let why = match why {
+        Unheard::Unverified(why) => why.name(),
+        Unheard::UnknownHome => "unknown_home",
+        Unheard::Unsaid => {
+            let said = "nothing says what the home is known by";
+            return (BuildRefusal::Unavailable, said.into());
+        }
+    };
+    (BuildRefusal::Unauthorized, why.into())
 }
 
 /// What a request that does not read is refused as, and why.
@@ -381,12 +411,14 @@ impl Reply {
 #[derive(Default)]
 struct Script {
     replies: VecDeque<Reply>,
-    /// What each header that verified presented.
-    nonces: HashSet<String>,
+    /// What each header that verified presented, by its home.
+    nonces: HashSet<(HomeId, String)>,
     lacks: Vec<&'static str>,
 }
 
 struct Shared {
+    homes: Homes,
+    pool: Pool,
     script: Mutex<Script>,
     ordered: mpsc::UnboundedSender<Ordered>,
     let_go: Notify,
@@ -404,16 +436,15 @@ impl Shared {
         let unauthorized = |why: &str| (BuildRefusal::Unauthorized, why.into());
         let now = now_ms();
         let header = header.ok_or(unauthorized("malformed"))?;
-        let key = request_key(&Secret::new(KEY)).map_err(|_| unauthorized("bad_mac"))?;
-        let read = verified(&key, header, now);
-        let (_, nonce, hash) = read.map_err(|why| unauthorized(why.name()))?;
-        if !self.script().nonces.insert(nonce) {
+        let held = |home| Ok(self.homes.known(home)?.root().builds_key());
+        let (Signed { home, nonce, .. }, hash) = verified(header, now, held).map_err(unheard)?;
+        if !self.script().nonces.insert((home, nonce)) {
             return Err(unauthorized("replayed"));
         }
         if hash != Digest::of(body) {
             return Err(unauthorized("bad_mac"));
         }
-        let ordered = order(body).map_err(|why| unread(why, body))?;
+        let ordered = order(home, body).map_err(|why| unread(why, body))?;
         if ordered.deadline.as_u64().is_some_and(|it| it <= now) {
             let none_left = object([("budget_ms", 0.into())]);
             return Err((BuildRefusal::Timeout, none_left));
@@ -454,10 +485,15 @@ impl Shared {
         let body = read_exactly(&mut stream, spans.ok_or(Broken)?).await?;
         let refuse = |(why, reason): (BuildRefusal, Value)| (status(&why), refusal(&why, reason));
         let (status, line) = match (head.method.as_str(), head.path.as_str()) {
-            ("POST", BUILD) => match self.admits(head.header("x-cyfr-auth"), &body) {
+            ("POST", BUILD) => match self.admits(head.header(AUTH_HEADER), &body) {
                 Ok(ordered) => return self.build(&mut stream, ordered).await,
                 Err(refused) => refuse(refused),
             },
+            ("POST", ROUTE) => {
+                let (status, answer) = self.pool.answers(head.header(AUTH_HEADER), &body);
+                let answer = answer.as_bytes();
+                return write_answer(&mut stream, status, "application/json", answer).await;
+            }
             ("POST", HEALTH) => {
                 let read = versioned(&body).and_then(|it| exact(&it, &["version"]));
                 match read {
@@ -514,24 +550,33 @@ impl Shared {
 
 /// The builds role of a Locus, on a port of its own until it is dropped. It
 /// answers the orders it lets in with its replies, in the order they were
-/// given, and refuses every other request as the shipped role refuses it.
+/// given and whichever home's they are, and refuses every other request as the
+/// shipped role refuses it.
 pub struct BuildsRole {
-    url: String,
+    address: String,
     shared: Arc<Shared>,
     ordered: tokio::sync::Mutex<mpsc::UnboundedReceiver<Ordered>>,
     listens: AbortHandle,
 }
 
 impl BuildsRole {
+    /// One that has the usual home.
+    pub async fn start() -> Self {
+        Self::of(Homes::default()).await
+    }
+
+    /// One that has these homes.
     #[expect(
         clippy::disallowed_methods,
         reason = "a test starts work of its own, under no home's scope"
     )]
-    pub async fn start() -> Self {
+    pub async fn of(homes: Homes) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+        let address = listener.local_addr().unwrap().to_string();
         let (orders, ordered) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
+            pool: Pool::builds(homes.clone()),
+            homes,
             script: Mutex::default(),
             ordered: orders,
             let_go: Notify::new(),
@@ -545,34 +590,36 @@ impl BuildsRole {
             }
         });
         Self {
-            url,
+            address,
             shared,
             ordered: tokio::sync::Mutex::new(ordered),
             listens: listens.abort_handle(),
         }
     }
 
-    /// Where it is and the key it knows its home by, for a home's
-    /// `LocusEndpoint`.
-    pub fn endpoint(&self) -> BuildsEndpoint {
-        BuildsEndpoint {
-            url: self.url.clone(),
-            key: Secret::new(KEY),
-        }
+    /// Where it listens: a host and a port.
+    pub fn address(&self) -> String {
+        self.address.clone()
     }
 
-    /// The port Compendium has its orders run through, on a Locus with this
-    /// role and none that answers beside it.
+    /// What it counted of its builds.
+    pub fn pool(&self) -> &Pool {
+        &self.shared.pool
+    }
+
+    /// The port the Compendium of `home` has its orders run through, on a
+    /// Locus with this role and none that answers beside it. It signs with
+    /// what the role knows the home by just now.
     pub fn client(&self, home: HomeId) -> Arc<BuildClient> {
         let endpoint = LocusEndpoint {
             dial: Arc::new(Runtime::nowhere()),
-            service: "wrk_none".to_owned(),
-            root: Root::new(Secret::new(KEY)),
-            builds: Some(self.endpoint()),
+            service: SERVICE.to_owned(),
+            root: self.shared.homes.root(home),
+            builds: Some(self.address()),
             backends: None,
         };
-        let locus = Arc::new(LocusClient::new(Some(endpoint)));
-        Arc::new(BuildClient::new(locus, home))
+        let locus = LocusClient::new(home, Some(endpoint));
+        Arc::new(BuildClient::new(Arc::new(locus)))
     }
 
     /// Answers the next order nothing was said of yet with `reply`.
@@ -609,10 +656,11 @@ mod tests {
     use compendium::BuildOrder;
     use prima::mac::Field;
     use prima::testkit::{Vectors, case_bytes, integer, unhex, vectors};
-    use prima::{AthanorId, RunId};
+    use prima::{AthanorId, RunId, Secret};
     use serde_json::Value as Json;
     use serde_json::value::RawValue;
 
+    use super::super::homes::home;
     use super::*;
     use crate::locus::builds;
     use crate::locus::builds::tests::{answers, given, named};
@@ -623,6 +671,12 @@ mod tests {
 
     fn key(name: &str) -> Key {
         Secret::new(unhex(wire().section(name)).try_into().unwrap())
+    }
+
+    /// The name a header is refused by.
+    fn named_so(why: Unheard) -> String {
+        let (_, why) = unheard(why);
+        why.as_text().unwrap().to_owned()
     }
 
     /// The files `listed` names, in the order of their paths.
@@ -646,22 +700,28 @@ mod tests {
             assert_eq!(u64::from(status(&refusal)), integer(at), "{word}");
             // Each is given with a reason its home reads.
             let line = super::refusal(&refusal, reason(&refusal));
-            assert_eq!(answers(&line).unwrap_err().word(), word);
+            // One that does not take the home's word is to whoever ordered a
+            // build as one that is not there.
+            let told = match word.as_str() {
+                "unauthorized" => "unavailable",
+                word => word,
+            };
+            assert_eq!(answers(&line).unwrap_err().word(), told);
         }
     }
 
     #[test]
     fn a_header_that_does_not_verify_is_refused_by_its_reason() {
-        let key = key("request_key_hex");
+        let held = |_| Ok(key("request_key_hex"));
         for case in wire().cases("auth_rejected") {
             let (header, now) = (case["header"].as_str().unwrap(), integer(&case["now"]));
-            let read = verified(&key, header, now).map_err(Unverified::name);
+            let read = verified(header, now, held).map_err(named_so);
             // The header is held to first, and the body it is over after it.
-            let read = read.and_then(|(.., hash)| {
+            let read = read.and_then(|(_, hash)| {
                 let body = case["body"].as_str().unwrap();
                 (hash == Digest::of(body.as_bytes()))
                     .then_some(())
-                    .ok_or("bad_mac")
+                    .ok_or("bad_mac".to_owned())
             });
             // `prima::mac` holds a MAC to its alphabet as it reads a header,
             // where the shipped role finds that no key makes such a one. It
@@ -670,14 +730,18 @@ mod tests {
                 "mac_not_base64url" => "malformed",
                 _ => case["refusal"].as_str().unwrap(),
             };
-            assert_eq!(read, Err(refused), "{case}");
+            assert_eq!(read, Err(refused.to_owned()), "{case}");
         }
         for case in wire().cases("auth_accepted") {
             let (header, now) = (case["header"].as_str().unwrap(), integer(&case["now"]));
-            let read = verified(&key, header, now).map_err(Unverified::name);
+            let read = verified(header, now, held);
             let hash = Digest::of(case["body"].as_str().unwrap().as_bytes());
-            let nonce = case["nonce"].as_str().unwrap().to_owned();
-            assert_eq!(read, Ok((integer(&case["ts"]), nonce, hash)), "{case}");
+            let signed = Signed {
+                home: HomeId::parse("abcdefghijklmnop").unwrap(),
+                ts: integer(&case["ts"]),
+                nonce: case["nonce"].as_str().unwrap().to_owned(),
+            };
+            assert_eq!(read, Ok((signed, hash)), "{case}");
         }
     }
 
@@ -695,7 +759,7 @@ mod tests {
                 };
                 let body = body.as_bytes();
                 let read = if section == "invalid_requests" {
-                    order(body).map(drop)
+                    order(home(), body).map(drop)
                 } else {
                     versioned(body).and_then(|it| exact(&it, &["version"]))
                 };
@@ -737,7 +801,8 @@ mod tests {
         for (case, deadline) in wire().cases("request_reads").iter().zip(deadlines) {
             let (name, fields) = (case["name"].as_str().unwrap(), &case["fields"]);
             let body = given(case).unwrap();
-            let read = order(body.as_bytes()).unwrap_or_else(|why| panic!("{name}: {why:?}"));
+            let read =
+                order(home(), body.as_bytes()).unwrap_or_else(|why| panic!("{name}: {why:?}"));
             assert_eq!(read.athanor, fields["athanor_id"], "{name}");
             let (of, language) = target(read.kind).unwrap();
             assert_eq!((of, language), {
@@ -803,7 +868,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_is_let_in_once_in_time_and_as_it_was_signed() {
-        let role = BuildsRole::start().await;
+        let another = HomeId::mint([2; 10]);
+        let homes = Homes::default();
+        homes.has(another, [2; 32]);
+        let role = BuildsRole::of(homes.clone()).await;
         let ordered = |deadline: u64| {
             let request = &wire().section("request")["fields"];
             let files = files_of(&request["sources"]);
@@ -818,11 +886,13 @@ mod tests {
             };
             builds::order("ath", &order, deadline).unwrap()
         };
-        let signed = |nonce: &str, body: &str| {
-            let values = [Field::Integer(now_ms()), Field::Text(nonce)];
-            let key = request_key(&Secret::new(KEY)).unwrap();
-            REQUEST.sign(&key, &values, body.as_bytes()).unwrap()
+        let by = |home: HomeId, key: &Key, nonce: &str, body: &str| {
+            let home = Field::Text(home.as_str());
+            let values = [home, Field::Integer(now_ms()), Field::Text(nonce)];
+            REQUEST.sign(key, &values, body.as_bytes()).unwrap()
         };
+        let own = homes.root(home()).builds_key();
+        let signed = |nonce: &str, body: &str| by(home(), &own, nonce, body);
         let asked = |header: Option<&str>, body: &str| {
             let read = role.shared.admits(header, body.as_bytes()).map(drop);
             read.map_err(|(why, reason)| (why.word(), json::write(&reason)))
@@ -838,6 +908,21 @@ mod tests {
         let other = format!("{body} ");
         assert_eq!(asked(Some(&second), &other), unauthorized("bad_mac"));
         assert_eq!(asked(Some(&second), &body), unauthorized("replayed"));
+        // What one home said once another may say as well, by its own key and
+        // no other home's.
+        let others = homes.root(another).builds_key();
+        assert_eq!(
+            asked(Some(&by(another, &others, "n_1", &body)), &body),
+            Ok(())
+        );
+        let as_another = by(another, &own, "n_4", &body);
+        assert_eq!(asked(Some(&as_another), &body), unauthorized("bad_mac"));
+        homes.says_nothing_of(another);
+        let unsaid = asked(Some(&by(another, &others, "n_5", &body)), &body);
+        assert_eq!(unsaid.unwrap_err().0, "unavailable");
+        homes.forgets(another);
+        let unknown = asked(Some(&by(another, &others, "n_5", &body)), &body);
+        assert_eq!(unknown, unauthorized("unknown_home"));
         let late = ordered(now_ms());
         let refused = asked(Some(&signed("n_3", &late)), &late);
         assert_eq!(refused, Err(("timeout", r#"{"budget_ms":0}"#.to_owned())));

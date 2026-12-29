@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 const partBytes = 512 << 10
@@ -148,8 +149,10 @@ func putAll(s *Store, owner *Owner, athanor, lifetime, digest string, b []byte) 
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	s := New(filepath.Join(t.TempDir(), ".packs"))
-	t.Cleanup(func() { _ = removeTree(s.Dir()) })
+	root := t.TempDir()
+	s := New(home.Kept{Root: root})
+	// Its folders are read only: what is removed is made writable first.
+	t.Cleanup(func() { _ = removeTree(root) })
 	return s
 }
 
@@ -232,10 +235,10 @@ func TestAPutWritesEveryFileReadOnly(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("the generation is\n%v\nwant\n%v", got, want)
 	}
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
+	if es := entries(t, s.kept.PacksOf("ath_1")); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
 		t.Fatalf("the person's folder holds %v", es)
 	}
-	for _, p := range []string{s.Dir(), filepath.Join(s.Dir(), home.Person("ath_1"))} {
+	for _, p := range []string{s.dir(""), s.kept.PacksOf("ath_1")} {
 		info, err := os.Stat(p)
 		if err != nil || info.Mode().Perm() != 0o711 {
 			t.Fatalf("%s: %v %v", p, info.Mode(), err)
@@ -270,7 +273,7 @@ func refused(t *testing.T, name string, b []byte, atPart int) {
 	if at != atPart {
 		t.Fatalf("%s: refused at part %d, want %d", name, at, atPart)
 	}
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); len(es) != 0 {
+	if es := entries(t, s.kept.PacksOf("ath_1")); len(es) != 0 {
 		t.Fatalf("%s: left %v", name, es)
 	}
 	if held, err := s.Hold("ath_1", "lt_1", d); held || err != nil {
@@ -417,7 +420,7 @@ func TestARefusedPutLeavesNothing(t *testing.T) {
 		if _, err := s.Put(role, "ath_1", "lt_1", d, 1, false, ps[1]); !errors.Is(err, ErrRefused) {
 			t.Fatalf("a part after the refusal: %v", err)
 		}
-		if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); len(es) != 0 {
+		if es := entries(t, s.kept.PacksOf("ath_1")); len(es) != 0 {
 			t.Fatalf("left %v", es)
 		}
 	})
@@ -515,7 +518,7 @@ func TestASecondPutOfOneDigestChangesNothing(t *testing.T) {
 	if fmt.Sprint(before) != fmt.Sprint(after) || !os.SameFile(info, again) {
 		t.Fatalf("the second put changed the generation:\n%v\n%v", before, after)
 	}
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
+	if es := entries(t, s.kept.PacksOf("ath_1")); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
 		t.Fatalf("left %v", es)
 	}
 }
@@ -575,7 +578,7 @@ func TestTwoStartsOfOnePersonAtOnce(t *testing.T) {
 	if err := <-second; err != nil || waits == 0 {
 		t.Fatalf("the second start: %v, after %d waits", err, waits)
 	}
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
+	if es := entries(t, s.kept.PacksOf("ath_1")); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
 		t.Fatalf("left %v", es)
 	}
 }
@@ -663,7 +666,7 @@ func TestAPutFedSlowlyEndsAtItsBound(t *testing.T) {
 	if took := time.Since(began); took > s.putFor+time.Second {
 		t.Fatalf("refused after %v", took)
 	}
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); len(es) != 0 || len(s.puts) != 0 {
+	if es := entries(t, s.kept.PacksOf("ath_1")); len(es) != 0 || len(s.puts) != 0 {
 		t.Fatalf("left %v, %d puts", es, len(s.puts))
 	}
 }
@@ -698,7 +701,7 @@ func TestTwoStartsOfOneKeyAreOneTransfer(t *testing.T) {
 	s.mu.Lock()
 	n := len(s.puts)
 	s.mu.Unlock()
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); n != 1 || len(es) != 1 {
+	if es := entries(t, s.kept.PacksOf("ath_1")); n != 1 || len(es) != 1 {
 		t.Fatalf("%d registered, folders %v", n, es)
 	}
 }
@@ -725,7 +728,7 @@ func TestARoleEndingDuringARegistration(t *testing.T) {
 	if err := <-errs; !errors.Is(err, ErrRefused) {
 		t.Fatalf("a put begun after its role's end: %v", err)
 	}
-	if es, _ := os.ReadDir(filepath.Join(s.Dir(), home.Person("ath_1"))); len(s.puts) != 0 || len(es) != 0 {
+	if es, _ := os.ReadDir(s.kept.PacksOf("ath_1")); len(s.puts) != 0 || len(es) != 0 {
 		t.Fatalf("%d pending, folders %v", len(s.puts), es)
 	}
 }
@@ -740,7 +743,7 @@ func TestARoleEndingMidStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.End(role)
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); len(s.puts) != 0 || len(es) != 0 {
+	if es := entries(t, s.kept.PacksOf("ath_1")); len(s.puts) != 0 || len(es) != 0 {
 		t.Fatalf("%d pending, folders %v", len(s.puts), es)
 	}
 	if _, err := s.Put(role, "ath_1", "lt_1", d, 1, false, ps[1]); !errors.Is(err, ErrRefused) {
@@ -775,7 +778,7 @@ func TestAPutBeingFinishedStaysRegistered(t *testing.T) {
 		s.End(role)
 		_, err := os.Stat(s.Path("ath_1", d))
 		var folders []string
-		es, _ := os.ReadDir(filepath.Join(s.Dir(), home.Person("ath_1")))
+		es, _ := os.ReadDir(s.kept.PacksOf("ath_1"))
 		for _, e := range es {
 			folders = append(folders, e.Name())
 		}
@@ -799,7 +802,7 @@ func TestAPutBeingFinishedStaysRegistered(t *testing.T) {
 	if err := <-first; !errors.Is(err, ErrRefused) {
 		t.Errorf("the first put, its role ended while it was finished: %v", err)
 	}
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); len(es) != 0 || len(s.puts) != 0 {
+	if es := entries(t, s.kept.PacksOf("ath_1")); len(es) != 0 || len(s.puts) != 0 {
 		t.Fatalf("left %v, %d registered", es, len(s.puts))
 	}
 }
@@ -818,7 +821,7 @@ func TestTheCleanupRule(t *testing.T) {
 		}
 		return d
 	}
-	person := filepath.Join(s.Dir(), home.Person("ath_1"))
+	person := s.kept.PacksOf("ath_1")
 	has := func(ds ...string) {
 		t.Helper()
 		var want []string
@@ -902,7 +905,7 @@ func TestAnIdlePutIsDropped(t *testing.T) {
 	if _, err := s.Put(role, "ath_1", "lt_1", d, 2, true, []byte{}); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a part after the idle bound: %v", err)
 	}
-	if es := entries(t, filepath.Join(s.Dir(), home.Person("ath_1"))); len(es) != 0 {
+	if es := entries(t, s.kept.PacksOf("ath_1")); len(es) != 0 {
 		t.Fatalf("left %v", es)
 	}
 }
@@ -921,15 +924,13 @@ func TestAPutOfAnotherOwnerIsRefused(t *testing.T) {
 
 func TestAKeeperStartRemovesEveryPutFolder(t *testing.T) {
 	role := &Owner{}
-	dir := filepath.Join(t.TempDir(), ".packs")
-	s := New(dir)
-	t.Cleanup(func() { _ = removeTree(dir) })
+	s := newStore(t)
 	d := digestOf("kept")
 	if _, _, err := putAll(s, role, "ath_1", "lt_1", d, streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil {
 		t.Fatal(err)
 	}
 	// A keeper that died mid-put left its folder, half written.
-	half := filepath.Join(dir, home.Person("ath_1"), "."+strings.Repeat("1", 64)+".0123456789abcdef.part")
+	half := filepath.Join(s.kept.PacksOf("ath_1"), "."+strings.Repeat("1", 64)+".0123456789abcdef.part")
 	if err := os.MkdirAll(filepath.Join(half, "p"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -939,10 +940,10 @@ func TestAKeeperStartRemovesEveryPutFolder(t *testing.T) {
 	if err := os.Chmod(half, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	if err := New(dir).Sweep(); err != nil {
+	if err := New(s.kept).Sweep(); err != nil {
 		t.Fatal(err)
 	}
-	if es := entries(t, filepath.Join(dir, home.Person("ath_1"))); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
+	if es := entries(t, s.kept.PacksOf("ath_1")); fmt.Sprint(es) != fmt.Sprint([]string{d[7:]}) {
 		t.Fatalf("left %v", es)
 	}
 }
@@ -952,9 +953,8 @@ func TestAKeeperStartRemovesEveryPutFolder(t *testing.T) {
 // folder, and a put that cannot is refused saying so. None needs root.
 func TestTheStoresFolderIsMadeByItsFirstPut(t *testing.T) {
 	role := &Owner{}
-	root := t.TempDir()
-	dir := filepath.Join(root, ".packs")
-	s := New(dir)
+	s := newStore(t)
+	dir := filepath.Join(s.kept.Root, ".packs")
 	if err := s.Sweep(); err != nil {
 		t.Fatalf("a sweep of a store not made: %v", err)
 	}
@@ -968,7 +968,6 @@ func TestTheStoresFolderIsMadeByItsFirstPut(t *testing.T) {
 	if state, _, err := putAll(s, role, "ath_1", "lt_1", d, streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil || state != Held {
 		t.Fatalf("the first put: %q %v", state, err)
 	}
-	t.Cleanup(func() { _ = removeTree(dir) })
 	if info, err := os.Lstat(dir); err != nil || info.Mode().Perm() != 0o711 {
 		t.Fatalf("the first put's folder: %v %v", info, err)
 	}
@@ -979,7 +978,7 @@ func TestTheStoresFolderIsMadeByItsFirstPut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(blocked, ".packs"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b := New(filepath.Join(blocked, ".packs"))
+	b := New(home.Kept{Root: blocked})
 	if err := b.Sweep(); err == nil {
 		t.Fatal("a sweep of a file in the folder's place says nothing")
 	}
@@ -991,6 +990,92 @@ func TestTheStoresFolderIsMadeByItsFirstPut(t *testing.T) {
 	}
 	if _, err := b.Put(role, "ath_1", "lt_1", d, 0, true, []byte{}); !errors.Is(err, ErrNoStore) || !strings.Contains(err.Error(), "not a folder") {
 		t.Fatalf("a put where no folder can be: %v", err)
+	}
+}
+
+// Two homes' people of one athanor id have their packs each in their home's own
+// folder: the same set held, used, closed and removed for the one is nothing of
+// the other's, and a keeper's start removes what was left half put of either. A
+// home whose folder is not the keeper's own holds and takes none, and is passed
+// over.
+func TestTheirPacksAreEachHomesOwn(t *testing.T) {
+	role := &Owner{}
+	s := newStore(t)
+	one, other := locushomes.In("abcdefghijklmnop", "ath_1"), locushomes.In("qrstuvwxyz234567", "ath_1")
+	d := digestOf("set")
+	set := streamOf(t, []file{{path: "p/a", data: []byte("a")}})
+	puts := func(athanor string) {
+		t.Helper()
+		if state, _, err := putAll(s, role, athanor, "lt_1", d, set); err != nil || state != Held {
+			t.Fatalf("%s's put: %q %v", athanor, state, err)
+		}
+	}
+	puts(one)
+	if held, err := s.Hold(other, "lt_1", d); held || err != nil {
+		t.Fatalf("the other home's holds it: %v %v", held, err)
+	}
+	if _, _, _, err := s.Acquire(other, d); !errors.Is(err, ErrAbsent) {
+		t.Fatalf("the other home's uses it: %v", err)
+	}
+	puts(other)
+	for _, of := range []string{"abcdefghijklmnop", "qrstuvwxyz234567"} {
+		if es := entries(t, filepath.Join(s.kept.Root, of)); fmt.Sprint(es) != "[.packs]" {
+			t.Errorf("%s's folder holds %v", of, es)
+		}
+	}
+	if es := entries(t, s.kept.Root); len(es) != 2 {
+		t.Errorf("the root holds %v", es)
+	}
+	// Another set of the one's lets the last go, and leaves the other's.
+	s.mu.Lock()
+	delete(s.holds, one)
+	s.mu.Unlock()
+	if _, err := s.Hold(one, "lt_2", digestOf("another")); err != nil {
+		t.Fatal(err)
+	}
+	if es := entries(t, s.kept.PacksOf(one)); len(es) != 0 {
+		t.Errorf("a set nothing holds stays: %v", es)
+	}
+	_, _, release, err := s.Acquire(other, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(one); err != nil {
+		t.Fatalf("the one's removal while the other's are used: %v", err)
+	}
+	release()
+	if held, err := s.Hold(other, "lt_2", d); !held || err != nil {
+		t.Errorf("the other's after the one's removal: %v %v", held, err)
+	}
+	if _, err := s.Hold(one, "lt_2", d); !errors.Is(err, ErrClosed) {
+		t.Errorf("the one's after it: %v", err)
+	}
+	half := func(athanor string) string {
+		path := filepath.Join(s.kept.PacksOf(athanor), "."+d[7:]+".0123456789abcdef.part")
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	left := []string{half(one), half(other)}
+	third := filepath.Join(s.kept.Root, "ponmlkjihgfedcba")
+	if err := os.Mkdir(third, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(s.kept).Sweep(); !errors.Is(err, home.ErrNotFolder) {
+		t.Errorf("a start with a home's folder that is not the keeper's says %v", err)
+	}
+	for _, path := range left {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s stays: %v", path, err)
+		}
+	}
+	bad := locushomes.In("ponmlkjihgfedcba", "ath_1")
+	if held, err := s.Hold(bad, "lt_1", d); held || err != nil {
+		t.Errorf("a hold there: %v %v", held, err)
+	}
+	if _, err := s.Put(role, bad, "lt_1", d, 0, true, []byte{}); !errors.Is(err, ErrNoStore) {
+		t.Errorf("a put there: %v", err)
 	}
 }
 
@@ -1255,7 +1340,7 @@ func TestAPersonsPacksAreRemovedWhole(t *testing.T) {
 	a := write("ath_1", "a")
 	write("ath_1", "b")
 	other := write("ath_2", "c")
-	person, theirs := filepath.Join(s.Dir(), home.Person("ath_1")), filepath.Join(s.Dir(), home.Person("ath_2"))
+	person, theirs := s.kept.PacksOf("ath_1"), s.kept.PacksOf("ath_2")
 	ps := parts(streamOf(t, []file{{path: "p/d", data: bytes.Repeat([]byte("d"), 3*partBytes)}}))
 	if _, err := s.Put(role, "ath_1", "lt_d", digestOf("d"), 0, false, ps[0]); err != nil {
 		t.Fatal(err)
@@ -1277,7 +1362,7 @@ func TestAPersonsPacksAreRemovedWhole(t *testing.T) {
 	if _, err := os.Lstat(person); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the person's packs after the removal: %v", err)
 	}
-	if len(s.puts) != 0 || len(s.holds[home.Person("ath_1")]) != 0 {
+	if len(s.puts) != 0 || len(s.holds["ath_1"]) != 0 {
 		t.Fatalf("after the removal: %d puts, holds %v", len(s.puts), s.holds)
 	}
 	// Closed until Open, the person's every part is refused as closed, the

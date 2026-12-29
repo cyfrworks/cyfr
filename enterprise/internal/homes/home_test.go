@@ -79,10 +79,6 @@ func (r *rows) lease() int64 {
 	return r.leased
 }
 
-func (r *rows) Settle(id string, island int64) error {
-	return r.write(fmt.Sprintf("row %s on island %d", id, island))
-}
-
 func (r *rows) Due(_ string, at sql.Null[int64]) error {
 	if !at.Valid {
 		return r.write("row not due")
@@ -488,7 +484,7 @@ func changed(t *testing.T, homes []store.Home, change func(*Config, bench), star
 		machine: &machine{deeds: did, starts: starts, started: make(chan *fake, 100)}, log: new(strings.Builder),
 	}
 	config := Config{
-		Root: "/srv", Rows: b.rows, Machine: b.machine, Users: Users{20000, 20003}, Known: func(int) bool { return false },
+		Root: "/srv", Rows: b.rows, Machine: b.machine, Users: Users{50000, 50003}, Known: func(int) bool { return false },
 		MostOpen: 2, WakeWithin: WakeWithin, DrainWithin: DrainWithin, Quiet: Quiet, Log: slog.New(slog.NewTextHandler(b.log, nil)),
 	}
 	change(&config, b)
@@ -1864,7 +1860,7 @@ func TestANewHomeHasItsRowBeforeItsFolders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b.did("add "+host, "make /srv/homes/ 20000 20001", "row closed")
+		b.did("add "+host, "make /srv/homes/ 50000 50001", "row closed")
 		if home := b.node.all[id]; home.row.Folder != "/srv/homes/"+id || home.now() != store.Closed {
 			t.Errorf("it is %+v", home.row)
 		}
@@ -1900,7 +1896,7 @@ func TestANewHomeHasItsRowBeforeItsFolders(t *testing.T) {
 		if _, err := b.node.Create(b.Context(), "other.example"); err != nil {
 			t.Error(err)
 		}
-		b.did("add "+host, "make /srv/homes/ 20000 20001", "row closed", "add other.example", "make /srv/homes/ 20002 20003", "row closed")
+		b.did("add "+host, "make /srv/homes/ 50000 50001", "row closed", "add other.example", "make /srv/homes/ 50002 50003", "row closed")
 		if _, err := b.node.Create(b.Context(), "third.example"); !errors.Is(err, errNoUsers) {
 			t.Errorf("a home was made with no users left: %v", err)
 		}

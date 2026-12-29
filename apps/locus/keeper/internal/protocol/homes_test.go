@@ -24,7 +24,7 @@ func TestAHomeKeyIsOfAHomeWhoseFileIsAsItShouldBe(t *testing.T) {
 	}
 	asks := func(code string, logs bool) {
 		t.Helper()
-		reply, err := HomesReply(folder, locushomes.Identity{}, &Request{Type: TypeHomeKey, ID: "1", HomeID: home, Service: "wrk_a"})
+		reply, err := HomesReply(folder, locushomes.Identity{}, "runtime", &Request{Type: TypeHomeKey, ID: "1", HomeID: home, Service: "wrk_a"})
 		refused, is := reply.(ErrorReply)
 		if is != (code != "") || is && refused.Code != code || (err != nil) != logs {
 			t.Errorf("it is answered %+v, and the log is told %v", reply, err)

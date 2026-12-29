@@ -1042,20 +1042,20 @@ func (l *Ledger) Killed(e *Entry, cause string, now time.Time) {
 	l.counters.killed(e, cause, now)
 }
 
-// Report is the role's counters whose rev is past after, by rev, at most
-// ReportCounters, beside the machine's numbers at now. Another role's
-// counters are never in it. Each VM's counter is first brought to now,
+// Report is the role's counters whose rev is past after, of the athanors that
+// of says are asked about, all of them for nil, by rev, at most ReportCounters, beside the machine's
+// numbers at now. Another role's counters are never in it. Each VM's counter is first brought to now,
 // measuring nothing (computerBytes): its sessions' readings and its charge
 // move between the VM's own readings, and a report holds the person's
 // counters of a VM to its charge, as long as that charge stands, an ending
 // VM's frozen one too. What its counter measures stays its last reading's.
-func (l *Ledger) Report(role string, after uint64, now time.Time) Report {
+func (l *Ledger) Report(role string, after uint64, of func(athanor string) bool, now time.Time) Report {
 	for _, m := range l.admitted {
 		if m.vm {
 			l.counters.read(m, l.computerBytes(m, now), m.countedMeasured, 0, 0, now)
 		}
 	}
-	page, next := l.counters.report(role, after)
+	page, next := l.counters.report(role, after, of)
 	return Report{Work: l.work, Floor: l.floor(), Used: l.used(l.inFloor(), now), Counters: page, Next: next}
 }
 

@@ -222,7 +222,7 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 	case failed != nil && !errors.Is(failed, store.ErrTaken):
 		return err // Which may be written the next time.
 	default:
-		return &Declined{err} // The name, the users or the islands are others'.
+		return &Declined{err} // The name or the users are others'.
 	}
 	home.back()
 	return nil

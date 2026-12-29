@@ -12,12 +12,10 @@ package locusroles
 // Role is a role's row of the role table, as locus_roles.json spells it: a
 // member the role does not have is null there and a nil pointer here.
 type Role struct {
-	// Name is the role's name, and Key the variable whose key starts it, none
-	// for the role that serves homes, which starts where Homes is, the folder
-	// they have their files in.
-	Name  string  `json:"name"`
-	Key   *string `json:"key"`
-	Homes *string `json:"homes"`
+	// Name is the role's name, and Homes the folder its homes have their files
+	// in, where it starts: it has no key of its own.
+	Name  string `json:"name"`
+	Homes string `json:"homes"`
 	// User and UID are the account its process runs as, its gid the same.
 	User string `json:"user"`
 	UID  int    `json:"uid"`
@@ -55,18 +53,31 @@ type Role struct {
 	Memory Memory `json:"memory"`
 }
 
-// Memory is a role's own holdings: its counted bounds (Unread, none for a
-// role that keeps none, and Answering, the one count its answers draw on)
-// and the runtime's uncounted figures, none for another role (one pinned
-// fetch's transport read, the larger read a fetch takes with its count's
-// room, the most of a fetch's head the HTTP client reads).
+// Memory is a role's own holdings: its counted bounds and the runtime's
+// uncounted figures, none for another role (one pinned fetch's transport read,
+// the larger read a fetch takes with its count's room, the most of a fetch's
+// head the HTTP client reads).
+//
+// Of the bounds, Unread is what the role keeps of its sessions' output, none for
+// a role that keeps none; Answering is the one count its answers draw on; and
+// Bodies is what its homes' requests hold (listener.TakeBody), none for a role
+// whose homes send it none. A share is the most of its bound that one home's
+// hold together, so that a home that takes all it may leaves the others room:
+// AnsweringShare, none for a role whose answers are no home's to hold for long,
+// and BodiesShare.
 type Memory struct {
 	Unread              *uint64 `json:"unread"`
 	Answering           uint64  `json:"answering"`
+	AnsweringShare      *uint64 `json:"answering_share"`
+	Bodies              *uint64 `json:"bodies"`
+	BodiesShare         *uint64 `json:"bodies_share"`
 	FetchReadBytes      *uint64 `json:"fetch_read_bytes"`
 	FetchReadAheadBytes *uint64 `json:"fetch_read_ahead_bytes"`
 	FetchHeadBytes      *uint64 `json:"fetch_head_bytes"`
 }
+
+// homes is the one folder homes have their files in, for every role.
+const homes = "/srv/locus/homes"
 
 // figure is a figure a row has.
 func figure(n uint64) *uint64 { return &n }
@@ -74,7 +85,7 @@ func figure(n uint64) *uint64 { return &n }
 // Runtime is the runtime role.
 var Runtime = Role{
 	Name:       "runtime",
-	Homes:      text("/srv/locus/homes"),
+	Homes:      homes,
 	User:       "locus-runtime",
 	UID:        10011,
 	Port:       4200,
@@ -100,7 +111,7 @@ var Runtime = Role{
 // Builds is the builds role.
 var Builds = Role{
 	Name:       "builds",
-	Key:        text("LOCUS_BUILDS_KEY"),
+	Homes:      homes,
 	User:       "locus-builds",
 	UID:        10012,
 	Port:       4100,
@@ -113,14 +124,14 @@ var Builds = Role{
 	FirstUID:   30001,
 	LastUID:    30016,
 	Reach:      "routed",
-	Memory:     Memory{Answering: 8388608},
+	Memory:     Memory{Answering: 8388608, Bodies: figure(33554432), BodiesShare: figure(16777216)},
 }
 
 // Backends is the backends role: the only role with kept folders and
 // people's machines, and an unread bound.
 var Backends = Role{
 	Name:         "backends",
-	Key:          text("LOCUS_BACKENDS_KEY"),
+	Homes:        homes,
 	User:         "locus-backends",
 	UID:          10013,
 	Port:         4101,
@@ -141,7 +152,13 @@ var Backends = Role{
 	KeptGID:      number(10001),
 	GuestRoot:    text("/var/lib/locus/guest"),
 	GuestVolume:  text("guest"),
-	Memory:       Memory{Unread: figure(67108864), Answering: 27262976},
+	Memory: Memory{
+		Unread:         figure(67108864),
+		Answering:      27262976,
+		AnsweringShare: figure(8388608),
+		Bodies:         figure(67108864),
+		BodiesShare:    figure(25165824),
+	},
 }
 
 func text(s string) *string { return &s }

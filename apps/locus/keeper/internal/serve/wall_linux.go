@@ -182,7 +182,7 @@ func (s *server) retireDirectories() {
 	sort.Slice(directories, func(i, j int) bool { return directories[i].UID < directories[j].UID })
 	retired := 0
 	for _, d := range directories {
-		if err := s.retireDisk(d.Athanor); err != nil {
+		if err := s.retireDisk(d.Athanor, false); err != nil {
 			s.log.Error("the directory disk of uid %d was not retired: %v: its sessions are refused", d.UID, err)
 			continue
 		}

@@ -81,6 +81,8 @@ print(json.dumps({
         "service": "wrk_locus",
         "identities": "/run/cyfr-locus/locus.json",
         "secret": secret,
+        "builds": "locus:4100",
+        "backends": "locus:4101",
     },
 }))
 PY

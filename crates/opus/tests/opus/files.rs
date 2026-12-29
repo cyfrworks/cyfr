@@ -132,7 +132,7 @@ impl Home {
         let opus = Opus::new(
             sanctum.clone(),
             compendium.clone(),
-            Arc::new(LocusClient::new(None)),
+            Arc::new(LocusClient::new(sanctum.store().home(), None)),
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(rooms.clone()),

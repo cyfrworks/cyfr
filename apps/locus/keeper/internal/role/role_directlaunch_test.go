@@ -40,13 +40,13 @@ const (
 	helperLocus  = "ROLE_TEST_LOCUS"
 )
 
-// helperBuilds, set, has a re-run of this test binary boot as the test
-// build's builds role.
+// helperBuilds has a re-run of this test binary boot as the test build's
+// builds role, its homes in the folder it names.
 const helperBuilds = "ROLE_TEST_BUILDS"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(helperBuilds) != "" {
-		os.Exit(run("builds", nil, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["builds"]))
+	if folder := os.Getenv(helperBuilds); folder != "" {
+		os.Exit(run("builds", []string{"--locus", folder}, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["builds"]))
 	}
 	if runner := os.Getenv(helperRunner); runner != "" {
 		os.Exit(run("runtime", []string{"--runner", runner, "--locus", os.Getenv(helperLocus)}, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["runtime"]))
@@ -264,11 +264,13 @@ func equal(t *testing.T, what string, got, want any) {
 	}
 }
 
-// The test build's role takes the runner's absolute path and its homes'
-// folder's, and nothing else.
+// The test build's runtime role takes the runner's absolute path and its homes'
+// folder's, its builds role that folder's, and nothing else.
 func TestTheTestBuildsRoleTakesTheRunnersAndTheFoldersAbsolutePathsAlone(t *testing.T) {
 	for _, args := range [][]string{{"runtime"}, {"runtime", "--runner"}, {"runtime", "--runner", "/x"}, {"runtime", "--runner", "cyfr-runner", "--locus", "/y"},
-		{"runtime", "--runner", "/x", "--locus", "y"}, {"runtime", "--runner", "/x", "--homes", "/y"}, {"runtime", "--runner", "/x", "--locus", "/y", "more"}} {
+		{"runtime", "--runner", "/x", "--locus", "y"}, {"runtime", "--runner", "/x", "--homes", "/y"}, {"runtime", "--runner", "/x", "--locus", "/y", "more"},
+		{"runtime", "--locus", "/y"}, {"builds"}, {"builds", "--locus"}, {"builds", "--locus", "y"}, {"builds", "--homes", "/y"}, {"builds", "--locus", "/y", "more"},
+		{"builds", "--runner", "/x", "--locus", "/y"}, {"backends", "--locus", "/y"}} {
 		if code := Main(args); code != ExitUsage {
 			t.Errorf("cyfr-locus role %q ended %d", args, code)
 		}
@@ -307,7 +309,7 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 // rule of a test build.
 func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T) {
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{helperBuilds + "=1", "LOCUS_BUILDS_KEY=" + strings.Repeat("ab", 32), "LOCUS_BUILDS_PORT=0",
+	cmd.Env = []string{helperBuilds + "=" + buildsHomes(t), "LOCUS_BUILDS_PORT=0",
 		"LOCUS_BUILDS_BIND=127.0.0.1", "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(), "TMPDIR=" + t.TempDir()}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -350,7 +352,7 @@ func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T)
 		t.Fatalf("the role ended %d; its standard error: %s", code, stderr.String())
 	}
 	var out, errs bytes.Buffer
-	code := run("builds", nil, []string{"LOCUS_BUILDS_KEY=" + strings.Repeat("ab", 32), "LOCUS_BUILDS_PORT=0", "LOCUS_BUILDS_BIND=0.0.0.0"},
+	code := run("builds", []string{"--locus", "/nowhere/locus"}, []string{"LOCUS_BUILDS_PORT=0", "LOCUS_BUILDS_BIND=0.0.0.0"},
 		strings.NewReader(""), &out, &errs, roles["builds"])
 	if code != ExitConfig || out.Len() != 0 ||
 		errs.String() != FatalPrefix+"LOCUS_BUILDS_BIND=0.0.0.0 is not a loopback address: the test build's builds role binds loopback alone\n" {
@@ -457,6 +459,22 @@ func TestABuildOfTheTestBuildsBuildsRoleKeepsSIGPIPEsDefault(t *testing.T) {
 	endsAsLost(t, cmd, child, tmp, stderr.String)
 }
 
+// builder is the home whose builds the tagged builds role runs here, and
+// builderSecret its secret.
+const builder = "abcdefghijklmnop"
+
+var builderSecret = strings.Repeat("ab", 32)
+
+// buildsHomes is a Locus folder that has the builder's file.
+func buildsHomes(t *testing.T) string {
+	t.Helper()
+	folder := t.TempDir()
+	home := runtimetest.Start(t)
+	home.Home, home.Secret = builder, builderSecret
+	home.Known(locushomes.Folder(folder))
+	return folder
+}
+
 // buildsRoleCommand is the tagged builds role, run as a re-run of this test
 // binary, on loopback, with stubs on its PATH in place of the build's
 // toolchain: its npm starts a child that outlives the build's own script,
@@ -477,7 +495,7 @@ func buildsRoleCommand(t *testing.T) (cmd *exec.Cmd, tmp, marker string) {
 		}
 	}
 	cmd = exec.Command(os.Args[0])
-	cmd.Env = []string{helperBuilds + "=1", "LOCUS_BUILDS_KEY=" + strings.Repeat("ab", 32), "LOCUS_BUILDS_PORT=0",
+	cmd.Env = []string{helperBuilds + "=" + buildsHomes(t), "LOCUS_BUILDS_PORT=0",
 		"LOCUS_BUILDS_BIND=127.0.0.1", "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(), "TMPDIR=" + tmp,
 		"PATH=" + bin + ":/usr/bin:/bin"}
 	return cmd, tmp, marker
@@ -504,11 +522,11 @@ func buildInFlight(t *testing.T, out io.Reader, marker, tmp string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _ := macenvelope.DecodeRoot(strings.Repeat("ab", 32))
+	root, _ := macenvelope.DecodeRoot(builderSecret)
 	e := macenvelope.Envelope{Prefix: builderprotocol.Label, Kind: "request",
-		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
-	header, err := e.Header(builderprotocol.RequestKey(root),
-		macenvelope.Message{"ts": uint64(time.Now().UnixMilli()), "nonce": "role-ends-its-builds"}, body)
+		Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
+	header, err := e.Header(locushomes.RoleKey(root, "builds", ""),
+		macenvelope.Message{"home": builder, "ts": uint64(time.Now().UnixMilli()), "nonce": "role-ends-its-builds"}, body)
 	if err != nil {
 		t.Fatal(err)
 	}

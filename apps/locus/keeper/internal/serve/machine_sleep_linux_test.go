@@ -96,7 +96,7 @@ func (k *vmKeeper) formatted(t *testing.T, athanor string, uuid byte) {
 // waits, and the role's end of its streams.
 func (k *sleepKeeper) waits(t *testing.T, athanor string) (*fakeVM, net.Conn) {
 	t.Helper()
-	k.disk(t, athanor, "vlt_"+athanor+"1")
+	k.disk(t, athanor, folderOf(athanor))
 	k.formatted(t, athanor, athanor[len(athanor)-1])
 	return k.resting(t, athanor)
 }
@@ -169,7 +169,7 @@ func (k *sleepKeeper) record(t *testing.T, athanor string) (sequence uint64, res
 // written is athanor's disk's record as it stands on the host's disk.
 func (k *sleepKeeper) written(t *testing.T, athanor string) (d home.Disk) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(k.kept.Root, home.DisksDir, home.Person(athanor)+".json"))
+	raw, err := os.ReadFile(recordAt(k.kept, athanor))
 	if err == nil {
 		err = json.Unmarshal(raw, &d)
 	}

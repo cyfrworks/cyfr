@@ -187,7 +187,7 @@ func TestAVMsCountersAreItsReadingsAcrossWhatItGivesBack(t *testing.T) {
 	l := New(4096*mib, false)
 	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
 	total := func(s float64) (mibMs, cpu uint64) {
-		for _, c := range l.Report("backends", 0, at(s)).Counters {
+		for _, c := range l.Report("backends", 0, nil, at(s)).Counters {
 			mibMs, cpu = mibMs+c.MiBMs, cpu+c.CPUMs
 		}
 		return mibMs, cpu

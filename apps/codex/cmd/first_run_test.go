@@ -411,7 +411,7 @@ func TestTheFirstRunReadsAnExistingEnvAsComposeDoes(t *testing.T) {
 	newInitProject(t)
 	useFakeEngine(t)
 	kept := strings.Repeat("7e", 32)
-	env := "export CYFR_BROWSER=none\nexport " + backendsKeyVar + "=" + kept + "\nCYFR_PORT=4000\nCYFR_PORT: 4123\n"
+	env := "export CYFR_BROWSER=none\nexport " + workerRootVar + "=" + kept + "\nCYFR_PORT=4000\nCYFR_PORT: 4123\n"
 	if err := os.WriteFile(".env", []byte(env), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -420,8 +420,8 @@ func TestTheFirstRunReadsAnExistingEnvAsComposeDoes(t *testing.T) {
 		t.Fatalf("the first run on %q: %v\n%s", env, err, out.String())
 	}
 	f := projectEnv(t)
-	if v, _ := f.value(backendsKeyVar); v != kept || len(f.assignments(backendsKeyVar)) != 1 {
-		t.Errorf("the first run rewrote the kept %s (now %q, on %d lines):\n%s", backendsKeyVar, v, len(f.assignments(backendsKeyVar)), f.String())
+	if v, _ := f.value(workerRootVar); v != kept || len(f.assignments(workerRootVar)) != 1 {
+		t.Errorf("the first run rewrote the kept %s (now %q, on %d lines):\n%s", workerRootVar, v, len(f.assignments(workerRootVar)), f.String())
 	}
 	if !strings.HasPrefix(f.String(), env) {
 		t.Errorf("the first run moved .env's own lines:\n%s", f.String())

@@ -16,20 +16,21 @@ Driven only by requests signed as CYFR signs them (harness.py):
   keeper's own variables alone, under the keeper's resource limits; one
   owner's key reaches no other owner's sessions; the program's own
   tools/list answers over its session.
-- Every backend runs in a space of its own processes and files: it lists
-  its own processes alone, under the space's init, and sees no other
-  backend's, nor the role (which holds LOCUS_BACKENDS_KEY), a relay or
+- Every backend runs in a space of its own processes and files: it lists its
+  own processes alone, under the space's init, and sees no other backend's,
+  nor the role (which holds the key of each home that asks it), a relay or
   cyfr-locus, so it can read no other's environment or command line and
-  signal none of them; it sees its own home alone under the homes' root,
-  no kept homes' root and no run folder of the service's.
+  signal none of them; it sees its own home alone under the homes' root, no
+  kept homes' root and no run folder of the service's.
 - Releasing an owner retires every process of its uid, a detached daemon
   that ignores SIGTERM included, its relay and its home; a program that
   exits ends its session, is counted as a crash and retired, and the next
   call starts it again, initialized afresh, in a new home.
-- The role refuses to start without a valid backends key; when it dies,
-  cyfr-locus retires every backend and starts the role again alone, the
-  container running on; when cyfr-locus is lost, the container ends with
-  every backend in it; cyfr-locus refuses Docker's
+- Without the folder homes have their files in, cyfr-locus refuses its boot
+  and starts no role, and the image's probe calls the container unhealthy;
+  when the role dies, cyfr-locus retires every backend and starts the role
+  again alone, the container running on; when cyfr-locus is lost, the
+  container ends with every backend in it; cyfr-locus refuses Docker's
   default capabilities; and stopping the service retires every backend.
 - Every backend runs in a space of its own, a user, network and IPC
   namespace, with its own loopback and one route, its guard's. The service
@@ -82,7 +83,7 @@ from harness import (  # noqa: E402
     CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ADDRESS, HOME_ROOT, KEEPER_CAPS, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, NETWORK,
     POOL_FIRST, POOL_LAST, PORT,
     PROBE, PROJECT_PREFIX, REFUSED, RELEASE, ROLE, ROLE_UID, ROLE_USER, ROUTES, RUN_DIR, SERVICE,
-    VERSION, Controller, Stack, disk_of, eventually, expect, owner_of, owner_key, pool_user, post, probe,
+    VERSION, Controller, Stack, eventually, expect, owner_of, owner_key, person_of, pool_user, post, probe,
     require_docker, run, image_user_name, wait_healthy, wire_json,
 )
 
@@ -363,7 +364,7 @@ def test_kept_spaces(stack, run_kept, sessions, uid):
                                           "command -v unshare > /dev/null || echo no-unshare; "
                                           "unshare -m true 2>/dev/null && echo unshared || echo kept"])
     lines = views["stdout"].splitlines()
-    expect(views["status"] == 0 and lines[0] == disk_of(KEPT_OWNER).rsplit("/", 1)[1] and "pts:ptmx" in lines
+    expect(views["status"] == 0 and lines[0] == person_of(KEPT_OWNER) and "pts:ptmx" in lines
            and "groups:0" in lines and "unmounted" in lines and "kept" in lines
            and "no-mount" not in lines and "no-unshare" not in lines,
            "the second session sees the path to its own disk alone, no other terminal or group, and mounts nothing",
@@ -515,6 +516,28 @@ def keeper_and_role(stack, target=None):
     return keeper, role
 
 
+def relays_of(stack):
+    """The relays of the backends role's spawns, each the role's user: the runtime's warm runner has one too, that
+    role's."""
+    return [p for p in stack.processes() if p["cmd"].startswith("cyfr-locus relay") and p["uids"] == [ROLE_UID] * 4]
+
+
+def test_no_homes_folder(stack, image):
+    """Without the folder homes have their files in there is nobody to serve: the keeper starts no role, and the image's
+    probe never calls such a container healthy."""
+    name = f"{stack.project}-no-homes"
+    refused = run("docker", "run", "--rm", "--name", name, "--read-only", "--ipc", "none", "--cap-drop", "ALL", "--cap-add",
+                  "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL", image, check=False, timeout=120)
+    expect(refused.returncode == 78 and "refusing to start" in refused.stderr
+           and imagesuite.LocusFolder.PATH in refused.stderr and "[Locus]" not in refused.stdout + refused.stderr,
+           "cyfr-locus refuses its boot where the homes' folder is not there, naming it, and starts no role",
+           refused.stdout + refused.stderr)
+    asked = run("docker", "run", "--rm", "--name", name, "--entrypoint", "locus-health", image, check=False, timeout=120)
+    expect(asked.returncode == 1 and f"{imagesuite.LocusFolder.PATH}/homes" in asked.stderr,
+           "the image's probe calls a container without the homes' folder unhealthy, and says why",
+           asked.stdout + asked.stderr)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: isolation.py IMAGE")
@@ -542,7 +565,7 @@ def main():
 
         def start_alone(name, *env):
             return run("docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}{stack.project}-alone-{name}-{os.getpid()}",
-                       "-e", f"LOCUS_BACKENDS_KEY={stack.key.hex()}", *env, "--entrypoint", "env", image,
+                       *env, "--entrypoint", "env", image,
                        *[arg for variable in foreign for arg in ("-u", variable)], "cyfr-locus", "role", "backends",
                        check=False, timeout=120)
 
@@ -603,15 +626,7 @@ def main():
             for p in held:
                 expect(p["cap_eff"] == NO_CAPS and p["no_new_privs"], f"{name}'s process {p['pid']} holds no capability", p)
 
-        # The role holds the key in its environment (every signed answer
-        # above proves it is in use), and nothing in the container can read
-        # that environment, root included: the container holds no
-        # CAP_SYS_PTRACE, so /proc/<role>/environ reads back empty even
-        # to `docker exec`. A backend's own environment is what it can see.
-        expect(c.tool(ALPHA, "probe__echo_env", {"name": "LOCUS_BACKENDS_KEY"}) == {"value": None},
-               "a backend's environment holds no backends key")
-
-        beta_key = owner_key(stack.key, BETA["athanor"], BETA["server"], 1, 1)
+        beta_key = owner_key(c.key, BETA["athanor"], BETA["server"], 1, 1)
         status, _answer, _, _ = c.session(ALPHA, OPEN, key=beta_key)
         expect(status == 401, "one owner's key reaches no other owner's sessions", status)
         listed = c.mcp(BETA, "probe").list_tools()
@@ -619,9 +634,8 @@ def main():
                listed)
 
         # ————— no reach across —————
-        relays = [p for p in stack.processes() if p["cmd"].startswith("cyfr-locus relay")]
-        expect(len(relays) == 2 and all(p["uids"] == [ROLE_UID] * 4 for p in relays),
-               "one relay per backend, each the role's user", relays)
+        relays = relays_of(stack)
+        expect(len(relays) == 2, "one relay per backend, each the role's user", relays)
         for self_owner, other in [(ALPHA, beta), (BETA, alpha)]:
             def refused(tool, args, code, owner=self_owner):
                 result = c.tool(owner, f"probe__{tool}", args)
@@ -682,8 +696,7 @@ def main():
                                                             "g": 1, "e": 1}],
                "the release names the version it released", released)
         eventually(lambda: not stack.under_uid(alpha["uid"]), f"no process of uid {alpha['uid']}, the daemon included")
-        eventually(lambda: len([p for p in stack.processes() if p["cmd"].startswith("cyfr-locus relay")]) == 1,
-                   "alpha's relay to end")
+        eventually(lambda: len(relays_of(stack)) == 1, "alpha's relay to end")
         expect(home_gone(stack, alpha["home"]), "alpha's home is gone")
         expect(c.tool(BETA, "probe__whoami")["pid"] == beta["pid"], "releasing alpha disturbed nothing of beta's")
 
@@ -701,28 +714,7 @@ def main():
                "the next call starts the program again, initialized afresh, in a new home", again)
 
         # ————— the service's lifetime —————
-        # Each a second instance of the service (harness.py `alone`), whose
-        # role refuses to start: with no key the keeper starts no role and
-        # refuses its boot; with a key of another form the role refuses
-        # and the keeper starts it again, alone, refused again.
-        for n, key in enumerate(["", "not-a-key", "00" * 31]):
-            suffix = f"key-{n}"
-            stack.alone_down(suffix)
-            stack.alone(suffix, env={"LOCUS_BACKENDS_KEY": key})
-            try:
-                name = f"{stack.project}-{suffix}"
-
-                def refused():
-                    logs = run("docker", "logs", name, check=False)
-                    text = logs.stdout + logs.stderr
-                    return text if "LOCUS_BACKENDS_KEY" in text and ("refusing" in text or "FATAL" in text) else None
-
-                text = eventually(refused, f"the instance with the key {key!r} to refuse it", timeout_s=60)
-                expect("[Locus] backends ready on" not in text,
-                       f"the backends role refuses to start with the key {key!r}, naming LOCUS_BACKENDS_KEY",
-                       text[-2000:])
-            finally:
-                stack.alone_down(suffix)
+        test_no_homes_folder(stack, image)
 
         # A second instance of the service, in a namespace of its own
         # (harness.py `alone`): in the guard's it would meet the running
@@ -733,7 +725,7 @@ def main():
         try:
             base = "http://" + run("docker", "port", f"{lost}-guard", str(PORT)).stdout.strip().splitlines()[0]
             wait_healthy(base)
-            orphan = Controller(base, stack.key)
+            orphan = Controller(base, stack.home)
             expect(orphan.hello()[0] == 200, "a second service is greeted")
             sync_probe(orphan, owner_of("orphan"))
             orphan.tool(owner_of("orphan"), "probe__spawn_daemon")
@@ -765,10 +757,11 @@ def main():
             stack.alone_down("lost")
 
         defaults = run("docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}{stack.project}-defaults",
-                       "-e", f"LOCUS_BACKENDS_KEY={stack.key.hex()}", "--entrypoint", "cyfr-locus", image,
+                       *imagesuite.LocusFolder.empty(), "--entrypoint", "cyfr-locus", image,
                        "serve", "--role", imagesuite.role_spec(ROLE),
                        "--pool", f"{ROLE['pool']}:{POOL_FIRST}-{POOL_LAST}:{ROLE['reach']}",
                        "--home-root", RELEASE["home_root"], "--kept-homes", f"{KEPT_ROOT}:{KEPT_FIRST}-{KEPT_LAST}",
+                       "--homes", f"{ROLE['name']}:{imagesuite.LocusFolder.PATH}",
                        "--guard", imagesuite.Guard.CONTROL, "--self-role", "backends", check=False)
         expect(defaults.returncode == 78 and "refusing to start: Cap" in defaults.stderr,
                "cyfr-locus refuses Docker's default capabilities", defaults.stderr[-2000:])

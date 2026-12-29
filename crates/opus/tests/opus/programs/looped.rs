@@ -112,7 +112,7 @@ async fn a_clock_that_was_set_back_holds_no_program_back() {
 async fn a_program_is_held_back_over_a_restart_of_the_service_and_of_the_home() {
     let folder = Folder::new();
     let backends = FakeBackends::serve().await;
-    let at = backends.endpoint();
+    let at = backends.address();
     let home = Home::within(&folder, backends, at).await;
     let told = Told::default();
     told.plays(&home);
@@ -125,7 +125,7 @@ async fn a_program_is_held_back_over_a_restart_of_the_service_and_of_the_home() 
     home.backends.starts_again();
     assert_eq!(home.waits().await, "2 seconds");
     let backends = home.gives_up().await;
-    let at = backends.endpoint();
+    let at = backends.address();
     let home = Home::within(&folder, backends, at).await;
     home.opus.settle().await.unwrap();
     assert_eq!(home.waits().await, "2 seconds");

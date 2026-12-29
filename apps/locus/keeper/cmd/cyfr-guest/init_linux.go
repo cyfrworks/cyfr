@@ -4,8 +4,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -115,13 +113,8 @@ func initMain() int {
 		logf("refusing to start: the guard: %v", err)
 		return 1
 	}
-	key, err := roleKey()
-	if err != nil {
-		logf("refusing to start: %v", err)
-		return 1
-	}
 	cmd := exec.Command(self, "keeper")
-	cmd.Env = []string{path, vm.GuestRoleKey + "=" + key}
+	cmd.Env = []string{path}
 	if p != nil {
 		cmd.Env = append(cmd.Env, vm.GuestPersonEnv+"="+strconv.FormatUint(p.pool(), 10))
 	}
@@ -354,16 +347,6 @@ func startGuard(self string, person bool) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-// roleKey is the role's key: the keeper starts a role only with one. The
-// relay reads none; it is random so nothing holds it.
-func roleKey() (string, error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
 }
 
 // keeperCgroup makes the keeper's group, bounded below the guest's memory

@@ -114,7 +114,7 @@ func run(in io.Reader, out io.Writer) error {
 	if !ok {
 		return errors.New("its secret does not read")
 	}
-	h.worker = locushomes.WorkerKey(root, h.Service)
+	h.worker = locushomes.RoleKey(root, "runtime", h.Service)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go h.dials(ctx)

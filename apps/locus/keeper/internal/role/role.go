@@ -3,20 +3,21 @@
 
 // Package role is `cyfr-locus role NAME`: a role's process, which the
 // keeper starts in a space of its own (package serve) with its channel on
-// fd 3 and its own LOCUS_<NAME>_ environment, and which holds the role's
-// key where it has one, its listener on its port and its client of the
-// keeper (package keeperclient). The runtime, builds and backends roles are served here,
-// their services the runtime, builds and backends packages'; each is a
-// role entry of its own (roles): its settings' reader, its keeper and its
-// service.
+// fd 3 and its own LOCUS_<NAME>_ environment, and which holds its listener on
+// its port and its client of the keeper (package keeperclient). It has no key
+// of its own: whoever asks it is one of the homes, each by a key the keeper has
+// for the role of that home (package homekeys). The runtime, builds and backends
+// roles are served here, their services the runtime, builds and backends
+// packages'; each is a role entry of its own (roles): its settings' reader, its
+// keeper and its service.
 //
 // The test build (the directlaunch tag) boots `cyfr-locus role runtime
-// --runner PATH --locus DIR` and `cyfr-locus role builds` without the
-// keeper's channel: its keeper is the role's direct launcher
+// --runner PATH --locus DIR` and `cyfr-locus role builds --locus DIR` without
+// the keeper's channel: its keeper is the role's direct launcher
 // (runtime.DirectLauncher, which runs the runner program at PATH as plain
-// children of the role and knows the homes by the Locus folder DIR, and
-// builds.DirectLauncher, which runs each build as one, its home under the
-// role's TMPDIR; D13), and its standard input stands for the keeper's
+// children of the role, and builds.DirectLauncher, which runs each build as
+// one, its home under the role's TMPDIR; each knows the homes by the Locus
+// folder DIR; D13), and its standard input stands for the keeper's
 // channel: the role ends when it ends, so the role ends with whatever
 // started it. The shipped binary has neither the flag nor the launchers,
 // and never reads its standard input.
@@ -56,6 +57,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/backends"
 	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
@@ -163,7 +165,7 @@ type keeperOf struct {
 }
 
 // Main is `cyfr-locus role NAME`, and in the test build `cyfr-locus role
-// runtime --runner PATH --locus DIR` or `cyfr-locus role builds`.
+// runtime --runner PATH --locus DIR` or `cyfr-locus role builds --locus DIR`.
 func Main(args []string) int {
 	var r role
 	ok := len(args) >= 1
@@ -257,28 +259,28 @@ func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log)
 	return homes.Serve, nil
 }
 
-// buildsService is the builds role's service (package builds): its request
-// key and limits from its settings, its builds on its keeper, the
+// buildsService is the builds role's service (package builds): its limits from
+// its settings, its builds on its keeper for the homes the keeper knows, the
 // answering count's bound, and a table of the nonces its listener saw.
 func buildsService(_ context.Context, s roleSettings, k keeperOf, log *Log) (serving, error) {
 	b := s.(BuildsSettings)
 	return overHTTP(builds.NewService(builds.ServiceOptions{
-		Key: b.RequestKey, TimeoutMs: uint64(b.TimeoutMs), Cap: b.MaxConcurrent, CargoSeed: b.CargoSeed,
+		Keys: homekeys.New(k.builds, ""), TimeoutMs: uint64(b.TimeoutMs), Cap: b.MaxConcurrent, CargoSeed: b.CargoSeed,
 		Keeper: k.builds, Count: count.New(int64(locusroles.Builds.Memory.Answering)),
 		Nonces: NewNonces(builderprotocol.WindowMs), Log: log,
 	}).Handler(), log), nil
 }
 
-// backendsService is the backends role's service (package backends): its
-// keys from its settings, a boot of its own, its sessions on its keeper,
-// and its answering and unread counts' bounds. Its jobs and sessions run on
-// the role's context.
-func backendsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (serving, error) {
-	b := s.(BackendsSettings)
+// backendsService is the backends role's service (package backends): a boot of
+// its own, its sessions on its keeper for the homes the keeper knows, and its
+// answering and unread counts' bounds, one home's answers within its share. Its
+// jobs and sessions run on the role's context.
+func backendsService(ctx context.Context, _ roleSettings, k keeperOf, log *Log) (serving, error) {
 	return overHTTP(backends.New(ctx, backends.Options{
-		Keys: b.Keys, Boot: backends.NewBoot(), Keeper: k.backends,
-		Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
-		Log: log,
+		Keys: homekeys.New(k.backends, ""), Boot: backends.NewBoot(), Keeper: k.backends,
+		Count:  count.Shared(int64(locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare)),
+		Unread: *locusroles.Backends.Memory.Unread,
+		Log:    log,
 	}).Handler(), log), nil
 }
 

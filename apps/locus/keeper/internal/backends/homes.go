@@ -6,15 +6,17 @@ package backends
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
-// sweepEvery is how often the role measures each capped kept home a
-// session runs in and reads the keeper's list of homes: the role's own
+// sweepEvery is how often the role measures each capped kept home of a home's
+// that a session runs in and reads the keeper's list of them: the role's own
 // cadence, which the wire does not fix (Prima's text, "Kept homes").
 const sweepEvery = 10 * time.Second
 
@@ -31,7 +33,12 @@ type home struct {
 	measure     *uint64
 	overCap     bool
 	era         uint64
+	sessions    int // how many of the table's are in it
 }
+
+// idle is whether nobody is in h and nothing of it is under way, so that it may
+// be forgotten: the keeper is asked again once it is named.
+func (h *home) idle() bool { return h.sessions == 0 && h.making == nil && !h.change }
 
 // removal is a disk's removal under way: opens of its athanor are refused
 // unavailable until it has answered.
@@ -39,8 +46,9 @@ type removal struct{}
 
 // A kept home's id belongs, this boot, to the athanor that first named it
 // in an open or a home message, until the home is retired, its disk
-// removed, or the keeper refused it to that athanor (its entry forgotten
-// while not made). Every ask of the keeper of a home names its athanor,
+// removed, the keeper refused it to that athanor (its entry forgotten
+// while not made), or it is forgotten idle (maxHomes). Every ask of the keeper of
+// a home names its athanor,
 // and the keeper refuses one whose home another athanor's disk holds;
 // another athanor's message naming a home this boot holds for one is
 // refused here, asking the keeper nothing.
@@ -49,6 +57,9 @@ type removal struct{}
 func (t *table) homeOfLocked(id, athanor string) *home {
 	h := t.homes[id]
 	if h == nil {
+		if len(t.homes) >= maxHomes {
+			maps.DeleteFunc(t.homes, func(_ string, h *home) bool { return h.idle() })
+		}
 		h = &home{id: id, athanor: athanor}
 		t.homes[id] = h
 	}
@@ -98,7 +109,7 @@ func (t *table) endHomeLocked(h *home, c cause, fx *later) []<-chan struct{} {
 
 // ————— the home message —————
 
-func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
+func (t *table) homeLocked(m *lb.Home, held *listener.Held, fx *later) (answer, <-chan answer) {
 	h := t.homes[m.HomeID]
 	if h != nil && h.athanor != m.Athanor || t.removals[m.Athanor] != nil || t.preparingLocked(m.Athanor, m.HomeID) ||
 		h != nil && (h.making != nil || h.change) {
@@ -108,7 +119,7 @@ func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
 	h.change = true
 	h.era++
 	gone := t.endHomeLocked(h, causeHome, fx)
-	return answer{}, t.job(fx, func() answer { return t.changeHome(h, m, gone) })
+	return answer{}, t.job(fx, held, func(ctx context.Context) answer { return t.changeHome(ctx, h, m, gone) })
 }
 
 // changeHome resets or retires h once every session in it is released,
@@ -116,19 +127,16 @@ func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
 // athanor's disk holds: then it is answered conflict, its entry forgotten
 // where not made. A home no disk holds is made by neither: a retirement
 // answers absent, and a reset empty, the home still not made.
-func (t *table) changeHome(h *home, m *lb.Home, gone []<-chan struct{}) answer {
-	for _, ch := range gone {
-		select {
-		case <-ch:
-		case <-t.ctx.Done():
-			return refuse("unavailable")
-		}
-	}
+func (t *table) changeHome(ctx context.Context, h *home, m *lb.Home, gone []<-chan struct{}) answer {
 	req := protocol.Request{Type: protocol.TypeHomeReset, Home: h.id, Athanor: h.athanor, AthanorMax: athanorMax(m.AthanorMemoryBytes)}
 	if m.Op == "retire" {
 		req.Type = protocol.TypeHomeRetire
 	}
-	reply, err := t.keeper.Ask(t.ctx, req)
+	var reply any
+	err := allClosed(ctx, gone)
+	if err == nil {
+		reply, err = t.keeper.Ask(ctx, req)
+	}
 	defer fatal("table.changeHome")
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -152,22 +160,22 @@ func (t *table) changeHome(h *home, m *lb.Home, gone []<-chan struct{}) answer {
 	return written(lb.WriteHome(lb.HomeAnswer{HomeID: h.id, State: "empty"}))
 }
 
-// homesList gathers every page of the keeper's list of kept homes, each
-// named with the athanor whose disk holds it: the keeper's records are the
+// homesList gathers every page of the keeper's list of the home's kept homes,
+// each named with the athanor whose disk holds it: the keeper's records are the
 // authority for that, whatever this boot's table holds.
-func (t *table) homesList() answer {
-	homes, ok := t.listHomes()
+func (t *table) homesList(ctx context.Context) answer {
+	homes, ok := t.listHomes(ctx)
 	if !ok {
 		return refuse("unavailable")
 	}
 	return written(lb.WriteHomes(lb.HomesAnswer{Homes: homes}))
 }
 
-func (t *table) listHomes() ([]lb.KeptHome, bool) {
+func (t *table) listHomes(ctx context.Context) ([]lb.KeptHome, bool) {
 	homes := []lb.KeptHome{}
 	var after *protocol.Cursor
 	for {
-		reply, err := t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypeHomeList, After: after})
+		reply, err := t.keeper.Ask(ctx, protocol.Request{Type: protocol.TypeHomeList, After: after})
 		page, ok := reply.(protocol.Homes)
 		if err != nil || !ok {
 			return nil, false
@@ -184,7 +192,7 @@ func (t *table) listHomes() ([]lb.KeptHome, bool) {
 
 // ————— a disk's removal —————
 
-func (t *table) removeDiskLocked(m *lb.RemoveDisk, fx *later) (answer, <-chan answer) {
+func (t *table) removeDiskLocked(m *lb.RemoveDisk, held *listener.Held, fx *later) (answer, <-chan answer) {
 	athanor := m.Athanor
 	if t.removals[athanor] != nil || t.preparingLocked(athanor, "") {
 		return refuse("conflict"), nil
@@ -195,12 +203,12 @@ func (t *table) removeDiskLocked(m *lb.RemoveDisk, fx *later) (answer, <-chan an
 		}
 	}
 	// Its bound is armed as it is applied, before its request waits.
-	ctx, cancel := context.WithCancel(t.ctx)
+	ctx, cancel := context.WithCancel(t.word.ctx)
 	bound := t.clock.AfterFunc(ms(lb.RemoveDiskWaitMs), cancel)
 	t.removals[athanor] = &removal{}
 	for _, own := range t.owners {
 		if own.athanor == athanor {
-			t.retireLocked(own, fx)
+			t.retireLocked(own, lb.StopGraceMs, fx)
 		}
 	}
 	var gone []<-chan struct{}
@@ -215,7 +223,7 @@ func (t *table) removeDiskLocked(m *lb.RemoveDisk, fx *later) (answer, <-chan an
 			h.era++
 		}
 	}
-	return answer{}, t.job(fx, func() answer {
+	return answer{}, t.job(fx, held, func(context.Context) answer {
 		defer cancel()
 		defer bound.Stop()
 		return t.removeDisk(ctx, athanor, gone)
@@ -225,14 +233,10 @@ func (t *table) removeDiskLocked(m *lb.RemoveDisk, fx *later) (answer, <-chan an
 // removeDisk asks the keeper to remove athanor's disk once every session
 // of it is released, all within its bound, which ends ctx.
 func (t *table) removeDisk(ctx context.Context, athanor string, gone []<-chan struct{}) answer {
-	state := ""
-	for _, ch := range gone {
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return t.removed(athanor, "")
-		}
+	if allClosed(ctx, gone) != nil {
+		return t.removed(athanor, "")
 	}
+	state := ""
 	reply, err := t.keeper.Ask(ctx, protocol.Request{Type: protocol.TypeDiskRemove, Athanor: athanor})
 	if d, ok := reply.(protocol.DiskReply); err == nil && ok && (d.State == "removed" || d.State == "removing") {
 		state = d.State
@@ -295,9 +299,9 @@ func (t *table) homeReady(s *session) bool {
 			continue
 		}
 		h.making = make(chan struct{})
-		era := h.era
+		era, ctx := h.era, t.word.ctx
 		t.mu.Unlock()
-		_, err := t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypeHomeMake, Home: h.id, Athanor: h.athanor})
+		_, err := t.keeper.Ask(ctx, protocol.Request{Type: protocol.TypeHomeMake, Home: h.id, Athanor: h.athanor})
 		t.mu.Lock()
 		close(h.making)
 		h.making = nil
@@ -337,9 +341,9 @@ func (t *table) measureBeforeSpawn(s *session) bool {
 		fx.run()
 		return false
 	}
-	era := h.era
+	era, ctx := h.era, t.word.ctx
 	t.mu.Unlock()
-	bytes, measured := t.measureHome(h.id, h.athanor)
+	bytes, measured := t.measureHome(ctx, h.id, h.athanor)
 	t.mu.Lock()
 	defer func() { t.mu.Unlock(); fx.run() }()
 	if measured && h.era == era && t.homes[h.id] == h {
@@ -352,8 +356,8 @@ func (t *table) measureBeforeSpawn(s *session) bool {
 	return t.goOnLocked(s, &fx)
 }
 
-func (t *table) measureHome(id, athanor string) (uint64, bool) {
-	reply, err := t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: athanor})
+func (t *table) measureHome(ctx context.Context, id, athanor string) (uint64, bool) {
+	reply, err := t.keeper.Ask(ctx, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: athanor})
 	m, ok := reply.(protocol.HomeMeasured)
 	if err != nil || !ok {
 		return 0, false
@@ -376,8 +380,7 @@ func (t *table) measuredLocked(h *home, bytes, cap uint64, fx *later) {
 // sweep measures each capped kept home a session runs in, and ends every
 // session whose home the keeper's list no longer shows: only a session
 // that ran in its home, of the same era, when the list was asked for, so
-// a home made since is never judged by a list taken before it. Then it is
-// set again.
+// a home made since is never judged by a list taken before it.
 func (t *table) sweep() {
 	defer fatal("table.sweep")
 	type inHome struct {
@@ -388,6 +391,7 @@ func (t *table) sweep() {
 	}
 	var running []inHome
 	t.mu.Lock()
+	ctx := t.word.ctx
 	for _, own := range t.owners {
 		for _, s := range own.sessions {
 			if h := t.homes[s.open.HomeID]; s.open.HomeID != "" && s.stage == stageRunning && h != nil && h.athanor == own.athanor {
@@ -396,43 +400,41 @@ func (t *table) sweep() {
 		}
 	}
 	t.mu.Unlock()
-	if len(running) > 0 && t.ctx.Err() == nil {
-		for _, r := range running {
-			// Asked only of a home still its athanor's at the era it was
-			// listed: one retired or changed since is no more its to ask.
-			t.mu.Lock()
-			still := r.measure && t.homes[r.h.id] == r.h && r.h.era == r.era && !r.h.change
-			t.mu.Unlock()
-			if !still {
-				continue
-			}
-			if bytes, ok := t.measureHome(r.h.id, r.h.athanor); ok {
-				var fx later
-				t.mu.Lock()
-				if r.h.era == r.era && t.homes[r.h.id] == r.h {
-					t.measuredLocked(r.h, bytes, *r.s.program.HomeMaxBytes, &fx)
-				}
-				t.mu.Unlock()
-				fx.run()
-			}
+	if len(running) == 0 || ctx.Err() != nil {
+		return
+	}
+	for _, r := range running {
+		// Asked only of a home still its athanor's at the era it was
+		// listed: one retired or changed since is no more its to ask.
+		t.mu.Lock()
+		still := r.measure && t.homes[r.h.id] == r.h && r.h.era == r.era && !r.h.change
+		t.mu.Unlock()
+		if !still {
+			continue
 		}
-		if homes, ok := t.listHomes(); ok {
-			listed := make(map[string]bool, len(homes))
-			for _, h := range homes {
-				listed[h.HomeID] = true
-			}
+		if bytes, ok := t.measureHome(ctx, r.h.id, r.h.athanor); ok {
 			var fx later
 			t.mu.Lock()
-			for _, r := range running {
-				if r.s.stage == stageRunning && r.h.era == r.era && t.homes[r.h.id] == r.h && !listed[r.h.id] {
-					t.endLocked(r.s, causeHome, lb.StopGraceMs, &fx)
-				}
+			if r.h.era == r.era && t.homes[r.h.id] == r.h {
+				t.measuredLocked(r.h, bytes, *r.s.program.HomeMaxBytes, &fx)
 			}
 			t.mu.Unlock()
 			fx.run()
 		}
 	}
-	if t.ctx.Err() == nil {
-		t.clock.AfterFunc(sweepEvery, func() { go t.sweep() })
+	if homes, ok := t.listHomes(ctx); ok {
+		listed := make(map[string]bool, len(homes))
+		for _, h := range homes {
+			listed[h.HomeID] = true
+		}
+		var fx later
+		t.mu.Lock()
+		for _, r := range running {
+			if r.s.stage == stageRunning && r.h.era == r.era && t.homes[r.h.id] == r.h && !listed[r.h.id] {
+				t.endLocked(r.s, causeHome, lb.StopGraceMs, &fx)
+			}
+		}
+		t.mu.Unlock()
+		fx.run()
 	}
 }

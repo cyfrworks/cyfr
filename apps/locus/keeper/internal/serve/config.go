@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package serve is `cyfr-locus serve`: it checks its own privileges, starts
-// a process for each role whose key it is given, and for the one that serves
-// homes where it is given their folder, each in a space of its own
+// a process for each role where the homes it runs for have their folder, or
+// where it is given none to run for, each in a space of its own
 // with a socketpair on fd 3, and answers each role's requests (package
 // protocol) on that role's channel by starting, signalling and retiring
 // processes under the uids of that role's pool.
@@ -49,8 +49,8 @@ type Config struct {
 	// keeps no homes.
 	Kept *home.Kept
 	// Locus is the folder this Locus has with the homes it runs for
-	// (package locushomes), "" for a keeper none of whose roles serves
-	// homes. The keeper alone reads it: no space has it.
+	// (package locushomes), "" for a keeper that runs for no home, as a
+	// person's VM's does. The keeper alone reads it: no space has it.
 	Locus locushomes.Folder
 	// Guard is the socket of the island's egress guard's control (package
 	// guard), which routes every role's space.
@@ -71,10 +71,10 @@ type Config struct {
 	Checkpoints string
 }
 
-// RoleSpec is one --role: a process the keeper starts when its key is set,
-// or, for the one that serves homes (Homes, from --homes), when the homes'
-// folder is there, under its own uid, which is its gid, listening on its port in its space,
-// whose spawns draw from its one pool. Private gives its route the guard's
+// RoleSpec is one --role: a process the keeper starts (Config.Starts) under its
+// own uid, which is its gid, listening on its port in its space, whose spawns
+// draw from its one pool. Homes, from --homes, makes it the one role that homes
+// make their streams to. Private gives its route the guard's
 // private reach; Kept makes it the one role whose sessions keep homes;
 // Floor the one role whose runners the warm floor keeps, whose spawns'
 // groups are in work beside rest (package cgroup). Self, from
@@ -91,10 +91,6 @@ type RoleSpec struct {
 	Self    bool
 	Homes   bool
 }
-
-// KeyEnv is the variable of the key of a role that has one: the keeper
-// starts it only when its environment holds it, not empty.
-func (r RoleSpec) KeyEnv() string { return r.envPrefix() + "KEY" }
 
 // envPrefix is the prefix of every variable of the role's.
 func (r RoleSpec) envPrefix() string { return "LOCUS_" + strings.ToUpper(r.Name) + "_" }
@@ -580,10 +576,10 @@ const (
 
 // RoleEnviron is a role process's whole environment, built from nothing:
 // imageEnv's variables as environ has them, every variable of the role's
-// own (LOCUS_<NAME>_…, its key among them where it has one) but its processors and, for the
-// floor's role, its runners', every LOCUS_LOG_ variable, HOME naming its
-// run folder, ChannelEnv naming its channel socket and RunDirEnv its run
-// folder. No other role's variable reaches it.
+// own (LOCUS_<NAME>_…) but its processors and, for the floor's role, its
+// runners', every LOCUS_LOG_ variable, HOME naming its run folder, ChannelEnv
+// naming its channel socket and RunDirEnv its run folder. No other role's
+// variable reaches it.
 func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[string]string {
 	env := map[string]string{}
 	for _, kv := range environ {
@@ -603,20 +599,10 @@ func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[strin
 	return env
 }
 
-// Starts reports whether the keeper starts r: the role that serves homes
-// where their folder is there, and any other where environ holds its key,
-// not empty.
-func (c Config) Starts(environ []string, r RoleSpec) bool {
-	if r.Homes {
-		return c.Locus.Serves()
-	}
-	for _, kv := range environ {
-		if name, value, _ := strings.Cut(kv, "="); name == r.KeyEnv() && value != "" {
-			return true
-		}
-	}
-	return false
-}
+// Starts reports whether the keeper starts its roles: every one, once the folder
+// that homes have their files in is there, and none before; a keeper given no
+// such folder starts them all.
+func (c Config) Starts() bool { return c.Locus == "" || c.Locus.Serves() }
 
 var (
 	cpusPattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)

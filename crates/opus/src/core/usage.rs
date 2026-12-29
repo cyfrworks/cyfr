@@ -85,6 +85,20 @@ impl Days {
     }
 }
 
+/// The home and the athanor that `wire` says a counter is of.
+fn whose(wire: &str) -> Option<(HomeId, AthanorId)> {
+    let (home, athanor) = instance::decode(wire).ok()?;
+    Some((home, AthanorId::parse(athanor).ok()?))
+}
+
+/// Whether `counter` is one that `home` may be told of: an athanor's that says
+/// it is `home`'s, or nobody's. Whoever tells it any other tells homes of each
+/// other.
+pub(crate) fn is_told(counter: &Counter, home: HomeId) -> bool {
+    let of = |wire: &str| whose(wire).is_some_and(|(of, _)| of == home);
+    counter.athanor.as_deref().is_none_or(of)
+}
+
 /// What `home` keeps of `counter`, if it is of some work of an athanor that
 /// says it is `home`'s, on one of `days`, and of anything that comes to an
 /// amount. Whether the home has that athanor is its own to look up.
@@ -93,10 +107,10 @@ pub(crate) fn kept(counter: &Counter, home: HomeId, days: Days) -> Option<Use> {
     if counter.kind == HolderKind::Warm {
         return None;
     }
-    let (of, athanor) = instance::decode(counter.athanor.as_deref()?).ok()?;
+    let (of, athanor) = whose(counter.athanor.as_deref()?)?;
     let amount = counter.mib_ms / 1_000;
     (of == home && amount > 0).then_some(Use {
-        athanor: AthanorId::parse(athanor).ok()?,
+        athanor,
         day: days.find(counter.day)?,
         kind: counter.kind,
         subject: counter.subject.clone().unwrap_or_default(),
@@ -189,7 +203,7 @@ mod tests {
         let of = |change: &dyn Fn(&mut Counter)| {
             let mut counter = counter(home(1), HolderKind::Run);
             change(&mut counter);
-            kept(&counter, home(1), days)
+            (is_told(&counter, home(1)), kept(&counter, home(1), days))
         };
         let mine = Use {
             athanor: AthanorId::mint(1, [3; 10]),
@@ -198,25 +212,28 @@ mod tests {
             subject: String::new(),
             amount: 5,
         };
-        assert_eq!(of(&|_| {}), Some(mine));
-        for (why, change) in [
+        assert_eq!(of(&|_| {}), (true, Some(mine)));
+        for (why, told, change) in [
             (
                 "another home's",
+                false,
                 &(|it: &mut Counter| {
                     it.athanor = counter(home(2), HolderKind::Run).athanor;
                 }) as &dyn Fn(&mut Counter),
             ),
-            ("nobody's", &|it| it.athanor = None),
-            ("an athanor of no home", &|it| {
+            ("nobody's", true, &|it| it.athanor = None),
+            ("an athanor of no home", false, &|it| {
                 it.athanor = Some(AthanorId::mint(1, [3; 10]).to_string());
             }),
-            ("something else of this home", &|it| {
+            ("something else of this home", false, &|it| {
                 it.athanor = Some(format!("{}/thr_1", home(1)));
             }),
-            ("a runner that waits", &|it| it.kind = HolderKind::Warm),
-            ("under a whole amount", &|it| it.mib_ms = 999),
+            ("a runner that waits", true, &|it| {
+                (it.athanor, it.kind) = (None, HolderKind::Warm);
+            }),
+            ("under a whole amount", true, &|it| it.mib_ms = 999),
         ] {
-            assert_eq!(of(change), None, "{why}");
+            assert_eq!(of(change), (told, None), "{why}");
         }
     }
 

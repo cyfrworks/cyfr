@@ -26,10 +26,16 @@ PIDS = {"runtime": 41, "builds": 42, "backends": 43}
 
 class Stand:
     """A container whose role processes `PIDS` and itself (`self`) each have namespaces of their own; `unread`'s
-    readlink prints nothing for every link, and `failed`'s exits 1."""
+    readlink prints nothing for every link, and `failed`'s exits 1. `told` is what more a role's environment holds."""
+
+    told = {}
 
     def __init__(self, unread=None, failed=None):
         self.unread, self.failed = unread, failed
+        self.home = roles.imagesuite.Home()
+
+    def observe(self, command):
+        return self.exec(command)
 
     def exec(self, command):
         name = next((name for name, pid in PIDS.items() if re.search(rf"/proc/{pid}\b", command)), "container")
@@ -40,6 +46,8 @@ class Stand:
             out = "" if name == self.unread else "".join(f"{ns}:[40265{pid}{i}]\n" for i, ns in enumerate(roles.NAMESPACES))
         elif command.startswith("stat -c"):
             out = str(roles.ROLES[name]["uid"])
+        elif "/environ" in command:
+            out = f"LANG=C\nKEEPER_RUN_DIR={roles.ROLES[name]['run_dir']}\n" + self.told.get(name, "")
         elif command.startswith("awk "):
             out = f"00000000:{roles.ROLES[name]['port']:04X}"
         elif command.startswith("cat ") and "mountinfo" in command:
@@ -62,6 +70,18 @@ class Apart(unittest.TestCase):
         with self.assertRaises(SystemExit) as failed:
             roles.test_apart(Stand(failed="runtime"), PIDS)
         self.assertIn("the namespaces of 41 exited 1", str(failed.exception.code))
+
+
+    def test_a_word_of_the_home_in_a_roles_environment_fails(self):
+        for word in ("secret", "key"):
+            with self.subTest(word=word):
+                stand = Stand()
+                secret, key = stand.home.unseen("backends")
+                stand.told = {"builds": f"LOCUS_BUILDS_X={secret if word == 'secret' else key}\n"}
+                with self.assertRaises(SystemExit) as failed:
+                    roles.test_apart(stand, PIDS)
+                self.assertIn("with no secret or key of the home's", str(failed.exception.code))
+                self.assertNotIn(secret, str(failed.exception.code))
 
 
 class Bounds:
@@ -108,7 +128,7 @@ class Reach(unittest.TestCase):
     nothing of its own read nothing of the others' either."""
 
     def got(self, **change):
-        got = {"own": "listed", "cmdlines": "3", "environ": "12", "ipc_headers": "3", "roles": "0", "keys": "0", "ipc": "0",
+        got = {"own": "listed", "cmdlines": "3", "environ": "12", "ipc_headers": "3", "roles": "0", "settings": "0", "ipc": "0",
                **{f"path {p}": "refused" for p in [r["run_dir"] for r in roles.ROLES.values()]
                   + [r["home_root"] for r in roles.ROLES.values()] + [roles.ROLES["backends"]["kept_root"]]},
                **{f"port {r['port']}": "refused" for r in roles.ROLES.values()}}

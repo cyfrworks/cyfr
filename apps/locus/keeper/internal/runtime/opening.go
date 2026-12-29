@@ -11,8 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
@@ -70,7 +69,7 @@ type Opening struct {
 // timed on clock, since the machine started where that is nil.
 func NewOpening(ctx context.Context, home string, of locusstream.Opening, worker macenvelope.Key, clock func() time.Duration) *Opening {
 	if clock == nil {
-		clock = sinceStart
+		clock = homekeys.SinceStart
 	}
 	o := &Opening{
 		Home: home, Of: of, worker: worker, seal: workerauth.DispatchSealKey(worker),
@@ -79,17 +78,6 @@ func NewOpening(ctx context.Context, home string, of locusstream.Opening, worker
 	}
 	o.ctx, o.end = context.WithCancel(ctx)
 	return o
-}
-
-// sinceStart is the time since the machine started, which goes on while it
-// sleeps: a home whose lease of its file ran out meanwhile is not taken for
-// one that was just heard.
-func sinceStart() time.Duration {
-	var t unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &t); err != nil {
-		panic(err)
-	}
-	return time.Duration(t.Nano())
 }
 
 // Ended is whether the opening is over.

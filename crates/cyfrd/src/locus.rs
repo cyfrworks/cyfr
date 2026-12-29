@@ -10,6 +10,7 @@
 
 use std::fs::File;
 use std::io::{self, Read as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,6 +18,7 @@ use opus::ports::{DialedLocus, LocusDial, NoLocus};
 use prima::locus::identity::{Identities, MAX_BYTES};
 use prima::locus::stream::{ALPN, EXPORTER};
 use prima::task::BoxFuture;
+use rustix::fs::OFlags;
 use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls13_signature};
@@ -127,7 +129,17 @@ impl Dial {
     fn identities(&self) -> Result<Identities, String> {
         let read = || {
             let mut text = Vec::new();
-            let file = File::open(&self.identities)?;
+            // It is opened as itself: no link leads elsewhere, and nothing that
+            // is no regular file is waited for.
+            let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+            let mut opens = File::options();
+            let file = opens
+                .read(true)
+                .custom_flags(flags.bits().cast_signed())
+                .open(&self.identities)?;
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::other("it is no regular file"));
+            }
             file.take(MAX_BYTES as u64 + 1).read_to_end(&mut text)?;
             Ok::<_, io::Error>(text)
         };

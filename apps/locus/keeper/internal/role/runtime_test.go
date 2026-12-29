@@ -24,10 +24,10 @@ import (
 // the keeper answers its runner pool's size and who this Locus is, and a
 // keeper that never answers ends the boot.
 
-// playKeeper answers, on the keeper's end of a role's channel, each ask of
-// the runner pool's size with size, and who this Locus is and what its homes
-// are known by from folder, and nothing else.
-func playKeeper(t *testing.T, keeper net.Conn, size int, folder locushomes.Folder) {
+// playKeeper answers, on the keeper's end of the channel of the role of that
+// name, each ask of its pool's size with size, and who this Locus is and what
+// its homes are known by from folder, and nothing else.
+func playKeeper(t *testing.T, role string, keeper net.Conn, size int, folder locushomes.Folder) {
 	t.Helper()
 	id, err := folder.Identity()
 	if err != nil {
@@ -49,7 +49,7 @@ func playKeeper(t *testing.T, keeper net.Conn, size int, folder locushomes.Folde
 			case protocol.TypePool:
 				reply = protocol.NewPoolReply(req.ID, req.Pool, size, size, 0)
 			case protocol.TypeIdentity, protocol.TypeHomeKey:
-				reply, _ = protocol.HomesReply(folder, id, req)
+				reply, _ = protocol.HomesReply(folder, id, role, req)
 			default:
 				continue
 			}
@@ -71,7 +71,7 @@ func TestTheRuntimeRoleServesTheHomesTheKeeperKnows(t *testing.T) {
 	folder := locushomes.Folder(t.TempDir())
 	home := runtimetest.Start(t)
 	home.Known(folder)
-	playKeeper(t, keeper, 2, folder)
+	playKeeper(t, "runtime", keeper, 2, folder)
 	role := start(t, roleEnv(t, name, nil), "runtime", theirs)
 	address := "127.0.0.1:" + port(t, role.ready)
 	status := statusOf(t, home, address, folder)

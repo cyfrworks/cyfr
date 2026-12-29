@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::testkit::{Clock, clock, opening_with_domains};
+use arca::testkit::{Clock, clock, opening_of};
 use arca::{
     AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev, WallTime,
     WriteTx,
@@ -1284,6 +1284,8 @@ pub async fn forget(sanctum: &Sanctum) -> usize {
 /// What a test's Sanctum is given. Each part does nothing until the test
 /// puts its own in its place.
 pub struct Parts {
+    /// The usual one, until a test has more than that.
+    pub home: prima::HomeId,
     pub clock: Clock,
     /// The domains whose tables the test's home has beside Sanctum's own, in
     /// layer order.
@@ -1311,6 +1313,7 @@ pub struct Parts {
 impl Default for Parts {
     fn default() -> Self {
         Self {
+            home: arca::testkit::home(),
             clock: clock(),
             domains: Vec::new(),
             catalog: crate::ops::declare(Catalog::default()),
@@ -1361,7 +1364,7 @@ impl Parts {
     }
 
     fn assemble(self, judge: Box<dyn Judge>) -> Sanctum {
-        let opening = opening_with_domains(&self.clock, &self.domains());
+        let opening = opening_of(self.home, &self.clock, &self.domains());
         let base = Foundation::new(opening.store, opening.cap);
         Sanctum::assemble(base, judge, self.ports())
     }

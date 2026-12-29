@@ -37,7 +37,7 @@ func newOwnerRig(t *testing.T, g given) *ownerRig {
 	v := loadVectors(t)
 	r := newRig(t, v, g)
 	root, _ := macenvelope.DecodeRoot(v.KeyHex)
-	o := &ownerRig{rig: r, c: &backendstest.Client{Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
+	o := &ownerRig{rig: r, c: &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
 		Now: func() int64 { return r.clock.Now().UnixMilli() }}}
 	t.Cleanup(o.wg.Wait) // before the role's own cleanup, which ends its server
 	return o
@@ -134,7 +134,7 @@ type holdingKeeper struct {
 
 func holding(r *rig, kind string) *holdingKeeper {
 	k := &holdingKeeper{Keeper: r.keeper, kind: kind, entered: make(chan struct{}), proceed: make(chan struct{})}
-	r.svc.t.keeper = k
+	r.asked.Keeper = k
 	return k
 }
 
@@ -261,23 +261,24 @@ func TestOnlyALifetimesIDIsKeptOfSessionsOpenedAndReleased(t *testing.T) {
 	}
 	r.c.Sync(t, r.c.Owner("ath_a", "mcp_a", versions+1), 60_000, 600_000, program("scratch", nil),
 		map[string]map[string]string{"fetch": {"API_TOKEN": canary}})
-	tab := r.svc.t
+	tab := r.table(t)
 	tab.mu.Lock()
-	lifetimes, owners, live := len(tab.lifetimes), len(tab.owners), len(tab.live)
-	for _, lt := range tab.lifetimes {
-		if lt.s != nil || !lt.over {
-			t.Errorf("a lifetime's record holds its session (over %v)", lt.over)
-			break
-		}
+	lifetimes, spent, owners, live := len(tab.lifetimes), len(tab.spent.of), len(tab.owners), len(tab.live)
+	var weight int64
+	for _, own := range tab.owners {
+		weight += own.weigh()
+	}
+	if tab.kept != weight {
+		t.Errorf("the definitions of %d owners are held as %d bytes, not %d", owners, tab.kept, weight)
 	}
 	tab.mu.Unlock()
 	b := r.svc.bufs
 	b.mu.Lock()
 	outs, total := len(b.outs), b.total
 	b.mu.Unlock()
-	if lifetimes != versions || owners != 1 || live != 0 || outs != 0 || total != 0 {
-		t.Fatalf("after %d versions each of one session: %d lifetimes, %d owners, %d live, %d outputs holding %d bytes",
-			versions, lifetimes, owners, live, outs, total)
+	if lifetimes != 0 || spent != versions || owners != 1 || live != 0 || outs != 0 || total != 0 {
+		t.Fatalf("after %d versions each of one session: %d lifetimes, %d spent, %d owners, %d live, %d outputs holding %d bytes",
+			versions, lifetimes, spent, owners, live, outs, total)
 	}
 	spawns := r.keeper.saw()["spawns"]
 	if a := r.openOf(t, r.c.Owner("ath_a", "mcp_a", 1), 1, nil); a.Code() != "stale_epoch" || r.keeper.saw()["spawns"] != spawns {
@@ -364,9 +365,9 @@ func TestTheSweepMeasuresNoHomeRetiredSinceItListedIt(t *testing.T) {
 	r.open(t, o, 1, map[string]any{"home_id": "home_one"})
 	id := r.open(t, o, 2, map[string]any{"home_id": "home_two", "key": "k2"})
 	k := &measuring{Keeper: r.keeper, held: "home_one", entered: make(chan struct{}), proceed: make(chan struct{})}
-	r.svc.t.keeper = k
+	r.asked.Keeper = k
 	swept := make(chan struct{})
-	go func() { defer close(swept); r.svc.t.sweep() }()
+	go func() { defer close(swept); r.table(t).sweep() }()
 	<-k.entered
 	r.process(t, "end", process{Session: id, Released: true})
 	if a := r.c.Control(t, "home", map[string]any{"op": "retire", "athanor": o.Athanor, "home_id": "home_two"}); a.Body["state"] != "absent" {
@@ -451,12 +452,12 @@ func TestTheSweepEndsOnlySessionsThatRanWhenItAskedForTheList(t *testing.T) {
 	r.open(t, o, 1, map[string]any{"home_id": "vlt_one"})
 	k := holding(r.rig, "home_list")
 	swept := make(chan struct{})
-	go func() { r.svc.t.sweep(); close(swept) }()
+	go func() { r.table(t).sweep(); close(swept) }()
 	<-k.entered
 	second := r.open(t, o, 2, map[string]any{"home_id": "vlt_two", "key": "k2"})
 	close(k.proceed)
 	<-swept
-	tab := r.svc.t
+	tab := r.table(t)
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	for _, s := range tab.owners[route{o.Athanor, o.Server}].sessions {
@@ -499,7 +500,7 @@ func TestARetiredOwnerLeavesNothingOnceItsSessionsAreReleased(t *testing.T) {
 		Signal *string `json:"signal"`
 		Memory *string `json:"memory"`
 	}{Code: ptr(0)}, Released: true})
-	tab := r.svc.t
+	tab := r.table(t)
 	tab.mu.Lock()
 	own := tab.owners[route{o.Athanor, o.Server}]
 	gone, out := weak.Make(own), weak.Make(own.sessions[0].out)
@@ -518,10 +519,9 @@ func TestARetiredOwnerLeavesNothingOnceItsSessionsAreReleased(t *testing.T) {
 		t.Errorf("the unread count still holds %d outputs, %d bytes", outs, total)
 	}
 	tab.mu.Lock()
-	for _, lt := range tab.lifetimes {
-		if lt.s != nil || !lt.over {
-			t.Errorf("a lifetime of the retired owner holds its session (over %v)", lt.over)
-		}
+	if len(tab.lifetimes) != 0 || len(tab.spent.of) != 2 || tab.kept != 0 {
+		t.Errorf("of a retired owner of two lifetimes %d are held with their sessions, %d as spent, and %d bytes of its definition",
+			len(tab.lifetimes), len(tab.spent.of), tab.kept)
 	}
 	tab.mu.Unlock()
 	for i := 0; i < 10 && (gone.Value() != nil || out.Value() != nil); i++ {
@@ -537,7 +537,7 @@ func TestASessionsIDIsMintedOutsideTheTablesLock(t *testing.T) {
 	r := newOwnerRig(t, given{})
 	o := r.c.Owner("ath_a", "mcp_a", 1)
 	r.sync(t, o, 600_000, program("scratch", nil))
-	tab := r.svc.t
+	tab := r.table(t)
 	mint := tab.mintID
 	locked := make(chan bool, 1)
 	tab.mintID = func() string {
@@ -562,12 +562,13 @@ func TestAPacksRequestWhoseCallerLeftStopsWaiting(t *testing.T) {
 	r.sync(t, o, 600_000, program("scratch", map[string]any{"packs": true}))
 	k := holding(r.rig, "packs_hold")
 	defer close(k.proceed)
+	tab := r.table(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.svc.t.packs(ctx, lb.Invoke{Owner: o}, &lb.PacksHold{Program: "fetch", Mode: "run", Key: "k",
-			Lifetime: r.c.Lifetime(1), Digest: "sha256:" + strings.Repeat("a", 64)})
+		tab.packs(ctx, tab.goesBy(), lb.Invoke{Owner: o}, &lb.PacksHold{Program: "fetch", Mode: "run", Key: "k",
+			Lifetime: r.c.Lifetime(1), Digest: "sha256:" + strings.Repeat("a", 64)}, nil)
 	}()
 	<-k.entered
 	cancel()
@@ -601,7 +602,7 @@ func TestAHomeChangeAsksTheKeeperForItsAthanorAndMakesNothingFirst(t *testing.T)
 	r.keeper.mu.Lock()
 	asks := strings.Join(r.keeper.homeAsks, ", ")
 	r.keeper.mu.Unlock()
-	if want := "home_reset vlt_one ath_a, home_reset vlt_one ath_a, home_reset vlt_one ath_b 1073741824"; asks != want {
+	if want := strings.ReplaceAll("home_reset vlt_one @/ath_a, home_reset vlt_one @/ath_a, home_reset vlt_one @/ath_b 1073741824", "@", vectorHome); asks != want {
 		t.Fatalf("the keeper was asked %q, not %q", asks, want)
 	}
 }

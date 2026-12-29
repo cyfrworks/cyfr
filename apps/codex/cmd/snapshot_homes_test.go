@@ -85,9 +85,14 @@ func keptFile(t *testing.T, volume, rel, content string) {
 	}
 }
 
-// signIn is a program's sign-in in its person's kept folder, as the
-// keeper lays a folder disk out (apps/locus/keeper/internal/home/disk.go).
-const signIn = "0a1b/programs/mcp_1/.config/sign-in"
+// keptHome is the folder that a home's people have their folders in on the
+// kept-homes volume, by the home's id, and signIn a program's sign-in in its
+// person's kept folder, as the keeper lays a folder disk out
+// (apps/locus/keeper/internal/home/disk.go).
+const (
+	keptHome = servedHome + "/"
+	signIn   = keptHome + "0a1b/programs/mcp_1/.config/sign-in"
+)
 
 // A restore brings the folders programs keep back as the snapshot took
 // them: the update's snapshot holds them (its part homes), and after the
@@ -100,7 +105,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
 		volume = s.addLocus()
 		keptFile(t, volume, signIn, "token-of-the-program")
-		keptFile(t, volume, ".disks/0a1b.json", `{"athanor":"a","form":"directory","uid":40001,"homes":["mcp_1"]}`)
+		keptFile(t, volume, keptHome+".disks/0a1b.json", `{"athanor":"a","form":"directory","uid":40001,"homes":["mcp_1"]}`)
 	})
 	snap, err := readSnapshot(r.dir)
 	if err != nil {
@@ -109,7 +114,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	if !snap.parts["homes"] {
 		t.Fatalf("the update's snapshot holds no folders programs keep: %v", snap.manifest.Parts)
 	}
-	if err := os.RemoveAll(filepath.Join(volume, "0a1b")); err != nil {
+	if err := os.RemoveAll(filepath.Join(volume, keptHome, "0a1b")); err != nil {
 		t.Fatal(err)
 	}
 	keptFile(t, volume, "since/written", "after the snapshot")
@@ -128,7 +133,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(volume, filepath.FromSlash(signIn))); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the program's sign-in is %v (%v), want mode 0600", info, err)
 	}
-	if got := read(t, filepath.Join(volume, ".disks", "0a1b.json")); !strings.Contains(got, `"uid":40001`) {
+	if got := read(t, filepath.Join(volume, keptHome, ".disks", "0a1b.json")); !strings.Contains(got, `"uid":40001`) {
 		t.Errorf("the keeper's record reads %q after the restore", got)
 	}
 	if _, err := os.Lstat(filepath.Join(volume, "since")); !os.IsNotExist(err) {
@@ -202,28 +207,28 @@ func TestTheReadsOfTheFoldersProgramsKeepMountThemAloneReadOnly(t *testing.T) {
 	}
 }
 
-// longFolder is a person's folder on the kept-homes volume that the
-// keeper's record names, with the record.
-func longFolder(t *testing.T, volume, athanor string) string {
+// longFolder is a person's folder on the kept-homes volume, in home there,
+// that the keeper's record names, with the record.
+func longFolder(t *testing.T, volume, home, athanor string) string {
 	t.Helper()
 	sum := sha256.Sum256([]byte(athanor))
 	folder := hex.EncodeToString(sum[:])
-	keptFile(t, volume, ".disks/"+folder+".json", `{"athanor":`+strconv.Quote(athanor)+`,"form":"directory","uid":40001,"homes":["mcp_1"]}`)
-	return folder
+	keptFile(t, volume, home+".disks/"+folder+".json", `{"athanor":`+strconv.Quote(athanor)+`,"form":"directory","uid":40001,"homes":["mcp_1"]}`)
+	return home + folder
 }
 
-// longScenario is a backup scenario whose person's kept folder, named by
-// the keeper's record, holds a name past keptNameMax, set low here, with
-// late the search before the stop finding nothing, as one run before the
-// name was made.
-func longScenario(t *testing.T, late bool) (*updateScenario, string) {
+// longScenario is a backup scenario whose person's kept folder, in home on
+// the volume and named by the keeper's record, holds a name past keptNameMax,
+// set low here, with late the search before the stop finding nothing, as one
+// run before the name was made.
+func longScenario(t *testing.T, home string, late bool) (*updateScenario, string) {
 	t.Helper()
 	saved := keptNameMax
 	t.Cleanup(func() { keptNameMax = saved })
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.backupScaffold()
 	volume := s.addLocus()
-	folder := longFolder(t, volume, "athanor-of-the-person")
+	folder := longFolder(t, volume, home, "athanor-of-the-person")
 	atLimit := folder + "/work/at-the-limit"
 	keptNameMax = len("./" + atLimit)
 	keptFile(t, volume, atLimit, "kept")
@@ -252,7 +257,7 @@ func (s *updateScenario) noPartialSnapshot() {
 // keeper's record and what to do, never the name; a name at the limit is
 // taken.
 func TestABackupRefusesANameTooLongBeforeTheStop(t *testing.T) {
-	s, folder := longScenario(t, false)
+	s, folder := longScenario(t, keptHome, false)
 	out, err := s.backup()
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")+"; nothing was stopped or changed") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
@@ -274,7 +279,7 @@ func TestABackupRefusesANameTooLongBeforeTheStop(t *testing.T) {
 // refused by the search after the stop, the authority, before any part is
 // read: no partial snapshot, and the stack runs again.
 func TestABackupRefusesANameTooLongAfterTheStopAndStartsTheStackAgain(t *testing.T) {
-	s, _ := longScenario(t, true)
+	s, _ := longScenario(t, keptHome, true)
 	out, err := s.backup()
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")) || !strings.Contains(err.Error(), "The stack was started again") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
@@ -283,22 +288,48 @@ func TestABackupRefusesANameTooLongAfterTheStopAndStartsTheStackAgain(t *testing
 }
 
 // cyfr update refuses the same name before the stop, stopping nothing and
-// writing nothing.
+// writing nothing, and says whose folder it is where the release it leaves has
+// the person's folder in no home's too.
 func TestAnUpdateRefusesANameTooLongBeforeTheStop(t *testing.T) {
-	s, _ := longScenario(t, false)
-	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; nothing was stopped or changed") {
-		t.Fatalf("cyfr update answered %v\n%s", err, out)
+	for name, home := range map[string]string{"in their home's folder": keptHome, "in no home's": ""} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := longScenario(t, home, false)
+			out, err := s.run(context.Background())
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; nothing was stopped or changed") {
+				t.Fatalf("cyfr update answered %v\n%s", err, out)
+			}
+			s.nothingStopped()
+			s.noBackups()
+			s.composeUnchanged()
+		})
 	}
-	s.nothingStopped()
-	s.noBackups()
-	s.composeUnchanged()
+}
+
+// A person's folder is told from the name of what is in it, and nothing else on
+// the volume is one's.
+func TestAPersonsFolderIsToldByItsPlace(t *testing.T) {
+	person := strings.Repeat("0a", 32)
+	for rel, want := range map[string]string{
+		keptHome + person:                         keptHome + person,
+		keptHome + person + "/work/a":             keptHome + person,
+		person + "/programs/mcp_1":                person,
+		keptHome + person + ".img":                "",
+		keptHome + ".packs/" + person + "/a":      "",
+		keptHome + "work/" + person:               "",
+		"ABCDEFGHIJKLMNOP/" + person + "/work":    "",
+		"../" + person + "/work":                  "",
+		keptHome + strings.ToUpper(person) + "/a": "",
+	} {
+		if got := keptFolder(rel); got != want {
+			t.Errorf("%s is in %q, want %q", rel, got, want)
+		}
+	}
 }
 
 // cyfr update refused after the stop starts the old stack it stopped and
 // says nothing was changed, with no partial snapshot.
 func TestAnUpdateRefusedAfterTheStopStartsTheOldStackAgain(t *testing.T) {
-	s, _ := longScenario(t, true)
+	s, _ := longScenario(t, keptHome, true)
 	out, err := s.run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; no snapshot directory was made, and nothing was changed") ||
 		!strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
@@ -533,10 +564,10 @@ func TestARefusalSaysNoAthanorAnEditedRecordChose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			keptFile(t, volume, ".disks/"+folder+".json", `{"athanor":`+string(name)+`,"form":"directory","uid":40001,"homes":["mcp_1"]`+strings.Repeat(" ", c.pad)+`}`)
+			keptFile(t, volume, keptHome+".disks/"+folder+".json", `{"athanor":`+string(name)+`,"form":"directory","uid":40001,"homes":["mcp_1"]`+strings.Repeat(" ", c.pad)+`}`)
 			// The limit just takes the record's own name.
-			keptNameMax = len("./.disks/" + folder + ".json")
-			keptFile(t, volume, folder+"/work/past-the-limit-name", "kept")
+			keptNameMax = len("./" + keptHome + ".disks/" + folder + ".json")
+			keptFile(t, volume, keptHome+folder+"/work/past-the-limit-name", "kept")
 			out, err := s.backup()
 			if err == nil || !strings.Contains(err.Error(), "a path too long for a restore to put back, in a folder the keeper has no record of;") {
 				t.Fatalf("cyfr backup answered %.400v\n%.400s", err, out)

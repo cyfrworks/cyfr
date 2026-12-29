@@ -9,20 +9,18 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read as _;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::ops::RangeInclusive;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use arca::Replica;
-use opus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy};
+use opus::EgressPolicy;
 use prima::digest::decode_hex;
 use prima::identity::grammar::{Address, Home};
 use prima::json::{self, Members, Value};
 use prima::link::LinkSecret;
-use prima::locus::envelope;
 use prima::locus::worker::Root;
-use prima::mac::Key;
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::secret::Secret;
 use prima::{HomeId, Ingress};
@@ -166,16 +164,17 @@ pub(crate) struct Description {
     pub(crate) locus: Option<Locus>,
 }
 
-/// Where a home's Locus is, and what the two know each other by.
+/// Where a home's Locus is, each role of it at a host and a port, and what the
+/// two know each other by.
 pub(crate) struct Locus {
-    /// Where its runtime listens: a host and a port.
+    /// Where its runtime listens.
     pub(crate) address: String,
     pub(crate) service: String,
     /// The file that says whom the home takes for it.
     pub(crate) identities: PathBuf,
     pub(crate) root: Root,
-    pub(crate) builds: Option<BuildsEndpoint>,
-    pub(crate) backends: Option<BackendsEndpoint>,
+    pub(crate) builds: Option<String>,
+    pub(crate) backends: Option<String>,
 }
 
 fn refused(why: impl Into<String>) -> Stop {
@@ -272,27 +271,22 @@ fn socket_address(value: Value) -> Option<SocketAddr> {
     text(value)?.parse().ok()
 }
 
-/// A host and a port, and nothing more of an address.
+/// Where something listens, by its name or its address, and nothing more: no
+/// scheme before it, nobody it is asked as, and no path after it.
 fn host_and_port(value: Value) -> Option<String> {
-    let text = text(value).filter(|text| !text.contains('@'))?;
-    let port = text.rsplit_once(':')?.1.parse::<u16>().ok()?;
-    let url = format!("http://{text}");
-    (port > 0 && envelope::base_url(&url) == Some(&url)).then_some(text)
-}
-
-/// The base address of a service of the island's, which is reached in the
-/// clear: a host and perhaps a port, and nobody it is asked as.
-fn in_the_clear(value: Value) -> Option<String> {
-    let url = text(value).filter(|url| !url.contains('@'))?;
-    envelope::base_url(&url)?
-        .starts_with("http://")
-        .then_some(url)
-}
-
-/// What two hold alike, as 32 bytes in hex.
-fn key(value: Value) -> Option<Key> {
-    let secret = Secret::new(text(value)?);
-    decode_hex::<32>(secret.expose_secret()).map(Secret::new)
+    let text = text(value)?;
+    let (host, port) = text.rsplit_once(':')?;
+    let is_port =
+        port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|port| port > 0);
+    let is_named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    let is_host = match host.strip_prefix('[') {
+        Some(rest) => {
+            let inside = rest.strip_suffix(']')?;
+            inside.parse::<Ipv6Addr>().is_ok()
+        }
+        None => !host.is_empty() && host.bytes().all(is_named),
+    };
+    (is_host && is_port).then_some(text)
 }
 
 /// A host's name as a browser says it: in lower case, with no port.
@@ -343,8 +337,7 @@ const PATH: &str = "is not a path from the root";
 const SOCKET: &str = "is not a path from the root, of 107 bytes at the most";
 const ADDRESS: &str = "is not an address and a port";
 const DESCRIPTOR: &str = "is not a descriptor's number";
-const URL: &str = "is not an http address";
-const KEY: &str = "is not 32 bytes in hex";
+const HOST_AND_PORT: &str = "is not a host and a port";
 
 /// Certificates in PEM, one at least in each.
 fn roots(value: Value) -> Option<Vec<String>> {
@@ -806,53 +799,34 @@ fn freshness(fields: &mut Fields) -> Result<Freshness, Stop> {
     read.ok_or_else(|| fields.wrong("account_freshness_ms", why))
 }
 
-/// Where one of a Locus's other roles is, which builds or runs programs, and
-/// what it and the home hold alike.
-fn role_of(of: &'static str, value: Value) -> Result<(String, Key), Stop> {
-    let mut fields = Fields::of(of, value)?;
-    let url = fields.need("url", URL, in_the_clear)?;
-    let key = fields.need("secret", KEY, key)?;
-    fields.end()?;
-    Ok((url, key))
-}
-
 /// The addresses `locus` answers on, which are no run's to reach.
 fn served(locus: &Locus) -> impl Iterator<Item = IpAddr> {
-    let builds = locus.builds.iter().map(|it| &it.url);
-    let urls = builds.chain(locus.backends.iter().map(|it| &it.url));
-    urls.chain([&locus.address]).filter_map(|url| {
-        let authority = url.trim_start_matches("http://").trim_end_matches('/');
-        let at = authority.parse::<SocketAddr>().map(|at| at.ip());
-        // It may name no port.
-        at.or_else(|_| authority.trim_matches(['[', ']']).parse())
-            .ok()
-    })
+    let roles = [
+        Some(&locus.address),
+        locus.builds.as_ref(),
+        locus.backends.as_ref(),
+    ];
+    let at = roles.into_iter().flatten();
+    at.filter_map(|at| Some(at.parse::<SocketAddr>().ok()?.ip()))
 }
 
 fn locus(value: Value) -> Result<Locus, Stop> {
     let mut fields = Fields::of("locus.", value)?;
-    let address = fields.need("address", "is not a host and a port", host_and_port)?;
-    let service = fields.need("service", "is no name", text)?;
-    let identities = fields.need("identities", PATH, path)?;
-    let root = Root::new(fields.need("secret", KEY, key)?);
-    let mut beside = |name, of| {
-        let role = fields.may(name, "", Some)?;
-        role.map(|role| role_of(of, role)).transpose()
+    let root = |value| {
+        let secret = Secret::new(text(value)?);
+        let secret = decode_hex(secret.expose_secret())?;
+        Some(Root::new(Secret::new(secret)))
     };
-    let builds = beside("builds", "locus.builds.")?;
-    let backends = beside("backends", "locus.backends.")?;
+    let locus = Locus {
+        address: fields.need("address", HOST_AND_PORT, host_and_port)?,
+        service: fields.need("service", "is no name", text)?,
+        identities: fields.need("identities", PATH, path)?,
+        root: fields.need("secret", "is not 32 bytes in hex", root)?,
+        builds: fields.may("builds", HOST_AND_PORT, host_and_port)?,
+        backends: fields.may("backends", HOST_AND_PORT, host_and_port)?,
+    };
     fields.end()?;
-    Ok(Locus {
-        address,
-        service,
-        identities,
-        root,
-        builds: builds.map(|(url, key)| BuildsEndpoint { url, key }),
-        backends: backends.map(|(url, key)| BackendsEndpoint {
-            url,
-            key: BackendsKey::new(key),
-        }),
-    })
+    Ok(locus)
 }
 
 #[cfg(test)]

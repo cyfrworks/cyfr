@@ -24,7 +24,7 @@ pub(super) async fn thinking(
     script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
 ) -> (Home, FakeBrain, FakeBackends) {
     let backends = FakeBackends::serve().await;
-    let home = home_with_programs(backends.endpoint());
+    let home = home_with_programs(backends.address());
     let program = FakeBrain::scripted(&backends, COMMAND, script);
     let thinker = json!({
         "program": "thinker", "way": "brain", "command": COMMAND,

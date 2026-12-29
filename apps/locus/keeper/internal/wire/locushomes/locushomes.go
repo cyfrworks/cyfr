@@ -4,8 +4,12 @@
 // Package locushomes is the files a Locus has with the homes it runs for,
 // in the one folder it is given (Folder): a file for each home, which
 // whoever makes the home writes; the seed the Locus draws once, for itself;
-// and the file the homes know it by. contracts/vectors/locus_homes.json
-// holds it to them. The keeper alone reads a home's file and the seed.
+// and the file that says who it is, which it alone writes.
+// contracts/vectors/locus_homes.json holds it to them. The keeper alone reads
+// a home's file and the seed.
+//
+// It is also how what is of a home is named here: an athanor by its home's id
+// before its own (In), so that no two homes have one athanor.
 package locushomes
 
 import (
@@ -38,9 +42,8 @@ const (
 	// maxLoci is how many Loci the public file may name.
 	maxLoci = 64
 
-	runtimeLabel = "cyfr-locus/v1/runtime"
-	tlsLabel     = "cyfr-locus/v1/identity/tls"
-	idLabel      = "cyfr-locus/v1/identity/id"
+	tlsLabel = "cyfr-locus/v1/identity/tls"
+	idLabel  = "cyfr-locus/v1/identity/id"
 )
 
 var (
@@ -97,16 +100,35 @@ func readHex(text string) (macenvelope.Key, bool) {
 	return macenvelope.DecodeRoot(text)
 }
 
-// WorkerKey is the key of the home whose secret is root for the service it
-// is served by (contracts/vectors/worker_auth.json's worker key), the zero
-// Key for an id no service has.
-func WorkerKey(root macenvelope.Key, service string) macenvelope.Key {
-	key, err := macenvelope.DeriveFields(root, runtimeLabel,
+// RoleKey is what the role of that name knows the home whose secret is root
+// by, and the one thing made of the secret that it is given: no role's is
+// another's, and none says anything of the secret. A role that is told apart
+// from others of its name by an id of its own has it over that too: the
+// runtime's is worker_auth.json's worker key. It is the zero Key for an id no
+// service has.
+func RoleKey(root macenvelope.Key, role, service string) macenvelope.Key {
+	if service == "" {
+		return macenvelope.Derive(root, macenvelope.Label(role))
+	}
+	key, err := macenvelope.DeriveFields(root, macenvelope.Label(role),
 		[]macenvelope.Field{{Name: "service", Type: macenvelope.String}}, macenvelope.Message{"service": service})
 	if err != nil {
 		return macenvelope.Key{}
 	}
 	return key
+}
+
+// In is what the athanor that home knows as local is called here.
+func In(home, local string) string { return home + "/" + local }
+
+// Of is the home that athanor is of, by what it is called here, and what that
+// home knows it as: "" and all of it for one that no home's id begins.
+func Of(athanor string) (home, local string) {
+	home, local, is := strings.Cut(athanor, "/")
+	if !is || local == "" || !locusstream.HomeID(home) {
+		return "", athanor
+	}
+	return home, local
 }
 
 // Identity is who a Locus is to its homes: its name, and the seed of the
@@ -184,7 +206,10 @@ type Folder string
 func (f Folder) homes() string    { return filepath.Join(string(f), "homes") }
 func (f Folder) identity() string { return filepath.Join(string(f), "identity") }
 
-// Public is where the homes read who their Locus is.
+// Public is where this Locus says who it is, in a file that it alone writes. A
+// home that has one Locus reads it there. One that may have another node's too
+// is given a file that names each, by whoever makes the home, who alone writes
+// that.
 func (f Folder) Public() string { return filepath.Join(string(f), "public", "locus.json") }
 
 // Serves is whether the folder is one homes have their files in, which is
@@ -225,11 +250,40 @@ func (f Folder) Homes() ([]string, error) {
 	return homes, nil
 }
 
+// Loci are the Loci that the public file names, each with its key.
+func (f Folder) Loci() (map[string]ed25519.PublicKey, error) {
+	text, err := readRegular(f.Public(), MaxPublicBytes, func(fs.FileInfo) error { return nil })
+	if err != nil {
+		return nil, err
+	}
+	return ReadPublic(text)
+}
+
 // readFile is the bytes of a file that is this process's user's alone, of which
-// there are max at the most. What path names is opened as itself, and only
-// looked at until it is known for one: a link there is not followed, and
-// nothing that is no regular file is waited for.
+// there are max at the most.
 func readFile(path string, max int64) ([]byte, error) {
+	return readRegular(path, max, func(info fs.FileInfo) error {
+		if !isOurs(info) {
+			return fmt.Errorf("it is another user's: %w", ErrUnread)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("others than its owner may open it (%04o): %w", info.Mode().Perm(), ErrUnread)
+		}
+		return nil
+	})
+}
+
+// isOurs is whether what info is of is this process's user's.
+func isOurs(info fs.FileInfo) bool {
+	of, _ := info.Sys().(*syscall.Stat_t)
+	return of != nil && int(of.Uid) == os.Geteuid()
+}
+
+// readRegular is the bytes of a regular file, of which there are max at the most,
+// unless refuses says why not. What path names is opened as itself, and only looked
+// at until it is known for one: a link there is not followed, and nothing that is
+// no regular file is waited for.
+func readRegular(path string, max int64, refuses func(fs.FileInfo) error) ([]byte, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) {
 		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
@@ -242,14 +296,11 @@ func readFile(path string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	of, _ := info.Sys().(*syscall.Stat_t)
-	switch {
-	case !info.Mode().IsRegular():
+	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
-	case of == nil || int(of.Uid) != os.Geteuid():
-		return nil, fmt.Errorf("it is another user's: %w", ErrUnread)
-	case info.Mode().Perm()&0o077 != 0:
-		return nil, fmt.Errorf("others than its owner may open it (%04o): %w", info.Mode().Perm(), ErrUnread)
+	}
+	if err := refuses(info); err != nil {
+		return nil, err
 	}
 	text, err := io.ReadAll(io.LimitReader(file, max+1))
 	if err != nil {
@@ -261,12 +312,12 @@ func readFile(path string, max int64) ([]byte, error) {
 	return text, nil
 }
 
-// Identity is who the Locus of this folder is. The first time it is asked
-// for, its seed is drawn and kept in the folder, and every time the file its
-// homes know it by is written anew. A seed that is there and does not read
-// is not drawn again: the homes know the Locus by it.
+// Identity is who the Locus of this folder is, and Public says so once it is
+// asked for. The first time its seed is drawn and kept in the folder. A seed
+// that is there and does not read is not drawn again: the homes know the Locus
+// by it.
 func (f Folder) Identity() (Identity, error) {
-	if err := os.Mkdir(f.identity(), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := makeOwn(f.identity(), 0o700); err != nil {
 		return Identity{}, fmt.Errorf("the identity's folder: %w", err)
 	}
 	path := filepath.Join(f.identity(), "seed")
@@ -293,13 +344,30 @@ func (f Folder) Identity() (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	if err := os.Mkdir(filepath.Dir(f.Public()), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := makeOwn(filepath.Dir(f.Public()), 0o755); err != nil {
 		return Identity{}, fmt.Errorf("the public folder: %w", err)
 	}
 	if err := WriteFile(f.Public(), public, 0o444); err != nil {
 		return Identity{}, fmt.Errorf("the public file: %w", err)
 	}
 	return id, nil
+}
+
+// makeOwn has the folder at path be there, made with mode where nothing is, and
+// refuses what is a link, another user's, or anybody else's to write in: what is
+// written there would be somewhere else, or could be another's.
+func makeOwn(path string, mode fs.FileMode) error {
+	if err := os.Mkdir(path, mode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !isOurs(info) || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is no folder of this user's alone: %w", path, ErrUnread)
+	}
+	return nil
 }
 
 // WriteFile writes text whole or not at all, whatever is at path until then:

@@ -4,19 +4,20 @@
 
 tests/builder-image/stack.py, tests/locus-runtime-image/stack.py and
 tests/locus-backends-image/harness.py each run the Locus image behind its
-guard under docker compose, with what starts its role alone. They share
-the command runner (`run`), the teardown on a signal (`stop_on_signals`),
-the temporary directories removed at exit (`temporary_directory`), the
-default bridge's gateway (`bridge_gateway`), the reading of a guard's
-failure from its inspect record (`guard_failed`), the bound the keeper
-sets on each kind of spawn (`cap_bytes`), the settings that size the
-pool's work on this machine (`work_settings`), the folder a Locus has with
-its homes (`LocusFolder`), the pool wire a service reports its role's use on
-(`pool_reports`, `pool_refuses_others`), and the part of a
-compose stack that does not depend on the service (`Stack`: its project
-name, its project directory holding docker-compose.yml and the seccomp
-profiles it names, and `down`). What differs between them (compose files, services,
-their logs) stays in each harness's own subclass.
+guard under docker compose, for a home of the suite's own, with all three of
+its roles, and ask one of them. They share the command runner (`run`), the
+teardown on a signal (`stop_on_signals`), the temporary directories removed
+at exit (`temporary_directory`), the default bridge's gateway
+(`bridge_gateway`), the reading of a guard's failure from its inspect record
+(`guard_failed`), the bound the keeper sets on each kind of spawn
+(`cap_bytes`), the settings that size the pool's work on this machine
+(`work_settings`), a home and what each role knows it by (`Home`), the
+folder a Locus has with its homes (`LocusFolder`), the pool wire a service
+reports its role's use on (`pool_reports`, `pool_refuses_others`), and the
+part of a compose stack that does not depend on the service (`Stack`: its
+project name, its project directory holding docker-compose.yml and the
+seccomp profiles it names, and `down`). What differs between them (compose
+files, services, their logs) stays in each harness's own subclass.
 
 Importing this module calls no Docker and binds nothing: CI's static job
 imports the runtime harness on every change.
@@ -29,6 +30,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -132,28 +134,43 @@ def pool_body(after=0):
     return json.dumps({"v": POOL_WIRE["version"], "after": after}, separators=(",", ":"))
 
 
-def pool_key(service, given):
-    """The pool key of `service` (builds or backends) from the key it is given, as CYFR derives
-    it (crates/opus/src/locus/pool.rs): the HMAC-SHA256 over its pool label of the key the service holds, which for
-    the builds service is the request key of the key it was given (the label `cyfr-locus/v1/builds` first)."""
-    held = hmac.new(given, b"cyfr-locus/v1/builds", hashlib.sha256).digest() if service == "builds" else given
-    return hmac.new(held, f"cyfr-locus/v1/{service}/pool".encode(), hashlib.sha256).digest()
+class Home:
+    """A home a suite's Locus runs for: its id, and the one secret it shares with that Locus, each drawn unless given."""
+
+    def __init__(self, id=None, secret=None):
+        self.id = id or base64.b32encode(secrets.token_bytes(10)).decode().lower()
+        self.secret = secret or secrets.token_bytes(32)
+
+    def key(self, role):
+        """What `role` (builds or backends) is given of this home, the one key the keeper makes for it from the home's
+        secret, as the home makes it (contracts/vectors/locus_homes.json's keys)."""
+        return hmac.new(self.secret, f"cyfr-locus/v1/{role}".encode(), hashlib.sha256).digest()
+
+    def unseen(self, role):
+        """What no spawn of `role`'s may come by, in hex: the home's secret, and the role's own key of it."""
+        return [self.secret.hex(), self.key(role).hex()]
 
 
-def pool_header(service, key, ts, body):
-    """The x-cyfr-auth header of a pool request of `body` to `service` at `ts`, signed with the pool key `key`."""
+def pool_key(service, key):
+    """The pool key of `service` (builds or backends) for a home, from `key`, what that service holds of it, as CYFR
+    derives it (crates/opus/src/locus/pool.rs): the HMAC-SHA256 over its pool label."""
+    return hmac.new(key, f"cyfr-locus/v1/{service}/pool".encode(), hashlib.sha256).digest()
+
+
+def pool_header(service, home, key, ts, body):
+    """The x-cyfr-auth header of the home `home`'s (its id) pool request of `body` to `service` at `ts`, signed with
+    the pool key `key`."""
     body_hash = hashlib.sha256(body).hexdigest()
-    canonical = f"cyfr-locus/v1/{service}/pool/pool\n{ts}\n{body_hash}".encode()
+    canonical = f"cyfr-locus/v1/{service}/pool/pool\n{home}\n{ts}\n{body_hash}".encode()
     mac = base64.urlsafe_b64encode(hmac.new(key, canonical, hashlib.sha256).digest()).rstrip(b"=").decode()
-    return f"v1 kind=pool ts={ts} body={body_hash} mac={mac}"
+    return f"v1 kind=pool home={home} ts={ts} body={body_hash} mac={mac}"
 
 
-def pool_ask(base, service, own_key, after=0, signer=None):
-    """Asks `service` at `base` for its role's report after the rev `after`, signed with `signer`'s pool key derived
-    from `own_key`, the key the service was given (`pool_key`), the service's own by default: (HTTP status, the
-    decoded answer)."""
-    body = pool_body(after).encode()
-    header = pool_header(signer or service, pool_key(signer or service, own_key), int(time.time() * 1000), body)
+def pool_ask(base, service, home, after=0, signer=None):
+    """Asks `service` at `base` as the Home `home` for its role's report after the rev `after`, signed with the home's
+    pool key at `signer`, the service itself by default: (HTTP status, the decoded answer)."""
+    body, signer = pool_body(after).encode(), signer or service
+    header = pool_header(signer, home.id, pool_key(signer, home.key(signer)), int(time.time() * 1000), body)
     request = urllib.request.Request(base + POOL_WIRE["route"], data=body, method="POST",
                                      headers={"content-type": "application/json", POOL_WIRE["auth_header"]: header})
     try:
@@ -163,13 +180,22 @@ def pool_ask(base, service, own_key, after=0, signer=None):
         return error.code, error.read().decode(errors="replace")
 
 
-def pool_asks(base, service, own_key):
-    """How `service` at `base` is asked for its role's report after a rev, for `pool_reports`."""
-    return lambda after: pool_ask(base, service, own_key, after)
+def pool_asks(base, service, home):
+    """How `service` at `base` is asked by `home` for its role's report after a rev, for `pool_reports`: with each counter's
+    athanor as the home knows it. A report calls it by its home's id before its own, and one of another home's fails the suite."""
+    def ask(after):
+        status, answer = pool_ask(base, service, home, after)
+        for counter in answer["report"]["counters"] if status == 200 else ():
+            if "athanor" in counter:
+                of, _, counter["athanor"] = counter["athanor"].partition("/")
+                if of != home.id:
+                    sys.exit(f"FAIL: {service} tells {home.id} what {of}/{counter['athanor']} used")
+        return status, answer
+    return ask
 
 
 def pool_reports(ask, service):
-    """Every counter `service`'s role reports to `ask`, which answers a rev with the status and the decoded answer, paged
+    """Every counter `service`'s role reports to the home of `ask`, which answers a rev with the status and the decoded answer, paged
     by rev from 0, and the keeper's boot each page named, checked as the wire says: each page within its bound and in ascending rev, each counter once, of the role's kinds alone, and
     a page naming the last rev when more follow. Fails the suite otherwise."""
     counters, boots, after = [], set(), 0
@@ -204,11 +230,11 @@ def pool_reports(ask, service):
     return boots.pop(), counters
 
 
-def pool_refuses_others(base, service, own_key):
-    """`service`'s pool route refuses, 401, a request signed with another service's pool key derived from the same key.
+def pool_refuses_others(base, service, home):
+    """`service`'s pool route refuses, 401, a request signed with the pool key the same home has at another service.
     Fails the suite otherwise."""
     for signer in sorted(set(POOL_WIRE["services"]) - {service}):
-        status, answer = pool_ask(base, service, own_key, signer=signer)
+        status, answer = pool_ask(base, service, home, signer=signer)
         if status != 401:
             sys.exit(f"FAIL: {service} answers {status} to a pool request signed with {signer}'s pool key: {answer}")
 
@@ -256,8 +282,10 @@ class LocusFolder:
                                "-c", script], input=given, capture_output=True, text=True)
 
     def knows(self, home, secret):
-        """The home `home`, whose secret is `secret`, has its file there, written whole or not at all."""
+        """The home `home`, whose secret is `secret` in hex, has its file there, root's alone to read, written whole or
+        not at all."""
         read_output(self._do(f"umask 077 && mkdir -p {self.PATH}/homes && cat > {self.PATH}/homes/.new && "
+                             f"chmod 0400 {self.PATH}/homes/.new && "
                              f"mv {self.PATH}/homes/.new {self.PATH}/homes/{home}.json", home_file(secret)), f"writing {home}'s file")
 
     def forgets(self, home):
@@ -267,6 +295,20 @@ class LocusFolder:
     def public(self):
         """The file the homes know the Locus by, or None before it is written."""
         return self._do(f"cat {self.PATH}/public/locus.json").stdout or None
+
+    def mounted(self):
+        """The folder at its place in a container a suite starts, as `docker run` arguments."""
+        return ["--volume", f"{self.name}:{self.PATH}"]
+
+    @classmethod
+    def empty(cls):
+        """A folder at its place that no home has a file in yet, as `docker run` arguments: a container with it starts
+        its roles, or refuses its boot for another reason than that it is not there."""
+        return ["--tmpfs", f"{cls.PATH}:mode=0711,size=1m", "--tmpfs", f"{cls.PATH}/homes:mode=0700,size=1m"]
+
+    def down(self):
+        """Removes the volume of a folder no compose project removes with itself."""
+        run("docker", "volume", "rm", "--force", self.name, check=False)
 
 
 def run_name(name):
@@ -532,11 +574,14 @@ class Stack:
     The project is named from `PROOF_RUN_PREFIX` and `project`; its
     directory is a new temporary directory holding docker-compose.yml
     (`materialize_compose`) and beside it the seccomp profiles by the names
-    it reads them by there. A subclass gives `compose` and `logs`.
+    it reads them by there. A subclass gives `compose` and `logs`, the
+    `image` under test and `served`, the homes its Locus runs for (each a Home).
     """
 
     def __init__(self, project):
         self.project = PROJECT_PREFIX + project
+        # The folder the Locus has with its homes, made as the service first comes up (`known`).
+        self.folder = None
         self.project_dir = tempfile.mkdtemp(prefix=f"{self.project}-")
         self._masked = []
         _stacks.append(self)
@@ -553,6 +598,14 @@ class Stack:
 
     def logs(self):
         raise NotImplementedError
+
+    def known(self):
+        """The stack's homes have their files in its Locus's folder, which is made the first time: what a suite does to
+        it from then on stands."""
+        if self.folder is None:
+            self.folder = LocusFolder(self.image, self.project)
+            for home in self.served:
+                self.folder.knows(home.id, home.secret.hex())
 
     def redact_in_logs(self, value):
         """Register a value to mask from diagnostic logs printed during teardown."""

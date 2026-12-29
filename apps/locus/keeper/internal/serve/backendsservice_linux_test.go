@@ -22,20 +22,23 @@ import (
 	"github.com/cyfr/locus/keeper/internal/backends"
 	"github.com/cyfr/locus/keeper/internal/backends/backendstest"
 	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/packview"
 	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
-	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 // The backends service on the keeper's own server: a session's place,
 // spawn and release; one spawn for an open asked again; a close whose
 // place is not back in its wait; a home's change beside its make; the
 // homes list past a page; a disk's removal; packs; each read from the
-// keeper's own account.
+// keeper's own account, where whoever asks is one of aHome's people.
+
+// aPerson is who testAthanor of aHome's is to the keeper.
+const aPerson = aHome + "/" + testAthanor
 
 // backendsKeeper is a keeper keeping homes, whose role's pool is backends.
 func backendsKeeper(t *testing.T) *clientKeeper {
@@ -43,7 +46,7 @@ func backendsKeeper(t *testing.T) *clientKeeper {
 	k := newKeeperOfPool(t, lb.Pool, pool.ReachRouted).withMemory(t)
 	k = k.keepHomesAt(t, filepath.Join(filepath.Dir(k.homes), "kept"))
 	ck := clientKeeperOf(t, k)
-	ck.s.packs = packview.New(filepath.Join(ck.s.cfg.Kept.Root, packview.DirName))
+	ck.s.packs = packview.New(*ck.s.cfg.Kept)
 	return ck
 }
 
@@ -104,10 +107,10 @@ func (l backendsLog) Error(format string, args ...any) { l.t.Logf("error: "+form
 // and a client of it that said hello.
 func backendsOn(t *testing.T, ck *clientKeeper, clock backends.Clock) (*backendstest.Client, *askingKeeper) {
 	t.Helper()
-	root, _ := macenvelope.DecodeRoot(strings.Repeat("5a", 32))
+	root := aHomesRole(t, ck, locusroles.Backends.Name)
 	k := &askingKeeper{Keeper: backends.Keepers(ck.client)}
 	ctx, cancel := context.WithCancel(context.Background())
-	svc := backends.New(ctx, backends.Options{Keys: lb.NewKeys(root), Boot: backends.NewBoot(), Keeper: k, Clock: clock,
+	svc := backends.New(ctx, backends.Options{Keys: homekeys.New(k, ""), Boot: backends.NewBoot(), Keeper: k, Clock: clock,
 		Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
 		Log: backendsLog{t}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -117,7 +120,7 @@ func backendsOn(t *testing.T, ck *clientKeeper, clock backends.Clock) (*backends
 	srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close(); cancel() })
-	c := &backendstest.Client{Root: root, Base: "http://" + ln.Addr().String(), G: 1, CyfrBoot: "boot_root"}
+	c := &backendstest.Client{Home: aHome, Root: root, Base: "http://" + ln.Addr().String(), G: 1, CyfrBoot: "boot_root"}
 	if a := c.Hello(t); a.Status != 200 {
 		t.Fatalf("hello: %s", a.Raw)
 	}
@@ -260,11 +263,15 @@ func TestAHomeResetBesideAMakeInFlightIsConflict(t *testing.T) {
 	close(hold)
 	id := <-opening
 	recvUntil(t, c, o, id, "up")
+	made := ck.s.cfg.Kept.HomePath(aPerson, "vlt_root")
+	if gone(filepath.Join(made, "f")) {
+		t.Fatal("what the session wrote is not in its home")
+	}
 	if a := c.Control(t, "home", reset); a.Body["state"] != "empty" {
 		t.Fatalf("the reset: %s", a.Raw)
 	}
-	if !gone(filepath.Join(ck.keptPath("vlt_root"), "f")) {
-		t.Fatal("the reset left the home's file")
+	if gone(made) || !gone(filepath.Join(made, "f")) {
+		t.Fatal("the reset left the home's file, or no home")
 	}
 }
 
@@ -276,7 +283,7 @@ func TestAHomeResetBesideAMakeInFlightIsConflict(t *testing.T) {
 func TestAHomeMessageMakesNoDiskAndTouchesNoOtherAthanorsHome(t *testing.T) {
 	ck := backendsKeeper(t)
 	c, _ := backendsOn(t, ck, backends.SystemClock{})
-	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: "vlt_other", Athanor: "ath_other"}).(protocol.HomeMade); !ok {
+	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: "vlt_other", Athanor: aHome + "/ath_other"}).(protocol.HomeMade); !ok {
 		t.Fatal("another person's home was not made")
 	}
 	before := ck.keptState(t)
@@ -303,7 +310,7 @@ func TestTheHomesListGathersEveryPage(t *testing.T) {
 	c, _ := backendsOn(t, ck, backends.SystemClock{})
 	for i := 0; i < 513; i++ {
 		id := fmt.Sprintf("vlt_%03d", i)
-		ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: id, Athanor: testAthanor})
+		ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: id, Athanor: aPerson})
 	}
 	a := c.Control(t, "homes", map[string]any{})
 	if homes, _ := a.Body["homes"].([]any); len(homes) != 513 {
@@ -327,7 +334,7 @@ func TestADisksRemovalEndsItsSessionsFirstAndAnswersTheSameAgain(t *testing.T) {
 		}
 	}
 	ck.emptied(t)
-	if !gone(ck.s.cfg.Kept.DiskPath(testAthanor)) {
+	if !gone(ck.s.cfg.Kept.DiskPath(aPerson)) {
 		t.Fatal("the removed disk is still there")
 	}
 	if a := c.Session(t, o, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0}); a.Code() != "unknown_owner" {
@@ -373,7 +380,7 @@ func TestPacksAreHeldPutAndSeenByAnOpen(t *testing.T) {
 func TestTheBackendsRoleUnderTheKeeperEndsAtItsChannelsLossAndStartsAgainAlone(t *testing.T) {
 	br := newGoRole(t, RoleSpec{Name: "backends", UID: testRoleUID, Port: 4101, Self: true},
 		pool.Spec{Name: lb.Pool, First: 39011, Last: 39012, Reach: pool.ReachRouted},
-		map[string]string{"LOCUS_BACKENDS_PORT": "0", "LOCUS_BACKENDS_BIND": "127.0.0.1", "LOCUS_BACKENDS_KEY": strings.Repeat("5a", 32)})
+		map[string]string{"LOCUS_BACKENDS_PORT": "0", "LOCUS_BACKENDS_BIND": "127.0.0.1"})
 	var first *client
 	for deadline := time.Now().Add(30 * time.Second); first == nil; first = br.standing() {
 		if time.Now().After(deadline) {

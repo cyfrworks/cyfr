@@ -5,13 +5,13 @@
 
 These suites run the Locus image (`Dockerfile.locus`) as
 `docker-compose.yml`'s `locus` service behind its guard, with one home's
-file and no other role's key, layered with `compose.runtime.yml` for the
-image under test, a loopback port, a folder of homes of the project's own
+file and all three roles, of which they ask the runtime, layered with
+`compose.runtime.yml` for the image under test, a loopback port, a folder of homes of the project's own
 and the pool settings a case chooses, against a scripted control plane on
 this machine: a home, which dials that port and keeps its stream to its
 Locus as CYFR does. They read what only
 the image shows: the runners' processes, uids, homes, memory groups and
-memory, and the container's CPU and log. The `locus` job of
+memory, and the runtime's CPU and the container's log. The `locus` job of
 `.github/workflows/suites.yml` runs `runners.py` (which runs
 `memory.py`'s cases), `namespace.py` and `canary.py`, each as a step of
 its own, and `.github/workflows/full.yml` runs `canary_test.py`, which

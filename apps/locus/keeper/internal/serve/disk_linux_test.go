@@ -70,7 +70,7 @@ func (k *keeper) keptState(t *testing.T) keptState {
 	t.Helper()
 	var st keptState
 	var err error
-	if st.Records, err = k.s.cfg.Kept.LoadDisks(); err != nil {
+	if st.Records, _, err = k.s.cfg.Kept.LoadDisks(); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(k.s.cfg.Kept.Root)
@@ -200,7 +200,7 @@ func TestAHomeOnOneDiskIsRefusedToAnother(t *testing.T) {
 	if _, err := os.Lstat(k.s.cfg.Kept.DiskPath(again.Athanor)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the other athanor's disk: %v", err)
 	}
-	disks, err := k.s.cfg.Kept.LoadDisks()
+	disks, _, err := k.s.cfg.Kept.LoadDisks()
 	if err != nil || len(disks) != 1 || !reflect.DeepEqual(disks[made.Athanor].Homes, []string{made.Home}) {
 		t.Fatalf("the records: %+v %v", disks, err)
 	}
@@ -401,7 +401,7 @@ func TestAnotherAthanorIsRefusedAHomeOnADiskBeingRemovedAsBadRequest(t *testing.
 func TestAMakeWaitingOnTheHomesLockIsRefusedOnceAnotherAthanorHasMadeTheHome(t *testing.T) {
 	k := keptKeeper(t)
 	const id = "vlt_race"
-	unlock := k.s.lockHome(id)
+	unlock := k.s.lockHome("ath_one", id)
 	answered := make(chan struct{})
 	go func() {
 		defer close(answered)
@@ -436,7 +436,7 @@ func TestAMakeWaitingOnTheHomesLockIsRefusedOnceAnotherAthanorHasMadeTheHome(t *
 	if m, want := k.reply(t), refusal("a", protocol.CodeBadRequest); !reflect.DeepEqual(m, want) {
 		t.Fatalf("the make that waited on the home's lock answered %v, want %v", m, want)
 	}
-	disks, err := k.s.cfg.Kept.LoadDisks()
+	disks, _, err := k.s.cfg.Kept.LoadDisks()
 	if err != nil {
 		t.Fatalf("the records no longer load: %v", err)
 	}
@@ -683,7 +683,7 @@ func TestRetiringOneHomeLeavesThePersonsOthers(t *testing.T) {
 			t.Fatalf("%s after the retirement: %q %v", path, data, err)
 		}
 	}
-	disks, err := k.s.cfg.Kept.LoadDisks()
+	disks, _, err := k.s.cfg.Kept.LoadDisks()
 	if err != nil || !reflect.DeepEqual(disks["ath_person"], &home.Disk{Athanor: "ath_person", Form: home.FormDirectory, UID: uid, Homes: []string{"vlt_two"}}) {
 		t.Fatalf("the record after the retirement: %+v %v", disks, err)
 	}
@@ -795,7 +795,7 @@ func TestAReadmissionDuringAFoldersRetirementFindsTheDiskWhole(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(disk, home.WorkDir, "tool")); err != nil || string(data) != "tool\n" {
 		t.Fatalf("the work folder: %q %v", data, err)
 	}
-	disks, err := k.s.cfg.Kept.LoadDisks()
+	disks, _, err := k.s.cfg.Kept.LoadDisks()
 	if err != nil || !reflect.DeepEqual(disks["ath_back"], &home.Disk{Athanor: "ath_back", Form: home.FormDirectory, UID: uid, Homes: []string{"vlt_new"}}) {
 		t.Fatalf("the record: %+v %v", disks, err)
 	}
@@ -905,7 +905,7 @@ func TestARecordInPlaceAfterAFailedWriteKeepsItsUID(t *testing.T) {
 	if made := k.homeRequest(t, protocol.TypeHomeMake, "m2", k.keptPath("vlt_second"), testKeptFirst+1); made["type"] != protocol.TypeHomeMade {
 		t.Fatalf("another person's make: %v", made)
 	}
-	disks, err := kept.LoadDisks()
+	disks, _, err := kept.LoadDisks()
 	if err != nil || disks[k.athanorOf("vlt_first")].UID != testKeptFirst || disks[k.athanorOf("vlt_second")].UID != testKeptFirst+1 {
 		t.Fatalf("the records: %+v %v", disks, err)
 	}
@@ -947,7 +947,7 @@ func TestARetirementWhoseDiskLostItsRecordAnswersRetired(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the keeper's own state
 	}
-	record := filepath.Join(k.s.cfg.Kept.Root, home.DisksDir, home.Person("ath_lost")+".json")
+	record := recordAt(k.s.cfg.Kept, "ath_lost")
 	k.s.writeDisk = func(home.Disk) error {
 		if err := os.Remove(record); err != nil {
 			return err
@@ -1021,7 +1021,7 @@ func TestAKeeperKilledBetweenRecordAndFolderLeavesAHomeItSettles(t *testing.T) {
 	if retired := k.retireOf(t, protocol.TypeHomeRetire, "r", "vlt_gone"); retired["type"] != protocol.TypeHomeRetired {
 		t.Fatalf("the retirement again: %v", retired)
 	}
-	disks, err := kept.LoadDisks()
+	disks, _, err := kept.LoadDisks()
 	if err != nil || len(disks[k.athanorOf("vlt_gone")].Homes) != 0 {
 		t.Fatalf("the records: %+v %v", disks, err)
 	}

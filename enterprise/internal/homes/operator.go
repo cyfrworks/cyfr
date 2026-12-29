@@ -424,7 +424,7 @@ func (n *Node) chosen(ids []string, but ...store.State) (all []*Home, err error)
 type Part struct {
 	ID, Host string
 	// Home and Teller are its folders. Kept is the folder of what its
-	// programs keep, or empty where it has no Locus.
+	// programs keep, or empty where they keep nothing.
 	Home, Teller, Kept string
 }
 

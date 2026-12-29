@@ -283,6 +283,8 @@ def main():
     stack = Stack("locus-backends-egress", sys.argv[1])
     try:
         stack.up()
+        # Each role's own route is in, so every other the guard holds from here on is a session's.
+        stack.answering()
         c = stack.controller()
         expect(c.hello()[0] == 200, "the service is greeted")
         for owner, programs in [(LISTED, [probe(hosts=[LISTED_HOST])]), (OPEN, [probe()]),

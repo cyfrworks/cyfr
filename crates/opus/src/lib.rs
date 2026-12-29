@@ -57,7 +57,7 @@ pub use core::fire::utc;
 pub use feeds::Feeds;
 pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
-pub use locus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, LocusClient, LocusEndpoint};
+pub use locus::{LocusClient, LocusEndpoint};
 pub use ports::{DialedLocus, LocusDial, NoLocus, OutwardHttp, Unattached};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,

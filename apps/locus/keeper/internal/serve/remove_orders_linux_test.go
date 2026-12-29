@@ -25,19 +25,15 @@ import (
 // keeper knowing the mark, read back: the person's packs are closed with
 // it, and a hold of them is refused unavailable.
 func TestAMarkAFailedWriteLeftInPlaceClosesThePacks(t *testing.T) {
-	// The record is read back as the keeper's, uid 0's.
-	if os.Getuid() != 0 {
-		t.Skip("a disk's record is read back as uid 0's")
-	}
 	me := os.Getuid()
 	kept := &home.Kept{Root: t.TempDir(), First: me, Last: me}
 	if err := os.Mkdir(filepath.Join(kept.Root, home.DisksDir), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	s, c, replies := channelServer(t, kept)
-	store := packview.New(filepath.Join(kept.Root, packview.DirName))
+	store := packview.New(*kept)
 	s.packs = store
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, packview.DirName), 0o700); chmodTree(kept.Root) })
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, home.PacksDir), 0o700); chmodTree(kept.Root) })
 	handle := func(req *protocol.Request) map[string]any {
 		t.Helper()
 		s.handle(c, req)
@@ -95,9 +91,9 @@ func TestAPutsLaterPartAfterThePacksCloseIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, c, replies := channelServer(t, kept)
-	store := packview.New(filepath.Join(kept.Root, packview.DirName))
+	store := packview.New(*kept)
 	s.packs = store
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, packview.DirName), 0o700); chmodTree(kept.Root) })
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, home.PacksDir), 0o700); chmodTree(kept.Root) })
 	handle := func(req *protocol.Request) map[string]any {
 		t.Helper()
 		s.handle(c, req)

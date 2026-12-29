@@ -208,17 +208,16 @@ func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
 	s := open(t, path)
 	one := home(1)
 	must(t, s.Add(one))
-	due, island := sql.Null[int64]{V: 5, Valid: true}, sql.Null[int64]{V: 7, Valid: true}
+	due := sql.Null[int64]{V: 5, Valid: true}
 	must(t, s.Closed(one.ID, Closed, Said{Leased: 9}))
 	must(t, s.Due(one.ID, due))
-	must(t, s.Settle(one.ID, island.V))
 	must(t, s.Move(one.ID, Barred))
 	must(t, s.Close())
 	text, err := os.ReadFile(path)
 	must(t, err)
 	copied := filepath.Join(t.TempDir(), "hostd.db")
 	must(t, os.WriteFile(copied, text, 0o600))
-	one.State, one.NextWake, one.Leased, one.Island = Barred, due, 9, island
+	one.State, one.NextWake, one.Leased = Barred, due, 9
 	if got := rows(t, open(t, copied)); !reflect.DeepEqual(got, []Home{one}) {
 		t.Errorf("a copy holds %+v", got)
 	}
@@ -288,15 +287,11 @@ func TestNoOtherProcessOpensTheFile(t *testing.T) {
 
 func TestTwoHomesShareNothing(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-	island := sql.Null[int64]{V: 0, Valid: true}
-	first := home(1)
-	first.Island = island
-	must(t, s.Add(first))
+	must(t, s.Add(home(1)))
 	for what, change := range map[string]func(*Home){
 		"id":                             func(h *Home) { h.ID = home(1).ID },
 		"name":                           func(h *Home) { h.Host = home(1).Host },
 		"folder":                         func(h *Home) { h.Folder = home(1).Folder },
-		"island":                         func(h *Home) { h.Island = island },
 		"cyfrd's user":                   func(h *Home) { h.UIDCyfrd = home(1).UIDCyfrd },
 		"teller's user":                  func(h *Home) { h.UIDTeller = home(1).UIDTeller },
 		"cyfrd's user, for its teller":   func(h *Home) { h.UIDTeller = home(1).UIDCyfrd },
@@ -328,9 +323,6 @@ func TestTwoHomesShareNothing(t *testing.T) {
 		}
 	}
 	must(t, s.Add(home(2)))
-	if s.Settle(home(2).ID, island.V) == nil {
-		t.Error("two are on one island")
-	}
 	if got := rows(t, s); len(got) != 2 {
 		t.Errorf("it holds %+v", got)
 	}
@@ -340,7 +332,7 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	for what, err := range map[string]error{
 		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
-		"Closed": s.Closed("nobody", Closed, Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody", true),
+		"Closed": s.Closed("nobody", Closed, Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody", true),
 	} {
 		if err == nil {
 			t.Errorf("%s said nothing", what)

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -123,7 +124,7 @@ func (c *Client) AdmitMachine(spawnID string, uid int, reach string, hosts []Hos
 	if err := checkReach(m); err != nil {
 		return Machine{}, err
 	}
-	number, reply, err := c.request(m, unix.UnixRights(int(netns.Fd()), int(udp.Fd()), int(tcp.Fd()), int(nl.Fd())))
+	number, reply, err := c.hands(m, netns, udp, tcp, nl)
 	r := Route{Conn: number}
 	if err != nil {
 		return Machine{Route: r}, err
@@ -168,8 +169,20 @@ func (c *Client) AdmitRole(spawnID string, port uint16, private bool, netns, udp
 }
 
 func (c *Client) admit(m Message, netns, udp, tcp *os.File) (Route, Message, error) {
-	number, reply, err := c.request(m, unix.UnixRights(int(netns.Fd()), int(udp.Fd()), int(tcp.Fd())))
+	number, reply, err := c.hands(m, netns, udp, tcp)
 	return Route{Conn: number}, reply, err
+}
+
+// hands is request with files handed over beside m. They are open until it is
+// answered, whoever else has them: a number alone holds none open, and the guard
+// may be dialed first.
+func (c *Client) hands(m Message, files ...*os.File) (uint64, Message, error) {
+	fds := make([]int, len(files))
+	for i, f := range files {
+		fds[i] = int(f.Fd())
+	}
+	defer runtime.KeepAlive(files)
+	return c.request(m, unix.UnixRights(fds...))
 }
 
 // Clear asks the guard to withdraw the route r and answers once it says

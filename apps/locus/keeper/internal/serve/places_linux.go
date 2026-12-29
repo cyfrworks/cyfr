@@ -71,10 +71,10 @@ type place struct {
 	// the wall is in (machineFor), whose one charge holds it; nil for a
 	// place on the host.
 	machine *machine
-	// known is what the homes its athanor may be of were known by here as it
-	// became theirs (knownBy), and unknown that none is known so any more
-	// (endUnknown): no spawn may name the place then.
-	known   map[string]macenvelope.Key
+	// known is what its athanor's home was known by here as it became theirs
+	// (admitsPlace), and unknown that the home is known so no more (endUnknown):
+	// no spawn may name the place then.
+	known   macenvelope.Key
 	unknown bool
 }
 
@@ -117,7 +117,7 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
 		return
 	}
-	known, admitted := s.admits(req.Athanor)
+	known, admitted := s.admitsPlace(c, req.Athanor)
 	if !admitted {
 		s.unadmitted(c, req)
 		return
@@ -318,7 +318,7 @@ func (s *server) handleAssign(c *client, req *protocol.Request) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
 		return
 	}
-	known, admitted := s.admits(req.Athanor)
+	known, admitted := s.admitsPlace(c, req.Athanor)
 	if !admitted {
 		s.unadmitted(c, req)
 		return
@@ -428,7 +428,7 @@ func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.
 		s.endIfUnknown(p.machine, known)
 	}
 	// One that became another's meanwhile was read for that (handleAssign).
-	if p.whose.Athanor == athanor && athanor != "" && s.servesHomes() && !isKnown(p.known, known) {
+	if p.whose.Athanor == athanor && athanor != "" && !s.isKnownBy(p.known, known) {
 		p.unknown = true
 	}
 	if p.unknown {
@@ -484,14 +484,17 @@ func (s *server) handleMeasure(c *client, req *protocol.Request) {
 	s.send(c, reply)
 }
 
-// handleReport answers the asking role's counters past the report's after,
-// a page of them, beside the keeper's boot, the machine's numbers and the
-// wall its start decided (giveWall): a role sees only its own counters,
-// kept by its name across its process's restarts.
+// handleReport answers the asking role's counters past the report's after, of
+// the people of the home it names and of nobody, a page of them, beside the
+// keeper's boot, the machine's numbers and the wall its start decided (giveWall):
+// a role sees only its own counters, kept by its name across its process's
+// restarts, and tells a home of no other's.
 func (s *server) handleReport(c *client, req *protocol.Request) {
 	after, _ := req.After.Rev()
 	s.mu.Lock()
-	r := s.ledger.Report(c.role.spec.Name, after, now())
+	r := s.ledger.Report(c.role.spec.Name, after, func(athanor string) bool {
+		return athanor == "" || homeOf(athanor) == req.HomeID
+	}, now())
 	boot, budget, wall := s.boot, s.budget, s.wallClass
 	s.mu.Unlock()
 	report := protocol.Report{Boot: boot, Budget: budget, Work: r.Work, Floor: r.Floor, Used: r.Used, Wall: wall, Next: r.Next,

@@ -75,7 +75,7 @@ func TestTheNoncesFallAfterTheWindow(t *testing.T) {
 // does, charges nothing.
 func TestAForgottenOutputIsNeverChargedAgain(t *testing.T) {
 	b := newBuffers(1 << 20)
-	o := b.open("ss_forgotten", false, nil)
+	o := b.open("home", "ss_forgotten", false, nil)
 	b.stdout(o, []byte("one line\n"))
 	b.forget(o)
 	b.read(o, 0, lb.MaxSessionBytes)
@@ -103,17 +103,16 @@ func TestAClockSteppingBackBringsNoSweptNoncesWindowBack(t *testing.T) {
 			return inv, ""
 		}
 	}
-	at := func(now int64) func() int64 { return func() int64 { return now } }
 	o := lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: 1}
 	first := lb.Invoke{Owner: o, Nonce: "n1", Ts: uint64(ts)}
-	if _, _, code := n.admit(at(ts), window(first)); code != "" {
+	if _, _, code := n.admit(ts, window(first)); code != "" {
 		t.Fatalf("the first request: %s", code)
 	}
 	later := lb.Invoke{Owner: o, Nonce: "n2", Ts: uint64(ts + lb.WindowMs + 1)}
-	if _, _, code := n.admit(at(ts+lb.WindowMs+1), window(later)); code != "" {
+	if _, _, code := n.admit(ts+lb.WindowMs+1, window(later)); code != "" {
 		t.Fatalf("a later request: %s", code)
 	}
-	if _, _, code := n.admit(at(ts+lb.WindowMs), window(first)); code == "" {
+	if _, _, code := n.admit(ts+lb.WindowMs, window(first)); code == "" {
 		t.Fatal("the first request's replay, its clock stepped back into its window, was admitted")
 	}
 }
@@ -122,8 +121,8 @@ func TestAClockSteppingBackBringsNoSweptNoncesWindowBack(t *testing.T) {
 // whichever session's write passed it, and the count stays within it.
 func TestTheSessionHoldingMostDropsPastTheUnreadBound(t *testing.T) {
 	b := newBuffers(5000)
-	big := b.open("ss_big", false, nil)
-	small := b.open("ss_small", false, nil)
+	big := b.open("home", "ss_big", false, nil)
+	small := b.open("home", "ss_small", false, nil)
 	line := []byte(strings.Repeat("x", 1000) + "\n")
 	for i := 0; i < 4; i++ {
 		b.stdout(big, line)
@@ -193,8 +192,7 @@ type panicClock struct{ SystemClock }
 func (panicClock) Now() time.Time { panic("a fault under the handler") }
 
 func handlerPanicChild() {
-	root, _ := macenvelope.DecodeRoot(strings.Repeat("ab", 32))
-	svc := &Service{o: Options{Keys: lb.NewKeys(root), Clock: panicClock{}, Boot: "bb_x"}}
+	svc := &Service{o: Options{Clock: panicClock{}, Boot: "bb_x"}}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)
@@ -219,7 +217,7 @@ func TestASessionsOwnPanicEndsItAlone(t *testing.T) {
 	ids := []string{"ss_" + strings.Repeat("0", 31) + "1", "ss_" + strings.Repeat("0", 31) + "2", "ss_" + strings.Repeat("0", 31) + "3"}
 	r := newRig(t, v, given{SessionIDs: ids})
 	root, _ := macenvelope.DecodeRoot(v.KeyHex)
-	c := &backendstest.Client{Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
+	c := &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
 		Now: func() int64 { return r.clock.Now().UnixMilli() }}
 	programs := []map[string]any{{"name": "fetch", "command": "true", "env_names": []string{}, "home": "scratch"}}
 	env := map[string]map[string]string{"fetch": {}}

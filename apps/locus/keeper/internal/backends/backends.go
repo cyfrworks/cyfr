@@ -8,15 +8,26 @@
 // (package locusbackends holds its text, its codec and its pure
 // functions); this package owns what waits and what ends.
 //
+// It serves every home the keeper knows, each in a part of its own (parts.go):
+// what one home says, holds or ends is nothing to another, and what a home has
+// here lasts no longer than the keeper knows it by the key it said so under. What
+// one home may take of what all share, and what it may hold of its own, are
+// bounded (bounds.go). A
+// part knows its home's athanors by what the home calls them, and asks the
+// keeper of no other's (ofHome).
+//
 // What owns what:
 //   - the service (service.go) answers every request in the listener's
-//     order, holding the keys, the boot, the nonces, the answering count;
-//   - the table (table.go, opens.go, homes.go) holds every owner's state
-//     under one lock, by the three rules at the top of table.go;
+//     order, holding the homes' doors, the boot, the answering count and the
+//     count of what requests hold;
+//   - a home's part (parts.go) holds its keys, its nonces and its table for as
+//     long as its key is the same;
+//   - the table (table.go, opens.go, homes.go) holds the state of every owner
+//     of one home under one lock, by the three rules at the top of table.go;
 //   - a session (session.go) is one goroutine, from its preparation to its
 //     spawn's last event;
-//   - the buffers (buffer.go) hold every session's unread output under one
-//     lock and the role's one bound;
+//   - the buffers (buffer.go) hold every session's unread output, of every
+//     home, under one lock and the role's one bound;
 //   - every keeper ask beside a session's own runs as a job, a goroutine of
 //     its own whose answer comes back to the table.
 //
@@ -37,6 +48,7 @@
 package backends
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -44,28 +56,35 @@ import (
 	"runtime/debug"
 
 	"github.com/cyfr/locus/keeper/internal/count"
-	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 )
 
 // Options are what the service runs on.
 type Options struct {
-	// Keys are the service's keys (role.Backends); zero Keys refuse every
-	// header.
-	Keys lb.Keys
+	// Keys are what the homes are known by here: of each, the root of its keys
+	// (locusbackends.Keys).
+	Keys *homekeys.Keys
 	// Boot is the service's lifetime, which every answer names (NewBoot).
 	Boot string
 	// Keeper runs the sessions.
 	Keeper Keeper
 	// Clock is the role's time; nil is the machine's.
 	Clock Clock
-	// Count is the role's answering count; Unread the bound of its unread
-	// output (locusroles.Backends).
+	// Count is the role's answering count, Bodies its count of what the homes'
+	// requests hold, each home within its share of each, and Unread the bound of
+	// its unread output (locusroles.Backends, which nil Bodies stands for).
 	Count  *count.Count
+	Bodies *count.Count
 	Unread uint64
 	// Log is the role's log.
 	Log Logger
 	// SessionID mints a session's id; nil mints random ones.
 	SessionID func() string
+
+	// parked, nil but in the tests, is told each time a request begins to
+	// wait, everything it did before its wait applied, with the request's
+	// context: the sequence harness sends a request's next step only then.
+	parked func(ctx context.Context)
 }
 
 // NewBoot is a new lifetime of the service: text the core holds opaque.

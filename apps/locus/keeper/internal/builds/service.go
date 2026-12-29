@@ -12,8 +12,11 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
+	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
@@ -27,28 +30,29 @@ const (
 	cancelLog = 15 * time.Second
 )
 
-// Nonces are the nonces the listener has seen within its header window
-// (role.Nonces).
+// Nonces are the nonces the listener has seen of each home within its header
+// window (role.Nonces).
 type Nonces interface {
-	Fresh(nonce string, now int64) bool
+	Fresh(home, nonce string, now int64) bool
 }
 
 // ServiceOptions are what the builds service is made with.
 type ServiceOptions struct {
-	// Key is the key build requests are verified with
-	// (builderprotocol.RequestKey of the configured key, which the role
-	// never runs without).
-	Key macenvelope.Key
+	// Keys are what the homes are known by here: of each, the key its build
+	// requests are verified with (builderprotocol).
+	Keys *homekeys.Keys
 	// TimeoutMs is a build's ceiling (LOCUS_BUILDS_TIMEOUT_MS), and Cap
 	// how many builds run at once (LOCUS_BUILDS_MAX_CONCURRENT).
 	TimeoutMs uint64
 	Cap       int
 	// CargoSeed is the Cargo home a Rust build starts from, "" for none.
 	CargoSeed string
-	// Keeper runs the builds, Count is the role's answering count, and
-	// Nonces the listener's table.
+	// Keeper runs the builds, Count is the role's answering count, Bodies its
+	// count of what the homes' requests say, each home within its share, nil for
+	// the role's own (locusroles.Builds), and Nonces the listener's table.
 	Keeper Keeper
 	Count  *count.Count
+	Bodies *count.Count
 	Nonces Nonces
 	Log    Logger
 	// Now is the listener's clock, which a header's window and a build's
@@ -60,10 +64,13 @@ type ServiceOptions struct {
 // its builds, one a build, each started by the handler that read its
 // request and holding the build's place, slot, grant, spawn and every line
 // it makes. Its handlers hold nothing.
+//
+// It builds for every home that is known here, each request under the key the
+// keeper has of its home as it comes, and a build lasts no longer than its home
+// is known by that key (whileKnown).
 type Service struct {
-	o       ServiceOptions
-	poolKey macenvelope.Key
-	slots   slots
+	o     ServiceOptions
+	slots slots
 }
 
 // NewService is the builds service o describes.
@@ -71,12 +78,51 @@ func NewService(o ServiceOptions) *Service {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Service{o: o, poolKey: locuspool.HeldPoolKey(builderprotocol.Service, o.Key), slots: slots{cap: o.Cap}}
+	if o.Bodies == nil {
+		o.Bodies = count.Shared(int64(*locusroles.Builds.Memory.Bodies), int64(*locusroles.Builds.Memory.BodiesShare))
+	}
+	return &Service{o: o, slots: slots{cap: o.Cap}}
 }
 
-// build is a read build request, its budget fixed and its deadline the
-// instant that budget ends, on this machine's monotonic clock.
+// poolKey is the pool key of home here, as the keeper knows it now.
+func (s *Service) poolKey(ctx context.Context, home string) (macenvelope.Key, error) {
+	known, err := s.o.Keys.Of(ctx, home)
+	return locuspool.HeldPoolKey(builderprotocol.Service, known.Key), err
+}
+
+// unknownHome is why a build ends whose home is known here no more by the key
+// its request verified under.
+type unknownHome struct{ why string }
+
+func (u *unknownHome) Error() string {
+	return "builds: the build's home is known here no more: " + u.why
+}
+
+// isUnknownHome is whether ctx, one of whileKnown's, is over for that.
+func isUnknownHome(ctx context.Context) bool {
+	var u *unknownHome
+	return errors.As(context.Cause(ctx), &u)
+}
+
+// whileKnown is ctx, a request's, for as long as its home is known here by the
+// key the request verified under, as known says it was then: it ends for an
+// *unknownHome once the home's file is gone or says another, or nobody could say
+// for too long (homekeys.Keys.Until), and what the request runs with it. stop is
+// its end too, and the watch's.
+func (s *Service) whileKnown(ctx context.Context, home string, known homekeys.Known) (_ context.Context, stop func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	go func() {
+		if why := s.o.Keys.Until(ctx, home, known); why != "" {
+			end(&unknownHome{why})
+		}
+	}()
+	return ctx, func() { end(nil) }
+}
+
+// build is a read build request of home's, its budget fixed and its deadline
+// the instant that budget ends, on this machine's monotonic clock.
 type build struct {
+	home     string
 	req      builderprotocol.Request
 	budgetMs uint64
 	deadline time.Time
@@ -117,7 +163,7 @@ type line struct {
 var errClientGone = errors.New("builds: the build's client is gone")
 
 // hander hands a build's lines to its handler: each once the last was
-// taken, and none once ctx, the request's, has ended.
+// taken, and none once ctx, the build's, has ended.
 type hander struct {
 	ctx context.Context
 	out chan<- line
@@ -140,11 +186,11 @@ func (h hander) hand(l line) error {
 	}
 }
 
-// own is a build's owner, in order: the place, made
-// for the request's athanor; prepare; the slot, taken or refused at once;
-// the stream's opening; room in the count; the run; the terminal line.
-// Its context is the request's, which its client's leaving and its
-// handler's return, for any reason, end; the deadline is b's own instant,
+// own is a build's owner, in order: the place, made for the request's athanor
+// of its home; prepare; the slot, taken or refused at once; the stream's
+// opening; room in the count; the run; the terminal line. Its context is the
+// request's while its home is known (whileKnown), which its client's leaving
+// and its handler's return, for any reason, end; the deadline is b's own instant,
 // never folded into it, so a client gone and a spent budget never read
 // alike. It gives back what it holds on every path, in this order: the
 // place no spawn named dropped (Run drops its own), the grant returned
@@ -174,7 +220,7 @@ func (s *Service) own(ctx context.Context, b build, out chan<- line) {
 		}
 		close(out)
 	}()
-	id, placed, err := Place(ctx, s.o.Keeper, b.req.AthanorID, s.o.Log)
+	id, placed, err := Place(ctx, s.o.Keeper, locushomes.In(b.home, b.req.AthanorID), s.o.Log)
 	if err != nil {
 		s.refuse(h, err)
 		return
@@ -222,7 +268,7 @@ func (s *Service) refuse(h hander, err error) {
 
 // room is the build's one grant of HeldBytes from the count, asked in
 // arrival order until its deadline: a deadline past, already or before
-// room came, is its timeout, and its client's leaving answers nothing.
+// room came, is its timeout, and ctx's end answers nothing.
 func (s *Service) room(ctx context.Context, b build) (*count.Grant, error) {
 	if !time.Now().Before(b.deadline) {
 		return nil, &Refused{builderprotocol.Timeout(b.budgetMs)}
@@ -240,9 +286,9 @@ func (s *Service) room(ctx context.Context, b build) (*count.Grant, error) {
 }
 
 // run runs the build (Run), each of its lines handed through h. A client
-// that leaves meanwhile is logged, and its build, which Run releases with
-// no grace, logged once more if it has not ended within cancelLog, from a
-// timer that cannot fire once Run has returned.
+// that leaves meanwhile, or a home that is known here no more, is logged, and
+// its build, which Run releases with no grace, logged once more if it has not
+// ended within cancelLog, from a timer that cannot fire once Run has returned.
 func (s *Service) run(ctx context.Context, h hander, plan *Plan, place string, placed Placed, b build) (Built, error) {
 	var (
 		mu       sync.Mutex
@@ -255,7 +301,11 @@ func (s *Service) run(ctx context.Context, h hander, plan *Plan, place string, p
 		if returned {
 			return
 		}
-		s.o.Log.Warn("a build's client left; the build is released with no grace")
+		if isUnknownHome(ctx) {
+			s.o.Log.Warn("%v; the build is released with no grace", context.Cause(ctx))
+		} else {
+			s.o.Log.Warn("a build's client left; the build is released with no grace")
+		}
 		timer = time.AfterFunc(cancelLog, func() {
 			mu.Lock()
 			defer mu.Unlock()

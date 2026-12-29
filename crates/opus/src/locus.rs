@@ -43,25 +43,26 @@ use prima::{Class, HomeId, Reason, Refusal, RunId};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
-pub use self::backends::BackendsKey;
+use self::backends::BackendsKey;
 use self::backends::client::Backends;
-pub use self::backends::client::BackendsEndpoint;
+use self::builds::Builds;
 use self::stream::{Heard, Line};
 use crate::ports::LocusDial;
-pub use builds::BuildsEndpoint;
 
-/// Where a home's Locus is, and the secret it knows the home by.
+/// Where a home's Locus is, and the secret it knows the home by. Its two
+/// roles beside the runtime are each at a host and a port, on the island's own
+/// network, and are asked in the clear.
 pub struct LocusEndpoint {
     /// What reaches its runtime.
     pub dial: Arc<dyn LocusDial>,
     /// The runtime's configured id, which its keys are derived over.
     pub service: String,
     pub root: Root,
-    /// Where its builds role is. A home without it builds nothing.
-    pub builds: Option<BuildsEndpoint>,
-    /// The service that runs its people's programs. None for a home whose
-    /// programs run nowhere.
-    pub backends: Option<BackendsEndpoint>,
+    /// Where its builds role listens. A home without it builds nothing.
+    pub builds: Option<String>,
+    /// Where the service that runs its people's programs does. None for a home
+    /// whose programs run nowhere.
+    pub backends: Option<String>,
 }
 
 /// Whether the home is on its Locus.
@@ -80,9 +81,14 @@ pub(crate) enum At {
 
 /// The one client of a home's Locus. A home may have none: it opens, and
 /// refuses to run anything.
+///
+/// A Locus may have many homes. Whatever is asked of it says which one asks,
+/// and is signed with what comes of that one's secret.
 pub struct LocusClient {
+    home: HomeId,
     endpoint: Option<LocusEndpoint>,
     at: watch::Sender<At>,
+    builds: Option<Builds>,
     backends: Option<Backends>,
 }
 
@@ -180,17 +186,30 @@ pub(crate) fn read_attempt_id(home: HomeId, wire: &str) -> Option<(RunId, u64)> 
 }
 
 impl LocusClient {
-    pub fn new(mut endpoint: Option<LocusEndpoint>) -> Self {
-        let backends = endpoint.as_mut().and_then(|it| it.backends.take());
+    /// The client of `home`, whose Locus is at `endpoint` if it has one.
+    pub fn new(home: HomeId, endpoint: Option<LocusEndpoint>) -> Self {
+        // A role holds the one key that was made for it of the home's secret,
+        // and is asked under that.
+        let given = endpoint.as_ref();
+        let builds = given.and_then(|its| {
+            let key = its.root.builds_key();
+            Some(Builds::new(its.builds.clone()?, key))
+        });
+        let backends = given.and_then(|its| {
+            let key = BackendsKey::new(its.root.backends_key());
+            Some(Backends::new(home, its.backends.clone()?, key))
+        });
         // Whoever needs it before the first dial is answered waits for that.
         let at = match endpoint {
             Some(_) => At::Dialing,
             None => At::Nowhere,
         };
         Self {
+            home,
             endpoint,
             at: watch::Sender::new(at),
-            backends: backends.map(Backends::new),
+            builds,
+            backends,
         }
     }
 

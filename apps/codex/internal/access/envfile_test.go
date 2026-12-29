@@ -68,7 +68,7 @@ func noEnv(string) (string, bool) { return "", false }
 func TestEnvWriterChangesOnlyTheHeadsKeys(t *testing.T) {
 	before := strings.Join([]string{
 		"# keep me",
-		"CYFR_LOCUS_BACKENDS_KEY=abc",
+		"CYFR_LINK_SECRET=abc",
 		"CYFR_BROWSER=domain",
 		`CYFR_HOST="home.example.com"`,
 		"CYFR_PORT='4000'",
@@ -81,7 +81,7 @@ func TestEnvWriterChangesOnlyTheHeadsKeys(t *testing.T) {
 	}, "\n")
 	want := strings.Join([]string{
 		"# keep me",
-		"CYFR_LOCUS_BACKENDS_KEY=abc",
+		"CYFR_LINK_SECRET=abc",
 		"CYFR_BROWSER=tailnet",
 		`CYFR_HOST=cyfr.tail1234.ts.net`,
 		"CYFR_PORT='4000'",

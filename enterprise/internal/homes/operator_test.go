@@ -5,7 +5,6 @@ package homes
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -133,8 +132,8 @@ func TestAHomeThatIsNotToBeOpenedHasNoSetupLink(t *testing.T) {
 // looks: so the one who removes it closes it, and nobody opens it meanwhile.
 func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 20000, UIDTeller: 20001, NextWake: due(time.Now().Add(time.Hour))}},
-			func(_ *Config, b bench) { b.rows.last = 20000 }, lives)
+		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 50000, UIDTeller: 50001, NextWake: due(time.Now().Add(time.Hour))}},
+			func(_ *Config, b bench) { b.rows.last = 50000 }, lives)
 		b.enter().Leave()
 		b.take()
 		// Not all of it goes at first, and then its name leads nowhere already.
@@ -180,7 +179,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 			t.Error(err)
 		}
 		// What it has left anywhere is not the next one's.
-		b.did("add "+host, "make /srv/homes/ 20002 20003", "row closed")
+		b.did("add "+host, "make /srv/homes/ 50002 50003", "row closed")
 		time.Sleep(24 * time.Hour)
 		b.did() // What was due is not any more.
 		if err := b.node.Stop(t.Context()); err != nil {
@@ -368,7 +367,7 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 				t.Errorf("%d: %v", i, err)
 			}
 		}
-		b.did("add one.example", "make /srv/homes/ 20000 20001", "row closed", "add two.example", "make /srv/homes/ 20002 20003", "row closed")
+		b.did("add one.example", "make /srv/homes/ 50000 50001", "row closed", "add two.example", "make /srv/homes/ 50002 50003", "row closed")
 
 		b = with(t, nil, lives)
 		b.machine.slow = time.Second
@@ -380,7 +379,7 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
-		if did := b.take(); !slices.Equal(did, []string{"add one.example", "make /srv/homes/ 20000 20001", "row closed"}) {
+		if did := b.take(); !slices.Equal(did, []string{"add one.example", "make /srv/homes/ 50000 50001", "row closed"}) {
 			t.Errorf("it had done %v as the node stopped", did)
 		}
 		if err := <-made; err != nil {
@@ -401,19 +400,19 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if _, err := b.node.Create(t.Context(), host); err == nil || strings.Contains(err.Error(), "home remove") {
 			t.Errorf("it is told %v", err)
 		}
-		b.did("add "+host, "make /srv/homes/ 20000 20001", "unmake", "row gone")
+		b.did("add "+host, "make /srv/homes/ 50000 50001", "unmake", "row gone")
 		b.machine.unmakes = func(context.Context) error { return errors.New("the engine is not there") }
 		_, err := b.node.Create(t.Context(), host)
 		listed, _ := b.node.List()
 		if len(listed) != 1 || listed[0].State != store.Removed || err == nil || !strings.Contains(err.Error(), "home remove "+listed[0].ID) {
 			t.Fatalf("it is told %v, and %+v is listed", err, listed)
 		}
-		b.did("add "+host, "make /srv/homes/ 20002 20003", "unmake")
+		b.did("add "+host, "make /srv/homes/ 50002 50003", "unmake")
 		b.machine.fails = nil
 		if _, err := b.node.Create(t.Context(), "other.example"); err != nil {
 			t.Error(err)
 		}
-		b.did("add other.example", "make /srv/homes/ 20000 20001", "row closed")
+		b.did("add other.example", "make /srv/homes/ 50000 50001", "row closed")
 		// Asked again, what is left goes first.
 		if _, err := b.node.Create(t.Context(), host); err == nil {
 			t.Error("another was made over what is left")
@@ -423,7 +422,7 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if _, err := b.node.Create(t.Context(), host); err != nil {
 			t.Error(err)
 		}
-		b.did("unmake", "row gone", "add "+host, "make /srv/homes/ 20002 20003", "row closed")
+		b.did("unmake", "row gone", "add "+host, "make /srv/homes/ 50002 50003", "row closed")
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
@@ -688,49 +687,6 @@ func TestALeaseIsNoShorterEachTimeItIsWrittenDown(t *testing.T) {
 		}
 		last, now = next, now.Add(-time.Minute) // Of a clock that is set back.
 	}
-}
-
-// Each home has an island that no other has, from before there is anything of
-// it until all of it is gone, and those that were made without get theirs.
-func TestEachHomeHasAnIslandOfItsOwn(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		has := func(b bench, id string) sql.Null[int64] { return b.node.all[id].row.Island }
-		one := store.Home{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 50_002, Island: sql.Null[int64]{V: 1, Valid: true}}
-		two := store.Home{ID: "two", Host: "two.example", State: store.Closed, UIDCyfrd: 50_066}
-		six := store.Home{ID: "six", Host: "six.example", State: store.Removed, UIDCyfrd: 50_130}
-		old := store.Home{ID: "old", Host: "old.example", State: store.Closed}
-		b := changed(t, []store.Home{one, two, old, six}, func(c *Config, _ bench) { c.Islands = 4 }, lives)
-		b.did("row two on island 0", "row old on island 2")
-		if has(b, "one").V != 1 || has(b, "two") != (sql.Null[int64]{V: 0, Valid: true}) || has(b, "six").Valid {
-			t.Errorf("they are on %v, %v and %v", has(b, "one"), has(b, "two"), has(b, "six"))
-		}
-		id, err := b.node.Create(t.Context(), "new.example")
-		if err != nil || has(b, id) != (sql.Null[int64]{V: 3, Valid: true}) {
-			t.Errorf("a new one is on %v, %v", has(b, id), err)
-		}
-		b.take()
-		if _, err := b.node.Create(t.Context(), "more.example"); err == nil || !strings.Contains(err.Error(), "none is left") {
-			t.Errorf("one more than there is room for: %v", err)
-		}
-		b.did()
-		if err := b.node.Remove(t.Context(), "one"); err != nil {
-			t.Error(err)
-		}
-		if id, err = b.node.Create(t.Context(), "more.example"); err != nil || has(b, id).V != 1 {
-			t.Errorf("the next is on %v, %v", has(b, id), err)
-		}
-		// A node that gives none leaves them theirs, and one with too little room
-		// opens its homes without.
-		if b = with(t, []store.Home{one, two}, lives); !has(b, "one").Valid || has(b, "two").Valid {
-			t.Errorf("they are on %v and %v", has(b, "one"), has(b, "two"))
-		}
-		two.Island = sql.Null[int64]{V: 0, Valid: true}
-		third := store.Home{ID: "ten", Host: "ten.example", State: store.Closed}
-		b = changed(t, []store.Home{one, two, third}, func(c *Config, _ bench) { c.Islands = 2 }, lives)
-		if has(b, "ten").Valid || !strings.Contains(b.log.String(), "home=ten") {
-			t.Errorf("it is on %v, and it wrote down %s", has(b, "ten"), b.log)
-		}
-	})
 }
 
 func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {

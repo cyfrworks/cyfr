@@ -246,6 +246,36 @@ async fn a_home_that_is_not_told_who_its_locus_is_connects_to_nobody() {
     assert!(reaches(&dial).await.is_ok());
 }
 
+/// What says who a Locus is is read as the file it is: its Locus writes it, and
+/// may be anybody by then.
+#[tokio::test]
+async fn a_home_reads_who_its_locus_is_from_a_file_and_nothing_else() {
+    let (key, said, other) = (ed25519(), Said::new(), Said::new());
+    let (at, mut made) = locus(usual(certificate(&key), &key)).await;
+    let dial = Dial::new(at, said.0.clone());
+    other.names(&[&key]);
+    std::os::unix::fs::symlink(&other.0, &said.0).unwrap();
+    let link = reaches(&dial).await.unwrap_err();
+    assert!(link.starts_with("nothing says who it is"), "{link}");
+    std::fs::remove_file(&said.0).unwrap();
+    // A pipe that nobody writes to would be waited for.
+    let mode = rustix::fs::Mode::from_raw_mode(0o600);
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &said.0,
+        rustix::fs::FileType::Fifo,
+        mode,
+        0,
+    )
+    .unwrap();
+    let pipe = reaches(&dial).await.unwrap_err();
+    assert!(pipe.ends_with("it is no regular file"), "{pipe}");
+    std::fs::remove_file(&said.0).unwrap();
+    assert!(made.try_recv().is_err());
+    said.names(&[&key]);
+    assert!(reaches(&dial).await.is_ok());
+}
+
 /// The scheme is the key's own, whatever else the library knows.
 #[test]
 fn a_locus_is_asked_for_a_signature_of_its_kind_alone() {

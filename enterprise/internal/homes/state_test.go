@@ -4,9 +4,11 @@
 package homes
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -155,10 +157,10 @@ func TestAnIDIsAHomes(t *testing.T) {
 }
 
 func TestEveryHomeIsGivenTwoUsersThatNothingElseHas(t *testing.T) {
-	users := Users{First: 20000, Last: 20009}
+	users := Users{First: 50000, Last: 50009}
 	unknown := func(int) bool { return false }
 	given := map[int]bool{}
-	for want := 20000; want < 20010; want += 2 {
+	for want := 50000; want < 50010; want += 2 {
 		cyfrd, teller, err := users.next(0, given, unknown)
 		// The same as long as nothing changed.
 		again, _, _ := users.next(0, given, unknown)
@@ -171,31 +173,31 @@ func TestEveryHomeIsGivenTwoUsersThatNothingElseHas(t *testing.T) {
 		t.Errorf("one more was given %d, %v", cyfrd, err)
 	}
 	// What a home that is gone had is there again.
-	delete(given, 20004)
+	delete(given, 50004)
 	if _, _, err := users.next(0, given, unknown); err == nil {
 		t.Error("one of two was enough")
 	}
-	delete(given, 20005)
-	if cyfrd, _, err := users.next(0, given, unknown); err != nil || cyfrd != 20004 {
+	delete(given, 50005)
+	if cyfrd, _, err := users.next(0, given, unknown); err != nil || cyfrd != 50004 {
 		t.Errorf("%d, %v", cyfrd, err)
 	}
 	// One of either's is the machine's: neither is given.
-	for _, taken := range []int{20000, 20001} {
+	for _, taken := range []int{50000, 50001} {
 		cyfrd, _, err := users.next(0, nil, func(id int) bool { return id == taken })
-		if err != nil || cyfrd != 20002 {
+		if err != nil || cyfrd != 50002 {
 			t.Errorf("with %d taken: %d, %v", taken, cyfrd, err)
 		}
 	}
 	// Those that come after the last are given first, whatever is free before
 	// them, and after all of them the first again.
-	given = map[int]bool{20004: true, 20005: true}
-	for _, one := range [][2]int{{0, 20000}, {20000, 20002}, {20002, 20006}, {20006, 20008}, {20008, 20000}, {19000, 20000}, {30000, 20000}} {
+	given = map[int]bool{50004: true, 50005: true}
+	for _, one := range [][2]int{{0, 50000}, {50000, 50002}, {50002, 50006}, {50006, 50008}, {50008, 50000}, {49000, 50000}, {60000, 50000}} {
 		if cyfrd, teller, err := users.next(one[0], given, unknown); err != nil || cyfrd != one[1] || teller != one[1]+1 {
 			t.Errorf("after %d: %d and %d, %v", one[0], cyfrd, teller, err)
 		}
 	}
 	// The last number is given only with the one before it.
-	if _, _, err := (Users{First: 20000, Last: 20000}).next(0, nil, unknown); err == nil {
+	if _, _, err := (Users{First: 50000, Last: 50000}).next(0, nil, unknown); err == nil {
 		t.Error("one number was enough")
 	}
 }
@@ -205,9 +207,11 @@ func TestEveryHomeIsGivenTwoUsersThatNothingElseHas(t *testing.T) {
 func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
 	known := func(int) bool { return false }
 	for _, users := range []Users{
-		{0, 0}, {0, 59_999}, {999, 59_999}, {-1, 59_999}, {20_000, 20_000}, {20_001, 20_000}, {20_000, -1},
-		{20_000, 1 << 32}, {20_000, math.MaxUint32}, {20_000, math.MaxUint32 - 1},
+		{0, 0}, {0, 59_999}, {999, 59_999}, {-1, 59_999}, {50_000, 50_000}, {50_001, 50_000}, {50_000, -1},
+		{50_000, 1 << 32}, {50_000, math.MaxUint32}, {50_000, math.MaxUint32 - 1},
 		{4_294_967_296, 4_294_967_299}, {4_294_987_296, 4_295_027_295}, {math.MinInt, math.MaxInt},
+		// A Locus's, or some of them.
+		{40_001, 49_999}, {30_101, 30_102}, {49_999, 59_999}, {1_000, 10_001}, {1_000, 59_999},
 	} {
 		if err := users.Check(); err == nil {
 			t.Errorf("%+v may be given", users)
@@ -216,7 +220,7 @@ func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
 			t.Errorf("%+v: %d and %d were given", users, cyfrd, teller)
 		}
 	}
-	for _, users := range []Users{{1_000, 1_001}, {20_000, 59_999}, {math.MaxUint32 - 3, math.MaxUint32 - 2}} {
+	for _, users := range []Users{{1_000, 1_001}, {1_000, 10_000}, {50_000, 59_999}, {math.MaxUint32 - 3, math.MaxUint32 - 2}} {
 		cyfrd, teller, err := users.next(0, nil, known)
 		if err != nil || cyfrd != users.First || teller != users.Last && users.Last-users.First == 1 {
 			t.Errorf("%+v: %d and %d, %v", users, cyfrd, teller, err)
@@ -234,6 +238,37 @@ func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
 	_, err := New(t.Context(), Config{Users: Users{4_294_967_296, 4_294_987_296}, Rows: &rows{deeds: did}, Machine: &machine{deeds: did}, MostOpen: 1})
 	if err == nil || len(did.take()) != 0 {
 		t.Errorf("a node was made: %v", err)
+	}
+}
+
+// Whatever a Locus runs is a user of this machine's too, by the same number.
+func TestNoHomesUserIsOneThatALocusGives(t *testing.T) {
+	text, err := os.ReadFile("../../../contracts/vectors/locus_roles.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct{ Roles []map[string]any }
+	if err := json.Unmarshal(text, &vectors); err != nil || len(vectors.Roles) != 3 {
+		t.Fatalf("%d roles, %v", len(vectors.Roles), err)
+	}
+	seen := 0
+	for _, role := range vectors.Roles {
+		for _, name := range []string{"uid", "first_uid", "last_uid", "kept_first_uid", "kept_last_uid", "kept_gid"} {
+			id, is := role[name].(float64)
+			if !is {
+				continue
+			}
+			seen++
+			if err := (Users{First: int(id), Last: int(id) + 1}).Check(); err == nil {
+				t.Errorf("the %v's %s, %d, may be a home's", role["name"], name, int(id))
+			}
+		}
+	}
+	if seen != 12 {
+		t.Errorf("%d numbers are a Locus's", seen)
+	}
+	if err := DefaultUsers.Check(); err != nil {
+		t.Error(err)
 	}
 }
 

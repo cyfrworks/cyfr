@@ -453,7 +453,8 @@ func (s *Store) digests(ctx context.Context, folder *os.File, image string, uid,
 	return memory, state, disk, err
 }
 
-// manifestDir is where person's checkpoint of sequence has its manifest.
+// manifestDir is where person's checkpoint of sequence has its manifest: by what
+// they are called here, their home with them, so no two homes' meet.
 func (s *Store) manifestDir(person string, sequence uint64) string {
 	return filepath.Join(s.root, manifestsDir, person+"-"+strconv.FormatUint(sequence, 10))
 }

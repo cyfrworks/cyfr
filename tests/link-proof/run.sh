@@ -394,8 +394,6 @@ env_set CYFR_PORT "$PORT"
 env_set CYFR_LINK on
 env_set CYFR_DIRECTORY_URL "http://dir.test:$DIR_PORT"
 env_set CYFR_PRIVATE_EGRESS_TARGETS "dir.test"
-env_set CYFR_LOCUS_BUILDS_KEY ""
-env_set CYFR_LOCUS_BACKENDS_KEY ""
 env_set PROOF_APP_IMAGE "$IMAGE"
 env_set PROOF_LOCUS_IMAGE "$LOCUS_IMAGE"
 env_set PROOF_GATEWAY "$GATEWAY"

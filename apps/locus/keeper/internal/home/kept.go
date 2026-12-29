@@ -12,14 +12,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/cyfr/locus/keeper/internal/procfs"
+	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 )
 
-// KeptRootMode is the mode the kept-homes root must have: sticky, and
-// writable and searchable but not listable by the uids that make their
-// disks in it, each as its own uid (Make); its owner (uid 0, the keeper,
+// KeptRootMode is the mode the kept-homes root must have, and each home's folder
+// in it: sticky, and writable and searchable but not listable by the uids that
+// make their disks in it, each as its own uid (Make); its owner (uid 0, the keeper,
 // which lists it to draw a new disk's uid and keeps the disks' records in
 // it) and its group, which no process the keeper starts holds, list it. No
 // session reaches it, wherever it is: every space is given it covered, and
@@ -37,9 +39,12 @@ const MaxKeptUIDs = 65536
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 // Kept is the kept-homes root and the uid range its disks are owned by, as
-// `--kept-homes <root>:<first>-<last>` names them. Each person has one disk
-// under the root, owned by a uid of the range that no other disk holds, the
-// disk's for its life, and each of their programs a kept home on it (disk.go).
+// `--kept-homes <root>:<first>-<last>` names them. Each home that a Locus runs
+// for has a kept root of its own there (Of), and a keeper that runs for none, as
+// a person's VM's does, keeps everything in the root itself. Each person has one
+// disk in their home's, owned by a uid of the range that no other disk of any
+// home holds, the disk's for its life, and each of their programs a kept home on
+// it (disk.go).
 type Kept struct {
 	Root  string
 	First int
@@ -76,25 +81,130 @@ func (k Kept) Contains(uid int) bool { return uid >= k.First && uid <= k.Last }
 // ValidID reports whether id names a kept home.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
-// Taken is every uid of the range that is not free for a new disk: the
-// owner of any entry under the root, a disk or not (a home of a layout
-// before the disks among them, whose uid is so never drawn), and any uid a process
-// under procRoot (a /proc mount) holds (procfs.HeldUIDs). A root or a
-// /proc that cannot be read takes them all, as an error.
-func (k Kept) Taken(procRoot string) (map[int]bool, error) {
+// Of is the kept root of home's own, <root>/<home>, k's own for "", which is no
+// home: its people's disks, their records and their packs are there and nowhere
+// else, so that it is all a Locus keeps of the home.
+func (k Kept) Of(home string) Kept {
+	if home != "" {
+		k.Root = filepath.Join(k.Root, home)
+	}
+	return k
+}
+
+// Holds is whether root is a kept root of k's: its own, or a home's.
+func (k Kept) Holds(root string) bool {
+	return root == k.Root || filepath.Dir(root) == k.Root && locusstream.HomeID(filepath.Base(root))
+}
+
+// Homes are the homes that have a folder under the root, in order, whatever
+// stands there (CheckFolder).
+func (k Kept) Homes() ([]string, error) {
 	entries, err := os.ReadDir(k.Root)
 	if err != nil {
 		return nil, err
+	}
+	var homes []string
+	for _, e := range entries {
+		if locusstream.HomeID(e.Name()) {
+			homes = append(homes, e.Name())
+		}
+	}
+	return homes, nil
+}
+
+// ErrNotFolder is something at the place of a home's folder that is not it.
+var ErrNotFolder = fmt.Errorf("not the home's folder: uid 0's own, through no link, with mode %s", KeptRootMode)
+
+// CheckFolder answers why what stands at home's folder is not as the keeper
+// makes it (MakeFolder), an absent one as fs.ErrNotExist. The root itself, no
+// home's, is CheckKeptRoot's.
+func (k Kept) CheckFolder(home string) error {
+	if home == "" {
+		return nil
+	}
+	path := k.Of(home).Root
+	is, err := keepers(path, KeptRootMode)
+	if err == nil && !is {
+		err = fmt.Errorf("%s is %w", path, ErrNotFolder)
+	}
+	return err
+}
+
+// Gone is whether nothing stands at home's folder, in a root that is there: what
+// the home kept is no more, whoever took it away.
+func (k Kept) Gone(home string) bool {
+	if _, err := os.Lstat(k.Root); home == "" || err != nil {
+		return false
+	}
+	_, err := os.Lstat(k.Of(home).Root)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// folders has one home's folder made at a time.
+var folders sync.Mutex
+
+// MakeFolder makes home's folder unless it stands, and answers why what stands
+// there is not it. It takes its place once it is whole, so a keeper killed as it
+// makes one leaves nothing there.
+func (k Kept) MakeFolder(home string) error {
+	folders.Lock()
+	defer folders.Unlock()
+	if err := k.CheckFolder(home); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	half := filepath.Join(k.Root, "."+home)
+	_ = os.Remove(half)
+	err := os.Mkdir(half, 0o700)
+	if err == nil {
+		err = os.Chmod(half, KeptRootMode)
+	}
+	if err == nil {
+		err = os.Rename(half, k.Of(home).Root)
+	}
+	if err == nil {
+		err = syncDir(k.Root)
+	}
+	if err != nil {
+		return fmt.Errorf("making the folder of the home %s: %w", home, err)
+	}
+	return nil
+}
+
+// Taken is every uid of the range that is not free for a new disk: the
+// owner of any entry under the root or in a home's folder, a disk or not (a home
+// of a layout before the disks among them, whose uid is so never drawn), and any
+// uid a process under procRoot (a /proc mount) holds (procfs.HeldUIDs). A root,
+// a home's folder or a /proc that cannot be read takes them all, as an error: no
+// uid is drawn that a disk may have which nobody can see.
+func (k Kept) Taken(procRoot string) (map[int]bool, error) {
+	taken := map[int]bool{}
+	homes, err := k.owners(taken)
+	if err != nil {
+		return nil, err
+	}
+	for _, home := range homes {
+		if _, err := k.Of(home).owners(taken); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 	held, err := procfs.HeldUIDs(procRoot)
 	if err != nil {
 		return nil, err
 	}
-	taken := map[int]bool{}
 	for uid := range held {
 		if k.Contains(uid) {
 			taken[uid] = true
 		}
+	}
+	return taken, nil
+}
+
+// owners adds to taken every uid of the range that owns an entry of k's own
+// root, and answers the homes that have a folder there.
+func (k Kept) owners(taken map[int]bool) (homes []string, err error) {
+	entries, err := os.ReadDir(k.Root)
+	if err != nil {
+		return nil, err
 	}
 	for _, e := range entries {
 		info, err := os.Lstat(filepath.Join(k.Root, e.Name()))
@@ -107,8 +217,11 @@ func (k Kept) Taken(procRoot string) (map[int]bool, error) {
 		if st, ok := info.Sys().(*syscall.Stat_t); ok && k.Contains(int(st.Uid)) {
 			taken[int(st.Uid)] = true
 		}
+		if info.IsDir() && locusstream.HomeID(e.Name()) {
+			homes = append(homes, e.Name())
+		}
 	}
-	return taken, nil
+	return homes, nil
 }
 
 // CheckKeptRoot verifies that root is its own path, through no symbolic

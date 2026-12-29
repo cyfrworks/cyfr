@@ -26,9 +26,12 @@ FROM ${CYFR}
 LABEL org.opencontainers.image.licenses="Apache-2.0 AND FSL-1.1-Apache-2.0"
 COPY FAIR_SOURCE.md /usr/share/doc/cyfr/
 COPY --from=hostd /out/ /usr/local/bin/
-# What it confines each home's Locus with, by the names it reads them by.
-COPY apps/locus/keeper/seccomp/container.json /usr/local/share/cyfr/locus/guard.json
-COPY apps/locus/keeper/seccomp/keeper.json /usr/local/share/cyfr/locus/keeper.json
+# What the machine's one Locus is started by, which its operator does: a CYFR's
+# own two services and what differs on a hosting machine, the profiles they are
+# confined with where the first says that they are, and the name of the keeper's.
+COPY docker-compose.yml /usr/local/share/cyfr/locus/
+COPY --from=hosting locus.compose.yml /usr/local/share/cyfr/locus/
+COPY apps/locus/keeper/seccomp/container.json apps/locus/keeper/seccomp/keeper.json /usr/local/share/cyfr/locus/apps/locus/keeper/seccomp/
 COPY apps/codex/internal/apparmor/name /usr/local/share/cyfr/locus/apparmor-profile
 # It runs as root, since every home has two users of its own.
 USER 0:0

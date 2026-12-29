@@ -118,6 +118,12 @@ type Users struct{ First, Last int }
 // number too, and before those that systemd gives to services.
 var DefaultUsers = Users{First: 50_000, Last: 59_999}
 
+// locusUsers are those that a Locus gives to what it runs, from its own services'
+// to the last person's disk (contracts/vectors/locus_roles.json), and what lies
+// between them. A home's process that ran as one could end or read what the Locus
+// runs as it, and open what is kept as it.
+var locusUsers = Users{First: 10_001, Last: 49_999}
+
 // The kernel has 32 bits for a user, of which the last two numbers are
 // nobody's: one says that none is meant. Below the first are the machine's
 // own.
@@ -135,6 +141,10 @@ func isNobodys(id int) bool { return id == 65_534 || id == 65_535 }
 func (u Users) Check() error {
 	if u.First < firstUser || u.Last <= u.First || int64(u.Last) > lastUser {
 		return fmt.Errorf("the homes' users are from %d on, up to %d at the most, and not %d to %d", firstUser, int64(lastUser), u.First, u.Last)
+	}
+	if u.First <= locusUsers.Last && u.Last >= locusUsers.First {
+		return fmt.Errorf("the homes' users are none of %d to %d, which a Locus gives to what it runs, and not %d to %d",
+			locusUsers.First, locusUsers.Last, u.First, u.Last)
 	}
 	return nil
 }

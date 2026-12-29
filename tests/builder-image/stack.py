@@ -2,36 +2,39 @@
 # Copyright 2026 CYFR Works Inc.
 """The builds service under docker compose, for the builder image tests.
 
-A Stack runs docker-compose.yml's `locus` service behind its egress guard with
-the builds key alone, so the keeper starts the builds role and no other,
+A Stack runs docker-compose.yml's `locus` service behind its egress guard for
+the homes it is given, one of its own where it is given none, so the keeper
+starts all three roles, and the suites ask the builds role alone. It is
 layered with compose.builds.yml, which adds only the image under test, the
-residue canary, the pool's uid range and the build deadline, on the guard a
-loopback port and a tools directory first on its PATH, a stand-in for CYFR and
-IPv6 on the locus network. Everything else (capabilities, security options,
-read-only root, `ipc: none`, tmpfs mounts, bounds, the guard's rules and
-Locus's wait for the guard's health) is the shipped stack. The builds role
-listens in a space the guard forwards its port to, so its port is read on the
-guard. `up` can also start it without the `writable-cgroups=true` option
-(compose.no-writable-cgroups.yml), as a deployment that lacks it would, and a
-Stack made with a tools directory holding an `ip6tables` that fails starts a
-guard whose rules fail (`up_refused`).
+folder that has the homes' files, the residue canary, the pool's uid range and
+the build deadline, on the guard a loopback port and a tools directory first
+on its PATH, a stand-in for CYFR and IPv6 on the locus network. Everything
+else (capabilities, security options, read-only root, `ipc: none`, tmpfs
+mounts, bounds, the guard's rules and Locus's wait for the guard's health) is
+the shipped stack. The builds role listens in a space the guard forwards its
+port to, so its port is read on the guard. `up` can also start it without the
+`writable-cgroups=true` option (compose.no-writable-cgroups.yml), as a
+deployment that lacks it would, and a Stack made with a tools directory
+holding an `ip6tables` that fails starts a guard whose rules fail
+(`up_refused`).
 
 The Stack is a client of the build wire: it signs every build request under
-`cyfr-locus/v1` with a builds key it makes for the run, which compose hands
-the service as LOCUS_BUILDS_KEY. What the wire fixes (its version, label,
-header, routes and statuses) is read from the wire's vector file,
-contracts/vectors/locus_builds.json, and the signing here must reproduce that
-file's request vector: `check_signing` runs when this module is loaded, before
-any container starts, and `python3 tests/builder-image/stack.py` runs it
-alone. An answer is read as a client reads it (`read_answer`): its progress
-lines are the build's log, each `stage: message`; its output lines carry the
-files in order, held to the wire's rules (each line the next `seq` and of at
-least one byte, a file's lines together, a path never come back to, the wire's
-bounds on files and bytes); and only a result that names every file sent, each
-at the size and digest of its bytes, and any other only as a file of no bytes,
-keeps them. The first result or refusal ends the answer: nothing after it is
-read, and a refusal keeps nothing of the lines before it. A line that breaks a
-rule fails the suite as a `WireError`, named by the wire's error.
+`cyfr-locus/v1` as a home of its own, whose id the header names, with the key
+the builds role is given of that home (`imagesuite.Home.key`). What the wire
+fixes (its version, label, header, routes and statuses) is read from the
+wire's vector file, contracts/vectors/locus_builds.json, and the signing here
+must reproduce that file's request vector: `check_signing` runs when this
+module is loaded, before any container starts, and `python3
+tests/builder-image/stack.py` runs it alone. An answer is read as a client
+reads it (`read_answer`): its progress lines are the build's log, each `stage:
+message`; its output lines carry the files in order, held to the wire's rules
+(each line the next `seq` and of at least one byte, a file's lines together, a
+path never come back to, the wire's bounds on files and bytes); and only a
+result that names every file sent, each at the size and digest of its bytes,
+and any other only as a file of no bytes, keeps them. The first result or
+refusal ends the answer: nothing after it is read, and a refusal keeps nothing
+of the lines before it. A line that breaks a rule fails the suite as a
+`WireError`, named by the wire's error.
 
 The command runner, the teardown on a signal and the part of the Stack that
 does not depend on the service come from tests/imagesuite.py.
@@ -48,6 +51,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -115,32 +119,30 @@ def expect(condition, message, detail=None):
 # ————— the wire's signature —————
 
 
-def request_key(key_hex):
-    """The key build requests are signed with: the service key's HMAC-SHA256 over the service's label."""
-    return hmac.new(bytes.fromhex(key_hex), LABEL.encode(), hashlib.sha256).digest()
+def canonical(home, ts, nonce, body):
+    """What a request's signature covers: `<label>/request`, the home's id, ts, nonce and the body's hex SHA-256, one per
+    line."""
+    return "\n".join([f"{LABEL}/request", home, str(ts), nonce, hashlib.sha256(body).hexdigest()])
 
 
-def canonical(ts, nonce, body):
-    """What a request's signature covers: `<label>/request`, ts, nonce and the body's hex SHA-256, one per line."""
-    return "\n".join([f"{LABEL}/request", str(ts), nonce, hashlib.sha256(body).hexdigest()])
-
-
-def auth_header(signing_key, ts, nonce, body):
-    """The `x-cyfr-auth` value for `body`: the fields, the body's hash and the unpadded base64url MAC."""
-    mac = hmac.new(signing_key, canonical(ts, nonce, body).encode(), hashlib.sha256).digest()
+def auth_header(home, signing_key, ts, nonce, body):
+    """The `x-cyfr-auth` value for `body` of the home `home` (its id): the fields, the body's hash and the unpadded
+    base64url MAC."""
+    mac = hmac.new(signing_key, canonical(home, ts, nonce, body).encode(), hashlib.sha256).digest()
     mac = base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
-    return f"v1 kind=request ts={ts} nonce={nonce} body={hashlib.sha256(body).hexdigest()} mac={mac}"
+    return f"v1 kind=request home={home} ts={ts} nonce={nonce} body={hashlib.sha256(body).hexdigest()} mac={mac}"
 
 
 def check_signing():
     """The signing above reproduces the vector file's request: its key, canonical string, MAC and header."""
     vector = WIRE["request"]
     body = vector["body"].encode()
-    key = request_key(WIRE["key_hex"])
-    header = auth_header(key, vector["ts"], vector["nonce"], body)
+    home = imagesuite.Home(re.search(r" home=(\S+) ", vector["header"])[1], bytes.fromhex(WIRE["key_hex"]))
+    key = home.key("builds")
+    header = auth_header(home.id, key, vector["ts"], vector["nonce"], body)
     wrong = {
         "request_key": (key.hex(), WIRE["request_key_hex"]),
-        "canonical": (canonical(vector["ts"], vector["nonce"], body), vector["canonical"]),
+        "canonical": (canonical(home.id, vector["ts"], vector["nonce"], body), vector["canonical"]),
         "mac": (header.rsplit("mac=", 1)[1], vector["mac"]),
         "header": (header, vector["header"]),
     }
@@ -169,8 +171,12 @@ def build_canary():
 
 
 class Stack(imagesuite.Stack):
-    def __init__(self, project, image, canary_dir, guard_tools_dir=None, names=False):
+    def __init__(self, project, image, canary_dir, guard_tools_dir=None, names=False, homes=None):
         super().__init__(project)
+        # The homes the service knows from its first `up` on, the first of them the one whose builds these are where a
+        # suite names no other.
+        self.served = homes or [imagesuite.Home()]
+        self.home = self.served[0]
         # With names, the guard's resolver asks the suites' name listener
         # (compose.names.yml), which starts beside it.
         self.names = names
@@ -179,9 +185,6 @@ class Stack(imagesuite.Stack):
         # The directory first on the guard's PATH: empty, so the guard runs
         # the image's own tools, unless a test gives it one.
         self.guard_tools_dir = guard_tools_dir or imagesuite.temporary_directory("cyfr-guard-tools-", 0o755)
-        # The builds key of this run: compose gives it to the service as
-        # LOCUS_BUILDS_KEY, from the name CYFR's .env holds it under.
-        self.key = secrets.token_hex(32)
         self.base = None
         self.container = None
         self.guard = None
@@ -196,7 +199,6 @@ class Stack(imagesuite.Stack):
             "NAME_LISTENER_DIR": os.path.join(ROOT, "tests", "locus-backends-image"),
             "ENDPOINT_ADDRESS": ENDPOINT_ADDRESS,
             "HOME_ADDRESS": HOME_ADDRESS,
-            "CYFR_LOCUS_BUILDS_KEY": self.key,
             "BUILD_POOL": self.pool,
             "LOCUS_BUILDS_TIMEOUT_MS": str(self.timeout_ms or ""),
         }
@@ -228,6 +230,7 @@ class Stack(imagesuite.Stack):
         self.pool = pool
         self.timeout_ms = timeout_ms
         self.writable_cgroups = writable_cgroups
+        self.known()
         self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
                      *(["name-listener"] if self.names else []))
         self.container = self.compose("ps", "--quiet", SERVICE).stdout.strip()
@@ -328,13 +331,14 @@ class Stack(imagesuite.Stack):
         except http.client.HTTPException as error:
             raise ConnectionError(f"the answer broke off: {error!r}") from error
 
-    def build_lines(self, sources, language, target_type, resolve=False, version=VERSION, athanor_id=None, key=None,
-                    libraries=None):
+    def build_lines(self, sources, language, target_type, resolve=False, version=VERSION, athanor_id=None, home=None,
+                    key=None, libraries=None):
         """Signs and POSTs a build, and reads its answer: (HTTP status, progress lines, terminal line).
 
         Each build is for an athanor of its own unless one is named.
-        `version` is the protocol version the body presents and `key` the
-        builds key it is signed with, this run's by default. `libraries`
+        `version` is the protocol version the body presents, `home` the home
+        it is of, the stack's first by default, and `key` what it is signed
+        with, that home's own by default. `libraries`
         are those a reagent embeds, in order, each `{reference, wasm, wit}`:
         its pinned reference, its bytes, sent with their digest, and its own
         package's WIT files by name.
@@ -358,7 +362,8 @@ class Stack(imagesuite.Stack):
                         for path, text in library["wit"].items()],
             } for library in libraries]
         body = json.dumps(wire).encode()
-        header = auth_header(request_key(key or self.key), int(time.time() * 1000), secrets.token_urlsafe(16), body)
+        home = home or self.home
+        header = auth_header(home.id, key or home.key("builds"), int(time.time() * 1000), secrets.token_urlsafe(16), body)
         status, lines = self.post(ROUTES["build"], body, {AUTH_HEADER: header})
         progress, terminal = read_answer(lines)
         return status, progress, terminal

@@ -5,6 +5,9 @@
 //! each run does what was said of its reagent and ends so, and the programs
 //! and the builds of that home are at the same one.
 
+#[path = "whole/homes.rs"]
+mod homes;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,12 +18,13 @@ use opus::ops::{
 };
 use opus::testkit::FakeLocus;
 use opus::testkit::locus::backends::{Does, Heard};
+use opus::testkit::locus::homes::home;
 use opus::testkit::locus::worker::value;
 use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
 use prima::locus::host_api::Callback;
 use prima::testkit::{text, vectors};
-use prima::{Catalog, Operation, PersonId, RunId};
+use prima::{Catalog, HomeId, Operation, PersonId, RunId};
 use sanctum::testing::{Inline, LineAnswer, NoQuota, Parts, athanor_of, lines, people, person};
 use sanctum::{RawCall, Sanctum, unrepeatable};
 use serde_json::json;
@@ -45,8 +49,14 @@ fn call(args: &serde_json::Value) -> RawCall {
 
 impl Home {
     async fn on(locus: &FakeLocus) -> Self {
+        Self::of(home(), locus).await
+    }
+
+    /// The home `id`, which its Locus has.
+    async fn of(id: HomeId, locus: &FakeLocus) -> Self {
         let tasks = Arc::new(Inline::default());
         let parts = Parts {
+            home: id,
             tasks: tasks.clone(),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             entries: Arc::new(compendium::ports::Facts),
@@ -57,7 +67,7 @@ impl Home {
         let gate = lines(vec![LineAnswer::Allow; 4]);
         let sanctum = Arc::new(gate.sanctum(parts));
         // Its builds run there too.
-        let builds = locus.builds().client(sanctum.store().home());
+        let builds = locus.builds().client(id);
         let quota = Arc::new(NoQuota);
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
         let compendium = Arc::new(compendium);

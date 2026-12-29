@@ -18,13 +18,15 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
-// A person's disk is one folder under the kept-homes root, <root>/<a>,
-// where <a> is Person of the athanor's id (the id's grammar allows a
-// slash): `programs/<row>` is each program's home, its HOME, `work` is
-// the /work every program of the person shares, and `tmp` holds the
-// temporary files the person's sessions share while any is open. The
+// A person's disk is one folder under their home's kept root (Kept.Of),
+// <root>/<a>, where <a> is Person of the athanor's id as that home knows it (the
+// id's grammar allows a slash): `programs/<row>` is each program's home, its
+// HOME, `work` is the /work every program of the person shares, and `tmp` holds
+// the temporary files the person's sessions share while any is open. The
 // disk, its folders and every home are 0700 and the disk's uid's, which it
 // holds for the disk's life. A disk is removed whole only when its client asks
 // (disk_remove, package serve), or when it has never held a kept home
@@ -35,9 +37,12 @@ import (
 // person with no disk gets a record of no disk for it (FormNone), so every
 // removal has its one durable mark, removed last as any record is.
 const (
-	// DisksDir is the folder of the disks' records under the kept-homes
-	// root: the keeper's own, 0700.
+	// DisksDir is the folder of the disks' records in a home's kept root: the
+	// keeper's own, 0700, made with the first of them.
 	DisksDir = ".disks"
+	// PacksDir is the folder of its people's packs there (package packview): no
+	// kept home's id begins with a dot (ValidID).
+	PacksDir = ".packs"
 	// DisksDirMode is the records' folder's mode.
 	DisksDirMode = fs.ModeDir | 0o700
 	// RecordMode is a record's mode.
@@ -76,12 +81,12 @@ var personPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // incarnationPattern is an image's incarnation: 16 bytes in hex.
 var incarnationPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// keeperUID owns the records' folder and every record: the keeper's, uid
-// 0. A variable so a test runs as its own uid.
-var keeperUID uint32
+// keeperUID owns the homes' folders, the records' and every record: the
+// keeper's, uid 0.
+var keeperUID = uint32(os.Geteuid())
 
-// Person is an athanor's folder name: the SHA-256 of its id in lowercase
-// hex. A person's disk and their packs are named by it.
+// Person is an athanor's folder name: the SHA-256 of its id, as its home knows
+// it, in lowercase hex. A person's disk and their packs are named by it.
 func Person(athanor string) string {
 	sum := sha256.Sum256([]byte(athanor))
 	return hex.EncodeToString(sum[:])
@@ -106,12 +111,12 @@ const (
 )
 
 // ImagePath is the image of athanor's disk, <root>/<a>.img.
-func (k Kept) ImagePath(athanor string) string {
-	return filepath.Join(k.Root, Person(athanor)+ImageSuffix)
-}
+func (k Kept) ImagePath(athanor string) string { return k.DiskPath(athanor) + ImageSuffix }
 
 // Disk is a person's disk as its record says: whose, its form, its uid and
-// the id of every home it holds, in byte order.
+// the id of every home it holds, in byte order. The record names the athanor as
+// its home knows it, which the record's place says; Athanor is what it is called
+// here (locushomes.In).
 type Disk struct {
 	Athanor string   `json:"athanor"`
 	Form    string   `json:"form"`
@@ -175,8 +180,25 @@ func (d Disk) Without(id string) Disk {
 	return d
 }
 
-// DiskPath is the disk of athanor, <root>/<a>.
-func (k Kept) DiskPath(athanor string) string { return filepath.Join(k.Root, Person(athanor)) }
+// of is the kept root of athanor's home, and what that home knows it as: every
+// path of a person's is found so, and by nothing else.
+func (k Kept) of(athanor string) (Kept, string) {
+	home, local := locushomes.Of(athanor)
+	return k.Of(home), local
+}
+
+// DiskPath is the disk of athanor, <root>/<a> of its home's kept root.
+func (k Kept) DiskPath(athanor string) string {
+	in, local := k.of(athanor)
+	return filepath.Join(in.Root, Person(local))
+}
+
+// PacksOf is the folder of athanor's packs, <root>/.packs/<a> of its home's kept
+// root (package packview).
+func (k Kept) PacksOf(athanor string) string {
+	in, local := k.of(athanor)
+	return filepath.Join(in.Root, PacksDir, Person(local))
+}
 
 // HomePath is the home id on the disk of athanor.
 func (k Kept) HomePath(athanor, id string) string {
@@ -243,78 +265,123 @@ func (k Kept) ValidateHome(home, work string) error {
 	return nil
 }
 
-// recordPath is the record of the disk named a.
+// recordPath is the record of the disk named a in k's own root.
 func (k Kept) recordPath(a string) string { return filepath.Join(k.Root, DisksDir, a+".json") }
 
 // ErrBadRecord is a record that is not one the keeper wrote.
 var ErrBadRecord = errors.New("not a disk's record")
 
-// LoadDisks makes the records' folder if it is absent and reads every
-// record in it, by athanor. A folder or a record that is not the keeper's
+// LoadDisks reads every record of every home's folder, and those in the root
+// itself, by athanor. A records' folder or a record that is not the keeper's
 // (owner uid 0, its mode, no link), a record that does not read, names
-// another athanor than its file, or is no record the keeper writes
-// (checkRecord), or two records holding one home or one disk's uid, is an
-// error: the keeper does not start over a record it cannot trust. What a write left half done (a `.<a>.json.*` temporary) is
-// removed, and what an image's making left (a `.<a>.img.*` beside it).
-func (k Kept) LoadDisks() (map[string]*Disk, error) {
-	dir := filepath.Join(k.Root, DisksDir)
-	if err := os.Mkdir(dir, DisksDirMode.Perm()); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, err
+// another athanor than its file or one of a home of its own, or is no record the
+// keeper writes (checkRecord), two of one home's holding one kept home, or any
+// two one disk's uid, is an error: the keeper does not start over a record it
+// cannot trust. A home whose folder is not as MakeFolder makes it has none of
+// its records read, and is answered with why; one whose folder goes meanwhile has
+// none. What a write left half done (a `.<a>.json.*` temporary) is removed, and
+// what an image's making left (a `.<a>.img.*` beside it).
+func (k Kept) LoadDisks() (disks map[string]*Disk, refused map[string]error, err error) {
+	homes, err := k.Homes()
+	if err != nil {
+		return nil, nil, err
 	}
+	disks, refused = map[string]*Disk{}, map[string]error{}
+	uids := map[int]string{}
+	for _, home := range append([]string{""}, homes...) {
+		if why := k.CheckFolder(home); why != nil {
+			if !errors.Is(why, fs.ErrNotExist) {
+				refused[home] = why
+			}
+			continue
+		}
+		if err := k.loadFolder(home, disks, uids); err != nil {
+			return nil, nil, err
+		}
+	}
+	return disks, refused, nil
+}
+
+// loadFolder reads every record of home's folder into disks, uids naming the
+// record of each uid read so far.
+func (k Kept) loadFolder(home string, disks map[string]*Disk, uids map[int]string) error {
+	in := k.Of(home)
+	if err := in.removeImageTemps(); err != nil {
+		return err
+	}
+	dir := filepath.Join(in.Root, DisksDir)
 	if err := checkKeepers(dir, DisksDirMode); err != nil {
-		return nil, err
-	}
-	if err := k.removeImageTemps(); err != nil {
-		return nil, err
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	disks := map[string]*Disk{}
-	homes := map[string]string{}
-	uids := map[int]string{}
+	kept := map[string]string{}
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, ".") && strings.Contains(name, ".json.") {
 			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
+				return err
 			}
 			continue
 		}
 		a, ok := strings.CutSuffix(name, ".json")
 		if !ok || !personPattern.MatchString(a) {
-			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, name), ErrBadRecord)
+			return fmt.Errorf("%s: %w", filepath.Join(dir, name), ErrBadRecord)
 		}
-		d, err := k.readRecord(a)
+		d, err := in.readRecord(a)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		file := k.recordPath(a)
+		file := in.recordPath(a)
 		if other, taken := uids[d.UID]; taken && d.Form != FormNone {
-			return nil, fmt.Errorf("%s and %s both record uid %d: %w", other, file, d.UID, ErrBadRecord)
+			return fmt.Errorf("%s and %s both record uid %d: %w", other, file, d.UID, ErrBadRecord)
 		}
 		if d.Form != FormNone {
 			uids[d.UID] = file
 		}
 		for _, id := range d.Homes {
-			if other, taken := homes[id]; taken {
-				return nil, fmt.Errorf("%s and %s both record home %s: %w", other, file, id, ErrBadRecord)
+			if other, taken := kept[id]; taken {
+				return fmt.Errorf("%s and %s both record home %s: %w", other, file, id, ErrBadRecord)
 			}
-			homes[id] = file
+			kept[id] = file
 		}
+		d.Athanor = calledHere(home, d.Athanor)
 		disks[d.Athanor] = d
 	}
-	return disks, nil
+	return nil
+}
+
+// calledHere is what the athanor that home knows as local is called here, local
+// itself for no home's.
+func calledHere(home, local string) string {
+	if home == "" {
+		return local
+	}
+	return locushomes.In(home, local)
 }
 
 // ReadDisk reads the record of athanor's disk as LoadDisks reads it, an
 // absent one as fs.ErrNotExist.
 func (k Kept) ReadDisk(athanor string) (*Disk, error) {
-	return k.readRecord(Person(athanor))
+	in, local := k.of(athanor)
+	d, err := in.readRecord(Person(local))
+	if err != nil {
+		return nil, err
+	}
+	d.Athanor = athanor
+	return d, nil
 }
 
-// readRecord reads the record of the disk named a.
+// readRecord reads the record of the disk named a in k's own root, as its home
+// knows it.
 func (k Kept) readRecord(a string) (*Disk, error) {
 	path := k.recordPath(a)
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
@@ -344,8 +411,10 @@ func (k Kept) readRecord(a string) (*Disk, error) {
 	return &d, nil
 }
 
-// checkRecord answers why d is no record the keeper writes, read or about
-// to be written, as an ErrBadRecord: a form other than the three; a disk's
+// checkRecord answers why d, its athanor as its home knows it, is no record the
+// keeper writes, read or about to be written, as an ErrBadRecord: an athanor of a
+// home of its own, whose record is in that home's folder; a form other than the
+// three; a disk's
 // uid outside the range, or a record of no disk (FormNone) that has a uid,
 // a home, the never-kept mark or no Removing mark; its homes out of order,
 // past MaxDiskHomes, twice or by an invalid id; the never-kept mark on a
@@ -353,7 +422,10 @@ func (k Kept) readRecord(a string) (*Disk, error) {
 // image; or a checkpoint of a disk that has none, or resumable of none or of a
 // disk being removed.
 func (k Kept) checkRecord(d Disk) error {
+	home, _ := locushomes.Of(d.Athanor)
 	switch {
+	case home != "":
+		return fmt.Errorf("names an athanor of the home %s, whose folder it is not in: %w", home, ErrBadRecord)
 	case d.Form != FormDirectory && d.Form != FormImage && d.Form != FormNone:
 		return fmt.Errorf("has form %q: %w", d.Form, ErrBadRecord)
 	case d.Form == FormNone && (d.UID != 0 || len(d.Homes) > 0 || d.Unkept || !d.Removing):
@@ -383,11 +455,14 @@ func (k Kept) checkRecord(d Disk) error {
 // after the rename leaves the new record in place: what is on disk is then
 // read again (ReadDisk). A record the keeper would not read back
 // (checkRecord) is refused before anything is written: so a record of no
-// disk is never written unmarked, nor given a uid or a home.
+// disk is never written unmarked, nor given a uid or a home. The first record
+// of a home's makes its folder (MakeFolder), and the records' in it.
 func (k Kept) WriteDisk(d Disk) error {
 	if d.Homes == nil {
 		d.Homes = []string{}
 	}
+	home, local := locushomes.Of(d.Athanor)
+	d.Athanor = local
 	if err := k.checkRecord(d); err != nil {
 		return fmt.Errorf("the record of a disk %w", err)
 	}
@@ -395,8 +470,23 @@ func (k Kept) WriteDisk(d Disk) error {
 	if err != nil {
 		return err
 	}
-	a := Person(d.Athanor)
+	if err := k.MakeFolder(home); err != nil {
+		return err
+	}
+	k = k.Of(home)
+	a := Person(local)
 	dir := filepath.Join(k.Root, DisksDir)
+	switch err := os.Mkdir(dir, DisksDirMode.Perm()); {
+	case err == nil:
+		if err := syncDir(k.Root); err != nil {
+			return err
+		}
+	case !errors.Is(err, fs.ErrExist):
+		return err
+	}
+	if err := checkKeepers(dir, DisksDirMode); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, "."+a+".json.*")
 	if err != nil {
 		return err
@@ -415,12 +505,7 @@ func (k Kept) WriteDisk(d Disk) error {
 	if err := os.Rename(tmp.Name(), k.recordPath(a)); err != nil {
 		return err
 	}
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return syncDir(dir)
 }
 
 // RemoveDisk removes the record of athanor's disk, once its folder or image
@@ -430,32 +515,53 @@ func (k Kept) WriteDisk(d Disk) error {
 // removed: a keeper killed before this removal finds that mark at its next
 // start and finishes the removal. An absent record is no error.
 func (k Kept) RemoveDisk(athanor string) error {
-	if err := os.Remove(k.recordPath(Person(athanor))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	in, local := k.of(athanor)
+	path := in.recordPath(Person(local))
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	f, err := os.Open(filepath.Join(k.Root, DisksDir))
-	if err != nil {
+	if err := syncDir(filepath.Dir(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	defer f.Close()
-	return f.Sync()
+	return nil
 }
 
-// checkKeepers checks that path, read without following a link, has mode
-// and is the keeper's (keeperUID).
+// checkKeepers checks that path is the keeper's own with mode (keepers).
 func checkKeepers(path string, mode fs.FileMode) error {
-	info, err := os.Lstat(path)
+	is, err := keepers(path, mode)
 	if err != nil {
 		return err
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || info.Mode() != mode || st.Uid != keeperUID {
+	if !is {
 		return fmt.Errorf("%s is not uid 0's with mode %s: %w", path, mode, ErrBadRecord)
 	}
 	return nil
 }
 
-// removeImageTemps removes what a dead keeper's making left in the root:
+// keepers is whether what stands at path, read without following a link, has
+// mode and is the keeper's (keeperUID).
+func keepers(path string, mode fs.FileMode) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && info.Mode() == mode && st.Uid == keeperUID, nil
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// removeImageTemps removes what a dead keeper's making left in k's own root:
 // every `.<a>.img.*` temporary.
 func (k Kept) removeImageTemps() error {
 	matches, err := filepath.Glob(filepath.Join(k.Root, ".*"+ImageSuffix+".*"))

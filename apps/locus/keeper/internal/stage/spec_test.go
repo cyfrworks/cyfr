@@ -89,7 +89,12 @@ const (
 	keptDisk = keptRoot + "/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	keptHome = keptDisk + "/programs/vlt_01a-b"
 	keptWork = keptDisk + "/work"
+	// inHome is the folder of a home under that root, and ofHome a path of the
+	// root's as that home's own kept root has it.
+	inHome = keptRoot + "/abcdefghijklmnop"
 )
+
+func ofHome(path string) string { return inHome + strings.TrimPrefix(path, keptRoot) }
 
 // A kept program's PATH is CYFR's drivers, then what it installs in its
 // own home, then what the person installs for every program in /work, then
@@ -98,6 +103,7 @@ const (
 func TestKeptEnvironPutsTheHomeAfterCyfrsDrivers(t *testing.T) {
 	kept := validSpec()
 	kept.Kept, kept.Home, kept.Work, kept.User = true, keptHome, keptWork, "40001"
+	kept.HomeRoot, kept.KeptRoot = keptRoot, keptRoot
 	got := kept.Environ()
 	want := []string{
 		"HOME=" + keptHome,
@@ -112,6 +118,15 @@ func TestKeptEnvironPutsTheHomeAfterCyfrsDrivers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("environ\n got %q\nwant %q", got, want)
+	}
+	// It is the same in whichever home's folder the host has the disk.
+	theirs := kept
+	theirs.HomeRoot, theirs.Home, theirs.Work = inHome, ofHome(keptHome), ofHome(keptWork)
+	if got := theirs.Environ(); !reflect.DeepEqual(got, want) || theirs.SeenHome() != keptHome {
+		t.Fatalf("in a home's folder it sees %s, and its environ is\n%q", theirs.SeenHome(), got)
+	}
+	if scratch := validSpec(); scratch.SeenHome() != scratch.Home {
+		t.Fatalf("a scratch home is seen at %s", scratch.SeenHome())
 	}
 	kept.Env = map[string]string{"NPM_CONFIG_PREFIX": "/elsewhere"}
 	if got := kept.Environ(); !reflect.DeepEqual(got[len(got)-2:], []string{"NPM_CONFIG_PREFIX=/elsewhere",
@@ -135,7 +150,8 @@ func TestLookPathUsesTheSpawnsPath(t *testing.T) {
 	// What a person installs in a kept home is found before the system's,
 	// and never for a pooled spawn.
 	kept := validSpec()
-	kept.Kept, kept.Home = true, t.TempDir()
+	kept.Kept, kept.KeptRoot = true, t.TempDir()
+	kept.HomeRoot, kept.Home = kept.KeptRoot, filepath.Join(kept.KeptRoot, "home")
 	bin := filepath.Join(kept.Home, ".local", "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
@@ -175,6 +191,12 @@ func TestKeptSpecValidation(t *testing.T) {
 	if err := kept.Validate(); err != nil {
 		t.Fatalf("a kept spawn in its uid's group: %v", err)
 	}
+	// Its disk may be in a home's folder of the kept root.
+	theirs := kept
+	theirs.HomeRoot, theirs.Home, theirs.Work = inHome, ofHome(keptHome), ofHome(keptWork)
+	if err := theirs.Validate(); err != nil {
+		t.Fatalf("a kept spawn in its home's folder: %v", err)
+	}
 	for name, mutate := range map[string]func(*Spec){
 		"a home below another":                  func(s *Spec) { s.Home = keptHome + "/b" },
 		"a home elsewhere":                      func(s *Spec) { s.Home = "/var/lib/locus/homes/vlt_a" },
@@ -182,9 +204,23 @@ func TestKeptSpecValidation(t *testing.T) {
 		"another disk's work folder": func(s *Spec) {
 			s.Work = keptRoot + "/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/work"
 		},
-		"no work folder":              func(s *Spec) { s.Work = "" },
-		"no kept root to cover":       func(s *Spec) { s.KeptRoot = "" },
-		"another kept root":           func(s *Spec) { s.KeptRoot = "/opt/kept" },
+		"no work folder":                            func(s *Spec) { s.Work = "" },
+		"no kept root to cover":                     func(s *Spec) { s.KeptRoot = "" },
+		"no kept root at all":                       func(s *Spec) { s.KeptRoot, s.HomeRoot = "", "" },
+		"another kept root":                         func(s *Spec) { s.KeptRoot = "/opt/kept" },
+		"a home's folder for its disk in the root":  func(s *Spec) { s.HomeRoot = inHome },
+		"the root for its disk in a home's folder":  func(s *Spec) { s.Home, s.Work = ofHome(keptHome), ofHome(keptWork) },
+		"a home's folder for the whole of the kept": func(s *Spec) { s.KeptRoot = inHome },
+		"a folder that is no home's": func(s *Spec) {
+			s.HomeRoot, s.Home, s.Work = keptRoot+"/x", keptRoot+"/x"+strings.TrimPrefix(keptHome, keptRoot), keptRoot+"/x"+strings.TrimPrefix(keptWork, keptRoot)
+		},
+		"a home's folder in a home's": func(s *Spec) {
+			in := func(path string) string { return inHome + strings.TrimPrefix(ofHome(path), keptRoot) }
+			s.HomeRoot, s.Home, s.Work = in(keptRoot), in(keptHome), in(keptWork)
+		},
+		"another home's work folder": func(s *Spec) {
+			s.HomeRoot, s.Home = inHome, ofHome(keptHome)
+		},
 		"a kept root not clean":       func(s *Spec) { s.KeptRoot, s.HomeRoot = keptRoot+"/", keptRoot+"/" },
 		"the disk as its home":        func(s *Spec) { s.Home = keptDisk },
 		"the work folder as its home": func(s *Spec) { s.Home = keptWork },
@@ -321,14 +357,33 @@ func TestRoleSpecValidation(t *testing.T) {
 	}
 }
 
-// A spawn's packs name a pack generation, .packs/<64 hex>/<64 hex>, by a
-// clean absolute path; a role's space binds none.
+// A spawn's packs name a pack generation, .packs/<64 hex>/<64 hex> of the kept
+// root or of a home's folder in it, by a clean absolute path; a kept spawn's is of
+// its own disk's person, beside that disk; a role's space binds none.
 func TestPacksSpecValidation(t *testing.T) {
 	gen := "/var/lib/locus/kept/.packs/" + strings.Repeat("a", 64) + "/" + strings.Repeat("b", 64)
-	s := validSpec()
-	s.Packs = gen
-	if err := s.Validate(); err != nil {
-		t.Fatalf("a spawn naming a generation: %v", err)
+	for _, p := range []string{gen, ofHome(gen)} {
+		s := validSpec()
+		s.Packs, s.KeptRoot = p, keptRoot
+		if err := s.Validate(); err != nil {
+			t.Fatalf("a spawn naming the generation %s: %v", p, err)
+		}
+	}
+	kept := validSpec()
+	kept.UID, kept.GID, kept.User, kept.Cgroup = 40001, 40001, "40001", "/keeper-40001"
+	kept.HomeRoot, kept.Home, kept.Work, kept.Kept, kept.KeptRoot = inHome, ofHome(keptHome), ofHome(keptWork), true, keptRoot
+	its := keptRoot + "/.packs/" + filepath.Base(keptDisk) + "/" + strings.Repeat("b", 64)
+	kept.Packs = ofHome(its)
+	if err := kept.Validate(); err != nil {
+		t.Fatalf("a kept spawn's own: %v", err)
+	}
+	for name, p := range map[string]string{"another person's": ofHome(gen), "of the root": its,
+		"another home's": strings.Replace(ofHome(its), "abcdefghijklmnop", "qrstuvwxyz234567", 1)} {
+		s := kept
+		s.Packs = p
+		if err := s.Validate(); err == nil {
+			t.Errorf("a kept spawn's packs %s passed", name)
+		}
 	}
 	for _, p := range []string{
 		"relative/.packs/" + strings.Repeat("a", 64) + "/" + strings.Repeat("b", 64),
@@ -336,10 +391,12 @@ func TestPacksSpecValidation(t *testing.T) {
 		"/var/lib/locus/kept/.packs/" + strings.Repeat("a", 64) + "/../" + strings.Repeat("b", 64),
 		"/var/lib/locus/kept/packs/" + strings.Repeat("a", 64) + "/" + strings.Repeat("b", 64),
 		"/var/lib/locus/kept/.packs/" + strings.Repeat("a", 63) + "/" + strings.Repeat("b", 64),
+		"/var/lib/locus/kept/x/.packs/" + strings.Repeat("a", 64) + "/" + strings.Repeat("b", 64),
+		"/opt/kept/.packs/" + strings.Repeat("a", 64) + "/" + strings.Repeat("b", 64),
 		"/etc",
 	} {
 		s := validSpec()
-		s.Packs = p
+		s.Packs, s.KeptRoot = p, keptRoot
 		if err := s.Validate(); err == nil {
 			t.Errorf("packs %q passed", p)
 		}
@@ -384,12 +441,17 @@ func TestMachineSpecValidation(t *testing.T) {
 	}
 
 	// A person's machine is routed, and given their disk image directly
-	// under the kept root.
+	// in the kept root, or in their home's folder of it.
 	person := machine
 	person.Reach, person.KeptRoot = pool.ReachRouted, "/var/lib/locus/kept"
 	person.Disk = "/var/lib/locus/kept/" + strings.Repeat("b", 64) + ".img"
 	if err := person.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	theirs := person
+	theirs.Disk = ofHome(person.Disk)
+	if err := theirs.Validate(); err != nil {
+		t.Fatalf("one whose disk is in its home's folder: %v", err)
 	}
 	// It may be given a folder of its own to be saved in, and one to be resumed
 	// from.
@@ -423,6 +485,7 @@ func TestMachineSpecValidation(t *testing.T) {
 		"no machine":                               func(s *Spec) { s.Machine = "" },
 		"no kept root":                             func(s *Spec) { s.KeptRoot = "" },
 		"a disk below the root":                    func(s *Spec) { s.Disk = "/var/lib/locus/kept/x/" + strings.Repeat("b", 64) + ".img" },
+		"a disk below a home's folder":             func(s *Spec) { s.Disk = inHome + "/x/" + strings.Repeat("b", 64) + ".img" },
 		"a disk of another root":                   func(s *Spec) { s.Disk = "/var/lib/locus/guest/" + strings.Repeat("b", 64) + ".img" },
 		"a disk not an image":                      func(s *Spec) { s.Disk = "/var/lib/locus/kept/" + strings.Repeat("b", 64) },
 		"a disk of no person":                      func(s *Spec) { s.Disk = "/var/lib/locus/kept/vlt_a.img" },

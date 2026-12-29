@@ -528,7 +528,7 @@ func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *
 	r := startService(t, nil, nil)
 	_, sp := r.running("family@example", time.Minute)
 	places, _ := r.k.asked()
-	if len(places) != 1 || places[0].Athanor != "family@example" || places[0].Kind != protocol.KindBuild ||
+	if len(places) != 1 || places[0].Athanor != vectorHome+"/family@example" || places[0].Kind != protocol.KindBuild ||
 		sp.req.Place != places[0].ID || sp.req.Pool != Pool {
 		t.Fatalf("placed %+v, spawned %+v", places, sp.req)
 	}
@@ -570,7 +570,7 @@ func TestAPlaceRefusedForRoomSaysWhatHoldsItAndTheNextRuns(t *testing.T) {
 		"ath_two": {Need: 800 * mib, Free: 64 * mib, Mine: []protocol.Holding{}, Others: 896 * mib},
 	}
 	r.k.place = func(_ context.Context, req protocol.Request) (Placed, error) {
-		h := held[req.Athanor]
+		h := held[strings.TrimPrefix(req.Athanor, vectorHome+"/")]
 		return Placed{}, &keeperclient.Refusal{Code: protocol.CodeNoMemory, Held: &h}
 	}
 	for _, athanor := range []string{"ath_one", "ath_two"} {
@@ -666,7 +666,7 @@ func TestABuildPastItsDeadlineWhoseClientLeftFreesItsOnlySlotAtReleased(t *testi
 type panickyKeeper struct{ *buildKeeper }
 
 func (k panickyKeeper) Place(ctx context.Context, req protocol.Request) (Placed, error) {
-	if req.Athanor == "ath_p" {
+	if req.Athanor == vectorHome+"/ath_p" {
 		panic("a keeper that fails its caller")
 	}
 	return k.buildKeeper.Place(ctx, req)
@@ -676,7 +676,7 @@ func (k panickyKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	sp, _ := k.buildKeeper.Spawn(req)
 	places, _ := k.asked()
 	for _, p := range places {
-		if p.ID == req.Place && p.Athanor == "ath_r" {
+		if p.ID == req.Place && p.Athanor == vectorHome+"/ath_r" {
 			return takenPanics{sp.(*scriptedSpawn)}, nil
 		}
 	}

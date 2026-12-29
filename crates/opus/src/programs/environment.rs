@@ -312,7 +312,7 @@ impl Opus {
                 Code::StaleBoot => Unsynced::Stale,
                 Code::StaleControl => Unsynced::Unsaid(self.is_overtaken().await),
                 Code::StaleEpoch => changed(),
-                Code::Unavailable => Unsynced::Unsaid(UNANSWERED),
+                Code::Unauthorized | Code::Unavailable => Unsynced::Unsaid(UNANSWERED),
                 code => Unsynced::Refused(not_done(code), Over::refused(code.name())),
             }),
         }

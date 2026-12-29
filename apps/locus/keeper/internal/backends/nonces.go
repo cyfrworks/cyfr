@@ -10,38 +10,40 @@ import (
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
-// nonces are the nonces each owner version's session messages and closes
-// carried (Prima's text, "Nonces"): one seen at that version within its
-// window is replay, and a version holding lb.MaxNonces live nonces refuses
-// another nonce_cache_full. A version's nonces outlive its owner, since a
-// close asks nothing of its owner's standing.
+// nonces are the nonces the session messages and closes of each owner
+// version of one home carried (Prima's text, "Nonces"): one seen at that
+// version within its window is replay, and a version holding lb.MaxNonces
+// live nonces refuses another nonce_cache_full, as does a home holding
+// maxHomeNonces over all its versions, which it may name as many of as it likes.
+// A version's nonces outlive its owner, since a close asks nothing of its
+// owner's standing.
 //
-// One instant judges a request: admit reads the clock under the nonces'
-// lock and, at the highest instant read yet, judges the header (its
-// window, its key, its boot, its owner's standing), lets go of every nonce
-// past its end and looks its nonce up. So the instants that judge headers
-// and let nonces go only rise, in the order of the lock, and no request
-// finds a nonce gone while its own header stands within the window, even
-// where the machine's clock steps back. A header that
-// passes has its nonce claimed at once: a claim is the nonce's record, and
-// a request refused later (its body past its bound or not the one signed,
-// its owner no longer standing) withdraws its own, so of two requests
-// carrying one nonce together exactly one is answered, and a nonce is
-// spent only by a request answered.
+// One instant judges a request: the one it came at or, where one that came
+// later was judged before it, that one's. At it admit, under the nonces'
+// lock, judges the header (its window, its key, its boot, its owner's
+// standing), lets go of every nonce past its end and looks its nonce up. So
+// the instants that judge headers and let nonces go only rise, in the order
+// of the lock, and no request finds a nonce gone while its own header
+// stands within the window, even where the machine's clock steps back. A
+// header that passes has its nonce claimed at once: a claim is the nonce's
+// record, and a request refused later (its body past its bound or not the
+// one signed, its owner no longer standing) withdraws its own, so of two
+// requests carrying one nonce together exactly one is answered, and a nonce
+// is spent only by a request answered.
 //
 // What bounds the whole: a nonce is kept only through its header's ts plus
 // lb.NonceWindowMs (at that last millisecond it is still replay), and a
 // header verifies only while its ts is within lb.WindowMs of the clock, so
 // every nonce is let go at most two windows after it was claimed, and at
-// most lb.MaxNonces of one version are live at once. The set is bounded
-// by time: every admission lets go of each nonce past its end, oldest end
-// first, whatever its version.
+// most maxHomeNonces are live at once, lb.MaxNonces of one version. Every
+// admission lets go of each nonce past its end first, oldest end first, whatever
+// its version.
 type nonces struct {
 	mu   sync.Mutex
 	live map[lb.Owner]map[string]*nonceRec // each version's live nonces
 	ends nonceEnds
 	n    int   // live nonces, of every version
-	at   int64 // the highest instant read: a clock that steps back judges no request before it
+	at   int64 // the highest instant a request came at: a clock that steps back judges none before it
 }
 
 // nonceRec is one nonce claimed: kept through until, unless withdrawn.
@@ -69,15 +71,15 @@ func (h *nonceEnds) Pop() any {
 
 func newNonces() *nonces { return &nonces{live: map[lb.Owner]map[string]*nonceRec{}} }
 
-// admit judges a request at one instant, now() read under the lock: judge
-// answers the header's invoke and its refusal at that instant, and a
-// header it passes has its nonce looked up at the same instant, refused
-// replay or nonce_cache_full, else claimed. The claim is answered for a
+// admit judges a request that came at now at one instant, never before one
+// judged already: judge answers the header's invoke and its refusal at that
+// instant, and a header it passes has its nonce looked up at the same instant,
+// refused replay or nonce_cache_full, else claimed. The claim is answered for a
 // later withdraw.
-func (n *nonces) admit(now func() int64, judge func(now int64) (lb.Invoke, string)) (lb.Invoke, *nonceRec, string) {
+func (n *nonces) admit(now int64, judge func(now int64) (lb.Invoke, string)) (lb.Invoke, *nonceRec, string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.at = max(n.at, now())
+	n.at = max(n.at, now)
 	at := n.at
 	inv, code := judge(at)
 	if code != "" {
@@ -88,7 +90,7 @@ func (n *nonces) admit(now func() int64, judge func(now int64) (lb.Invoke, strin
 	if _, seen := held[inv.Nonce]; seen {
 		return inv, nil, "replay"
 	}
-	if len(held) >= lb.MaxNonces {
+	if len(held) >= lb.MaxNonces || n.n >= maxHomeNonces {
 		return inv, nil, "nonce_cache_full"
 	}
 	if held == nil {

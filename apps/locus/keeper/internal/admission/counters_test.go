@@ -5,7 +5,10 @@ package admission
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,7 +19,7 @@ func atMs(n int64) time.Time { return t0.Add(time.Duration(n) * time.Millisecond
 // counted says the role's counters are exactly these, by rev.
 func counted(t *testing.T, l *Ledger, role string, want ...Counter) {
 	t.Helper()
-	got := l.Report(role, 0, t0).Counters
+	got := l.Report(role, 0, nil, t0).Counters
 	if len(got) == 0 && len(want) == 0 {
 		return
 	}
@@ -76,7 +79,7 @@ func TestNoReadingsShareIsLostToRoundingOrOverflow(t *testing.T) {
 	const big = 1<<63 + 12345
 	l.Read(huge, big, false, 0, atMs(398_000))
 	l.Read(huge, big, false, 0, atMs(400_000))
-	got := l.Report("backends", 0, t0).Counters
+	got := l.Report("backends", 0, nil, t0).Counters
 	if len(got) != 2 {
 		t.Fatalf("counters %+v", got)
 	}
@@ -206,7 +209,7 @@ func TestACounterGoesFortyEightHoursAfterItsLastChange(t *testing.T) {
 	l.Tick(atMs(1000).Add(CounterKeep - time.Millisecond))
 	subjects := func() []string {
 		var out []string
-		for _, c := range l.Report("backends", 0, t0).Counters {
+		for _, c := range l.Report("backends", 0, nil, t0).Counters {
 			out = append(out, c.Day+" "+c.Subject)
 		}
 		return out
@@ -246,7 +249,7 @@ func TestAtTheMostCountersTheOldestEmptyOfAPastDayGoes(t *testing.T) {
 	l.Tick(day2)
 	days := func() []string {
 		var out []string
-		for _, k := range l.Report("backends", 0, day2).Counters {
+		for _, k := range l.Report("backends", 0, nil, day2).Counters {
 			out = append(out, k.Day+" "+k.Subject)
 		}
 		return out
@@ -275,6 +278,114 @@ func TestAtTheMostCountersTheOldestEmptyOfAPastDayGoes(t *testing.T) {
 	}
 }
 
+// The table is every home's. One whose people are many fills it for itself alone:
+// another's use finds room in what the first was counted for, which loses its
+// oldest, and never what holds bytes; and of a home's own nothing of today goes for
+// more of it.
+func TestAHomeThatFillsTheCountersCostsNoOtherItsOwn(t *testing.T) {
+	const one, other = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	l := New(4096*mib, false)
+	l.counters.max = 8
+	uses := func(home string, n int, at time.Time) *Entry {
+		e := session(fmt.Sprintf("%s/ath_%02d", home, n), "s")
+		admitted(t, l.Place(e, at), e)
+		l.Read(e, 1*mib, false, 0, at)
+		return e
+	}
+	counted := func(home string) (athanors []string) {
+		of := func(athanor string) bool { return strings.HasPrefix(athanor, home+"/") }
+		for _, c := range l.Report("backends", 0, of, t0).Counters {
+			athanors = append(athanors, strings.TrimPrefix(c.Athanor, home+"/ath_"))
+		}
+		slices.Sort(athanors)
+		return athanors
+	}
+	is := func(what, home string, want ...string) {
+		t.Helper()
+		if got := counted(home); !slices.Equal(got, want) {
+			t.Fatalf("%s: %v is counted of %s, want %v", what, got, home[:1], want)
+		}
+	}
+	// The first of the one's goes on; each other is over once it was counted.
+	uses(one, 0, t0)
+	for n := 1; n < 12; n++ {
+		at := t0.Add(time.Duration(n) * time.Second)
+		l.Drop(uses(one, n, at), at.Add(time.Millisecond))
+	}
+	is("the one alone", one, "00", "01", "02", "03", "04", "05", "06", "07")
+	if l.Uncounted() == 0 {
+		t.Fatal("nothing of the one's went uncounted at the most")
+	}
+	went := l.Uncounted()
+	for n := range 4 {
+		at := t0.Add(time.Minute + time.Duration(n)*time.Second)
+		l.Drop(uses(other, n, at), at.Add(time.Millisecond))
+	}
+	is("beside the other", one, "00", "05", "06", "07")
+	is("beside the one", other, "00", "01", "02", "03")
+	if l.Uncounted() != went {
+		t.Fatalf("%d uses of the other went uncounted", l.Uncounted()-went)
+	}
+	// Each has half: neither is given more at the other's cost.
+	for n := 12; n < 20; n++ {
+		at := t0.Add(2*time.Minute + time.Duration(n)*time.Second)
+		l.Drop(uses(one, n, at), at.Add(time.Millisecond))
+	}
+	is("once each has half", one, "00", "05", "06", "07")
+	is("once each has half", other, "00", "01", "02", "03")
+	// What is counted for each home is what is held of it, as the days go.
+	l.Tick(t0.Add(13 * time.Hour))
+	l.Tick(t0.Add(13*time.Hour + CounterKeep + time.Hour))
+	for home, has := range l.counters.homes {
+		if n := len(counted(home)); n != has || n == 0 {
+			t.Errorf("%d are said to be of %s, and %d are", has, home, n)
+		}
+	}
+	if len(l.counters.homes) != 1 {
+		t.Errorf("homes %v", l.counters.homes)
+	}
+}
+
+// A home whose counters all hold bytes has none to give, however many they are:
+// room is made by one that has, whether it has fewer than that home or as many and
+// comes after it by its id.
+func TestAHomeWhoseCountersAllHoldBytesKeepsNobodyFromRoom(t *testing.T) {
+	const busy, idle, comes = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
+	for _, c := range []struct{ busy, idle int }{{5, 3}, {4, 4}} {
+		l := New(4096*mib, false)
+		l.counters.max = c.busy + c.idle
+		uses := func(home string, n int, at time.Time) *Entry {
+			e := session(fmt.Sprintf("%s/ath_%02d", home, n), "s")
+			admitted(t, l.Place(e, at), e)
+			l.Read(e, 1*mib, false, 0, at)
+			return e
+		}
+		for n := range c.busy {
+			uses(busy, n, t0.Add(time.Duration(n)*time.Second))
+		}
+		for n := range c.idle {
+			at := t0.Add(time.Minute + time.Duration(n)*time.Second)
+			l.Drop(uses(idle, n, at), at.Add(time.Millisecond))
+		}
+		uses(comes, 0, t0.Add(time.Hour))
+		if want := map[string]int{busy: c.busy, idle: c.idle - 1, comes: 1}; !maps.Equal(l.counters.homes, want) || l.Uncounted() != 0 {
+			t.Fatalf("beside %d that hold bytes and %d that hold none: %v are counted and %d uses are not, want %v",
+				c.busy, c.idle, l.counters.homes, l.Uncounted(), want)
+		}
+		// The idle one's oldest went.
+		for k := range l.counters.held {
+			if k.athanor == idle+"/ath_00" {
+				t.Errorf("%s is counted still", k.athanor)
+			}
+		}
+		// The busy one's own next is counted by nobody: it has the most, and none to give.
+		uses(busy, 90, t0.Add(2*time.Hour))
+		if l.Uncounted() != 1 || l.counters.homes[busy] != c.busy {
+			t.Errorf("the busy one's own next: %d uncounted, %v", l.Uncounted(), l.counters.homes)
+		}
+	}
+}
+
 // A report is the role's counters past its after, by rev, a page of at most
 // ReportCounters naming its last rev as next while more follow, beside W,
 // F where a role keeps the floor, and every charge outside the floor.
@@ -285,7 +396,7 @@ func TestAReportPagesARolesCountersByRev(t *testing.T) {
 	for i := range ReportCounters + 44 {
 		spawned(t, l, session("ath_a", fmt.Sprintf("p%03d", i)), 0, 1*mib)
 	}
-	first := l.Report("backends", 0, at(0))
+	first := l.Report("backends", 0, nil, at(0))
 	if len(first.Counters) != ReportCounters || first.Next != ReportCounters {
 		t.Fatalf("the first page: %d counters, next %d", len(first.Counters), first.Next)
 	}
@@ -294,21 +405,21 @@ func TestAReportPagesARolesCountersByRev(t *testing.T) {
 			t.Fatalf("the first page's counter %d: %+v", i, c)
 		}
 	}
-	second := l.Report("backends", first.Next, at(0))
+	second := l.Report("backends", first.Next, nil, at(0))
 	if len(second.Counters) != 44 || second.Next != 0 || second.Counters[0].Rev != ReportCounters+1 {
 		t.Fatalf("the second page: %d counters from rev %d, next %d", len(second.Counters), second.Counters[0].Rev, second.Next)
 	}
-	if last := l.Report("backends", ReportCounters+44, at(0)); len(last.Counters) != 0 || last.Next != 0 {
+	if last := l.Report("backends", ReportCounters+44, nil, at(0)); len(last.Counters) != 0 || last.Next != 0 {
 		t.Fatalf("past the last rev: %+v", last)
 	}
-	runtime := l.Report("runtime", 0, at(0))
+	runtime := l.Report("runtime", 0, nil, at(0))
 	if len(runtime.Counters) != 1 || runtime.Counters[0].Kind != "warm" {
 		t.Fatalf("the runtime's report: %+v", runtime.Counters)
 	}
 	if runtime.Work != 1<<50 || runtime.Floor != FloorBytes || runtime.Used != (ReportCounters+44)*Allowance(Session) {
 		t.Fatalf("the machine's numbers: work %d, floor %d, used %d", runtime.Work, runtime.Floor, runtime.Used)
 	}
-	if none := New(1<<30, false).Report("backends", 0, at(0)); none.Floor != 0 || none.Used != 0 || len(none.Counters) != 0 {
+	if none := New(1<<30, false).Report("backends", 0, nil, at(0)); none.Floor != 0 || none.Used != 0 || len(none.Counters) != 0 {
 		t.Fatalf("a keeper keeping no floor: %+v", none)
 	}
 }
@@ -358,7 +469,7 @@ func TestAVMsProcessorTimeIsItsVMMsCountedOnce(t *testing.T) {
 	l.Spawned(m, at(0))
 	l.Spawned(a, at(0))
 	cpu := func() (computer, session uint64) {
-		for _, c := range l.Report("backends", 0, at(0)).Counters {
+		for _, c := range l.Report("backends", 0, nil, at(0)).Counters {
 			switch c.Kind {
 			case ComputerKind:
 				computer += c.CPUMs

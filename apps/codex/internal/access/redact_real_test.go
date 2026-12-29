@@ -59,8 +59,8 @@ func TestRealComposeDiagnosticNamesNoFileAnEnvValueNames(t *testing.T) {
 	requireCompose(t)
 	const secret = "review-secret-as-env-filename"
 	e := realProject(t, t.TempDir(), map[string]string{
-		".env":        standInEnv + "CYFR_LOCUS_BUILDS_KEY=" + secret + "\n",
-		"compose.yml": standIn("    env_file:\n      - .env\n      - ${CYFR_LOCUS_BUILDS_KEY}\n"),
+		".env":        standInEnv + "CYFR_LINK_SECRET=" + secret + "\n",
+		"compose.yml": standIn("    env_file:\n      - .env\n      - ${CYFR_LINK_SECRET}\n"),
 		secret:        "BROKEN! sentinel =value\n",
 	})
 	err := e.CheckStack(bg)
@@ -108,8 +108,8 @@ func TestRealComposeConversionDiagnosticCarriesNoEnvValue(t *testing.T) {
 	requireCompose(t)
 	const secret = "review-secret-that-must-stay-private"
 	e := realProject(t, t.TempDir(), map[string]string{
-		".env":        standInEnv + "CYFR_LOCUS_BUILDS_KEY=" + secret + "\n",
-		"compose.yml": standIn(givenEnv + "    deploy:\n      resources:\n        limits:\n          cpus: ${CYFR_LOCUS_BUILDS_KEY}\n"),
+		".env":        standInEnv + "CYFR_LINK_SECRET=" + secret + "\n",
+		"compose.yml": standIn(givenEnv + "    deploy:\n      resources:\n        limits:\n          cpus: ${CYFR_LINK_SECRET}\n"),
 	})
 	err := e.CheckStack(bg)
 	if err == nil {

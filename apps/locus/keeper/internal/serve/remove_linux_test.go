@@ -54,7 +54,13 @@ func (k *vmKeeper) removal(t *testing.T, id, athanor string) (map[string]any, []
 // packsOf is where the keeper keeps athanor's packs; givePacks makes one
 // generation of them there, as a put leaves it.
 func packsOf(kept *home.Kept, athanor string) string {
-	return filepath.Join(kept.Root, packview.DirName, home.Person(athanor))
+	return kept.PacksOf(athanor)
+}
+
+// recordAt is where athanor's disk's record is, beside the disk.
+func recordAt(kept *home.Kept, athanor string) string {
+	root, disk := filepath.Split(kept.DiskPath(athanor))
+	return filepath.Join(root, home.DisksDir, disk+".json")
 }
 
 func givePacks(t *testing.T, kept *home.Kept, athanor string) {
@@ -76,7 +82,7 @@ func gone(path string) bool {
 
 // recordOf is the bytes of athanor's disk's record, nil for none.
 func recordOf(kept *home.Kept, athanor string) []byte {
-	data, err := os.ReadFile(filepath.Join(kept.Root, home.DisksDir, home.Person(athanor)+".json"))
+	data, err := os.ReadFile(recordAt(kept, athanor))
 	if err != nil {
 		return nil
 	}
@@ -91,7 +97,7 @@ func (k *vmKeeper) leftOf(athanor string, homes ...string) string {
 	indexed := k.s.disks[athanor] != nil
 	var stillHomes []string
 	for _, h := range homes {
-		if k.s.homeDisk[h] != "" {
+		if k.s.homeDisk[keptID(athanor, h)] != "" {
 			stillHomes = append(stillHomes, h)
 		}
 	}
@@ -99,7 +105,7 @@ func (k *vmKeeper) leftOf(athanor string, homes ...string) string {
 	if indexed || stillHomes != nil {
 		return fmt.Sprintf("the keeper's index still holds the removed disk %t, its homes %v", indexed, stillHomes)
 	}
-	for what, path := range map[string]string{"record": filepath.Join(k.kept.Root, home.DisksDir, home.Person(athanor)+".json"),
+	for what, path := range map[string]string{"record": recordAt(k.kept, athanor),
 		"image": k.kept.ImagePath(athanor), "folder": k.kept.DiskPath(athanor), "packs": packsOf(k.kept, athanor)} {
 		if !gone(path) {
 			return fmt.Sprintf("the removed disk's %s is still there: %s", what, path)
@@ -295,10 +301,6 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 		{name: "no disk, at its mark", form: home.FormNone, packs: true},
 		{name: "no disk, past its packs' removal", form: home.FormNone},
 	}
-	// A start reads the records as the keeper, root, wrote them.
-	if os.Getuid() != 0 {
-		t.Skip("a disk's record is uid 0's, which a start reads as its own")
-	}
 	for _, p := range points {
 		t.Run(p.name, func(t *testing.T) {
 			k := newVMKeeper(t)
@@ -347,7 +349,7 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 			log := &lockedLog{}
 			k.s.log = logx.NewWriter(log, "cyfr-locus", false)
 			k.s.disks, k.s.homeDisk = nil, nil
-			k.s.packs = packview.New(filepath.Join(k.kept.Root, packview.DirName))
+			k.s.packs = packview.New(*k.kept)
 			if err := k.s.loadDisks(); err != nil {
 				t.Fatal(err)
 			}
@@ -403,12 +405,12 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 	// release (frozen at its end, within its allowance's time, as it was).
 	chargedAt := now()
 	k.s.mu.Lock()
-	chargeA := k.s.ledger.Report("backends", 0, chargedAt).Used
+	chargeA := k.s.ledger.Report("backends", 0, nil, chargedAt).Used
 	k.s.mu.Unlock()
 	othersCharged := func() uint64 {
 		k.s.mu.Lock()
 		defer k.s.mu.Unlock()
-		used := k.s.ledger.Report("backends", 0, chargedAt).Used
+		used := k.s.ledger.Report("backends", 0, nil, chargedAt).Used
 		select {
 		case <-mA.done:
 		default:
@@ -588,7 +590,7 @@ func TestARemovalOfAFolderDiskEndsItsSessionsAndFreesItsUID(t *testing.T) {
 	if !slices.Equal(said, []string{protocol.TypeExited, protocol.TypeReleased}) {
 		t.Fatalf("before its answer the removal said %v of the person's session, want its exit and its release", said)
 	}
-	for what, path := range map[string]string{"folder": k.s.cfg.Kept.DiskPath(athanor), "record": filepath.Join(k.s.cfg.Kept.Root, home.DisksDir, home.Person(athanor)+".json")} {
+	for what, path := range map[string]string{"folder": k.s.cfg.Kept.DiskPath(athanor), "record": recordAt(k.s.cfg.Kept, athanor)} {
 		if !gone(path) {
 			t.Fatalf("the removed disk's %s is still there", what)
 		}

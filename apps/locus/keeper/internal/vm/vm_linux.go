@@ -114,10 +114,10 @@ type Config struct {
 	// /dev/null and its guest is booted with no console.
 	Console io.Writer
 	// Disk is a person's disk image (home.FormImage), their VM's one
-	// writable drive, directly under KeptRoot, the kept homes' root, which
-	// every VMM's space is given covered, but for its own person's image.
-	// Disk is "" for guest-check's machine, which has none; KeptRoot is
-	// every machine's.
+	// writable drive, directly in their home's kept root (home.Kept.Of) under
+	// KeptRoot, the whole of what is kept, which every VMM's space is given
+	// covered, but for its own person's image. Disk is "" for guest-check's
+	// machine, which has none; KeptRoot is every machine's.
 	Disk, KeptRoot string
 	// Save is the folder its VMM may write a checkpoint into (Snapshot), and
 	// Resume the one the machine is resumed from in place of a boot, each its

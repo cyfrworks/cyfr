@@ -21,7 +21,7 @@ import (
 	"golang.org/x/crypto/acme"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
@@ -48,10 +48,9 @@ type options struct {
 	open             int
 	users            homes.Users
 	host             homes.Host
-	// locus is what each home has a Locus by, whose image is empty where none
-	// has one. profiles is the folder of what its containers are held by.
-	locus    locus.Config
-	profiles string
+	// locus is the host that the node's is at, empty where homes have none, and
+	// locusDir the folder in which it and they find each other.
+	locus, locusDir string
 	// bucket is the object storage that homes may be kept in, whose name is
 	// empty where there is none. prefix is what is the group's of it, and
 	// credentials the file of the key to it.
@@ -66,15 +65,15 @@ type options struct {
 var asks = []string{
 	"directory", "root", "mode", "listen", "tls-certificate", "tls-key", "acme-directory", "acme-email",
 	"cyfrd", "cyfr-teller", "prism", "seed", "most-open", "quiet", "home-memory", "first-user", "last-user",
-	"locus", "locus-profiles", "locus-net", "locus-processors", "locus-memory", "engine",
+	"locus", "locus-dir",
 	"replica-bucket", "replica-region", "replica-credentials", "replica-endpoint", "replica-prefix",
 }
 
 // taken is what serve may be started with, and where each of it is read to.
 type taken struct {
 	*flag.FlagSet
-	o            options
-	work, memory *int64
+	o      options
+	memory *int64
 	// directory is the account directory as it was named, each time.
 	directory addressed
 }
@@ -125,12 +124,8 @@ func takes(args []string) *taken {
 	t.memory = flags.Int64("home-memory", o.host.HomeLimits.Memory>>20, "how much memory one home's process may have, in `MiB`")
 	flags.IntVar(&o.users.First, "first-user", o.users.First, "the first `number` of the users that homes run as, two for each home, which nothing else on the machine runs as")
 	flags.IntVar(&o.users.Last, "last-user", o.users.Last, "the last `number` of those users")
-	flags.StringVar(&o.locus.Image, "locus", "", "the `image` that each home has a Locus of its own by, which runs its programs (default: no home has one, and runs none)")
-	flags.StringVar(&o.profiles, "locus-profiles", "/usr/local/share/cyfr/locus", "the `folder` of guard.json and keeper.json, the seccomp profiles of a Locus, and of apparmor-profile, the name of the keeper's, where the hosting image has them")
-	flags.TextVar(&o.locus.Net, "locus-net", netip.MustParsePrefix("10.212.0.0/16"), "the private `network` that each home's Locus has eight addresses of")
-	flags.IntVar(&o.locus.Processors, "locus-processors", 4, "how `many` processors one home's Locus may keep busy")
-	t.work = flags.Int64("locus-memory", 4096, "how much memory one home's Locus may have, in `MiB`")
-	flags.StringVar(&o.locus.Engine.Socket, "engine", "/var/run/docker.sock", "the `socket` of the container engine that runs each Locus, and gives it a folder of its home's: --root is at the same path for both")
+	flags.StringVar(&o.locus, "locus", "", "the `host` that this machine's one Locus is at, which every home has its runs, its builds and its programs in, each by a credential of its own (default: homes have none, and run nothing)")
+	flags.StringVar(&o.locusDir, "locus-dir", "", "the `folder` in which that Locus and the homes find each other, and in which it has what the homes' programs keep: locus.compose.yml gives the Locus each part of it (default: locus in --root)")
 	flags.StringVar(&o.bucket.Bucket, "replica-bucket", "", "the S3 `bucket` that the group's nodes keep homes in, those that `cyfr-hostd home replicate` names (default: none is)")
 	flags.StringVar(&o.bucket.Region, "replica-region", "", "the `region` of that bucket")
 	flags.StringVar(&o.credentials, "replica-credentials", "", "the `file` of the key to it, which is root's alone: a line AWS_ACCESS_KEY_ID=... and one AWS_SECRET_ACCESS_KEY=... No home is given it")
@@ -168,7 +163,7 @@ that are typed while it does not run.
 // flag.ErrHelp is what it is where help was asked for.
 func read(args []string, says io.Writer) (options, error) {
 	flags := takes(args)
-	o, work, memory := flags.o, flags.work, flags.memory
+	o, memory := flags.o, flags.memory
 	refuse := func(why string) (options, error) {
 		fmt.Fprintln(says, "cyfr-hostd: "+why+"\nusage: cyfr-hostd serve --directory URL [OPTION ...]: `cyfr-hostd serve --help` says what each option is")
 		return o, errors.New(why)
@@ -218,10 +213,10 @@ func read(args []string, says io.Writer) (options, error) {
 		return refuse("--most-open and --quiet are more than nothing")
 	case *memory < 64 || *memory > 1<<30:
 		return refuse("--home-memory is 64 MiB at the least")
-	case *work < 1024 || *work > 1<<30 || o.locus.Processors < 1:
-		return refuse("--locus-memory is 1024 MiB at the least, and --locus-processors one")
-	case !filepath.IsAbs(o.profiles) || !filepath.IsAbs(o.locus.Engine.Socket):
-		return refuse("--locus-profiles and --engine are paths from the root")
+	case o.locus != "" && !locusdir.IsHost(o.locus):
+		return refuse("--locus is the address or the name that the node's Locus is at, with no port")
+	case o.locusDir != "" && !filepath.IsAbs(o.locusDir):
+		return refuse("--locus-dir is a path from the root")
 	case users != nil:
 		return refuse("--first-user and --last-user: " + users.Error())
 	case o.bucket.Bucket == "" && (given["replica-region"] || given["replica-credentials"] || given["replica-endpoint"] || given["replica-prefix"]):
@@ -238,7 +233,10 @@ func read(args []string, says io.Writer) (options, error) {
 	if o.prefix != "" {
 		o.prefix += "/"
 	}
-	o.root, o.host.HomeLimits.Memory, o.locus.Memory = filepath.Clean(o.root), *memory<<20, *work<<20
+	o.root, o.host.HomeLimits.Memory = filepath.Clean(o.root), *memory<<20
+	if o.locusDir != "" {
+		o.locusDir = filepath.Clean(o.locusDir)
+	}
 	return o, nil
 }
 

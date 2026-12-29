@@ -238,8 +238,9 @@ ok 'cyfr setup-link makes another, and the home answers again'
 
 keys_of() { in_data 'sha256sum /data/teller/keyring.json' | cut -d ' ' -f 1; }
 keys=$(keys_of)
-kept=/var/lib/locus/kept
-docker exec "$name-locus-1" sh -c "mkdir -p $kept/smoke && echo kept >$kept/smoke/file"
+# The home's own folder there, as its Locus makes it with the first disk in it.
+kept=/var/lib/locus/kept/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env")
+docker exec "$name-locus-1" sh -c "{ [ -d $kept ] || mkdir -m 1773 $kept; } && mkdir $kept/smoke && echo kept >$kept/smoke/file"
 does 'a snapshot' backup
 snapshot=$(find "$home/backups" -mindepth 1 -maxdepth 1 -type d)
 parts=$(python3 -I -c 'import json, sys; print(*(part for part in json.load(open(sys.argv[1]))["parts"] if part != "link-region"))' "$snapshot/snapshot.json")
