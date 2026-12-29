@@ -15,22 +15,22 @@
 // island's service mounts read-only: only root reaches it, and in the
 // service that is the keeper alone. Each route is made in the IPv4 /16 the
 // guard's static rules chose for routes. Each message is one packet
-// holding one JSON object, carrying `"v": 4` and a `type`:
+// holding one JSON object, carrying `"v": 5` and a `type`:
 //
-//	{"v":4,"type":"hello","netns":"net:[…]"}                                    guard, on connect
-//	{"v":4,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
-//	{"v":4,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
-//	{"v":4,"type":"admit","spawn_id":…,"reach":"hosts","addresses":[…]}         keeper, with three descriptors
-//	{"v":4,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
-//	{"v":4,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
-//	{"v":4,"type":"change","spawn_id":…,"reach":…,"addresses":[…]}              keeper
-//	{"v":4,"type":"clear","spawn_id":…}                                         keeper
-//	{"v":4,"type":"admitted","spawn_id":…}                                      guard
-//	{"v":4,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
-//	{"v":4,"type":"changed","spawn_id":…}                                       guard
-//	{"v":4,"type":"cleared","spawn_id":…}                                       guard
-//	{"v":4,"type":"refused","spawn_id":…,"reason":…}                            guard
-//	{"v":4,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
+//	{"v":5,"type":"hello","netns":"net:[…]"}                                    guard, on connect
+//	{"v":5,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
+//	{"v":5,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
+//	{"v":5,"type":"admit","spawn_id":…,"reach":"hosts","hosts":[…]}             keeper, with three descriptors
+//	{"v":5,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
+//	{"v":5,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
+//	{"v":5,"type":"change","spawn_id":…,"reach":…,"hosts":[…]}                  keeper
+//	{"v":5,"type":"clear","spawn_id":…}                                         keeper
+//	{"v":5,"type":"admitted","spawn_id":…}                                      guard
+//	{"v":5,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
+//	{"v":5,"type":"changed","spawn_id":…}                                       guard
+//	{"v":5,"type":"cleared","spawn_id":…}                                       guard
+//	{"v":5,"type":"refused","spawn_id":…,"reason":…}                            guard
+//	{"v":5,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
 //
 // The hello names the network namespace the guard's rules judge, as
 // /proc/self/ns/net links to it; a keeper whose own differs is not behind
@@ -46,8 +46,10 @@
 // namespace and bound to 127.0.0.11:53. Its `reach` is one of:
 //
 //   - `island`, the island's rule: every public address;
-//   - `hosts`, exactly the 1..MaxAddresses canonical addresses `addresses`
-//     names and no other public one;
+//   - `hosts`, exactly the 1..MaxHosts hosts `hosts` names, each by its
+//     exact hostname and its canonical addresses, 1..MaxAddresses of them
+//     together: TLS connections to port 443 of a host's addresses that ask
+//     for that host by name (splice_linux.go), and nothing else public;
 //   - `role`, a role's service process listening on `port` (1..65535): the
 //     island's rule out, and in, each new TCP connection to the guard's
 //     own island addresses at that port, from the island's network or from
@@ -110,10 +112,11 @@ import (
 	"regexp"
 
 	"github.com/cyfr/locus/keeper/internal/pool"
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // Version is the version every message carries as `v`.
-const Version = 4
+const Version = 5
 
 // Message types.
 const (
@@ -131,7 +134,7 @@ const (
 const (
 	// ReachIsland is the island's rule: every public address.
 	ReachIsland = "island"
-	// ReachHosts is exactly the addresses the admit names.
+	// ReachHosts is exactly the hosts the admit names, over TLS.
 	ReachHosts = "hosts"
 	// ReachRole is a role's service process: the island's rule, or with
 	// private every private address as well, and its port forwarded in
@@ -154,11 +157,15 @@ const (
 var MachineNames = netip.AddrFrom4(pool.MachineNames)
 
 const (
-	// MaxAddresses is the most addresses one admit names.
+	// MaxHosts is the most hosts one admit or change names, a machine's the
+	// union of its sessions', and MaxAddresses the most addresses its hosts
+	// have together.
+	MaxHosts     = 256
 	MaxAddresses = 1024
 	// MaxMessageBytes is the largest message either side reads: an admit
-	// of MaxAddresses IPv6 addresses fits.
-	MaxMessageBytes = 64 << 10
+	// of MaxHosts of the longest names with MaxAddresses IPv6 addresses
+	// fits.
+	MaxMessageBytes = 128 << 10
 	// AdmitDescriptors is how many descriptors an admit carries: the
 	// space's network namespace, its UDP and its TCP name socket; and
 	// MachineDescriptors a machine's, which carries a route netlink socket
@@ -170,14 +177,22 @@ const (
 // spawnIDPattern is the keeper's spawn id: 32 lowercase hexadecimal digits.
 var spawnIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
+// Host is one host a route of reach hosts reaches: its exact hostname
+// (protocol.ValidHost) and its addresses, each in its one form
+// (CanonicalAddress).
+type Host struct {
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses"`
+}
+
 // Message is any message of the control; Type selects its members.
 type Message struct {
-	V         int      `json:"v"`
-	Type      string   `json:"type"`
-	Netns     string   `json:"netns,omitempty"`
-	SpawnID   string   `json:"spawn_id,omitempty"`
-	Reach     string   `json:"reach,omitempty"`
-	Addresses []string `json:"addresses,omitempty"`
+	V       int    `json:"v"`
+	Type    string `json:"type"`
+	Netns   string `json:"netns,omitempty"`
+	SpawnID string `json:"spawn_id,omitempty"`
+	Reach   string `json:"reach,omitempty"`
+	Hosts   []Host `json:"hosts,omitempty"`
 	// Port and Private are a role admit's, present exactly there.
 	Port    *int  `json:"port,omitempty"`
 	Private *bool `json:"private,omitempty"`
@@ -222,11 +237,11 @@ func Decode(packet []byte) (Message, error) {
 }
 
 // ParseRequest reads a keeper's request and the number of descriptors it
-// came with: an admit with a spawn id, its reach, the addresses exactly
+// came with: an admit with a spawn id, its reach, the hosts exactly
 // when the reach is hosts, the port and private exactly when it is role,
 // the machine's uid for a machine's, whose reach is none, island or hosts,
 // and AdmitDescriptors descriptors; a change with a spawn id, a machine's
-// reach and its addresses, and none; or a clear with a spawn id alone and
+// reach and its hosts, and none; or a clear with a spawn id alone and
 // none.
 func ParseRequest(packet []byte, descriptors int) (Message, error) {
 	m, err := Decode(packet)
@@ -270,7 +285,7 @@ func ParseRequest(packet []byte, descriptors int) (Message, error) {
 			return Message{}, errors.New("a change carries no descriptors")
 		}
 		if m.Port != nil || m.Private != nil || m.MachineUID != nil {
-			return Message{}, errors.New("a change names a spawn_id, a reach and its addresses alone")
+			return Message{}, errors.New("a change names a spawn_id, a reach and its hosts alone")
 		}
 		if m.Reach == ReachRole {
 			return Message{}, errors.New("a change's reach is none, island or hosts")
@@ -282,7 +297,7 @@ func ParseRequest(packet []byte, descriptors int) (Message, error) {
 		if descriptors != 0 {
 			return Message{}, errors.New("a clear carries no descriptors")
 		}
-		if m.Reach != "" || m.Addresses != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil {
+		if m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil {
 			return Message{}, errors.New("a clear names a spawn_id alone")
 		}
 	default:
@@ -292,17 +307,16 @@ func ParseRequest(packet []byte, descriptors int) (Message, error) {
 }
 
 // checkReach checks a request's reach and what it names: island and none
-// name no addresses, role its port and private, hosts 1..MaxAddresses
-// canonical addresses, each once.
+// name no hosts, role its port and private, hosts its hosts (checkHosts).
 func checkReach(m Message) error {
 	switch m.Reach {
 	case ReachIsland, ReachNone:
-		if m.Addresses != nil {
-			return fmt.Errorf("a reach of %s names no addresses", m.Reach)
+		if m.Hosts != nil {
+			return fmt.Errorf("a reach of %s names no hosts", m.Reach)
 		}
 	case ReachRole:
-		if m.Addresses != nil {
-			return errors.New("a role admit names no addresses")
+		if m.Hosts != nil {
+			return errors.New("a role admit names no hosts")
 		}
 		if m.Port == nil || *m.Port < 1 || *m.Port > 65535 {
 			return errors.New("a role admit's port must be 1..65535")
@@ -311,21 +325,45 @@ func checkReach(m Message) error {
 			return errors.New("a role admit says whether it is private")
 		}
 	case ReachHosts:
-		if len(m.Addresses) == 0 || len(m.Addresses) > MaxAddresses {
-			return fmt.Errorf("addresses must hold 1..%d addresses", MaxAddresses)
+		return checkHosts(m.Hosts)
+	default:
+		return errors.New("reach must be island, hosts, role or none")
+	}
+	return nil
+}
+
+// checkHosts checks a hosts reach's hosts: 1..MaxHosts exact hostnames, each
+// once, each with 1 or more canonical addresses, each once, MaxAddresses of
+// them together at most.
+func checkHosts(hosts []Host) error {
+	if len(hosts) == 0 || len(hosts) > MaxHosts {
+		return fmt.Errorf("hosts must hold 1..%d hosts", MaxHosts)
+	}
+	names, addresses := map[string]bool{}, 0
+	for i, h := range hosts {
+		if !protocol.ValidHost(h.Name) {
+			return fmt.Errorf("hosts[%d] must name an exact lowercase hostname", i)
+		}
+		if names[h.Name] {
+			return fmt.Errorf("hosts[%d] repeats %s", i, h.Name)
+		}
+		names[h.Name] = true
+		if len(h.Addresses) == 0 {
+			return fmt.Errorf("hosts[%d] names no address", i)
 		}
 		seen := map[string]bool{}
-		for i, a := range m.Addresses {
+		for j, a := range h.Addresses {
 			if _, err := CanonicalAddress(a); err != nil {
-				return fmt.Errorf("addresses[%d]: %w", i, err)
+				return fmt.Errorf("hosts[%d].addresses[%d]: %w", i, j, err)
 			}
 			if seen[a] {
-				return fmt.Errorf("addresses[%d] repeats %s", i, a)
+				return fmt.Errorf("hosts[%d].addresses[%d] repeats %s", i, j, a)
 			}
 			seen[a] = true
 		}
-	default:
-		return errors.New("reach must be island, hosts, role or none")
+		if addresses += len(h.Addresses); addresses > MaxAddresses {
+			return fmt.Errorf("the hosts must have at most %d addresses together", MaxAddresses)
+		}
 	}
 	return nil
 }
@@ -340,7 +378,7 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Addresses != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" {
+	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" {
 		return Message{}, fmt.Errorf("an answer naming spawn %q, not %q, or carrying more than it may", m.SpawnID, spawnID)
 	}
 	if (m.Inner != "") != (m.Gateway != "") || (m.Inner != "" && m.Type != TypeAdmitted) {

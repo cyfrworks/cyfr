@@ -557,10 +557,10 @@ func TestAProgramWithNamedHostsSharesNothing(t *testing.T) {
 	var reaches []string
 	for _, c := range p.guard.taken() {
 		if c.op == guard.TypeAdmit {
-			reaches = append(reaches, c.reach+fmt.Sprint(c.addrs))
+			reaches = append(reaches, c.reach+fmt.Sprint(c.hosts))
 		}
 	}
-	if got := strings.Join(reaches, " "); got != "island[] hosts[192.0.2.10]" {
+	if got := strings.Join(reaches, " "); got != "island[] hosts[{api.example.com [192.0.2.10]}]" {
 		t.Errorf("the guard was asked for %q", got)
 	}
 	named.end(t)

@@ -317,8 +317,9 @@
 // trailing dot, and no address literal). Absent keeps the island's
 // public-hosts rule. A relay pool's spawn, which reaches nothing, is refused
 // one as CodeBadRequest. The keeper resolves the names at the spawn, and only
-// then, and has the guard make the space's route with exactly those
-// addresses and no other public one; a spawn without `hosts` has a route of
+// then, and has the guard make the space's route with exactly those hosts,
+// each reached over TLS by its name at port 443 of those addresses, and
+// nothing else public (package guard); a spawn without `hosts` has a route of
 // the island's rule. Each space has its own route, so the hosts of one
 // session never change another's. The route is confirmed before the
 // command starts: a name that resolves to no address refuses the spawn as

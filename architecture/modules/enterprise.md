@@ -226,7 +226,7 @@ Each node runs in one of two TLS modes:
 | `terminate` | Listens on port 443, terminates TLS, and forwards plaintext bytes. | ACME per hostname, or an operator-supplied wildcard certificate. |
 | `behind-proxy` | Listens on `127.0.0.1:4001` over plain HTTP. | Managed by the operator's reverse proxy, which forwards requests with `Host` intact. |
 
-In `terminate` mode, decrypted request bytes transit `cyfr-hostd`'s memory: keeping `cyfr-hostd` content-free is therefore an invariant enforced by its code, and a typed secret is sealed to Teller by Prism's trusted host before it leaves the device ([prism.md](prism.md) §4.7). TLS SNI splicing *(Not built yet)* belongs to the Locus egress guard, not `cyfr-hostd`.
+In `terminate` mode, decrypted request bytes transit `cyfr-hostd`'s memory: keeping `cyfr-hostd` content-free is therefore an invariant enforced by its code, and a typed secret is sealed to Teller by Prism's trusted host before it leaves the device ([prism.md](prism.md) §4.7). TLS SNI splicing belongs to the Locus egress guard, not `cyfr-hostd`.
 
 ### 4.6 The node's Locus
 
@@ -252,7 +252,7 @@ A node has one Locus: a keeper and its egress guard, which every home of the nod
 
 - **Routing and placement:** Today a home's description names one Locus ([opus.md](opus.md) §2). `opus::locus` is to choose one by `(athanor, kind of work)` instead: on a hosting node from what `internal/place/` says of the hoster's KVM pool, and for an athanor whose person brings a Locus of their own, that one, over a pinned or Tailscale transport. A home that may be in several takes its identities from a file that names each, which `cyfr-hostd` is to write.
 - **VM density and scaling:** Per-person workloads run on Firecracker microVMs placed across the KVM pool, combining VM hibernation and the keeper's `virtio-balloon` memory reclamation (built, on every Locus with KVM) with capacity-based KVM pool scaling so idle workloads consume minimal host RAM.
-- **Egress protection:** Outbound TLS SNI splicing lives in `locus-guard`, keeping traffic inspection and egress enforcement inside the Locus boundary rather than `cyfr-hostd`.
+- **Egress protection:** Outbound TLS SNI splicing stays in `locus-guard`, keeping traffic inspection and egress enforcement inside the Locus boundary rather than `cyfr-hostd`.
 
 ### 4.7 Backup, restore, and update
 

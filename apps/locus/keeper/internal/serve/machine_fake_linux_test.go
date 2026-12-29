@@ -1143,12 +1143,12 @@ func (k *vmKeeper) session(t *testing.T, id, athanor, home string, hosts []strin
 }
 
 // routeChanges are the reaches the guard was asked of the VM's route, in
-// order, each with its addresses.
+// order, each with its hosts.
 func (k *vmKeeper) routeChanges() []string {
 	var out []string
 	for _, c := range k.guard.taken() {
 		if c.op == guard.TypeChange {
-			out = append(out, fmt.Sprintf("%s%v", c.reach, c.addrs))
+			out = append(out, fmt.Sprintf("%s%v", c.reach, c.hosts))
 		}
 	}
 	return out

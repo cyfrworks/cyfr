@@ -229,8 +229,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HERE, HOME_ADDRESS, HOME_ROOT, KEPT_ROOT, NETWORK, POOL_FIRST, POOL_LAST, PORT, REFUSED,
-    RELEASE, ROLE, SERVICE, VERSION, Stack, disk_of, eventually, expect, home_of, owner_of, person_of, require_docker,
+    CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HERE, HOME_ADDRESS, HOME_ROOT, KEPT_ROOT, NETWORK, NO_TLS, POOL_FIRST, POOL_LAST, PORT, REFUSED,
+    RELEASE, ROLE, SERVICE, TLS_PROBE, UNNAMED, VERSION, Stack, disk_of, eventually, expect, home_of, owner_of, person_of,
+    require_docker,
 )
 import checkpoints  # noqa: E402
 import imagesuite  # noqa: E402
@@ -685,13 +686,13 @@ def guard_routes(stack):
     return out
 
 
-def connects(c, owner, targets, key, row, program):
-    """The kernel's answer to one connection from the session to each target (harness.py's CONNECT_PROBE)."""
+def probes(c, owner, source, targets, key, row, program):
+    """What the probe `source`, of harness.py's, said of each target, run in the session."""
     status, answer = c.mcp(owner, program, key=key, home_id=row).call(
-        "run", {"argv": ["node", "-e", CONNECT_PROBE, "targets", *targets]})
+        "run", {"argv": ["node", "-e", source, "targets", *targets]})
     result = (answer or {}).get("result") or {}
     if status != 200 or result.get("isError") or "content" not in result:
-        sys.exit(f"FAIL: the connection probe of {owner['athanor']}'s {program} session: {status} {answer}")
+        sys.exit(f"FAIL: a connection probe of {owner['athanor']}'s {program} session: {status} {answer}")
     probed = json.loads(result["content"][0]["text"])
     expect(probed["status"] == 0, f"{owner['athanor']}'s {program} session's connection probe ran to its end", probed)
     return dict(line.split("=", 1) for line in probed["stdout"].splitlines() if "=" in line)
@@ -793,8 +794,8 @@ NPM_ROW, ONE_ROW = "mcp_vm-npm", "mcp_vm-one"
 
 
 def routes_and_names(image):
-    """One person's sessions with different hosts keep their own routes in one VM; names are answered through the
-    host's guard; another person finds nothing of theirs."""
+    """One person's sessions with different hosts are each held to their own by name in one VM, and the VM to the hosts
+    of both by the host's guard; names are answered through it; another person finds nothing of theirs."""
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     stack = wall_stack("routes", image)
     person, other = owner_of("vm-routes"), owner_of("vm-neighbour")
@@ -802,8 +803,10 @@ def routes_and_names(image):
         up_wall(stack)
         c = synced(stack, [(person, [vm_probe("npm", hosts=[NPM]), vm_probe("one", hosts=[ONE_ONE])]),
                            (other, [vm_probe()])])
-        sessions = [("npm", NPM_ROW, f"{NPM}:443", "1.1.1.1:443"), ("one", ONE_ROW, "1.1.1.1:443", f"{NPM}:443")]
-        boots = {boot_id(c, person, "k", row, program) for program, row, _own, _theirs in sessions}
+        # Each session's own host and address, the other's, and a name of neither's that its own address serves too.
+        sessions = [("npm", NPM_ROW, NPM, NPM, "1.1.1.1", "www.cloudflare.com"),
+                    ("one", ONE_ROW, ONE_ONE, "1.1.1.1", NPM, "cloudflare-dns.com")]
+        boots = {boot_id(c, person, "k", row, program) for program, row, *_ in sessions}
         expect(len(boots) == 1, "the person's two programs run in one VM", boots)
         named = sh(c, person, f"getent hosts {SERVICE}", "k", NPM_ROW, "npm")
         expect(named["status"] == 0 and SERVICE in named["stdout"],
@@ -812,20 +815,50 @@ def routes_and_names(image):
         npm_addrs = npm["stdout"].split()
         expect(npm["status"] == 0 and npm_addrs and "1.1.1.1" not in npm_addrs,
                f"{NPM} resolves in the VM to addresses of its own", npm)
-        for program, row, own, theirs in sessions:
-            codes = connects(c, person, [own, theirs], "k", row, program)
-            expect(codes.get(theirs) in REFUSED,
-                   f"the {program} session is refused the other session's host, {theirs}, at once", codes)
+        # The VM's route is the host's one that names either host's address, whichever slot it took.
+        def person_route():
+            routes = guard_routes(stack)
+            named = [(iface, rules) for iface, rules in routes.items() if any("-d 1.1.1.1/32" in r for r in rules)
+                     or any(f"-d {a}/32" in r for r in rules for a in npm_addrs)]
+            expect(len(named) == 1, "the host's guard holds the VM one route", routes)
+            return named[0]
+
+        iface, rules = person_route()
+        expect(any("-d 1.1.1.1/32" in r for r in rules) and any(f"-d {a}/32" in r for r in rules for a in npm_addrs)
+               and all(" -j DNAT --to-destination " in r for r in rules if "-d 1.1.1.1/32" in r),
+               "which sends both sessions' hosts' addresses to its own listener", rules)
+        for program, row, name, at, theirs, beside in sessions:
+            codes = probes(c, person, CONNECT_PROBE, [f"{theirs}:443", f"{at}:80"], "k", row, program)
+            expect(all(codes.get(t) in REFUSED for t in (f"{theirs}:443", f"{at}:80")),
+                   f"the {program} session is refused the other session's host and its own host's port 80, at once", codes)
             if offline:
-                print(f"skip: the {program} session's {own} is not reached: CYFR_TEST_OFFLINE=1 says this host has "
+                print(f"skip: the {program} session's {name} is not reached: CYFR_TEST_OFFLINE=1 says this host has "
                       "no public network", flush=True)
-            else:
-                expect(codes.get(own) == "connected", f"the {program} session reaches its own host, {own}", codes)
-        routes = guard_routes(stack)
-        both = [iface for iface, rules in routes.items()
-                if any("-d 1.1.1.1/32" in r for r in rules)
-                and any(f"-d {a}/32" in r for r in rules for a in npm_addrs)]
-        expect(len(both) == 1, "the host's guard holds the VM one route, allowing both sessions' hosts", routes)
+                continue
+            before = stack.guard_counters()
+            other_name = next(n for p, _r, n, *_ in sessions if p != program)
+            met = probes(c, person, TLS_PROBE, [f"{n}@{at}:443" for n in (name, beside, other_name, "-")], "k", row, program)
+            after = stack.guard_counters()
+            expect(met.get(f"{name}@{at}:443") == "served",
+                   f"the {program} session is served by its own host, {name}, under that host's own certificate", met)
+            expect(met.get(f"{beside}@{at}:443") == met.get(f"{other_name}@{at}:443") == UNNAMED and met.get(f"-@{at}:443") == NO_TLS,
+                   f"and refused {beside} and the other session's {other_name} at that address, and what is no TLS", met)
+            taken = sum(after[r] - before.get(r, 0) for r in after if r.startswith("-A CYFR_GUARD_SPLICED ") and f" -i {iface} " in r)
+            expect(taken >= 1, "through the host's guard's own listener for the VM", {r: after[r] for r in after if "SPLICED" in r})
+        if not offline:
+            met = probes(c, other, TLS_PROBE, [f"{beside}@{at}:443" for *_, at, _theirs, beside in sessions], "k", row_of(other), "probe")
+            expect(set(met.values()) == {"served"},
+                   "a program without hosts is served those names at those addresses, so it is the name that is refused", met)
+
+        # One session's end takes its host from the VM's route and leaves the other its own.
+        status, answer = c.close(person, c.mcp(person, "one", key="k", home_id=ONE_ROW).session)
+        expect(status == 200, "the session that names one.one.one.one ends", answer)
+        eventually(lambda: not any("-d 1.1.1.1/32" in r for r in person_route()[1]), "its host to leave the VM's route")
+        if not offline:
+            met = probes(c, person, TLS_PROBE, [f"{NPM}@{NPM}:443", f"{ONE_ONE}@{NPM}:443"], "k", NPM_ROW, "npm")
+            expect(met == {f"{NPM}@{NPM}:443": "served", f"{ONE_ONE}@{NPM}:443": UNNAMED},
+                   "and the session left is served by its own host as before", met)
+        expect(stack.guard_exec("cyfr-locus guard-check").returncode == 0, "the host's guard is healthy with the VM's route in")
 
         apart = sh(c, other, f"ls -A {KEPT_ROOT}; for p in {disk_of(person)} {disk_of(person)}.img "
                              f"{home_of(person, NPM_ROW)}; do test -e $p && echo reached $p || echo no $p; done")
@@ -1022,7 +1055,7 @@ def scratch_in_vm(image):
             # port.
             f"{vm_gateway(stack, api)}:{PORT}": "the VM's gateway",
         }
-        codes = connects(c, alone, list(targets), "a", None, "scratch")
+        codes = probes(c, alone, CONNECT_PROBE, list(targets), "a", None, "scratch")
         for target, what in targets.items():
             expect(codes.get(target) in REFUSED, f"the scratch session is refused {what}, {target}, at once", codes)
 

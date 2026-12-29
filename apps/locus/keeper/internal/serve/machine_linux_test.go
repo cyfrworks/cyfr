@@ -138,15 +138,40 @@ func TestAVMsRouteAllowsItsLiveSessionsTogether(t *testing.T) {
 		k.expect(t, "released")
 	}
 	want := []string{
-		"hosts[203.0.113.7]",
-		"hosts[203.0.113.7 203.0.113.8]",
+		"hosts[{a.example.com [203.0.113.7]}]",
+		"hosts[{a.example.com [203.0.113.7]} {b.example.com [203.0.113.7 203.0.113.8]}]",
 		"island[]",
-		"hosts[203.0.113.7 203.0.113.8]",
-		"hosts[203.0.113.7]",
+		"hosts[{a.example.com [203.0.113.7]} {b.example.com [203.0.113.7 203.0.113.8]}]",
+		"hosts[{a.example.com [203.0.113.7]}]",
 		"none[]",
 	}
 	if got := k.routeChanges(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the route's changes %v, want %v", got, want)
+	}
+}
+
+// Sessions that name one host, each with what it resolved to as that session
+// started, give the VM's route that host once with every address of it, and
+// change nothing of what each of them holds.
+func TestAHostOfTwoSessionsIsOneWithEveryAddress(t *testing.T) {
+	at := func(name string, addresses ...string) guard.Host { return guard.Host{Name: name, Addresses: addresses} }
+	one := &spawn{egress: egress{listed: true, hosts: []guard.Host{at("b.example.com", "203.0.113.8"), at("c.example.com", "203.0.113.9")}}}
+	two := &spawn{egress: egress{listed: true, hosts: []guard.Host{at("a.example.com", "203.0.113.8"), at("b.example.com", "203.0.113.7", "203.0.113.8")}}}
+	want := []guard.Host{at("a.example.com", "203.0.113.8"), at("b.example.com", "203.0.113.7", "203.0.113.8"), at("c.example.com", "203.0.113.9")}
+	for range 2 {
+		if reach, hosts := unionOf([]*spawn{one, two}); reach != guard.ReachHosts || !reflect.DeepEqual(hosts, want) {
+			t.Fatalf("the union is %s %v, want %v", reach, hosts, want)
+		}
+	}
+	if got := one.egress.hosts[0]; !reflect.DeepEqual(got, at("b.example.com", "203.0.113.8")) {
+		t.Fatalf("the first session now holds %v", got)
+	}
+	many := make([]guard.Host, guard.MaxHosts+1)
+	for i := range many {
+		many[i] = at(fmt.Sprintf("h%d.example.com", i), "203.0.113.7")
+	}
+	if tooMany(many[1:]) || !tooMany(many) {
+		t.Fatal("the bound on a route's hosts is not the guard's")
 	}
 }
 
@@ -260,7 +285,7 @@ func TestANarrowingRefusedIsAskedAgainWithinItsBound(t *testing.T) {
 	if narrowing || f.ended() {
 		t.Fatalf("the narrowing within its bound: still narrowing %t, the VM ended %t", narrowing, f.ended())
 	}
-	if got := k.routeChanges(); got[len(got)-1] != "hosts[203.0.113.7]" {
+	if got := k.routeChanges(); got[len(got)-1] != "hosts[{a.example.com [203.0.113.7]}]" {
 		t.Fatalf("the route's last change %v, want the live session's", got)
 	}
 	k.session(t, "s4", "ath_a", "vlt_a3", nil)

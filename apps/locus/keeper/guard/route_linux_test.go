@@ -67,6 +67,12 @@ func TestMain(m *testing.M) {
 		os.Exit(standInForgedGuard(os.Getenv(forgedGuardMode)))
 	case os.Getenv(forgerMode) != "":
 		os.Exit(standInForger())
+	case os.Getenv(spliceGuardMode) != "":
+		os.Exit(standInSpliceGuard())
+	case os.Getenv(spliceOutsideMode) != "":
+		os.Exit(standInOutside())
+	case os.Getenv(spliceSpaceMode) != "":
+		os.Exit(standInAsker())
 	case os.Getenv(recordMode) != "":
 		os.Exit(standInRecords())
 	case os.Getenv(probeMode) != "":
@@ -193,7 +199,7 @@ func standInGuard() int {
 		netns: os.NewFile(uintptr(fds[0]), "netns"), udp: os.NewFile(uintptr(fds[1]), "udp"), tcp: os.NewFile(uintptr(fds[2]), "tcp")}
 	_ = r
 	rng16, _ := ParseRange("10.213.0.0/16")
-	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng16, kernelRoutes{set: noRules{}})
+	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng16, newKernelRoutes(static{}, noRules{}))
 	srv.upstream = upstream.LocalAddr().String()
 	ended := make(chan struct{}, 1)
 	srv.onEnd = func() { ended <- struct{}{} }
@@ -692,7 +698,7 @@ func standInMachineGuard() int {
 	}
 	files := []*os.File{os.NewFile(uintptr(fds[0]), "netns"), os.NewFile(uintptr(fds[1]), "udp"), os.NewFile(uintptr(fds[2]), "tcp"), os.NewFile(uintptr(fds[3]), "netlink")}
 	rng, _ := ParseRange("10.213.0.0/16")
-	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng, kernelRoutes{set: noRules{}})
+	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng, newKernelRoutes(static{}, noRules{}))
 	srv.upstream = upstream.LocalAddr().String()
 	ended := make(chan struct{}, 1)
 	srv.onEnd = func() { ended <- struct{}{} }
@@ -1133,9 +1139,10 @@ func hexIPv4(h string) string {
 // outside and an island address, to the guard's own IPv6 address on the
 // island and past it, which no route carries; and a first fragment of
 // each family from a forged source, to the guard and past it, never
-// completed. Under reach none and under a reach of that host, nothing
-// leaves by the island's link but, under the reach, the guest's own packet
-// from its own address, and nothing comes back to the guest. The
+// completed. Nothing leaves by the island's link but, under the island's
+// reach, the guest's own packet from its own address, which a reach of that
+// host by name refuses as one of none does, and nothing comes back to the
+// guest. The
 // namespace's own rp_filter is as the host's: loose on this host, so the
 // route's raw-table line alone is what drops a forged whole datagram; its
 // ingress drops every fragment and all IPv6 before it
@@ -1152,7 +1159,7 @@ func TestAGuestsForgedSourcesCarryNothingOut(t *testing.T) {
 			t.Skipf("this host has no %s: %v", tool, err)
 		}
 	}
-	for _, reach := range []string{ReachNone, ReachHosts} {
+	for _, reach := range []string{ReachNone, ReachIsland, ReachHosts} {
 		cmd := exec.Command(os.Args[0], "-test.run=^$")
 		cmd.Env = append(os.Environ(), forgedGuardMode+"="+reach)
 		cmd.SysProcAttr = userNetAttr()
@@ -1162,7 +1169,7 @@ func TestAGuestsForgedSourcesCarryNothingOut(t *testing.T) {
 			t.Fatalf("reach %s: the stand-in guard: %v\n%s", reach, err, out)
 		}
 		left := "guard: nothing left the island's link"
-		if reach == ReachHosts {
+		if reach == ReachIsland {
 			left = "guard: the guest's own packet alone left the island's link"
 		}
 		for _, want := range []string{"guard: the real rules stand", left, "forger: nothing came back to the guest"} {
@@ -1173,8 +1180,8 @@ func TestAGuestsForgedSourcesCarryNothingOut(t *testing.T) {
 	}
 }
 
-// forgedTarget is the outside host the forger writes to, which a reach of
-// hosts allows.
+// forgedTarget is the outside host the forger writes to, a host's address
+// under a reach of hosts.
 var forgedTarget = netip.AddrFrom4([4]byte{203, 0, 113, 50})
 
 func standInForgedGuard(mode string) int {
@@ -1248,7 +1255,7 @@ func standInForgedGuard(mode string) int {
 		return fail("%v", err)
 	}
 	rng, _ := ParseRange(st.rng)
-	srv := newServer(log, "net:[test]", rng, kernelRoutes{set: &rulesOf{log: log, at: at, st: st, lock: lock, bound: applyTimeout}})
+	srv := newServer(log, "net:[test]", rng, newKernelRoutes(st, &rulesOf{log: log, at: at, st: st, lock: lock, bound: applyTimeout}))
 	fmt.Println("guard: the real rules stand")
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -1301,12 +1308,12 @@ func standInForgedGuard(mode string) int {
 			go srv.serve(conn)
 		}
 	}()
-	var addrs []netip.Addr
+	var hosts []Host
 	if reach == ReachHosts {
-		addrs = []netip.Addr{forgedTarget}
+		hosts = []Host{{"outside.test", []string{forgedTarget.String()}}}
 	}
 	client := NewClient(sock, "net:[test]", nil)
-	if _, err := client.AdmitMachine(testSpawn, vmmUID, reach, addrs, files[0], files[1], files[2], files[3]); err != nil {
+	if _, err := client.AdmitMachine(testSpawn, vmmUID, reach, hosts, files[0], files[1], files[2], files[3]); err != nil {
 		return fail("the admit: %v", err)
 	}
 	for _, f := range files {

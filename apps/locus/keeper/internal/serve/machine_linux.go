@@ -13,9 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
-	"net/netip"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
@@ -226,12 +227,12 @@ type machine struct {
 	network vm.Network
 	// route is its route at the guard, held until withdrawn, routeID the id
 	// it was admitted under, which its withdrawal names, a later boot's id
-	// aside; reach and addrs are what it allows now, the union of its live
+	// aside; reach and hosts are what it allows now, the union of its live
 	// sessions'.
 	route   *guard.Route
 	routeID string
 	reach   string
-	addrs   []netip.Addr
+	hosts   []guard.Host
 	// reachMu orders the changes of its route.
 	reachMu sync.Mutex
 	// shut says that its route, where it has one, is held closed while it is
@@ -531,7 +532,7 @@ func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, 
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		route := mr.Route
-		m.route, m.routeID, m.reach, m.addrs = &route, m.id, guard.ReachNone, nil
+		m.route, m.routeID, m.reach, m.hosts = &route, m.id, guard.ReachNone, nil
 		m.network = vm.Network{Inner: mr.Inner, Gateway: mr.Gateway}
 		if s.lostRoutes[mr.Conn] || !s.guard.Live(mr.Route) {
 			code = protocol.CodeGuardUnavailable
@@ -809,29 +810,41 @@ func killMachineGroup(m *machine) bool {
 // together may.
 
 // unionOf is the reach of sessions together: none for none, the island's
-// where any has it, otherwise every host address any of them names, each
-// once and in order.
-func unionOf(sessions []*spawn) (string, []netip.Addr) {
+// where any has it, otherwise every host any of them names, each once with
+// every address it has in any of them, both in order.
+func unionOf(sessions []*spawn) (string, []guard.Host) {
 	if len(sessions) == 0 {
 		return guard.ReachNone, nil
 	}
-	var addrs []netip.Addr
+	named := map[string][]string{}
 	for _, sp := range sessions {
 		if !sp.egress.listed {
 			return guard.ReachIsland, nil
 		}
-		addrs = append(addrs, sp.egress.addrs...)
+		for _, h := range sp.egress.hosts {
+			named[h.Name] = append(named[h.Name], h.Addresses...)
+		}
 	}
-	for i := range addrs {
-		addrs[i] = addrs[i].Unmap().WithZone("")
+	hosts := make([]guard.Host, 0, len(named))
+	for _, name := range slices.Sorted(maps.Keys(named)) {
+		slices.Sort(named[name])
+		hosts = append(hosts, guard.Host{Name: name, Addresses: slices.Compact(named[name])})
 	}
-	slices.SortFunc(addrs, func(a, b netip.Addr) int { return a.Compare(b) })
-	return guard.ReachHosts, slices.Compact(addrs)
+	return guard.ReachHosts, hosts
+}
+
+// tooMany is whether hosts are more than the guard takes in one change.
+func tooMany(hosts []guard.Host) bool {
+	addresses := 0
+	for _, h := range hosts {
+		addresses += len(h.Addresses)
+	}
+	return len(hosts) > guard.MaxHosts || addresses > guard.MaxAddresses
 }
 
 // errTooManyHosts refuses a session whose hosts would carry its person's
 // VM's route past the guard's bound.
-var errTooManyHosts = fmt.Errorf("the person's live sessions together would name more than %d host addresses", guard.MaxAddresses)
+var errTooManyHosts = fmt.Errorf("the person's live sessions together would name more than %d hosts or %d addresses of theirs", guard.MaxHosts, guard.MaxAddresses)
 
 // errNarrowing refuses a session while its person's VM's route still
 // allows more than their live sessions.
@@ -876,8 +889,8 @@ func (s *server) routeToSessions(m *machine) error {
 	for _, sp := range m.sessions {
 		live = append(live, sp)
 	}
-	reach, addrs := unionOf(live)
-	same := reach == m.reach && slices.Equal(addrs, m.addrs) || m.shut
+	reach, hosts := unionOf(live)
+	same := reach == m.reach && reflect.DeepEqual(hosts, m.hosts) || m.shut
 	r, ending := m.route, m.ending
 	s.mu.Unlock()
 	if same {
@@ -886,17 +899,17 @@ func (s *server) routeToSessions(m *machine) error {
 	if ending {
 		return errRouteLost
 	}
-	if reach == guard.ReachHosts && len(addrs) > guard.MaxAddresses {
+	if tooMany(hosts) {
 		return errTooManyHosts
 	}
 	if r == nil {
 		return errRouteLost
 	}
-	err := s.guard.Change(m.id, *r, reach, addrs)
+	err := s.guard.Change(m.id, *r, reach, hosts)
 	switch {
 	case err == nil:
 		s.mu.Lock()
-		m.reach, m.addrs = reach, addrs
+		m.reach, m.hosts = reach, hosts
 		s.mu.Unlock()
 		return nil
 	case errors.Is(err, guard.ErrRouteWithdrawn), errors.Is(err, guard.ErrConnectionGone):

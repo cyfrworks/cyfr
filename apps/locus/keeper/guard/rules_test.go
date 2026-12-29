@@ -5,6 +5,7 @@ package guard
 
 import (
 	"bytes"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -91,8 +92,9 @@ func cat(lists ...[]string) []string {
 // to (the metadata, the control plane and the island's subnets; then the
 // private rows), the jumps to each route's chain and to its replies, the
 // refusal of all else from or into a space, of both families, the jumps of
-// the connections to the island's own addresses to the roles' forwarding,
-// and the masquerade of the route range it chose.
+// the connections to the island's own addresses to the roles' forwarding and
+// of a space's to port 443 to its route's listener, and the masquerade of the
+// route range it chose.
 func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 	log, out := logged()
 	st, err := staticRules(log, anIsland())
@@ -107,9 +109,11 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 			"iptables -N CYFR_GUARD_PRIVATE",
 			"iptables -N CYFR_GUARD_ROUTES",
 			"iptables -N CYFR_GUARD_REPLIES",
+			"iptables -N CYFR_GUARD_SPLICED",
 			"iptables -A OUTPUT -j CYFR_GUARD",
 			"ip6tables -A OUTPUT -j CYFR_GUARD",
 			"iptables -A CYFR_GUARD -o sp+ -p icmp -m conntrack --ctstate RELATED -j ACCEPT",
+			"iptables -A CYFR_GUARD -o sp+ -p tcp -m conntrack --ctstate RELATED,DNAT --ctdir REPLY -j CYFR_GUARD_REPLIES",
 			"iptables -A CYFR_GUARD -o sp+ -j REJECT --reject-with icmp-admin-prohibited",
 			"ip6tables -A CYFR_GUARD -o sp+ -j REJECT --reject-with icmp6-adm-prohibited",
 			"iptables -A CYFR_GUARD -m conntrack ! --ctstate NEW -j ACCEPT",
@@ -137,6 +141,7 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 			"iptables -A FORWARD -o sp+ -j CYFR_GUARD_REPLIES",
 			"iptables -A FORWARD -o sp+ -j REJECT --reject-with icmp-admin-prohibited",
 			"iptables -A INPUT -i sp+ -p tcp -m conntrack --ctstate DNAT --ctdir REPLY -j CYFR_GUARD_ROUTES",
+			"iptables -A INPUT -i sp+ -p tcp -m conntrack --ctstate DNAT --ctdir ORIGINAL -j CYFR_GUARD_SPLICED",
 			"iptables -A INPUT -i sp+ -j REJECT --reject-with icmp-admin-prohibited",
 			"ip6tables -A FORWARD -i sp+ -j REJECT --reject-with icmp6-adm-prohibited",
 			"ip6tables -A FORWARD -o sp+ -j REJECT --reject-with icmp6-adm-prohibited",
@@ -148,6 +153,8 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 			"iptables -t nat -A OUTPUT -d 172.18.0.3/32 -p tcp -j CYFR_GUARD_ROLES",
 			"iptables -t nat -A PREROUTING -d 192.168.5.7/32 ! -i sp+ -p tcp -j CYFR_GUARD_ROLES",
 			"iptables -t nat -A OUTPUT -d 192.168.5.7/32 -p tcp -j CYFR_GUARD_ROLES",
+			"iptables -t nat -N CYFR_GUARD_TLS",
+			"iptables -t nat -A PREROUTING -i sp+ -p tcp --dport 443 -j CYFR_GUARD_TLS",
 			"iptables -t nat -A POSTROUTING -s 10.213.0.0/16 ! -o sp+ -j MASQUERADE",
 		},
 	)
@@ -306,7 +313,9 @@ func aRoute(reach string) *route {
 
 // Each reach's route is installed as one restore of its chains and jumps:
 // a route of the island's reach passes the public Internet, one of reach
-// hosts its addresses alone (an IPv6 one has no route), a role's its port
+// hosts nothing public, its hosts' public IPv4 addresses sent to its listener
+// at port 443, each once, and none that every space is refused, that is
+// private or that is a private host's (the chain judges those), a role's its port
 // forwarded in, and a private role every private address but the route range
 // and what every space is refused, cyfr's addresses among it.
 func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
@@ -325,7 +334,18 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 		"-A CYFR_GUARD_ROLES -p tcp --dport 4101 -m comment --comment sp3 -j DNAT --to-destination 10.213.0.14:4101\nCOMMIT\n"
 
 	hosts := aRoute(ReachHosts)
-	hosts.addresses = []string{"1.2.3.4", "2606:4700::1111", "5.6.7.8"}
+	hosts.listenPort = 40001
+	hosts.hosts = []Host{{"a.test", []string{"1.2.3.4", "2606:4700::1111", "5.6.7.8", "169.254.169.254", "10.1.2.3", "172.18.0.9", "198.51.100.9", "10.9.8.7"}},
+		{"b.test", []string{"1.2.3.4", "8.8.4.4", "203.0.113.5"}}}
+	st.own = []string{"203.0.113.5", "198.51.100.0/24"}
+	taken := "-A CYFR_GUARD_SPLICED -s 10.213.0.14/32 -d 10.213.0.13/32 -i sp3 -p tcp -m tcp --dport 40001 -j CYFR_GUARD_P3\n"
+	sending := ":CYFR_GUARD_T3 - [0:0]\n-A CYFR_GUARD_T3 -d 1.2.3.4/32 -p tcp -j DNAT --to-destination 10.213.0.13:40001\n" +
+		"-A CYFR_GUARD_T3 -d 5.6.7.8/32 -p tcp -j DNAT --to-destination 10.213.0.13:40001\n" +
+		"-A CYFR_GUARD_T3 -d 8.8.4.4/32 -p tcp -j DNAT --to-destination 10.213.0.13:40001\n"
+	sent := func(chain string) string {
+		return "*nat\n" + chain + "-A CYFR_GUARD_TLS -s 10.213.0.14/32 -i sp3 -j CYFR_GUARD_T3\nCOMMIT\n"
+	}
+	unsent := ":CYFR_GUARD_T3 - [0:0]\n"
 	role := aRoute(ReachRole)
 	role.port = 4101
 	private := aRoute(ReachRole)
@@ -337,8 +357,8 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 		want string
 	}{
 		{"island", aRoute(ReachIsland), st, head + other + held + "-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + "COMMIT\n"},
-		{"hosts", hosts, st, head + other + held + "-A CYFR_GUARD_R3 -d 1.2.3.4/32 -j CYFR_GUARD_P3\n-A CYFR_GUARD_R3 -d 5.6.7.8/32 -j CYFR_GUARD_P3\n" +
-			"-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n" + jumps + "COMMIT\n"},
+		{"hosts", hosts, st, head + other + held +
+			"-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n" + jumps + taken + "COMMIT\n" + sent(sending)},
 		{"role", role, st, head + roleReply + other + held + "-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + roleIn + "COMMIT\n" + forward},
 		{"private role", private, st, head + roleReply + other +
 			"-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n-A CYFR_GUARD_R3 -d 10.213.0.0/16 -j REJECT --reject-with icmp-admin-prohibited\n" +
@@ -351,28 +371,30 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 
 	// A machine's route is a space's of its reach; with no live session it
 	// reaches nothing past the guard, not even a target the deployment
-	// names, and a change replaces its route chain alone, declaring it
-	// first so the commit flushes the old lines.
+	// names, its listener standing and sent nothing, and a change replaces
+	// its route chain and what is sent to its listener alone, declaring each
+	// first so its commit flushes the old lines.
 	none := aRoute(ReachNone)
-	none.machine, none.uid = true, 30201
+	none.machine, none.uid, none.listenPort = true, 30201, 40001
 	refuseAll := "-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n"
 	// A machine's route drops, before routing, what its guest sends from
 	// any address but its own.
 	sources := "*raw\n-A PREROUTING ! -s 10.213.0.14/32 -i sp3 -j DROP\nCOMMIT\n"
-	if got, want := routeRules(none, st), head+other+refuseAll+jumps+"COMMIT\n"+sources; got != want {
+	if got, want := routeRules(none, st), head+other+refuseAll+jumps+taken+"COMMIT\n"+sources+sent(unsent); got != want {
 		t.Errorf("a machine's route with no session:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := changeRules(none, st), "*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+refuseAll+"COMMIT\n"; got != want {
+	if got, want := changeRules(none, st), "*nat\n"+unsent+"COMMIT\n*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+refuseAll+"COMMIT\n"; got != want {
 		t.Errorf("a change to none:\n%s\nwant:\n%s", got, want)
 	}
 	machineHosts := *hosts
 	machineHosts.machine, machineHosts.uid = true, 30201
-	if got, want := routeRules(&machineHosts, st), routeRules(hosts, st)+sources; got != want {
-		t.Errorf("a machine's hosts route is not a space's and its sources' line:\n%s\nwant:\n%s", got, want)
+	// What a machine's route passed unread, under a reach of island, is reset.
+	unread := "-A CYFR_GUARD_R3 -p tcp -m conntrack --ctstate ESTABLISHED -j REJECT --reject-with tcp-reset\n"
+	last := "-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n"
+	if got, want := routeRules(&machineHosts, st), head+other+held+unread+last+jumps+taken+"COMMIT\n"+sources+sent(sending); got != want {
+		t.Errorf("a machine's hosts route is not a space's, its unread connections' reset and its sources' line:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := changeRules(&machineHosts, st), "*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+held+
-		"-A CYFR_GUARD_R3 -d 1.2.3.4/32 -j CYFR_GUARD_P3\n-A CYFR_GUARD_R3 -d 5.6.7.8/32 -j CYFR_GUARD_P3\n"+
-		"-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\nCOMMIT\n"; got != want {
+	if got, want := changeRules(&machineHosts, st), "*nat\n"+sending+"COMMIT\n*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+held+unread+last+"COMMIT\n"; got != want {
 		t.Errorf("a change to hosts:\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -410,6 +432,35 @@ func TestARoutesRecordAndRemovalAreItsOwnLinesAlone(t *testing.T) {
 	if got := removal("sp3", k); strings.Contains(got, "CYFR_GUARD_P3") {
 		t.Errorf("the removal names a chain the kernel does not hold:\n%s", got)
 	}
+	k.p = "-N CYFR_GUARD_P3\n"
+	k.listen = "-N CYFR_GUARD_T3\n-A CYFR_GUARD_T3 -d 1.2.3.4/32 -p tcp -j DNAT --to-destination 10.213.0.13:40001\n"
+	k.spliced = "-N CYFR_GUARD_SPLICED\n-A CYFR_GUARD_SPLICED -s 10.213.0.126/32 -d 10.213.0.125/32 -i sp31 -p tcp -m tcp --dport 40001 -j CYFR_GUARD_P31\n" +
+		"-A CYFR_GUARD_SPLICED -s 10.213.0.14/32 -d 10.213.0.13/32 -i sp3 -p tcp -m tcp --dport 40001 -j CYFR_GUARD_P3\n"
+	k.tls = "-N CYFR_GUARD_TLS\n-A CYFR_GUARD_TLS -s 10.213.0.14/32 -i sp3 -j CYFR_GUARD_T3\n-A CYFR_GUARD_TLS -s 10.213.0.126/32 -i sp31 -j CYFR_GUARD_T31\n"
+	k.roles = "-N CYFR_GUARD_ROLES\n"
+	if got, want := routeText("sp3", k), k.r+k.p+k.listen+"-A CYFR_GUARD_ROUTES -i sp3 -j CYFR_GUARD_R3\n-A CYFR_GUARD_REPLIES -o sp3 -m connmark --mark 7 -j ACCEPT\n"+
+		"-A CYFR_GUARD_SPLICED -s 10.213.0.14/32 -d 10.213.0.13/32 -i sp3 -p tcp -m tcp --dport 40001 -j CYFR_GUARD_P3\n"+
+		"-A CYFR_GUARD_TLS -s 10.213.0.14/32 -i sp3 -j CYFR_GUARD_T3\n"; got != want {
+		t.Errorf("a listening route's record:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := removal("sp3", k), "*nat\n-D CYFR_GUARD_TLS -s 10.213.0.14/32 -i sp3 -j CYFR_GUARD_T3\n-F CYFR_GUARD_T3\n-X CYFR_GUARD_T3\nCOMMIT\n"+
+		"*filter\n-D CYFR_GUARD_ROUTES -i sp3 -j CYFR_GUARD_R3\n-D CYFR_GUARD_REPLIES -o sp3 -m connmark --mark 7 -j ACCEPT\n"+
+		"-D CYFR_GUARD_SPLICED -s 10.213.0.14/32 -d 10.213.0.13/32 -i sp3 -p tcp -m tcp --dport 40001 -j CYFR_GUARD_P3\n"+
+		"-F CYFR_GUARD_R3\n-F CYFR_GUARD_P3\n-X CYFR_GUARD_R3\n-X CYFR_GUARD_P3\nCOMMIT\n"; got != want {
+		t.Errorf("a listening route's removal:\n%s\nwant:\n%s", got, want)
+	}
+	// Each chain and each jump alone tells of its route.
+	for _, c := range []struct{ filter, nat, chains, jumps string }{
+		{k.r, "", "[sp3]", "[]"}, {k.p, "", "[sp3]", "[]"}, {"", k.listen, "[sp3]", "[]"},
+		{k.spliced, "", "[]", "[sp3 sp31]"}, {"", k.tls, "[]", "[sp3 sp31]"},
+	} {
+		if chains, jumps := routesListed(c.filter, c.nat); fmt.Sprint(chains) != c.chains || fmt.Sprint(jumps) != c.jumps {
+			t.Errorf("of %q the routes listed are %v, jumped to %v", c.filter+c.nat, chains, jumps)
+		}
+	}
+	if chains, jumps := routesListed("", "", "-P PREROUTING ACCEPT\n-A PREROUTING ! -s 10.213.0.38/32 -i sp9 -j DROP\n"); chains != nil || fmt.Sprint(jumps) != "[sp9]" {
+		t.Errorf("a machine's source's line tells of %v and %v", chains, jumps)
+	}
 	chains, jumps := routesListed(k.r+k.out+k.in, k.roles)
 	if !reflect.DeepEqual(chains, []string{"sp3"}) || !reflect.DeepEqual(jumps, []string{"sp3", "sp31"}) {
 		t.Errorf("the routes listed %q, jumped to %q", chains, jumps)
@@ -436,7 +487,7 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 	v4 := "# Generated by iptables-save v1.8.11 on Fri Nov 27 10:00:00 2026\n*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n" +
 		":CYFR_GUARD - [0:0]\n:CYFR_GUARD_ROUTES - [0:0]\n-A FORWARD -i sp+ -j CYFR_GUARD_ROUTES\nCOMMIT\n# Completed on Fri Nov 27 10:00:00 2026\n"
 	v6 := "*filter\n:OUTPUT ACCEPT [0:0]\n-A OUTPUT -j CYFR_GUARD\nCOMMIT\n"
-	nat := "*nat\n:DOCKER_OUTPUT - [0:0]\n:CYFR_GUARD_ROLES - [0:0]\n-A OUTPUT -d 127.0.0.11/32 -j DOCKER_OUTPUT\n-A OUTPUT -d 172.18.0.3/32 -p tcp -j CYFR_GUARD_ROLES\nCOMMIT\n"
+	nat := "*nat\n:DOCKER_OUTPUT - [0:0]\n:CYFR_GUARD_ROLES - [0:0]\n:CYFR_GUARD_TLS - [0:0]\n-A PREROUTING -i sp+ -p tcp -m tcp --dport 443 -j CYFR_GUARD_TLS\n-A OUTPUT -d 127.0.0.11/32 -j DOCKER_OUTPUT\n-A OUTPUT -d 172.18.0.3/32 -p tcp -j CYFR_GUARD_ROLES\nCOMMIT\n"
 	base := digest(v4, v6, nat)
 	if len(base) != 64 {
 		t.Fatalf("the digest %q", base)
@@ -446,6 +497,9 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 		"a route's chain and jumps": {strings.Replace(v4, "COMMIT", ":CYFR_GUARD_R3 - [0:0]\n:CYFR_GUARD_P3 - [0:0]\n-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n"+
 			"-A CYFR_GUARD_ROUTES -i sp3 -j CYFR_GUARD_R3\n-A CYFR_GUARD_REPLIES -o sp3 -j ACCEPT\nCOMMIT", 1), v6,
 			strings.Replace(nat, "COMMIT", "-A CYFR_GUARD_ROLES -p tcp -m tcp --dport 4101 -m comment --comment sp3 -j DNAT --to-destination 10.213.0.14:4101\nCOMMIT", 1)},
+		"a route's listener's": {strings.Replace(v4, "COMMIT", "-A CYFR_GUARD_SPLICED -s 10.213.0.14/32 -d 10.213.0.13/32 -i sp3 -p tcp -m tcp --dport 40001 -j CYFR_GUARD_P3\nCOMMIT", 1), v6,
+			strings.Replace(nat, "COMMIT", ":CYFR_GUARD_T3 - [0:0]\n-A CYFR_GUARD_T3 -d 1.2.3.4/32 -p tcp -j DNAT --to-destination 10.213.0.13:40001\n"+
+				"-A CYFR_GUARD_TLS -s 10.213.0.14/32 -i sp3 -j CYFR_GUARD_T3\nCOMMIT", 1)},
 		"Docker's own nat rules": {v4, v6, strings.Replace(nat, "COMMIT", "-A DOCKER_OUTPUT -p udp -j DNAT --to-destination 127.0.0.11:53\nCOMMIT", 1)},
 	}
 	for name, s := range same {
@@ -453,11 +507,24 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 			t.Errorf("%s move the digest", name)
 		}
 	}
+	insert := func(text, line string) string { return strings.Replace(text, "COMMIT", line+"\nCOMMIT", 1) }
 	moved := map[string][3]string{
-		"a static rule removed": {strings.Replace(v4, "-A FORWARD -i sp+ -j CYFR_GUARD_ROUTES\n", "", 1), v6, nat},
-		"an IPv6 rule removed":  {v4, strings.Replace(v6, "-A OUTPUT -j CYFR_GUARD\n", "", 1), nat},
-		"a nat jump removed":    {v4, v6, strings.Replace(nat, "-A OUTPUT -d 172.18.0.3/32 -p tcp -j CYFR_GUARD_ROLES\n", "", 1)},
-		"a policy changed":      {strings.Replace(v4, ":FORWARD ACCEPT", ":FORWARD DROP", 1), v6, nat},
+		// A line of the routes' own jump chains that is no route's.
+		"every space sent past the listeners":     {v4, v6, insert(nat, "-A CYFR_GUARD_TLS -j RETURN")},
+		"every space sent elsewhere":              {v4, v6, insert(nat, "-A CYFR_GUARD_TLS -i sp+ -p tcp -j DNAT --to-destination 198.51.100.9:443")},
+		"a route's line that says no route's":     {v4, v6, insert(nat, `-A CYFR_GUARD_TLS -m comment --comment "x-i sp3 y" -j RETURN`)},
+		"anything taken into the namespace":       {insert(v4, "-A CYFR_GUARD_SPLICED -j ACCEPT"), v6, nat},
+		"anything of any space taken":             {insert(v4, "-A CYFR_GUARD_SPLICED -i sp+ -p tcp -j ACCEPT"), v6, nat},
+		"every space's packets passed":            {insert(v4, "-A CYFR_GUARD_ROUTES -j ACCEPT"), v6, nat},
+		"every packet into a space passed":        {insert(v4, "-A CYFR_GUARD_REPLIES -j ACCEPT"), v6, nat},
+		"a role's port forwarded for no route":    {v4, v6, insert(nat, "-A CYFR_GUARD_ROLES -p tcp -j DNAT --to-destination 10.213.0.14:22")},
+		"a nat rule outside the guard's chains":   {v4, v6, insert(nat, "-A PREROUTING -i sp+ -j ACCEPT")},
+		"a nat rule that only speaks of Docker's": {v4, v6, insert(nat, "-A PREROUTING -m comment --comment DOCKER_OUTPUT -j ACCEPT")},
+		"a static rule removed":                   {strings.Replace(v4, "-A FORWARD -i sp+ -j CYFR_GUARD_ROUTES\n", "", 1), v6, nat},
+		"an IPv6 rule removed":                    {v4, strings.Replace(v6, "-A OUTPUT -j CYFR_GUARD\n", "", 1), nat},
+		"a nat jump removed":                      {v4, v6, strings.Replace(nat, "-A OUTPUT -d 172.18.0.3/32 -p tcp -j CYFR_GUARD_ROLES\n", "", 1)},
+		"the jump to the listeners removed":       {v4, v6, strings.Replace(nat, "-A PREROUTING -i sp+ -p tcp -m tcp --dport 443 -j CYFR_GUARD_TLS\n", "", 1)},
+		"a policy changed":                        {strings.Replace(v4, ":FORWARD ACCEPT", ":FORWARD DROP", 1), v6, nat},
 	}
 	for name, s := range moved {
 		if digest(s[0], s[1], s[2]) == base {

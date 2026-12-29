@@ -493,7 +493,7 @@ func (r *rester) shut() error {
 		return fmt.Errorf("its route is not closed: %w", err)
 	}
 	s.mu.Lock()
-	m.reach, m.addrs = guard.ReachNone, nil
+	m.reach, m.hosts = guard.ReachNone, nil
 	s.mu.Unlock()
 	return nil
 }
