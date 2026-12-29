@@ -546,6 +546,12 @@ func TestANodeThatComesBackAsItWasOpensNothing(t *testing.T) {
 	}
 	a.starts()
 	before := claimOf(t, bucket, home)
+	// Nor does it send it on.
+	third := at(t, bucket, hosttest.Root(t, ""), nil)
+	trusts(t, a, third)
+	if _, err := a.Begin(t.Context(), home, third.key.ID(), false); !errors.Is(err, replica.ErrElsewhere) {
+		t.Errorf("it is sent by who has it no more: %v", err)
+	}
 	if err := a.Open(t.Context(), home); err == nil || !strings.Contains(err.Error(), "ended with 76") {
 		t.Errorf("it opens: %v", err)
 	}
@@ -555,12 +561,6 @@ func TestANodeThatComesBackAsItWasOpensNothing(t *testing.T) {
 	}
 	if is := b.is(host); is.Home != home {
 		t.Errorf("it is %+v there", is)
-	}
-	// Nor does it send it on.
-	third := at(t, bucket, hosttest.Root(t, ""), nil)
-	trusts(t, a, third)
-	if _, err := a.Begin(t.Context(), home, third.key.ID(), true); err == nil {
-		t.Error("it is sent by who has it no more")
 	}
 }
 

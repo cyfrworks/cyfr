@@ -107,6 +107,11 @@ func TestNothingIsHeededButWhatTheOtherNodeSaid(t *testing.T) {
 			t.Errorf("%s is heard as %+v", what, heard)
 		}
 	}
+	// Two kinds have one body, and neither is said by the other.
+	bucket.Put("group/transfers/"+row.ID+"/"+routed, signed(t, a.key, with(func(m *identity.Message) { m.Kind = claimed }), said{Home: home, Host: host, Generation: 8}))
+	if heard, err := b.hears(t.Context(), row, routed); err != nil || heard != nil {
+		t.Errorf("that it is claimed is heard as that it is open: %+v, %v", heard, err)
+	}
 	// A node that is trusted no more is not heard, whatever it said before.
 	if err := b.rows.Untrust(a.key.ID()); err != nil {
 		t.Fatal(err)
