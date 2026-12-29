@@ -5,32 +5,12 @@
 //! transaction it is given.
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
-use arca::{AthanorGrant, AthanorRead, ReadTx, ScopedRead, SeatCheck, Value, WriteTx};
-use opus::{PackMount, PackSource};
+use arca::{AthanorGrant, AthanorRead, ScopedRead, SeatCheck, Value, WriteTx};
 use prima::{Generation, MessageId, Refusal, Revision, ScopeSet, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
-use crate::crew::Crew;
 use crate::messages;
 use crate::tables::{Author, FenceRow, OPEN_FENCE, TURN, ThreadKind, TurnRow};
-
-/// The packs a person's program sessions see: every file of their scrolls
-/// and packs, by its path, and nobody else's.
-pub struct Packs;
-
-impl PackSource for Packs {
-    fn packs<'x>(
-        &self,
-        tx: &ReadTx<'x>,
-        grant: &AthanorGrant<'x>,
-    ) -> Result<Vec<PackMount>, Refusal> {
-        let files = Crew::files(&tx.athanor(grant))?;
-        let mounts = files.into_iter();
-        Ok(mounts
-            .map(|(path, blob)| PackMount { path, blob })
-            .collect())
-    }
-}
 
 /// The threads people have of their own, for what is drawn on one.
 pub struct Threads;

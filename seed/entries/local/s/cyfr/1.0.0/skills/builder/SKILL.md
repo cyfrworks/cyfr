@@ -6,7 +6,9 @@ description: "Create, fix or improve a reagent — a program in Rust that export
 # Builder
 
 How to create, fix and improve a reagent: its Rust source, its WIT, Cargo
-and the manifest.
+and the manifest. The whole of what one may do, member by member and call by
+call, is in [`references/reagent-guide.md`](references/reagent-guide.md)
+beside this: read the part you need of it.
 
 ## Working Style
 

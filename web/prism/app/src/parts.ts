@@ -29,7 +29,7 @@ export interface Ground {
 }
 
 /** What an operation does that is not undone: it is asked for twice. */
-const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget)$/;
+const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget|deactivate)$/;
 
 const failure = (error: unknown, otherwise: string): string =>
   error instanceof Refused && error.refusal.class === "confirmation_required"
@@ -123,9 +123,9 @@ export class Page implements View {
     return made;
   }
 
-  /** A form for `op`, folded away until it is wanted. `args` makes the call of what was filled in. */
-  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled) => Args<Name>, then: (answer: any) => unknown = () => {}, title = words(op).title): HTMLElement {
-    const { sentence, labels } = words(op);
+  /** A form for `op`, folded away until it is wanted. `args` makes the call of what was filled in, and `sentence` is said before it is sent. */
+  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled) => Args<Name>, then: (answer: any) => unknown = () => {}, title = words(op).title, sentence = words(op).sentence): HTMLElement {
+    const { labels } = words(op);
     const made = fields.map((field) => ({ field, ...control(field) }));
     const trouble = el("p", { class: "trouble", role: "alert" });
     const run = async () => {

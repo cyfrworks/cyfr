@@ -38,7 +38,7 @@ impl Scrolls {
         tx: &ReadTx<'x>,
         grant: &AthanorGrant<'x>,
     ) -> Result<Vec<ActiveScroll>, Refusal> {
-        scroll::active(tx, grant)
+        scroll::active(&tx.athanor(grant))
     }
 }
 

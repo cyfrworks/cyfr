@@ -775,6 +775,42 @@ async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
     }
 }
 
+/// A release whose tables hold no more what a row held lets go of it as the
+/// home opens. Its person paid for it until then, and is brought what is new in
+/// the room it leaves, at that opening.
+#[tokio::test]
+async fn what_nobody_holds_any_more_makes_room_for_what_a_release_brings() {
+    let place = Place::made(&ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"])).await;
+    let stored = "SELECT sum(size) FROM blobs WHERE state = 'live'";
+    let room = place.count(stored);
+    let next = ships(&["r:local.a:1.0.0", "r:local.c:1.0.0"]);
+    let opens = async || {
+        let open = place.opens(&next);
+        let hers = open.athanor(&open.alice().await).await;
+        open.ceiling_of(hers, Ok(room));
+        (open, hers)
+    };
+    // They have what fills it, and keep it.
+    let (open, hers) = opens().await;
+    assert_eq!(open.follows().await.map(waiting), Ok((1, 0)));
+    assert_eq!(open.runs(hers, "r:local.c").await, None);
+    assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
+    open.closes().await;
+
+    for table in ["activations", "versions", "entries", "seeded"] {
+        let gone = format!("DELETE FROM compendium_{table} WHERE entry = 'r:local.b'");
+        by_hand(&place.0, &gone);
+    }
+    assert_eq!(place.count(stored), room);
+    let (open, hers) = opens().await;
+    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
+    assert_eq!(open.runs(hers, "r:local.c").await, version("1.0.0"));
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
+    open.closes().await;
+    assert_eq!(place.count(stored), room);
+    assert_eq!(place.count("SELECT count(*) FROM blobs"), 2);
+}
+
 /// What the first migration alone makes beside the tables Compendium has.
 enum First {}
 

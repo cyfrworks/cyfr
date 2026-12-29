@@ -15,7 +15,7 @@ mod aloud;
 mod brain;
 mod canvas;
 mod cards;
-pub mod consumers;
+mod consumers;
 mod crew;
 mod engine;
 mod events;
@@ -42,13 +42,12 @@ use prima::task::BoxFuture;
 use prima::{Class, Refusal};
 use sanctum::{Execution, Sanctum};
 
-use consumers::AthanorSeeder;
 use engine::Engine;
 use hand::{Doing, Hand};
 use tables::{AquaTables, LIVE_AFTER, LiveRow};
 
 pub use aloud::{Aloud, OpenStep};
-pub use crew::{Crew, Crewed, RULES, SOUL, SeedFile, Seeding};
+pub use crew::{Crew, Crewed, RULES, SOUL};
 pub use messages::{Attaching, Messages, POSTED};
 pub use notes::{NoteBy, Notes};
 pub use threads::{NewThread, ThreadChange, Threads};
@@ -65,7 +64,8 @@ const RECOVERED_AT_ONCE: u64 = 100;
 
 pub struct Aqua {
     engine: Engine,
-    seeder: Option<Arc<dyn AthanorSeeder>>,
+    /// What each athanor is given of Aqua, where the home has a release.
+    shipped: Option<Arc<seed::Shipped>>,
 }
 
 impl Aqua {
@@ -83,28 +83,19 @@ impl Aqua {
                 canvas,
                 hand: Hand::default(),
             },
-            seeder: None,
+            shipped: None,
         }
     }
 
-    /// The same, with `seeder` bringing each new athanor what a release
-    /// ships of Aqua. Without one nothing is brought, and every athanor that
-    /// is made stays owed it until a home opens with one.
-    #[must_use]
-    pub fn seeded_by(mut self, seeder: Arc<dyn AthanorSeeder>) -> Self {
-        self.seeder = Some(seeder);
-        self
-    }
-
-    /// The same, bringing each athanor what is `shipped` of Aqua, where a home
-    /// is given a release at all.
+    /// The same, bringing each athanor what is `shipped` of Aqua. Without it
+    /// nothing is brought, and every athanor that is made stays owed it until
+    /// a home opens with one.
     #[must_use]
     pub fn shipping(self, shipped: Option<seed::Shipped>) -> Self {
-        let Some(shipped) = shipped else {
-            return self;
-        };
-        let blobs = self.engine.blobs.clone();
-        self.seeded_by(Arc::new(seed::Seeder::new(blobs, shipped)))
+        Self {
+            shipped: shipped.map(Arc::new),
+            ..self
+        }
     }
 
     /// Settles what the last opening left undone. It runs before the Gate
@@ -118,7 +109,7 @@ impl Aqua {
     /// Starts what Aqua does by itself: its consumers, and the carrying on
     /// of every turn the home was closed on.
     pub fn start(&self) {
-        consumers::start(&self.engine, self.seeder.clone());
+        consumers::start(&self.engine, self.shipped.clone());
         let engine = self.engine.clone();
         let tasks = self.engine.sanctum.tasks();
         tasks.effect(

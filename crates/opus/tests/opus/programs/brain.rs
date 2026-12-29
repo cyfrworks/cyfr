@@ -740,14 +740,12 @@ async fn a_brain_that_wakes_is_told_of_and_goes_on() {
 }
 
 /// Whatever a program was started with that changed since is another start:
-/// its person's packs, whom it is signed in as, and its own session.
+/// its person's scrolls, whom it is signed in as, and its own session.
 #[tokio::test]
 async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
-    let kept = Arc::new(packs::Kept::default());
-    let home = Home::with(kept.clone()).await;
+    let home = Home::open().await;
     let program = FakeBrain::plays(&home.backends, COMMAND);
     home.backends.plays("the-shell", || echoes);
-    home.with_files().await;
     home.creates(&thinker()).await.unwrap();
     let _speaks = home.speaks();
     let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
@@ -755,7 +753,7 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
     // it started anew.
     for (at, (changes, rests, starts)) in [
         ("nothing", true, 0),
-        ("packs", true, 1),
+        ("scrolls", true, 1),
         ("nothing", true, 0),
         ("terminal", true, 1),
         ("terminal before", false, 1),
@@ -778,7 +776,10 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
         };
         assert_eq!(brain.rest().await.is_none(), rests, "{at}: {changes}");
         match changes {
-            "packs" => kept.has(vec![home.mounts("sums/SKILL.md", packs::SKILL)]),
+            "scrolls" => {
+                home.has_scrolls(&[("s:local.sums:1.0.0", &[packs::SKILL])])
+                    .await
+            }
             "terminal" => {
                 let terminal = home.opens("thinker").await.unwrap();
                 home.closes("thinker", terminal).await.unwrap();
