@@ -5,6 +5,7 @@ package place
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
@@ -234,10 +235,10 @@ func TestANodeThatIsNotTrustedIsNotHeard(t *testing.T) {
 	// It trusts them both, and they do not trust it.
 	must(t, errors.Join(stranger.rows.Trust(k[0].self, k[0].key.Public()), stranger.rows.Dial(k[0].self, k[0].dials)))
 	for range 3 {
-		if err := stranger.Drain(t.Context(), k[0].self, true); err == nil {
+		if err := stranger.Drained(t.Context(), k[0].self); err == nil {
 			t.Error("it is heeded")
 		}
-		if is, err := stranger.asks(t.Context(), k[0].self, asksReport, k[0].self, ask{}, asksWithin); err == nil || is.Report != nil {
+		if is, err := stranger.asks(t.Context(), k[0].self, asksReport, k[0].self, ask{}); err == nil || is.Report != nil {
 			t.Errorf("it is told %+v", is.Report)
 		}
 	}
@@ -593,37 +594,97 @@ func TestAHomeThatHasClosedIsKnownNowhere(t *testing.T) {
 	asks.is("the next opening", asks.place(question{node: k[1].self}), placed, k[1])
 }
 
-// A home that has gone to another node is that one's to place. The last word of the
-// node it left comes late, and takes nothing away.
-func TestAHomeThatMovedIsPlacedByItsNewNode(t *testing.T) {
+// That a node is trusted where virtual machines run has it say nothing of a home that is
+// another's: what the home keeps there would be that node's then. It is so while the home
+// is open and once it has closed, whatever that node has written down.
+func TestNoOtherNodeSaysWhatAHomeIsKnownBy(t *testing.T) {
 	t.Parallel()
 	a, k := pair(t, 1)
-	b := begins(t, "b", 0)
-	trust(t, b, k[0])
-	b.has(home)
+	c := begins(t, "c", 0)
+	trust(t, c, k[0])
+	c.has(home)
 	a.sees()
-	b.sees()
-	was, is := a.opened(home), b.opened(home)
-	for range 3 {
-		was.is("where it was", was.place(question{}), placed, k[0])
-	}
-	is.is("where it is", is.place(question{}), placed, k[0])
+	c.sees()
+	asks, takes := a.opened(home), c.opened(home)
+	asks.is("whose it is", asks.place(question{}), placed, k[0])
+	k[0].keeps(home, 1)
 	now := k[0].knows(home)
-	a.over(was.opening)
-	for range 3 {
-		a.settle(t.Context())
+	tries := func(when string) {
+		t.Helper()
+		before := k[0].credential(home, k[0])
+		for _, q := range []question{{}, {node: k[0].self}} {
+			takes.is(when+", for another", takes.place(q), unavailable, nil)
+		}
+		for _, kind := range []string{asksProvision, asksReserve, asksRevoke, asksRelease} {
+			for _, epoch := range []int64{before.Epoch, before.Epoch + 1, 1 << 40} {
+				text, err := c.says(k[0].self, kind, home, ask{Once: "x", Epoch: epoch, Secret: control.Secret(strings.Repeat("0c", 32)), Memory: gib, Processors: 1})
+				must(t, err)
+				is, err := c.sent(k[0], text)
+				if err != nil || is.Is == done && kind != asksRevoke || is.Host != "" {
+					t.Errorf("%s, %s of %d: %+v, %v", when, kind, epoch, is, err)
+				}
+			}
+		}
+		c.over(takes.opening)
+		c.settle(t.Context())
+		if c.credential(home, k[0]).Live {
+			t.Errorf("%s: it goes on asking", when)
+		}
+		if k[0].knows(home) != now || k[0].credential(home, k[0]) != before {
+			t.Errorf("%s: it is known by %q, of %+v", when, k[0].knows(home), k[0].credential(home, k[0]))
+		}
 	}
-	if k[0].knows(home) != now || a.credential(home, k[0]).Live {
-		t.Error("its last node took it away, or tries still")
+	tries("while it is open")
+	if all, _, _ := k[0].runs.reserved(""); all != gib {
+		t.Errorf("%d bytes are held", all)
 	}
-	// The node that has it by now is one that runs virtual machines: it is known there
-	// by its own, which no other node gives or takes.
+	a.over(asks.opening)
+	a.settle(t.Context())
+	now = ""
+	tries("once it has closed")
+	k[0].ends()
+	k[0].opens()
+	tries("after a restart")
+	must(t, k[0].Pool.Untrust(t.Context(), a.self))
+	tries("once its node is not trusted")
+	must(t, k[0].rows.Trust(a.self, a.key.Public()))
+	asks = a.opened(home)
+	a.sees()
+	asks.is("whose it is, again", asks.place(question{node: k[0].self}), placed, k[0])
+}
+
+// What is kept for a home that is known by nobody's word is nobody's to have.
+func TestWhatIsKeptForNobodyIsGivenToNobody(t *testing.T) {
+	t.Parallel()
+	a, k := pair(t, 1)
+	a.sees()
+	k[0].keeps(home, 1)
+	asks := a.opened(home)
+	asks.is("a disk is there", asks.place(question{node: k[0].self}), unavailable, nil)
+	a.settle(t.Context())
+	asks.is("once more", asks.place(question{node: k[0].self}), unavailable, nil)
+	if got := k[0].credential(home, k[0]); got != (store.Credential{}) {
+		t.Errorf("it is written down as %+v", got)
+	}
+	k[0].keeps(home, 0)
+	asks.is("nothing is there", asks.place(question{node: k[0].self}), placed, k[0])
+}
+
+// The node that has the home by now is one that runs virtual machines: it is known there
+// by its own, which no other node gives or takes.
+func TestAHomeThatCameToTheNodeItWasPlacedOnIsItsOwn(t *testing.T) {
+	t.Parallel()
+	a, k := pair(t, 1)
+	a.sees()
+	asks := a.opened(home)
+	asks.is("where it was", asks.place(question{}), placed, k[0])
 	k[0].has(home)
-	is.is("where it is no more", is.place(question{node: k[0].self}), unavailable, nil)
-	b.over(is.opening)
-	b.settle(t.Context())
-	if k[0].knows(home) != now || k[0].credential(home, k[0]).Live || b.credential(home, k[0]).Live {
-		t.Error("what a home is known by on its own node was taken away by another")
+	mine := k[0].locus.Admit(store.Home{ID: home})
+	asks.is("where it is", asks.place(question{node: k[0].self}), unavailable, nil)
+	a.over(asks.opening)
+	a.settle(t.Context())
+	if k[0].knows(home) != string(mine.Secret) || k[0].credential(home, k[0]).Live || a.credential(home, k[0]).Live {
+		t.Error("what a home is known by on its own node was taken away by another, or is tried still")
 	}
 }
 
@@ -691,10 +752,10 @@ func TestAHomeMayBePlacedOnItsOwnNode(t *testing.T) {
 			t.Errorf("it is told %+v, and by its description %+v", got, mine)
 		}
 	}
-	asks.is("more than it has left", asks.place(question{memory: 63 * gib}), full, nil)
+	asks.is("more than one home may have", asks.place(question{memory: 31 * gib}), full, nil)
 	asks.is("it is not to come", asks.place(question{releases: true, node: a.self, memory: gib}), released, nil)
 	asks.is("nor the other", asks.place(question{releases: true, node: a.self, memory: gib, last: true}), released, nil)
-	asks.is("then", asks.place(question{memory: 63 * gib}), placed, a)
+	asks.is("then", asks.place(question{memory: 31 * gib}), placed, a)
 	if a.knows(home) != string(mine.Secret) || a.credential(home, a) != (store.Credential{}) {
 		t.Error("what its opening has is another by now")
 	}
@@ -709,8 +770,9 @@ func TestANodeThatDrainsHasNothingNewComeToIt(t *testing.T) {
 	a, k := pair(t, 2)
 	a.sees()
 	asks := a.opened(home)
+	asks.is("before it drains", asks.place(question{node: k[1].self}), placed, k[1])
 	k[1].keeps(home, 1)
-	must(t, a.Drain(t.Context(), k[1].self, true))
+	must(t, k[1].Drain(t.Context(), true))
 	// By what it said last it is ready still: it has the last word.
 	asks.is("a place", asks.place(question{}), placed, k[0])
 	a.sees()
@@ -734,10 +796,10 @@ func TestANodeThatDrainsHasNothingNewComeToIt(t *testing.T) {
 	k[1].ends()
 	k[1].opens()
 	next.is("after a restart", next.place(question{node: k[1].self}), unavailable, nil)
-	must(t, k[1].Drain(t.Context(), k[1].self, false))
+	must(t, k[1].Drain(t.Context(), false))
 	a.sees()
 	next.is("drained no more", next.place(question{}), placed, k[1])
-	if err := a.Drain(t.Context(), a.self, true); !errors.Is(err, errRunsNone) {
+	if err := a.Drain(t.Context(), true); !errors.Is(err, errRunsNone) {
 		t.Errorf("a node that runs nothing drains: %v", err)
 	}
 }
@@ -748,22 +810,31 @@ func TestANodeSaysThatItIsDrainedOnlyWhenItIs(t *testing.T) {
 	t.Parallel()
 	a, k := pair(t, 1)
 	n := k[0]
-	n.has("qrstuvwxyz234567")
 	own := store.Home{ID: "qrstuvwxyz234567"}
+	n.has(own.ID)
 	a.sees()
 	refused := func(what, why string) {
 		t.Helper()
-		for _, by := range []*node{a, n} {
-			if err := by.Drained(t.Context(), n.self); err == nil || !strings.Contains(err.Error(), why) {
-				t.Errorf("%s, asked by %s: %v", what, by.name, err)
-			}
+		if err := n.Drained(t.Context(), n.self); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if err := a.Drained(t.Context(), n.self); err == nil {
+			t.Errorf("%s: another node takes it for drained", what)
+		}
+	}
+	// Whatever is in the way, a home of another node is known as it was.
+	stays := func(what string) {
+		t.Helper()
+		if n.knows(home) == "" || !n.credential(home, n).Live {
+			t.Errorf("%s: another node's home was let go of", what)
 		}
 	}
 	refused("nobody drains it", "is not draining")
 	asks := a.opened(home)
 	asks.is("a place", asks.place(question{}), placed, n)
-	must(t, a.Drain(t.Context(), n.self, true))
+	must(t, n.Drain(t.Context(), true))
 	refused("room is promised", "bytes are promised")
+	stays("room is promised")
 	n.clock.goes(promisedFor)
 	for why, change := range map[string]func(*Measured, int64){
 		"virtual machines run": func(m *Measured, is int64) { m.Active = is },
@@ -772,9 +843,7 @@ func TestANodeSaysThatItIsDrainedOnlyWhenItIs(t *testing.T) {
 	} {
 		n.gauge.is(func(m *Measured) { change(m, 1) })
 		refused(why, why)
-		if n.knows(home) == "" {
-			t.Errorf("%s: the home was let go of", why)
-		}
+		stays(why)
 		n.gauge.is(func(m *Measured) { change(m, 0) })
 	}
 	n.gauge.fails = errors.New("the machine does not say")
@@ -785,6 +854,7 @@ func TestANodeSaysThatItIsDrainedOnlyWhenItIs(t *testing.T) {
 		t.Fatal("it has no Locus")
 	}
 	refused("a home of its own is open", "known to its Locus still")
+	stays("a home of its own is open")
 	if n.locus.Dismiss(own); n.locus.Admit(own) == nil {
 		t.Error("a node that is not drained lets no home in")
 	}
@@ -804,10 +874,12 @@ func TestANodeSaysThatItIsDrainedOnlyWhenItIs(t *testing.T) {
 	if is, err := n.rows.Drain(); err != nil || is != store.DrainDraining {
 		t.Errorf("it is %s, %v", is, err)
 	}
+	// What was left of a home where a disk failed in the middle is taken away as well.
+	must(t, n.locus.Give(other, strings.Repeat("0b", 32)))
 
-	must(t, a.Drained(t.Context(), n.self))
 	must(t, n.Drained(t.Context(), n.self))
-	if n.knows(home) != "" || n.credential(home, n).Live {
+	must(t, a.Drained(t.Context(), n.self))
+	if n.knows(home)+n.knows(other) != "" || n.credential(home, n).Live {
 		t.Error("a home is known there still")
 	}
 	// It stays so: nothing comes, by whatever way, also after a restart.
@@ -817,18 +889,100 @@ func TestANodeSaysThatItIsDrainedOnlyWhenItIs(t *testing.T) {
 		}
 		n.keeps(home, 1)
 		asks.is("where a disk would be", asks.place(question{node: n.self}), unavailable, nil)
+		if n.credential(home, n).Live {
+			t.Error("a home is written down as known to a Locus that is shut")
+		}
+		refused("a disk is there after all", "disks are kept")
+		drainedStill(t, n, own)
 		n.keeps(home, 0)
+		// Whoever asks again in vain has it be no less than it was.
+		over, stop := context.WithCancel(t.Context())
+		stop()
+		if n.Drained(over, n.self) == nil {
+			t.Error("it is said to one who is gone")
+		}
+		n.gauge.fails = errors.New("the machine does not say")
+		refused("it is not to be measured", "cannot be measured")
+		n.gauge.fails = nil
+		drainedStill(t, n, own)
+		// A file is there that nobody of this node's put there.
+		at := filepath.Join(n.locus.Folder, "homes", own.ID+".json")
+		must(t, os.WriteFile(at, nil, 0o400))
+		refused("a home of its own is known", "known to its Locus still")
+		must(t, os.Remove(at))
+		drainedStill(t, n, own)
 		must(t, a.Drained(t.Context(), n.self))
 		n.ends()
 		n.opens()
 	}
-	must(t, a.Drain(t.Context(), n.self, false))
+	// Started as one that runs nothing for others it is shut as well.
+	n.ends()
+	gauge := n.gauge
+	n.gauge = nil
+	n.opens()
+	drainedStill(t, n, own)
+	n.ends()
+	n.gauge = gauge
+	n.opens()
+	must(t, n.Drain(t.Context(), true))
+	drainedStill(t, n, own)
+	must(t, n.Drain(t.Context(), false))
 	refused("drained no more", "is not draining")
 	a.sees()
 	asks.is("then", asks.place(question{}), placed, n)
 	if n.locus.Admit(own) == nil {
 		t.Error("a home of its own has no Locus")
 	}
+}
+
+// drainedStill fails unless the node is drained, and lets no home in.
+func drainedStill(t *testing.T, n *node, own store.Home) {
+	t.Helper()
+	if is, err := n.rows.Drain(); err != nil || is != store.Drained || n.locus.Admit(own) != nil {
+		t.Errorf("it is %s, %v, or lets a home in", is, err)
+	}
+}
+
+// Another node, trusted as it is, has no node drain, be drained or be as any other again,
+// and lets no home go there. It hears of one that is drained that it is.
+func TestNoOtherNodeDrainsOne(t *testing.T) {
+	t.Parallel()
+	a, k := pair(t, 1)
+	n := k[0]
+	c := begins(t, "c", 0)
+	trust(t, c, n)
+	a.sees()
+	asks := a.opened(home)
+	asks.is("a place", asks.place(question{}), placed, n)
+	n.clock.goes(promisedFor)
+	tries := func(is store.Drain) {
+		t.Helper()
+		for _, kind := range []string{"drain", "undrain", "seal", asksDrained} {
+			got, err := c.asks(t.Context(), n.self, kind, n.self, ask{})
+			if err != nil || (got.Is == done) != (kind == asksDrained && is == store.Drained) {
+				t.Errorf("%s of one that is %s: %+v, %v", kind, is, got, err)
+			}
+		}
+		if now, err := n.rows.Drain(); err != nil || now != is {
+			t.Errorf("it is %s, %v, and was %s", now, err, is)
+		}
+		if live := n.credential(home, n).Live; live != (is != store.Drained) || (n.knows(home) != "") != live {
+			t.Errorf("while it is %s the home is known: %v", is, live)
+		}
+	}
+	tries(store.DrainReady)
+	must(t, n.Drain(t.Context(), true))
+	tries(store.DrainDraining)
+	// It is empty, and nothing is known there: that is not for another node to find.
+	a.leaves(asks.opening, n.self)
+	a.settle(t.Context())
+	for _, by := range []*node{a, c} {
+		if err := by.Drained(t.Context(), n.self); err == nil || !strings.Contains(err.Error(), errNotDrained.Error()) {
+			t.Errorf("one that drains and is empty: %v", err)
+		}
+	}
+	must(t, n.Drained(t.Context(), n.self))
+	tries(store.Drained)
 }
 
 // By itself, with nothing that a test does: nodes ask each other, and a home that

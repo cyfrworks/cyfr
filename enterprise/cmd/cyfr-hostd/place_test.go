@@ -111,10 +111,13 @@ func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuses(t, a, "is not draining", "node", "drained", idK)
-	if out, said, exit := types(t, a, "node", "drain", idK); exit != operator.Done || out != "draining "+idK+"\n" || !strings.Contains(said, "node drained "+idK) {
+	refuses(t, k, "is not draining", "node", "drained", idK)
+	// A node is its own operator's to drain, and no other's.
+	refuses(t, a, "--kvm-listen", "node", "drain")
+	if out, said, exit := types(t, k, "node", "drain"); exit != operator.Done || out != "draining\n" || !strings.Contains(said, "node drained") {
 		t.Errorf("it is drained with %d: %q, %s", exit, out, said)
 	}
-	refuses(t, a, "disks are kept", "node", "drained", idK)
+	refuses(t, a, "not known to be empty", "node", "drained", idK)
 	refuses(t, k, "disks are kept", "node", "drained", idK)
 	if is := has.places("home.example", ask(`,"node_id":"`+idK+`"`)); is["is"] != "placed" {
 		t.Errorf("where its disk is, it is answered %v", is)
@@ -127,13 +130,30 @@ func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(disk)); err != nil {
 		t.Fatal(err)
 	}
-	if out := does(t, a, "node", "drained", idK); out != "CYFR_NODE_DRAINED="+idK+"\n" {
-		t.Errorf("it printed %q", out)
+	refuses(t, a, "not known to be empty", "node", "drained", idK)
+	for _, by := range []string{k, a, k} {
+		if out := does(t, by, "node", "drained", idK); out != "CYFR_NODE_DRAINED="+idK+"\n" {
+			t.Errorf("it printed %q", out)
+		}
 	}
 	if is := has.places("home.example", ask("")); is["is"] == "placed" {
 		t.Errorf("a node that is drained has %v", is)
 	}
-	does(t, a, "node", "undrain", idK)
+	// Started as one that runs nothing for others it is drained still, and its own homes
+	// have no Locus: it said that nothing comes there.
+	runs.ends(runs.terminate)
+	bare := must(t, k, "--locus", "10.0.0.2")
+	creates(t, k, "own.example")
+	if is, _ := bare.ask("own.example"); is.Locus != "" {
+		t.Errorf("a home of its own has its Locus at %q", is.Locus)
+	}
+	does(t, k, "node", "undrain")
+	does(t, k, "home", "close", "own.example")
+	if is, _ := bare.ask("own.example"); is.Locus == "" {
+		t.Error("a home of its own has no Locus once the node is drained no more")
+	}
+	bare.ends(bare.terminate)
+	runs = must(t, k, append(with[:3:3], runs.kvm, "--kvm-host", "kvm-1.example")...)
 	eventually(t, "it is placed again", func() bool { return has.places("home.example", ask(""))["is"] == "placed" })
 	// Its node closes it, and it is known nowhere by the time that has ended.
 	said := has.ends(has.terminate) + runs.ends(runs.terminate)
@@ -160,6 +180,6 @@ func TestAHomeIsToldOfNoPlaceWhereThereIsNone(t *testing.T) {
 	}
 	own, _ := identityOf(t, root)
 	refuses(t, root, "serve --place", "node", "drained", own)
-	refuses(t, root, "serve --place", "node", "drain", own)
+	refuses(t, root, "serve --place", "node", "drain")
 	d.ends(d.terminate)
 }

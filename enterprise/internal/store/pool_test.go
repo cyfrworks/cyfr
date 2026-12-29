@@ -27,35 +27,52 @@ func TestAnEpochIsHeededOnceAndNoEarlierOneAfterIt(t *testing.T) {
 	s := open(t, path)
 	trusts(t, s, "one", "two")
 	const of = "abcdefghijklmnop"
-	behind := func(err error, epoch int64, by string) {
+	behind := func(err error, epoch int64) {
 		t.Helper()
 		var is *Behind
-		if !errors.As(err, &is) || is.Epoch != epoch || is.By != node(by).ID {
-			t.Errorf("it is %v, and not behind %d of %s", err, epoch, by)
+		if !errors.As(err, &is) || is.Epoch != epoch {
+			t.Errorf("it is %v, and not behind %d", err, epoch)
 		}
 	}
 	must(t, heeds(s, of, "one", 5, true))
 	for _, epoch := range []int64{5, 4, 1, 0, -1} {
-		behind(heeds(s, of, "one", epoch, true), 5, "one")
-		behind(heeds(s, of, "one", epoch, false), 5, "one")
+		behind(heeds(s, of, "one", epoch, true), 5)
+		behind(heeds(s, of, "one", epoch, false), 5)
 	}
 	// It has ended, and no earlier word has it live again, after the file is opened
 	// again too.
 	must(t, heeds(s, of, "one", 6, false))
 	must(t, s.Close())
 	s = open(t, path)
-	behind(heeds(s, of, "one", 5, true), 6, "one")
-	behind(heeds(s, of, "one", 6, true), 6, "one")
+	behind(heeds(s, of, "one", 5, true), 6)
+	behind(heeds(s, of, "one", 6, true), 6)
 	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("one").ID, 6, false}}) {
 		t.Errorf("it holds %+v", got)
 	}
-	// The home has moved. What its last node says of its end, however late and by
-	// whichever epoch, ends nothing that is by the word of the next.
-	must(t, heeds(s, of, "two", 7, true))
-	behind(heeds(s, of, "one", 7, false), 7, "two")
-	behind(heeds(s, of, "one", 99, false), 7, "two")
-	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("two").ID, 7, true}}) {
-		t.Errorf("it holds %+v", got)
+	// No other node that is trusted here says anything of it, by whichever epoch: not
+	// while it is live, nor once it has ended, nor that it has.
+	other := func(when string) {
+		t.Helper()
+		before := credentials(t, s)
+		for _, epoch := range []int64{1, 7, 99} {
+			for _, live := range []bool{true, false} {
+				if err := heeds(s, of, "two", epoch, live); !errors.Is(err, ErrOther) {
+					t.Errorf("%s, another of %d, %v: %v", when, epoch, live, err)
+				}
+			}
+		}
+		if got := credentials(t, s); !reflect.DeepEqual(got, before) {
+			t.Errorf("%s it holds %+v", when, got)
+		}
+	}
+	other("once it has ended")
+	must(t, heeds(s, of, "one", 7, true))
+	other("while it is live")
+	if is, there, err := s.Known(of, "here"); err != nil || !there || is != (Credential{of, "here", node("one").ID, 7, true}) {
+		t.Errorf("it is %+v, %v, %v", is, there, err)
+	}
+	if _, there, err := s.Known("ponmlkjihgfedcba", "here"); err != nil || there {
+		t.Errorf("another is known: %v", err)
 	}
 	if err := heeds(s, of, "three", 100, true); !errors.Is(err, ErrUntrusted) {
 		t.Errorf("a node that nobody trusts is heeded: %v", err)
@@ -63,13 +80,15 @@ func TestAnEpochIsHeededOnceAndNoEarlierOneAfterIt(t *testing.T) {
 	if err := s.Heed(Credential{of, "here", node("one").ID, 100, true}, public("two")); !errors.Is(err, ErrUntrusted) {
 		t.Errorf("a node by another's key is heeded: %v", err)
 	}
-	// A node that is trusted no more has nothing live, and what was heeded stays.
-	must(t, s.Untrust(node("two").ID))
-	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("two").ID, 7, false}}) {
+	// A node that is trusted no more has nothing live, and whose the home was stays.
+	must(t, s.Untrust(node("one").ID))
+	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("one").ID, 7, false}}) {
 		t.Errorf("it holds %+v", got)
 	}
-	trusts(t, s, "two")
-	behind(heeds(s, of, "two", 7, true), 7, "two")
+	other("once its node is trusted no more")
+	trusts(t, s, "one")
+	behind(heeds(s, of, "one", 7, true), 7)
+	must(t, heeds(s, of, "one", 8, true))
 }
 
 func TestAHomeOfThisNodesOwnIsKnownHereByNoOthersWord(t *testing.T) {
@@ -83,8 +102,16 @@ func TestAHomeOfThisNodesOwnIsKnownHereByNoOthersWord(t *testing.T) {
 	if got := credentials(t, s); len(got) != 0 {
 		t.Errorf("it holds %+v", got)
 	}
-	// What was live before the home came here ends, and it is said whose it is.
-	if err := heeds(s, own.ID, "one", 2, false); !errors.Is(err, ErrOwn) {
+	// What was live before the home came here ends, by the node whose word it was.
+	const next = "ponmlkjihgfedcba"
+	must(t, heeds(s, next, "one", 1, true))
+	came := home(2)
+	came.ID = next
+	must(t, s.Add(came))
+	if is, _, err := s.Known(next, "here"); err != nil || is.Live {
+		t.Errorf("it is live by another's word: %v", err)
+	}
+	if err := heeds(s, next, "one", 2, false); !errors.Is(err, ErrOwn) {
 		t.Errorf("it is %v", err)
 	}
 	if got := credentials(t, s); len(got) != 1 || got[0].Live || got[0].Epoch != 2 {

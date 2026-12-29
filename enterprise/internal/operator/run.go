@@ -48,10 +48,10 @@ type Node interface {
 	// Trust has a node be trusted, and be asked at the address where one is said.
 	Trust(id, key, at string) error
 	Untrust(ctx context.Context, id string) error
-	// Drain has nothing new come to a node that runs virtual machines, or has it be as
-	// any other again. Drained fails unless the node says itself that it is rid of all
-	// it had.
-	Drain(ctx context.Context, id string, is bool) error
+	// Drain has nothing new come to this node, as one that runs virtual machines, or has
+	// it be as any other again. Drained fails unless a node says itself that it is
+	// drained and rid of all it had, which this one is by being asked.
+	Drain(ctx context.Context, is bool) error
 	Drained(ctx context.Context, id string) error
 	// Transfer has a home go to another node, and is the transfer's id. Transfers
 	// are all there are and were, and Abandon has nothing come of one.
@@ -146,7 +146,7 @@ const (
 	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
-	drains      = "nothing new comes to the node %s from now on: `cyfr-hostd node drained %s` says when nothing of any home is left there, and before that its machine is not to be taken away"
+	drains      = "nothing new comes to this node from now on: `cyfr-hostd node drained` and its id say when nothing of any home is left here, and before that its machine is not to be taken away"
 	administers = "whoever opens this link administers the home %s (%s): give it to them alone. The link before it is void"
 )
 
@@ -312,13 +312,13 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "node untrust":
 		return said("not trusted any more: "+c.Node+"\n", node.Untrust(ctx, c.Node)), nil
 	case "node drain":
-		answer := said("draining "+c.Node+"\n", node.Drain(ctx, c.Node, true))
+		answer := said("draining\n", node.Drain(ctx, true))
 		if answer.Exit == Done {
-			answer.Err = fmt.Sprintf("cyfr-hostd: "+drains+"\n", c.Node, c.Node)
+			answer.Err = "cyfr-hostd: " + drains + "\n"
 		}
 		return answer, nil
 	case "node undrain":
-		return said("draining no more: "+c.Node+"\n", node.Drain(ctx, c.Node, false)), nil
+		return said("draining no more\n", node.Drain(ctx, false)), nil
 	case "node drained":
 		return said(drainedLine+c.Node+"\n", node.Drained(ctx, c.Node)), nil
 	case "node list":

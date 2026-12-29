@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -39,22 +40,24 @@ const (
 	// has to say who it is and what it asks.
 	atOnce      = 256
 	hearsWithin = 5 * time.Second
-	// asksWithin is how long an answer may take, and drainsWithin how long that of a
-	// node that is asked whether it is drained, which waits for its Locus.
-	asksWithin   = 4 * time.Second
-	drainsWithin = 30 * time.Second
+	// asksWithin is how long an answer may take. Nothing is done for one that comes
+	// later: whoever asked is gone.
+	asksWithin = 4 * time.Second
 )
 
-// The kinds of question there are. Those of one home's credential are about the home,
-// and the others about the node.
+// The kinds of question there are. Those of one home are about the home, and the others
+// about the node. None has the node drain, or be drained: that is its own operator's to
+// say, on its own machine.
 const (
-	asksReport    = "report"
+	asksReport = "report"
+	// asksProvision has the home be known by a credential and room be held for it, and
+	// asksReserve has room be held for a home that is known by the one of that epoch.
 	asksProvision = "provision"
+	asksReserve   = "reserve"
 	asksRevoke    = "revoke"
 	asksRelease   = "release"
-	asksDrain     = "drain"
-	asksUndrain   = "undrain"
-	asksDrained   = "drained"
+	// asksDrained has a node that is drained say so, and changes nothing.
+	asksDrained = "drained"
 )
 
 // answers is the kind of the answer to a question of the kind.
@@ -64,7 +67,8 @@ func answers(kind string) string { return kind + ".answer" }
 type ask struct {
 	// Once is drawn for the question, so that no answer to another is one to it.
 	Once string `json:"once"`
-	// Epoch counts what is said of the home's credential at the node.
+	// Epoch counts what is said of the home's credential at the node, or is that of the
+	// one it has there.
 	Epoch int64 `json:"epoch,omitempty"`
 	// Secret is the credential.
 	Secret control.Secret `json:"secret,omitempty"`
@@ -84,8 +88,12 @@ const (
 	// it.
 	noRoom   = "full"
 	draining = "draining"
-	// own is that the node has the home itself.
-	own = "own"
+	// own is that the node has the home itself, and others that it is known there by the
+	// word of another node than the one that asks. unknown is that it is not known there
+	// by the credential of that epoch.
+	own     = "own"
+	others  = "others"
+	unknown = "unknown"
 	// failed is any other reason, and Why says it to an operator.
 	failed = "failed"
 )
@@ -148,7 +156,10 @@ func (r report) has() string {
 func body(text []byte, into any) error {
 	from := json.NewDecoder(bytes.NewReader(text))
 	from.DisallowUnknownFields()
-	if err := from.Decode(into); err != nil || from.More() {
+	if err := from.Decode(into); err != nil {
+		return identity.ErrUnsigned
+	}
+	if _, err := from.Token(); !errors.Is(err, io.EOF) {
 		return identity.ErrUnsigned
 	}
 	return nil
@@ -177,10 +188,10 @@ func (p *Pool) heard(text []byte, from string, public ed25519.PublicKey) (identi
 	return is, err
 }
 
-// asks has the node be asked, and is what it answers, for as long as it may take.
-// This node asks itself the same way, but for the connection.
-func (p *Pool) asks(ctx context.Context, node, kind, about string, q ask, within time.Duration) (is reply, err error) {
-	ctx, over := context.WithTimeout(ctx, within)
+// asks has the node be asked, and is what it answers in time. This node asks itself the
+// same way, but for the connection.
+func (p *Pool) asks(ctx context.Context, node, kind, about string, q ask) (is reply, err error) {
+	ctx, over := context.WithTimeout(ctx, asksWithin)
 	defer over()
 	var once [16]byte
 	_, _ = rand.Read(once[:]) // It never fails.
@@ -210,6 +221,9 @@ func (p *Pool) asks(ctx context.Context, node, kind, about string, q ask, within
 	}
 	return is, nil
 }
+
+// errSelf is of a connection by which this node would speak with itself.
+var errSelf = errors.New("it is this node itself")
 
 // errNowhere is of a node whose operator here has not said where it is asked.
 var errNowhere = errors.New("nobody said where it is asked: `cyfr-hostd node trust NODE KEY --at HOST:PORT` does")
@@ -276,6 +290,10 @@ func (p *Pool) secured(is func(id string) error) *tls.Config {
 				return err
 			}
 			id := identity.IDOf(shown)
+			if id == p.self {
+				// A hostd.db that was another node's may trust this one's key.
+				return errSelf
+			}
 			known, err := p.Rows.Trusted(id)
 			if errors.Is(err, store.ErrUntrusted) {
 				p.stranger(id)
@@ -334,7 +352,16 @@ func (p *Pool) answers(ctx context.Context, conn *tls.Conn) {
 	if err != nil {
 		return
 	}
-	_ = conn.SetDeadline(time.Now().Add(drainsWithin))
+	until := time.Now().Add(asksWithin)
+	_ = conn.SetDeadline(until)
+	ctx, over := context.WithDeadline(ctx, until)
+	defer over()
+	// Whoever asked says nothing more: what is read next is that they are gone, and
+	// nothing is done for them then that has not begun.
+	go func() {
+		_, _ = conn.Read(make([]byte, 1))
+		over()
+	}()
 	said, err := p.replies(ctx, text, identity.IDOf(public), public)
 	if err != nil {
 		return

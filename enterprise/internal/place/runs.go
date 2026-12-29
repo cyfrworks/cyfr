@@ -8,26 +8,34 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
-// promisedFor is how long room is held for what a home was given a place for. By
-// then it is there, and is measured, or it does not come.
-const promisedFor = time.Minute
+const (
+	// promisedFor is how long room is held for what a home was given a place for. By
+	// then it is there, and is measured, or it does not come.
+	promisedFor = time.Minute
+	// mostPromises is for how much of one home room is held at once at the most. All of
+	// it together is half of the node's memory at the most: no home has others get none.
+	mostPromises = 32
+)
 
 // errRunsNone is of a node that has no virtual machines of the group's.
 var errRunsNone = errors.New("this node runs no virtual machines for the group: `cyfr-hostd serve --kvm-listen` has one do so")
 
-// errNotDraining is of a node that is asked whether it is drained, and that nobody
-// has drained.
-var errNotDraining = errors.New("it is not draining: `cyfr-hostd node drain` has it be")
+var (
+	// errNotDraining is of a node that is asked whether it is drained, and that nobody
+	// has drained, and errNotDrained of one that has yet to be found empty.
+	errNotDraining = errors.New("it is not draining: `cyfr-hostd node drain`, typed there, has it be")
+	errNotDrained  = errors.New("it drains, and is not known to be empty: `cyfr-hostd node drained`, typed there, says so once it is")
+)
 
 // runs is this node as one that runs virtual machines for the homes of the group.
 type runs struct {
@@ -54,21 +62,26 @@ type promise struct {
 	until time.Time
 }
 
-// reserved is how much is held now, for all homes together.
-func (r *runs) reserved() (bytes int64) {
+// reserved is how much is held now for all homes together, and for the one and in how
+// many parts.
+func (r *runs) reserved(of string) (all, its int64, parts int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.Now()
-	for home, all := range r.promised {
-		all = slices.DeleteFunc(all, func(one promise) bool { return !now.Before(one.until) })
-		if r.promised[home] = all; len(all) == 0 {
+	for home, held := range r.promised {
+		held = slices.DeleteFunc(held, func(one promise) bool { return !now.Before(one.until) })
+		if r.promised[home] = held; len(held) == 0 {
 			delete(r.promised, home)
 		}
-		for _, one := range all {
-			bytes += one.bytes
+		for _, one := range held {
+			all += one.bytes
+			if home == of {
+				its += one.bytes
+				parts++
+			}
 		}
 	}
-	return bytes
+	return all, its, parts
 }
 
 func (r *runs) promises(home string, bytes int64) {
@@ -96,9 +109,10 @@ func (r *runs) reports() (is report, err error) {
 	if err != nil {
 		return is, err
 	}
+	reserved, _, _ := r.reserved("")
 	is = report{
 		Address: r.host, KVM: m.KVM, Capacity: m.Capacity, Available: m.Available, Processors: m.Processors,
-		Active: m.Active, Reserved: r.reserved(), Hibernated: m.Hibernated, HibernatedBytes: m.HibernatedBytes, KeptDisks: m.KeptDisks, DiskFree: m.DiskFree,
+		Active: m.Active, Reserved: reserved, Hibernated: m.Hibernated, HibernatedBytes: m.HibernatedBytes, KeptDisks: m.KeptDisks, DiskFree: m.DiskFree,
 		State: store.NodeDraining, Epoch: r.epoch, At: r.moment(),
 	}
 	if drain == store.DrainReady {
@@ -121,8 +135,20 @@ func (r report) room(memory, processors int64) bool {
 }
 
 // admits is why a home gets no place here, or done. A node that drains takes what is
-// for a disk that is here already, and nothing else.
+// for a disk that is here already, and nothing else, and one that is drained nothing.
 func (r *runs) admits(home string, q ask) (is, why string) {
+	drain, err := r.Rows.Drain()
+	if err != nil {
+		r.Log.Error("whether the node drains is not to be had, and no home gets a place on it", "why", err)
+		return failed, "it is not known whether it drains"
+	}
+	if drain == store.Drained {
+		return draining, ""
+	}
+	_, its, parts := r.reserved(home)
+	if parts >= mostPromises {
+		return noRoom, ""
+	}
 	now, err := r.reports()
 	if err != nil {
 		r.Log.Error("what the node has is not to be measured, and no home gets a place on it", "why", err)
@@ -138,7 +164,7 @@ func (r *runs) admits(home string, q ask) (is, why string) {
 			return draining, ""
 		}
 	}
-	if !now.room(q.Memory, q.Processors) {
+	if its+q.Memory > now.Capacity/2 || !now.room(q.Memory, q.Processors) {
 		return noRoom, ""
 	}
 	return done, ""
@@ -148,17 +174,36 @@ func (r *runs) admits(home string, q ask) (is, why string) {
 func (r *runs) takes(ctx context.Context) (gives func(), err error) {
 	select {
 	case r.turn <- struct{}{}:
-		return func() { <-r.turn }, nil
+		if ctx.Err() == nil {
+			return func() { <-r.turn }, nil
+		}
+		<-r.turn
+		return nil, context.Cause(ctx)
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)
 	}
 }
 
+// isBounded is whether the question is of as much as there may be: what a peer says is
+// counted here for every home, and is never less than nothing.
+func (q ask) isBounded() bool {
+	return q.Memory > 0 && q.Memory <= homesock.Greatest && q.Processors > 0 && q.Processors <= mostProcessors
+}
+
 // does is the answer to what the node from asks, which is known by the key.
 func (r *runs) does(ctx context.Context, kind, about, from string, public ed25519.PublicKey, q ask) reply {
-	ofHome := kind == asksProvision || kind == asksRevoke || kind == asksRelease
-	if ofHome != homes.IsID(about) || !ofHome && about != r.self {
-		return reply{Is: failed, Why: "nothing is asked of it that it knows"}
+	nothing := reply{Is: failed, Why: "nothing is asked of it that it knows"}
+	switch kind {
+	case asksReport, asksDrained:
+		if about != r.self {
+			return nothing
+		}
+	case asksProvision, asksReserve, asksRevoke, asksRelease:
+		if !homes.IsID(about) {
+			return nothing
+		}
+	default:
+		return nothing
 	}
 	if kind == asksReport {
 		is, err := r.reports()
@@ -166,7 +211,7 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 			r.once("unmeasured", "what the node has is not to be measured, and no home gets a place on it", "why", err)
 			return reply{Is: failed, Why: "it cannot be measured"}
 		}
-		r.again("unmeasured")
+		r.news("unmeasured")
 		return reply{Is: done, Report: &is}
 	}
 	gives, err := r.takes(ctx)
@@ -177,77 +222,145 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 	switch kind {
 	case asksProvision:
 		return r.provisions(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch, Live: true}, public, q)
+	case asksReserve:
+		return r.reserves(about, from, q)
 	case asksRevoke:
 		return r.revokes(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch}, public)
 	case asksRelease:
+		if c, is, err := r.Rows.Known(about, r.self); err != nil || !is || !c.Live || c.By != from || q.Memory <= 0 || q.Memory > homesock.Greatest {
+			return reply{Is: unknown}
+		}
 		r.releases(about, q.Memory)
 		return reply{Is: done}
-	case asksDrain, asksUndrain:
-		if err := r.drains(kind == asksDrain); err != nil {
-			r.Log.Error("whether the node drains is not to be written down", "why", err)
-			return reply{Is: failed, Why: "it cannot be written down there"}
-		}
-		r.Log.Info(kind, "by", from)
-		return reply{Is: done}
-	case asksDrained:
-		is, err := r.drained(ctx)
-		if err != nil {
-			return reply{Is: failed, Why: err.Error()}
-		}
-		return reply{Is: done, Report: &is}
 	}
-	return reply{Is: failed, Why: "nothing is asked of it that it knows"}
+	is, err := r.attests()
+	if err != nil {
+		return reply{Is: failed, Why: err.Error()}
+	}
+	return reply{Is: done, Report: &is}
+}
+
+// refuses is the answer where a home of another node gets no place for a reason that is
+// this machine's.
+func (r *runs) refuses(home, node string, why error) reply {
+	r.Log.Error("a home of another node gets no place here", "home", home, "node", node, "why", why)
+	return reply{Is: failed, Why: "its Locus does not know the home"}
+}
+
+// isOthers is whether what is kept here for the home is not by the word of the node that
+// asks. A home that is known by nobody's word keeps nothing here that anybody may have:
+// what is there all the same is for this node's operator to see to.
+func (r *runs) isOthers(home, from string) (bool, error) {
+	c, is, err := r.Rows.Known(home, r.self)
+	if err != nil || is {
+		return c.By != from, err
+	}
+	return r.Locus.KeepsOf(home)
 }
 
 // provisions has the home be known here by the credential. That it is to be is on the
 // disk first, and then the credential is, before it is answered.
 func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) reply {
-	if !locusdir.IsSecret(string(q.Secret)) {
-		return reply{Is: failed, Why: "it is no credential"}
+	if !locusdir.IsSecret(string(q.Secret)) || !q.isBounded() || q.Epoch <= 0 || q.Epoch >= homesock.Greatest {
+		return reply{Is: failed, Why: "it is no credential, or for no room that there may be"}
+	}
+	// A home of this node's own keeps what it has here itself (store.ErrOwn).
+	is, err := r.isOwn(c.Home)
+	if err != nil {
+		return r.refuses(c.Home, c.By, err)
+	}
+	if is {
+		return reply{Is: own}
+	}
+	if is, err := r.isOthers(c.Home, c.By); err != nil {
+		return r.refuses(c.Home, c.By, err)
+	} else if is {
+		return r.isAnothers(c)
 	}
 	if is, why := r.admits(c.Home, q); is != done {
 		return reply{Is: is, Why: why}
 	}
-	wrong := func(err error) reply {
-		r.Log.Error("a home of another node gets no place here", "home", c.Home, "node", c.By, "why", err)
-		return reply{Is: failed, Why: "its Locus does not know the home"}
-	}
 	who, err := r.Locus.Who()
 	if err != nil {
-		return wrong(err)
+		return r.refuses(c.Home, c.By, err)
 	}
 	var last *store.Behind
 	switch err := r.Rows.Heed(c, public); {
 	case errors.As(err, &last):
 		return reply{Is: behind, Epoch: last.Epoch}
+	case errors.Is(err, store.ErrOther):
+		return r.isAnothers(c)
 	case errors.Is(err, store.ErrOwn):
 		return reply{Is: own}
 	case err != nil:
-		return wrong(err)
+		return r.refuses(c.Home, c.By, err)
 	}
 	if err := r.Locus.Give(c.Home, string(q.Secret)); err != nil {
-		return wrong(err)
+		return r.refuses(c.Home, c.By, err)
 	}
 	r.promises(c.Home, q.Memory)
 	return reply{Is: done, Host: r.host, Identities: who}
 }
 
+// isAnothers is the answer to a node that says something of a home which is known here by
+// another's word. It is written down once for each of the two.
+func (r *runs) isAnothers(c store.Credential) reply {
+	r.once("another's "+c.By, "a node asks for a home that is known here by another node's word, or of which something is kept here by nobody's, and is refused", "home", c.Home, "node", c.By)
+	return reply{Is: others}
+}
+
+// reserves holds room for more of a home that is known here by the credential of that
+// epoch, and by the word of the node that asks. Nothing is written for it.
+func (r *runs) reserves(home, from string, q ask) reply {
+	if !q.isBounded() {
+		return reply{Is: failed, Why: "it is for no room that there may be"}
+	}
+	c, is, err := r.Rows.Known(home, r.self)
+	if err != nil {
+		return r.refuses(home, from, err)
+	}
+	if !is || !c.Live || c.By != from || c.Epoch != q.Epoch {
+		return reply{Is: unknown}
+	}
+	if is, why := r.admits(home, q); is != done {
+		return reply{Is: is, Why: why}
+	}
+	who, err := r.Locus.Who()
+	if err != nil {
+		return r.refuses(home, from, err)
+	}
+	if known, err := r.Locus.Knows(); err != nil {
+		return r.refuses(home, from, err)
+	} else if !slices.Contains(known, home) {
+		return reply{Is: unknown}
+	}
+	r.promises(home, q.Memory)
+	return reply{Is: done, Host: r.host, Identities: who}
+}
+
 // revokes has the home be known here no more, if that is by the word of the node that
-// says so. Where it is by another's by now there is nothing of the one's left.
+// says so. Where it is not there is nothing of that one's to end.
 func (r *runs) revokes(c store.Credential, public ed25519.PublicKey) reply {
-	var last *store.Behind
-	switch err := r.Rows.Heed(c, public); {
-	case errors.As(err, &last) && last.By == c.By:
-		return reply{Is: behind, Epoch: last.Epoch}
-	case last != nil, errors.Is(err, store.ErrOwn):
-		return reply{Is: done}
-	case err != nil:
+	wrong := func(err error) reply {
 		r.Log.Error("a home of another node is known to the Locus still", "home", c.Home, "node", c.By, "why", err)
 		return reply{Is: failed}
 	}
+	if is, err := r.isOthers(c.Home, c.By); err != nil {
+		return wrong(err)
+	} else if is {
+		return reply{Is: done}
+	}
+	var last *store.Behind
+	switch err := r.Rows.Heed(c, public); {
+	case errors.As(err, &last):
+		return reply{Is: behind, Epoch: last.Epoch}
+	case errors.Is(err, store.ErrOther), errors.Is(err, store.ErrOwn):
+		return reply{Is: done}
+	case err != nil:
+		return wrong(err)
+	}
 	if err := r.forgets(c.Home); err != nil {
-		r.Log.Error("a home of another node is known to the Locus still", "home", c.Home, "node", c.By, "why", err)
-		return reply{Is: failed}
+		return wrong(err)
 	}
 	return reply{Is: done}
 }
@@ -259,16 +372,8 @@ func (r *runs) forgets(home string) error {
 	return r.Locus.Take(home)
 }
 
-// drains has nothing new come to the node from now on, or has it be as any other
-// again.
-func (r *runs) drains(is bool) error {
-	if !is {
-		if err := r.Rows.SetDrain(store.DrainReady); err != nil {
-			return err
-		}
-		r.Locus.Shut(false)
-		return nil
-	}
+// drains has nothing new come to the node from now on.
+func (r *runs) drains() error {
 	now, err := r.Rows.Drain()
 	if err != nil || now != store.DrainReady {
 		return err
@@ -276,48 +381,134 @@ func (r *runs) drains(is bool) error {
 	return r.Rows.SetDrain(store.DrainDraining)
 }
 
-// drained is what a node says of itself that drains and is rid of all it had, and it
-// fails for any other: while a virtual machine runs or sleeps, a disk is kept or room
-// is promised. From then on no home is known to its Locus, of this node or another,
-// until the node is drained no more. So what it says stays so: those that had nothing
-// here are let go of before it is said, and nothing can have begun by then that was not
-// seen.
-func (r *runs) drained(ctx context.Context) (is report, err error) {
+// Undrain has the node be as any other again.
+func Undrain(rows interface{ SetDrain(store.Drain) error }, locus *locusdir.Locus) error {
+	if err := rows.SetDrain(store.DrainReady); err != nil {
+		return err
+	}
+	locus.Shut(false)
+	return nil
+}
+
+// Hold has no home be known to the Locus of a node that is drained, whatever the node is
+// started as: it said that nothing comes there any more.
+func Hold(rows interface{ Drain() (store.Drain, error) }, locus *locusdir.Locus) error {
+	is, err := rows.Drain()
+	if err == nil {
+		locus.Shut(is == store.Drained)
+	}
+	return err
+}
+
+// attests is what a node says of itself that is drained, and it fails for any other. It
+// changes nothing, whoever asks.
+func (r *runs) attests() (is report, err error) {
 	was, err := r.Rows.Drain()
 	if err != nil {
 		return is, err
 	}
-	if was == store.DrainReady {
+	switch was {
+	case store.DrainReady:
 		return is, errNotDraining
+	case store.DrainDraining:
+		return is, errNotDrained
 	}
-	if is, err = r.bare(); err != nil {
-		return is, err
-	}
-	r.Locus.Shut(true)
-	defer func() {
-		if err != nil {
-			r.Locus.Shut(false)
-			err = errors.Join(err, r.Rows.SetDrain(store.DrainDraining))
-		}
-	}()
-	known, err := r.theirs(func(store.Credential) bool { return true })
+	known, err := r.Locus.Knows()
 	if err != nil {
 		return is, err
 	}
-	for _, home := range known {
-		if err := errors.Join(r.Rows.Ended(home, r.self), r.forgets(home)); err != nil {
-			return is, err
+	if len(known) > 0 {
+		return is, locusdir.Known(len(known))
+	}
+	return r.bare()
+}
+
+// seals has a node that drains be drained, once it is rid of all it had: no virtual
+// machine runs or sleeps, no disk is kept, no room is promised, and no home of its own is
+// open with its Locus. From then on no home is known to that, of this node or another,
+// until Undrain. So what it says of itself stays so: homes of other nodes that had
+// nothing here are let go of before that, and nothing can have begun by then that was not
+// seen.
+//
+// Where it is not so nothing has changed but, at the latest, that such homes were let go
+// of. A node that is drained already is never less than that for having been asked again.
+func (r *runs) seals(ctx context.Context) (err error) {
+	was, err := r.Rows.Drain()
+	if err != nil {
+		return err
+	}
+	switch was {
+	case store.DrainReady:
+		return errNotDraining
+	case store.Drained:
+		r.Locus.Shut(true)
+		return nil
+	}
+	if _, err := r.bare(); err != nil {
+		return err
+	}
+	r.Locus.Shut(true)
+	defer func() {
+		if err == nil {
+			return
 		}
+		// It is let be as it was once that is on the disk, and is shut until then.
+		if failed := r.Rows.SetDrain(store.DrainDraining); failed != nil {
+			err = errors.Join(err, failed)
+			return
+		}
+		r.Locus.Shut(false)
+	}()
+	if err := r.letsGo(); err != nil {
+		return err
 	}
 	if err := r.Locus.Empty(ctx); err != nil {
-		return is, err
+		return err
 	}
-	// Before it is said: a cyfr-hostd that is started again holds to it.
 	if err := r.Rows.SetDrain(store.Drained); err != nil {
-		return is, err
+		return err
 	}
 	// What began in the last moment is there by now.
-	return r.bare()
+	_, err = r.bare()
+	return err
+}
+
+// letsGo has no home of another node's be known here any more, unless one of this node's
+// own is: then none is let go of. It goes by the Locus's own files, and each goes before
+// that is written down: what failed is done the next time.
+func (r *runs) letsGo() error {
+	known, err := r.Locus.Knows()
+	if err != nil {
+		return err
+	}
+	mine, err := r.owned()
+	if err != nil {
+		return err
+	}
+	open := 0
+	for _, home := range known {
+		if mine[home] {
+			open++
+		}
+	}
+	if open > 0 {
+		return locusdir.Known(open)
+	}
+	live, err := r.theirs(func(store.Credential) bool { return true })
+	if err != nil {
+		return err
+	}
+	for _, home := range known {
+		if err := r.forgets(home); err != nil {
+			return err
+		}
+	}
+	for _, home := range live {
+		if err := r.Rows.Ended(home, r.self); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // bare is what the node says of itself, and fails unless it is rid of all it had.
@@ -331,6 +522,21 @@ func (r *runs) bare() (is report, err error) {
 	return is, nil
 }
 
+// owned are the homes that this node has itself.
+func (r *runs) owned() (map[string]bool, error) {
+	rows, err := r.Rows.Homes()
+	mine := map[string]bool{}
+	for _, row := range rows {
+		mine[row.ID] = row.State != store.Removed
+	}
+	return mine, err
+}
+
+func (r *runs) isOwn(home string) (bool, error) {
+	mine, err := r.owned()
+	return mine[home], err
+}
+
 // theirs are the homes of other nodes that may be known here, of those whose credential
 // is such a one. A home that this node has itself by now is none: what it is known by
 // here is of its own opening.
@@ -339,25 +545,14 @@ func (r *runs) theirs(such func(store.Credential) bool) (homes []string, err err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.Rows.Homes()
+	mine, err := r.owned()
 	if err != nil {
 		return nil, err
 	}
-	own := map[string]bool{}
-	for _, row := range rows {
-		own[row.ID] = row.State != store.Removed
-	}
 	for _, c := range all {
-		if c.Node == r.self && c.Live && !own[c.Home] && such(c) {
+		if c.Node == r.self && c.Live && !mine[c.Home] && such(c) {
 			homes = append(homes, c.Home)
 		}
 	}
 	return homes, nil
-}
-
-// held are the homes that room is held for, for a test.
-func (r *runs) held() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Sorted(maps.Keys(r.promised))
 }

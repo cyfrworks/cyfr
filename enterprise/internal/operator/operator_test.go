@@ -177,11 +177,8 @@ func (n *node) Untrust(_ context.Context, id string) error {
 	return n.do("untrust", id)
 }
 
-func (n *node) Drain(_ context.Context, id string, is bool) error {
-	if id == unknownNode {
-		return store.ErrUntrusted
-	}
-	return n.do(map[bool]string{true: "drain", false: "undrain"}[is], id)
+func (n *node) Drain(_ context.Context, is bool) error {
+	return n.do(map[bool]string{true: "drain", false: "undrain"}[is], "")
 }
 
 func (n *node) Drained(_ context.Context, id string) error {
@@ -434,7 +431,7 @@ func TestWhatIsNoCommandIsRefused(t *testing.T) {
 		{Do: "home open", Homes: []string{one}, Node: otherNode}, {Do: "home close", Homes: []string{one}, Without: true}, {Do: "home transfer", Homes: []string{one}, Transfer: underWay},
 		{Do: "home transfer", Homes: []string{one}}, {Do: "node trust", Node: otherNode}, {Do: "node trust", Node: otherNode, Key: "../" + otherKey},
 		{Do: "node trust", Node: otherNode, Key: otherKey, At: "10.0.0.2"}, {Do: "node trust", Node: otherNode, Key: otherKey, At: "10.0.0.2:0"}, {Do: "node trust", Node: otherNode, Key: otherKey, At: "https://10.0.0.2:7443"}, {Do: "node trust", Node: otherNode, Key: otherKey, At: ":7443"},
-		{Do: "node drain"}, {Do: "node drain", Node: "../.."}, {Do: "node drained", Node: otherNode, At: "10.0.0.2:7443"}, {Do: "node drained", Node: unknownNode}, {Do: "node undrain", Node: otherNode, Homes: []string{one}},
+		{Do: "node drain", Node: otherNode}, {Do: "node undrain", Node: otherNode}, {Do: "node drained"}, {Do: "node drained", Node: "../.."}, {Do: "node drained", Node: otherNode, At: "10.0.0.2:7443"}, {Do: "node drained", Node: unknownNode}, {Do: "node undrain", Homes: []string{one}},
 		{Do: "transfer abandon", Transfer: "../../claim"}, {Do: "transfer abandon", Transfer: unknownNode},
 		{Do: "standby set", Homes: []string{one}}, {Do: "standby set", Homes: []string{one}, Node: otherNode, Without: true}, {Do: "standby clear"}, {Do: "standby takeover", Homes: []string{one}, Node: otherNode}, {Do: "standby list", Homes: []string{one}},
 		{Do: "home open", Homes: []string{one}, Yes: true}, {Do: "home close", Homes: []string{one}, Confirm: "home.example"},

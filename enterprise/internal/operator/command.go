@@ -330,39 +330,37 @@ hibernated_bytes, kept_disks, disk_free_bytes, reported_at in Unix milliseconds 
 null, by the node's own clock, and heard_ms or null.`,
 	},
 	{
-		name: "node drain", typed: "node drain NODE", names: []string{"NODE"}, changes: true,
-		does: "have nothing new come to a node that runs virtual machines",
-		more: `Has a node that runs virtual machines for the group get none that is new, also after
-it was started again, until ` + "`node undrain`" + `. A person whose disk is there may go on
+		name: "node drain", typed: "node drain", changes: true,
+		does: "have nothing new come to this node, which runs virtual machines",
+		more: `Has this node, which runs virtual machines for the group, get none that is new, also
+after it was started again, until ` + "`node undrain`" + `. A person whose disk is here may go on
 working with it: that is until their work is elsewhere or removed.
 
-NODE is the node's id. It is this one, or another that trusts this one and whose
-address this one was told (` + "`node trust --at`" + `).
-
-` + "`node drained`" + ` says when its machine may be taken away.`,
+It is typed on the node itself: no other node has a say in it. ` + "`node drained`" + ` says
+when the machine may be taken away.`,
 	},
 	{
-		name: "node undrain", typed: "node undrain NODE", names: []string{"NODE"}, changes: true,
-		does: "have a node that was drained be as any other again",
-		more: `Has a node that was drained be given homes to run virtual machines for again. A home
-of its own that opened meanwhile has its Locus once it opens next.
-
-NODE is as ` + "`node drain`" + ` has it.`,
+		name: "node undrain", typed: "node undrain", changes: true,
+		does: "have this node be as any other again, once it was drained",
+		more: `Has this node be given homes to run virtual machines for again. A home of its own
+that opened meanwhile has its Locus once it opens next.`,
 	},
 	{
 		name: "node drained", typed: "node drained NODE", names: []string{"NODE"}, changes: true,
-		does: "ask a node whether it is rid of all it had, before its machine is taken away",
-		more: `Asks a node that drains whether anything of any home is left on it, and prints its id
-(CYFR_NODE_DRAINED=) if it says that nothing is, signed by the key that it is trusted
-by. It fails for any other: while a virtual machine runs there or sleeps, a disk is
-kept, room is promised, or a home of that node's own is open. What is left is said.
+		does: "say whether a node is rid of all it had, before its machine is taken away",
+		more: `Prints the node's id (CYFR_NODE_DRAINED=) if the node says that it is drained and that
+nothing of any home is left on it, signed by the key that it is trusted by. It fails
+for any other, and says what is left.
 
-Take a machine out of the group only after this printed its id. From then on no home
-has anything there, of that node or another, until ` + "`node undrain`" + `: ask again right
-before if it was long ago. It takes a few seconds, in which that node waits for its
-Locus to end what it had.
+Typed on the node itself, with its own id, it has the node be drained if it drains
+and is empty: no virtual machine runs there or sleeps, no disk is kept, no room is
+promised, and no home of that node's own is open. It takes a few seconds, in which it
+waits for its Locus to end what it had. From then on no home has anything there, of
+that node or another, until ` + "`node undrain`" + `.
 
-NODE is as ` + "`node drain`" + ` has it.`,
+Typed on another node that trusts it, once that was done, it asks for the same word
+and changes nothing there. Take a machine out of the group only after this printed its
+id, and ask again right before if it was long ago.`,
 	},
 	{
 		name: "transfer list", typed: "transfer list [--json]", asked: true,

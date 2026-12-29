@@ -158,6 +158,7 @@ func (n *node) opens() {
 	if n.gauge != nil {
 		config.Gauge = n.gauge
 	}
+	must(n.T, Hold(n.rows, n.locus))
 	n.Pool, err = New(config)
 	must(n.T, err)
 	if n.gauge == nil {
@@ -258,7 +259,7 @@ type asking struct {
 	*opening
 }
 
-func (n *node) opened(home string) asking { return asking{n, &opening{home}} }
+func (n *node) opened(home string) asking { return asking{n, opens(home)} }
 
 func (a asking) place(q question) told {
 	a.Helper()

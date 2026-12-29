@@ -113,6 +113,9 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	if err := h.sweeps(o.kvm != ""); err != nil {
 		return nil, err
 	}
+	if err := place.Hold(h.rows, locus); err != nil {
+		return nil, err
+	}
 	if err := h.joins(o, alone, says); err != nil {
 		return nil, err
 	}
@@ -357,11 +360,14 @@ func (h *hosting) Untrust(ctx context.Context, id string) error {
 // errNoPool is of a node that has nothing to do with those that run virtual machines.
 var errNoPool = errors.New("no cyfr-hostd that places homes, or runs virtual machines for other nodes, serves here: `cyfr-hostd serve --place` does the one, and --kvm-listen the other")
 
-func (h *hosting) Drain(ctx context.Context, id string, is bool) error {
-	if h.pool == nil {
-		return errNoPool
+func (h *hosting) Drain(ctx context.Context, is bool) error {
+	switch {
+	case h.pool != nil:
+		return h.pool.Drain(ctx, is)
+	case !is:
+		return place.Undrain(h.rows, h.locus)
 	}
-	return h.pool.Drain(ctx, id, is)
+	return errNoPool
 }
 
 func (h *hosting) Drained(ctx context.Context, id string) error {

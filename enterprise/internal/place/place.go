@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"sync"
@@ -53,8 +54,12 @@ const (
 	// looksEach is how often each node is asked, and how often what a home has left
 	// somewhere is looked for.
 	looksEach = 5 * time.Second
-	// homeAtOnce is how many of one home's questions are answered at once.
+	// homeAtOnce is how many of one home's questions are answered at once, ahead how
+	// many it may ask one after the other, and each how often it may once it did: each
+	// has another node be asked, which is every home's.
 	homeAtOnce = 8
+	ahead      = 32
+	each       = 500 * time.Millisecond
 	// endsWithin is how long a node that stops goes on having its homes be known
 	// nowhere. What is left is for the next that starts.
 	endsWithin = 5 * time.Second
@@ -65,6 +70,7 @@ type Rows interface {
 	Homes() ([]store.Home, error)
 	Nodes() ([]store.Node, error)
 	Trusted(node string) (ed25519.PublicKey, error)
+	Known(home, node string) (c store.Credential, is bool, err error)
 	Untrust(node string) error
 	Report(store.Node) (written bool, err error)
 	Credentials() ([]store.Credential, error)
@@ -124,17 +130,26 @@ type seat struct{ home, node string }
 type seated struct {
 	// turn is whoever says something of it to the node, one at a time.
 	turn chan struct{}
-	// by is the opening of the home that it is known there for, and secret what by.
-	// It is of mu.
+	// by is the opening of the home that it is known there for, secret what by, and epoch
+	// that of the word it is known by. They are of mu.
 	by     *opening
 	secret control.Secret
+	epoch  int64
 }
 
 // opening is a home from when it may ask until it has ended.
-type opening struct{ home string }
+type opening struct {
+	home string
+	pace homesock.Pace
+}
+
+func opens(home string) *opening {
+	return &opening{home: home, pace: homesock.Pace{Ahead: ahead, Each: each}}
+}
 
 // New is the pool as the node that serves its homes has it. Homes may be answered from
-// here on, and nothing is asked of any node before Start.
+// here on, and nothing is asked of any node before Start. Whether the Locus lets any home
+// in is said before that (Hold).
 func New(config Config) (*Pool, error) {
 	p := &Pool{Config: config, self: config.Key.ID(), owes: make(chan struct{}, 1), fresh: map[string]time.Time{}, seats: map[seat]*seated{}, saidOnce: map[string]bool{}, strangers: map[string]bool{}}
 	if p.Now == nil {
@@ -144,11 +159,6 @@ func New(config Config) (*Pool, error) {
 	if p.shows, err = p.Key.Certificate(); err != nil || p.Gauge == nil {
 		return p, err
 	}
-	is, err := p.Rows.Drain()
-	if err != nil {
-		return nil, err
-	}
-	p.Locus.Shut(is == store.Drained)
 	p.runs = &runs{Pool: p, gauge: p.Gauge, host: p.Host, since: p.Now(), turn: make(chan struct{}, 1), promised: map[string][]promise{}}
 	// Later than any before, also where hostd.db was put back.
 	p.runs.epoch, err = p.Rows.NextEpoch(p.runs.since.Unix())
@@ -189,7 +199,7 @@ func (p *Pool) Stop() {
 	}
 }
 
-// once writes something down, unless it was already and nothing has changed (again).
+// once writes something down, unless it was already and nothing has changed (news).
 func (p *Pool) once(what, says string, more ...any) {
 	p.mu.Lock()
 	was := p.saidOnce[what]
@@ -217,14 +227,15 @@ func (p *Pool) stranger(id string) {
 	}
 }
 
-func (p *Pool) again(what string) {
+// news has the next that is said of it be written down.
+func (p *Pool) news(what string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.saidOnce, what)
 }
 
-// each does something again and again, and at once whenever it is told to.
-func each(ctx context.Context, told <-chan struct{}, does func(context.Context)) {
+// again does something again and again, and at once whenever it is told to.
+func again(ctx context.Context, told <-chan struct{}, does func(context.Context)) {
 	ticks := time.NewTicker(looksEach)
 	defer ticks.Stop()
 	for {
@@ -238,7 +249,7 @@ func each(ctx context.Context, told <-chan struct{}, does func(context.Context))
 	}
 }
 
-func (p *Pool) looks(ctx context.Context) { each(ctx, nil, p.look) }
+func (p *Pool) looks(ctx context.Context) { again(ctx, nil, p.look) }
 
 // look asks every node that this one knows a way to what it has.
 func (p *Pool) look(ctx context.Context) {
@@ -247,17 +258,17 @@ func (p *Pool) look(ctx context.Context) {
 		p.once("nodes", "which nodes there are is not to be had", "why", err)
 		return
 	}
-	p.again("nodes")
+	p.news("nodes")
 	var all sync.WaitGroup
 	for _, node := range nodes {
-		if node.Dials == "" {
+		if node.Dials == "" || node.ID == p.self {
 			continue
 		}
 		all.Go(func() {
 			if err := p.hears(ctx, node); err != nil && ctx.Err() == nil {
 				p.once("silent "+node.ID, "a node does not say what it has, and no home is placed on it meanwhile", "node", node.ID, "why", letters.Printed(err.Error()))
 			} else if err == nil {
-				p.again("silent " + node.ID)
+				p.news("silent " + node.ID)
 			}
 		})
 	}
@@ -268,7 +279,7 @@ func (p *Pool) look(ctx context.Context) {
 // before it was asked, so nothing that was on its way for long is taken for new.
 func (p *Pool) hears(ctx context.Context, node store.Node) error {
 	asked := p.Now()
-	is, err := p.asks(ctx, node.ID, asksReport, node.ID, ask{}, asksWithin)
+	is, err := p.asks(ctx, node.ID, asksReport, node.ID, ask{})
 	if err != nil {
 		return err
 	}
@@ -310,7 +321,7 @@ func (p *Pool) Answer(home, socket string, user, group int) (io.Closer, error) {
 	if user == 0 {
 		return nil, errRoot
 	}
-	o := &opening{home}
+	o := opens(home)
 	at, err := homesock.Open(socket, user, group, homeAtOnce, func(ctx context.Context, conn net.Conn) { p.answersHome(ctx, conn, o) })
 	if err != nil {
 		return nil, err
@@ -331,7 +342,7 @@ func (p *Pool) over(o *opening) {
 	p.mu.Lock()
 	for _, one := range p.seats {
 		if one.by == o {
-			one.by, one.secret = nil, ""
+			one.by, one.secret, one.epoch = nil, "", 0
 		}
 	}
 	p.mu.Unlock()
@@ -364,6 +375,10 @@ func (p *Pool) answersHome(ctx context.Context, conn net.Conn, o *opening) {
 	}
 	ctx, over := context.WithDeadline(ctx, within)
 	defer over()
+	if !o.pace.Wait(ctx) {
+		_, _ = conn.Write(answered(unavailable, q).text())
+		return
+	}
 	is := p.places
 	if q.releases {
 		is = p.releases
@@ -455,61 +470,80 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 	if node == p.self {
 		return p.givesHere(ctx, o, q)
 	}
-	one := p.seatOf(seat{o.home, node})
-	select {
-	case one.turn <- struct{}{}:
-		defer func() { <-one.turn }()
-	case <-ctx.Done():
+	of := seat{o.home, node}
+	one, left, err := p.enters(ctx, of)
+	if err != nil {
 		return nil, failed
 	}
+	defer left()
 	p.mu.Lock()
-	had := one.by == o
-	q.Secret = one.secret
+	had, secret, epoch := one.by == o, one.secret, one.epoch
 	p.mu.Unlock()
-	if !had {
-		// One for each opening of the home at each node. Whoever of it is there next
-		// has the same: another would end what the first has.
+	is := reply{Is: unknown}
+	if had {
+		// Whoever of it is there next has what the first has: another credential would
+		// end what that one does. So there is nothing to write, there or here.
+		q.Epoch = epoch
+		is, err = p.asks(ctx, node, asksReserve, o.home, q)
+	}
+	if err == nil && is.Is == unknown {
+		// One for each opening of the home at each node, and another where the last was let
+		// go of there.
 		var drawn [32]byte
 		_, _ = rand.Read(drawn[:]) // It never fails.
-		q.Secret = control.Secret(hex.EncodeToString(drawn[:]))
+		had, secret = false, control.Secret(hex.EncodeToString(drawn[:]))
+		p.forgets(o, one)
+		q.Secret = secret
+		is, epoch, err = p.tells(ctx, o.home, node, asksProvision, q, func(after int64) (int64, error) { return p.Rows.Draw(o.home, node, p.self, after) })
 	}
-	is, err := p.tells(ctx, o.home, node, asksProvision, q, func(after int64) (int64, error) { return p.Rows.Draw(o.home, node, p.self, after) })
 	if err == nil && is.Is == done && (!locusdir.IsHost(is.Host) || !locusdir.IsIdentities(is.Identities)) {
 		err = errors.New("it does not say where or who its Locus is")
 	}
+	refused := "refused " + o.home + " at " + node
 	if err != nil || is.Is != done {
 		if err != nil || is.Is != noRoom && is.Is != draining {
 			why := letters.Printed(is.Is + " " + is.Why)
 			if err != nil {
 				is.Is, why = failed, letters.Printed(err.Error())
 			}
-			p.Log.Warn("a home gets no place at a node", "home", o.home, "node", node, "why", why)
+			p.once(refused, "a home gets no place at a node", "home", o.home, "node", node, "why", why)
 		}
 		if !had {
 			p.settlesSoon()
 		}
 		return nil, is.Is
 	}
+	p.news(refused)
 	p.mu.Lock()
-	one.by, one.secret = o, q.Secret
+	one.by, one.secret, one.epoch = o, secret, epoch
 	p.mu.Unlock()
-	return locusdir.At(is.Host, is.Identities, string(q.Secret)), done
+	return locusdir.At(is.Host, is.Identities, string(secret)), done
 }
 
-// tells says one thing of the home's credential at the node, by the epoch that is
-// drawn for it, and is what comes of it. Where the node heard a later one than this
-// one knows of, as from the node that had the home before or from this one before its
-// hostd.db was put back, it is said once more by one later than that.
-func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws func(after int64) (int64, error)) (is reply, err error) {
+// unanswered is of a node that did not say what became of what it was asked: it would not
+// of the next thing either.
+type unanswered struct{ error }
+
+// tells says one thing of the home's credential at the node, by the epoch that is drawn
+// for it, and is what comes of it and which epoch that was. Where the node heard a later
+// one than this one knows of, as from this one before its hostd.db was put back, it is
+// said once more by one later than that.
+func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws func(after int64) (int64, error)) (is reply, epoch int64, err error) {
 	for range 2 {
 		if q.Epoch, err = draws(is.Epoch); err != nil {
-			return is, err
+			return is, 0, err
 		}
-		if is, err = p.asks(ctx, node, kind, home, q, asksWithin); err != nil || is.Is != behind {
-			return is, err
+		if is, err = p.asks(ctx, node, kind, home, q); err != nil {
+			return is, 0, unanswered{err}
+		}
+		if is.Is != behind {
+			return is, q.Epoch, nil
+		}
+		if is.Epoch <= 0 || is.Epoch >= homesock.Greatest {
+			return is, 0, errors.New("it says that it heard an epoch that there is none of")
 		}
 	}
-	return is, nil
+	return is, q.Epoch, nil
 }
 
 // givesHere is a place on this very node, whose Locus the home knows by the credential
@@ -534,23 +568,68 @@ func (p *Pool) givesHere(ctx context.Context, o *opening, q ask) (*control.Locus
 	return locus, done
 }
 
-func (p *Pool) seatOf(of seat) *seated {
+// enters is the home at the node, for as long as nobody else says anything of it to that,
+// until left is called. One that is there for no opening is forgotten then.
+func (p *Pool) enters(ctx context.Context, of seat) (one *seated, left func(), err error) {
+	for {
+		p.mu.Lock()
+		if one = p.seats[of]; one == nil {
+			one = &seated{turn: make(chan struct{}, 1)}
+			p.seats[of] = one
+		}
+		p.mu.Unlock()
+		select {
+		case one.turn <- struct{}{}:
+		case <-ctx.Done():
+			return nil, nil, context.Cause(ctx)
+		}
+		p.mu.Lock()
+		is := p.seats[of] == one
+		p.mu.Unlock()
+		if is {
+			return one, func() {
+				p.mu.Lock()
+				if one.by == nil && p.seats[of] == one {
+					delete(p.seats, of)
+				}
+				p.mu.Unlock()
+				<-one.turn
+			}, nil
+		}
+		<-one.turn // It was forgotten meanwhile.
+	}
+}
+
+// forgets has nothing of the opening be there any more, by what is known here.
+func (p *Pool) forgets(o *opening, one *seated) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.seats[of] == nil {
-		p.seats[of] = &seated{turn: make(chan struct{}, 1)}
+	if one != nil && one.by == o {
+		one.by, one.secret, one.epoch = nil, "", 0
 	}
+}
+
+// at is the home at the node, or nil.
+func (p *Pool) at(of seat) *seated {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.seats[of]
+}
+
+// isAt is whether something of the opening is at the node.
+func (p *Pool) isAt(o *opening, node string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	one := p.seats[seat{o.home, node}]
+	return one != nil && one.by == o
 }
 
 // leaves has nothing of the opening be at the node any more.
 func (p *Pool) leaves(o *opening, node string) {
-	p.mu.Lock()
-	if one := p.seats[seat{o.home, node}]; one != nil && one.by == o {
-		one.by, one.secret = nil, ""
+	if p.isAt(o, node) {
+		p.forgets(o, p.at(seat{o.home, node}))
+		p.settlesSoon()
 	}
-	p.mu.Unlock()
-	p.settlesSoon()
 }
 
 // releases has the node hold no room any more for what is not to come there, and the
@@ -564,15 +643,14 @@ func (p *Pool) releases(ctx context.Context, o *opening, q question) told {
 		}
 	case q.last:
 		p.leaves(o, q.node)
-	default:
-		if _, err := p.asks(ctx, q.node, asksRelease, o.home, ask{Memory: q.memory}, asksWithin); err != nil {
-			p.once("silent "+q.node, "a node does not answer, and no home is placed on it meanwhile", "node", q.node, "why", letters.Printed(err.Error()))
-		}
+	case p.isAt(o, q.node):
+		// What does not come there runs out by itself.
+		_, _ = p.asks(ctx, q.node, asksRelease, o.home, ask{Memory: q.memory})
 	}
 	return answered(released, q)
 }
 
-func (p *Pool) settles(ctx context.Context) { each(ctx, p.owes, p.settle) }
+func (p *Pool) settles(ctx context.Context) { again(ctx, p.owes, p.settle) }
 
 // settle has each home of this node's be known at no node where nothing of its opening
 // is: after it has closed, after it has left there, after a node did not say what came
@@ -583,46 +661,53 @@ func (p *Pool) settle(ctx context.Context) {
 		p.once("credentials", "where homes are known is not to be had", "why", err)
 		return
 	}
-	p.again("credentials")
+	p.news("credentials")
 	owed := map[string][]string{}
 	for _, c := range all {
 		if c.By == p.self && c.Live {
 			owed[c.Node] = append(owed[c.Node], c.Home)
 		}
 	}
-	var each sync.WaitGroup
+	var waits sync.WaitGroup
 	for node, homes := range owed {
-		each.Go(func() {
+		waits.Go(func() {
+			var failed error
 			for _, home := range homes {
-				if err := p.takesBack(ctx, seat{home, node}); err != nil {
-					if ctx.Err() == nil {
-						p.once("owed "+node, "a home that has left a node may be known to its Locus still, and it is told so again", "home", home, "node", node, "why", letters.Printed(err.Error()))
-					}
-					return // It would not answer the next either.
+				err := p.takesBack(ctx, seat{home, node})
+				if err == nil {
+					continue
 				}
-				p.again("owed " + node)
+				failed = err
+				if ctx.Err() == nil {
+					p.once("owed "+node, "a home that has left a node may be known to its Locus still, and it is told so again", "home", home, "node", node, "why", letters.Printed(err.Error()))
+				}
+				// What it says of one home it says of no other.
+				if errors.As(err, new(unanswered)) {
+					break
+				}
+			}
+			if failed == nil {
+				p.news("owed " + node)
 			}
 		})
 	}
-	each.Wait()
+	waits.Wait()
 }
 
 // takesBack has the home be known at the node no more, unless it is there.
 func (p *Pool) takesBack(ctx context.Context, of seat) error {
-	one := p.seatOf(of)
-	select {
-	case one.turn <- struct{}{}:
-		defer func() { <-one.turn }()
-	case <-ctx.Done():
-		return ctx.Err()
+	one, left, err := p.enters(ctx, of)
+	if err != nil {
+		return err
 	}
+	defer left()
 	p.mu.Lock()
 	is := one.by != nil
 	p.mu.Unlock()
 	if is {
 		return nil
 	}
-	came, err := p.tells(ctx, of.home, of.node, asksRevoke, ask{}, func(after int64) (int64, error) { return p.Rows.Withdraw(of.home, of.node, after) })
+	came, _, err := p.tells(ctx, of.home, of.node, asksRevoke, ask{}, func(after int64) (int64, error) { return p.Rows.Withdraw(of.home, of.node, after) })
 	if err != nil {
 		return err
 	}
@@ -632,20 +717,45 @@ func (p *Pool) takesBack(ctx context.Context, of seat) error {
 	return p.Rows.Ended(of.home, of.node)
 }
 
-// Drain has nothing new come to the node from now on, which is this one or another
-// that trusts it, or has it be as any other again.
-func (p *Pool) Drain(ctx context.Context, node string, is bool) error {
-	_, err := p.asksOf(ctx, node, map[bool]string{true: asksDrain, false: asksUndrain}[is], asksWithin)
-	return err
+// Drain has nothing new come to this node from now on, or has it be as any other again.
+// No other node has a say in that, and this one none in any other's.
+func (p *Pool) Drain(ctx context.Context, is bool) error {
+	if p.runs == nil {
+		if is {
+			return errRunsNone
+		}
+		return Undrain(p.Rows, p.Locus)
+	}
+	gives, err := p.runs.takes(ctx)
+	if err != nil {
+		return err
+	}
+	defer gives()
+	if is {
+		return p.runs.drains()
+	}
+	return Undrain(p.Rows, p.Locus)
 }
 
 // Drained is nil once the node has said, signed by the key that it is known by here,
-// that it drains and that nothing of any home is on it. Its machine may be taken away
-// then, and on no other word.
+// that it is drained and that nothing of any home is on it. Its machine may be taken away
+// then, and on no other word. This node is drained by being asked so, if it drains and is
+// empty. Another is by its own operator alone, and nothing changes there.
 func (p *Pool) Drained(ctx context.Context, node string) error {
-	is, err := p.asksOf(ctx, node, asksDrained, drainsWithin)
+	if node == p.self {
+		if p.runs == nil {
+			return errRunsNone
+		}
+		if err := p.seals(ctx); err != nil {
+			return fmt.Errorf("this node is not drained: %w", err)
+		}
+	}
+	is, err := p.asks(ctx, node, asksDrained, node, ask{})
 	if err != nil {
 		return err
+	}
+	if is.Is != done {
+		return fmt.Errorf("the node %s: %s", node, letters.Printed(is.Why))
 	}
 	if is.Report == nil || is.Report.State != store.NodeDraining {
 		return fmt.Errorf("the node %s does not say that it drains", node)
@@ -656,21 +766,32 @@ func (p *Pool) Drained(ctx context.Context, node string) error {
 	return nil
 }
 
-// asksOf asks the node something of itself for an operator, who is told why not.
-func (p *Pool) asksOf(ctx context.Context, node, kind string, within time.Duration) (is reply, err error) {
-	if node == p.self && p.runs == nil {
-		return is, errRunsNone
+func (p *Pool) seals(ctx context.Context) error {
+	gives, err := p.runs.takes(ctx)
+	if err != nil {
+		return err
 	}
-	is, err = p.asks(ctx, node, kind, node, ask{}, within)
-	if err == nil && is.Is != done {
-		err = fmt.Errorf("the node %s: %s", node, letters.Printed(is.Why))
-	}
-	return is, err
+	defer gives()
+	return p.runs.seals(ctx)
 }
 
-// Untrust has nothing be heeded any more that the node says, and none of its homes be
-// known to the Locus here.
+// Untrust has nothing be heeded any more that the node says, none of its homes be known
+// to the Locus here, and nothing be known of it: trusted again it is as a new one.
 func (p *Pool) Untrust(ctx context.Context, node string) error {
+	if err := p.untrusts(ctx, node); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.fresh, node)
+	delete(p.saidOnce, "silent "+node)
+	delete(p.saidOnce, "owed "+node)
+	// Whoever is at one of these still finds the node untrusted, or the seat forgotten.
+	maps.DeleteFunc(p.seats, func(of seat, _ *seated) bool { return of.node == node })
+	return nil
+}
+
+func (p *Pool) untrusts(ctx context.Context, node string) error {
 	if p.runs == nil {
 		return p.Rows.Untrust(node)
 	}

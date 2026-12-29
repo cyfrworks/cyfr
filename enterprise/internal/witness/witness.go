@@ -90,9 +90,10 @@ type answers struct {
 	*Witness
 	home string
 
+	// paces has the home not keep the disk busy.
+	paces homesock.Pace
+
 	mu sync.Mutex
-	// next is when the home has had as much written down as one each would be.
-	next time.Time
 	// silent is whether what is kept was not to be had the last time.
 	silent bool
 }
@@ -107,7 +108,7 @@ func (w *Witness) Answer(home, socket string, user, group int) (io.Closer, error
 	if user == 0 {
 		return nil, errRoot
 	}
-	a := &answers{Witness: w, home: home}
+	a := &answers{Witness: w, home: home, paces: homesock.Pace{Ahead: ahead, Each: each}}
 	return homesock.Open(socket, user, group, atOnce, a.answer)
 }
 
@@ -149,7 +150,7 @@ func (a *answers) answer(ctx context.Context, conn net.Conn) {
 func (a *answers) keeps(ctx context.Context, told *store.Mark) []byte {
 	is, err := a.Kept(a.home)
 	if err == nil && told != nil && !is.Covers(*told) {
-		if !a.paces(ctx) {
+		if !a.paces.Wait(ctx) {
 			return answered(unknown, store.Mark{})
 		}
 		is, err = a.Keep(a.home, *told)
@@ -171,25 +172,4 @@ func (a *answers) keeps(ctx context.Context, told *store.Mark) []byte {
 		return answered(nothing, store.Mark{})
 	}
 	return answered(kept, is)
-}
-
-// paces waits until one more may be written down of the home, and is whether its
-// socket is there still.
-func (a *answers) paces(ctx context.Context) bool {
-	a.mu.Lock()
-	if first := time.Now().Add(-ahead * each); a.next.Before(first) {
-		a.next = first
-	}
-	a.next = a.next.Add(each)
-	wait := time.Until(a.next)
-	a.mu.Unlock()
-	if wait <= 0 {
-		return true
-	}
-	select {
-	case <-time.After(wait):
-		return true
-	case <-ctx.Done():
-		return false
-	}
 }

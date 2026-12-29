@@ -16,7 +16,8 @@ import (
 type Credential struct {
 	Home string
 	// Node is the one whose Locus it is, and By the one that has the home, by whose
-	// word the home is known there.
+	// word the home is known there. At the node itself that never becomes another: what
+	// a home keeps there is known by its id, and is whoever's has a credential of it.
 	Node, By string
 	// Epoch counts what the one says to the other of it. It only rises, also once
 	// the home is known there no more: what is said by one that is not greater is
@@ -28,15 +29,14 @@ type Credential struct {
 
 // Behind is of what is said of a home's credential by an epoch that is no later
 // than the last that was heeded.
-type Behind struct {
-	// Epoch is the last one, and By the node whose word it was.
-	Epoch int64
-	By    string
-}
+type Behind struct{ Epoch int64 }
 
 func (b *Behind) Error() string {
-	return fmt.Sprintf("it is of epoch %d at the latest by now, by the word of the node %s", b.Epoch, b.By)
+	return fmt.Sprintf("it is of epoch %d at the latest by now", b.Epoch)
 }
+
+// ErrOther is of a home that is known here by another node's word, or was.
+var ErrOther = errors.New("the home is another node's")
 
 // ErrOwn is of a home that this node has itself, whose credential here is by no
 // other node's word.
@@ -104,11 +104,14 @@ func (s *Store) Ended(home, node string) error {
 
 // Heed writes down what the node c.By says of a home's credential at this node,
 // c.Node, before anything comes of it: from then on nothing of the same epoch or an
-// earlier one is heeded, whoever says it again. It is *Behind for what is such, and
-// for the end of a credential that is by another node's word by now: the home has
-// moved there. It is ErrUntrusted unless By is trusted by the key. A home that this node has itself is
-// ErrOwn: what is said to be live of one is not written down, and what is said to
-// have ended is.
+// earlier one is heeded, whoever says it again, which is *Behind. It is ErrUntrusted
+// unless By is trusted by the key.
+//
+// The first node by whose word a home is known here is the only one there ever is,
+// also once the home is known no more: any other's word is ErrOther. That two nodes are
+// both trusted here does not have the one trust the other. A home that this node has
+// itself is ErrOwn: what is said to be live of one is not written down, and what is said
+// to have ended is.
 func (s *Store) Heed(c Credential, key ed25519.PublicKey) (err error) {
 	var own bool
 	err = s.write(func(tx *sql.Tx) error {
@@ -122,12 +125,18 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey) (err error) {
 			return ErrOwn
 		}
 		var last Behind
-		err := tx.QueryRow("SELECT epoch, by_node FROM credentials WHERE home_id = ? AND node_id = ?", c.Home, c.Node).Scan(&last.Epoch, &last.By)
+		var by string
+		err := tx.QueryRow("SELECT epoch, by_node FROM credentials WHERE home_id = ? AND node_id = ?", c.Home, c.Node).Scan(&last.Epoch, &by)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if c.Epoch <= last.Epoch || !c.Live && last.By != "" && last.By != c.By {
+		switch {
+		case by != "" && by != c.By:
+			return ErrOther
+		case c.Epoch <= last.Epoch:
 			return &last
+		case own && by == "":
+			return ErrOwn // Nothing of it was ever live.
 		}
 		_, err = tx.Exec(written, c.Home, c.Node, c.By, c.Epoch, c.Live)
 		return err
@@ -136,6 +145,18 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey) (err error) {
 		return ErrOwn
 	}
 	return err
+}
+
+// Known is the credential that a home has, or had, at the node, and whether there ever
+// was one. A home that this node has itself has none that is live by another's word.
+func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
+	c = Credential{Home: home, Node: node}
+	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = home_id AND state <> ?)
+		FROM credentials WHERE home_id = ? AND node_id = ?`, Removed, home, node).Scan(&c.By, &c.Epoch, &c.Live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, false, nil
+	}
+	return c, err == nil, err
 }
 
 // isOwn is whether this node has the home.

@@ -257,6 +257,24 @@ func (l *Locus) DisksOf(id string) (int64, error) {
 	return max(disks, recorded), nil
 }
 
+// KeepsOf is whether anything is kept here at the home's name, whatever it is.
+func (l *Locus) KeepsOf(id string) (bool, error) {
+	if !homes.IsID(id) {
+		return false, errors.New("it is no home's id")
+	}
+	kept, err := l.enter(privatePart.name, keptPart.name)
+	if err != nil {
+		return false, err
+	}
+	defer kept.Close()
+	if _, err := kept.Lstat(id); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // Free is how many bytes there is room for where disks are kept.
 func (l *Locus) Free() (int64, error) {
 	kept, err := l.enter(privatePart.name, keptPart.name)
@@ -274,6 +292,25 @@ func (l *Locus) Free() (int64, error) {
 		return 0, err
 	}
 	return int64(about.Bavail) * about.Bsize, nil
+}
+
+// Knows are the ids of the homes that the Locus knows, whoever has them.
+func (l *Locus) Knows() (ids []string, err error) {
+	folder, err := l.enter(homesPart.name)
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	all, err := names(folder)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range all {
+		if id, is := strings.CutSuffix(name, ".json"); is && homes.IsID(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // Known is of homes that the Locus knows still.
