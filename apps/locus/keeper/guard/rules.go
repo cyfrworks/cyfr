@@ -752,8 +752,10 @@ func routeChain(r *route, st static) string {
 		line("-A %s -j %s", rc, pc)
 	case r.reach == ReachNone:
 		// A machine with no live session reaches nothing past the guard, nor
-		// does one about to sleep, whose connections go on if work comes
-		// first: what is refused here is therefore not reset.
+		// does one about to sleep, which has its reach back if work comes
+		// first. So a connection passed unread, under a reach of island, is
+		// refused here and not reset: it goes on then. One spliced by name
+		// has ended with the change to this reach (splice.allow).
 		line("-A %s -j %s", rc, chainRefuse)
 		line("-A %s -j REJECT --reject-with %s", rc, reject4)
 	default:
