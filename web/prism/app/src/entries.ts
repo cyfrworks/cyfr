@@ -11,6 +11,8 @@ import { type Ground, Page, bytes, facts, part, pill, row, several, when } from 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
+/** What switching an entry off comes to, and what choosing a version again does not bring back. */
+const SWITCHED_OFF = "It is not used until you choose a version again. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
 const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
 
 export function entries(ground: Ground): View {
@@ -102,7 +104,6 @@ export function entry(ground: Ground, named: string): View {
         "Active version",
         facts({ version: active ?? "—", newer: offered, follows, origin }),
         offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
-        active !== undefined && page.act("entry.deactivate", { entry }, read),
       ),
       part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),
     ];
@@ -110,6 +111,7 @@ export function entry(ground: Ground, named: string): View {
     if (changes) parts.push(part("Changed defaults", facts(changes)));
     // A scroll has no defaults, and nothing runs one.
     if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults"));
+    if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF));
     if (using && !isTincture(entry) && !isScroll(entry)) {
       parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run })));
       const functions = el("div", {});

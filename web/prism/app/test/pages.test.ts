@@ -451,12 +451,27 @@ test("an entry in use is switched off, and a scroll has no defaults to change an
     for (const title of not) assert.equal(form(made, title), undefined, `${named}: ${title}`);
     assert.equal(made.textContent.includes("Show its functions"), named.startsWith("r:"), named);
 
-    made.button("Switch this off").click();
+    // It says what is lost before it is done, and either way out of that does nothing.
+    const off = form(made, "Switch this off");
+    const said = off.classed("quiet")[0]?.textContent ?? "";
+    assert.match(said, /approval to activate it is forgotten for good/);
+    assert.match(said, /no release changes it by itself/);
+    off.setAttribute("open", "");
+    off.button("Cancel").click();
+    assert.equal(off.getAttribute("open"), null);
+    off.setAttribute("open", "");
+    off.dispatch("keydown", { key: "Escape", stopPropagation: () => {} });
+    assert.equal(off.getAttribute("open"), null);
+    await settle();
+    assert.deepEqual([kernel.asked("entry.deactivate"), active], [[], "0.5.0"]);
+
+    off.setAttribute("open", "");
+    off.button("Switch this off").click();
     await settle();
     assert.deepEqual(kernel.asked("entry.deactivate"), [{ entry: named }]);
     // It is read again, and what is off is switched off no more.
     assert.equal(kernel.asked("entry.inspect").length, 2);
-    assert.throws(() => made.button("Switch this off"));
+    assert.equal(form(made, "Switch this off"), undefined);
     assert.equal(form(made, defaults), undefined);
   }
 });

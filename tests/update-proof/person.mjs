@@ -67,6 +67,14 @@ const WITHIN = 120_000;
 const RUN_ENDED = ["completed", "failed", "stopped", "lapsed", "uncertain"];
 const TURN_ENDED = ["answered", "stopped", "failed"];
 
+/** The soul this tree ships, as Aqua reads it (crates/aqua/src/seed.rs): what follows its settings, without the empty lines around that. */
+function soul() {
+  const file = readFileSync(new URL("aqua/aqua.md", SEED), "utf8");
+  const ends = file.indexOf("\n---\n");
+  assert.ok(file.startsWith("---\n") && ends > 0, "the soul has no settings before it");
+  return file.slice(ends + 5).replace(/^\n+|\n+$/g, "");
+}
+
 const kept = (person, name) => join(person, name);
 const keeps = (person, name, text) => writeFileSync(kept(person, name), text, { mode: 0o600 });
 const held = (person) => JSON.parse(readFileSync(kept(person, "made.json"), "utf8"));
@@ -256,8 +264,8 @@ const commands = {
     assert.deepEqual([entry.active, entry.origin], [version, "seed"]);
     const { crew } = await session.call("crew.list", {});
     const [aqua] = crew.members;
-    const soul = readFileSync(new URL("aqua/aqua.md", SEED), "utf8");
-    assert.ok(aqua.shipped && soul.trimEnd().endsWith(aqua.text), "their Aqua is not told this release's soul");
+    assert.deepEqual([aqua.name, aqua.shipped], ["aqua", true]);
+    assert.ok(aqua.text === soul(), "their Aqua is not told this release's soul");
   },
 
   async builds(person, port, version) {

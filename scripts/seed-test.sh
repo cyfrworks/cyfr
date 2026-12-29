@@ -112,7 +112,23 @@ seed 0 'scrolls: ok' true
 seed 1 'there is no scroll' rm -r seed/entries/local/s
 seed 1 "$scroll/cyfr-manifest.json does not name the scroll it is beside" says "$scroll/cyfr-manifest.json" '{"name":"kit","publisher":"local","version":"1.0.1","scroll":{}}'
 seed 1 "$scroll/cyfr-manifest.json does not name the scroll it is beside" says "$scroll/cyfr-manifest.json" '{"name":"kit","publisher":"local","version":"1.0.0"}'
-seed 1 "$scroll has no SKILL.md that is tracked" git mv "$scroll/skills/one/SKILL.md" "$scroll/skills/one/README.md"
+seed 1 "$scroll/skills/one/SKILL.md is no tracked file" git mv "$scroll/skills/one/SKILL.md" "$scroll/skills/one/README.md"
+seed 1 "$scroll/skills/one/SKILL.md is no tracked file" rm "$scroll/skills/one/SKILL.md"
+# deeper FILE: it is tracked in a folder further down, and nowhere else.
+deeper() { mkdir "${1%/*}/deeper" && git mv "$1" "${1%/*}/deeper/"; }
+seed 1 "$scroll/skills/one/SKILL.md is no tracked file" deeper "$scroll/skills/one/SKILL.md"
+# One of two is no reason to pass the other.
+put "$scroll/skills/two/SKILL.md" Two.
+put "$scroll/skills/two/more.md" More.
+git -C "$sound" add -A
+seed 0 'scrolls: ok' true
+seed 1 "$scroll/skills/two/SKILL.md is no tracked file" deeper "$scroll/skills/two/SKILL.md"
+seed 1 'these are tracked and not there' rm "$scroll/skills/two/more.md"
+# One with no skills/ has its own at the top.
+alone() { mv "$scroll/skills/one/SKILL.md" "$scroll/SKILL.md" && rm -r "$scroll/skills" && git add -A; }
+seed 0 'scrolls: ok' alone
+none() { alone && git rm -q --cached "$scroll/SKILL.md"; }
+seed 1 "$scroll/SKILL.md is no tracked file" none
 seed 1 "$scroll/skills/one/more.md" touch "$scroll/skills/one/more.md"
 [ "$failed" = 0 ] || exit 1
 echo 'every case held'

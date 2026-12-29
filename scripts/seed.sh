@@ -18,8 +18,9 @@
 #              build to (scripts/check-seed-canvas.sh)
 #   tracked    each tincture's entry, what the entry loads beside it, and all
 #              of its dist/ are tracked
-#   scrolls    each one's manifest names it as its folders do, it has a
-#              SKILL.md, and all of it is tracked
+#   scrolls    each one's manifest names it as its folders do, a SKILL.md is
+#              there at its top or in each folder of its skills/, and all of it
+#              is tracked and there
 #
 # A check that finds nothing to read fails. It needs Cargo, the Node of
 # Dockerfile.locus and its npm, the npm registry, git and jq.
@@ -105,7 +106,7 @@ tracked() {
 }
 
 scrolls() {
-  local version name kept read=0 bad=0
+  local version name kept skill skills read=0 bad=0
   for version in seed/entries/*/s/*/*/; do
     version=${version%/} read=1
     name=${version%/*} kept=${version#seed/entries/}
@@ -113,8 +114,14 @@ scrolls() {
       '.publisher == $publisher and .name == $name and .version == $version and .scroll == {}' \
       "$version/cyfr-manifest.json" >/dev/null ||
       { echo "$version/cyfr-manifest.json does not name the scroll it is beside"; bad=1; }
-    [ -n "$(git ls-files -- "$version/SKILL.md" "$version/skills/*/SKILL.md")" ] ||
-      { echo "$version has no SKILL.md that is tracked"; bad=1; }
+    # A program looks for one in a folder of skills/ and no deeper.
+    skills=("$version"/skills/*/)
+    [ "${#skills[@]}" -gt 0 ] || skills=("$version/")
+    for skill in "${skills[@]}"; do
+      is_tracked "${skill}SKILL.md" || { echo "${skill}SKILL.md is no tracked file"; bad=1; }
+    done
+    kept=$(git ls-files --deleted -- "$version") || { echo "what git has of $version is not read"; bad=1; }
+    [ -z "$kept" ] || { echo "of $version, these are tracked and not there:"$'\n'"$kept"; bad=1; }
     kept=$(git ls-files --others -- "$version") || { echo "what git has of $version is not read"; bad=1; }
     [ -z "$kept" ] || { echo "of $version, these are not tracked:"$'\n'"$kept"; bad=1; }
   done

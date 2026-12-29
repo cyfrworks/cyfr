@@ -56,14 +56,15 @@ world reagent {
 
     /// Forecasts from the Example weather service.
     export api: interface {
-        record forecast {
+        /// One day's weather in one city.
+        record report {
             city: string,
             high-c: f64,
             low-c: f64,
             summary: string,
         }
 
-        /// Why a forecast was not given.
+        /// Why no report was given.
         variant failure {
             /// The service knows no such city.
             unknown-city,
@@ -74,7 +75,7 @@ world reagent {
         }
 
         /// The forecast for a city, `days` ahead (1 when none is given).
-        forecast: async func(city: string, days: option<u32>) -> result<forecast, failure>;
+        forecast: async func(city: string, days: option<u32>) -> result<report, failure>;
 
         /// A city's name as the service spells it.
         normalize: func(city: string) -> string;
@@ -93,12 +94,12 @@ wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
 
 mod weather; // the service's calls, below
 
-use exports::api::{Failure, Forecast, Guest};
+use exports::api::{Failure, Guest, Report};
 
 struct Reagent;
 
 impl Guest for Reagent {
-    async fn forecast(city: String, days: Option<u32>) -> Result<Forecast, Failure> {
+    async fn forecast(city: String, days: Option<u32>) -> Result<Report, Failure> {
         weather::forecast(&city, days.unwrap_or(1)).await
     }
 
@@ -148,10 +149,10 @@ A crate may have dependencies of its own. The build fetches them from crates.io.
 ```rust
 use cyfr::host::http::{self, Method, Request};
 use cyfr::host::types::Error;
-use exports::api::{Failure, Forecast};
+use exports::api::{Failure, Report};
 use wit_bindgen::StreamResult;
 
-pub async fn forecast(city: &str, days: u32) -> Result<Forecast, Failure> {
+pub async fn forecast(city: &str, days: u32) -> Result<Report, Failure> {
     let request = Request {
         method: Method::Get,
         url: format!("https://api.example.com/v1/forecast?city={city}&days={days}"),
@@ -168,7 +169,7 @@ pub async fn forecast(city: &str, days: u32) -> Result<Forecast, Failure> {
     let bytes = read_to_end(&mut body, 1 << 20).await;
     drop(body);
     response.end.await.map_err(failure_of)?;
-    read_forecast(&bytes?) // your reading of the service's JSON
+    read_report(&bytes?) // your reading of the service's JSON
 }
 
 /// The body to its end, or none past `cap` bytes.
