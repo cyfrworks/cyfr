@@ -41,7 +41,11 @@ func (g *Group) Settled(c *Claim) bool {
 // have been that node's before, and come back from it: a claim from then is
 // ErrPutBack, and says nothing of whose the home is now. An offer keeps the
 // generation of what it takes the place of, and an opening there has a later one.
+// A home that is removed is nobody's.
 func (g *Group) handed(c *Claim, to string, least int64) (bool, error) {
+	if c.Retired {
+		return false, nil
+	}
 	offered := c.Owner == g.Node && c.OfferedTo == to
 	switch {
 	case offered && c.Generation < least, c.Owner == to && c.Generation <= least:

@@ -32,6 +32,15 @@ type between struct {
 	moved  func(store.Transfer)
 	// moves may have one not be written in another state.
 	moves func(store.Transfer) error
+	// forgets has nothing be known of how far a home was.
+	forgets bool
+}
+
+func (r between) Generation(home string) (int64, error) {
+	if r.forgets {
+		return 0, nil
+	}
+	return r.Rows.Generation(home)
 }
 
 func (r between) Send(t store.Transfer, to ed25519.PublicKey) error {
@@ -549,6 +558,56 @@ func TestWhatTheStorageSaidTheFirstTimeIsNotHeededTheSecond(t *testing.T) {
 				b.refuses("nobody has it by that")
 				// Put right, it goes on.
 				restores(t, bucket, now)
+				arrives(t, bucket, a, b, home, id, was)
+			})
+		}
+	}
+}
+
+// The same while the home is draining, where nothing of this transfer was handed
+// over yet: it is not abandoned by what the storage said then, nor taken for handed
+// over, though this node may not know how far the home was. Put right, it goes on.
+func TestATransferThatDrainsIsNotTakenForHandedOver(t *testing.T) {
+	t.Parallel()
+	for what, of := range map[string]func(a, b string, claim replica.Claim) bool{
+		"its claim there": func(_, b string, claim replica.Claim) bool {
+			return claim.Owner == b && claim.OfferedTo == "" && !claim.Open
+		},
+		"the offer it had by": func(a, b string, claim replica.Claim) bool { return claim.Owner == a && claim.OfferedTo == b },
+	} {
+		for _, forgets := range []bool{false, true} {
+			t.Run(what+map[bool]string{true: ", with nothing known of the last opening"}[forgets], func(t *testing.T) {
+				t.Parallel()
+				bucket, a, b, home := two(t)
+				claims := watches(bucket)
+				arrives(t, bucket, a, b, home, begins(t, a, b, home, false), a.is(host))
+				arrives(t, bucket, b, a, home, begins(t, b, a, home, false), b.is(host))
+				was := a.is(host)
+				claims.mu.Lock()
+				i := slices.IndexFunc(claims.all, func(claim replica.Claim) bool { return of(a.key.ID(), b.key.ID(), claim) })
+				old := claims.all[i]
+				claims.mu.Unlock()
+				a.wraps = func(rows Rows) Rows { return between{Rows: rows, begins: func() {}, forgets: forgets} }
+				a.again()
+				free := holds(bucket, puts(bundle))
+				id := begins(t, a, b, home, false)
+				a.comes(id, store.TransferDraining)
+				now := claimOf(t, bucket, home)
+				restores(t, bucket, old)
+				for range 2 {
+					if err := a.Abandon(t.Context(), id); !errors.Is(err, replica.ErrPutBack) || errors.Is(err, replica.ErrHanded) {
+						t.Errorf("it is abandoned: %v", err)
+					}
+				}
+				if row := a.transfer(id); row.State != store.TransferDraining || claimOf(t, bucket, home).Write != old.Write {
+					t.Errorf("it is %+v, by %+v", row, claimOf(t, bucket, home))
+				}
+				a.refuses("nobody has it by that")
+				restores(t, bucket, now)
+				if forgets {
+					a.again()
+				}
+				free()
 				arrives(t, bucket, a, b, home, id, was)
 			})
 		}

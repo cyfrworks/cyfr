@@ -99,6 +99,8 @@ func TestAHomeThatIsNotItsOwnersToGiveIsNotGiven(t *testing.T) {
 		"it is another's":            {func(c *replica.Claim) { c.Owner = elsenow }, replica.ErrElsewhere, false},
 		"it was handed to another":   {func(c *replica.Claim) { c.OfferedTo = elsenow }, replica.ErrElsewhere, false},
 		"it is removed":              {func(c *replica.Claim) { c.Retired = true }, replica.ErrElsewhere, false},
+		"it is removed there":        {func(c *replica.Claim) { c.Retired, c.Owner, c.Generation = true, there, 8 }, replica.ErrElsewhere, false},
+		"it was offered and removed": {func(c *replica.Claim) { c.Retired, c.OfferedTo = true, there }, replica.ErrElsewhere, false},
 		"it is open, or was killed":  {func(c *replica.Claim) { c.Open = true }, replica.ErrUnsettled, true},
 		"there is no whole copy yet": {func(c *replica.Claim) { c.Base = nil }, replica.ErrUnsettled, true},
 	} {

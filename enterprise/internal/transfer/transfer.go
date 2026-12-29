@@ -841,10 +841,17 @@ func (e *Transfers) Abandon(ctx context.Context, id string) error {
 	if was != store.TransferPreparing {
 		// Whether it was handed over is the claim's to say: this process may have
 		// ended before it wrote down that it was.
-		if err := e.keeps(ctx, next); errors.Is(err, replica.ErrHanded) {
-			next.State = store.TransferHandedOff
-			return errors.Join(err, e.is(t, next, e.Rows.MoveTransfer))
-		} else if err != nil {
+		err := e.keeps(ctx, next)
+		if errors.Is(err, replica.ErrHanded) {
+			if was == store.TransferShipped {
+				next.State = store.TransferHandedOff
+				return errors.Join(err, e.is(t, next, e.Rows.MoveTransfer))
+			}
+			// This transfer has handed nothing over before it has shipped: what says
+			// so is of an earlier one, however little is known here of the last opening.
+			err = replica.ErrPutBack
+		}
+		if err != nil {
 			return fmt.Errorf("whose the home is by now is not known, and the transfer goes on: %w", err)
 		}
 	}
