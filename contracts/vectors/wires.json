@@ -83,6 +83,7 @@
     "system_cards.json",
     "system_port.json",
     "teller_intake.json",
+    "teller_transfer.json",
     "teller_wire.json",
     "transport_security.json",
     "wires.json"

@@ -12,6 +12,7 @@ use std::time::Duration;
 use rustix::fs::Mode;
 use rustix::process::{DumpableBehavior, Resource, Rlimit};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 #[expect(
     clippy::disallowed_types,
@@ -20,11 +21,12 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
+use crate::control::{self, MAX_ASKING};
 use crate::folder::Folder;
 use crate::leaving::{self, Left};
 use crate::policy::Policy;
 use crate::teller::Teller;
-use crate::{Config, Refused, Stop, log};
+use crate::{Config, Refused, Stop, log, transfer};
 
 /// The most connections at once. The rest wait to be accepted.
 const MAX_CONNECTIONS: usize = 512;
@@ -81,7 +83,7 @@ fn widen() -> Result<(), Stop> {
 
 /// The user this runs as, which is never the home's: a home that could read
 /// this process would hold every key it does.
-fn own_user(home: u32) -> Result<u32, Refused> {
+pub(crate) fn own_user(home: u32) -> Result<u32, Refused> {
     let real = rustix::process::getuid().as_raw();
     let effective = rustix::process::geteuid().as_raw();
     if real == home || effective == home {
@@ -106,13 +108,20 @@ fn listen(path: &Path) -> Result<UnixListener, Stop> {
     UnixListener::bind(path).map_err(Stop::failed("binding --socket"))
 }
 
+/// What everything here waits on, in the one thread there is.
+pub(crate) fn runtime() -> Result<Runtime, Stop> {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let built = runtime.enable_all().build();
+    built.map_err(Stop::failed("starting"))
+}
+
 /// Whether the kernel says the other end is the home's (`SO_PEERCRED`). The
 /// home is in a container of its own, so its process id reads as 0 here:
 /// `rustix`'s reading of the same answer holds no such id and fails.
 fn is_home(stream: &UnixStream, home: u32) -> bool {
     let uid = stream.peer_cred().ok().map(|peer| peer.uid());
     if uid != Some(home) {
-        log::stranger(uid);
+        log::stranger("not_the_home", uid);
     }
     uid == Some(home)
 }
@@ -123,13 +132,10 @@ pub fn serve(config: &Config) -> Result<(), Stop> {
     widen()?;
     let own = own_user(config.home_uid)?;
     let folder = Folder::open(&config.dir, own)?;
+    transfer::is_over(&folder)?;
     let policy = Policy::load(&folder)?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(Stop::failed("starting"))?;
     let (leave, left) = leaving::places();
-    runtime.block_on(accept(
+    runtime()?.block_on(accept(
         config,
         Teller::new(folder, policy, leave),
         left,
@@ -150,6 +156,7 @@ pub(crate) async fn accept(
     let teller = Arc::new(teller);
     let mut stop =
         signal(SignalKind::terminate()).map_err(Stop::failed("listening for SIGTERM"))?;
+    let door = control::listen(&teller.folder)?;
     let listener = listen(&config.socket)?;
     #[expect(
         clippy::disallowed_types,
@@ -158,9 +165,9 @@ pub(crate) async fn accept(
     let mut jobs = JoinSet::new();
     #[expect(
         clippy::disallowed_types,
-        reason = "the one task that stays with what is left, which ends with the process"
+        reason = "the one task that stays with what is left, and whoever asks of its files: they are no jobs, keep no teller awake and end with the process"
     )]
-    let mut leaving = JoinSet::new();
+    let (mut leaving, mut asking) = (JoinSet::new(), JoinSet::new());
     leaving.spawn(left.over());
     let mut last = Instant::now();
     loop {
@@ -178,11 +185,20 @@ pub(crate) async fn accept(
                 Err(_) => sleep(ACCEPT_AGAIN).await,
             },
             Some(_) = jobs.join_next() => last = Instant::now(),
+            asked = door.accept(), if asking.len() < MAX_ASKING => match asked {
+                Ok((stream, _)) => {
+                    let teller = teller.clone();
+                    asking.spawn(async move { control::answers(&teller, stream).await });
+                }
+                Err(_) => sleep(ACCEPT_AGAIN).await,
+            },
+            Some(_) = asking.join_next() => {}
             () = sleep_until(last + waits.idle), if is_idle => break,
         }
     }
-    drop(listener);
+    drop((listener, door));
     let _ = std::fs::remove_file(&config.socket);
+    let _ = teller.folder.remove(control::SOCKET);
     let _ = timeout(waits.stop, async {
         while jobs.join_next().await.is_some() {}
     })

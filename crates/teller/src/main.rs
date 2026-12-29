@@ -30,6 +30,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.as_slice() {
         [only] if only == "--self-test" => teller::self_test(),
+        [name, args @ ..] if !name.starts_with('-') => teller::run(name, args.to_vec()),
         _ => Config::read(args)
             .map_err(Stop::from)
             .and_then(|config| teller::serve(&config)),

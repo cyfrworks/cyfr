@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::folder::Folder;
 
-const FILE: &str = "floor";
+pub(crate) const FILE: &str = "floor";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,11 +32,15 @@ pub(crate) struct NoFloor;
 impl Floor {
     pub(crate) fn load(folder: &Folder) -> Result<Self, NoFloor> {
         match folder.read(FILE).map_err(|_| NoFloor)? {
-            Some(text) => serde_json::from_slice(&text)
-                .map(|served| Self(Some(served)))
-                .map_err(|_| NoFloor),
+            Some(text) => Self::read(&text),
             None => Ok(Self(None)),
         }
+    }
+
+    /// The floor a file's `text` says.
+    pub(crate) fn read(text: &[u8]) -> Result<Self, NoFloor> {
+        let served = serde_json::from_slice(text).map_err(|_| NoFloor)?;
+        Ok(Self(Some(served)))
     }
 
     pub(crate) fn never_served(&self) -> bool {
