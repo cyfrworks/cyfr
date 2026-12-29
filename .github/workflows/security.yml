@@ -121,9 +121,8 @@ jobs:
         run: cargo install cargo-deny --version 0.22.3 --locked
 
       - name: Run cargo deny
-        # Every crate Cargo.lock pins against the advisory database and
-        # deny.toml: an advisory, a yanked crate, a license not listed, a
-        # source other than crates.io or a crate at two versions fails.
+        # Check advisories, bans, licenses, and sources on both Linux GNU
+        # dependency graphs named by the runner's deny.toml.
         run: cargo deny --locked check
 
   workspace-advisories:
