@@ -187,7 +187,7 @@ func (g starting) start() (*net.UnixListener, *server, int) {
 		log.Error("refusing to start: %v", err)
 		return nil, nil, ExitConfig
 	}
-	s := newServer(log, netns, rng, kernelRoutes{st: st, set: &rulesOf{log: log, at: p, st: st, lock: lock, bound: applyTimeout}})
+	s := newServer(log, netns, rng, newKernelRoutes(st, &rulesOf{log: log, at: p, st: st, lock: lock, bound: applyTimeout}))
 	s.upstream = upstream
 	// A guard whose kernel cannot hold a machine's route to whole IPv4
 	// packets serves every other route, and says so in its hello. Its line
@@ -332,10 +332,16 @@ type ruleSet interface {
 }
 
 // kernelRoutes makes routes in the kernel, the rules through set, which are
-// made of the static rules st.
+// made of the static rules st. guarded holds a place of each connection every
+// route's listener passes (maxGuarded).
 type kernelRoutes struct {
-	set ruleSet
-	st  static
+	set     ruleSet
+	st      static
+	guarded chan struct{}
+}
+
+func newKernelRoutes(st static, set ruleSet) kernelRoutes {
+	return kernelRoutes{set: set, st: st, guarded: make(chan struct{}, maxGuarded)}
 }
 
 func (k kernelRoutes) pair(r *route) error {
@@ -345,7 +351,7 @@ func (k kernelRoutes) pair(r *route) error {
 	if !r.listens() {
 		return nil
 	}
-	s, err := spliceRoute(r, hostSetOf(r, k.st))
+	s, err := spliceRoute(r, hostSetOf(r, k.st), k.guarded)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", outerName(r.slot), err)
 	}

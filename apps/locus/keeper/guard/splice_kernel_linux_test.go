@@ -559,7 +559,7 @@ func standInSpliceGuard() int {
 	if err != nil {
 		return fail("the lock", err)
 	}
-	p.k = kernelRoutes{st: p.st, set: &rulesOf{log: p.log, at: p.at, st: p.st, lock: lock, bound: applyTimeout}}
+	p.k = newKernelRoutes(p.st, &rulesOf{log: p.log, at: p.at, st: p.st, lock: lock, bound: applyTimeout})
 	p.rng, _ = ParseRange(p.st.rng)
 
 	if err := p.space(); err != nil {
@@ -747,7 +747,7 @@ func (p *spliceProof) machine() error {
 		return err
 	}
 	r.machine, r.uid = true, vmmUID
-	if r.splice, err = spliceRoute(r, hostSetOf(r, p.st)); err != nil {
+	if r.splice, err = spliceRoute(r, hostSetOf(r, p.st), p.k.guarded); err != nil {
 		return err
 	}
 	r.listenPort = r.splice.port()
@@ -810,6 +810,7 @@ func (p *spliceProof) machine() error {
 	if err := p.k.unrules(r); err != nil {
 		return err
 	}
+	p.holds("every place of the guard's connections is free again", len(p.k.guarded) == 0, len(p.k.guarded))
 	p.holds("the check passes with the machine's route gone", check(p.log, p.at) == nil)
 	return nil
 }

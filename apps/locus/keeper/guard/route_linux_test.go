@@ -199,7 +199,7 @@ func standInGuard() int {
 		netns: os.NewFile(uintptr(fds[0]), "netns"), udp: os.NewFile(uintptr(fds[1]), "udp"), tcp: os.NewFile(uintptr(fds[2]), "tcp")}
 	_ = r
 	rng16, _ := ParseRange("10.213.0.0/16")
-	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng16, kernelRoutes{set: noRules{}})
+	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng16, newKernelRoutes(static{}, noRules{}))
 	srv.upstream = upstream.LocalAddr().String()
 	ended := make(chan struct{}, 1)
 	srv.onEnd = func() { ended <- struct{}{} }
@@ -698,7 +698,7 @@ func standInMachineGuard() int {
 	}
 	files := []*os.File{os.NewFile(uintptr(fds[0]), "netns"), os.NewFile(uintptr(fds[1]), "udp"), os.NewFile(uintptr(fds[2]), "tcp"), os.NewFile(uintptr(fds[3]), "netlink")}
 	rng, _ := ParseRange("10.213.0.0/16")
-	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng, kernelRoutes{set: noRules{}})
+	srv := newServer(logx.New("cyfr-guard-test"), "net:[test]", rng, newKernelRoutes(static{}, noRules{}))
 	srv.upstream = upstream.LocalAddr().String()
 	ended := make(chan struct{}, 1)
 	srv.onEnd = func() { ended <- struct{}{} }
@@ -1255,7 +1255,7 @@ func standInForgedGuard(mode string) int {
 		return fail("%v", err)
 	}
 	rng, _ := ParseRange(st.rng)
-	srv := newServer(log, "net:[test]", rng, kernelRoutes{st: st, set: &rulesOf{log: log, at: at, st: st, lock: lock, bound: applyTimeout}})
+	srv := newServer(log, "net:[test]", rng, newKernelRoutes(st, &rulesOf{log: log, at: at, st: st, lock: lock, bound: applyTimeout}))
 	fmt.Println("guard: the real rules stand")
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {

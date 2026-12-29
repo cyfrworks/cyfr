@@ -59,9 +59,11 @@ type hosting struct {
 	net.Listener
 	config *tls.Config
 	pool   *x509.CertPool
-	made   atomic.Int32
-	mu     sync.Mutex
-	came   bytes.Buffer
+	// guarded is the places of every route that reaches it.
+	guarded chan struct{}
+	made    atomic.Int32
+	mu      sync.Mutex
+	came    bytes.Buffer
 }
 
 func hostNames(t *testing.T, change func(*tls.Config)) *hosting {
@@ -74,7 +76,7 @@ func hostNames(t *testing.T, change func(*tls.Config)) *hosting {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &hosting{Listener: l, config: &tls.Config{Certificates: []tls.Certificate{cert}}, pool: pool}
+	s := &hosting{guarded: make(chan struct{}, maxGuarded), Listener: l, config: &tls.Config{Certificates: []tls.Certificate{cert}}, pool: pool}
 	if change != nil {
 		change(s.config)
 	}
@@ -151,7 +153,7 @@ func spliceFrom(t *testing.T, s *hosting, inner netip.Addr, hosts hostSet) *spli
 	out := &splicing{}
 	at := netip.AddrPortFrom(firstAddress, tlsPort)
 	out.to.Store(&at)
-	out.splice = startSplice(l.(*net.TCPListener), inner, hosts,
+	out.splice = startSplice(l.(*net.TCPListener), inner, hosts, s.guarded,
 		func(*net.TCPConn) (netip.AddrPort, error) { return *out.to.Load(), nil },
 		func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) {
 			if dialling := out.dialling.Load(); dialling != nil {
@@ -280,10 +282,18 @@ func TestWhatTheRouteDoesNotHoldReachesNoServer(t *testing.T) {
 	s := spliceTo(t, server, named(map[string]netip.Addr{"allowed.test": firstAddress, "second.test": secondAddress}))
 	refused := func(s *splicing, why string, stream []byte) {
 		t.Helper()
-		c := s.connect(t)
-		if _, err := c.Write(stream); err != nil {
+		// One refused as it is taken may be reset before it is whole here.
+		dialled, err := net.Dial("tcp4", s.listener.Addr().String())
+		if errors.Is(err, unix.ECONNRESET) {
+			return
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
+		defer dialled.Close()
+		c := dialled.(*net.TCPConn)
+		_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+		_, _ = c.Write(stream)
 		_ = c.CloseWrite()
 		if got, _ := io.ReadAll(c); len(got) != 0 && !bytes.Equal(got, unrecognizedName) {
 			t.Errorf("%s was answered %q", why, got)
@@ -356,8 +366,11 @@ func TestASecondClientHelloIsForTheFirstsName(t *testing.T) {
 	before := len(server.bytes())
 	conn := s.connect(t)
 	// Sent at once, before the server's answer says that it asks again.
+	// Its records are of TLS 1.2's version, as the server holds every record
+	// after the first hello's to.
 	second := inRecords(hello(asks("other.test")), 512)
-	if _, err := conn.Write(join(first.records, record(recordChangeCipherSpec, []byte{1}), second)); err != nil {
+	second[2] = 3
+	if _, err := conn.Write(join(first.records, []byte{recordChangeCipherSpec, 3, 3, 0, 1, 1}, second)); err != nil {
 		t.Fatal(err)
 	}
 	if read, asked, err := readServerHello(conn); err != nil || !asked {
@@ -453,7 +466,7 @@ func TestAStoppedSpliceLeavesNothing(t *testing.T) {
 }
 
 // A client that says nothing is let go once its time is up, and one past the
-// route's bound at once.
+// route's bound, or past every route's together, at once.
 func TestASilentClientIsLetGo(t *testing.T) {
 	server := hostNames(t, nil)
 	s := spliceTo(t, server, named(map[string]netip.Addr{"allowed.test": firstAddress}))
@@ -462,9 +475,25 @@ func TestASilentClientIsLetGo(t *testing.T) {
 	for i := range silent {
 		silent[i] = s.connect(t)
 	}
-	past := s.connect(t)
-	if _, err := io.ReadAll(past); err == nil || time.Since(began) >= helloTimeout {
-		t.Errorf("a connection past the bound ended with %v after %s", err, time.Since(began))
+	turnedAway := func(what string, s *splicing) {
+		t.Helper()
+		past, err := net.Dial("tcp4", s.listener.Addr().String())
+		if err == nil {
+			defer past.Close()
+			_, err = io.ReadAll(past)
+		}
+		if !errors.Is(err, unix.ECONNRESET) || time.Since(began) >= helloTimeout {
+			t.Errorf("a connection past %s ended with %v after %s", what, err, time.Since(began))
+		}
+	}
+	turnedAway("the route's bound", s)
+	another := spliceTo(t, server, named(map[string]netip.Addr{"allowed.test": firstAddress}))
+	for len(server.guarded) < cap(server.guarded) {
+		server.guarded <- struct{}{}
+	}
+	turnedAway("every route's bound", another)
+	for range maxGuarded - maxSpliced {
+		<-server.guarded
 	}
 	for _, c := range silent {
 		if _, err := io.ReadAll(c); err == nil {

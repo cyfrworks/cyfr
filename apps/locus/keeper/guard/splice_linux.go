@@ -35,9 +35,10 @@ import (
 const (
 	// tlsPort is the one port a route of reach hosts reaches.
 	tlsPort = 443
-	// maxSpliced bounds one route's connections at once; one past it is
-	// reset.
-	maxSpliced = 256
+	// maxSpliced bounds one route's connections at once, and maxGuarded
+	// every route's together; one past either is reset.
+	maxSpliced = 96
+	maxGuarded = 240
 	// helloTimeout bounds a client's ClientHello, dialBound the connection
 	// to the server, and answerTimeout the server's answer, a second
 	// ClientHello it asks for included.
@@ -47,12 +48,19 @@ const (
 	// halfClosedBound bounds what one side still sends once the other has
 	// ended.
 	halfClosedBound = 5 * time.Minute
-	// serverBuffer and clientBuffer bound what the kernel holds of a
-	// connection either way, on the server's side, whose window is the
-	// connection's speed over distance, and on the route's: the guard's
-	// memory is one bound for every route.
-	serverBuffer = 512 << 10
-	clientBuffer = 128 << 10
+	// What a connection holds of the guard's memory is bounded, since that
+	// is one bound for every route and a program may read nothing of what it
+	// asked for: serverWindow is what may come of a server before its program
+	// reads it, and so a connection's speed over distance, serverBuffer what
+	// may wait to go there, routeBuffer either way on the route, a link of
+	// this machine's, and copyBuffer the guard's own each way. The kernel
+	// counts twice what a socket's buffer is set to, so a connection stalled
+	// both ways holds 800 KiB, and maxGuarded of them 188 MiB, of the 256
+	// the guard's container is given.
+	serverWindow = 256 << 10
+	serverBuffer = 64 << 10
+	routeBuffer  = 32 << 10
+	copyBuffer   = 16 << 10
 )
 
 // hostSet is what a route's connections are passed to: every host, or each
@@ -90,6 +98,8 @@ type splice struct {
 	listener *net.TCPListener
 	// inner is the one address a connection comes from.
 	inner netip.Addr
+	// guarded holds a place of every route's connection at once (maxGuarded).
+	guarded chan struct{}
 	// dialled answers where a connection was made to before it came here,
 	// and dial makes the server's; tests stand in for both.
 	dialled func(*net.TCPConn) (netip.AddrPort, error)
@@ -123,27 +133,27 @@ type spliced struct {
 
 // spliceRoute listens for r's connections on its guard's end, on a port the
 // kernel picks, which r's rules then name.
-func spliceRoute(r *route, hosts hostSet) (*splice, error) {
+func spliceRoute(r *route, hosts hostSet, guarded chan struct{}) (*splice, error) {
 	config := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
 		return onDescriptor(raw, func(fd int) error {
 			if err := unix.BindToDevice(fd, outerName(r.slot)); err != nil {
 				return err
 			}
-			return buffers(fd, clientBuffer)
+			return buffers(fd, routeBuffer, routeBuffer)
 		})
 	}}
 	l, err := config.Listen(context.Background(), "tcp4", netip.AddrPortFrom(r.gateway, 0).String())
 	if err != nil {
 		return nil, err
 	}
-	return startSplice(l.(*net.TCPListener), r.inner, hosts, dialledAddress, dialServer), nil
+	return startSplice(l.(*net.TCPListener), r.inner, hosts, guarded, dialledAddress, dialServer), nil
 }
 
 // startSplice passes the connections l takes until stopped; l is the
 // splice's to close.
-func startSplice(l *net.TCPListener, inner netip.Addr, hosts hostSet, dialled func(*net.TCPConn) (netip.AddrPort, error),
-	dial func(context.Context, netip.AddrPort) (*net.TCPConn, error)) *splice {
-	s := &splice{listener: l, inner: inner, hosts: hosts, dialled: dialled, dial: dial, open: map[*spliced]bool{}}
+func startSplice(l *net.TCPListener, inner netip.Addr, hosts hostSet, guarded chan struct{},
+	dialled func(*net.TCPConn) (netip.AddrPort, error), dial func(context.Context, netip.AddrPort) (*net.TCPConn, error)) *splice {
+	s := &splice{listener: l, inner: inner, hosts: hosts, guarded: guarded, dialled: dialled, dial: dial, open: map[*spliced]bool{}}
 	s.ctx, s.end = context.WithCancel(context.Background())
 	s.wg.Add(1)
 	go s.accept()
@@ -162,16 +172,14 @@ func onDescriptor(raw syscall.RawConn, f func(fd int) error) error {
 	return err
 }
 
-// buffers bounds the socket fd's two buffers to size, past the namespace's
-// own bound where the guard may.
-func buffers(fd, size int) error {
-	for _, option := range [][2]int{{unix.SO_RCVBUF, unix.SO_RCVBUFFORCE}, {unix.SO_SNDBUF, unix.SO_SNDBUFFORCE}} {
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, option[0], size); err != nil {
-			return err
-		}
-		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, option[1], size)
+// buffers bounds what the kernel holds of what the socket fd receives and
+// sends, the first past the namespace's own bound where the guard may.
+func buffers(fd, receives, sends int) error {
+	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, receives); err != nil {
+		return err
 	}
-	return nil
+	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, receives)
+	return unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, sends)
 }
 
 // dialledAddress is the address and port c was made to before the route's
@@ -198,7 +206,7 @@ func dialledAddress(c *net.TCPConn) (netip.AddrPort, error) {
 // rules its processes are held to (CYFR_GUARD).
 func dialServer(ctx context.Context, to netip.AddrPort) (*net.TCPConn, error) {
 	d := net.Dialer{Timeout: dialBound, Control: func(_, _ string, raw syscall.RawConn) error {
-		return onDescriptor(raw, func(fd int) error { return buffers(fd, serverBuffer) })
+		return onDescriptor(raw, func(fd int) error { return buffers(fd, serverWindow, serverBuffer) })
 	}}
 	c, err := d.DialContext(ctx, "tcp4", to.String())
 	if err != nil {
@@ -268,9 +276,13 @@ func (s *splice) accept() {
 				continue
 			}
 		}
-		select {
-		case busy <- struct{}{}:
-		default:
+		if !placed(busy) {
+			s.refused.Add(1)
+			reset(client)
+			continue
+		}
+		if !placed(s.guarded) {
+			<-busy
 			s.refused.Add(1)
 			reset(client)
 			continue
@@ -278,9 +290,19 @@ func (s *splice) accept() {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			defer func() { <-busy }()
+			defer func() { <-s.guarded; <-busy }()
 			s.serve(client)
 		}()
+	}
+}
+
+// placed takes a place of places, or answers false where none is free.
+func placed(places chan struct{}) bool {
+	select {
+	case places <- struct{}{}:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -453,9 +475,11 @@ func relay(client, server *net.TCPConn, hello clientHello) error {
 	return <-sides
 }
 
-// pass copies from's bytes to to until from ends, then ends to's side.
+// pass copies from's bytes to to until from ends, then ends to's side. It
+// copies through a buffer of its own: a TCP connection's own copy goes
+// through a kernel pipe that may hold 1 MiB of what is not read.
 func pass(to, from *net.TCPConn) error {
-	if _, err := io.Copy(to, from); err != nil {
+	if _, err := io.CopyBuffer(struct{ io.Writer }{to}, struct{ io.Reader }{from}, make([]byte, copyBuffer)); err != nil {
 		return err
 	}
 	return to.CloseWrite()
