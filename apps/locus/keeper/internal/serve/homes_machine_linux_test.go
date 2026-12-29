@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -465,6 +466,53 @@ func TestNothingOfAVMGoesOnOnceItsEndBegan(t *testing.T) {
 				t.Errorf("it went on: %q", steps)
 			}
 		})
+	}
+}
+
+// A VM whose home becomes unknown as it goes to sleep does not go on where its
+// sleep is called off, however far that had come and however late its VMM is
+// killed: neither its processors, nor the programs its guest holds. One whose
+// sleep is called off before its disk was synced beneath them ends in order.
+func TestAVMThatGoesToSleepDoesNotGoOnOnceItsHomeIsUnknown(t *testing.T) {
+	for at, unsynced := range map[string]error{
+		"rest hold": nil, "rest streams": errors.New("they do not agree"), "rest stand": nil, "snapshot": nil,
+	} {
+		for how, change := range unknowns {
+			t.Run(at+", "+how, func(t *testing.T) {
+				k, folder := homedSleepKeeper(t)
+				f, _ := k.waits(t, "ath_a")
+				var once sync.Once
+				f.set(func(f *fakeVM) {
+					f.killGate = make(chan struct{})
+					f.on = func(what string) error {
+						if what == at {
+							once.Do(func() {
+								change(t, folder)
+								k.s.endUnknown()
+								time.AfterFunc(300*time.Millisecond, func() { close(f.killGate) })
+							})
+							return unsynced
+						}
+						return nil
+					}
+				})
+				moveClock(t, admission.SleepAfter)
+				k.s.admitTick()
+				k.forgotten(t, 1)
+				for _, step := range f.steps() {
+					if step == "go" || strings.HasPrefix(step, "rest go") {
+						t.Errorf("it went on: %q", f.steps())
+						break
+					}
+				}
+				if how := f.HowEnded(); (how == vm.EndAcknowledged) != (unsynced != nil) {
+					t.Errorf("it ended %s", how)
+				}
+				if strings.Contains(k.log.String(), "a person's VM sleeps") {
+					t.Error("it slept")
+				}
+			})
+		}
 	}
 }
 

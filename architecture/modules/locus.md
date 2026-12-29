@@ -77,7 +77,7 @@ One goroutine per VM takes it to sleep and back (`internal/serve/machine_sleep_l
 5. The record takes the next sequence, the manifest is published whole or not at all, and the record then says it may be resumed.
 6. The VMM is asked to end by `SIGTERM`, and counts as a saved one only if that is what ended it. It is reaped, its route and group go, and the ledger lets its room go.
 
-**Work that comes first wins.** So does the VM's end, which waits from step 4 on until what was written is whole or gone, so no VM is released with a checkpoint left behind. A VMM that ended by itself, and not as the keeper ended it to sleep, is such an end. Before step 6 it has the VM go on as it was, from whichever step it reached. A step that fails does the same, and that VM is not tried again until it has had work: until then its programs are asked to end where their room is needed. A guest that held its programs and does not confirm that they go on ends its VM.
+**Work that comes first wins.** So does the VM's end, which waits from step 4 on until what was written is whole or gone, so no VM is released with a checkpoint left behind. A VMM that ended by itself, and not as the keeper ended it to sleep, is such an end. Before step 6 work has the VM go on as it was, from whichever step it reached; the VM's end lets nothing of it go on. A step that fails has it go on too, and that VM is not tried again until it has had work: until then its programs are asked to end where their room is needed. A guest that held its programs and does not confirm that they go on ends its VM.
 
 A session's streams to its role stay open while its VM sleeps. The session is told nothing.
 

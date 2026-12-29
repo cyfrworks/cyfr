@@ -124,9 +124,10 @@ type rester struct {
 	line *memoryLine
 	checkpointed
 	// asked says the guest was asked to hold its programs, held that it said it
-	// does, paused that its processors were stopped, and written that its state
-	// was asked to be written, which ends its connections.
-	asked, held, paused, written bool
+	// does, stood that its disk was synced and frozen beneath them, paused that
+	// its processors were stopped, and written that its state was asked to be
+	// written, which ends its connections.
+	asked, held, stood, paused, written bool
 	// handed is the VM's handing while it is this one's (takeOver).
 	handed chan struct{}
 	// bytes is what the VM takes to run again.
@@ -265,6 +266,12 @@ func (r *rester) sleep() *memoryLine {
 		r.handBack()
 		s.mu.Unlock()
 		if err := r.undo(); err != nil {
+			if errors.Is(err, errEndBegan) && !r.stood && s.isEnding(m) {
+				// Its programs are held for good. What they wrote may not all be
+				// on its disk, and its guest's keeper still runs: the end it was
+				// asked for sees to that, within its own bound.
+				return r.line
+			}
 			r.line.close()
 			s.loseMachine(m, fmt.Sprintf("it does not run on where it was not put to sleep: %v", err))
 			return nil
@@ -368,6 +375,7 @@ func (r *rester) save(ctx context.Context) error {
 	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskStand, ID: r.rest}, time.Now().Add(quietWait)); err != nil {
 		return err
 	}
+	r.stood = true
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -418,6 +426,14 @@ func (s *server) goesOn(m *machine) error {
 		return errEndBegan
 	}
 	return nil
+}
+
+// isEnding is whether m's end was asked of it, or its VMM's kill, by what sees
+// to that end.
+func (s *server) isEnding(m *machine) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return m.ending
 }
 
 // handBack lets the VM's end go on where it waited; s.mu is held.
@@ -564,7 +580,8 @@ func (r *rester) end() bool {
 	return true
 }
 
-// undo has the VM go on that was not put to sleep, from however far it came.
+// undo has the VM go on that was not put to sleep, from however far it came,
+// unless its end has begun: nothing of it goes on then.
 func (r *rester) undo() error {
 	s, m, g := r.s, r.m, r.t.vm
 	select {
@@ -576,7 +593,14 @@ func (r *rester) undo() error {
 		// A VMM still writing past its time answers once it has written.
 		ctx, done := context.WithTimeout(context.Background(), writeWait)
 		defer done()
-		for err := g.Go(ctx); err != nil; err = g.Go(ctx) {
+		for {
+			if err := s.goesOn(m); err != nil {
+				return err
+			}
+			err := g.Go(ctx)
+			if err == nil {
+				break
+			}
 			select {
 			case <-ctx.Done():
 				return err
@@ -596,6 +620,9 @@ func (r *rester) undo() error {
 			return err
 		}
 		defer rest.Close()
+		if err := s.goesOn(m); err != nil {
+			return err
+		}
 		// One that never held its programs, or let all of them go on itself,
 		// knows of no such rest. Any other that does not say they go on may
 		// hold them for good.
