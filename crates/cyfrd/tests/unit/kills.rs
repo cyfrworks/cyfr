@@ -320,7 +320,7 @@ fn rows(place: &Place, of: &str) -> usize {
 }
 
 /// How much everybody has of a release by now: of its entries, and of what it
-/// ships of Aqua.
+/// tells their Aqua.
 fn brought(place: &Place) -> [usize; 2] {
     ["compendium_versions", "aqua_crew_revisions"].map(|of| rows(place, of))
 }
@@ -355,19 +355,10 @@ fn everybody_has_it(place: &Place, many: u8) {
 #[tokio::test]
 async fn a_release_reaches_everybody_though_each_start_is_killed_before_it_has() {
     const MANY: u8 = 12;
-    // Two athanors' entries, and some of a third's.
-    const FILES: usize = 2 * compendium::SHIPPED.len() + 5;
+    // One athanor's entries, and some of a second's.
+    const FILES: usize = compendium::SHIPPED.len() + 5;
     let (place, seed) = (Place::new(), Place::new());
     let shipped = crate::opening::tests::releases(&seed.0, &[]);
-    // An athanor has the whole of what is told of Aqua or none of it, so that
-    // is to be less than a start has time for: of its scroll, three skills.
-    for skill in std::fs::read_dir(shipped.join("aqua/scrolls/cyfr/skills")).unwrap() {
-        let skill = skill.unwrap();
-        let kept = ["builder", "packs", "planner"];
-        if !kept.iter().any(|it| skill.file_name() == **it) {
-            std::fs::remove_dir_all(skill.path()).unwrap();
-        }
-    }
     place.describes(&[("seed", &shipped)]);
     peopled(&place, MANY).await;
     let _teller = Teller::new(&place.at("run/teller.sock"), Does::Greet);

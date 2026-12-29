@@ -108,7 +108,9 @@ async fn with_a_tincture() -> Home {
 #[tokio::test]
 async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
     let home = with_a_tincture().await;
-    let reagents: Vec<_> = shipped_names().collect();
+    let of_kind =
+        |kind: &str| -> Vec<_> { shipped_names().filter(|it| it.starts_with(kind)).collect() };
+    let (reagents, shipped) = (of_kind("r:"), of_kind("s:"));
     let tincture = "t:local.weather-lookup".to_owned();
     let all: Vec<_> = shipped_names().chain([tincture]).collect();
     assert_eq!(search(&home, None, None).await, all);
@@ -117,13 +119,13 @@ async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
         ["t:local.weather-lookup"]
     );
     assert_eq!(search(&home, None, Some(Kind::Reagent)).await, reagents);
-    assert!(search(&home, None, Some(Kind::Scroll)).await.is_empty());
+    assert_eq!(search(&home, None, Some(Kind::Scroll)).await, shipped);
     let named = entry("s:local.pack:1.0.0");
     let root = crate::seed::scroll("pack", "1.0.0", &[("SKILL.md", b"a")]);
     let pack = Shipped::read(&root, &named).unwrap();
     assert_eq!(home.fill(athanor_of(me()), &[pack]).await, Ok(1));
     let scrolls = search(&home, None, Some(Kind::Scroll)).await;
-    assert_eq!(scrolls, ["s:local.pack"]);
+    assert_eq!(scrolls, ["s:local.cyfr", "s:local.pack"]);
     assert_eq!(search(&home, None, Some(Kind::Reagent)).await, reagents);
     assert!(
         search(&home, Some("weather"), Some(Kind::Reagent))

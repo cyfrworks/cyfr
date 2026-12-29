@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{
-    AthanorTx, Delivery, Lane, ReadTx, Record, Row, ScopedRead, Store, StoreError, WriteTx,
+    AthanorTx, Delivery, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Store, StoreError,
+    WriteTx,
 };
 use prima::canvas::Pointing;
 use prima::task::BoxFuture;
@@ -22,15 +23,14 @@ use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 use canvas::Canvas;
 
 use crate::Aqua;
-pub use crate::consumers::NoSeed;
+use crate::Crew;
 use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
     MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
     ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
     ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
-use crate::{Crew, SeedFile};
+use crate::tables::{AquaTables, CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
 
 /// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
 pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
@@ -45,7 +45,7 @@ pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
 /// Hands the consumer `name` of `aqua` the next record it is owed, as the
 /// home does when it is open, and answers what came of it.
 pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
-    crate::consumers::deliver(&aqua.engine, aqua.seeder.clone(), name).await
+    crate::consumers::deliver(&aqua.engine, aqua.shipped.clone(), name).await
 }
 
 /// Takes over every turn of `aqua`'s home that goes on and that nobody
@@ -177,27 +177,80 @@ pub fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusa
     Crew::changes_rules(rows, text)
 }
 
-/// The same of a file of their packs, or of one that is new.
-pub fn changes_file(rows: &AthanorTx<'_, '_>, file: SeedFile) -> Result<u64, Refusal> {
-    Crew::changes_file(rows, file, false)
+/// Aqua's tables as its first four migrations leave a home, whose crew has
+/// files as well, and the bytes of each.
+enum Older {}
+
+impl arca::Domain for Older {
+    const PREFIX: &'static str = "aqua_";
+    const AFTER: &'static [&'static str] = <AquaTables as arca::Domain>::AFTER;
+    const MIGRATIONS: &'static [arca::Migration] = &[];
+    const TABLES: &'static [arca::Table] = <AquaTables as arca::Domain>::TABLES;
+    const BLOBS: &'static [arca::BlobColumn] = &[arca::BlobColumn {
+        table: "aqua_crew_revisions",
+        digest: "digest",
+        holder: "holder",
+    }];
+    const SEARCH: &'static [arca::SearchIndex] = &[];
 }
 
-/// Has them retire a file of their packs, which stays what `file` is.
-pub fn retires_file(rows: &AthanorTx<'_, '_>, file: SeedFile) -> Result<u64, Refusal> {
-    Crew::changes_file(rows, file, true)
+arca::statements! { Older;
+    ADD_FILE = insert aqua_crew (name, kind, revision, retired, shipped, at);
+    ADD_BYTES = insert aqua_crew_revisions (name, revision, digest, holder, size, content, at);
 }
 
-/// Of the soul, the rules and each file there ever was, by its name: how many
-/// revisions were written of it, and whether it is retired.
-pub fn written(rows: &impl ScopedRead) -> Result<BTreeMap<String, (u64, bool)>, Refusal> {
-    Crew::written(rows)
+/// This crate's domain as those migrations leave it.
+pub fn older() -> arca::DomainSpec {
+    let now = crate::DOMAIN;
+    arca::DomainSpec {
+        migrations: &now.migrations[..4],
+        blobs: [now.blobs, <Older as arca::Domain>::BLOBS].concat().leak(),
+        statements: [now.statements, <Older as arca::Statements>::ALL]
+            .concat()
+            .leak(),
+        ..now
+    }
+}
+
+/// Keeps what is `staged` as the file `path` of the crew, as a home of those
+/// tables did.
+pub fn keeps_file(
+    rows: &AthanorTx<'_, '_>,
+    path: &str,
+    (staged, charge): (arca::StagedBlob, arca::Charge),
+) -> Result<(), Refusal> {
+    let (name, held_by) = (format!("files/{path}"), format!("aqua.crew:files/{path}:1"));
+    let digest = staged.blob().digest.to_string();
+    let (name, digest) = (arca::Value::Text(&name), arca::Value::Text(&digest));
+    let at = arca::Value::Integer(1);
+    let file = [
+        ("name", name),
+        ("kind", arca::Value::Text("file")),
+        ("revision", arca::Value::Integer(1)),
+        ("retired", arca::Value::Integer(0)),
+        ("shipped", digest),
+        ("at", at),
+    ];
+    rows.run(ADD_FILE, file)?;
+    let bytes = [
+        ("name", name),
+        ("revision", arca::Value::Integer(1)),
+        ("digest", digest),
+        ("holder", arca::Value::Text(&held_by)),
+        ("size", crate::tables::integer(staged.blob().size)),
+        ("content", digest),
+        ("at", at),
+    ];
+    rows.run(ADD_BYTES, bytes)?;
+    rows.publish_blob(staged, arca::HolderId(held_by), charge)?;
+    Ok(())
 }
 
 /// One of the crew at a revision: how it stands among what was shipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stands {
     pub revision: u64,
-    /// What it is told, or the digest of a file.
+    /// What it is told.
     pub content: String,
     /// Whether it is as a release brought it.
     pub is_shipped: bool,
@@ -205,26 +258,24 @@ pub struct Stands {
     pub offered: Option<String>,
 }
 
-/// How `name` stands: the soul, the rules, a member, or `files/` and the
-/// path of a file.
+/// How `name` stands: the soul, the rules or a member.
 pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refusal> {
     let name = arca::Value::Text(name);
     let Some(row) = rows.one::<_, CrewRow>(CREW_ONE, [("name", name)])? else {
         return Ok(None);
     };
     let offered: Option<OfferedRow> = rows.one(CREW_ONE, [("name", name)])?;
-    let content = |row: CrewRow| row.text.or(row.digest).unwrap_or_default();
     let offered = match offered.and_then(|it| it.0) {
         Some(at) => {
             let at = [("name", name), ("revision", arca::Value::Integer(at))];
-            rows.one::<_, CrewRow>(CREW_AT, at)?.map(content)
+            rows.one::<_, CrewRow>(CREW_AT, at)?.map(|row| row.text)
         }
         None => None,
     };
     Ok(Some(Stands {
         revision: row.revision,
         is_shipped: row.shipped.as_ref() == Some(&row.content),
-        content: content(row),
+        content: row.text,
         offered,
     }))
 }

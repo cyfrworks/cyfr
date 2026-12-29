@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What Opus answers for the crates below it, and what it asks of the one
-//! above.
+//! What Opus answers for the crates below it, and what it asks of the home it
+//! is in.
 
 use std::net::{IpAddr, SocketAddr};
 
-use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
+use arca::AthanorRead;
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Generation, Refusal, RunId, ScopeSet};
@@ -61,25 +61,6 @@ pub trait OutwardHttp: Send + Sync {
     /// refusal of class `uncertain` says that it may have left, and any other
     /// that it did not.
     fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
-}
-
-/// Files a program session sees and cannot change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackMount {
-    /// Where the session finds it.
-    pub path: String,
-    pub blob: BlobRef,
-}
-
-/// The packs of a session's person. Aqua implements it.
-pub trait PackSource: Send + Sync {
-    /// Reads in the transaction Opus holds. The grant is that transaction's
-    /// own: a person's id opens nothing.
-    fn packs<'x>(
-        &self,
-        tx: &ReadTx<'x>,
-        grant: &AthanorGrant<'x>,
-    ) -> Result<Vec<PackMount>, Refusal>;
 }
 
 /// Which attempt of each run is open, and what else goes on for a person by

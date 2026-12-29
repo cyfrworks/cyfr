@@ -45,9 +45,9 @@ use opus::ops::{
     ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
     ProgramUpdate, program::Written,
 };
+use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
-use opus::testkit::{NoPacks, Outside};
-use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
+use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::task::{BoxFuture, Canceller, Computing, Tasks, Work};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
@@ -143,6 +143,7 @@ impl Tasks for Started {
 /// A home whose people run programs.
 struct Home {
     sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     backends: FakeBackends,
     /// What the home speaks to it with.
@@ -176,14 +177,9 @@ fn endpoint(backends: BackendsEndpoint) -> LocusEndpoint {
 impl Home {
     /// One whose Gate lets everybody in and asks nobody to sign.
     async fn open() -> Self {
-        Self::with(Arc::new(NoPacks)).await
-    }
-
-    /// The same, whose people have these packs.
-    async fn with(packs: Arc<dyn PackSource>) -> Self {
         let backends = FakeBackends::serve().await;
         let at = backends.endpoint();
-        Self::of((backends, at), packs, None, |parts| {
+        Self::of((backends, at), None, |parts| {
             (AllowGate::default().sanctum(parts), None)
         })
     }
@@ -194,7 +190,7 @@ impl Home {
         let backends = FakeBackends::serve().await;
         let at = backends.endpoint();
         let teller = Some(Teller::serve());
-        let home = Self::of((backends, at), Arc::new(NoPacks), teller, |parts| {
+        let home = Self::of((backends, at), teller, |parts| {
             (LiveGate.sanctum(parts), None)
         });
         home.signed_in().await
@@ -203,7 +199,7 @@ impl Home {
     /// The home in `folder`, made there if there is none, whose service is at
     /// `at`. It decides as a home does.
     async fn within(folder: &Path, backends: FakeBackends, at: BackendsEndpoint) -> Self {
-        let home = Self::of((backends, at), Arc::new(NoPacks), None, |parts| {
+        let home = Self::of((backends, at), None, |parts| {
             let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
             let base = Foundation::new(opening.store, opening.cap);
             (base.open(parts.ports()), Some(opening.lease))
@@ -225,7 +221,6 @@ impl Home {
 
     fn of(
         (backends, at): (FakeBackends, BackendsEndpoint),
-        packs: Arc<dyn PackSource>,
         teller: Option<Teller>,
         gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
     ) -> Self {
@@ -251,12 +246,12 @@ impl Home {
         let sanctum = Arc::new(sanctum);
         let builds = Arc::new(FakeBuilds::default());
         let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+        let compendium = Arc::new(compendium);
         let locus = Arc::new(LocusClient::new(Some(endpoint(at))));
         let opus = Opus::new(
             sanctum.clone(),
-            Arc::new(compendium),
+            compendium.clone(),
             locus.clone(),
-            packs,
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
@@ -264,6 +259,7 @@ impl Home {
         let me = people().seated[0];
         Self {
             sanctum,
+            compendium,
             opus: Arc::new(opus),
             backends,
             locus,

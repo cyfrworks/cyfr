@@ -7,13 +7,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Where they are, and those of the root.
+/// Where they are, and those that stand by themselves.
 const FOLDERS: [&str; 4] = ["architecture", "contracts", "crates", "web/prism"];
 const PAPERS: [&str; 4] = [
     "CONTRIBUTING.md",
     "FAIR_SOURCE.md",
     "README.md",
-    "reagent-guide.md",
+    "seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md",
 ];
 
 const MADE: [&str; 4] = ["target", "node_modules", "dist", "data"];

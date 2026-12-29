@@ -414,6 +414,68 @@ test("a list refusal stays with that list, and Retry reads it again", async () =
   assert.deepEqual([message.textContent, retry.hidden, installed.classed("row").length], ["", true, 2]);
 });
 
+test("each entry is called what it is, and scrolls are found by their kind", async () => {
+  const found = ["r:local.http", "s:local.cyfr", "t:local.kanban"].map((entry) => ({ entry, active: "1.0.0", description: "One.", origin: "seed" }));
+  const { ground: on, kernel } = await ground({ "entry.search": ({ kind }: Json) => ({ entries: { more: false, entries: found.filter(({ entry }) => !kind || entry[0] === kind[0]) } }) });
+  const made = await shown(entries(on));
+  const installed = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Installed entries") as Page;
+  const listed = () => installed.classed("row").map((row) => [row.classed("mono")[0]?.textContent, row.classed("pill")[0]?.textContent]);
+  assert.deepEqual(listed(), [["r:local.http", "Reagent"], ["s:local.cyfr", "Scroll"], ["t:local.kanban", "Tincture"]]);
+
+  const kind = installed.tagged("select")[0] as Page;
+  assert.deepEqual(kind.tagged("option").map((option) => option.textContent), ["All kinds", "Tinctures", "Reagents", "Scrolls"]);
+  kind.value = "scroll";
+  kind.dispatch("change");
+  await settle();
+  assert.deepEqual(kernel.asked("entry.search"), [{}, { kind: "scroll" }]);
+  assert.deepEqual(listed(), [["s:local.cyfr", "Scroll"]]);
+});
+
+test("an entry in use is switched off, and a scroll has no defaults to change and nothing to run", async () => {
+  const defaults = "Change its defaults";
+  for (const [named, has, not] of [
+    ["r:local.http", [defaults, "Run"], []],
+    ["t:local.weather-lookup", [defaults], ["Run"]],
+    ["s:local.cyfr", [], [defaults, "Run"]],
+  ] as [string, string[], string[]][]) {
+    let active: string | undefined = "0.5.0";
+    const { ground: on, kernel } = await ground({
+      "entry.inspect": (args: Json) => {
+        const { entry: held } = reads("entry.inspect", args) as Json;
+        return { entry: { ...held, active } };
+      },
+      "entry.deactivate": ({ entry }: Json) => ((active = undefined), { deactivated: { entry } }),
+    });
+    const made = await shown(entry(on, named));
+    for (const title of has) assert.ok(form(made, title), `${named}: ${title}`);
+    for (const title of not) assert.equal(form(made, title), undefined, `${named}: ${title}`);
+    assert.equal(made.textContent.includes("Show its functions"), named.startsWith("r:"), named);
+
+    // It says what is lost before it is done, and either way out of that does nothing.
+    const off = form(made, "Switch this off");
+    const said = off.classed("quiet")[0]?.textContent ?? "";
+    assert.match(said, /approval to activate it is forgotten for good/);
+    assert.match(said, /no release changes it by itself/);
+    off.setAttribute("open", "");
+    off.button("Cancel").click();
+    assert.equal(off.getAttribute("open"), null);
+    off.setAttribute("open", "");
+    off.dispatch("keydown", { key: "Escape", stopPropagation: () => {} });
+    assert.equal(off.getAttribute("open"), null);
+    await settle();
+    assert.deepEqual([kernel.asked("entry.deactivate"), active], [[], "0.5.0"]);
+
+    off.setAttribute("open", "");
+    off.button("Switch this off").click();
+    await settle();
+    assert.deepEqual(kernel.asked("entry.deactivate"), [{ entry: named }]);
+    // It is read again, and what is off is switched off no more.
+    assert.equal(kernel.asked("entry.inspect").length, 2);
+    assert.equal(form(made, "Switch this off"), undefined);
+    assert.equal(form(made, defaults), undefined);
+  }
+});
+
 test("a form announces its own error and Cancel or Escape returns focus to its summary", async () => {
   const { ground: on, kernel } = await ground();
   const title = "Get an entry from a registry";

@@ -227,14 +227,14 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Home {
     let sanctum = Arc::new(base.open(Ports {
         catalog:   gen::catalog(),                              // the generated table of operations and streams the Gate admits
         entries:   Arc::new(compendium::ports::Facts),          // reads through the transaction it is handed
-        tools:     Arc::new(opus::ports::ToolTable),            // the same, as is `Packs` below
+        tools:     Arc::new(opus::ports::ToolTable),            // the same
         fences:    Arc::new(OwnersFences),                      // opus::ports::Fences and aqua::ports::Fences
         handlers:  Arc::new(sending),
         directory: Arc::new(PinnedDirectory::new(&d.directory)),
         custody, tasks: tasks.clone(),
     }));
     let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), quota.clone()));
-    let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, Arc::new(aqua::ports::Packs), quota.clone()));
+    let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, quota.clone()));
     let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), Arc::new(CaptureBridge)));

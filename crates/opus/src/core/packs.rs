@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A person's packs as they are handed to Locus: which files make a set, the
-//! name a set has, and the archive its copy there is put by
-//! (`keeper_protocol.json`).
+//! A person's scrolls as they are handed to Locus, which calls each a pack:
+//! which files make a set, the name a set has, and the archive its copy there
+//! is put by (`keeper_protocol.json`).
 //!
 //! An archive is a plain ustar. Its first entry is a manifest that says of
 //! each file after it, in their order, what it is held to.
@@ -32,6 +32,8 @@ pub(crate) struct File {
     pub(crate) path: String,
     pub(crate) size: u64,
     pub(crate) digest: Digest,
+    /// Whether it is one that is run by its name.
+    pub(crate) executable: bool,
 }
 
 /// Whether `files` are a set Locus takes: each at a path of its own under a
@@ -72,11 +74,6 @@ pub(crate) fn name(files: &[File]) -> Digest {
     Digest::of(format!("cyfr-packs/v1\n{}", lines.concat()).as_bytes())
 }
 
-/// Whether a file that begins so is one that is run.
-pub(crate) fn is_run(begins: &[u8]) -> bool {
-    begins.starts_with(b"#!")
-}
-
 /// What the manifest says of one file.
 #[derive(Serialize)]
 struct Line<'a> {
@@ -91,14 +88,13 @@ struct Manifest<'a> {
     files: Vec<Line<'a>>,
 }
 
-/// The archive's beginning: its manifest, whole, of each file and whether it
-/// is run.
-pub(crate) fn begins(files: &[(File, bool)]) -> Result<Vec<u8>, serde_json::Error> {
-    let lines = files.iter().map(|(file, is_run)| Line {
+/// The archive's beginning: its manifest, whole, of each file.
+pub(crate) fn begins(files: &[File]) -> Result<Vec<u8>, serde_json::Error> {
+    let lines = files.iter().map(|file| Line {
         size: file.size,
         path: &file.path,
         sha256: file.digest.to_string(),
-        executable: *is_run,
+        executable: file.executable,
     });
     let manifest = serde_json::to_vec(&Manifest {
         files: lines.collect(),
@@ -194,6 +190,7 @@ mod tests {
             path: path.to_owned(),
             size: bytes.len() as u64,
             digest: Digest::of(bytes),
+            executable: false,
         }
     }
 
@@ -225,7 +222,7 @@ mod tests {
         let path = format!("{}/{}", text(&case["pack"]), text(&case["path"]));
         let one = file(&path, data);
         assert!(is_set(std::slice::from_ref(&one)));
-        let mut archive = begins(&[(one, false)]).unwrap();
+        let mut archive = begins(&[one]).unwrap();
         archive.extend(head(&path, data.len() as u64, false));
         archive.extend(data);
         archive.extend(padding(data.len() as u64));
@@ -301,6 +298,5 @@ mod tests {
         assert_eq!(set, name(&[other.clone(), one.clone()]));
         assert_ne!(set, name(std::slice::from_ref(&one)));
         assert_ne!(set, name(&[file("a/y", b"1"), file("a/x", b"2")]));
-        assert!(is_run(b"#!/bin/sh\n") && !is_run(b"# !") && !is_run(b"#"));
     }
 }
