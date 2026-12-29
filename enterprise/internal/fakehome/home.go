@@ -13,6 +13,7 @@
 //	/work, /rest[?next_wake=MS]  it is at work until it rests, and is due then
 //	/hold?ms=N                   after a while
 //	/end?why=WHY                 nothing: it ends as the contract has WHY
+//	/place?ask=JSON              what it is answered where it asks for a place on another node
 //	/reduce                      once something was taken away, and its witness has that
 //	/shout                       nothing, and to its output its caller's body
 //	/teller                      what its teller says of itself too
@@ -606,6 +607,13 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := h.reduces(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		}
+	case r.URL.Path == "/place":
+		said, err := h.places(r.URL.Query().Get("ask"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write(said)
 	case r.URL.Path == "/shout":
 		text, _ := io.ReadAll(r.Body)
 		_, _ = os.Stdout.Write(text)

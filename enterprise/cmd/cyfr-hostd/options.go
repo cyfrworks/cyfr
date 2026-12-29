@@ -51,6 +51,14 @@ type options struct {
 	// locus is the host that the node's is at, empty where homes have none, and
 	// locusDir the folder in which it and they find each other.
 	locus, locusDir string
+	// places is whether homes may be placed on other nodes. kvm is the address at which
+	// other nodes ask this one to run their homes' virtual machines, empty where it runs
+	// none, kvmHost the host at which those homes dial its Locus, kvmMemory how much is
+	// for them, and asleep the folder of those that sleep.
+	places       bool
+	kvm, kvmHost string
+	kvmMemory    int64
+	asleep       string
 	// bucket is the object storage that homes may be kept in, whose name is
 	// empty where there is none. prefix is what is the group's of it, and
 	// credentials the file of the key to it.
@@ -66,6 +74,7 @@ var asks = []string{
 	"directory", "root", "mode", "listen", "tls-certificate", "tls-key", "acme-directory", "acme-email",
 	"cyfrd", "cyfr-teller", "prism", "seed", "most-open", "quiet", "home-memory", "first-user", "last-user",
 	"locus", "locus-dir",
+	"place", "kvm-listen", "kvm-host", "kvm-memory", "kvm-asleep",
 	"replica-bucket", "replica-region", "replica-credentials", "replica-endpoint", "replica-prefix",
 }
 
@@ -126,6 +135,11 @@ func takes(args []string) *taken {
 	flags.IntVar(&o.users.Last, "last-user", o.users.Last, "the last `number` of those users")
 	flags.StringVar(&o.locus, "locus", "", "the `host` that this machine's one Locus is at, which every home has its runs, its builds and its programs in, each by a credential of its own (default: homes have none, and run nothing)")
 	flags.StringVar(&o.locusDir, "locus-dir", "", "the `folder` in which that Locus and the homes find each other, and in which it has what the homes' programs keep: locus.compose.yml gives the Locus each part of it (default: locus in --root)")
+	flags.BoolVar(&o.places, "place", false, "have each home be given a place on whichever node of the group runs virtual machines and has room, of those that this one trusts and was told the address of by 'cyfr-hostd node trust --at' (default: a home has this machine's Locus alone)")
+	flags.StringVar(&o.kvm, "kvm-listen", "", "be such a node: the `address` and port at which the nodes that this one trusts ask it, of the group's own network and of no other (default: this machine runs none of another node's)")
+	flags.StringVar(&o.kvmHost, "kvm-host", "", "with --kvm-listen: the `host` at which the homes of those nodes reach this machine's Locus, at its three ports")
+	flags.Int64Var(&o.kvmMemory, "kvm-memory", 0, "with --kvm-listen: how much memory virtual machines may have in all, in `MiB` (default: all that the machine has free)")
+	flags.StringVar(&o.asleep, "kvm-asleep", "", "with --kvm-listen: the `folder` on this machine in which its Locus keeps virtual machines that sleep, so that they are counted (default: none sleep)")
 	flags.StringVar(&o.bucket.Bucket, "replica-bucket", "", "the S3 `bucket` that the group's nodes keep homes in, those that `cyfr-hostd home replicate` names (default: none is)")
 	flags.StringVar(&o.bucket.Region, "replica-region", "", "the `region` of that bucket")
 	flags.StringVar(&o.credentials, "replica-credentials", "", "the `file` of the key to it, which is root's alone: a line AWS_ACCESS_KEY_ID=... and one AWS_SECRET_ACCESS_KEY=... No home is given it")
@@ -151,6 +165,10 @@ that are typed while it does not run.
 	for _, name := range asks {
 		one := flags.Lookup(name)
 		value, about := flag.UnquoteUsage(one)
+		if is, isFlag := one.Value.(interface{ IsBoolFlag() bool }); isFlag && is.IsBoolFlag() {
+			fmt.Fprintf(&text, "  --%s\n        %s\n", name, about)
+			continue
+		}
 		if one.DefValue != "" && !strings.Contains(about, "(default") {
 			about += " (default " + one.DefValue + ")"
 		}
@@ -217,6 +235,16 @@ func read(args []string, says io.Writer) (options, error) {
 		return refuse("--locus is the address or the name that the node's Locus is at, with no port")
 	case o.locusDir != "" && !filepath.IsAbs(o.locusDir):
 		return refuse("--locus-dir is a path from the root")
+	case o.kvm == "" && (given["kvm-host"] || given["kvm-memory"] || given["kvm-asleep"]):
+		return refuse("--kvm-listen is needed where anything is said of virtual machines")
+	case o.kvm != "" && !isBound(o.kvm):
+		return refuse("--kvm-listen is an address and a port, by their numbers")
+	case o.kvm != "" && (o.locus == "" || !locusdir.IsHost(o.kvmHost)):
+		return refuse("--kvm-listen needs --locus, and --kvm-host: the address or the name at which other machines reach this one's Locus, with no port")
+	case o.kvmMemory < 0 || o.kvmMemory > 1<<30:
+		return refuse("--kvm-memory is not less than nothing")
+	case o.asleep != "" && !filepath.IsAbs(o.asleep):
+		return refuse("--kvm-asleep is a path from the root")
 	case users != nil:
 		return refuse("--first-user and --last-user: " + users.Error())
 	case o.bucket.Bucket == "" && (given["replica-region"] || given["replica-credentials"] || given["replica-endpoint"] || given["replica-prefix"]):
@@ -233,7 +261,7 @@ func read(args []string, says io.Writer) (options, error) {
 	if o.prefix != "" {
 		o.prefix += "/"
 	}
-	o.root, o.host.HomeLimits.Memory = filepath.Clean(o.root), *memory<<20
+	o.root, o.host.HomeLimits.Memory, o.kvmMemory = filepath.Clean(o.root), *memory<<20, o.kvmMemory<<20
 	if o.locusDir != "" {
 		o.locusDir = filepath.Clean(o.locusDir)
 	}
@@ -254,6 +282,12 @@ func isEndpoint(text string) bool {
 	}
 	host, err := netip.ParseAddr(at.Hostname())
 	return at.Scheme == "https" || at.Scheme == "http" && (at.Hostname() == "localhost" || err == nil && host.IsLoopback())
+}
+
+// isBound is whether the text is an address of a machine and a port of it.
+func isBound(text string) bool {
+	_, is := addressOf(text)
+	return is
 }
 
 // addressOf is the address that is listened at, which is every one there is

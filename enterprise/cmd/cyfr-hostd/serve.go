@@ -22,6 +22,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
+	"github.com/cyfrworks/cyfr/enterprise/internal/place"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
 	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
@@ -76,6 +77,11 @@ type hosting struct {
 	group     *replica.Group
 	transfers *transfer.Transfers
 	standbys  *standby.Standbys
+	// locus is the folder in which the node's Locus and the homes find each other, and
+	// pool where homes are placed: on other nodes, or other nodes' on this one. That is
+	// nil of a command's, and of a node that is started with neither.
+	locus *locusdir.Locus
+	pool  *place.Pool
 }
 
 // opens is the homes under the root, once nothing is left running of them.
@@ -102,13 +108,16 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		}
 		o.host.Identities = locus.Identities()
 	}
+	h.locus = locus
 	// Before there is a home that wakes, which is given a credential then.
-	all, err := h.rows.Homes()
-	if err == nil {
-		err = locus.Sweep(all)
+	if err := h.sweeps(o.kvm != ""); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("what the node's Locus knows homes by that are not here: %w", err)
+	if err := place.Hold(h.rows, locus); err != nil {
+		return nil, err
+	}
+	if err := h.joins(o, alone, says); err != nil {
+		return nil, err
 	}
 	// Where homes have no Locus too: they may have had one before.
 	o.host.Locus = locus
@@ -135,6 +144,74 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		}
 	}
 	return h, nil
+}
+
+// sweeps has the node's Locus know no home that is neither this node's nor, where it
+// runs their virtual machines, by the word of another node that is trusted.
+func (h *hosting) sweeps(runs bool) error {
+	var ids []string
+	all, err := h.rows.Homes()
+	for _, home := range all {
+		ids = append(ids, home.ID)
+	}
+	if err == nil && runs {
+		var own operator.Identity
+		var others []store.Credential
+		if own, err = h.Identity(); err == nil {
+			others, err = h.rows.Credentials()
+		}
+		for _, one := range others {
+			if one.Node == own.ID && one.Live {
+				ids = append(ids, one.Home)
+			}
+		}
+	}
+	if err == nil {
+		err = h.locus.Sweep(ids...)
+	}
+	if err != nil {
+		return fmt.Errorf("what the node's Locus knows homes by that are not here: %w", err)
+	}
+	return nil
+}
+
+// kvm is what runs virtual machines on a machine that can, and proc where the kernel
+// says what runs: each the machine's, or a test's.
+var kvm, proc = "/dev/kvm", "/proc"
+
+// joins has the node be one of those that place homes on each other, if it is started
+// as such. None is while a restore is under way on this machine: what is written down
+// of what other nodes heard may be put back.
+func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
+	if alone || os.Getenv(homes.RestoreBar) != "" || !o.places && o.kvm == "" {
+		return nil
+	}
+	own, err := identity.Load(o.root)
+	if err != nil {
+		return err
+	}
+	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost}
+	if o.kvm != "" {
+		machine := &place.Machine{Locus: h.locus, Memory: o.kvmMemory, Asleep: o.asleep, Device: kvm, Proc: proc}
+		if err := machine.Sees(); err != nil {
+			return fmt.Errorf("--kvm-listen: %w", err)
+		}
+		is, err := machine.Measure()
+		if err != nil {
+			return fmt.Errorf("--kvm-listen: what this machine has is not to be measured: %w", err)
+		}
+		if !is.KVM {
+			says.Error("this machine has no KVM, and no home is placed on it", "device", kvm)
+		}
+		config.Gauge = machine
+	}
+	if h.pool, err = place.New(config); err != nil {
+		return err
+	}
+	if o.places {
+		o.host.Pool = h.pool
+	}
+	return nil
 }
 
 // stores has the homes be kept in the object storage that is named, if one is.
@@ -262,10 +339,45 @@ func (h *hosting) Identity() (operator.Identity, error) {
 	return operator.Identity{ID: own.ID(), Key: identity.WritePublic(own.Public())}, nil
 }
 
-func (h *hosting) Nodes() ([]store.Node, error) { return h.rows.Nodes() }
-func (h *hosting) Untrust(id string) error      { return h.rows.Untrust(id) }
+func (h *hosting) Nodes() ([]place.Listed, error) {
+	if h.pool != nil {
+		return h.pool.List()
+	}
+	return place.List(h.rows)
+}
 
-func (h *hosting) Trust(id, key string) error {
+// Untrust has no home of the node's be known to the Locus here either.
+func (h *hosting) Untrust(ctx context.Context, id string) error {
+	if h.pool != nil {
+		return h.pool.Untrust(ctx, id)
+	}
+	if err := h.rows.Untrust(id); err != nil || !h.Alone {
+		return err
+	}
+	return h.sweeps(true)
+}
+
+// errNoPool is of a node that has nothing to do with those that run virtual machines.
+var errNoPool = errors.New("no cyfr-hostd that places homes, or runs virtual machines for other nodes, serves here: `cyfr-hostd serve --place` does the one, and --kvm-listen the other")
+
+func (h *hosting) Drain(ctx context.Context, is bool) error {
+	switch {
+	case h.pool != nil:
+		return h.pool.Drain(ctx, is)
+	case !is:
+		return place.Undrain(h.rows, h.locus)
+	}
+	return errNoPool
+}
+
+func (h *hosting) Drained(ctx context.Context, id string) error {
+	if h.pool == nil {
+		return errNoPool
+	}
+	return h.pool.Drained(ctx, id)
+}
+
+func (h *hosting) Trust(id, key, at string) error {
 	own, err := h.Identity()
 	if err != nil {
 		return err
@@ -277,7 +389,10 @@ func (h *hosting) Trust(id, key string) error {
 	if err != nil {
 		return err
 	}
-	return h.rows.Trust(id, public)
+	if err := h.rows.Trust(id, public); err != nil || at == "" {
+		return err
+	}
+	return h.rows.Dial(id, at)
 }
 
 // going is why this node has no home go from one node to another, and stands by for
@@ -352,6 +467,9 @@ func (h *hosting) Status() operator.Status {
 	if h.directory != nil {
 		is.Directory, is.Unknown = h.directory.said(), h.seen.Unknown.Load()
 	}
+	if h.pool != nil {
+		is.Runs, is.Unmeasured = h.pool.Own()
+	}
 	return is
 }
 
@@ -367,7 +485,12 @@ func (h *hosting) Stop(ctx context.Context) error {
 	if h.standbys != nil {
 		h.standbys.Stop()
 	}
-	return h.Node.Stop(ctx)
+	err := h.Node.Stop(ctx)
+	// No home asks any more, and each is let go of where it was.
+	if h.pool != nil {
+		h.pool.Stop()
+	}
+	return err
 }
 
 // close is the end of it, once the node has stopped.
@@ -401,6 +524,16 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 	}
 	if err := h.moves(says); err != nil {
 		return errors.Join(err, h.Stop(context.Background()))
+	}
+	if h.pool != nil {
+		var nodes net.Listener
+		if o.kvm != "" {
+			if nodes, err = net.Listen("tcp", o.kvm); err != nil {
+				return errors.Join(fmt.Errorf("--kvm-listen: %w", err), h.Stop(context.Background()))
+			}
+			says.Info("runs virtual machines for other nodes", "at", nodes.Addr().String())
+		}
+		h.pool.Start(nodes)
 	}
 	commands, err := operator.Listen(socketOf(o.root))
 	if err != nil {

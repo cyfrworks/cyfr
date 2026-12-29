@@ -9,12 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
+	"github.com/cyfrworks/cyfr/enterprise/internal/place"
 	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
@@ -40,9 +44,15 @@ type Node interface {
 	// Identity is what the other nodes of the hosting group know this one by, and
 	// Nodes are those that this one trusts.
 	Identity() (Identity, error)
-	Nodes() ([]store.Node, error)
-	Trust(id, key string) error
-	Untrust(id string) error
+	Nodes() ([]place.Listed, error)
+	// Trust has a node be trusted, and be asked at the address where one is said.
+	Trust(id, key, at string) error
+	Untrust(ctx context.Context, id string) error
+	// Drain has nothing new come to this node, as one that runs virtual machines, or has
+	// it be as any other again. Drained fails unless a node says itself that it is
+	// drained and rid of all it had, which this one is by being asked.
+	Drain(ctx context.Context, is bool) error
+	Drained(ctx context.Context, id string) error
 	// Transfer has a home go to another node, and is the transfer's id. Transfers
 	// are all there are and were, and Abandon has nothing come of one.
 	Transfer(ctx context.Context, id, to string, without bool) (string, error)
@@ -74,6 +84,10 @@ type Status struct {
 	// Unknown is how many requests came for a hostname no home has, since the
 	// node began to serve.
 	Unknown int64
+	// Runs is what the node says of itself as one that runs virtual machines for the
+	// group's homes, or nil where it runs none, and Unmeasured why it cannot say.
+	Runs       *store.Node
+	Unmeasured error
 }
 
 // Directory is whether the account directory answers the node that asks it.
@@ -123,6 +137,7 @@ const (
 	transferLine = "CYFR_TRANSFER_ID="
 	nodeLine     = "CYFR_NODE_ID="
 	keyLine      = "CYFR_NODE_KEY="
+	drainedLine  = "CYFR_NODE_DRAINED="
 )
 
 // What an operator is told beside what a command prints, of what it does
@@ -131,6 +146,7 @@ const (
 	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
+	drains      = "nothing new comes to this node from now on: `cyfr-hostd node drained` and its id say when nothing of any home is left here, and before that its machine is not to be taken away"
 	administers = "whoever opens this link administers the home %s (%s): give it to them alone. The link before it is void"
 )
 
@@ -292,9 +308,19 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		return Answer{Out: nodeLine + is.ID + "\n" + keyLine + is.Key + "\n"}, nil
 	case "node trust":
-		return said("trusted "+c.Node+"\n", node.Trust(c.Node, c.Key)), nil
+		return said("trusted "+c.Node+"\n", node.Trust(c.Node, c.Key, c.At)), nil
 	case "node untrust":
-		return said("not trusted any more: "+c.Node+"\n", node.Untrust(c.Node)), nil
+		return said("not trusted any more: "+c.Node+"\n", node.Untrust(ctx, c.Node)), nil
+	case "node drain":
+		answer := said("draining\n", node.Drain(ctx, true))
+		if answer.Exit == Done {
+			answer.Err = "cyfr-hostd: " + drains + "\n"
+		}
+		return answer, nil
+	case "node undrain":
+		return said("draining no more\n", node.Drain(ctx, false)), nil
+	case "node drained":
+		return said(drainedLine+c.Node+"\n", node.Drained(ctx, c.Node)), nil
 	case "node list":
 		all, err := node.Nodes()
 		if err != nil {
@@ -380,6 +406,34 @@ type standing struct {
 	Reported  int            `json:"reported"`
 	Directory directory      `json:"directory"`
 	Unknown   int64          `json:"unknown_host_requests"`
+	Runs      *runs          `json:"runs"`
+}
+
+// runs is what a node has as one that runs virtual machines, as a program reads it.
+type runs struct {
+	State           string `json:"state"`
+	KVM             bool   `json:"kvm"`
+	Capacity        int64  `json:"capacity_bytes"`
+	Available       int64  `json:"available_bytes"`
+	Reserved        int64  `json:"reserved_bytes"`
+	Processors      int64  `json:"cpu_capacity"`
+	Active          int64  `json:"active_vms"`
+	Hibernated      int64  `json:"hibernated_vms"`
+	HibernatedBytes int64  `json:"hibernated_bytes"`
+	KeptDisks       int64  `json:"kept_disks"`
+	DiskFree        int64  `json:"disk_free_bytes"`
+}
+
+func runsOf(n store.Node) runs {
+	return runs{string(n.State), n.KVM, n.Capacity, n.Available, n.Reserved, n.Processors, n.Active, n.Hibernated, n.HibernatedBytes, n.KeptDisks, n.DiskFree}
+}
+
+// left is how much of its memory a node has for one more, for a person.
+func (r runs) left() string {
+	if !r.KVM {
+		return "no KVM"
+	}
+	return size(max(0, r.Available-r.Reserved)) + " of " + size(r.Capacity) + " left"
 }
 
 // directory is the account directory in it: answers is null where it was
@@ -423,12 +477,21 @@ func status(is Status, asJSON bool) Answer {
 	if is.Serving {
 		unknown = fmt.Sprintf("%d", is.Unknown)
 	}
-	return printed(whole, [][]string{
+	cells := [][]string{
 		{"CYFR-HOSTD", serves},
 		{"HOMES", counted},
 		{"DIRECTORY", is.Directory.URL + " " + asked},
 		{"UNKNOWN-HOST REQUESTS", unknown},
-	}, asJSON)
+	}
+	switch {
+	case is.Unmeasured != nil:
+		cells = append(cells, []string{"VIRTUAL MACHINES", "not to be measured: " + letters.Printed(is.Unmeasured.Error())})
+	case is.Runs != nil:
+		runs := runsOf(*is.Runs)
+		whole.Runs = &runs
+		cells = append(cells, []string{"VIRTUAL MACHINES", fmt.Sprintf("%s: %d run, %d asleep, %d disks kept, %s", runs.State, runs.Active, runs.Hibernated, runs.KeptDisks, runs.left())})
+	}
+	return printed(whole, cells, asJSON)
 }
 
 // copied is what a snapshot is made of, as a program reads it.
@@ -529,23 +592,33 @@ func standbys(all []standby.Listed, asJSON bool) Answer {
 
 // trusted is a node in a list, as a program reads it.
 type trusted struct {
-	ID       string `json:"id"`
-	Key      string `json:"public_key"`
-	State    string `json:"state"`
+	ID  string `json:"id"`
+	Key string `json:"public_key"`
+	At  string `json:"at"`
+	runs
 	Reported *int64 `json:"reported_at"`
+	Heard    *int64 `json:"heard_ms"`
 }
 
-func nodes(all []store.Node, asJSON bool) Answer {
+func nodes(all []place.Listed, asJSON bool) Answer {
 	rows := make([]trusted, 0, len(all))
-	cells := [][]string{{"NODE", "KEY", "STATE", "REPORTED"}}
+	cells := [][]string{{"NODE", "KEY", "AT", "STATE", "MEMORY", "RUN", "ASLEEP", "DISKS", "HEARD"}}
 	for _, one := range all {
-		row := trusted{one.ID, identity.WritePublic(one.Public), string(one.State), nil}
-		reported := "-"
+		row := trusted{ID: one.ID, Key: identity.WritePublic(one.Public), At: one.Dials, runs: runsOf(one.Node)}
+		at, heard, has := one.Dials, "-", []string{"-", "-", "-", "-"}
+		if at == "" {
+			at = "-"
+		}
 		if one.At > 0 {
-			row.Reported, reported = &one.At, at(one.At)
+			row.Reported = &one.At
+			has = []string{row.left(), strconv.FormatInt(row.Active, 10), strconv.FormatInt(row.Hibernated, 10), strconv.FormatInt(row.KeptDisks, 10)}
+		}
+		if one.Heard != nil {
+			ms := one.Heard.Milliseconds()
+			row.Heard, heard = &ms, one.Heard.Truncate(time.Second).String()+" ago"
 		}
 		rows = append(rows, row)
-		cells = append(cells, []string{row.ID, row.Key, row.State, reported})
+		cells = append(cells, slices.Concat([]string{row.ID, row.Key, at, row.State}, has, []string{heard}))
 	}
 	return printed(rows, cells, asJSON)
 }

@@ -342,7 +342,7 @@ Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel 
 
 ### 5.7 Untrusted code
 
-Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules that hold a program or build with named hosts to those hosts by TLS SNI, splicing without terminating TLS, and, where KVM is available, per-person Firecracker VMs that give idle memory back through a balloon, with hibernation and KVM pool placement *(Not built yet)*.
+Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules that hold a program or build with named hosts to those hosts by TLS SNI, splicing without terminating TLS, and, where KVM is available, per-person Firecracker VMs that give idle memory back through a balloon and sleep where the machine has an encrypted volume for them. On a hosting group `cyfr-hostd` finds a home a KVM node with room ([enterprise.md](modules/enterprise.md) §4.9); a home that asks for one, and that finds a person's VM there again after a restart, is *(Not built yet)*.
 
 **Many homes, one Locus, a credential each.** A self-hosted machine has one home and its Locus; a hosting node has one Locus for all its homes. Locus knows each home by a file of that home's, `homes/<home id>.json`, which whoever makes the home writes, and a home knows its Locus by the public key in `public/locus.json`, which the Locus alone writes. The home dials; Locus never opens a connection to a home, and its egress guard refuses every address of `cyfrd`'s.
 
@@ -491,7 +491,7 @@ These architectural seams exist for current needs and naturally accommodate plan
 |---|---|
 | Program provider keys through Teller *(Not built yet)* | Teller's `Send` job exposed via the program driver |
 | Homes in several Loci *(Not built yet)* | A home reads who its Loci are from one file, which names any number of them |
-| Firecracker VM hibernation and KVM pool *(Not built yet)* | Every call to a Locus goes through `opus::locus`'s one client, which can choose its endpoint by athanor and kind of work |
+| Homes that ask for a place on the group's KVM nodes, and go on there after a restart *(Not built yet)* | `cyfr-hostd` answers at `run/place.sock`, and every call to a Locus goes through `opus::locus`'s one client, which can choose its endpoint by athanor and kind of work |
 | Home transfer and standby hubs; automatic promotion *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
 | Containerless laptop homes | Static `cyfrd` and `cyfr-teller` binaries boot without Locus and refuse only reagent/program runs |
 | Cross-home collaboration *(Not built yet)* | Account identity lives in the directory, and runs already carry their single owner and `read_scopes` |

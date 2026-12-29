@@ -24,6 +24,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/place"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -150,26 +151,41 @@ const (
 
 func (n *node) Identity() (Identity, error) { return Identity{otherNode, otherKey}, nil }
 
-func (n *node) Nodes() ([]store.Node, error) {
+func (n *node) Nodes() ([]place.Listed, error) {
 	key, err := identity.ReadPublic(otherKey)
-	return []store.Node{
-		{ID: otherNode, Public: key, State: store.NodeOffline},
-		{ID: unknownNode, Public: key, State: store.NodeReady, At: since.UnixMilli()},
+	ago := 3456 * time.Millisecond
+	return []place.Listed{
+		{Node: store.Node{ID: otherNode, Public: key, State: store.NodeOffline}},
+		{Node: store.Node{
+			ID: unknownNode, Public: key, Dials: "10.0.0.2:7443", State: store.NodeReady, At: since.UnixMilli(), KVM: true, Capacity: 64 << 30, Available: 40 << 30, Reserved: 2 << 30,
+			Processors: 16, Active: 5, Hibernated: 9, HibernatedBytes: 3 << 30, KeptDisks: 11, DiskFree: 1 << 40,
+		}, Heard: &ago},
 	}, err
 }
 
-func (n *node) Trust(id, _ string) error {
+func (n *node) Trust(id, _, at string) error {
 	if id == unknownNode {
 		return errors.New("the key is not that of the node")
 	}
-	return n.do("trust", id)
+	return n.do(strings.TrimSpace("trust "+at), id)
 }
 
-func (n *node) Untrust(id string) error {
+func (n *node) Untrust(_ context.Context, id string) error {
 	if id == unknownNode {
 		return store.ErrMoves
 	}
 	return n.do("untrust", id)
+}
+
+func (n *node) Drain(_ context.Context, is bool) error {
+	return n.do(map[bool]string{true: "drain", false: "undrain"}[is], "")
+}
+
+func (n *node) Drained(_ context.Context, id string) error {
+	if id == unknownNode {
+		return errors.New("the node " + id + ": 2 disks are kept")
+	}
+	return n.do("drained", id)
 }
 
 func (n *node) Transfer(_ context.Context, id, to string, without bool) (string, error) {
@@ -413,7 +429,10 @@ func TestWhatIsNoCommandIsRefused(t *testing.T) {
 		// A home is deleted by nobody who does not say that it is meant, and by its own name alone.
 		{Do: "home remove", Homes: []string{one}}, {Do: "home remove", Homes: []string{one}, Confirm: "refuses.example"},
 		{Do: "home open", Homes: []string{one}, Node: otherNode}, {Do: "home close", Homes: []string{one}, Without: true}, {Do: "home transfer", Homes: []string{one}, Transfer: underWay},
-		{Do: "home transfer", Homes: []string{one}}, {Do: "node trust", Node: otherNode}, {Do: "node trust", Node: otherNode, Key: "../" + otherKey}, {Do: "transfer abandon", Transfer: "../../claim"}, {Do: "transfer abandon", Transfer: unknownNode},
+		{Do: "home transfer", Homes: []string{one}}, {Do: "node trust", Node: otherNode}, {Do: "node trust", Node: otherNode, Key: "../" + otherKey},
+		{Do: "node trust", Node: otherNode, Key: otherKey, At: "10.0.0.2"}, {Do: "node trust", Node: otherNode, Key: otherKey, At: "10.0.0.2:0"}, {Do: "node trust", Node: otherNode, Key: otherKey, At: "https://10.0.0.2:7443"}, {Do: "node trust", Node: otherNode, Key: otherKey, At: ":7443"},
+		{Do: "node drain", Node: otherNode}, {Do: "node undrain", Node: otherNode}, {Do: "node drained"}, {Do: "node drained", Node: "../.."}, {Do: "node drained", Node: otherNode, At: "10.0.0.2:7443"}, {Do: "node drained", Node: unknownNode}, {Do: "node undrain", Homes: []string{one}},
+		{Do: "transfer abandon", Transfer: "../../claim"}, {Do: "transfer abandon", Transfer: unknownNode},
 		{Do: "standby set", Homes: []string{one}}, {Do: "standby set", Homes: []string{one}, Node: otherNode, Without: true}, {Do: "standby clear"}, {Do: "standby takeover", Homes: []string{one}, Node: otherNode}, {Do: "standby list", Homes: []string{one}},
 		{Do: "home open", Homes: []string{one}, Yes: true}, {Do: "home close", Homes: []string{one}, Confirm: "home.example"},
 		{Do: "home create", Host: "home"}, {Do: "home open", Homes: []string{"aaaaaaaaaaaaaaaa"}}, {Do: "home open", Homes: []string{"nobody.example"}},
@@ -739,6 +758,22 @@ func TestANodeSaysHowItStands(t *testing.T) {
 	if err := json.Unmarshal([]byte(stands(down, true)), &read); err != nil || !read.Serving || read.Directory.Answers == nil || *read.Directory.Answers ||
 		*read.Directory.Since != since.UnixMilli() || read.Directory.Why == "" || *read.Unknown != 3 {
 		t.Errorf("%+v, %v", read, err)
+	}
+	runs := down
+	runs.Runs = &store.Node{State: store.NodeDraining, KVM: true, Capacity: 64 << 30, Available: 40 << 30, Reserved: 2 << 30, Active: 5, Hibernated: 9, KeptDisks: 11}
+	if out := stands(runs, false); !strings.HasSuffix(out, "\nVIRTUAL MACHINES       draining: 5 run, 9 asleep, 11 disks kept, 38.0 GiB of 64.0 GiB left\n") {
+		t.Errorf("it printed\n%s", out)
+	}
+	if out := stands(runs, true); !strings.Contains(out, `"active_vms": 5`) || !strings.Contains(out, `"state": "draining"`) {
+		t.Errorf("it printed\n%s", out)
+	}
+	runs.Runs.KVM = false
+	if out := stands(runs, false); !strings.HasSuffix(out, "11 disks kept, no KVM\n") {
+		t.Errorf("it printed\n%s", out)
+	}
+	runs.Runs, runs.Unmeasured = nil, errors.New("the machine\ndoes not say")
+	if out := stands(runs, false); !strings.HasSuffix(out, "\nVIRTUAL MACHINES       not to be measured: the machine does not say\n") {
+		t.Errorf("it printed\n%s", out)
 	}
 	// Whoever has the node stop is told whether one was there to.
 	if out := itself(t, &node{is: &stopped}, Command{Do: "node stop"}).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
