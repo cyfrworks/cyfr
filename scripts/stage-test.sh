@@ -256,6 +256,11 @@ stage 65 handoff
 grep -q 'two rows named format' "$S/err" || fail "$(cat "$S/err")"
 printf 'handoff\tx\t-\tsoon\tcrates\ttrue\n' >"$repo/scripts/stages.tsv"
 stage 65 handoff
+for when in 'crates,' ',crates' 'crates,,seed'; do
+  printf 'handoff\tx\t-\t60\t%s\ttrue\n' "$when" >"$repo/scripts/stages.tsv"
+  stage 65 handoff
+  grep -q 'a word of when is empty' "$S/err" || fail "$when: $(cat "$S/err")"
+done
 echo '# nothing' >"$repo/scripts/stages.tsv"
 stage 65 handoff
 grep -q 'no row for handoff' "$S/err" || fail "$(cat "$S/err")"

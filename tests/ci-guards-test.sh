@@ -501,6 +501,21 @@ touch "$scratch/rustc_info" && ln -s "$scratch/rustc_info" target/.rustc_info.js
 before=$(find target | LC_ALL=C sort)
 prunes
 if refused 'is no target folder' && [ "$(find target | LC_ALL=C sort)" = "$before" ]; then pass "$label"; else fail "$label"; fi
+label="cargo-cache-prune: a profile's build that is a link is taken away, and what it leads to is left as it is"
+cargo_tree
+mkdir -p "$scratch/outside/third/0a1b" && echo kept > "$scratch/outside/third/0a1b/lib" && echo kept > "$scratch/outside/other"
+rm -r target/debug/build && ln -s "$scratch/outside" target/debug/build
+before=$(find "$scratch/outside" | LC_ALL=C sort)
+prunes
+if [ "$code" -eq 0 ] && [ ! -e target/debug ] && [ ! -L target/debug/build ] && [ "$(find "$scratch/outside" | LC_ALL=C sort)" = "$before" ] &&
+  [ -e target/tests/trybuild/debug/build/third/0a1b/out/lib ]; then pass "$label"; else fail "$label"; fi
+rm -r "$scratch/outside"
+label="cargo-cache-prune: a link in the place of a file of Cargo's is taken away, and not kept in the cache"
+cargo_tree
+rm target/CACHEDIR.TAG && touch "$scratch/tag" && ln -s "$scratch/tag" target/CACHEDIR.TAG
+prunes
+if [ "$code" -eq 0 ] && [ ! -L target/CACHEDIR.TAG ] && [ -e "$scratch/tag" ] && [ -f target/.rustc_info.json ] &&
+  [ -e target/debug/build/third/0a1b/out/lib ]; then pass "$label"; else fail "$label"; fi
 label="cargo-cache-prune: a link to a target folder is left as it is"
 cargo_tree
 ln -s target target-link

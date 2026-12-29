@@ -115,6 +115,7 @@ while IFS= read -r line; do
   IFS=$'\t' read -r of check ticket hold when command <<<"$line"
   [[ $of =~ ^(save|handoff|nightly)$ && $check =~ ^[a-z0-9-]+$ && $ticket =~ ^(-|[a-z]+)$ && $hold =~ ^[1-9][0-9]*$ && -n $when && -n $command ]] ||
     refuse 65 "$table: not a row: $line"
+  [[ ,$when, != *,,* ]] || refuse 65 "$table: a word of when is empty: $line"
   [ "$of" != nightly ] || [ "$when" = always ] || refuse 65 "$table: a night's row runs always: $line"
   [ "$of" = "$stage" ] || continue
   [[ " ${checks[*]-} " != *" $check "* ]] || refuse 65 "$table: $stage has two rows named $check"

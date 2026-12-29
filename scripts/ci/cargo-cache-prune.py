@@ -18,6 +18,7 @@ Exit 0 having said what is left, 1 where TARGET is no target folder or
 nothing would be left of it (Cargo's layout is another then), 64 on usage."""
 
 import shutil
+import stat
 import sys
 import tomllib
 from pathlib import Path
@@ -28,11 +29,26 @@ from pathlib import Path
 OF_CARGO = {".rustc_info.json", "CACHEDIR.TAG"}
 
 
+def is_real(path, kind):
+    try:
+        return kind(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def is_real_dir(path):
+    """Whether the path is a folder itself, and no link to one."""
+    return is_real(path, stat.S_ISDIR)
+
+
+def is_real_file(path):
+    """Whether the path is a file itself, and no link to one."""
+    return is_real(path, stat.S_ISREG)
+
+
 def of_cargo(target):
     """Whether the folder is one Cargo builds into."""
-    if target.is_symlink() or not target.is_dir():
-        return False
-    return any((target / name).is_file() and not (target / name).is_symlink() for name in OF_CARGO)
+    return is_real_dir(target) and any(is_real_file(target / name) for name in OF_CARGO)
 
 
 def dependencies(lock):
@@ -42,7 +58,7 @@ def dependencies(lock):
 
 
 def remove(path):
-    if path.is_dir() and not path.is_symlink():
+    if is_real_dir(path):
         shutil.rmtree(path)
     else:
         path.unlink()
@@ -51,7 +67,7 @@ def remove(path):
 def prune(folder, wanted):
     """How many packages are left under the folder."""
     build = folder / "build"
-    if build.is_dir():
+    if is_real_dir(build):
         for path in folder.iterdir():
             if path != build:
                 remove(path)
@@ -61,7 +77,7 @@ def prune(folder, wanted):
         return sum(1 for _ in build.iterdir())
     left = 0
     for path in folder.iterdir():
-        kept = prune(path, wanted) if path.is_dir() and not path.is_symlink() else 0
+        kept = prune(path, wanted) if is_real_dir(path) else 0
         if not kept:
             remove(path)
         left += kept
@@ -78,9 +94,9 @@ def main():
         return 1
     wanted, left = dependencies(Path("Cargo.lock")), 0
     for path in target.iterdir():
-        if path.name in OF_CARGO:
+        if path.name in OF_CARGO and is_real_file(path):
             continue
-        kept = prune(path, wanted) if path.is_dir() and not path.is_symlink() else 0
+        kept = prune(path, wanted) if is_real_dir(path) else 0
         if not kept:
             remove(path)
         left += kept
