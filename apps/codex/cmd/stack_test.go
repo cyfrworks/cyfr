@@ -124,7 +124,7 @@ func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 	for _, said := range []string{
 		"cyfrd: /srv/cyfr/home/home.json: this program writes to it, and a home is told by one it cannot",
 		"cyfr-teller: the keyring is older than its floor",
-		"[Locus] FATAL: a server holding LOCUS_RUNTIME_KEY serves the runtime alone.",
+		"[Locus] FATAL: LOCUS_RUNTIME_BIND is no address of this server's.",
 	} {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.answer("up.exit", "1")

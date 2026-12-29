@@ -512,6 +512,27 @@ func TestAnotherReleasesHomeThatWasNeverToldDoesNotStart(t *testing.T) {
 	}
 }
 
+// What Locus knows the home by is written as the contract has it.
+func TestTheHomeIsKnownToItsLocusAsTheContractHasIt(t *testing.T) {
+	var vector struct {
+		Homes []struct {
+			Text   string `json:"text"`
+			Secret string `json:"secret_hex"`
+		} `json:"homes"`
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "locus_homes.json"), &vector); err != nil || len(vector.Homes) == 0 {
+		t.Fatalf("the vector file has no home: %v", err)
+	}
+	for _, home := range vector.Homes {
+		h := newHome(t)
+		h.set(map[string]string{runtimeVar: strings.ToUpper(home.Secret)})
+		h.start()
+		if h.fake.st.Known != home.Text || h.described().Locus.Secret != home.Secret {
+			t.Errorf("its Locus knows it by %s, want %s, and it is told %s", h.fake.st.Known, home.Text, h.described().Locus.Secret)
+		}
+	}
+}
+
 // A home that says it is open is ready. One that ends is waited for while
 // Docker starts it again, and one that refuses its home never opens: it is
 // stopped, and the wait ends at once.
