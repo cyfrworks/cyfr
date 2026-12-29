@@ -35,7 +35,7 @@ Teller compiles as a small, statically linked Rust binary with a dedicated depen
 |---|---|
 | Path | `crates/teller`: a library (`custody`, `wire`, `mask`, `http`) and `main.rs` |
 | Binary | `cyfr-teller`, static |
-| Size | About 5,000 lines of first-party code, excluding tests; exceeding 6,000 lines requires a stated decision |
+| Size | About 6,500–7,000 lines of first-party code, excluding tests; exceeding 7,500 lines requires a stated decision |
 | May depend on | `prima`; `tokio` (current-thread), `hyper` (client, HTTP/1.1 and HTTP/2), `rustls` (AWS-LC provider, `tokio-rustls`, `webpki-roots` built-in roots plus operator-added roots), `hpke`, `aes-gcm`, `hkdf`, `hmac`, `sha2`, `subtle`, `getrandom`, `zeroize`, `rustix`, `serde`, `serde_json` (dev-only: `rcgen`) |
 | Must not depend on | Any other workspace crate, any database library, DNS resolver, logging exporter, or compression crate |
 | Unsafe | `#![forbid(unsafe_code)]` |
