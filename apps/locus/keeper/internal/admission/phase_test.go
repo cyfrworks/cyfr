@@ -372,6 +372,43 @@ func TestARefillKeepsOnlyTheLoanShownByAWholeReading(t *testing.T) {
 	}
 }
 
+func TestASampleAcrossAWakeKeepsTheLoanInTheRefillFloor(t *testing.T) {
+	l := New(1400*mib, false)
+	m, _ := resting(t, l, "ath_a", 5, 1000*mib)
+	l.Lend(m, 576*mib)
+	sample := l.Sample(m)
+	l.Stir(m, at(21))
+	l.Restored(m, at(22))
+	l.ReadSample(m, sample, 450*mib, false, 0, at(20))
+
+	if !m.lesser || m.refillBase != 1000*mib || m.refillFloor != 1026*mib {
+		t.Fatalf("the crossed sample left lesser %t, base %d MiB, floor %d MiB", m.lesser, m.refillBase/mib, m.refillFloor/mib)
+	}
+	if got := used(l, 32); got != 1026*mib {
+		t.Fatalf("after refill expiry the VM is charged %d MiB, want 1026", got/mib)
+	}
+	if ev := l.Place(inVM(m, "p2"), at(32)); len(ev.Admitted)+len(ev.Refused) != 0 {
+		t.Fatalf("the start should wait for room: %+v", ev)
+	}
+}
+
+func TestASampleAcrossInflationDoesNotCreditTheNewLoan(t *testing.T) {
+	l := New(1400*mib, false)
+	m, _ := resting(t, l, "ath_a", 5, 900*mib)
+	l.Lend(m, 0)
+	sample := l.Sample(m)
+	l.Lend(m, 64*mib)
+	l.ReadSample(m, sample, 900*mib, false, 0, at(20))
+	if !m.lesser || m.shown != 0 {
+		t.Fatalf("the crossed sample left lesser %t and showed %d bytes lent", m.lesser, m.shown)
+	}
+	l.Stir(m, at(21))
+	l.Restored(m, at(22))
+	if got := used(l, 32); got != 900*mib {
+		t.Fatalf("after refill expiry the VM is charged %d MiB, want 900", got/mib)
+	}
+}
+
 // Where the kernel gives lesser readings alone, a VM that gives memory back and
 // takes it again is held above the same each time, and once that is no longer
 // reserved it is charged what it was measured to hold, not what was reserved
