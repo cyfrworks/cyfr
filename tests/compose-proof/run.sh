@@ -1157,8 +1157,6 @@ bind_checks() {
   ok "cyfrd is ${PROOF_NET}.130 on default and ${PROOF_NET}.2 on locus"
 
   step "$kind: listeners bind their fixed addresses and sockets alone"
-  bound="$(listening "$cyfr_id" "$port")"
-  [ "$bound" = "${PROOF_NET}.130" ] || fail "cyfrd listens on '$bound:$port', not ${PROOF_NET}.130 alone"
   bound="$(listens_at "$cyfr_id")"
   [ "$bound" = "${PROOF_NET}.130:$port" ] || fail "cyfrd listens at '$bound', not at ${PROOF_NET}.130:$port alone"
   case "$kind" in
