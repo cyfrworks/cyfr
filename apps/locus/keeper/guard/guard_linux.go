@@ -92,7 +92,7 @@ func bounded() (context.Context, context.CancelFunc) {
 }
 
 // saves reads the tables the static rules' digest is of: both families'
-// filter tables and the IPv4 nat table. A read that fails answers no
+// filter and raw tables and the IPv4 nat table. A read that fails answers no
 // digest, so nothing is ever recorded or compared of a table that could
 // not be read.
 func saves(ctx context.Context, log *logx.Logger) (string, error) {
@@ -538,7 +538,11 @@ func routesInstalled(ctx context.Context, log *logx.Logger, p place) error {
 	if err != nil {
 		return notReady("the IPv4 nat rules could not be read")
 	}
-	chains, jumps := routesListed(filter, nat)
+	raw, err := iptables(ctx, false, "-t", "raw", "-S", "PREROUTING")
+	if err != nil {
+		return notReady("the IPv4 raw rules could not be read")
+	}
+	chains, jumps := routesListed(filter, nat, raw)
 	if !slices.Equal(chains, recorded) {
 		return notReady("the routes' chains are not the routes the guard recorded")
 	}

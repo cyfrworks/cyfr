@@ -185,6 +185,7 @@ func ioctlSocket() int {
 func standInOutside() int {
 	var mu sync.Mutex
 	made, open := 0, 0
+	standing := map[*tls.Conn]bool{}
 	var names []string
 	cert, _, err := certified("allowed.test", "other.test")
 	if err != nil {
@@ -236,7 +237,13 @@ func standInOutside() int {
 				counted(1)
 				defer counted(-1)
 				conn := tls.Server(c, config)
+				mu.Lock()
+				standing[conn] = true
+				mu.Unlock()
 				_, _ = io.Copy(conn, conn)
+				mu.Lock()
+				delete(standing, conn)
+				mu.Unlock()
 			}); err != nil {
 				return err.Error()
 			}
@@ -264,6 +271,15 @@ func standInOutside() int {
 			said := fmt.Sprintf("%d%v", made, names)
 			made, names = 0, nil
 			return said
+		case "push":
+			mu.Lock()
+			defer mu.Unlock()
+			for conn := range standing {
+				if _, err := conn.Write([]byte("pushed")); err != nil {
+					return err.Error()
+				}
+			}
+			return fmt.Sprintf("to %d", len(standing))
 		case "standing":
 			mu.Lock()
 			defer mu.Unlock()
@@ -341,10 +357,14 @@ func standInAsker() int {
 			}
 			sum := sha256.Sum256(c.ConnectionState().PeerCertificates[0].Raw)
 			return "served " + hex.EncodeToString(sum[:])
-		case "held":
+		case "held", "pushed":
 			c := held[a.Name]
-			if tc, ok := c.(*tls.Conn); ok {
-				_ = tc.SetDeadline(time.Now().Add(patience))
+			_ = c.SetDeadline(time.Now().Add(patience))
+			if a.Op == "pushed" {
+				got := make([]byte, len("pushed"))
+				if _, err := io.ReadFull(c, got); err != nil {
+					return said(err)
+				}
 			}
 			if err := echoes(c, "still"); err != nil {
 				return said(err)
@@ -659,6 +679,13 @@ func (p *spliceProof) space() error {
 		{"every route's jump gone", "-t nat -D PREROUTING -i sp+ -p tcp --dport 443 -j CYFR_GUARD_TLS", "-t nat -A PREROUTING -i sp+ -p tcp --dport 443 -j CYFR_GUARD_TLS"},
 		{"more taken from the route than was sent to its listener", "-A CYFR_GUARD_SPLICED -i sp0 -p tcp -j ACCEPT", "-D CYFR_GUARD_SPLICED -i sp0 -p tcp -j ACCEPT"},
 		{"a public address passed by the route's chain", "-I CYFR_GUARD_R0 1 -d " + sharedAddress + " -j ACCEPT", "-D CYFR_GUARD_R0 1"},
+		{"every space sent past the listeners", "-t nat -I CYFR_GUARD_TLS 1 -j RETURN", "-t nat -D CYFR_GUARD_TLS 1"},
+		{"every space sent past every chain", "-t nat -I PREROUTING 1 -i sp+ -j ACCEPT", "-t nat -D PREROUTING 1"},
+		{"anything taken that was sent to any listener", "-I CYFR_GUARD_SPLICED 1 -j ACCEPT", "-D CYFR_GUARD_SPLICED 1"},
+		{"the same of every space", "-I CYFR_GUARD_SPLICED 1 -i sp+ -p tcp -j ACCEPT", "-D CYFR_GUARD_SPLICED 1"},
+		{"every space's packets passed", "-I CYFR_GUARD_ROUTES 1 -j ACCEPT", "-D CYFR_GUARD_ROUTES 1"},
+		{"every packet into a space passed", "-I CYFR_GUARD_REPLIES 1 -j ACCEPT", "-D CYFR_GUARD_REPLIES 1"},
+		{"a source's line of no route", "-t raw -A PREROUTING ! -s 192.0.2.9/32 -i sp9 -j DROP", "-t raw -D PREROUTING ! -s 192.0.2.9/32 -i sp9 -j DROP"},
 		{"a listener's chain of no route", "-t nat -N CYFR_GUARD_T9", "-t nat -X CYFR_GUARD_T9"},
 	} {
 		if err := change(c.do); err != nil {
@@ -668,8 +695,8 @@ func (p *spliceProof) space() error {
 		if err := change(c.undo); err != nil {
 			return fmt.Errorf("%s: %w", c.undo, err)
 		}
+		checks("and passes once that is undone", true)
 	}
-	checks("the check passes with each put back", true)
 
 	p.says("a connection is held as the route is withdrawn", space, ask{Op: "hold", Name: "allowed.test", To: https}, p.served())
 	entries, err := conntrackOf(inner)
@@ -803,6 +830,24 @@ func (p *spliceProof) machine() error {
 		return err
 	}
 	p.says("with no session left nothing goes on", space, ask{Op: "held", Name: "allowed.test"}, "ECONNRESET")
+	// A VM that is about to sleep has its route closed while its kernel still
+	// runs, and has it back where work comes first: what a server sends
+	// meanwhile, which the guest's kernel answers, ends no connection.
+	if err := to(ReachIsland); err != nil {
+		return err
+	}
+	p.says("a session that names no host is served", space, ask{Op: "hold", Name: "other.test", To: https}, p.served())
+	if err := to(ReachNone); err != nil {
+		return err
+	}
+	// One reset on the space's side alone may still stand on the server's.
+	sent := p.outside.tell(ask{Op: "push"})
+	p.holds("its server sends while the route is closed", strings.HasPrefix(sent, "to ") && sent != "to 0", sent)
+	time.Sleep(200 * time.Millisecond) // sleep-ok: the space's kernel answers the server's packet meanwhile
+	if err := to(ReachIsland); err != nil {
+		return err
+	}
+	p.says("and the connection goes on once it is open again", space, ask{Op: "pushed", Name: "other.test"}, "passes")
 	if err := p.k.unpair(r); err != nil {
 		return err
 	}

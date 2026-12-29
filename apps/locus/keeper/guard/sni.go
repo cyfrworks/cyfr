@@ -174,7 +174,7 @@ func askedName(body []byte) (string, error) {
 		seen[extension] = true
 		switch extension {
 		case extensionEncryptedHello, extensionEncryptedName:
-			return "", errors.New("a ClientHello that carries an encrypted name")
+			return "", errHiddenName
 		case extensionServerName:
 			var err error
 			if name, err = hostName(data); err != nil {
@@ -188,7 +188,12 @@ func askedName(body []byte) (string, error) {
 	return name, nil
 }
 
-var errNoName = errors.New("a ClientHello that names no server")
+var (
+	errNoName = errors.New("a ClientHello that names no server")
+	// errHiddenName is told apart: a client that sends a decoy of one, as
+	// Chromium does, is answered as one that asks for a wrong name.
+	errHiddenName = errors.New("a ClientHello that carries an encrypted name")
+)
 
 // hostName is a server_name extension's one entry, a host_name (type 0), in
 // lowercase: an exact hostname and never an address.
@@ -296,6 +301,6 @@ func noEOF(err error) error {
 }
 
 // unrecognizedName is the fatal alert a client that asked for a name its
-// route does not hold is answered with (RFC 6066 3), so its program says
-// which rule refused it.
+// route does not hold, or for one the guard cannot read, is answered with
+// (RFC 6066 3), so its program says which rule refused it.
 var unrecognizedName = []byte{recordAlert, 3, 3, 0, 2, 2, 112}

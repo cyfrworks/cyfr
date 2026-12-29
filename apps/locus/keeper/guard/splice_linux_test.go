@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -304,7 +305,6 @@ func TestWhatTheRouteDoesNotHoldReachesNoServer(t *testing.T) {
 		"no name": inRecords(hello(), 512), "an address": inRecords(hello(asks("203.0.113.50")), 512),
 		"another host's name": inRecords(hello(asks("second.test")), 512), "a name under it": inRecords(hello(asks("a.allowed.test")), 512),
 		"a name over it": inRecords(hello(asks("test")), 512), "two names": inRecords(hello(asks("allowed.test", "other.test")), 512),
-		"an encrypted hello beside it": inRecords(hello(asks("allowed.test"), extension(extensionEncryptedHello, 0)), 512),
 	} {
 		refused(s, why, stream)
 	}
@@ -322,6 +322,89 @@ func TestWhatTheRouteDoesNotHoldReachesNoServer(t *testing.T) {
 	}
 	if _, err := s.ask(t, server, "allowed.test", nil); err != nil || server.made.Load() != 1 {
 		t.Fatalf("the control: %v, %d reached", err, server.made.Load())
+	}
+}
+
+// A client that hides the name it asks for, or sends a decoy of one as
+// Chromium does, is told by an alert, and its server never hears of it.
+func TestAHiddenNameIsRefusedByAnAlert(t *testing.T) {
+	server := hostNames(t, nil)
+	s := spliceTo(t, server, named(map[string]netip.Addr{"allowed.test": firstAddress}))
+	for _, kind := range []int{extensionEncryptedHello, extensionEncryptedName} {
+		c := s.connect(t)
+		if _, err := c.Write(inRecords(hello(asks("allowed.test"), extension(kind, 0)), 512)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := io.ReadAll(c); err != nil || !bytes.Equal(got, unrecognizedName) {
+			t.Errorf("extension %#x was answered %x (%v)", kind, got, err)
+		}
+	}
+	if n := server.made.Load(); n != 0 || s.refused.Load() != 2 {
+		t.Errorf("the server was reached %d times, %d refused", n, s.refused.Load())
+	}
+}
+
+// Once one side has ended, the other has its bound for all it still sends: a
+// side that ended and reads nothing more holds its place no longer than that,
+// whichever side it is.
+func TestAHalfClosedPeerThatReadsNothingIsLetGo(t *testing.T) {
+	const bound = 300 * time.Millisecond
+	for _, c := range []struct {
+		name string
+		// ends is what one side does once greeted, and floods the other.
+		clientEnds bool
+	}{{"the client ends and reads nothing", true}, {"the server ends and reads nothing", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			greeted := make(chan net.Conn, 1)
+			server := hostNames(t, nil)
+			raw, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			go func() {
+				conn, err := raw.Accept()
+				if err != nil {
+					return
+				}
+				if _, err := readClientHello(conn); err != nil {
+					t.Errorf("the server's hello: %v", err)
+				}
+				_, _ = conn.Write(inRecords(message(handshakeServerHello, join([]byte{3, 3}, make([]byte, 32), vec(1), []byte{0x13, 1, 0}, vec(2))), 512))
+				greeted <- conn
+			}()
+			server.Listener.Close()
+			server.Listener = raw
+			s := spliceTo(t, server, named(map[string]netip.Addr{"allowed.test": firstAddress}))
+			s.mu.Lock()
+			s.halfClosed = bound
+			s.mu.Unlock()
+			client := net.Conn(s.connect(t))
+			if _, err := client.Write(goHello(t, "allowed.test")); err != nil {
+				t.Fatal(err)
+			}
+			far := <-greeted
+			defer far.Close()
+			ended, floods := client, far
+			if !c.clientEnds {
+				ended, floods = far, client
+			}
+			if err := ended.(*net.TCPConn).CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+			// More than every buffer between the two holds, so its writer waits
+			// on the side that reads nothing.
+			_ = floods.SetDeadline(time.Now().Add(20 * time.Second))
+			began := time.Now()
+			if _, err := io.Copy(floods, io.LimitReader(&repeated{make([]byte, 1<<16)}, 256<<20)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("a peer that reads nothing was sent everything or held on: %v after %s", err, time.Since(began))
+			}
+			for deadline := time.Now().Add(10 * time.Second); len(server.guarded) != 0; time.Sleep(5 * time.Millisecond) { // sleep-ok: a bounded poll of the places held
+				if time.Now().After(deadline) {
+					t.Fatal("its place is still held")
+				}
+			}
+		})
 	}
 }
 

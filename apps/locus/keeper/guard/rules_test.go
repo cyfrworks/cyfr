@@ -458,6 +458,9 @@ func TestARoutesRecordAndRemovalAreItsOwnLinesAlone(t *testing.T) {
 			t.Errorf("of %q the routes listed are %v, jumped to %v", c.filter+c.nat, chains, jumps)
 		}
 	}
+	if chains, jumps := routesListed("", "", "-P PREROUTING ACCEPT\n-A PREROUTING ! -s 10.213.0.38/32 -i sp9 -j DROP\n"); chains != nil || fmt.Sprint(jumps) != "[sp9]" {
+		t.Errorf("a machine's source's line tells of %v and %v", chains, jumps)
+	}
 	chains, jumps := routesListed(k.r+k.out+k.in, k.roles)
 	if !reflect.DeepEqual(chains, []string{"sp3"}) || !reflect.DeepEqual(jumps, []string{"sp3", "sp31"}) {
 		t.Errorf("the routes listed %q, jumped to %q", chains, jumps)
@@ -504,12 +507,24 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 			t.Errorf("%s move the digest", name)
 		}
 	}
+	insert := func(text, line string) string { return strings.Replace(text, "COMMIT", line+"\nCOMMIT", 1) }
 	moved := map[string][3]string{
-		"a static rule removed":             {strings.Replace(v4, "-A FORWARD -i sp+ -j CYFR_GUARD_ROUTES\n", "", 1), v6, nat},
-		"an IPv6 rule removed":              {v4, strings.Replace(v6, "-A OUTPUT -j CYFR_GUARD\n", "", 1), nat},
-		"a nat jump removed":                {v4, v6, strings.Replace(nat, "-A OUTPUT -d 172.18.0.3/32 -p tcp -j CYFR_GUARD_ROLES\n", "", 1)},
-		"the jump to the listeners removed": {v4, v6, strings.Replace(nat, "-A PREROUTING -i sp+ -p tcp -m tcp --dport 443 -j CYFR_GUARD_TLS\n", "", 1)},
-		"a policy changed":                  {strings.Replace(v4, ":FORWARD ACCEPT", ":FORWARD DROP", 1), v6, nat},
+		// A line of the routes' own jump chains that is no route's.
+		"every space sent past the listeners":     {v4, v6, insert(nat, "-A CYFR_GUARD_TLS -j RETURN")},
+		"every space sent elsewhere":              {v4, v6, insert(nat, "-A CYFR_GUARD_TLS -i sp+ -p tcp -j DNAT --to-destination 198.51.100.9:443")},
+		"a route's line that says no route's":     {v4, v6, insert(nat, `-A CYFR_GUARD_TLS -m comment --comment "x-i sp3 y" -j RETURN`)},
+		"anything taken into the namespace":       {insert(v4, "-A CYFR_GUARD_SPLICED -j ACCEPT"), v6, nat},
+		"anything of any space taken":             {insert(v4, "-A CYFR_GUARD_SPLICED -i sp+ -p tcp -j ACCEPT"), v6, nat},
+		"every space's packets passed":            {insert(v4, "-A CYFR_GUARD_ROUTES -j ACCEPT"), v6, nat},
+		"every packet into a space passed":        {insert(v4, "-A CYFR_GUARD_REPLIES -j ACCEPT"), v6, nat},
+		"a role's port forwarded for no route":    {v4, v6, insert(nat, "-A CYFR_GUARD_ROLES -p tcp -j DNAT --to-destination 10.213.0.14:22")},
+		"a nat rule outside the guard's chains":   {v4, v6, insert(nat, "-A PREROUTING -i sp+ -j ACCEPT")},
+		"a nat rule that only speaks of Docker's": {v4, v6, insert(nat, "-A PREROUTING -m comment --comment DOCKER_OUTPUT -j ACCEPT")},
+		"a static rule removed":                   {strings.Replace(v4, "-A FORWARD -i sp+ -j CYFR_GUARD_ROUTES\n", "", 1), v6, nat},
+		"an IPv6 rule removed":                    {v4, strings.Replace(v6, "-A OUTPUT -j CYFR_GUARD\n", "", 1), nat},
+		"a nat jump removed":                      {v4, v6, strings.Replace(nat, "-A OUTPUT -d 172.18.0.3/32 -p tcp -j CYFR_GUARD_ROLES\n", "", 1)},
+		"the jump to the listeners removed":       {v4, v6, strings.Replace(nat, "-A PREROUTING -i sp+ -p tcp -m tcp --dport 443 -j CYFR_GUARD_TLS\n", "", 1)},
+		"a policy changed":                        {strings.Replace(v4, ":FORWARD ACCEPT", ":FORWARD DROP", 1), v6, nat},
 	}
 	for name, s := range moved {
 		if digest(s[0], s[1], s[2]) == base {

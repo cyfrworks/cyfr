@@ -114,6 +114,8 @@ type splice struct {
 	hosts  hostSet
 	open   map[*spliced]bool
 	closed bool
+	// halfClosed is halfClosedBound, which tests shorten.
+	halfClosed time.Duration
 	// passed and refused count its connections, which the route's
 	// withdrawal logs: how many, never where to.
 	passed, refused atomic.Uint64
@@ -153,7 +155,7 @@ func spliceRoute(r *route, hosts hostSet, guarded chan struct{}) (*splice, error
 // splice's to close.
 func startSplice(l *net.TCPListener, inner netip.Addr, hosts hostSet, guarded chan struct{},
 	dialled func(*net.TCPConn) (netip.AddrPort, error), dial func(context.Context, netip.AddrPort) (*net.TCPConn, error)) *splice {
-	s := &splice{listener: l, inner: inner, hosts: hosts, guarded: guarded, dialled: dialled, dial: dial, open: map[*spliced]bool{}}
+	s := &splice{listener: l, inner: inner, hosts: hosts, guarded: guarded, dialled: dialled, dial: dial, open: map[*spliced]bool{}, halfClosed: halfClosedBound}
 	s.ctx, s.end = context.WithCancel(context.Background())
 	s.wg.Add(1)
 	go s.accept()
@@ -326,12 +328,12 @@ func (s *splice) serve(client *net.TCPConn) {
 	}()
 
 	hello, to, err := s.greeted(client)
-	if err != nil {
+	if err != nil && !errors.Is(err, errHiddenName) {
 		s.refused.Add(1)
 		reset(client)
 		return
 	}
-	if !s.holds(c, hello.name, to.Addr()) {
+	if err != nil || !s.holds(c, hello.name, to.Addr()) {
 		s.refused.Add(1)
 		_, _ = client.Write(unrecognizedName)
 		_ = client.Close()
@@ -346,7 +348,7 @@ func (s *splice) serve(client *net.TCPConn) {
 		return
 	}
 	s.passed.Add(1)
-	if err := relay(client, server, hello); err != nil {
+	if err := relay(client, server, hello, s.halfClosed); err != nil {
 		reset(client)
 		reset(server)
 		return
@@ -406,7 +408,10 @@ func (s *splice) joined(c *spliced, server *net.TCPConn) bool {
 // A server may ask for the ClientHello again, and the second one's name is
 // then the one it serves: it must be the first's. Nothing the client sends
 // after its first is passed before the server's answer says which it is.
-func relay(client, server *net.TCPConn, hello clientHello) error {
+//
+// Once one side has ended, the other has halfClosed for all it still sends,
+// whether it says nothing or is not read.
+func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Duration) error {
 	deadline := time.Now().Add(answerTimeout)
 	_ = client.SetDeadline(deadline)
 	_ = server.SetDeadline(deadline)
@@ -426,12 +431,12 @@ func relay(client, server *net.TCPConn, hello clientHello) error {
 	// The first side to end leaves the other its bound, and what the up side
 	// clears once its hello is through never takes that bound away.
 	var bounds sync.Mutex
-	halfClosed := false
+	ended := false
 	cleared := func() {
 		bounds.Lock()
 		defer bounds.Unlock()
-		_ = server.SetWriteDeadline(time.Time{})
-		if !halfClosed {
+		if !ended {
+			_ = server.SetWriteDeadline(time.Time{})
 			_ = client.SetReadDeadline(time.Time{})
 		}
 	}
@@ -467,10 +472,10 @@ func relay(client, server *net.TCPConn, hello clientHello) error {
 		return first
 	}
 	bounds.Lock()
-	halfClosed = true
-	bound := time.Now().Add(halfClosedBound)
-	_ = client.SetReadDeadline(bound)
-	_ = server.SetReadDeadline(bound)
+	ended = true
+	bound := time.Now().Add(halfClosed)
+	_ = client.SetDeadline(bound)
+	_ = server.SetDeadline(bound)
 	bounds.Unlock()
 	return <-sides
 }

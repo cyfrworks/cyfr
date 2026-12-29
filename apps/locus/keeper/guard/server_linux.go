@@ -289,10 +289,10 @@ type route struct {
 	// route may hold.
 	sockets [2]uint64
 	// conn is the connection that made it; answered the names its names
-	// answered, and passed and refused the connections its listener passed
-	// and refused, read as they stopped; failedAt when its withdrawal first
-	// failed, zero while none has; gone once its withdrawal is complete,
-	// after which no step acts on it again. A route is its own: its mark
+	// answered, read as they stopped, and passed and refused the
+	// connections its listener passed and refused, read once it has;
+	// failedAt when its withdrawal first failed, zero while none has; gone
+	// once its withdrawal is complete, after which no step acts on it again. A route is its own: its mark
 	// is its identity, never given twice, and a step names the route,
 	// never its slot or address, which a later route may hold once this
 	// one is gone.
@@ -739,9 +739,6 @@ func (s *server) withdrawLocked(r *route) error {
 	if r.names != nil {
 		r.answered = r.names.answered.Load()
 	}
-	if r.splice != nil {
-		r.passed, r.refused = r.splice.passed.Load(), r.splice.refused.Load()
-	}
 	if err := s.undo(r); err != nil {
 		if r.failedAt.IsZero() {
 			r.failedAt = s.now()
@@ -805,6 +802,7 @@ func (s *server) undo(r *route) error {
 	err := s.maker.unpair(r)
 	if r.splice != nil {
 		r.splice.stop()
+		r.passed, r.refused = r.splice.passed.Load(), r.splice.refused.Load()
 		r.splice = nil
 	}
 	if r.names != nil {

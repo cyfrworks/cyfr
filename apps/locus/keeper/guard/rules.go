@@ -751,7 +751,9 @@ func routeChain(r *route, st static) string {
 		line("-A %s -d %s -j REJECT --reject-with %s", rc, st.rng, reject4)
 		line("-A %s -j %s", rc, pc)
 	case r.reach == ReachNone:
-		// A machine with no live session reaches nothing past the guard.
+		// A machine with no live session reaches nothing past the guard, nor
+		// does one about to sleep, whose connections go on if work comes
+		// first: what is refused here is therefore not reset.
 		line("-A %s -j %s", rc, chainRefuse)
 		line("-A %s -j REJECT --reject-with %s", rc, reject4)
 	default:
@@ -809,6 +811,32 @@ func sourceLine(iface, inner string) string {
 // their route's interface the first group.
 var sourceLines = regexp.MustCompile(`^-A PREROUTING ! -s [0-9.]+/32 -i (sp[0-9]+) -j DROP$`)
 
+// jumpLines are the lines of the chains every route's jumps are in that are
+// one route's, as iptables lists them, its guard's end the first group. A line
+// of those chains that is none of these is no route's, and the static rules'
+// digest holds it.
+var jumpLines = []*regexp.Regexp{
+	regexp.MustCompile(`^-A ` + chainOut + ` -i (sp[0-9]+) `),
+	regexp.MustCompile(`^-A ` + chainIn + ` -o (sp[0-9]+) `),
+	regexp.MustCompile(`^-A ` + chainRoles + ` .* --comment (sp[0-9]+) -j `),
+	regexp.MustCompile(`^-A (?:` + chainSpliced + `|` + chainTLS + `) .* -i (sp[0-9]+) `),
+	sourceLines,
+}
+
+// routeOf is the guard's end of the route l is a jump of, a role's
+// forwarding or a source's line, or "" for any other line. It is the one
+// reading of whose a line is: what it answers for is in that route's record,
+// is counted among the routes the kernel holds, and is left out of the static
+// rules' digest, so no line is in none of them.
+func routeOf(l string) string {
+	for _, re := range jumpLines {
+		if m := re.FindStringSubmatch(l); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
 // natLine is whether l, a line of a jump chain, is of the nat table.
 func natLine(l string) bool {
 	return strings.HasPrefix(l, "-A "+chainRoles+" ") || strings.HasPrefix(l, "-A "+chainTLS+" ")
@@ -820,24 +848,13 @@ func natLine(l string) bool {
 // raw-table line.
 func routeLines(iface string, k installed) []string {
 	var lines []string
-	pick := func(text, prefix string, match func(string) bool) {
+	for _, text := range []string{k.out, k.in, k.spliced, k.roles, k.tls, k.raw} {
 		for _, l := range strings.Split(text, "\n") {
-			if strings.HasPrefix(l, prefix) && match(l) {
+			if routeOf(l) == iface {
 				lines = append(lines, l)
 			}
 		}
 	}
-	all := func(string) bool { return true }
-	pick(k.out, "-A "+chainOut+" -i "+iface+" ", all)
-	pick(k.in, "-A "+chainIn+" -o "+iface+" ", all)
-	from := func(l string) bool { return strings.Contains(l, " -i "+iface+" ") }
-	pick(k.spliced, "-A "+chainSpliced+" ", from)
-	pick(k.roles, "-A "+chainRoles+" ", func(l string) bool { return strings.Contains(l, " --comment "+iface+" -j ") })
-	pick(k.tls, "-A "+chainTLS+" ", from)
-	pick(k.raw, "-A PREROUTING ", func(l string) bool {
-		m := sourceLines.FindStringSubmatch(l)
-		return m != nil && m[1] == iface
-	})
 	return lines
 }
 
@@ -910,10 +927,11 @@ func removal(iface string, k installed) string {
 const routeChains = chainRoute + `|` + chainPass + `|` + chainListen
 
 var (
-	// digestDropped are the lines of a save the digest leaves out: its
-	// comments, the routes' chains and the rules of the chains every
-	// route's jumps are in.
-	digestDropped = regexp.MustCompile(`^(#|:(` + routeChains + `)[0-9]+ |-A (` + routeChains + `)[0-9]+ |-A (` + chainOut + `|` + chainIn + `|` + chainSpliced + `|` + chainRoles + `|` + chainTLS + `) |-A PREROUTING ! -s [0-9.]+/32 -i sp[0-9]+ -j DROP$)`)
+	// digestDropped are the lines of a save the digest leaves out beside the
+	// routes' jumps (routeOf): its comments and the routes' own chains.
+	digestDropped = regexp.MustCompile(`^(#|:(` + routeChains + `)[0-9]+ |-A (` + routeChains + `)[0-9]+ )`)
+	// dockerLines are what Docker's resolver keeps in the nat table.
+	dockerLines = regexp.MustCompile(`^[:-](A )?DOCKER_(OUTPUT|POSTROUTING) |^-A (OUTPUT|POSTROUTING) -d 127\.0\.0\.11/32 -j DOCKER_(OUTPUT|POSTROUTING)$`)
 	// counters are the packet and byte counters a save prints beside a
 	// built-in chain's policy.
 	counters = regexp.MustCompile(` \[[0-9]+:[0-9]+\]$`)
@@ -921,55 +939,35 @@ var (
 
 // digest is the digest of the static rules in the saves of both families'
 // filter and raw tables (v4 and v6 each the two saves' text) and the IPv4
-// nat table: the nat table's lines of the
-// guard's own chains alone (Docker's resolver keeps rules of its own
-// there), the save's comments and timestamps and the counters it prints
-// beside each built-in chain's policy left out, since both move while the
-// rules stand, and so are the routes (their chains, the jumps to them and
-// the roles' forwarding), which the routes' records hold.
+// nat table: every line of them but the save's comments and timestamps and
+// the counters it prints beside each built-in chain's policy, since both move
+// while the rules stand; what Docker's resolver keeps in the nat table; and
+// the routes (their chains and routeOf's lines), which the routes' records
+// hold.
 func digest(v4, v6, nat string) string {
 	var kept []string
-	keep := func(l string) {
-		if !digestDropped.MatchString(l) {
+	for _, l := range strings.Split(strings.TrimRight(v4, "\n")+"\n"+strings.TrimRight(v6, "\n")+"\n"+strings.TrimRight(nat, "\n"), "\n") {
+		if !digestDropped.MatchString(l) && !dockerLines.MatchString(l) && routeOf(l) == "" {
 			kept = append(kept, counters.ReplaceAllString(l, ""))
-		}
-	}
-	for _, text := range []string{v4, v6} {
-		for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-			keep(l)
-		}
-	}
-	for _, l := range strings.Split(strings.TrimRight(nat, "\n"), "\n") {
-		if strings.Contains(l, chainOwn) {
-			keep(l)
 		}
 	}
 	sum := sha256.Sum256([]byte(strings.Join(kept, "\n") + "\n"))
 	return hex.EncodeToString(sum[:])
 }
 
-var (
-	listedChain = regexp.MustCompile(`^-N (` + routeChains + `)([0-9]+)$`)
-	listedJump  = []*regexp.Regexp{
-		regexp.MustCompile(`^-A ` + chainOut + ` -i (sp[0-9]+) `),
-		regexp.MustCompile(`^-A ` + chainIn + ` -o (sp[0-9]+) `),
-		regexp.MustCompile(`^-A ` + chainRoles + ` .* --comment (sp[0-9]+) -j `),
-		regexp.MustCompile(`^-A (?:` + chainSpliced + `|` + chainTLS + `) .*-i (sp[0-9]+) `),
-	}
-)
+// listedChain is a chain of a route's own, as iptables lists its making.
+var listedChain = regexp.MustCompile(`^-N (` + routeChains + `)([0-9]+)$`)
 
 // routesListed are the routes the kernel holds a chain of, by guard's end,
-// and those it holds a jump or a role's forwarding of, from the filter
-// table's `iptables -S` and the nat table's, each sorted, each once.
-func routesListed(filter, nat string) (chains, jumps []string) {
-	for _, l := range strings.Split(filter+"\n"+nat, "\n") {
+// and those it holds any other line of (routeOf), from each table's
+// `iptables -S`, each sorted, each once.
+func routesListed(tables ...string) (chains, jumps []string) {
+	for _, l := range strings.Split(strings.Join(tables, "\n"), "\n") {
 		if m := listedChain.FindStringSubmatch(l); m != nil {
 			chains = append(chains, "sp"+m[2])
 		}
-		for _, re := range listedJump {
-			if m := re.FindStringSubmatch(l); m != nil {
-				jumps = append(jumps, m[1])
-			}
+		if iface := routeOf(l); iface != "" {
+			jumps = append(jumps, iface)
 		}
 	}
 	return sortedOnce(chains), sortedOnce(jumps)
