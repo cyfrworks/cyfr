@@ -391,10 +391,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "FAIR_SOURCE.md",
             "LICENSE",
             "LICENSES/",
-            // What the hosting machine's image carries for a home's Locus.
+            // What the hosting machine's image carries for the machine's Locus.
             "apps/codex/internal/apparmor/name",
             "apps/locus/keeper/seccomp/container.json",
             "apps/locus/keeper/seccomp/keeper.json",
+            "docker-compose.yml",
             // What a home's name is told of TLS.
             "contracts/vectors/transport_security.json",
             "crates/cyfrd/",
@@ -1140,7 +1141,7 @@ mod tests {
             (".env.example", "codex compose link stack update"),
             (
                 "docker-compose.yml",
-                "backends builder codex compose link locus stack tooling update",
+                "backends builder codex compose hosting link locus stack tooling update",
             ),
             ("Caddyfile", "compose stack update"),
             // A vector's own readers; that it is a contract is told below.
