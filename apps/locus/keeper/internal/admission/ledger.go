@@ -55,15 +55,16 @@ type Entry struct {
 	// measured is the most a VM may hold by its readings alone, whatever is
 	// reserved beside: a whole one says it, a lesser one only raises it, and
 	// what it takes again of what a whole one had shown gone is added to it.
-	// shown says that a whole one came since anything was taken of it.
-	measured uint64
-	shown    bool
+	// shown is how much of the loan a whole reading has accounted for.
+	// refillFloor carries the prior measurement and the part of the loan
+	// shown gone into the wake.
+	measured, shown uint64
 	// sleeps says a VM may be put to sleep where its room is needed
 	// (Sleeps), and asleep that it is (Slept): it holds nothing, and lent is
 	// all it takes again to run.
-	sleeps, asleep     bool
-	refill, refillBase uint64
-	refillAt           time.Time
+	sleeps, asleep                  bool
+	refill, refillBase, refillFloor uint64
+	refillAt                        time.Time
 	// base is, for a session in a VM, the VM's reading at the session's
 	// admission, or the lowest whole one since: while its allowance's time
 	// runs, the VM is charged at least that and the allowances of its
@@ -772,11 +773,8 @@ func (l *Ledger) reserve(m *Entry, now time.Time) {
 		return
 	}
 	m.refill, m.refillBase, m.refillAt = m.lent, m.measures(now), now
-	if m.shown {
-		// Else what it was measured to hold has it still: it takes no more
-		// than that again, however often it gives it back unseen.
-		m.measured = m.refillBase + m.refill
-	}
+	m.refillFloor = max(m.measured, m.refillBase+m.shown)
+	m.measured = m.refillFloor
 }
 
 // Lend says something of the quiet VM m is taken from under it, and that
@@ -785,8 +783,9 @@ func (l *Ledger) reserve(m *Entry, now time.Time) {
 // asked back is free once a reading of m's group shows it gone.
 func (l *Ledger) Lend(m *Entry, bytes uint64) {
 	if !m.taken {
-		m.shown = false
+		m.shown = 0
 	}
+	m.shown = min(m.shown, bytes)
 	m.taken, m.lent, m.refill = true, bytes, 0
 }
 
@@ -832,7 +831,7 @@ func (l *Ledger) Slept(m *Entry, bytes uint64, now time.Time) Events {
 	l.counters.ran(m, sub(m.cpuSeen, m.cpuSessions+m.cpuOwn), now)
 	l.counters.withdraw(m, now)
 	m.cpuSeen, m.cpuSessions, m.cpuOwn = 0, 0, 0
-	m.reading, m.lesser, m.readAt, m.last, m.measured, m.shown = 0, false, now, 0, 0, true
+	m.reading, m.lesser, m.readAt, m.last, m.measured, m.shown = 0, false, now, 0, 0, bytes
 	m.roomAt, m.asks, m.asked, m.askedAt = time.Time{}, 0, false, time.Time{}
 	m.asleep, m.taken, m.lent, m.refill = true, true, bytes, 0
 	return l.step(now, false)
@@ -913,7 +912,7 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 		e.reading, e.lesser, e.readAt = bytes, lesser, now
 		e.measured = max(e.measured, bytes)
 		if !lesser {
-			e.measured, e.shown = bytes, true
+			e.measured, e.shown = bytes, e.lent
 			for _, o := range l.admitted {
 				if o.Machine == e {
 					o.base = min(o.base, bytes)
@@ -922,7 +921,7 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 			// Only a whole reading lowers what a refill is held above.
 			e.refillBase = min(e.refillBase, bytes)
 			if e.refilling(now) {
-				e.measured = e.refillBase + e.refill
+				e.measured = max(bytes, min(e.refillFloor, e.refillBase+e.refill))
 			}
 		}
 		if !e.ending {
