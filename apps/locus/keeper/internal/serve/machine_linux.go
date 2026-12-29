@@ -51,7 +51,8 @@ import (
 // VM what the person's live sessions together may reach, changed at each
 // admission and each release, and never trusts the guest to tell one
 // session from another. The host is charged once for the VM, by its
-// reading (admission.NewMachine).
+// reading (admission.NewMachine). One left alone may sleep, its VMM ended and
+// its sessions still in it (machine_sleep_linux.go).
 //
 // Every loss has its path, and the VM's place is released on one
 // condition: the VMM's group is empty, its route withdrawn on the guard's

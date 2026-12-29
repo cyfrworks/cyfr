@@ -1,0 +1,118 @@
+# Locus: where untrusted work runs
+
+> **Path:** `apps/locus/keeper`, `tests/locus-backends-image` · **Layer:** separate service · **Language:** Go · **CI lane:** `suites.yml`
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [Opus](opus.md) · [Enterprise](enterprise.md)
+
+This document covers a person's VM on a Locus with KVM: what holds it, what it gives back while its programs wait, and how it sleeps on an encrypted volume and wakes. The service's roles, pools, wires and egress rules are described in [ARCHITECTURE.md](../ARCHITECTURE.md) and in the package comments of `apps/locus/keeper`.
+
+## 1. A person's VM
+
+Where the host has KVM, every session of a person runs in one Firecracker VM of their own (`internal/serve/machine_linux.go`, `internal/vm`). Three processes matter:
+
+| Process | Runs as | Holds |
+|---|---|---|
+| The keeper (`cyfr-locus serve`) | root with `SETUID`, `SETGID` and `KILL` alone | Admission, every VM's lifetime, each disk's record |
+| The VMM (Firecracker) | The uid of the person's disk, in a space of its own | The person's disk image, its own folder, `/dev/kvm`, one route |
+| The guest's first process (`cyfr-guest`) | root in the guest | The guest's keeper, the relay, the guest's memory, its rest |
+
+Rules that hold throughout:
+
+- **One disk, one VM.** An image is mounted by its person's guest alone. The host never mounts it; it reads the image's bytes only.
+- **One charge.** The pool is charged for a VM by its VMM's group's reading. A session in it is a subject under that charge, never an addition to it.
+- **Reserve first.** Memory is reserved in the ledger (`internal/admission`) before a VM is given it.
+- **The guest's word decides nothing about others.** It is clamped to what the VM may hold.
+
+## 2. What a VM left alone gives back
+
+A VM is *at rest* while every program in it waits for its next message, as Opus says of each (`rest`). Work of any kind makes it active again.
+
+| Left alone for | What happens | Its next message |
+|---|---|---|
+| 15 s | Memory plugged beyond the boot's goes, and the balloon takes what the guest does not use | Waits until the balloon is empty and the memory is back |
+| 180 s, or sooner where another start needs its room | It sleeps: it is saved to the checkpoint volume and its VMM ends | Waits until the VM has woken |
+| 10 min with no session in it | It is shut down, its disk synced | Boots a VM |
+
+A VM that holds no session is never saved: there is nothing in it to come back to. Nor is any VM of a keeper with no encrypted checkpoint volume; there a program that waits is asked to end where its room is needed.
+
+## 3. The checkpoint volume
+
+A saved VM's memory holds whatever its programs held, their keys among it. The VMM maps that file directly, so it cannot be encrypted by the keeper: the volume under it must be.
+
+- **The setting.** `LOCUS_CHECKPOINT_DIR` names the folder an operator mounted the volume at, inside the Locus container. It is an absolute path no space sees, such as `/var/lib/cyfr-checkpoints`. It is the keeper's alone, and no role reads it.
+- **The proof.** `internal/checkpoint` reads the container's mount table and the kernel's block devices (`/sys/dev/block/*/dm/uuid`). It accepts a dm-crypt device, or one that stands on dm-crypt devices alone, such as a logical volume on LUKS. dm-verity and dm-integrity encrypt nothing and are refused. It is asked at the keeper's start, before each saving and before each waking.
+- **No proof, no writing.** Without the setting, or where the proof fails, the keeper says so in its log and saves nothing.
+- **Size.** A VM is saved only where its whole memory fits and an eighth of the volume stays free.
+- **Backups.** The volume is apart from the kept homes, so no backup of those holds a checkpoint. It needs none of its own: no checkpoint outlives the keeper that wrote it.
+
+```text
+<volume>/machines/<uid>-<random>/   0700, the VM's uid's: memory, vmstate (0600), which its VMM writes
+<volume>/manifests/<person>-<n>/    0700, the keeper's: manifest.json, manifest.mac (0600)
+```
+
+The keeper holds no capability over files, so what the VMM writes is the VMM's uid's. The VMM's space is given its own folder of `machines/` and nothing else of the volume.
+
+## 4. What a checkpoint is bound to
+
+`manifest.json` is authenticated under a random key drawn at the keeper's start and kept nowhere. Nothing of a checkpoint is given to a VMM until its code verifies and every line equals what the keeper finds at that moment:
+
+- the athanor, the kept homes and every session: its spawn, subject, kind, home and pack digest;
+- the disk's **incarnation**, the uuid its filesystem was made with, and a digest of the disk's extents, holes and size;
+- the digests of `memory` and `vmstate`;
+- the image's digest, which covers the VMM and the guest's kernel, the host's kernel and processor, and the VM's configuration;
+- the guest's boot, the keeper's boot and the checkpoint's **sequence**.
+
+The incarnation, the sequence and whether the checkpoint may still be resumed are in the disk's own record (`home.Disk`), written and synced by the keeper.
+
+**A checkpoint is resumed once.** The record says it is spent before any VMM is started with it, and its files are removed once that VMM has mapped them. Whatever fails after that, it is never tried again. An image whose incarnation is not the record's starts no VM.
+
+## 5. To sleep
+
+One goroutine per VM takes it to sleep and back (`internal/serve/machine_sleep_linux.go`), so one VM is never saved and woken at once.
+
+1. The host holds what it would send. The guest freezes every program's group and holds what they wrote.
+2. Both sides count each stream's bytes until they agree that nothing is on its way.
+3. The VM's route is closed. The guest syncs and freezes the person's disk, and expects its connections to end.
+4. The VM is paused and written whole, within one minute.
+5. The record takes the next sequence, the manifest is published whole or not at all, and the record then says it may be resumed.
+6. The VMM is reaped as a saved one, its route and group go, and the ledger lets its room go.
+
+**Work that comes first wins.** Before step 6 it has the VM go on as it was, from whichever step it reached. A step that fails does the same, and that VM is not tried again until it has had work.
+
+A session's streams to its role stay open while its VM sleeps. The session is told nothing.
+
+## 6. To wake
+
+1. All the memory the VM may hold is reserved, in its turn among the starts that wait. Where there is none within a start's wait, the work that came is refused and the VM sleeps on.
+2. The manifest, every digest and the record are verified, and the record says the checkpoint is spent.
+3. A new VMM, with a new route that allows nothing yet, loads the checkpoint and stands still.
+4. The guest goes on with every program frozen. The host gives it fresh entropy, the time and its card's address. The guest credits the entropy, reseeds its generator and proves it by an HMAC under that entropy over bytes it drew after.
+5. The control, memory and stream connections are made again, and each stream goes on from the byte it was at.
+6. The route allows what the sessions may reach. The guest's keeper speaks again and ends every session that was released while the VM slept.
+7. The programs go on.
+
+Outside a rest the host asked for, the end of the control or memory connection ends what it always did.
+
+## 7. What ends a VM asleep
+
+| What | Outcome |
+|---|---|
+| A checkpoint that is corrupt, spent, or not of what is there now | The VM ends, and every session in it. The keeper's log says why, and the next session boots the disk |
+| A disk's removal, or the keeper's end | The VM ends and its checkpoint is removed. No VMM is started |
+| A session's release | That session ends at once and its programs never run again. The last one's release ends the VM |
+| The guard's loss | Nothing: a VM asleep has no route |
+
+A session that ends with its VM exits by `SIGKILL` with no memory cause. The reason is in the keeper's log alone: the keeper protocol carries no word for it.
+
+*(Not built yet)* A session does not outlive the keeper. Opus resumes no session from an attestation of its VM ([Opus](opus.md)).
+
+## 8. Verification
+
+| Claim | Where |
+|---|---|
+| Which volumes are taken as encrypted | `internal/checkpoint` |
+| Sleep, waking, single use, tampering, releases, room | `internal/serve/machine_sleep_linux_test.go` |
+| The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |
+| The ledger's reservations | `internal/admission/sleep_test.go` |
+| A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were, a tampered checkpoint refused | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
+| A volume that is not encrypted | `tests/locus-backends-image/vm.py unencrypted_saves_nothing` |

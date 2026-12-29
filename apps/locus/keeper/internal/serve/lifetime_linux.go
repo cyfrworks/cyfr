@@ -19,7 +19,9 @@ import (
 // every later turn. It ends once no session has been at work in it for
 // machineIdleFor, or sooner where a start needs its room: a VM with none at
 // work is work at rest, which gives way before any start is refused, as idle
-// runners do (admission's giveWay), the sessions that wait in it first; a VM
+// runners do (admission's giveWay), the sessions that wait in it first, or,
+// where the keeper has somewhere to save it, asleep with them
+// (machine_sleep_linux.go); a VM
 // that holds a session is never ended. Every VM
 // ends at the keeper's end too, once its sessions are retired
 // (endMachines). Its end is asked of the guest's first process, which

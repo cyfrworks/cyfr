@@ -387,6 +387,17 @@ func TestMachineSpecValidation(t *testing.T) {
 	if err := person.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// It may be given a folder of its own to be saved in, and one to be resumed
+	// from.
+	saved := person
+	saved.Save = "/var/lib/ck/machines/30201-" + strings.Repeat("c", 32)
+	if err := saved.Validate(); err != nil {
+		t.Fatalf("one to save in: %v", err)
+	}
+	saved.Resume = "/var/lib/ck/machines/30201-" + strings.Repeat("d", 32)
+	if err := saved.Validate(); err != nil {
+		t.Fatalf("one to save in and one to resume from: %v", err)
+	}
 	// A person's VMM writes its disk's image to the image's own size, and
 	// no space without a disk may write as far.
 	written := person
@@ -405,16 +416,24 @@ func TestMachineSpecValidation(t *testing.T) {
 		t.Fatalf("a routed machine with no disk: %v", err)
 	}
 	for name, mutate := range map[string]func(*Spec){
-		"no machine":             func(s *Spec) { s.Machine = "" },
-		"no kept root":           func(s *Spec) { s.KeptRoot = "" },
-		"a disk below the root":  func(s *Spec) { s.Disk = "/var/lib/locus/kept/x/" + strings.Repeat("b", 64) + ".img" },
-		"a disk of another root": func(s *Spec) { s.Disk = "/var/lib/locus/guest/" + strings.Repeat("b", 64) + ".img" },
-		"a disk not an image":    func(s *Spec) { s.Disk = "/var/lib/locus/kept/" + strings.Repeat("b", 64) },
-		"a disk of no person":    func(s *Spec) { s.Disk = "/var/lib/locus/kept/vlt_a.img" },
-		"an unclean disk":        func(s *Spec) { s.Disk = "/var/lib/locus/kept/../kept/" + strings.Repeat("b", 64) + ".img" },
-		"a kept home":            func(s *Spec) { s.Kept = true },
+		"no machine":                               func(s *Spec) { s.Machine = "" },
+		"no kept root":                             func(s *Spec) { s.KeptRoot = "" },
+		"a disk below the root":                    func(s *Spec) { s.Disk = "/var/lib/locus/kept/x/" + strings.Repeat("b", 64) + ".img" },
+		"a disk of another root":                   func(s *Spec) { s.Disk = "/var/lib/locus/guest/" + strings.Repeat("b", 64) + ".img" },
+		"a disk not an image":                      func(s *Spec) { s.Disk = "/var/lib/locus/kept/" + strings.Repeat("b", 64) },
+		"a disk of no person":                      func(s *Spec) { s.Disk = "/var/lib/locus/kept/vlt_a.img" },
+		"an unclean disk":                          func(s *Spec) { s.Disk = "/var/lib/locus/kept/../kept/" + strings.Repeat("b", 64) + ".img" },
+		"a kept home":                              func(s *Spec) { s.Kept = true },
+		"one folder to save in and to resume from": func(s *Spec) { s.Resume = s.Save },
+		"another uid's folder to save in":          func(s *Spec) { s.Save = strings.Replace(s.Save, "30201", "30202", 1) },
+		"another uid's folder to resume from":      func(s *Spec) { s.Resume = "/var/lib/ck/machines/30202-" + strings.Repeat("c", 32) },
+		"the folder of every machine's":            func(s *Spec) { s.Save = "/var/lib/ck/machines" },
+		"an unclean folder to save in":             func(s *Spec) { s.Save = "/var/lib/ck/../ck/machines/30201-" + strings.Repeat("c", 32) },
+		"a folder every space sees":                func(s *Spec) { s.Save = "/opt/ck/machines/30201-" + strings.Repeat("c", 32) },
+		"folders for no person's machine":          func(s *Spec) { s.Disk = "" },
 	} {
 		s := person
+		s.Save = "/var/lib/ck/machines/30201-" + strings.Repeat("c", 32)
 		mutate(&s)
 		if err := s.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
