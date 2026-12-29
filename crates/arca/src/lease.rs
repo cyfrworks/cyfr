@@ -86,14 +86,18 @@ pub(crate) fn admit(
     if !free {
         return Err(Denied::Held);
     }
-    match last.max(floor) {
-        None => Ok(Generation::FIRST),
-        Some(last) => {
-            // SQLite keeps no greater number than an `i64`.
-            let next = last.next().filter(|next| i64::try_from(next.get()).is_ok());
-            next.ok_or(Denied::Spent)
-        }
-    }
+    after(last.max(floor))
+}
+
+/// The generation of the opening after `last`, which is the greatest that is
+/// known from anywhere.
+pub(crate) fn after(last: Option<Generation>) -> Result<Generation, Denied> {
+    let Some(last) = last else {
+        return Ok(Generation::FIRST);
+    };
+    // SQLite keeps no greater number than an `i64`.
+    let next = last.next().filter(|next| i64::try_from(next.get()).is_ok());
+    next.ok_or(Denied::Spent)
 }
 
 impl Lease {

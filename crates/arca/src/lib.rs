@@ -30,6 +30,7 @@ mod open;
 mod plan;
 mod points;
 mod queue;
+mod replica;
 mod reserve;
 mod schema;
 mod sql;
@@ -51,6 +52,7 @@ pub use event::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Parked,
     RECORDS_KEPT, Reaction, RecordKind, unheard,
 };
+pub use replica::Replica;
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,
     WallTime,

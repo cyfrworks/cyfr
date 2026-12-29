@@ -273,7 +273,7 @@ fn front(d: &Description) -> Option<String> {
 
 /// A token that makes whoever opens it an administrator of the home `opening`
 /// has aside, and its first person where there is none. With it the one before
-/// is none any more.
+/// is none any more. It is answered once it is kept wherever the home is.
 async fn setup_token(opening: Opening) -> Result<Secret<String>, Stop> {
     let base = Foundation::new(opening.store, opening.cap);
     let mints = async {
@@ -287,8 +287,10 @@ async fn setup_token(opening: Opening) -> Result<Secret<String>, Stop> {
     };
     let token = mints.await;
     // Let go of whatever came of it, so that the home may be opened at once.
-    let _ = opening.lease.release().await;
-    token
+    let released = opening.lease.release().await;
+    let token = token?;
+    released?;
+    Ok(token)
 }
 
 fn setup_link(d: &Description) -> Result<(), Stop> {
@@ -297,7 +299,10 @@ fn setup_link(d: &Description) -> Result<(), Stop> {
     let own = Builder::new_current_thread().enable_all().build();
     let own = own.map_err(|why| Stop::Faulted(format!("no runtime: {why}")))?;
     let token = own.block_on(async {
-        setup_token(Store::open_aside(&d.folder, d.home_id, DOMAINS).await?).await
+        // One that is kept in object storage as well is claimed for this, or
+        // nothing is changed: another node may have it.
+        let aside = Store::open_aside(&d.folder, d.home_id, DOMAINS, d.replica.as_ref());
+        setup_token(aside.await?).await
     })?;
     says(format_args!("{front}/setup#{}", token.expose_secret()))
 }

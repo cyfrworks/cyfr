@@ -5,11 +5,13 @@
 //! with no file behind them.
 
 mod bench;
+mod storage;
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::PoisonError;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use prima::{
     AthanorId, Generation, HomeId, PersonId, RestoreId, Revision, ScopeId, Seq, SharedThreadId,
@@ -19,14 +21,16 @@ use crate::aside::{self, Holder};
 use crate::domain::{DomainSpec, Statements, TableScope};
 use crate::engine::Machine;
 use crate::event::{Consumer, Delivered, OutboxRecord};
-use crate::open::{self, Fault, Terms};
+use crate::open::{self, Terms};
 use crate::points::ending;
+use crate::replica::{Pace, Replica};
 use crate::reserve::Marks;
 use crate::store::{OpenError, Opening, Store, WallTime, Workers};
 use crate::tx::{Tx, WriteTx};
 use crate::witness::{Access, AthanorGrant, SeatCheck, SecurityCap, StandingRev};
 
 pub use crate::points::Point;
+pub use storage::{Asked, Fault, Storage};
 
 /// When a test's clock starts.
 pub const EPOCH: WallTime = WallTime(1_789_305_249_602);
@@ -44,7 +48,12 @@ struct Hands {
     /// Since the machine started. A home's lease goes by it.
     boot: AtomicU64,
     free: AtomicU64,
+    /// How often the machine was started again.
+    starts: AtomicUsize,
 }
+
+/// What each start of the machine is called.
+const STARTS: [&str; 2] = ["a test's machine", "a test's machine, started again"];
 
 impl Clock {
     pub fn now(&self) -> WallTime {
@@ -67,6 +76,12 @@ impl Clock {
         self.0.boot.fetch_add(ms, Ordering::Relaxed);
     }
 
+    /// Has it be another machine, or the same one started again: its boot is
+    /// another than the one before, and no time has passed.
+    pub fn start_again(&self) {
+        self.0.starts.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Leaves this much of the disk free. A home learns of it at its next
     /// look (`look_at_disk`).
     pub fn leave_free(&self, bytes: u64) {
@@ -84,7 +99,7 @@ impl Machine for Clock {
     }
 
     fn boot_id(&self) -> &str {
-        "a test's machine"
+        STARTS[self.0.starts.load(Ordering::Relaxed) % STARTS.len()]
     }
 
     fn free(&self, _folder: &Path) -> std::io::Result<u64> {
@@ -97,6 +112,7 @@ pub fn clock() -> Clock {
         wall: AtomicU64::new(EPOCH.0),
         boot: AtomicU64::new(0),
         free: AtomicU64::new(1 << 40),
+        starts: AtomicUsize::new(0),
     }))
 }
 
@@ -124,6 +140,8 @@ fn terms<'d>(clock: &Clock, floor: Option<Generation>, domains: &'d [DomainSpec]
             reserve: MARK,
         },
         serves: true,
+        replica: None,
+        pace: Pace::HOME,
     }
 }
 
@@ -153,10 +171,10 @@ pub fn unfit(domains: &[DomainSpec]) -> Option<String> {
     opened.err().map(|fault| told(&fault))
 }
 
-fn told(fault: &Fault) -> String {
+fn told(fault: &open::Fault) -> String {
     match fault {
-        Fault::Domain(problem) => format!("{}: {}", problem.of, problem.why),
-        Fault::Home(why) => format!("the home does not open: {why:?}"),
+        open::Fault::Domain(problem) => format!("{}: {}", problem.of, problem.why),
+        open::Fault::Home(why) => format!("the home does not open: {why:?}"),
     }
 }
 
@@ -181,6 +199,61 @@ pub fn opening_aside(
         ..terms(clock, None, domains)
     };
     Ok(open::folder(folder, &terms)?)
+}
+
+/// The home in `folder` as `Store::open` opens one that is kept in object
+/// storage as well, on `clock`. Everything it does by itself it does at once
+/// and again soon, by the time there is and not by the clock.
+pub fn opening_claimed(
+    folder: &Path,
+    floor: Option<Generation>,
+    domains: &[DomainSpec],
+    clock: &Clock,
+    replica: &Replica,
+) -> Result<Opening, OpenError> {
+    let terms = Terms {
+        replica: Some(replica.clone()),
+        pace: PACE,
+        ..terms(clock, floor, domains)
+    };
+    Ok(open::folder(folder, &terms)?)
+}
+
+/// The same as `Store::open_aside` opens it.
+pub fn opening_claimed_aside(
+    folder: &Path,
+    domains: &[DomainSpec],
+    clock: &Clock,
+    replica: &Replica,
+) -> Result<Opening, OpenError> {
+    let terms = Terms {
+        replica: Some(replica.clone()),
+        pace: PACE,
+        serves: false,
+        ..terms(clock, None, domains)
+    };
+    Ok(open::folder(folder, &terms)?)
+}
+
+const PACE: Pace = Pace {
+    ship: Duration::from_millis(2),
+    beat: Duration::from_millis(10),
+    again: Duration::from_millis(5),
+    look: Duration::from_millis(20),
+};
+
+/// Whether all that `store` committed before this is acknowledged by object
+/// storage within `wait`.
+pub fn is_shipped(store: &Store, wait: Duration) -> bool {
+    let replica = store.0.replica.as_ref().expect("the home is kept there");
+    replica.ships(wait)
+}
+
+/// Answers once every file of the home is closed, which it is some time after
+/// nobody has `store` or any other handle to it.
+pub fn closed(store: &Store) -> impl Future<Output = ()> + use<> {
+    let mut closed = store.0.closed.clone();
+    async move { while closed.changed().await.is_ok() {} }
 }
 
 /// `Store::holder`, on `clock`.

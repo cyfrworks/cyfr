@@ -12,6 +12,7 @@ use std::sync::Arc;
 #[cfg(feature = "testkit")]
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -35,6 +36,7 @@ use crate::objects::Objects;
 use crate::plan::Plans;
 use crate::points::Point;
 use crate::queue::Queue;
+use crate::replica::{self, Kept, Pace, Replica, Shared, Tail};
 use crate::reserve::{self, Marks, Monitor, Reserve};
 use crate::schema::{self, ARCA, ARCA_MIGRATIONS, Problem, Strange, number};
 use crate::store::{
@@ -49,13 +51,23 @@ use crate::store::Whole;
 
 /// The files of a home's folder that hold what is its own. What was being
 /// made is cleared away, whoever's it is.
-const FILES: &[&str] = &["lock", "home.db", "home.db-wal", "home.db-shm", "reserve"];
+const FILES: &[&str] = &[
+    "lock",
+    "home.db",
+    "home.db-wal",
+    "home.db-shm",
+    "reserve",
+    "replicated",
+    replica::PULLED,
+];
 
 /// How many snapshots are read at a time.
 const READERS: usize = 3;
 /// How many blobs are written and read at a time. Each waits for the disk,
 /// and for nobody who could wait for it.
 const HANDLERS: usize = 2;
+/// How many are sent at a time, of a home that is kept in object storage.
+const SENDERS: usize = 4;
 
 /// What an opening goes by.
 pub(crate) struct Terms<'d> {
@@ -73,6 +85,9 @@ pub(crate) struct Terms<'d> {
     /// Whether the home is to be served. One that is not keeps its generation,
     /// or that it has none, and is opened by nobody but whoever has its lock.
     pub(crate) serves: bool,
+    /// How the home is claimed that is kept in object storage as well.
+    pub(crate) replica: Option<Replica>,
+    pub(crate) pace: Pace,
 }
 
 impl Terms<'_> {
@@ -111,6 +126,16 @@ impl Terms<'_> {
 pub(crate) struct Taken {
     claim: Claim,
     standing: FileStanding,
+}
+
+impl From<LeaseLost> for OpenError {
+    fn from(why: LeaseLost) -> Self {
+        match why {
+            LeaseLost::RanOut => Self::Held,
+            LeaseLost::Claimed => Self::Elsewhere,
+            LeaseLost::Unshipped => Self::Unreached,
+        }
+    }
 }
 
 impl From<Denied> for OpenError {
@@ -171,26 +196,42 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     let path = place.join("home.db");
     let mut lock = Lock::of(place).map_err(unwritable)?;
     let locked = lock.holds();
-    if !locked && !terms.serves {
+    // Another node would take the home over from one that stopped, and not a
+    // second process of this one.
+    if !locked && (!terms.serves || terms.replica.is_some()) {
         return Err(OpenError::Held.into());
     }
     let journal = place.join("home.db-wal");
     let names = Arc::new(Names::of(terms.domains));
-    let look = if locked && !journal.exists() {
-        // Nobody has it open, and nothing is left to fold in. SQLite would
-        // make a journal to read it, unless it is told so.
-        Site::Still(&path)
-    } else {
-        Site::Snapshot(&path)
+    let (mut kept, claimed) = match &terms.replica {
+        Some(replica) => {
+            let (kept, claimed) = replica::claims(place, terms, &names, replica)?;
+            (Some(kept), Some(claimed))
+        }
+        None if replica::is_marked(place).map_err(unwritable)? => {
+            return Err(OpenError::Unclaimed.into());
+        }
+        None => {
+            let look = if locked {
+                site(&path)
+            } else {
+                Site::Snapshot(&path)
+            };
+            fit(&path, look, &names, terms, locked)?;
+            (None, None)
+        }
     };
-    fit(&path, look, &names, terms, locked)?;
 
-    if locked {
-        disk::file(&path).map_err(unwritable)?;
-    }
+    // It outlives every connection where whoever copies it reads it.
+    let file = locked.then(|| disk::file(&path)).transpose();
+    let file = file.map_err(unwritable)?.filter(|_| kept.is_some());
+    let file = file.map(Arc::new);
     let had = |lock: &mut Lock| {
         let db = Db::open(Site::File(&path), names.clone()).map_err(terms.stopped("open"))?;
-        let taken = take(&db, terms, Some((place, lock)))?;
+        // What is not acknowledged stays in the journal, however this ends.
+        let folds = db.folds_as_it_closes(kept.is_none());
+        folds.map_err(terms.stopped("open"))?;
+        let taken = take(&db, terms, Some((place, lock)), claimed)?;
         Ok((db, taken))
     };
     let (db, taken) = match had(&mut lock) {
@@ -214,7 +255,7 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     // Another may have taken it since, and the folder is that one's then.
     let mut objects = None;
     held(&db, terms, taken.claim, |_| {
-        for begun in [reserve::PART, disk::LOCK_PART] {
+        for begun in [reserve::PART, disk::LOCK_PART, replica::PULLED] {
             disk::clear(place, begun).map_err(unwritable)?;
         }
         objects = Some(Objects::open(blobs).map_err(unwritable)?);
@@ -229,15 +270,32 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
         let changed = |_: &Db| Ok(change().map_err(unwritable)?);
         held(&db, terms, taken.claim, changed).is_ok()
     });
-    let parts = Parts::new(plans, objects, activation, reserve);
+    let shared = kept.as_ref().map(|kept| kept.shared.clone());
+    let parts = Parts::new(plans, objects, activation, reserve, shared);
     let folder = Folder {
         _lock: lock,
         journal,
+        file,
     };
     let until = believed(&db, taken.claim, terms)?;
+    let db = Connections {
+        writer: db,
+        readers,
+    };
     Ok(in_time(start(
-        db, readers, folder, parts, taken, until, terms,
+        place, db, folder, parts, taken, until, terms, &mut kept,
     )?)?)
+}
+
+/// How the file at `path` is read where nobody has it open. One without a
+/// journal has nothing left to fold in, and SQLite would make a journal to
+/// read it, unless it is told so.
+pub(crate) fn site(path: &Path) -> Site<'_> {
+    if path.with_file_name("home.db-wal").exists() {
+        Site::Snapshot(path)
+    } else {
+        Site::Still(path)
+    }
 }
 
 /// Whether the folder `place` and all the home has in it is for its user
@@ -252,7 +310,7 @@ pub(crate) fn is_shut(place: &Path) -> std::io::Result<bool> {
 fn in_time(opening: Opening) -> Result<Opening, OpenError> {
     match opening.lease.in_time() {
         Ok(_) => Ok(opening),
-        Err(LeaseLost) => Err(OpenError::Held),
+        Err(why) => Err(why.into()),
     }
 }
 
@@ -274,12 +332,20 @@ struct Parts {
     depot: Arc<Depot>,
     reserve: Arc<Reserve>,
     heads: Arc<Heads>,
+    /// The claim of a home that is kept in object storage as well.
+    replica: Option<Arc<Shared>>,
     /// Whether the opening holds the home for nobody any more.
     ended: Arc<AtomicBool>,
 }
 
 impl Parts {
-    fn new(plans: Arc<Plans>, objects: Objects, activation: Activation, reserve: Reserve) -> Self {
+    fn new(
+        plans: Arc<Plans>,
+        objects: Objects,
+        activation: Activation,
+        reserve: Reserve,
+        replica: Option<Arc<Shared>>,
+    ) -> Self {
         let opening = OpeningId::next();
         Self {
             opening,
@@ -287,6 +353,7 @@ impl Parts {
             depot: Arc::new(Depot::new(objects, opening, activation)),
             reserve: Arc::new(reserve),
             heads: Arc::default(),
+            replica,
             ended: Arc::default(),
         }
     }
@@ -298,8 +365,11 @@ impl Parts {
             depot,
             reserve,
             heads,
+            replica,
             ended,
         } = self.clone();
+        let reads = replica.as_ref().and(folder.as_ref());
+        let tail = reads.map(|folder| RefCell::new(Tail::new(folder.journal.clone())));
         Engine {
             db,
             plans,
@@ -311,6 +381,8 @@ impl Parts {
             reserve,
             budget: terms.budget,
             folder,
+            replica,
+            tail,
             failures: RefCell::default(),
             wrote: Cell::default(),
             folding: Cell::default(),
@@ -345,6 +417,7 @@ pub(crate) fn memory(terms: &Terms<'_>) -> Result<Opening, Fault> {
         depot: engine.depot.clone(),
         reserve: engine.reserve.clone(),
         heads: engine.heads.clone(),
+        replica: None,
         ended: engine.ended.clone(),
     };
     let until = believed(&engine.db, taken.claim, terms)?;
@@ -364,19 +437,19 @@ pub(crate) fn bench(terms: &Terms<'_>, rules: &str) -> Result<(Engine, Taken), F
     let names = Arc::new(Names::of(terms.domains));
     let db = Db::open(Site::Memory, names).map_err(terms.stopped("open"))?;
     db.batch(rules).map_err(terms.stopped("open"))?;
-    let taken = take(&db, terms, None)?;
+    let taken = take(&db, terms, None, None)?;
     let plans = Arc::new(ready(&db, terms, taken.claim)?);
     let reserve = Reserve::memory(terms.machine.clone(), terms.marks);
     reserve.look(&|change| change().is_ok());
     let objects = Objects::Memory(Mutex::default());
-    let parts = Parts::new(plans, objects, taken.claim.activation, reserve);
+    let parts = Parts::new(plans, objects, taken.claim.activation, reserve, None);
     Ok((parts.engine(db, None, taken.claim, terms), taken))
 }
 
 /// Fails unless the file may be opened, having written nothing: an opening
 /// raises the generation, and one that did so on an old file would hide
 /// that it is old.
-fn fit(
+pub(crate) fn fit(
     path: &Path,
     look: Site<'_>,
     names: &Arc<Names>,
@@ -384,26 +457,38 @@ fn fit(
     locked: bool,
 ) -> Result<(), OpenError> {
     let here = here(&*terms.machine, locked);
+    let fits = |found: Option<&Found>| {
+        let row = found.map(|found| &found.lease);
+        let restored = found.is_some_and(|found| found.marker.is_some());
+        Ok(lease::admit(row, terms.floor, restored, &here).map(drop)?)
+    };
+    seen(path, look, names, terms, fits).map(drop)
+}
+
+/// What the file at `path` says of itself, where it says anything. It has no
+/// migration that this release does not know, and is one that `fits`.
+pub(crate) fn seen(
+    path: &Path,
+    look: Site<'_>,
+    names: &Arc<Names>,
+    terms: &Terms<'_>,
+    fits: impl FnOnce(Option<&Found>) -> Result<(), OpenError>,
+) -> Result<Option<Found>, OpenError> {
     let empty = match path.metadata() {
         Ok(found) => found.len() == 0,
         Err(why) if why.kind() == ErrorKind::NotFound => true,
         Err(why) => return Err(terms.unwritable(why)),
     };
     if empty {
-        lease::admit(None, terms.floor, false, &here)?;
-        return Ok(());
+        return fits(None).map(|()| None);
     }
     let db = Db::open(look, names.clone()).map_err(terms.stopped("open"))?;
     let found = found(&db, terms)?;
-    let (row, restored) = match &found {
-        Some(found) => (Some(&found.lease), found.marker.is_some()),
-        None => (None, false),
-    };
-    lease::admit(row, terms.floor, restored, &here)?;
+    fits(found.as_ref())?;
     if found.is_some() {
         known(&db, terms)?;
     }
-    Ok(())
+    Ok(found)
 }
 
 pub(crate) fn known(db: &Db, terms: &Terms<'_>) -> Result<(), OpenError> {
@@ -423,7 +508,7 @@ pub(crate) fn known(db: &Db, terms: &Terms<'_>) -> Result<(), OpenError> {
 pub(crate) struct Found {
     pub(crate) lease: Lease,
     /// The restore it declares.
-    marker: Option<RestoreId>,
+    pub(crate) marker: Option<RestoreId>,
 }
 
 /// What the file says. One with nothing in it says nothing, and one with
@@ -463,11 +548,17 @@ pub(crate) fn found(db: &Db, terms: &Terms<'_>) -> Result<Option<Found>, OpenErr
 
 /// Takes the home in one commit: Arca's tables where there are none, and
 /// the lease on a generation past every one that was served. `at` is its
-/// folder and the lock on that, unless it has none.
-fn take(db: &Db, terms: &Terms<'_>, at: Option<(&Path, &mut Lock)>) -> Result<Taken, OpenError> {
+/// folder and the lock on that, unless it has none, and `claimed` the
+/// generation it was claimed for, if it was.
+fn take(
+    db: &Db,
+    terms: &Terms<'_>,
+    at: Option<(&Path, &mut Lock)>,
+    claimed: Option<Generation>,
+) -> Result<Taken, OpenError> {
     let begun = db.run("BEGIN IMMEDIATE", []);
     begun.map_err(terms.stopped("begin"))?;
-    let taken = take_open(db, terms, at).and_then(|taken| {
+    let taken = take_open(db, terms, at, claimed).and_then(|taken| {
         db.commit(Point::Take).map_err(terms.stopped("commit"))?;
         Ok(taken)
     });
@@ -481,6 +572,7 @@ fn take_open(
     db: &Db,
     terms: &Terms<'_>,
     at: Option<(&Path, &mut Lock)>,
+    claimed: Option<Generation>,
 ) -> Result<Taken, OpenError> {
     let stopped = |step| terms.stopped(step);
     let unwritable = |why| terms.unwritable(why);
@@ -496,11 +588,16 @@ fn take_open(
         Some(found) => (Some(&found.lease), found.marker),
         None => (None, None),
     };
-    let next = lease::admit(row, terms.floor, marker.is_some(), &here)?;
-    let generation = if terms.serves {
-        Some(next)
-    } else {
-        row.and_then(|row| row.generation)
+    let generation = match claimed {
+        // Whoever the row says has the home had it by an earlier claim, on
+        // whichever machine that was. This one is past every generation there
+        // was, and nobody else's: so one that has the home aside has it too.
+        Some(claimed) => Some(claimed),
+        None => {
+            let next = lease::admit(row, terms.floor, marker.is_some(), &here)?;
+            let last = row.and_then(|row| row.generation);
+            if terms.serves { Some(next) } else { last }
+        }
     };
     if let Some((place, lock)) = at {
         // What follows writes, though the disk be full: that is what the last
@@ -613,52 +710,78 @@ fn held(
     done
 }
 
-/// Starts the threads that have the connections.
-fn start(
-    db: Db,
+/// The connections of an opening.
+struct Connections {
+    writer: Db,
     readers: Vec<Db>,
+}
+
+/// Starts the threads that have the connections, and has `kept` send what they
+/// write.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one thing of the opening that is over as it is given out"
+)]
+fn start(
+    place: &Path,
+    db: Connections,
     folder: Folder,
     parts: Parts,
     taken: Taken,
     until: u64,
     terms: &Terms<'_>,
+    kept: &mut Option<Kept>,
 ) -> Result<Opening, OpenError> {
     let engine = |db, folder| parts.engine(db, folder, taken.claim, terms);
     let writer = Arc::new(Queue::<Job>::default());
     let reading = Arc::new(Queue::<Job>::default());
     let handling = Arc::new(Queue::<Handling>::default());
+    let sending = kept.is_some().then(Arc::<Queue<Handling>>::default);
     let spawn = |name: &str, work: Box<dyn FnOnce() + Send>| {
         let thread = thread::Builder::new().name(name.to_owned());
         thread.spawn(work).map_err(|why| terms.unwritable(why))
     };
     let mut threads = Vec::new();
-    for db in readers {
+    for db in db.readers {
         let (engine, jobs) = (engine(db, None), reading.clone());
         let work = move || serve(&jobs, &engine);
         threads.push(spawn("arca-reader", Box::new(work))?);
     }
-    for _ in 0..HANDLERS {
-        let jobs = handling.clone();
+    let handlers = std::iter::repeat_n((&handling, "arca-blobs"), HANDLERS);
+    let senders = sending.iter().map(|sending| (sending, "arca-sends"));
+    let senders = senders.flat_map(|one| std::iter::repeat_n(one, SENDERS));
+    for (jobs, name) in handlers.chain(senders) {
+        let jobs = jobs.clone();
         let work = move || {
             while let Some(job) = jobs.pop() {
                 let _ = catch_unwind(AssertUnwindSafe(job));
             }
         };
-        threads.push(spawn("arca-blobs", Box::new(work))?);
+        threads.push(spawn(name, Box::new(work))?);
     }
     let workers = Arc::new(Workers::Threads {
         writer: writer.clone(),
         reading: reading.clone(),
         handling,
+        sending,
     });
     let (looks, asks) = (parts.reserve.clone(), workers.clone());
     let look = move || looks.look(&|change| asks.fenced(change));
     let monitor = Monitor::start(look, reserve::EVERY);
     let monitor = monitor.map_err(|why| terms.unwritable(why))?;
     let (closing, closed) = watch::channel(());
-    let (engine, jobs, reads) = (engine(db, Some(folder)), writer.clone(), reading.clone());
+    let file = folder.file.clone();
+    let (jobs, reads) = (writer.clone(), reading.clone());
+    let engine = engine(db.writer, Some(folder));
+    let (hands_over, handed_over) = mpsc::channel::<Kept>();
     let work = move || {
         serve(&jobs, &engine);
+        // Nothing is waited for from outside any more: what was to be sent is,
+        // or is not.
+        let mut kept = handed_over.recv().ok();
+        if let Some(kept) = &kept {
+            kept.stops();
+        }
         // The last to close folds the journal into the file, and only the
         // writer can. The lock goes with the engine, after everyone who is
         // at the folder.
@@ -667,10 +790,23 @@ fn start(
             let _ = other.join();
         }
         monitor.end();
+        if let Some(kept) = &mut kept {
+            kept.end();
+        }
         drop(engine);
         drop(closing);
     };
     spawn("arca-writer", Box::new(work))?;
+    // Whoever sends asks the writer, which is there by now.
+    if let (Some(mut kept), Some(file)) = (kept.take(), file) {
+        let begun = kept.begins(place, workers.clone(), parts.depot.clone(), file);
+        let _ = hands_over.send(kept);
+        if let Err(why) = begun {
+            workers.close();
+            return Err(terms.unwritable(why));
+        }
+    }
+    drop(hands_over);
     Ok(given(&parts, workers, closed, taken, until, terms))
 }
 
@@ -709,6 +845,7 @@ fn given(
         heads: parts.heads.clone(),
         depot: parts.depot.clone(),
         reserve: parts.reserve.clone(),
+        replica: parts.replica.clone(),
         workers,
         alarms: Alarms::default(),
         closed,
@@ -785,6 +922,8 @@ mod tests {
                 reserve: 4,
             },
             serves: true,
+            replica: None,
+            pace: Pace::HOME,
         };
         let full = OpenError::Full { needs_bytes: 7 };
         let corrupt = OpenError::Failed(StoreError::Corrupt { statement: "step" });
@@ -829,6 +968,8 @@ mod tests {
                 random: |_| [0; 10],
                 marks: Marks::HOME,
                 serves: true,
+                replica: None,
+                pace: Pace::HOME,
             };
             let before = read_lease(&engine.db).unwrap().unwrap();
             let done = held(&engine.db, &terms, engine.claim, |db| {
@@ -911,6 +1052,8 @@ mod tests {
                 reserve: 4_096,
             },
             serves: true,
+            replica: None,
+            pace: Pace::HOME,
         }
     }
 
@@ -1117,6 +1260,8 @@ mod tests {
                 reserve: 1,
             },
             serves: true,
+            replica: None,
+            pace: Pace::HOME,
         };
         let first = folder(&place, &terms).unwrap();
         first.lease.release().await.unwrap();
@@ -1144,7 +1289,7 @@ mod tests {
             testkit::by_hand(&place, sql);
             let db = Db::open(Site::File(&path), names).unwrap();
             let before = read_lease(&db).unwrap();
-            let taken = take(&db, &terms, Some((&place, &mut lock)));
+            let taken = take(&db, &terms, Some((&place, &mut lock)), None);
             assert_eq!(taken.err(), Some(why));
             assert_eq!(read_lease(&db).unwrap(), before);
         }
@@ -1163,6 +1308,8 @@ mod tests {
             random: |_| [0; 10],
             marks: Marks::HOME,
             serves: true,
+            replica: None,
+            pace: Pace::HOME,
         };
         let opening = memory(&terms).unwrap();
         let row = opening.store.ask(Lane::Control, false, |engine: &Engine| {

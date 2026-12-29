@@ -328,6 +328,7 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 | Reagent run (with connection) | Same, intersected with credential's sealed binding | Opus decides and pins IP; Teller re-checks and dials |
 | Program session or build | Allowed hosts resolved at startup (with TLS SNI splicing *(Not built yet)*) | `locus-guard` |
 | `cyfrd` itself | Account directory, OCI registries, S3 | Fixed inventory in home description via pinned transport |
+| `cyfr-hostd` | The operator's object storage, the account directory, and the certificate authority | Its own command line; no home can name a destination |
 | `cyfr-teller` | Ticket target, verified against envelope binding | Teller itself |
 
 Egress rules:
@@ -510,7 +511,7 @@ Revocation operations report success only after their SQLite transaction commits
 | Cross-site request forgery against home | Exact `Origin` whenever cookies apply, `SameSite=Strict`, no CORS | Emissary route tests |
 | SSRF to internal or metadata address | Prima address policy enforced by Opus and re-checked by Teller | Prima rule tests; `host_api.json` pinning cases |
 | Compromised external chat account | Channel ceiling; zero standing approvals or secret access | Authority-plane channel tests; `chat-proof` |
-| Curious hosting operator inspects home data | Host-to-Teller sealing; zero keys or content reads in `cyfr-hostd` | `cyfr-hostd` content-free check ([enterprise.md](modules/enterprise.md)) |
+| Curious hosting operator inspects home data | Host-to-Teller sealing; none of a home's keys and no content reads in `cyfr-hostd`. Not covered: whoever can read the bucket a home is kept in reads its database and blobs, all but vault secrets ([enterprise.md](modules/enterprise.md) §4.8) | `cyfr-hostd` content-free check ([enterprise.md](modules/enterprise.md)) |
 
 ## 16. Changing security
 

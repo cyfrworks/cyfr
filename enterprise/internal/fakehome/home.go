@@ -32,6 +32,7 @@
 //	deaf     it does not drain
 //	child    it leaves a process of its group that holds its status pipe
 //	heir     it leaves one of no group of its own, which is in `heir`
+//	uncopied it is kept in object storage as well, and no copy of it comes there
 package fakehome
 
 import (
@@ -58,6 +59,8 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
 
 // Answer is what the fake home says it is, and what it was sent.
@@ -195,6 +198,12 @@ func (h *home) run() (why string, err error) {
 		return "held", err
 	}
 	defer held.Close()
+	var claim *claimed
+	if h.told.Replica != nil {
+		if claim, why, err = h.claims(); err != nil {
+			return why, err
+		}
+	}
 	if err := h.opens(); err != nil {
 		return "corrupt", err
 	}
@@ -227,6 +236,11 @@ func (h *home) run() (why string, err error) {
 		signal.Ignore(unix.SIGTERM)
 	}
 	h.stir(func() {})
+	if claim != nil && h.fault != "uncopied" {
+		if err := claim.copies(); err != nil {
+			return "unshipped", err
+		}
+	}
 
 	why = "drained"
 	select {
@@ -239,6 +253,11 @@ func (h *home) run() (why string, err error) {
 	within, done := context.WithTimeout(context.Background(), drainWithin)
 	defer done()
 	_ = h.server.Shutdown(within)
+	if claim != nil {
+		if err := claim.writes(func(claim *replica.Claim) { claim.Open = false }); err != nil {
+			return "unshipped", err
+		}
+	}
 	h.mu.Lock()
 	h.idle = true // It says nothing more of its work.
 	due := h.due
@@ -490,10 +509,10 @@ func (d *door) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		uid := peer(conn)
+		uid, unknown := homesock.Peer(conn)
 		d.home.mu.Lock()
 		// Everybody it lets in is one peer.
-		held := letIn(uid, os.Geteuid()) && d.home.open < d.home.told.PeerConnections
+		held := unknown == nil && letIn(uid, os.Geteuid()) && d.home.open < d.home.told.PeerConnections
 		d.home.mu.Unlock()
 		if !held {
 			_ = conn.Close()
@@ -504,19 +523,6 @@ func (d *door) Accept() (net.Conn, error) {
 			d.home.stir(func() { d.home.open-- })
 		})}, nil
 	}
-}
-
-// peer is the user at the other end of a Unix socket's connection, or -1.
-func peer(conn net.Conn) (uid int) {
-	uid = -1
-	if raw, err := conn.(*net.UnixConn).SyscallConn(); err == nil {
-		_ = raw.Control(func(fd uintptr) {
-			if peer, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); err == nil {
-				uid = int(peer.Uid)
-			}
-		})
-	}
-	return uid
 }
 
 // guest is a connection that has its place until it is closed.

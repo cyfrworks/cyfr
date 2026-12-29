@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,9 +28,10 @@ use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
 use crate::plan::{Plan, Plans, Purge};
 use crate::points::Point;
+use crate::replica::{Read, Shared, Tail};
 use crate::reserve::Reserve;
 use crate::schema::{ARCA, RELEASE, number};
-use crate::store::{Lane, OpeningId, WallTime};
+use crate::store::{Lane, LeaseLost, OpeningId, WallTime};
 use crate::tx::{Changed, Params, Purged, ReadTx, Row, Value, WriteTx};
 
 /// What an opening asks of the machine it runs on.
@@ -74,6 +76,10 @@ pub(crate) struct Folder {
     /// with the last connection.
     pub(crate) _lock: Lock,
     pub(crate) journal: PathBuf,
+    /// The home's file, where it is copied while the home is at work. It is
+    /// closed after the last connection: what SQLite locks of it goes with the
+    /// first handle of this process that is.
+    pub(crate) file: Option<Arc<File>>,
 }
 
 impl Folder {
@@ -127,6 +133,10 @@ pub(crate) struct Engine {
     pub(crate) budget: Option<Duration>,
     /// The writer's alone, unless its rows are of this process.
     pub(crate) folder: Option<Folder>,
+    /// The claim of a home that is kept in object storage as well.
+    pub(crate) replica: Option<Arc<Shared>>,
+    /// How far its journal was read, which the writer alone does.
+    pub(crate) tail: Option<RefCell<Tail>>,
     /// How often in a row each consumer failed at the record it is owed.
     pub(crate) failures: RefCell<HashMap<&'static str, u32>>,
     /// Whether it committed since it was last asked about its journal, and
@@ -438,9 +448,14 @@ impl Engine {
     /// Fails once the time has come to take the home for lost, by the lease
     /// that the open transaction began under. Nobody else can take it before
     /// that ends, and what ends later than that is not kept all the same.
+    ///
+    /// Where the home is kept in object storage as well another node can take
+    /// it, whatever the lease in this file says: so the claim there is asked
+    /// too, and whether all that is committed gets there in time.
     fn owns(&self) -> Result<(), StoreError> {
         let ended = self.ended.load(Ordering::SeqCst);
-        if ended || self.machine.boot_ms() >= self.until.get() {
+        let claimed = self.replica.as_ref().map_or(Ok(()), |it| it.holds());
+        if ended || claimed.is_err() || self.machine.boot_ms() >= self.until.get() {
             Err(StoreError::NotOwner)
         } else {
             Ok(())
@@ -453,6 +468,11 @@ impl Engine {
     }
 
     fn keep(&self, at: Point) -> Result<(), StoreError> {
+        if let Some(replica) = &self.replica {
+            // From before it is made, so that it has no more time than that.
+            let counts = !matches!(at, Point::Lease);
+            replica.commits(self.machine.boot_ms(), counts);
+        }
         let committed = self.db.commit(at);
         self.wrote.set(true);
         committed.map_err(|why| failed("commit", &why))
@@ -748,12 +768,52 @@ impl Engine {
     /// Folds the journal into the file, while the home is this opening's:
     /// whoever has it next has the journal too. This is the one place that
     /// does, and what does not fold now does after a later write.
+    ///
+    /// Where the home is kept in object storage as well, that waits until all
+    /// of the journal is acknowledged there: the file alone has nothing that
+    /// is not, and SQLite begins the journal anew only where all of it was
+    /// read. Whoever sends it has this be tried again then.
     pub(crate) fn fold(&self) {
         self.folding.set(false);
+        if let (Some(replica), Some(tail)) = (&self.replica, &self.tail) {
+            // The journal is asked too, and not only who counts its commits.
+            let may = replica.standing.is_whole() && tail.borrow_mut().folds() == Ok(true);
+            if !may {
+                return replica.asks_for_a_fold();
+            }
+        }
         if self.begin("BEGIN DEFERRED").is_ok() {
             self.rollback();
-            let _ = self.db.fold();
+            let folded = self.db.fold();
+            if let Some(replica) = &self.replica
+                && folded.is_ok()
+            {
+                replica.folded();
+            }
         }
+    }
+
+    /// What was committed since this was last asked, for whoever sends it. The
+    /// writer reads it, between two transactions, so nothing is committed and
+    /// nothing folded meanwhile.
+    pub(crate) fn changes(&self) -> Result<Read, StoreError> {
+        let (Some(replica), Some(tail)) = (&self.replica, &self.tail) else {
+            return Err(StoreError::Internal);
+        };
+        let lease = read_lease(&self.db).map_err(|why| failed("leases", &why))?;
+        let lease = lease.ok_or(StoreError::Internal)?;
+        let Ok(changes) = tail.borrow_mut().read() else {
+            // What is missing is missing for good, and is never sent as if it
+            // were not. The next opening begins from what is there.
+            replica.standing.loses(LeaseLost::Unshipped);
+            return Err(StoreError::NotOwner);
+        };
+        replica.standing.reads();
+        Ok(Read {
+            changes,
+            generation: lease.generation.ok_or(StoreError::Internal)?,
+            fence: lease.fence,
+        })
     }
 
     /// Writes the lease as `next` has it, and says until when it is held.

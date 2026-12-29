@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Makes the home's file here what the storage has of it: the copy the record
+//! names, with the log after that written over it, segment by segment. Every
+//! piece is held to what it is called by, and the log to the chain the record
+//! has, so what comes of it is the file as it was at `at` or nothing.
+//!
+//! It is made beside its place, and is put there once it is whole and every
+//! blob that it refers to is here too. The claim is not this node's before
+//! that: what goes wrong here leaves the home to whoever has it.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::thread;
+use std::time::Instant;
+
+use prima::ScopeId;
+use prima::digest::Digest;
+
+use crate::db::{Db, Site};
+use crate::disk::{self, Beside};
+use crate::engine::{read_back, unsigned};
+use crate::guard::Names;
+use crate::objects::{Object, Objects};
+use crate::open::Terms;
+use crate::points::Point;
+use crate::replica::SETTLES_WITHIN;
+use crate::replica::base::{MAX_PIECES, PIECE, Pieces};
+use crate::replica::bucket::{Bucket, Got, base_key, blob_key, segment_key};
+use crate::replica::claim::{Base, Record};
+use crate::replica::segment::{MAX_SEGMENT, Segment, chained};
+use crate::store::OpenError;
+
+/// What a file is called that is being made of what the storage has. It stays
+/// where the process ends in the middle of it, and the next goes on with it.
+pub(crate) const PULLED: &str = "home.db.pulled";
+
+/// How many keys are asked for at once.
+const AT_ONCE: usize = 8;
+
+/// What is at `key`, which the record says is there.
+fn fetch(bucket: &Bucket, key: &str, most: u64) -> Result<Vec<u8>, OpenError> {
+    let until = Instant::now() + SETTLES_WITHIN;
+    loop {
+        match bucket.get(key, most) {
+            Got::Is { bytes, .. } => return Ok(bytes),
+            Got::Missing => return Err(OpenError::Unrestorable),
+            Got::Unknown if Instant::now() >= until => return Err(OpenError::Unreached),
+            Got::Unknown => thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+}
+
+/// The pieces of `base`, by its list of them.
+pub(crate) fn pieces(bucket: &Bucket, base: &Base) -> Result<Pieces, OpenError> {
+    let list = fetch(bucket, &base_key(&base.pieces), MAX_PIECES)?;
+    let is_it = Digest::of(&list) == base.pieces;
+    let pieces = Pieces::read(&list).filter(|_| is_it);
+    pieces.ok_or(OpenError::Unrestorable)
+}
+
+/// Does `then` with what `get` answers of each of `all`, in their order. A few
+/// are asked for at once, and no more are here than that.
+fn in_turn<T: Sync, R: Send>(
+    all: &[T],
+    get: impl Fn(&T) -> Result<R, OpenError> + Sync,
+    mut then: impl FnMut(&T, R) -> Result<(), OpenError>,
+) -> Result<(), OpenError> {
+    for some in all.chunks(AT_ONCE) {
+        let got = thread::scope(|scope| {
+            let asked: Vec<_> = some.iter().map(|one| scope.spawn(|| get(one))).collect();
+            let ended = |_| Err(OpenError::Unreached);
+            let got = asked
+                .into_iter()
+                .map(|one| one.join().unwrap_or_else(ended));
+            got.collect::<Vec<_>>()
+        });
+        for (one, got) in some.iter().zip(got) {
+            then(one, got?)?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts the home's file in `place`, as `record` has it, in the place of any
+/// that is there.
+pub(crate) fn pull(
+    place: &Path,
+    terms: &Terms<'_>,
+    bucket: &Bucket,
+    record: &Record,
+) -> Result<(), OpenError> {
+    let unwritable = |why| terms.unwritable(why);
+    let (Some(base), Some(at)) = (record.base, record.at) else {
+        // Its first copy was never whole.
+        return Err(OpenError::Unrestorable);
+    };
+    let path = place.join(PULLED);
+    let file = Beside::begin(&path).map_err(unwritable)?;
+    let pieces = pieces(bucket, &base)?;
+    let numbered: Vec<_> = (0..pieces.size)
+        .step_by(PIECE as usize)
+        .zip(pieces.each)
+        .collect();
+    // What an earlier try had is there still.
+    let lacks = |(start, digest): &(u64, Digest)| {
+        let length = PIECE.min(pieces.size - start);
+        !file
+            .read(*start, length)
+            .is_ok_and(|had| Digest::of(&had) == *digest)
+    };
+    let lacking: Vec<_> = numbered.into_iter().filter(lacks).collect();
+    in_turn(
+        &lacking,
+        |(_, digest)| {
+            let piece = fetch(bucket, &base_key(digest), PIECE)?;
+            let is_it = Digest::of(&piece) == *digest;
+            is_it.then_some(piece).ok_or(OpenError::Unrestorable)
+        },
+        |(start, _), piece| file.write(*start, &piece).map_err(unwritable),
+    )?;
+
+    let runs = record.runs.iter();
+    let segments = runs.flat_map(|run| (run.from..=run.to).map(|seq| (run.generation.get(), seq)));
+    let segments: Vec<_> = segments.collect();
+    let (mut chain, mut size) = (base.chain, pieces.size);
+    in_turn(
+        &segments,
+        |(generation, seq)| fetch(bucket, &segment_key(*generation, *seq), MAX_SEGMENT),
+        |(generation, seq), bytes| {
+            let segment = Segment::read(&bytes);
+            let segment = segment.filter(|it| (it.generation, it.seq) == (*generation, *seq));
+            let segment = segment.ok_or(OpenError::Unrestorable)?;
+            chain = chained(&chain, &bytes);
+            let long = u64::from(segment.page_size);
+            for (number, page) in &segment.changed {
+                let start = u64::from(number - 1) * long;
+                file.write(start, page).map_err(unwritable)?;
+            }
+            size = u64::from(segment.pages) * long;
+            Ok(())
+        },
+    )?;
+    if chain != at.chain {
+        return Err(OpenError::Unrestorable);
+    }
+    file.end(size).map_err(unwritable)?;
+    drop(file);
+
+    blobs(place, &path, terms, bucket)?;
+    // A journal that is there is of the file that was, and would be read as
+    // this one's. Where the process ends between these there is no file, which
+    // is had again.
+    for old in ["home.db", "home.db-wal", "home.db-shm"] {
+        disk::delete(&place.join(old), Point::Clear).map_err(unwritable)?;
+    }
+    disk::settle(place).map_err(unwritable)?;
+    let put = disk::name(&path, &place.join("home.db"), Point::Pulled);
+    put.map_err(unwritable)
+}
+
+/// Has every blob be here that somebody holds by the file at `path`.
+fn blobs(place: &Path, path: &Path, terms: &Terms<'_>, bucket: &Bucket) -> Result<(), OpenError> {
+    let live = "SELECT DISTINCT scope_id, digest, size FROM blobs WHERE state = 'live'";
+    let db = Db::open(Site::Still(path), Arc::new(Names::of(&[])));
+    let live = db.and_then(|db| {
+        db.rows(live, [], |row| {
+            let scope = read_back(ScopeId::parse(&row.get::<_, String>(0)?))?;
+            let digest = read_back(Digest::parse(&row.get::<_, String>(1)?))?;
+            Ok(((scope, digest), unsigned(row, 2)?))
+        })
+    });
+    let live: Vec<(Object, u64)> = live.map_err(|_| OpenError::Unrestorable)?;
+    let objects = Objects::open(place.join("blobs")).map_err(|why| terms.unwritable(why))?;
+    let is_it = |object: &Object, bytes: &[u8]| Digest::of(bytes) == object.1;
+    let lacks =
+        |(object, _): &(Object, u64)| !objects.get(object).is_ok_and(|bytes| is_it(object, &bytes));
+    let lacking: Vec<_> = live.into_iter().filter(lacks).collect();
+    in_turn(
+        &lacking,
+        |(object, size)| {
+            let bytes = fetch(bucket, &blob_key(object), *size)?;
+            let is_it = is_it(object, &bytes);
+            is_it.then_some(bytes).ok_or(OpenError::Unrestorable)
+        },
+        |(object, _), bytes| {
+            let put = objects.put(object, PULLED, &bytes);
+            put.map_err(|why| terms.unwritable(why))
+        },
+    )
+}

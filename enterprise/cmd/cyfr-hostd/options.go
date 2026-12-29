@@ -11,8 +11,10 @@ import (
 	"io"
 	"io/fs"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
 
 // The two modes there are, and where each listens where nobody says.
@@ -49,6 +52,11 @@ type options struct {
 	// has one. profiles is the folder of what its containers are held by.
 	locus    locus.Config
 	profiles string
+	// bucket is the object storage that homes may be kept in, whose name is
+	// empty where there is none. prefix is what is the group's of it, and
+	// credentials the file of the key to it.
+	bucket              replica.S3
+	prefix, credentials string
 	// groups are those that the homes' are in, or were: this node's own, and
 	// those of nodes before it that may have left something there.
 	groups []string
@@ -59,6 +67,7 @@ var asks = []string{
 	"directory", "root", "mode", "listen", "tls-certificate", "tls-key", "acme-directory", "acme-email",
 	"cyfrd", "cyfr-teller", "prism", "seed", "most-open", "quiet", "home-memory", "first-user", "last-user",
 	"locus", "locus-profiles", "locus-net", "locus-processors", "locus-memory", "engine",
+	"replica-bucket", "replica-region", "replica-credentials", "replica-endpoint", "replica-prefix",
 }
 
 // taken is what serve may be started with, and where each of it is read to.
@@ -122,6 +131,11 @@ func takes(args []string) *taken {
 	flags.IntVar(&o.locus.Processors, "locus-processors", 4, "how `many` processors one home's Locus may keep busy")
 	t.work = flags.Int64("locus-memory", 4096, "how much memory one home's Locus may have, in `MiB`")
 	flags.StringVar(&o.locus.Engine.Socket, "engine", "/var/run/docker.sock", "the `socket` of the container engine that runs each Locus")
+	flags.StringVar(&o.bucket.Bucket, "replica-bucket", "", "the S3 `bucket` that the group's nodes keep homes in, those that `cyfr-hostd home replicate` names (default: none is)")
+	flags.StringVar(&o.bucket.Region, "replica-region", "", "the `region` of that bucket")
+	flags.StringVar(&o.credentials, "replica-credentials", "", "the `file` of the key to it, which is root's alone: a line AWS_ACCESS_KEY_ID=... and one AWS_SECRET_ACCESS_KEY=... No home is given it")
+	flags.StringVar(&o.bucket.Endpoint, "replica-endpoint", "", "the `URL` of an S3 storage that is not AWS's own, with nothing after its port (default: the region's at AWS)")
+	flags.StringVar(&o.prefix, "replica-prefix", "", "what every key there `begins` with that is the group's, as homes/eu is (default: nothing)")
 	return t
 }
 
@@ -210,9 +224,38 @@ func read(args []string, says io.Writer) (options, error) {
 		return refuse("--locus-profiles and --engine are paths from the root")
 	case users != nil:
 		return refuse("--first-user and --last-user: " + users.Error())
+	case o.bucket.Bucket == "" && (given["replica-region"] || given["replica-credentials"] || given["replica-endpoint"] || given["replica-prefix"]):
+		return refuse("--replica-bucket is needed where anything is said of it")
+	case o.bucket.Bucket != "" && (!isBucket.MatchString(o.bucket.Bucket) || !isRegion.MatchString(o.bucket.Region)):
+		return refuse("--replica-bucket is a bucket's name, with no dot in it, and --replica-region its region, as eu-west-1 is")
+	case o.bucket.Bucket != "" && !filepath.IsAbs(o.credentials):
+		return refuse("--replica-credentials is the path from the root of the file with the key to --replica-bucket")
+	case o.bucket.Endpoint != "" && !isEndpoint(o.bucket.Endpoint):
+		return refuse("--replica-endpoint is https:// and a host, and its port where that is not the scheme's own, with nothing after it; it is http:// for this machine alone")
+	case o.prefix != "" && !replica.IsKey(o.prefix):
+		return refuse("--replica-prefix is names with a slash between them, each of letters, digits, dots, dashes and underscores")
+	}
+	if o.prefix != "" {
+		o.prefix += "/"
 	}
 	o.root, o.host.HomeLimits.Memory, o.locus.Memory = filepath.Clean(o.root), *memory<<20, *work<<20
 	return o, nil
+}
+
+var (
+	isBucket = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
+	isRegion = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+)
+
+// isEndpoint is whether the text is where an S3 storage may be. What is sent
+// there in the clear is every home of the group, so it is this machine then.
+func isEndpoint(text string) bool {
+	at, err := url.Parse(text)
+	if err != nil || at.Host == "" || text != at.Scheme+"://"+at.Host || at.User != nil {
+		return false
+	}
+	host, err := netip.ParseAddr(at.Hostname())
+	return at.Scheme == "https" || at.Scheme == "http" && (at.Hostname() == "localhost" || err == nil && host.IsLoopback())
 }
 
 // addressOf is the address that is listened at, which is every one there is

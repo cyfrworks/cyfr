@@ -14,6 +14,7 @@ use std::ops::RangeInclusive;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
+use arca::Replica;
 use opus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusEndpoint};
 use prima::digest::decode_hex;
 use prima::identity::grammar::{Address, Home};
@@ -139,6 +140,9 @@ pub(crate) struct Description {
     pub(crate) trusted_proxies: Vec<IpAddr>,
     /// None for the home's own folder.
     pub(crate) blobs: Option<Blobs>,
+    /// By what the home is claimed in the object storage it is kept in as well.
+    /// None for one that is kept here alone.
+    pub(crate) replica: Option<Replica>,
     pub(crate) limits: Limits,
     /// The folder of the screen's files. None for a home that shows none.
     pub(crate) prism: Option<PathBuf>,
@@ -501,10 +505,13 @@ impl Description {
         };
         let freshness = freshness(&mut fields)?;
         let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
+        let replica = fields.may("replica", "", Some)?.map(replica).transpose()?;
         let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
         let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
         let mut places = vec![("teller".to_owned(), At::Socket(teller.clone()))];
         places.extend(by.map(|number| ("--description".to_owned(), At::Given(number))));
+        let relay = replica.iter().map(|it| At::Socket(it.socket.clone()));
+        places.extend(relay.map(|at| ("replica.socket".to_owned(), at)));
         places.extend(listeners.iter().map(|it| (it.member(), it.at.clone())));
         places.extend(host_bind.map(|bind| ("locus.host_bind".to_owned(), At::Address(bind))));
         places.extend(status_fd.map(|number| ("status_fd".to_owned(), At::Given(number))));
@@ -525,6 +532,7 @@ impl Description {
             link_secret,
             trusted_proxies: trusted.unwrap_or_default(),
             blobs,
+            replica,
             limits: limits.unwrap_or_default(),
             prism: fields.may("prism", PATH, path)?,
             seed: fields.may("seed", PATH, path)?,
@@ -713,6 +721,25 @@ fn bucket(value: Value) -> Result<Bucket, Stop> {
     };
     fields.end()?;
     Ok(bucket)
+}
+
+/// Whose the home is in object storage, and where that is asked.
+fn replica(value: Value) -> Result<Replica, Stop> {
+    const NODE: &str = "is not a node's id";
+    let mut fields = Fields::of("replica.", value)?;
+    let is_id = |it: &String| it.len() <= 64 && it.bytes().all(|b| b.is_ascii_alphanumeric());
+    let node = |value| text(value).filter(is_id);
+    let replica = Replica {
+        socket: fields.need("socket", SOCKET, socket_path)?,
+        node: fields.need("node", NODE, node)?,
+        standby: fields.may("standby", NODE, node)?,
+        takeover: fields.may("takeover", "is no version", text)?,
+    };
+    if replica.standby.as_ref() == Some(&replica.node) {
+        return Err(fields.wrong("standby", "is the node itself"));
+    }
+    fields.end()?;
+    Ok(replica)
 }
 
 fn limits(value: Value) -> Result<Limits, Stop> {

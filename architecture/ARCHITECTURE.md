@@ -62,7 +62,7 @@ Each open home runs as an isolated `cyfrd` + `cyfr-teller` pair under dedicated 
 |---|---|---|---|
 | `cyfrd` | Rust, static | Trusted | One home's SQLite database, sessions, and Locus credential; never plaintext vault secrets |
 | `cyfr-teller` | Rust, static | Trusted, minimal TCB | One home's keyring; makes no authorization decisions about people |
-| `cyfr-hostd` | Go, Fair Source | Trusted infrastructure | Hostname routing and home lifecycle; holds no keys and reads no content |
+| `cyfr-hostd` | Go, Fair Source | Trusted infrastructure | Hostname routing and home lifecycle; the operator's key to the group's object storage, which it relays to each home without reading what passes. Never a home's keys, vault secrets, or sessions |
 | `cyfr-locus`, `locus-guard` | Go | Contains untrusted code | Kept program folders only; no other user data |
 | `cyfr-runner` | Rust | Untrusted once a guest loads | A single reagent run |
 | `cyfr-link` | Go | Network carrier | Tunnel key only |
@@ -420,7 +420,7 @@ Each domain ships ordered SQL migrations. Arca executes pending migrations under
 - **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing approvals; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
 - **Membership stays at snapshot state.** Restores preserve the snapshot's people, shared threads, and seats. Anyone removed after the snapshot was taken can sign in again until re-removed by an administrator, since nothing outside the snapshot records removals ([sanctum.md](modules/sanctum.md) §4.13).
 - **Undeclared rollback detection.** Teller tracks the highest lease generation it has served, rejecting any database older than the previous opening. An external rollback witness records every opening and acknowledged authority-reducing commit *(Not built yet)*; its coverage and acknowledgment boundary are tabulated in [arca.md](modules/arca.md) §4.8–§4.9.
-- **Replication, live transfer, and standby hubs *(Not built yet)*.** Replicated homes ship WAL segments and blobs to object storage and acquire a conditional external generation claim before opening ([arca.md](modules/arca.md) §4.10, [enterprise.md](modules/enterprise.md) §4.8).
+- **Replication.** A hosted home can be kept in object storage as well: it is claimed there by a conditional write before it opens, ships each commit within about a second, and stops when nothing is acknowledged for 15 seconds ([arca.md](modules/arca.md) §4.10). Live transfer and standby hubs build on the same claim *(Not built yet)* ([enterprise.md](modules/enterprise.md) §4.8).
 
 ### 6.9 Configuration
 

@@ -123,7 +123,7 @@ impl Open {
         described: &Described,
         accounts: Arc<Accounts>,
     ) -> Result<(Self, Secret<String>), Failed> {
-        let opening = Store::open_aside(&described.folder, described.home, DOMAINS).await;
+        let opening = Store::open_aside(&described.folder, described.home, DOMAINS, None).await;
         let opening = opening.map_err(|why| Failed(format!("the home does not open: {why:?}")))?;
         let base = Foundation::new(opening.store, opening.cap);
         let token = base.mint_setup_token().await;

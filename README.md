@@ -326,6 +326,7 @@ It comes in the image `ghcr.io/cyfrworks/cyfr-enterprise`, with the programs of 
 | `--mode` | `behind-proxy`: your proxy on the same machine has the certificates, and forwards to `127.0.0.1:4001` with the `Host` it got. `terminate`: `cyfr-hostd` ends HTTPS itself, on port 443, with a certificate it gets for each name or with yours |
 | `--prism /usr/share/cyfr/prism`, `--seed /usr/share/cyfr/seed` | What each CYFR serves and begins with, from the image. Without them it serves no screen and begins with nothing |
 | `--locus <image>` | Gives each CYFR a Locus of its own from this image. Without it none runs reagents or programs |
+| `--replica-bucket`, `--replica-region`, `--replica-credentials` | An S3 bucket to keep a CYFR in as well, once `home replicate` says which. The last is a file only root reads, with a line `AWS_ACCESS_KEY_ID=...` and a line `AWS_SECRET_ACCESS_KEY=...`. For an S3 storage that is not AWS, add `--replica-endpoint https://...` |
 | `--most-open`, `--quiet`, `--home-memory` | How many are open at once (100), how long one is idle before it is closed (10 minutes), and the memory of each in MiB (2048) |
 
 The commands, on the same machine as root:
@@ -336,8 +337,11 @@ The commands, on the same machine as root:
 | `cyfr-hostd home setup-link <id or name>` | Makes a new setup link. Whoever opens it administers that CYFR |
 | `cyfr-hostd home list` | Lists each CYFR with its state, its size and when it wakes next |
 | `cyfr-hostd home open`, `cyfr-hostd home close` | Opens one, or closes it until it is asked for or due |
-| `cyfr-hostd home remove <id or name>` | Deletes one and all it holds |
+| `cyfr-hostd home replicate <id or name>` | Keeps one in the bucket as well, from now on. It closes once, and the command answers when all of it is there |
+| `cyfr-hostd home remove <id or name>` | Deletes one and all it holds, in the bucket too |
 | `cyfr-hostd node status`, `cyfr-hostd node stop` | Says how the machine stands, or closes every CYFR and ends |
+
+**Keeping a CYFR in a bucket.** What it commits is there about a second later. Whoever can read the bucket can read that CYFR, all but the secrets in its vault, so give it a bucket and a key of its own. A CYFR that cannot reach the bucket for 15 seconds closes, and opens again once it can. The bucket is no backup: what is deleted in the CYFR is deleted there within about eight days.
 
 **Backing the machine up.** Run `cyfr-hostd node stop`, then copy every path that `cyfr-hostd node parts` prints. To restore, run `cyfr-hostd node bar`, put the paths back, then run `cyfr-hostd node unbar`. That declares the restore, with the effects described [above](#backup-and-restore). `bar` and `unbar` take names, for one CYFR at a time.
 

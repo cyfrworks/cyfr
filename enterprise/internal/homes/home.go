@@ -44,6 +44,14 @@ const (
 	// busy.
 	savesAhead = 10
 	saveEach   = time.Second
+	// copiedEach is how long a home that is kept in object storage as well stays
+	// closed at the most. A copy of it is a week old at the most where it is open
+	// (crates/arca/src/replica/base.rs), and is made anew once it opens after.
+	copiedEach = 7 * 24 * time.Hour
+	// fetchWithin is how much longer than any other a home has to open that first
+	// has to have its file from object storage: as long as a large one takes. It
+	// goes on where it was, should it be ended all the same.
+	fetchWithin = 30 * time.Minute
 	// lookAtClock is the longest a home that is due waits without a look at
 	// the clock, and placeAgain how long after there was no place for it.
 	lookAtClock = time.Hour
@@ -73,6 +81,8 @@ type Home struct {
 	// declared is a home whose restore is declared, and that has not opened
 	// since: what is made in it before that, the restore takes away.
 	declared bool
+	// replicated is a home that is kept in object storage as well.
+	replicated bool
 	// why is how it ended last, where that was not well, and leased how long
 	// its lease may stand that it did not give back then.
 	why    error
@@ -102,6 +112,10 @@ type life struct {
 	// deadline is when the home is to be open by, which its goroutine alone
 	// reads: its start is of that time too.
 	deadline time.Time
+	// fetches is a home that first has to have its file from object storage, and
+	// waited until when whoever asks for it meanwhile is kept waiting.
+	fetches bool
+	waited  time.Time
 
 	// These are the home's mu's. process is there once the home is open.
 	process Process
@@ -212,16 +226,25 @@ func (h *Home) isOpen(now *life) bool {
 }
 
 // wait answers once a home that was in state is open, or closed again. It is
-// refused where it did not open.
+// refused where it did not open, and where it is not here yet and takes longer
+// than any other does.
 func (l *life) wait(ctx context.Context, state store.State) error {
 	opened := l.opened
 	if state == store.Draining {
 		opened = nil // Which it was before.
 	}
+	var waited <-chan time.Time
+	if l.fetches && opened != nil {
+		timer := time.NewTimer(time.Until(l.waited))
+		defer timer.Stop()
+		waited = timer.C
+	}
 	select {
 	case <-opened:
 		return nil
 	case <-l.over:
+	case <-waited:
+		return &Refused{"the home is on its way from object storage, and opens once all of it is here", placeAgain}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -309,7 +332,8 @@ func (h *Home) wake() *Refused {
 	h.quieten()
 	h.life = &life{
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
-		stirred: make(chan struct{}, 1),
+		stirred: make(chan struct{}, 1), waited: time.Now().Add(h.node.WakeWithin),
+		fetches: h.replicated && h.node.Machine.Lacks(h.row),
 	}
 	go h.live(h.life)
 	return nil
@@ -349,8 +373,23 @@ func (h *Home) arrange() {
 	}
 	if h.retries && (!h.due.Valid || h.notBefore.Before(at)) {
 		at = h.notBefore
-	} else if !h.due.Valid {
+	} else if !h.due.Valid && !h.replicated {
 		return
+	}
+	if h.replicated {
+		// What was erased from it is in object storage until it makes a new copy
+		// there, which it does while it is open: so it is, now and then, though
+		// nobody asks for it.
+		since := h.last
+		if since.IsZero() {
+			since = h.node.began
+		}
+		if copies := since.Add(copiedEach); at.IsZero() || copies.Before(at) {
+			at = copies
+		}
+		if at.Before(h.notBefore) {
+			at = h.notBefore
+		}
 	}
 	h.openAt(at)
 }
@@ -389,25 +428,43 @@ func (h *Home) to(event Event, write func(store.State) error) error {
 	return nil
 }
 
+// told is the home as whoever starts something of it is to have it.
+func (h *Home) told() store.Home {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	row := h.row
+	row.Replicated = h.replicated
+	return row
+}
+
 // written writes nothing down of the home but its state.
 func (h *Home) written(state store.State) error { return h.node.Rows.Move(h.row.ID, state) }
 
 func (h *Home) open(ctx context.Context) error {
+	visit, err := h.reopen(ctx)
+	if err == nil {
+		visit.Leave()
+	}
+	return err
+}
+
+// reopen opens the home for its operator, whatever it ended with, who is in it
+// then.
+func (h *Home) reopen(ctx context.Context) (Visit, error) {
 	if err := h.release(); err != nil {
-		return err
+		return Visit{}, err
 	}
 	visit, err := h.enter(ctx)
 	if err == nil {
-		visit.Leave()
-		return nil
+		return visit, nil
 	}
 	// Its operator is told more than whoever asks it for something.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.why != nil && errors.As(err, new(*Refused)) {
-		return fmt.Errorf("%w: %w", err, h.why)
+		err = fmt.Errorf("%w: %w", err, h.why)
 	}
-	return err
+	return Visit{}, err
 }
 
 // release has an operator's word that the home may be opened, whatever it
@@ -717,6 +774,9 @@ func (e *ending) loses(teller loss) {
 func (h *Home) run(now *life) ending {
 	began := time.Now()
 	now.deadline = began.Add(h.node.WakeWithin)
+	if now.fetches {
+		now.deadline = now.deadline.Add(fetchWithin)
+	}
 	teller, err := h.node.Machine.Teller(h.row)
 	if err != nil {
 		return ending{then: control.BackOff, why: fmt.Errorf("its teller did not start: %w", err)}
@@ -739,7 +799,7 @@ func (h *Home) run(now *life) ending {
 // serves starts the home's process and answers once it is gone.
 func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending) {
 	node, id := h.node, h.row.ID
-	process, err := node.Machine.Start(h.row)
+	process, err := node.Machine.Start(h.told())
 	if err != nil {
 		return ending{then: control.BackOff, why: fmt.Errorf("it did not start: %w", err)}
 	}
@@ -829,7 +889,7 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 				node.Log.Info("opened", "home", id, "after_ms", opened.Sub(began).Milliseconds())
 			}
 		case <-awake.C:
-			broken = errors.Join(broken, fmt.Errorf("it was not open within %s", node.WakeWithin))
+			broken = errors.Join(broken, fmt.Errorf("it was not open within %s", now.deadline.Sub(began)))
 			h.expires(now)
 			process.Kill()
 		case <-quiet.C:

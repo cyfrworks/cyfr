@@ -66,6 +66,10 @@ points! {
     Collect,
     /// The folder of a scope that holds nothing is deleted.
     FolderGone,
+    /// Some of a file is written beside its place, as object storage has it.
+    PulledSome,
+    /// It is put in its place.
+    Pulled,
 }
 
 impl Point {

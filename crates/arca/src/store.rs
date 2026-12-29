@@ -28,6 +28,7 @@ use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::plan::Plans;
 use crate::queue::{Queue, Refused};
+use crate::replica::{Pace, Replica, Shared};
 use crate::reserve::{Change, Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
@@ -83,6 +84,20 @@ pub enum OpenError {
     Exposed,
     /// The machine does not let this user open or write a file of the home.
     Denied,
+    /// The home is another node's, or may be: its claim says so.
+    Elsewhere,
+    /// The object storage the home is kept in does not answer, or not whether
+    /// the home is this node's.
+    Unreached,
+    /// The home is kept in object storage as well, and opens by its claim
+    /// there alone, which whoever opens it did not say how to reach.
+    Unclaimed,
+    /// The file has less than object storage was told of it. Nothing was
+    /// written.
+    Behind,
+    /// Object storage has no whole copy of a home that this node has no file
+    /// of, or no claim of one that was claimed.
+    Unrestorable,
     /// The file is older than one already served. Nothing was written.
     RolledBack {
         /// None of a file that was never served.
@@ -164,11 +179,14 @@ pub(crate) type Handling = Box<dyn FnOnce() + Send>;
 /// Who runs a home's transactions.
 pub(crate) enum Workers {
     /// Threads that each have a connection: the one that writes, and those
-    /// that read. Those that handle blobs have none, and ask the others.
+    /// that read. Those that handle blobs have none, and ask the others. Those
+    /// that send them do that too, where the home is kept in object storage as
+    /// well: they wait for the network, and hold up nobody who only reads.
     Threads {
         writer: Arc<Queue<Job>>,
         reading: Arc<Queue<Job>>,
         handling: Arc<Queue<Handling>>,
+        sending: Option<Arc<Queue<Handling>>>,
     },
     /// Whoever asks, as they ask, on the one connection there is. What a
     /// test sees of such a home does not hang on how threads are scheduled.
@@ -185,7 +203,7 @@ pub(crate) struct Whole {
 }
 
 impl Workers {
-    fn ask(&self, lane: Lane, reads: bool, job: Job) -> Result<(), StoreError> {
+    pub(crate) fn ask(&self, lane: Lane, reads: bool, job: Job) -> Result<(), StoreError> {
         match self {
             Self::Threads {
                 writer, reading, ..
@@ -206,7 +224,7 @@ impl Workers {
     }
 
     /// The same for a thread that waits for the answer.
-    fn ask_now<T: Send + 'static>(
+    pub(crate) fn ask_now<T: Send + 'static>(
         &self,
         lane: Lane,
         reads: bool,
@@ -225,10 +243,14 @@ impl Workers {
         self.ask_now(Lane::Control, false, fenced).is_ok()
     }
 
-    fn handle(&self, job: Handling) -> Result<(), StoreError> {
+    /// `sends` is whether it stores what object storage is to have as well.
+    fn handle(&self, sends: bool, job: Handling) -> Result<(), StoreError> {
         match self {
-            Self::Threads { handling, .. } => {
-                let pushed = handling.push(Lane::Normal, job);
+            Self::Threads {
+                handling, sending, ..
+            } => {
+                let queue = sending.as_ref().filter(|_| sends).unwrap_or(handling);
+                let pushed = queue.push(Lane::Normal, job);
                 pushed.map_err(|_| StoreError::NotOwner)
             }
             #[cfg(feature = "testkit")]
@@ -240,13 +262,19 @@ impl Workers {
     }
 
     /// Takes no more. What was asked for is still done.
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         match self {
             Self::Threads {
-                writer, handling, ..
+                writer,
+                handling,
+                sending,
+                ..
             } => {
                 writer.close();
                 handling.close();
+                if let Some(sending) = sending {
+                    sending.close();
+                }
             }
             #[cfg(feature = "testkit")]
             Self::Asker(held) => {
@@ -269,6 +297,8 @@ pub(crate) struct Inner {
     pub(crate) heads: Arc<Heads>,
     pub(crate) depot: Arc<Depot>,
     pub(crate) reserve: Arc<Reserve>,
+    /// The claim of a home that is kept in object storage as well.
+    pub(crate) replica: Option<Arc<Shared>>,
     pub(crate) workers: Arc<Workers>,
     pub(crate) alarms: Alarms,
     /// Ends once every connection is closed.
@@ -332,13 +362,20 @@ impl Store {
     /// highest generation known
     /// to have been served, and a file below it that declares no restore is
     /// refused before anything is written. `domains` are in layer order.
+    /// `replica` is how the home reaches the object storage it is kept in as
+    /// well, if it is: it is claimed there first, and a home that ever was
+    /// opens in no other way.
     pub async fn open(
         folder: &Path,
         home: HomeId,
         floor: Option<Generation>,
         domains: &'static [DomainSpec],
+        replica: Option<&Replica>,
     ) -> Result<Opening, OpenError> {
-        let terms = Self::terms(home, floor, domains)?;
+        let terms = Terms {
+            replica: replica.cloned(),
+            ..Self::terms(home, floor, domains)?
+        };
         Self::open_by(folder.to_owned(), terms).await
     }
 
@@ -357,6 +394,8 @@ impl Store {
             random,
             marks: Marks::HOME,
             serves: true,
+            replica: None,
+            pace: Pace::HOME,
         })
     }
 
@@ -474,7 +513,19 @@ impl Store {
         let (to, answer) = oneshot::channel();
         let store = self.clone();
         let job = move || drop(to.send(work(&store)));
-        self.0.workers.handle(Box::new(job))?;
+        self.0.workers.handle(false, Box::new(job))?;
+        answer.await.unwrap_or(Err(StoreError::Internal))
+    }
+
+    /// The same for what stores bytes, which may wait for object storage.
+    pub(crate) async fn send<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let (to, answer) = oneshot::channel();
+        let store = self.clone();
+        let job = move || drop(to.send(work(&store)));
+        self.0.workers.handle(true, Box::new(job))?;
         answer.await.unwrap_or(Err(StoreError::Internal))
     }
 
@@ -513,6 +564,7 @@ impl Store {
                 writer,
                 reading,
                 handling,
+                ..
             } => vec![
                 ("control", writer.waits(Lane::Control)),
                 ("normal", writer.waits(Lane::Normal)),
@@ -574,9 +626,17 @@ impl Store {
     }
 }
 
-/// Another opening holds the home, or this one could not renew in time.
+/// Why the home is an opening's no more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LeaseLost;
+pub enum LeaseLost {
+    /// Another opening holds the home, or this one could not renew in time.
+    RanOut,
+    /// Another node has the home: its claim is not as this opening wrote it.
+    Claimed,
+    /// Object storage did not have what was committed in time, or this
+    /// opening's claim.
+    Unshipped,
+}
 
 /// Renews the home's lease until it is lost or let go.
 pub struct LeaseKeeper {
@@ -614,7 +674,7 @@ impl LeaseKeeper {
                     // Whoever asked may come back to it long after.
                     return self.in_time().map(drop);
                 }
-                Err(StoreError::NotOwner) => return Err(LeaseLost),
+                Err(StoreError::NotOwner) => return Err(self.why()),
                 Err(_) => self.tick().await,
             }
         }
@@ -630,20 +690,39 @@ impl LeaseKeeper {
     /// The time, while the home is still taken for this opening's.
     pub(crate) fn in_time(&self) -> Result<u64, LeaseLost> {
         let now = self.store.0.machine.boot_ms();
+        if let Some(replica) = &self.store.0.replica {
+            replica.holds()?;
+        }
         if now < self.until {
             Ok(now)
         } else {
-            Err(LeaseLost)
+            Err(LeaseLost::RanOut)
         }
+    }
+
+    fn why(&self) -> LeaseLost {
+        let replica = self.store.0.replica.as_ref();
+        let claimed = replica.map_or(Ok(()), |it| it.holds());
+        claimed.err().unwrap_or(LeaseLost::RanOut)
     }
 
     /// Lets the home go: the next opening need not wait. It answers once
     /// every file is closed.
+    ///
+    /// Where the home is kept in object storage as well, that has all that was
+    /// committed by then, and says that the home is closed. It fails where that
+    /// cannot be had: what is left is in the home's folder, and the next
+    /// opening of this node sends it.
     pub async fn release(self) -> Result<(), LeaseLost> {
         let release = self.store.ask(Lane::Control, false, Engine::release);
-        let released = release.await;
+        let mut released = release.await.map_err(|_| self.why());
+        if let Some(replica) = &self.store.0.replica
+            && released.is_ok()
+        {
+            released = replica.closes().await;
+        }
         self.store.0.workers.close();
         self.store.closed().await;
-        released.map_err(|_| LeaseLost)
+        released
     }
 }

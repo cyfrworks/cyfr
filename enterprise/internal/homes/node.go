@@ -38,6 +38,8 @@ type Rows interface {
 	Declared(id string) error
 	Opened(id, activation string) error
 	Closed(id string, said store.Said) error
+	// Replicate is of a home that is kept in object storage as well, or not.
+	Replicate(id string, is bool) error
 	Release(id string) error
 	Remove(id string) error
 }
@@ -58,11 +60,20 @@ type Machine interface {
 	// link that sets it up, and declare its restore, whose id is answered.
 	SetupLink(context.Context, store.Home) (string, error)
 	Declare(context.Context, store.Home) (string, error)
+	// Stored is what object storage has of the home. It fails where there is
+	// none that a home may be kept in.
+	Stored(context.Context, store.Home) (Stored, error)
+	// Lacks is whether there is no file of the home's here.
+	Lacks(store.Home) bool
 	// Usage is how many bytes the home's folders have on the disk, and Part
 	// where they are.
 	Usage(store.Home) (int64, error)
 	Part(context.Context, store.Home) (Part, error)
 }
+
+// Stored is what object storage has of a home: whether it is claimed there, and
+// whether a whole copy of it is there, by which another node could have it.
+type Stored struct{ Claimed, Copied bool }
 
 // Program is a process of a home's, from its start until it is gone.
 type Program interface {
@@ -157,7 +168,9 @@ type Node struct {
 	// it do: work is that, which the node has ended with.
 	ending context.Context
 	end    context.CancelFunc
-	work   sync.WaitGroup
+	// began is when the node did.
+	began time.Time
+	work  sync.WaitGroup
 	// making is whoever makes a home, one at a time, which may take a while
 	// that nobody else waits for.
 	making chan struct{}
@@ -178,7 +191,7 @@ func New(ctx context.Context, config Config) (*Node, error) {
 	}
 	n := &Node{
 		Config: config, places: make(chan struct{}, config.MostOpen), making: make(chan struct{}, 1),
-		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{},
+		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{}, began: time.Now(),
 	}
 	n.ending, n.end = context.WithCancel(context.Background())
 	rows, err := n.Rows.Homes()
@@ -263,7 +276,7 @@ func (h *Home) recover(ctx context.Context) error {
 
 func (n *Node) add(row store.Home) *Home {
 	home := &Home{
-		node: n, row: row, state: row.State, reported: row.Reported, declared: row.Declared, due: row.NextWake,
+		node: n, row: row, state: row.State, reported: row.Reported, declared: row.Declared, replicated: row.Replicated, due: row.NextWake,
 		leased: leaseOf(row.Leased, time.Now()),
 	}
 	n.all[row.ID] = home
@@ -418,7 +431,7 @@ func (n *Node) gives(host string) (row store.Home, err error) {
 // discard takes away all there is of a home that is removed, and its row
 // last. What it had may be another's then.
 func (n *Node) discard(ctx context.Context, home *Home) error {
-	if err := n.Machine.Unmake(ctx, home.row); err != nil {
+	if err := n.Machine.Unmake(ctx, home.told()); err != nil {
 		return err
 	}
 	if err := n.Rows.Remove(home.row.ID); err != nil {

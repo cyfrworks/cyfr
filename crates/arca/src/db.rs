@@ -226,6 +226,13 @@ impl Db {
         folded.map(drop)
     }
 
+    /// Whether the last connection to close folds the journal into the file,
+    /// as SQLite has it unless it is told not to.
+    pub(crate) fn folds_as_it_closes(&self, folds: bool) -> rusqlite::Result<()> {
+        let config = DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
+        self.conn.set_db_config(config, !folds).map(drop)
+    }
+
     /// Whether a transaction is open. SQLite ends one by itself when a
     /// write of it was stopped or found no room.
     pub(crate) fn in_transaction(&self) -> bool {

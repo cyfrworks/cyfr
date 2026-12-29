@@ -78,6 +78,7 @@
     "oauth_return.json",
     "reagent_functions.json",
     "rejection.json",
+    "replica_wire.json",
     "sync_wire.json",
     "system_cards.json",
     "system_port.json",

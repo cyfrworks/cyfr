@@ -301,7 +301,7 @@ fn a_home_opens_whole_wherever_its_last_opening_or_its_close_was_killed() {
 async fn peopled(place: &Place, many: u8) {
     use sanctum::testing::{Parts, resident};
     let home = HomeId::parse(HOME).unwrap();
-    let opening = Store::open(&place.at("home"), home, None, DOMAINS).await;
+    let opening = Store::open(&place.at("home"), home, None, DOMAINS, None).await;
     let opening = opening.unwrap();
     let sanctum = Foundation::new(opening.store, opening.cap).open(Parts::default().ports());
     for nth in 1..=many {
