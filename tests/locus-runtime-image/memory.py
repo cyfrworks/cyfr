@@ -1026,6 +1026,7 @@ def test_bound_unavailable(image, plane):
     process ever starts, and the container restart-loops."""
     stack = Stack("cyfr-locus-runtime-unbounded", image, plane, writable_cgroups=False)
     try:
+        stack.known()
         stack.compose("up", "--detach", "--no-build", "--force-recreate", COMPOSE_SERVICE)
         stack.container = stack.compose("ps", "--all", "--quiet", COMPOSE_SERVICE).stdout.strip()
         text = imagesuite.refused_unbounded(stack.container, stack.logs)

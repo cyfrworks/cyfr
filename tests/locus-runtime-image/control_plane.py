@@ -41,7 +41,8 @@ Otherwise the rule is applied, the request is made to the local upstream (this
 machine, at the address the upstream's listener binds, `upstream_host`, and
 the URL's port, the URL's host kept for `Host`), the value is masked out of
 the answer's header values and body, and the answer goes back as frames
-sealed for the call id, of no length said before, the `end` last. Its record names the connection and the URL, never the value.
+sealed for the call id, of no length said before, the `end` last. Its record
+names the connection and the URL, never the value.
 
 A guest's read of a credential field is a `secret_get` host call, decided as
 CYFR decides it (crates/opus/src/host/secrets.rs) under the attempt's
@@ -166,8 +167,7 @@ ATTACHED_REFUSALS = {
 
 
 KEEPER = os.path.join(imagesuite.ROOT, "apps", "locus", "keeper")
-# How long Locus may take to answer a question of the home's, and how long
-# more the stream may take to say so.
+# How long Locus may take to answer a question of the home's.
 ASK_S = 35
 _built = []
 
@@ -193,8 +193,10 @@ class Home:
         self.plane = plane
         self.lock = threading.Lock()
         self.number = 0
-        # What waits for a word of the program's, by the word and its number.
+        # What waits for a word of the program's, by the word and its number,
+        # and the words nobody waited for yet.
         self.waiting = {}
+        self.early = {}
         self.over = False
         self.program = subprocess.Popen([_home_program()], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.say({"address": address, "public": public, "home": plane.home, "activation": plane.member,
@@ -215,25 +217,29 @@ class Home:
                 if word in news:
                     with self.lock:
                         waits = self.waiting.pop((word, news[word]), None)
-                    if waits:
-                        waits["news"] = news
-                        waits["came"].set()
+                        if waits:
+                            waits["news"] = news
+                            waits["came"].set()
+                        else:
+                            self.early[(word, news[word])] = news
             if "asked" in news:
                 threading.Thread(target=self.answer, args=(news,), daemon=True).start()
             for word in ("up", "down", "refused"):
                 if word in news:
-                    self.plane.streamed(self, word, news[word])
+                    self.plane.streamed(word, news[word])
         with self.lock:
             self.over = True
             waiting, self.waiting = self.waiting, {}
         for waits in waiting.values():
             waits["came"].set()
-        self.plane.streamed(self, "down", "the home is gone")
+        self.plane.streamed("down", "the home is gone")
 
     def heard(self, word, number, order, within):
         """The program's word of `number` once `order` was said, or one of an error."""
         waits = {"came": threading.Event()}
         with self.lock:
+            if (word, number) in self.early:
+                return self.early.pop((word, number))
             if self.over:
                 return {"error": "the home is gone"}
             self.waiting[(word, number)] = waits
@@ -367,7 +373,7 @@ class ControlPlane:
         self.serving = False
         self.leave()
 
-    def streamed(self, stream, word, said):
+    def streamed(self, word, said):
         with self.lock:
             if word == "down" and self.up is None:
                 return

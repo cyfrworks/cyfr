@@ -83,7 +83,7 @@ OWNER = owner_of("e2e")
 # The home's image, which the second half runs.
 CYFR_IMAGE = os.environ.get("CYFR_IMAGE", "cyfr:ci")
 # The lease cyfrd asks for each owner (crates/opus/src/programs/environment.rs).
-LEASE_MS = 30_000
+LEASE_MS = 15_000
 CYFR_PORT = 4000
 HELPER = os.path.join(HERE, "e2e.mjs")
 STANDIN = os.path.join(ROOT, "tests", "registry-stand-in", "standin.py")
@@ -585,12 +585,12 @@ def cyfrd_controller(image):
         expect(status == 200 and answer["resumed"] is False,
                "an open signed under cyfrd's owner is served while cyfrd holds it", answer)
 
-        # The controller dies with its owner held; wait out its lease of 30 s
-        # (cyfrd renews every LEASE_MS / 3 = 10 s, so at least ~20 s remain at kill).
+        # The controller dies with its owner held; wait out its lease (cyfrd
+        # renews it each third of it, so at least two thirds remain at the kill).
         killed_at = time.monotonic()
         run("docker", "kill", stack.cyfrd)
         status, answer = served()
-        expect(status == 200, "the dead controller's owner is still served inside its 30s lease", answer)
+        expect(status == 200, "the dead controller's owner is still served inside its lease", answer)
 
         controller.seq = 10**12
 
@@ -605,8 +605,8 @@ def cyfrd_controller(image):
         min_lease_s = LEASE_MS / 1000 / 2
         max_lease_s = LEASE_MS / 1000 + 5
         expect(min_lease_s <= released_after <= max_lease_s,
-               f"the owner stays held through its lease and releases once the 30s lease runs out "
-               f"({released_after:.1f}s after kill, expected [{min_lease_s:.0f}s, {max_lease_s:.0f}s])")
+               f"the owner stays held through its lease and releases once it runs out "
+               f"({released_after:.1f}s after kill, expected [{min_lease_s:.1f}s, {max_lease_s:.1f}s])")
         status, answer = served()
         expect(isinstance(answer, dict) and answer.get("error") in ("lapsed", "unknown_owner")
                and status == STATUSES[answer["error"]] and answer == {"version": VERSION, "error": answer["error"]},
