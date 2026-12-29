@@ -14,6 +14,10 @@ home of the same id.
   athanor as that home knows it. Each home's program finds its own at the one
   path a program is told, with what it was given and what it wrote there, and
   nothing of the other's.
+- The key the service reads by is signed for by who the Locus's public file
+  says it is, as that service's at that start. An environment that a home's
+  teller sealed to it opens for no other home, and for no other version of a
+  program (`bad_request`).
 - One home's key says nothing as the other, on either route, and no more does
   that of a home that has no file here (`unauthorized`, 401). With its own key
   a home that names the other's session is answered as one that never was.
@@ -56,6 +60,7 @@ from harness import (  # noqa: E402
     require_docker, stalled,
 )
 import imagesuite  # noqa: E402
+import recipient  # noqa: E402
 from kept_home import sh, whoami  # noqa: E402
 
 OWNER = owner_of("of-both")
@@ -126,6 +131,27 @@ def each_its_own(stack, one, other, mine, theirs):
     roots = imagesuite.listing(stack.observe(f"ls -A {KEPT_ROOT}"), "the kept homes' root").split()
     expect(sorted(roots) == sorted([one.id, other.id]), "the kept homes' root has a folder of each home, and no more", roots)
     return a, b
+
+
+def sealed_for_one(stack, mine, theirs):
+    """Whose key the service reads by, and what is sealed to it, is for one home and one version of a program."""
+    to = mine.recipient
+    expect(to == theirs.recipient, "each home is told of the one key the service reads by", [to, theirs.recipient])
+    said = recipient.session_statement(to["public_key"], to["service"], mine.boot)
+    public = stack.folder.public()
+    expect(recipient.is_signed(public, said, to["signature"], to["service"]),
+           "the Locus that its public file names signed for it, as this start's of its service", [public, to])
+    owner, programs = owner_of("sealed"), [probe(env={"WHOSE": GIVEN["one"]})]
+    later = {**owner, "e": owner["e"] + 1}
+    for c, asked, sealed, what in (
+        (theirs, owner, mine.sealed(owner, programs), "what one home had sealed opens for no other"),
+        (mine, later, mine.sealed(owner, programs), "nor for another version of the program"),
+        (mine, owner, mine.sealed(owner, programs, boot="bb_" + "0" * 32), "nor where it was sealed for another start"),
+    ):
+        expect(c.sync(asked, programs, sealed=sealed)[:2] == refusal("bad_request"), what)
+    expect(mine.sync(owner, programs, sealed=mine.sealed(owner, programs))[0] == 200, "as what it is, it does")
+    status, answer, _ = mine.release([owner])
+    expect(status == 200 and len(answer["released"]) == 1, "and the home lets go of it", answer)
 
 
 def nobody_elses_word(stack, one, other, mine, theirs):
@@ -315,6 +341,7 @@ def main():
         stack.up()
         mine, theirs = greeted(stack, one, "one"), greeted(stack, other, "other")
         a, b = each_its_own(stack, one, other, mine, theirs)
+        sealed_for_one(stack, mine, theirs)
         nobody_elses_word(stack, one, other, mine, theirs)
         renewed(mine, theirs)
         told_of_its_own(stack, one, other, mine, theirs)

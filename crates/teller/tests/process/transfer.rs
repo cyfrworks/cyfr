@@ -92,6 +92,7 @@ async fn served<T>(scratch: &Scratch, socket: &Path, test: impl Future<Output = 
         dir: scratch.path().to_owned(),
         socket: socket.to_owned(),
         home_uid: own_user(),
+        locus_identities: None,
     };
     let long = Duration::from_secs(60);
     let done = tokio::select! {

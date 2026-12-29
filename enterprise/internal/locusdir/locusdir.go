@@ -7,7 +7,8 @@
 //
 //	homes/<id>.json     what the Locus knows a home by, while the home is open:
 //	                    root's alone, and written by cyfr-hostd alone
-//	public/locus.json   who the Locus is, which it alone writes
+//	public/locus.json   who the Locus is, which it alone writes, and each home's
+//	                    cyfrd and teller reads
 //	identity/           the Locus's own
 //	private/kept/<id>/  what the home's programs keep, which the Locus has and
 //	                    which goes with the home
@@ -80,7 +81,9 @@ type Locus struct {
 	ended map[string]time.Time
 }
 
-func (l *Locus) identities() string    { return filepath.Join(l.Folder, "public", "locus.json") }
+// Identities is the file in which the Locus says who it is.
+func (l *Locus) Identities() string { return filepath.Join(l.Folder, "public", "locus.json") }
+
 func (l *Locus) dials(port int) string { return net.JoinHostPort(l.At, strconv.Itoa(port)) }
 
 func credential(id string) string { return id + ".json" }
@@ -275,7 +278,7 @@ func (l *Locus) Admit(home store.Home) *control.Locus {
 	}
 	return &control.Locus{
 		Address: l.dials(runtimePort), Builds: l.dials(buildsPort), Backends: l.dials(backendsPort),
-		Service: service, Identities: l.identities(), Secret: control.Secret(secret),
+		Service: service, Identities: l.Identities(), Secret: control.Secret(secret),
 	}
 }
 

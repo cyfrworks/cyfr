@@ -3,11 +3,11 @@
 
 // Package locusbackends is the backends service's side of
 // Prima.LocusBackends, the wire between CYFR's programs controller and the
-// backends role: the keys and the header's check, the sealed environment
-// opened, every control, session and close body read and every answer
-// written, the refusals with their statuses, lifetimes, masking, and the
-// pure rules a session is held to (its buffer, its stderr tail, its spawn
-// and the keeper's refusals of it). Prima's module is the one definition;
+// backends role: the keys and the header's check, every control, session and
+// close body read and every answer written, the refusals with their statuses,
+// lifetimes, masking, and the pure rules a session is held to (its buffer, its
+// stderr tail, its spawn and the keeper's refusals of it). Prima's module is
+// the one definition;
 // contracts/vectors/locus_backends.json holds this package to it. Signing a
 // message and reading an answer are CYFR's: neither is here.
 //
@@ -23,8 +23,12 @@
 // it, so it must verify for an owner version the role does not hold: a close
 // of a version replaced, released or lapsed, and the unknown_owner and
 // stale_epoch refusals answered after the header. So the root cannot be
-// dropped while its home is known; the control and seal keys are derived from
-// it once.
+// dropped while its home is known; the control key is derived from it once.
+//
+// No key of the home's opens a sync's environment. What is a credential's in one
+// is sealed by the home's teller to the key pair this service drew as it started
+// (package recipient), whose public half a hello is answered with, vouched for by
+// the Locus. The home carries it, and has nothing that opens it.
 //
 // A body is read as Prima reads it (wirejson): its bound first, then the
 // version before the type, then exactly the type's members, then each
@@ -54,7 +58,7 @@ import (
 
 const (
 	// Version is the protocol every body and answer carries.
-	Version = 10
+	Version = 11
 	// Service is the service's name within the MAC domain.
 	Service = "backends"
 	// Label is the label every key derives over and every signature's
@@ -157,8 +161,7 @@ func Status(code string) (int, bool) {
 // ————— keys —————
 
 // Owner is one owner version: an athanor's server row at a generation and
-// an epoch, the fields an owner's key and its sealed environment are
-// bound to.
+// an epoch, the fields an owner's key is bound to.
 type Owner struct {
 	Athanor, Server   string
 	Generation, Epoch uint64
@@ -171,31 +174,26 @@ var ownerFields = []macenvelope.Field{
 	{Name: "epoch", Type: macenvelope.Integer},
 }
 
-var sealFields = append(append([]macenvelope.Field{}, ownerFields...), macenvelope.Field{Name: "boot", Type: macenvelope.String})
-
 func (o Owner) message() macenvelope.Message {
 	return macenvelope.Message{"athanor": o.Athanor, "server": o.Server, "generation": o.Generation, "epoch": o.Epoch}
 }
 
 // Keys are one home's keys at the service: the root, which is what the role
 // holds of the home (the package comment says for how long), and the control
-// and seal keys derived from it once. Every format of Keys shows none of them,
-// and JSON refuses to write one.
+// key derived from it once. Every format of Keys shows none of them, and JSON
+// refuses to write one.
 type Keys struct {
-	root, control, seal macenvelope.Key
+	root, control macenvelope.Key
 }
 
 // NewKeys are the keys of the home whose root is root; the zero Key derives
 // none.
 func NewKeys(root macenvelope.Key) Keys {
-	return Keys{root: root, control: macenvelope.Derive(root, Label+"/control"), seal: macenvelope.Derive(root, Label+"/seal")}
+	return Keys{root: root, control: macenvelope.Derive(root, Label+"/control")}
 }
 
 // Control is the key control messages are signed with.
 func (k Keys) Control() macenvelope.Key { return k.control }
-
-// Seal is the key a sync's environment is sealed with.
-func (k Keys) Seal() macenvelope.Key { return k.seal }
 
 // PoolKey is the key the home's requests to the pool route of this service are
 // signed with (locuspool.HeldPoolKey of the root).
@@ -350,16 +348,6 @@ func (k Keys) VerifyInvoke(header string, now int64) (Invoke, string, string) {
 // is refused unauthorized, as a header's bad_mac.
 func VerifyBody(bodyHash string, body []byte) bool {
 	return macenvelope.VerifyBody(bodyHash, body)
-}
-
-// ————— the seal —————
-
-// Open opens a sync's sealed environment for its owner version and the
-// service's boot, or refuses one sealed to any other.
-func (k Keys) Open(o Owner, boot, sealed string) ([]byte, error) {
-	m := o.message()
-	m["boot"] = boot
-	return macenvelope.Open(k.seal, Label+"/seal", sealFields, m, sealed)
 }
 
 // ————— lifetimes and ids —————

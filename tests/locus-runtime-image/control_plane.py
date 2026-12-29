@@ -50,7 +50,10 @@ authority, whose `needs` declare each need's fields and whether CYFR only
 attaches it: a field no need declares is refused `secret_denied`, and one of a
 need CYFR only attaches `disclosure_refused`, both before any question; a
 field a need discloses is answered the value `mint`'s `secrets` holds for it,
-as CYFR answers it once the person's standing answer covers the get. Each
+as CYFR answers it once the person's standing answer covers the get. The value
+is sealed as the home's teller seals it, to the key the get names
+(tests/recipient.py): one the plane's Locus did not sign for, as its public
+file says who that is, is refused `disclosure_refused`. Each
 answer is the shape `contracts/vectors/host_api.json`'s guarded secret cases
 write (`secret_answer`). An attach discloses nothing: it is answered an empty
 object, as CYFR answers it.
@@ -86,6 +89,7 @@ if _TESTS not in sys.path:
     sys.path.append(_TESTS)
 
 import imagesuite  # noqa: E402
+import recipient  # noqa: E402
 import worker_auth as auth  # noqa: E402
 
 DROP = object()
@@ -148,11 +152,13 @@ def _secret_shapes(vectors):
 
 
 SECRET_SHAPES = _secret_shapes(HOST_VECTORS)
+# The calls whose answer discloses a credential's value.
+DISCLOSURES = ("oauth_token", "secret_get")
 
 
 def secret_answer(said, field, value=None):
     """CYFR's answer to a `secret_get` of `field` that asks nobody, as the vectors write it: `disclosed` with the
-    field's `value`, or the refusal `said` (`secret_denied`, `disclosure_refused`) naming the field."""
+    field's `value`, which `take` seals, or the refusal `said` (`secret_denied`, `disclosure_refused`) naming the field."""
     shape = SECRET_SHAPES[said]
     if said == "disclosed":
         return {**shape, "ok": value}
@@ -477,9 +483,15 @@ class ControlPlane:
         if refusal:
             self.record({"op": op, "refused": refusal, "execution_id": call["execution_id"]})
             return self.refuse(400, refusal), None
+        # Whom a value is to be sealed to is recorded beside the arguments: it is another of each attempt's.
+        to = args.pop("recipient", None)
         entry = {"op": op, "caller": call, "args": args, "execution_id": call["execution_id"], "runner": call["runner"]}
+        if op in DISCLOSURES:
+            entry["recipient"] = to
         self.record(entry)
-        if op == "attached_fetch" and self.scripted(op, entry["execution_id"]) is None:
+        if op in DISCLOSURES and not self.vouched(to, call):
+            answer = secret_answer("disclosure_refused", args.get("field"))
+        elif op == "attached_fetch" and self.scripted(op, entry["execution_id"]) is None:
             answer = self.attached_fetch(args, call, seal_key, entry)
         else:
             answer = self.answer_for(op, args, call, entry)
@@ -492,11 +504,21 @@ class ControlPlane:
             entry["answered"] = f"raw {answer.status}"
         else:
             encoded = self.encode(answer)
+            if op in DISCLOSURES and "ok" in encoded:
+                encoded["ok"] = recipient.seal(auth.aes_gcm_encrypt, to["public_key"], recipient.RUNNER,
+                                               recipient.runner_context(call), encoded["ok"].encode())
             sealed = auth.seal_call(seal_key, "answer", call, json.dumps(encoded, separators=(",", ":")).encode())
             entry["answered"] = "ok" if "ok" in encoded else encoded.get("error")
             answer = Raw(200, sealed.encode())
         entry["answered_t"] = self.elapsed()
         return answer, entry
+
+    def vouched(self, to, call):
+        """Whether the plane's Locus signed that the key of `to` is the runner's that makes `call`."""
+        if self.locus is None or not to:
+            return False
+        said = recipient.runner_statement(to["public_key"], call)
+        return recipient.is_signed(self.locus[1], said, to["signature"])
 
     def take_report(self, op, header, body):
         """A report of the service's own, whose stream it came by: it carries no header, and one of a runner's exit

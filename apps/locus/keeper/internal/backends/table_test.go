@@ -37,7 +37,7 @@ func newOwnerRig(t *testing.T, g given) *ownerRig {
 	v := loadVectors(t)
 	r := newRig(t, v, g)
 	root, _ := macenvelope.DecodeRoot(v.KeyHex)
-	o := &ownerRig{rig: r, c: &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
+	o := &ownerRig{rig: r, c: &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot, Reads: v.reads(t).word(),
 		Now: func() int64 { return r.clock.Now().UnixMilli() }}}
 	t.Cleanup(o.wg.Wait) // before the role's own cleanup, which ends its server
 	return o

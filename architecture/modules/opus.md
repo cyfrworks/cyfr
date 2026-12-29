@@ -213,10 +213,10 @@ Any call outside the manifest's declarations is refused without prompting and re
 Opus never holds a `Secret<T>`.
 
 - **Attached request.** Opus calls `Custody::send` with the vault entry, pinned address, and request. Teller verifies the destination, attaches the credential, sends the request, and streams back the masked response.
-- **Disclosure.** Opus commits the attempt's credential-holder flag first, then calls `Custody::disclose`. Teller returns the secret sealed for that attempt, and Opus relays it unopened.
+- **Disclosure.** Opus commits the attempt's credential-holder flag first, then calls `Custody::disclose` for the key its runner named, with the Locus's signature for that. Teller returns the secret sealed to that key as the answer to this one call, and Opus relays it unopened.
 - **Credential-holder restriction.** Once an attempt becomes a credential holder, it may invoke no further reagents or tools.
 - **Masking.** A credential holder's emitted events and final result pass through Teller's mask stream before storage.
-- **Recipient-only sealing.** Teller seals disclosed secrets under a recipient key `cyfrd` cannot derive *(Not built yet)*.
+- **Recipient-only sealing.** Opus has no key that opens what it relays, and Teller seals to none it could name itself ([teller.md](teller.md) §4.6). A program's environment goes the same way, to the key the backends service greeted the home with. An environment that has no credential in it is sent as it is: nobody's secret is in it.
 
 ### 4.7 Reading across scopes
 

@@ -23,9 +23,12 @@
 //! when it carries an object; a failure with its message; a refusal by a
 //! name the host API gives, a pin's refusals for `egress_pin` alone; or a
 //! guarded call's refusal by its number, naming that number
-//! (`LINE_REFUSALS`). Anything else is no answer. What is read, the
-//! disclosed fields of an answer among it, is cleared when it is dropped
-//! and printed by no `Debug`.
+//! (`LINE_REFUSALS`). Anything else is no answer. The value of a call that
+//! discloses one (`DISCLOSURES`) is a value sealed to the runner's own key
+//! (`crate::recipient`) and nothing else: one that does not open as the
+//! answer to that try, or is no text, is no answer either. What is read, a
+//! disclosed value among it, is cleared when it is dropped and printed by no
+//! `Debug`.
 
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -34,6 +37,7 @@ use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
 use crate::auth::{AttemptKeys, CallFields, Direction, host_call_header, open_call, seal_call};
+use crate::recipient::Recipient;
 use crate::wire::{self, Answer, Json, Unread, encode_base64url, parse, read_answer, request_body};
 
 /// The most bytes a host call's posted body spans: the host's bound.
@@ -85,6 +89,10 @@ const CALLBACKS: [(&str, Retry, u64); 17] = [
 /// (`crate::budget::OPENING_BYTES`) holds many times over: those keep the
 /// tree reading.
 const LARGE_ANSWERS: [&str; 2] = ["storage", "tool_call"];
+
+/// The callbacks that disclose a credential's value: CYFR passes it on as it
+/// was sealed to the runner, and cannot open it.
+const DISCLOSURES: [&str; 2] = ["oauth_token", "secret_get"];
 
 /// The callbacks a guest's import makes on its behalf.
 const GUEST_CALLS: [&str; 10] = [
@@ -175,6 +183,11 @@ impl Op {
     /// Whether its answer is read as raw text (`LARGE_ANSWERS`).
     pub fn large(self) -> bool {
         LARGE_ANSWERS.contains(&self.name())
+    }
+
+    /// Whether its answer's value is sealed to the runner (`DISCLOSURES`).
+    pub fn discloses(self) -> bool {
+        DISCLOSURES.contains(&self.name())
     }
 
     /// How long an answer is waited for before the try is lost.
@@ -287,13 +300,15 @@ pub trait Post {
 }
 
 /// Who presents a call: the attempt's keys, the boot and runner it
-/// presents from and the member its assignment names.
+/// presents from, the member its assignment names, and the key pair of the
+/// attempt's that what is disclosed to it is sealed to.
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub keys: AttemptKeys,
     pub boot: String,
     pub runner: String,
     pub member: String,
+    pub recipient: Recipient,
 }
 
 /// A whole answer, as the call reads it.
@@ -301,6 +316,8 @@ pub struct Caller {
 pub enum Reading {
     /// The answer's value.
     Ok(Json),
+    /// A credential's value, opened.
+    Disclosed(Zeroizing<String>),
     /// A large answer's value, as its text: the answer's opened text, and
     /// where in it the value is (`crate::wire::raw_ok`).
     Raw {
@@ -328,6 +345,7 @@ impl std::fmt::Debug for Reading {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Reading::Ok(_) => f.write_str("Ok(..)"),
+            Reading::Disclosed(_) => f.write_str("Disclosed(..)"),
             Reading::Raw { .. } => f.write_str("Raw(..)"),
             Reading::Refused(name) => f.debug_tuple("Refused").field(name).finish(),
             Reading::Line { refusal, ask_no } => {
@@ -446,7 +464,9 @@ fn read(caller: &Caller, op: Op, fields: &CallFields, reached: Reached) -> Try {
             // The sealed text goes as soon as it is opened.
             drop(reached);
             match opened {
-                Ok(plain) => match answered(op, plain) {
+                Ok(plain) => match answered(op, plain)
+                    .and_then(|reading| disclosed(caller, op, fields, reading))
+                {
                     Ok(reading) => Try::Final(Outcome::Answered(reading)),
                     Err(Unanswered::OtherVersion) => Try::Final(Outcome::Lost),
                     Err(Unanswered::TooDeep) => Try::Final(Outcome::TooDeep),
@@ -469,6 +489,30 @@ fn read(caller: &Caller, op: Op, fields: &CallFields, reached: Reached) -> Try {
             }
         }
     }
+}
+
+/// `reading`, or the credential's value it holds as the answer to the try
+/// `fields` names, for a call that discloses one: the value of such an answer
+/// is exactly HPKE's `enc` and `ciphertext`, which open for this caller alone.
+fn disclosed(
+    caller: &Caller,
+    op: Op,
+    fields: &CallFields,
+    reading: Reading,
+) -> Result<Reading, Unanswered> {
+    let sealed = match &reading {
+        Reading::Ok(sealed) if op.discloses() => sealed.value(),
+        _ => return Ok(reading),
+    };
+    let open = || {
+        let members = sealed.as_object().filter(|members| members.len() == 2)?;
+        let text = |name: &str| members.get(name)?.as_str();
+        let (enc, ciphertext) = (text("enc")?, text("ciphertext")?);
+        let opened = caller.recipient.open(fields, enc, ciphertext).ok()?;
+        let value = std::str::from_utf8(&opened).ok()?;
+        Some(Zeroizing::new(value.to_owned()))
+    };
+    open().map(Reading::Disclosed).ok_or(Unanswered::Lost)
 }
 
 /// Why an opened answer is not one.

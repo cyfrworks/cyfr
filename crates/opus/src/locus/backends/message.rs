@@ -6,14 +6,15 @@
 //! message is read back by that reader as it is written, so what the service
 //! would refuse to read is never sent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::{self, Members, Value};
+use prima::locus::recipient::Disclosed;
 use prima::mac::is_value;
-use sanctum::Disclosed;
+use prima::teller::Variable;
 
 use super::{
     Code, Lifetime, MAX_ARGV, MAX_CHUNK_BYTES, MAX_COMMAND_BYTES, MAX_CONTROL_BYTES,
@@ -537,37 +538,102 @@ impl Written {
     }
 }
 
-/// The environment of an owner's programs, sealed for the one start of the
-/// service that opens it. It is made by sealing alone, so a plain one is
-/// never sent.
+/// The variables of each of an owner's programs, by the program's name.
+pub type Texts = BTreeMap<String, BTreeMap<String, String>>;
+
+/// The environment of an owner's programs.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Environment(String);
+pub enum Environment {
+    /// As the teller sealed it for the one start of the service that opens it.
+    Sealed(Disclosed),
+    /// As it is, where nobody's secret is in it.
+    Texts(Texts),
+}
+
+const SEALED: &str = "sealed";
+const ENVIRONMENT: &str = "environment";
 
 impl Environment {
-    /// What the teller sealed.
-    pub fn disclosed(sealed: Disclosed) -> Self {
-        Self(sealed.sealed)
+    /// The one of `programs` where all of it is texts. None where a value the
+    /// teller has is to be in it, which it alone seals.
+    pub fn of_texts(programs: &BTreeMap<String, BTreeMap<String, Variable>>) -> Option<Self> {
+        let text = |(name, variable): (&String, &Variable)| match variable {
+            Variable::Text(text) => Some((name.clone(), text.clone())),
+            Variable::Value(_) => None,
+        };
+        let each = programs.iter().map(|(program, variables)| {
+            let variables = variables.iter().map(text).collect::<Option<_>>()?;
+            Some((program.clone(), variables))
+        });
+        each.collect::<Option<_>>().map(Self::Texts)
     }
 
-    /// What was sealed here, of texts that are nobody's secret.
-    pub(super) fn sealed(sealed: String) -> Self {
-        Self(sealed)
+    /// The member of a sync it is, and the only one of the two that is there.
+    fn member(&self) -> (&'static str, Value) {
+        match self {
+            Self::Sealed(Disclosed { enc, ciphertext }) => {
+                let parts = [
+                    ("enc", enc.as_str().into()),
+                    ("ciphertext", ciphertext.as_str().into()),
+                ];
+                (SEALED, json::object(parts))
+            }
+            Self::Texts(texts) => {
+                let object = |variables: &BTreeMap<String, String>| {
+                    let variables = variables.iter();
+                    let variables = variables.map(|(name, it)| (name.clone(), it.as_str().into()));
+                    Value::Object(variables.collect())
+                };
+                let each = texts.iter().map(|(name, its)| (name.clone(), object(its)));
+                (ENVIRONMENT, Value::Object(each.collect()))
+            }
+        }
     }
 
-    fn read(value: &Value) -> Option<Self> {
-        let text = text(value).filter(|text| !text.is_empty())?;
-        b64::decode_url_carried(&text).map(|_| Self(text))
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
+    fn of(sync: Fields<'_>) -> Read<Self> {
+        match (sync.has(SEALED), sync.has(ENVIRONMENT)) {
+            (true, true) => Err(Unread::new(Why::UnknownField, ENVIRONMENT)),
+            (true, false) => {
+                let sealed = Fields::of(sync.field(SEALED, Some)?, SEALED)?;
+                let sealed = sealed.exactly(&["enc", "ciphertext"], &[])?;
+                Ok(Self::Sealed(Disclosed {
+                    enc: sealed.field("enc", encoded)?,
+                    ciphertext: sealed.field("ciphertext", encoded)?,
+                }))
+            }
+            (false, true) => sync.field(ENVIRONMENT, texts).map(Self::Texts),
+            (false, false) => Err(Unread::new(Why::MissingField, SEALED)),
+        }
     }
 }
 
-/// How much is sealed, and never what.
+/// Some bytes, as unpadded base64url spells them.
+fn encoded(value: &Value) -> Option<String> {
+    let text = text(value).filter(|text| !text.is_empty())?;
+    b64::decode_url_carried(&text).map(|_| text)
+}
+
+fn texts(value: &Value) -> Option<Texts> {
+    let variables = |value: &Value| {
+        let variables = value.as_object()?.iter();
+        let variables = variables.map(|(name, it)| Some((name.to_owned(), text(it)?)));
+        variables.collect::<Option<_>>()
+    };
+    let each = value.as_object()?.iter();
+    let each = each.map(|(program, its)| Some((program.to_owned(), variables(its)?)));
+    each.collect()
+}
+
+/// How much there is, and never what.
 impl fmt::Debug for Environment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "an environment of {} sealed characters", self.0.len())
+        match self {
+            Self::Sealed(sealed) => write!(f, "{sealed:?}"),
+            Self::Texts(texts) => {
+                let variables: usize = texts.values().map(BTreeMap::len).sum();
+                write!(f, "an environment of {variables} texts")
+            }
+        }
     }
 }
 
@@ -663,7 +729,8 @@ impl Control {
                 written.put("lease_ms", sync.lease_ms.into());
                 written.put("idle_ms", sync.idle_ms.into());
                 written.put("programs", Value::List(programs.collect()));
-                written.put("sealed", sync.environment.as_str().into());
+                let (name, environment) = sync.environment.member();
+                written.put(name, environment);
             }
             Self::Renew { lease_ms, owners } => {
                 written.put("lease_ms", (*lease_ms).into());
@@ -722,8 +789,8 @@ impl Control {
                 }
             }
             Operation::Sync => {
-                let names = ["owner", "e", "lease_ms", "idle_ms", "programs", "sealed"];
-                exactly(&names, &["athanor_memory_bytes"])?;
+                let names = ["owner", "e", "lease_ms", "idle_ms", "programs"];
+                exactly(&names, &["athanor_memory_bytes", ENVIRONMENT, SEALED])?;
                 let owner = fields.field("owner", Some).and_then(Owner::of)?;
                 let athanor_memory_bytes = ceiling(fields)?;
                 let epoch = fields.field("e", positive)?;
@@ -733,7 +800,7 @@ impl Control {
                     lease_ms: fields.period("lease_ms", MAX_LEASE_MS)?,
                     idle_ms: fields.period("idle_ms", MAX_IDLE_MS)?,
                     programs: programs(fields.list("programs")?)?,
-                    environment: fields.field("sealed", Environment::read)?,
+                    environment: Environment::of(fields)?,
                 })
             }
             Operation::Renew => {

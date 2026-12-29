@@ -46,6 +46,15 @@ import sys
 import time
 import urllib.parse
 
+sys.dont_write_bytecode = True
+
+# tests/, which holds how a secret is sealed to whom.
+_TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _TESTS not in sys.path:
+    sys.path.append(_TESTS)
+
+import recipient  # noqa: E402
+
 PREFIX = "cyfr-locus/v1/runtime"
 VERSION = 4
 VERSION_TOKEN = "v1"
@@ -663,6 +672,11 @@ def aes_gcm(key, iv, data, aad, encrypt):
         lib.EVP_CIPHER_CTX_free(ctx)
 
 
+def aes_gcm_encrypt(key, iv, plaintext, aad):
+    """`aes_gcm`, for whom a value disclosed is sealed with it (tests/recipient.py)."""
+    return aes_gcm(key, iv, plaintext, aad, True)
+
+
 def seal(key, label, names, fields, plaintext, iv=None):
     iv = iv or secrets.token_bytes(12)
     ciphertext, tag = aes_gcm(key, iv, plaintext, lines(label, names, fields).encode(), True)
@@ -1039,6 +1053,21 @@ def check_host_api(path, primitives):
             _check_answer(call["answer"], what)
         return args
 
+    with open(os.path.join(os.path.dirname(path), "locus_homes.json"), encoding="utf-8") as homes:
+        public = json.load(homes)["public"][0]["text"]
+    recipients = {to["attempt"]: to for to in v["recipients"]}
+
+    def discloses(call, args, what):
+        """The key a call that discloses something names, whose word that is, and what it is answered."""
+        fields, sealed = call["fields"], call["disclosed"]
+        to = recipients[fields["attempt"]]
+        assert args["recipient"] == {name: to[name] for name in ("public_key", "signature")}, f"{what}: its recipient"
+        statement, context = recipient.runner_statement(to["public_key"], fields), recipient.runner_context(fields)
+        wrong = recipient.check(aes_gcm_encrypt, public, statement, to, recipient.RUNNER, context, sealed)
+        assert wrong == [], f"{what}: {wrong}"
+        disclosed = {name: sealed[name] for name in ("ciphertext", "enc")}
+        assert read_answer(call["answer"])[:2] == ("ok", disclosed), f"{what}: what it is answered"
+
     callbacks = [call["callback"] for call in v["calls"]]
     assert sorted(callbacks) == sorted(c for c in v["timeouts_ms"] if c not in ("runner_exited", "report_events")), "host_api: one call per host callback"
     uncertain_ops = check_uncertain_ops(v, os.path.join(os.path.dirname(path), "runner_relay.json"))
@@ -1047,6 +1076,8 @@ def check_host_api(path, primitives):
         for refusal in call["refusals"]:
             _check_answer(refusal["answer"], f"host_api {call['callback']} refusal")
             assert read_answer(refusal["answer"])[0] == "error", f"host_api {call['callback']}: a refusal is an error"
+        if call["callback"] in ("oauth_token", "secret_get"):
+            discloses(call, args, f"host_api {call['callback']}")
         if call["callback"] == "attached_fetch":
             check_attached_call(call, args, root, header_rosters(v))
         if call["callback"] in ("complete", "fail"):

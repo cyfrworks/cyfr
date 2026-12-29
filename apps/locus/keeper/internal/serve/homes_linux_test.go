@@ -17,6 +17,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
 
 const (
@@ -79,7 +80,7 @@ func knows(t *testing.T, folder locushomes.Folder, home, digit string) {
 }
 
 func placeOf(id, kind, athanor string) string {
-	return `{"v":15,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
+	return `{"v":16,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
 }
 
 // spawnFor is a spawn in the place, without a process: what is asked of it is
@@ -101,15 +102,15 @@ func TestAPlaceIsOfAHomeThatIsKnownHere(t *testing.T) {
 	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"))
 	k.expect(t, unknown("p1"), unknown("p2"))
 	knows(t, folder, aHome, "a")
-	const warm = `{"v":15,"type":"place","id":"p4","kind":"warm"}`
+	const warm = `{"v":16,"type":"place","id":"p4","kind":"warm"}`
 	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"), placeOf("p3", "run", otherHome+"/ath_1"), warm)
 	k.expect(t, placedRunner("p1"), unknown("p2"), unknown("p3"), placedOf("p4", protocol.KindWarm))
-	write(t, client, `{"v":15,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
-		`{"v":15,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"ath_1"}`,
-		`{"v":15,"type":"assign","id":"a3","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
+	write(t, client, `{"v":16,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
+		`{"v":16,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"ath_1"}`,
+		`{"v":16,"type":"assign","id":"a3","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
 	k.expect(t, unknown("a1"), unknown("a2"), protocol.NewAssigned("a3"))
 	k.c.role.spec.Floor = false
-	write(t, client, `{"v":15,"type":"place","id":"p5","kind":"build"}`)
+	write(t, client, `{"v":16,"type":"place","id":"p5","kind":"build"}`)
 	k.expect(t, unknown("p5"))
 }
 
@@ -171,9 +172,18 @@ func TestEachRoleIsGivenItsOwnKeyOfAHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := func(id, code string) protocol.ErrorReply { return protocol.NewError(id, "", code) }
+	const boot = "bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e"
+	own, err := recipient.Draw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := recipient.SessionStatement(own.Public(), k.s.locus.Name, boot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	seen := map[string]bool{}
 	for _, r := range []struct{ name, service string }{{"runtime", "wrk_a"}, {"builds", ""}, {"backends", ""}} {
-		k.c.role.spec.Name, k.c.role.spec.Homes = r.name, r.name == "runtime"
+		k.c.role.spec.Name, k.c.role.spec.Homes, k.c.role.spec.Kept = r.name, r.name == "runtime", r.name == "backends"
 		service := ""
 		if r.service != "" {
 			service = `,"service":"` + r.service + `"`
@@ -184,23 +194,34 @@ func TestEachRoleIsGivenItsOwnKeyOfAHome(t *testing.T) {
 			t.Fatalf("%s's key is another's, or the secret", r.name)
 		}
 		seen[text] = true
-		write(t, client, `{"v":15,"type":"home_key","id":"k","home_id":"`+aHome+`"`+service+`}`)
+		write(t, client, `{"v":16,"type":"home_key","id":"k","home_id":"`+aHome+`"`+service+`}`)
 		k.expect(t, protocol.NewHomeKeyed("k", text))
-		write(t, client, `{"v":15,"type":"home_key","id":"o","home_id":"`+otherHome+`"`+service+`}`)
+		write(t, client, `{"v":16,"type":"home_key","id":"o","home_id":"`+otherHome+`"`+service+`}`)
 		k.expect(t, refused("o", protocol.CodeUnknownHome))
-		write(t, client, `{"v":15,"type":"identity","id":"i"}`)
+		write(t, client, `{"v":16,"type":"identity","id":"i"}`)
 		if r.name == "runtime" {
 			seed := k.s.locus.Seed()
 			k.expect(t, protocol.NewIdentified("i", k.s.locus.Name, hex.EncodeToString(seed[:])))
 		} else {
 			k.expect(t, refused("i", protocol.CodeUnavailable))
 		}
+		// Of who this Locus is the programs' role has the word alone, for its own
+		// key, and never the key that is said by.
+		write(t, client, `{"v":16,"type":"vouch","id":"v","boot":"`+boot+`","public_key":"`+own.Public()+`"}`)
+		if r.name == "backends" {
+			k.expect(t, protocol.NewVouched("v", k.s.locus.Name, k.s.locus.Sign(said)))
+		} else {
+			k.expect(t, refused("v", protocol.CodeUnavailable))
+		}
 	}
 	k.s.mu.Lock()
 	k.s.cfg.Locus, k.s.locus = "", locushomes.Identity{}
 	k.s.mu.Unlock()
-	write(t, client, `{"v":15,"type":"home_key","id":"k","home_id":"`+aHome+`"}`)
+	write(t, client, `{"v":16,"type":"home_key","id":"k","home_id":"`+aHome+`"}`)
 	k.expect(t, refused("k", protocol.CodeUnavailable))
+	k.c.role.spec.Kept = true
+	write(t, client, `{"v":16,"type":"vouch","id":"v","boot":"`+boot+`","public_key":"`+own.Public()+`"}`)
+	k.expect(t, refused("v", protocol.CodeUnavailable))
 }
 
 // What a home's file last said is good for so long where this machine cannot

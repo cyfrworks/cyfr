@@ -166,6 +166,8 @@ func controlMessage(t *testing.T, raw json.RawMessage) Message {
 		} `json:"keys"`
 		ExecutionID *string   `json:"execution_id"`
 		Attempt     *string   `json:"attempt"`
+		PublicKey   *string   `json:"public_key"`
+		Signature   *string   `json:"signature"`
 		Clean       *bool     `json:"clean"`
 		Runner      *string   `json:"runner"`
 		Open        *[]string `json:"open"`
@@ -183,8 +185,12 @@ func controlMessage(t *testing.T, raw json.RawMessage) Message {
 			Call: hexKey(t, m.Keys.Call), Seal: hexKey(t, m.Keys.Seal)}}
 	case TypeCancelChild:
 		return CancelChild{ExecutionID: *m.ExecutionID}
+	case TypeVouched:
+		return Vouched{ExecutionID: *m.ExecutionID, Attempt: *m.Attempt, Signature: *m.Signature}
 	case TypeChild:
 		return Child{ExecutionID: *m.ExecutionID, Attempt: *m.Attempt}
+	case TypeRecipient:
+		return Recipient{ExecutionID: *m.ExecutionID, Attempt: *m.Attempt, PublicKey: *m.PublicKey}
 	case TypeComplete:
 		return Complete{ExecutionID: *m.ExecutionID, Clean: *m.Clean}
 	case TypeExit:
@@ -436,8 +442,8 @@ func TestEveryTypeHasAValidVectorAndEveryReasonAnInvalidOne(t *testing.T) {
 	}
 }
 
-func TestTheSendersAreTheServiceForAssignAndCancelChildAndTheRunnerForTheRest(t *testing.T) {
-	want := map[Type]Side{TypeAssign: Service, TypeCancelChild: Service, TypeChild: Runner, TypeComplete: Runner,
+func TestTheSendersAreTheServiceForWhatItAsksAndAnswersAndTheRunnerForTheRest(t *testing.T) {
+	want := map[Type]Side{TypeAssign: Service, TypeCancelChild: Service, TypeVouched: Service, TypeChild: Runner, TypeRecipient: Runner, TypeComplete: Runner,
 		TypeExit: Runner, TypeEvent: Runner, "start": ""}
 	for ty, side := range want {
 		if ty.Sender() != side {

@@ -11,6 +11,7 @@ use prima::b64;
 use prima::digest::Digest;
 use prima::json::Value;
 use prima::locus::pool::Held;
+use prima::locus::recipient::Vouched;
 
 use super::message::{
     CONTROL, Fields, Owner, OwnerEpoch, SESSION, STATUS_ANSWER, Unread, Why, digest, document,
@@ -75,25 +76,45 @@ pub struct Uids {
     pub free: u64,
 }
 
+/// Who reads the environments the service is given: this start of it, by a
+/// key it drew for itself, and which its Locus signed for as that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadBy {
+    pub key: Vouched,
+    /// What the Locus is called.
+    pub service: String,
+}
+
 /// Which start of the service this is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Greeting {
     pub boot: String,
     pub pool: Uids,
+    pub recipient: ReadBy,
 }
 
 impl Answer for Greeting {
-    const NAMES: &'static [&'static str] = &["boot", "pool"];
+    const NAMES: &'static [&'static str] = &["boot", "pool", "recipient"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         let boot = fields.field("boot", signed)?;
         let pool = Fields::of(fields.field("pool", Some)?, "pool")?;
         let pool = pool.exactly(&["size", "free"], &[])?;
+        let recipient = Fields::of(fields.field("recipient", Some)?, "recipient")?;
+        let recipient = recipient.exactly(&["public_key", "service", "signature"], &[])?;
         Ok(Self {
             boot,
             pool: Uids {
                 size: pool.field("size", Value::as_integer)?,
                 free: pool.field("free", Value::as_integer)?,
+            },
+            // Whether either is one is the teller's to say.
+            recipient: ReadBy {
+                key: Vouched {
+                    public_key: recipient.field("public_key", signed)?,
+                    signature: recipient.field("signature", signed)?,
+                },
+                service: recipient.field("service", signed)?,
             },
         })
     }

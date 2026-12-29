@@ -16,23 +16,23 @@ use std::time::Duration;
 
 use browser::seal_as_a_browser;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
-use prima::locus::host_api::{CallFields, Half};
+use prima::locus::host_api::CallFields;
 use prima::locus::worker::Attempt;
-use prima::mac::Field;
 use prima::teller::{
     Answer, Binding, CredentialKind, Envelope, Held, IntakeKey, MAX_IN_FLIGHT_BYTES, OauthBinding,
-    Opening, Placement, RecipientKey, RequestHead, SendLimits, SessionOwner, Template, Variable,
+    Opening, Placement, RequestHead, SendLimits, SessionOwner, Template, Variable,
 };
 use prima::{
-    Activation, AthanorId, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, Secret,
-    StandingId, b64, seal,
+    Activation, AthanorId, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, StandingId,
+    b64,
 };
+use sanctum::testing::recipient::{Locus, Reads};
 use sanctum::testing::{FakeKept, Listed, custody as jobs};
 use sanctum::{
     Attach, Custody, GrantCode, GrantStep, MacScheme, PresentedMac, Raw, Reader, Recipient, Source,
     Upgrade,
 };
-use teller::{Authority, Teller, UPSTREAM, own_address};
+use teller::{Authority, LOCI, Teller, UPSTREAM, locus, own_address};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -224,7 +224,7 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         because(Class::Forbidden, "binding_widened")
     );
 
-    let key = Secret::new([7; 32]);
+    let reads = Reads::new();
     let call = CallFields {
         attempt: Attempt {
             athanor_id: format!("{}/{}", wide.home, wide.athanor),
@@ -240,15 +240,27 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         ts: 1,
         nonce: "n_1".to_owned(),
     };
-    let runner = Recipient::Runner {
-        key: RecipientKey::new(&key),
-        call: Box::new(call.clone()),
+    let unvouched = Recipient::Runner {
+        key: reads.key(),
+        call: Box::new(call),
     };
+    let runner = locus().vouches_for(unvouched.clone());
     let value = |held: &Held, field: &str| jobs::disclosing(OPENING, held, field, &reader());
     let disclosed = custody.disclose(vec![value(&held, "value")], runner.clone());
-    let sealed = disclosed.await.unwrap().sealed;
-    let opened = call.open(&key, Half::Answer, &sealed).unwrap();
-    assert_eq!(*opened, br#"{"v":4,"ok":"sk-canary-1"}"#);
+    let sealed = disclosed.await.unwrap();
+    let opened = reads.opens(home(), &runner, &sealed);
+    assert_eq!(opened.as_deref(), Some(&b"sk-canary-1"[..]));
+
+    // To a key that the home's Locus did not sign for nothing is sealed, nor
+    // to any while nobody says who that is.
+    let nobodys = because(Class::Forbidden, "recipient_refused");
+    let asked = custody.disclose(vec![value(&held, "value")], unvouched);
+    assert_eq!(refused(asked.await), nobodys);
+    let loci = rig.teller.shared.join(LOCI);
+    std::fs::rename(&loci, loci.with_extension("gone")).unwrap();
+    let asked = custody.disclose(vec![value(&held, "value")], runner.clone());
+    assert_eq!(refused(asked.await), nobodys);
+    std::fs::rename(loci.with_extension("gone"), &loci).unwrap();
 
     // The narrowed one is disclosed no more, and no other field is there.
     let never = custody.disclose(vec![value(&narrowed, "value")], runner.clone());
@@ -268,18 +280,21 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         epoch: 7,
         boot: "bb_1".to_owned(),
     };
-    let session = |owner: &SessionOwner| Recipient::Session {
-        key: RecipientKey::new(&key),
-        owner: owner.clone(),
-        programs: [(
-            "fetch".to_owned(),
-            [
-                ("KEY".to_owned(), Variable::Value(0)),
-                ("ID".to_owned(), Variable::Value(1)),
-            ]
+    let session = |owner: &SessionOwner| {
+        locus().vouches_for(Recipient::Session {
+            key: reads.key(),
+            service: Locus::NAME.to_owned(),
+            owner: owner.clone(),
+            programs: [(
+                "fetch".to_owned(),
+                [
+                    ("KEY".to_owned(), Variable::Value(0)),
+                    ("ID".to_owned(), Variable::Value(1)),
+                ]
+                .into(),
+            )]
             .into(),
-        )]
-        .into(),
+        })
     };
     let values = |owner: &SessionOwner| {
         let reader = Reader::Session(owner.clone());
@@ -287,17 +302,11 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         vec![value("key"), value("id")]
     };
     let sealed = custody.disclose(values(&owner), session(&owner)).await;
-    let athanor = owner.athanor.to_string();
-    let fields = [
-        Field::Text(&athanor),
-        Field::Text(&owner.server),
-        Field::Integer(owner.generation),
-        Field::Integer(owner.epoch),
-        Field::Text(&owner.boot),
-    ];
-    let sealed = sealed.unwrap().sealed;
-    let opened = seal::open(&key, "cyfr-locus/v1/backends/seal", &fields, &sealed).unwrap();
-    assert_eq!(*opened, br#"{"fetch":{"ID":"AKIA","KEY":"s3cr3t"}}"#);
+    let opened = reads.opens(home(), &session(&owner), &sealed.unwrap());
+    assert_eq!(
+        opened.unwrap(),
+        br#"{"fetch":{"ID":"AKIA","KEY":"s3cr3t"}}"#
+    );
     let theirs = SessionOwner {
         athanor: AthanorId::mint(1, [8; 10]),
         ..owner

@@ -9,11 +9,13 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use cyfr_runner::recipient::Recipient;
 use cyfr_runner::words;
 use support::{Job, PROBE, Reply, Service, call, standard};
 
@@ -474,7 +476,70 @@ fn secrets_get_asks_cyfr_for_each_get_under_a_number_of_its_own_and_answers_what
             json!({"ask_no": 4, "field": "BEARER"}),
         ]
     );
+    // An attempt has one key, which each of its gets names.
+    let keys: BTreeSet<_> = service
+        .calls_of("secret_get")
+        .into_iter()
+        .map(|call| call.recipient.expect("whom it is sealed to"))
+        .collect();
+    assert_eq!(keys.len(), 1);
     assert!(args_of(&service, "record_denial").is_empty());
+}
+
+#[test]
+fn a_credential_not_sealed_to_the_runners_key_as_this_calls_answer_is_no_answer() {
+    // CYFR has both keys an answer is sealed under, and could write any. A
+    // value as it is, one sealed to another's key or for another call, and
+    // one with a member more are each no answer: the get is uncertain.
+    let mut service = Service::start();
+    let ops = vec![json!({"secret": "KEY"}); 5];
+    let job = probe("in-turn", json!({"ops": ops}));
+    let mut asked = 0;
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.op != "secret_get" {
+                return standard(call, job);
+            }
+            asked += 1;
+            let fields = support::call_fields(&call.header);
+            let own = call.recipient.as_deref().expect("its key");
+            let another = Recipient::default();
+            let mut later = fields.clone();
+            later.nonce.push('1');
+            let planted = match asked {
+                1 => json!("planted"),
+                2 => support::disclosed(another.public_key(), &fields, "planted"),
+                3 => support::disclosed(own, &later, "planted"),
+                4 => {
+                    let mut more = support::disclosed(own, &fields, "planted");
+                    more["more"] = json!(1);
+                    more
+                }
+                _ => return Reply::Ok(json!("the-value")),
+            };
+            Reply::Plain(json!({"v": 4, "ok": planted}).to_string().into_bytes())
+        }),
+    );
+    let mut expected = vec![uncertain("secret_get"); 4];
+    expected.push(json!({"ok": {"text": "the-value"}}));
+    assert_eq!(results(&service, &job), expected);
+}
+
+#[test]
+fn a_get_whose_key_nobody_vouched_for_is_asked_of_nobody() {
+    let mut service = Service::start();
+    service.vouches(false);
+    let job = probe("in-turn", json!({"ops": [{"secret": "KEY"}]}));
+    service.assign(&job, Box::new(standard));
+    assert_eq!(
+        results(&service, &job),
+        [failed(
+            words::CREDENTIALS_KIND,
+            words::CREDENTIALS_UNAVAILABLE
+        )]
+    );
+    assert!(args_of(&service, "secret_get").is_empty());
 }
 
 #[test]

@@ -31,6 +31,8 @@ type Teller struct {
 	// that asked it for anything.
 	Keyring string
 	Floor   int64
+	// Identities is where it was told to read who the home's Locus is.
+	Identities string
 	// Status is its /proc/self/status, by name.
 	Status map[string]string
 }
@@ -55,9 +57,12 @@ const aloneFor = 500 * time.Millisecond
 //	deaf            it does not end when it is told to
 //	cold            nor by itself, as one that has read no key
 func teller() (code int, err error) {
-	args := os.Args[1:]
+	args, identities := os.Args[1:], ""
+	if len(args) == 8 && args[6] == "--locus-identities" && filepath.IsAbs(args[7]) {
+		args, identities = args[:6], args[7]
+	}
 	if len(args) != 6 || !slices.Equal([]string{args[0], args[2], args[4]}, []string{"--dir", "--socket", "--home-uid"}) {
-		return tellerRefused, fmt.Errorf("it was started with %q", args)
+		return tellerRefused, fmt.Errorf("it was started with %q", os.Args[1:])
 	}
 	folder, socket := args[1], args[3]
 	home, err := strconv.Atoi(args[5])
@@ -122,7 +127,7 @@ func teller() (code int, err error) {
 		return tellerFailed, err
 	}
 	defer listener.Close()
-	is := Teller{PID: os.Getpid(), UID: os.Getuid(), GID: os.Getgid(), Starts: starts, Keyring: Keyring(folder), Status: status()}
+	is := Teller{PID: os.Getpid(), UID: os.Getuid(), GID: os.Getgid(), Starts: starts, Keyring: Keyring(folder), Identities: identities, Status: status()}
 	go func() {
 		for {
 			conn, err := listener.Accept()

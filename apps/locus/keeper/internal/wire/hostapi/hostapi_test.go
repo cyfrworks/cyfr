@@ -52,6 +52,10 @@ type guardedCase struct {
 	Answer       *string         `json:"answer"`
 	AnswerIVHex  *string         `json:"answer_iv_hex"`
 	AnswerSealed *string         `json:"answer_sealed"`
+	// Disclosed is the value its answer carries, as it was sealed to the
+	// runner's own key: the runner's and the teller's to hold (vectors.rs,
+	// hybrid.rs).
+	Disclosed json.RawMessage `json:"disclosed" wire:"optional"`
 }
 
 func hostVectors(t *testing.T) hostSections {

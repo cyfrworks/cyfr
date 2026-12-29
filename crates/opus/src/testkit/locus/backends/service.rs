@@ -10,10 +10,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use prima::HomeId;
 use prima::digest::Digest;
 use prima::json;
-use prima::mac::{Field, Unverified, WINDOW_MS};
+use prima::locus::recipient::{session_context, session_statement};
+use prima::mac::{Unverified, WINDOW_MS};
+use prima::teller::SessionOwner;
+use prima::{AthanorId, HomeId};
+use sanctum::testing::recipient::{Locus, Reads, SESSION};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -24,12 +27,12 @@ use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
     Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer, HomeState,
     KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken, ProgramReport,
-    ProgramState, ProgramSummary, Reading, Refused, Released, Renewal, Reported, Statuses, Synced,
-    Uids, Written,
+    ProgramState, ProgramSummary, ReadBy, Reading, Refused, Released, Renewal, Reported, Statuses,
+    Synced, Uids, Written,
 };
 use crate::locus::backends::message::{
-    Close, Control, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process, Program, Say,
-    Session, Sync, read_health,
+    Close, Control, Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process,
+    Program, Say, Session, Sync, read_health,
 };
 use crate::locus::backends::{
     BackendsKey, CLOSE_WAIT_MS, CONTROL, Code, ControlHeader, INVOKE, InvokeHeader,
@@ -51,6 +54,66 @@ type Refusal<T> = Result<T, Refused>;
 
 fn refused<T>(code: Code) -> Refusal<T> {
     Err(code.into())
+}
+
+/// One start of the service: what it calls itself, and what it reads an
+/// environment by, which it drew for itself and its Locus signed for.
+pub(super) struct Began {
+    pub(super) boot: String,
+    reads: Reads,
+    read_by: ReadBy,
+}
+
+impl Began {
+    pub(super) fn new(boot: String) -> Self {
+        let reads = Reads::new();
+        let mut key = reads.key();
+        let statement = session_statement(&key.public_key, Locus::NAME, &boot);
+        key.signature = Locus::new(1).signs(&statement.expect("a start has a line"));
+        let service = Locus::NAME.to_owned();
+        Self {
+            boot,
+            reads,
+            read_by: ReadBy { key, service },
+        }
+    }
+
+    /// The one a case tells of, which reads by `private`.
+    #[cfg(test)]
+    pub(super) fn told(boot: String, private: &[u8], read_by: ReadBy) -> Self {
+        let reads = Reads::with(private);
+        assert_eq!(reads.public_key, read_by.key.public_key);
+        Self {
+            boot,
+            reads,
+            read_by,
+        }
+    }
+
+    /// The environment of `sync`, if it is one of texts, or was sealed for
+    /// `of` in `home` and this start.
+    fn opens(
+        &self,
+        home: HomeId,
+        of: &OwnerVersion,
+        sync: &Sync,
+    ) -> Option<BTreeMap<String, Variables>> {
+        let plain = match &sync.environment {
+            Environment::Texts(texts) => serde_json::to_vec(texts).ok()?,
+            Environment::Sealed(sealed) => {
+                let owner = SessionOwner {
+                    athanor: AthanorId::parse(&of.owner.athanor).ok()?,
+                    server: of.owner.server.clone(),
+                    generation: of.generation,
+                    epoch: of.epoch,
+                    boot: self.boot.clone(),
+                };
+                let context = session_context(home, &self.read_by.service, &owner).ok()?;
+                self.reads.open(SESSION, &context, sealed)?
+            }
+        };
+        environment(&plain, &sync.programs)
+    }
 }
 
 /// What a request was answered: the status and the body, or nothing.
@@ -318,7 +381,7 @@ pub(super) struct Asked {
 }
 
 pub(super) struct State {
-    pub(super) boot: String,
+    pub(super) began: Arc<Began>,
     /// How often it started. What was asked of an earlier start is never
     /// answered.
     starts: u64,
@@ -390,9 +453,9 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl State {
-    fn new(boot: String, starts: u64) -> Self {
+    fn new(began: Arc<Began>, starts: u64) -> Self {
         Self {
-            boot,
+            began,
             starts,
             mark: None,
             owners: BTreeMap::new(),
@@ -791,7 +854,7 @@ impl State {
             return refused(Code::ProgramFailed);
         }
         let is_over = self.over.contains(&(of.clone(), process.clone()));
-        if !process.lifetime.is_of(&self.boot) || is_over {
+        if !process.lifetime.is_of(&self.began.boot) || is_over {
             return refused(Code::LifetimeOver);
         }
         if let Some(at) = self.position(of, process) {
@@ -970,7 +1033,7 @@ impl State {
         }
         let live = self.position(of, process);
         let is_over = self.over.contains(&(of.clone(), process.clone()));
-        if !process.lifetime.is_of(&self.boot) || is_over || puts && live.is_some() {
+        if !process.lifetime.is_of(&self.began.boot) || is_over || puts && live.is_some() {
             return refused(Code::LifetimeOver);
         }
         Ok(live.and_then(|at| self.running[at].start.packs))
@@ -1053,13 +1116,13 @@ impl Service {
     /// milliseconds, as `boot`: nothing yet.
     pub(super) fn new(
         key: Option<BackendsKey>,
-        boot: String,
+        began: Arc<Began>,
         at: u64,
         parts: Arc<Mutex<Parts>>,
     ) -> Self {
         Self {
             key,
-            state: Mutex::new(State::new(boot, 1)),
+            state: Mutex::new(State::new(began, 1)),
             parts,
             changed: watch::Sender::new(()),
             started: (Instant::now(), at),
@@ -1092,11 +1155,11 @@ impl Service {
     }
 
     /// Starts again, as another start of the service that holds nothing.
-    pub(super) fn restart(&self, boot: String) {
+    pub(super) fn restart(&self, began: Arc<Began>) {
         let mut state = lock(&self.state);
         let starts = state.starts + 1;
         let uids = state.uids;
-        *state = State::new(boot, starts);
+        *state = State::new(began, starts);
         state.uids = uids;
         drop(state);
         self.changes();
@@ -1199,7 +1262,7 @@ impl Service {
         if route == Route::Control {
             let read = control_header(key, header, now);
             let (header, body) = read.map_err(|_| Code::Unauthorized)?;
-            if header.boot != state.boot && header.boot != NO_BOOT {
+            if header.boot != state.began.boot && header.boot != NO_BOOT {
                 return Err(Code::StaleBoot);
             }
             if state.mark >= Some((header.generation, header.seq)) {
@@ -1209,7 +1272,7 @@ impl Service {
         }
         let read = invoke_header(key, header, now);
         let (header, body) = read.map_err(|_| Code::Unauthorized)?;
-        if header.boot != state.boot {
+        if header.boot != state.began.boot {
             return Err(Code::StaleBoot);
         }
         if route == Route::Session {
@@ -1311,14 +1374,17 @@ impl Service {
                         size: state.uids.size,
                         free: state.uids.free.saturating_sub(scratch),
                     };
-                    let boot = state.boot.clone();
-                    Answered::done(&Greeting { boot, pool })
+                    Answered::done(&Greeting {
+                        boot: state.began.boot.clone(),
+                        pool,
+                        recipient: state.began.read_by.clone(),
+                    })
                 })
             }
             Control::Sync(sync) => {
                 let mut state = self.state();
-                let boot = state.boot.clone();
-                let opened = |of: &OwnerVersion, sync: &Sync| self.opened(of, &boot, sync);
+                let began = state.began.clone();
+                let opened = |of: &OwnerVersion, sync: &Sync| began.opens(header.home, of, sync);
                 let synced = state.sync(header.generation, sync, &opened, self.now());
                 synced.map(|synced| Answered::done(&synced))
             }
@@ -1375,26 +1441,6 @@ impl Service {
             }
             Control::RemoveDisk { athanor } => self.remove_disk(&athanor).await?,
         })
-    }
-
-    /// The environment a sync's is, if it was sealed for `of` and this start.
-    fn opened(
-        &self,
-        of: &OwnerVersion,
-        boot: &str,
-        sync: &Sync,
-    ) -> Option<BTreeMap<String, Variables>> {
-        let key = self.key.as_ref()?.seal().ok()?;
-        let fields = [
-            Field::Text(&of.owner.athanor),
-            Field::Text(&of.owner.server),
-            Field::Integer(of.generation),
-            Field::Integer(of.epoch),
-            Field::Text(boot),
-        ];
-        let sealed = sync.environment.as_str();
-        let plain = prima::seal::open(&key, "cyfr-locus/v1/backends/seal", &fields, sealed);
-        environment(&plain.ok()?, &sync.programs)
     }
 
     fn renew(&self, generation: u64, lease_ms: u64, owners: Vec<OwnerEpoch>) -> Answered {
@@ -1838,7 +1884,7 @@ impl Service {
         let at = {
             let (mut state, now) = (self.state(), self.now());
             // No other start of the service holds anything of it.
-            if !process.lifetime.is_of(&state.boot) {
+            if !process.lifetime.is_of(&state.began.boot) {
                 return Some(Ok(Answered::done(&Closed)));
             }
             let at = state.position(of, &process);

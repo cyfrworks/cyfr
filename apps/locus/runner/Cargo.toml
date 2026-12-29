@@ -4,7 +4,8 @@
 # The WASM runner: one program the keeper starts per runner, which reads
 # its control channel (descriptor 3, Prima.RunnerControl) and its relay
 # (descriptor 4, Prima.RunnerRelay), signs and seals its host calls under
-# its attempt's keys (Prima.WorkerAuth) and reads its assignment
+# its attempt's keys (Prima.WorkerAuth), opens what is disclosed to it with a
+# key pair of its own (src/recipient.rs) and reads its assignment
 # (Prima.Assignment). Every frame, seal, signature and bound here is held
 # to the vector files under contracts/vectors by tests/vectors.rs.
 #
@@ -28,8 +29,9 @@ path = "src/main.rs"
 [dependencies]
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
-getrandom = { version = "=0.4.4", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false, features = ["sys_rng"] }
 hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }
+hpke = { version = "=0.15.3", default-features = false, features = ["aes", "alloc", "nistp"] }
 libc = { version = "=0.2.192", default-features = false }
 seccompiler = { version = "=0.5.0", default-features = false }
 serde = { version = "=1.0.230", default-features = false, features = ["std"] }

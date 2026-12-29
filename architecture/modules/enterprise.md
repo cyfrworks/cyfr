@@ -131,10 +131,11 @@ To drain a home, `cyfr-hostd` sends `SIGTERM` and nothing else. A home whose sta
 Per [teller.md](teller.md) §2.1, `cyfr-hostd` starts `cyfr-teller` on demand beside `cyfrd` under its own UID and cgroup. A client that finds the socket absent retries for up to 5 s.
 
 ```
-cyfr-teller --dir <root>/homes/<home_id>/teller --socket <root>/homes/<home_id>/run/teller.sock --home-uid <uid_cyfrd>
+cyfr-teller --dir <root>/homes/<home_id>/teller --socket <root>/homes/<home_id>/run/teller.sock --home-uid <uid_cyfrd> \
+    --locus-identities <locus-dir>/public/locus.json
 ```
 
-Exit `0` signals an idle exit; exit `78` signals a refused configuration, which `cyfr-hostd` reports to the operator. `cyfr-hostd` keeps a `cyfr-teller` running beside every open home and restarts it cold whenever it exits `0`, matching Compose's `restart: always` behavior. A cold `cyfr-teller` has loaded no keys yet.
+Exit `0` signals an idle exit; exit `78` signals a refused configuration, which `cyfr-hostd` reports to the operator. `cyfr-hostd` keeps a `cyfr-teller` running beside every open home and restarts it cold whenever it exits `0`, matching Compose's `restart: always` behavior. A cold `cyfr-teller` has loaded no keys yet. The last option is there where the node has a Locus (§4.6): Teller seals a disclosed secret to no key that this Locus did not sign for ([teller.md](teller.md) §4.6).
 
 ### 3.5 Operator commands
 
@@ -255,7 +256,7 @@ A node has one Locus: a keeper and its egress guard, which every home of the nod
 
 - **One credential an opening.** `cyfr-hostd` draws a home's secret as the home opens, writes it whole or not at all, and tells the home in its description. It takes the file away once the home has closed, before the next opening. The Locus then ends whatever it has of that home within 5 seconds, a sleeping VM among it, and nothing of any other home's ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). A `cyfr-hostd` that starts takes away what an earlier one left.
 - **Everything is by `(home, person)`.** Runs, builds, program sessions, disks, UIDs, packs, and VMs belong to one person of one home. A home names an athanor as it knows it, and the credential says whose it is, so no home can name another's.
-- **One writer for each file.** The Locus says who it is in `public/locus.json` and names itself alone. Nothing else writes that file.
+- **One writer for each file.** The Locus says who it is in `public/locus.json` and names itself alone. Nothing else writes that file. Each home's `cyfrd` and its Teller read it, each for itself.
 - **A home's processes find `public/` and nothing else.** They are users of the machine itself. The users programs run as make their own disks in `kept/`, so its mode lets anybody write there, and `private/` around it lets root alone reach it.
 - **The Locus leads root nowhere.** It is root on the machine by its number, as `cyfr-hostd` is. It is given each part of the folder by itself, `homes/` to read alone, and never the folder. `cyfr-hostd` opens each part as a folder of root's own, works by that handle, follows no link, and refuses what is a link or another user's.
 - **No number is two users.** What a Locus runs has the users 10001 to 49999 of the machine. `--first-user` and `--last-user` (50000 to 59999 by default) are refused where they meet those.

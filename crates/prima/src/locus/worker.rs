@@ -803,6 +803,7 @@ mod tests {
                 "body_checks",
                 "open_attempt_keys",
                 "open_call",
+                "recipient",
             ],
             // What a worker service reads otherwise than its home.
             &["assignment_service_reads"],

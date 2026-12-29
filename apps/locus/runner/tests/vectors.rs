@@ -37,6 +37,7 @@ use cyfr_runner::auth::{self, Attempt, AttemptKeys, CallFields, Direction};
 use cyfr_runner::control::{self, Environment, EnvironmentRefusal, Message, Relay};
 use cyfr_runner::host::{self, Caller, Op, Outcome, Place, Post, Reached, Reading, Retry};
 use cyfr_runner::imports::http::{Origin, Url};
+use cyfr_runner::recipient::{Recipient, Unopened};
 use cyfr_runner::relay::{self, Channel, Incoming, Outgoing};
 use cyfr_runner::wire;
 
@@ -143,6 +144,26 @@ fn message_json(message: &Message) -> Value {
             put("type", "cancel_child".into());
             put("execution_id", execution_id.as_str().into());
         }
+        Message::Vouched {
+            execution_id,
+            attempt,
+            signature,
+        } => {
+            put("type", "vouched".into());
+            put("execution_id", execution_id.as_str().into());
+            put("attempt", attempt.as_str().into());
+            put("signature", signature.as_str().into());
+        }
+        Message::Recipient {
+            execution_id,
+            attempt,
+            public_key,
+        } => {
+            put("type", "recipient".into());
+            put("execution_id", execution_id.as_str().into());
+            put("attempt", attempt.as_str().into());
+            put("public_key", public_key.as_str().into());
+        }
         Message::Child {
             execution_id,
             attempt,
@@ -231,6 +252,16 @@ fn message_from(json: &Value) -> Message {
         },
         "cancel_child" => Message::CancelChild {
             execution_id: s(&json["execution_id"]).to_owned(),
+        },
+        "vouched" => Message::Vouched {
+            execution_id: s(&json["execution_id"]).to_owned(),
+            attempt: s(&json["attempt"]).to_owned(),
+            signature: s(&json["signature"]).to_owned(),
+        },
+        "recipient" => Message::Recipient {
+            execution_id: s(&json["execution_id"]).to_owned(),
+            attempt: s(&json["attempt"]).to_owned(),
+            public_key: s(&json["public_key"]).to_owned(),
         },
         "child" => Message::Child {
             execution_id: s(&json["execution_id"]).to_owned(),
@@ -1389,6 +1420,7 @@ fn answered(op: Op, plain: &[u8]) -> Result<Reading, cyfr_runner::host::Unanswer
 fn reading_json(reading: &Reading) -> Value {
     match reading {
         Reading::Ok(value) => serde_json::json!({ "ok": value.value() }),
+        Reading::Disclosed(value) => serde_json::json!({ "ok": value.as_str() }),
         Reading::Raw { text, at } => {
             let value: Value = serde_json::from_slice(&text[at.clone()]).expect("its value");
             serde_json::json!({ "ok": value })
@@ -1493,6 +1525,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
             serde_json::json!({ "ok": answer["ok"] }),
             "{callback}"
         );
+        discloses(&v, callback, &fields, case);
 
         // Each refusal reads as exactly what it carries; another version's
         // is no answer at all.
@@ -1738,6 +1771,7 @@ fn host_every_guarded_case_crosses_as_the_vectors_write_it() {
             let reading =
                 answered(op, text.as_bytes()).unwrap_or_else(|why| panic!("{name}: {why:?}"));
             assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
+            discloses(&v, &name, &host_fields(&case["fields"]), case);
         }
         // A secret's get is a call of its own each time; any other
         // section's decisions are one call's.
@@ -1869,6 +1903,74 @@ fn caller(v: &Value) -> Caller {
         boot: s(&fields["boot"]).to_owned(),
         runner: s(&fields["runner"]).to_owned(),
         member: s(&fields["member"]).to_owned(),
+        recipient: recipient_of(v, s(&fields["attempt"])),
+    }
+}
+
+/// The key pair of `attempt`, as the vectors write one.
+fn recipient_of(v: &Value, attempt: &str) -> Recipient {
+    let case = cases(&v["recipients"], "recipients")
+        .iter()
+        .find(|case| s(&case["attempt"]) == attempt)
+        .unwrap_or_else(|| panic!("no recipient of {attempt}"));
+    let recipient = Recipient::of(&hex_bytes(s(&case["private_key_hex"]))).expect("a private key");
+    assert_eq!(recipient.public_key(), s(&case["public_key"]), "{attempt}");
+    recipient
+}
+
+/// Holds that a call that discloses something names the recipient the vectors
+/// give its attempt, and that what it is answered opens as that answer alone.
+fn discloses(v: &Value, name: &str, fields: &CallFields, case: &Value) {
+    let op = Op::named(s(&case["callback"])).expect("a runner's callback");
+    let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
+    let body: Value = serde_json::from_str(s(&case["body"])).expect("JSON");
+    if !op.discloses() {
+        assert!(body["args"].get("recipient").is_none(), "{name}");
+        return;
+    }
+    let attempt = &fields.attempt.attempt;
+    let recipient = recipient_of(v, attempt);
+    assert_eq!(
+        body["args"]["recipient"]["public_key"],
+        recipient.public_key(),
+        "{name}"
+    );
+    let Some(sealed) = answer.get("ok") else {
+        return;
+    };
+    assert_eq!(
+        cyfr_runner::recipient::context(fields).as_deref(),
+        Some(s(&case["disclosed"]["context"])),
+        "{name}"
+    );
+    let open = |recipient: &Recipient, fields: &CallFields| {
+        recipient
+            .open(fields, s(&sealed["enc"]), s(&sealed["ciphertext"]))
+            .map(|value| String::from_utf8(value.to_vec()).expect("text"))
+    };
+    assert_eq!(
+        open(&recipient, fields).as_deref(),
+        Ok(s(&case["disclosed"]["plaintext"])),
+        "{name}"
+    );
+    assert_eq!(open(&Recipient::default(), fields), Err(Unopened), "{name}");
+    let others: [fn(&mut CallFields); 11] = [
+        |f| f.attempt.athanor_id.push('x'),
+        |f| f.attempt.execution_id.push('x'),
+        |f| f.attempt.attempt.push('x'),
+        |f| f.attempt.fence += 1,
+        |f| f.attempt.generation += 1,
+        |f| f.attempt.service.push('x'),
+        |f| f.boot.push('x'),
+        |f| f.runner.push('x'),
+        |f| f.member.push('x'),
+        |f| f.ts += 1,
+        |f| f.nonce.push('x'),
+    ];
+    for (field, change) in others.iter().enumerate() {
+        let mut other = fields.clone();
+        change(&mut other);
+        assert_eq!(open(&recipient, &other), Err(Unopened), "{name}: {field}");
     }
 }
 

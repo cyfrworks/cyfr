@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use prima::EntryId;
 use prima::dest::Destination;
 use prima::json::{Value, object};
+use prima::locus::recipient::Disclosed;
 use prima::testkit::{text, vectors};
 use sanctum::VaultEntry;
 
@@ -147,10 +148,20 @@ async fn holds_vector(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Wo
     (home, worker)
 }
 
-fn sealed(text: &str) -> Result<Answer, prima::Refusal> {
-    Ok(Answer::Disclosed {
-        sealed: text.to_owned(),
-    })
+/// What a runner is to be shown by the case `name` of a section, as its
+/// teller sealed it.
+fn sealed(section: &str, name: &str) -> Result<Answer, prima::Refusal> {
+    let case = cases_of("guarded_cases", Some(section));
+    let case = case.into_iter().find(|case| case.name == name).unwrap();
+    let answer = case.answer.unwrap();
+    let part = |name| {
+        let part = answer.get("ok").unwrap().get(name).unwrap();
+        part.as_text().unwrap().to_owned()
+    };
+    Ok(Answer::Disclosed(Disclosed {
+        enc: part("enc"),
+        ciphertext: part("ciphertext"),
+    }))
 }
 
 /// Everything a pin is refused by is met on a home, or by the rule that no
@@ -213,7 +224,7 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
         };
         let custody = match section.as_str() {
             "secret" => {
-                let shown = FakeCustody::default().answers(sealed("s3cr3t"));
+                let shown = FakeCustody::default().answers(sealed("secret", "disclosed"));
                 let again = ["service.test", "api_key", "Need", "api_key", "api_key"];
                 finds_nothing(shown, &again)
             }
@@ -249,13 +260,6 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
                         Some(answer) => assert_eq!(told(&wire(answered)), told(answer)),
                         None => assert!(matches!(answered, Reply::Frames(_)), "{answered:?}"),
                     }
-                }
-                // The teller seals what is shown for the runner itself.
-                ("secret", "disclosed") => {
-                    let answered = runner.call(case.callback, &case.args).await;
-                    let shown = case.answer.as_ref().unwrap().get("ok").unwrap();
-                    let shown = shown.as_text().unwrap().to_owned();
-                    assert_eq!(answered, Reply::Plain(200, shown));
                 }
                 _ => case.plays(&mut runner).await,
             }
@@ -427,6 +431,7 @@ fn every_section_is_somebody_s() {
             "pin_purposes",
             "pin_requests",
             "pre_body_refusals",
+            "recipients",
             "retries",
             "standing",
             "timeouts_ms",

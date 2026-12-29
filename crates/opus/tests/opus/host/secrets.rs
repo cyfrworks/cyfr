@@ -6,6 +6,7 @@
 
 use prima::dest::Destination;
 use prima::json::{self, Value};
+use prima::locus::recipient::Disclosed;
 use prima::teller::{CredentialKind, Recipient};
 use prima::{EntryId, RunId};
 use sanctum::testing::{card_state, disclosed, renews, sealed as sealed_for, settle, store};
@@ -57,10 +58,19 @@ fn closes(runner: &Runner, output: &serde_json::Value) -> String {
     .to_string()
 }
 
+/// What a teller sealed, as far as whoever carries it can tell.
 fn sealed(text: &str) -> Result<Answer, prima::Refusal> {
-    Ok(Answer::Disclosed {
-        sealed: text.to_owned(),
-    })
+    Ok(Answer::Disclosed(Disclosed {
+        enc: format!("the-key-of-{text}"),
+        ciphertext: text.to_owned(),
+    }))
+}
+
+/// How its runner is told of it.
+fn carried(text: &str) -> Reply {
+    Reply::Ok(json_of(json!({
+        "ciphertext": text, "enc": format!("the-key-of-{text}"),
+    })))
 }
 
 /// A teller that is asked to look at `texts` before a card shows them, and
@@ -109,21 +119,21 @@ async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened()
             |_| {},
         )
         .await;
-    // It does not open as an answer of the home's, which could not seal it.
-    assert_eq!(
-        shown,
-        Reply::Plain(200, "what-only-its-runner-opens".to_owned())
-    );
+    assert_eq!(shown, carried("what-only-its-runner-opens"));
     let asked = home.custody.asked();
     let [(Job::Disclose { values, to, .. }, _)] = asked.as_slice() else {
         panic!("one value is asked for")
     };
     assert_eq!(values.len(), 1);
     assert_eq!(values[0].field, "value");
-    let Recipient::Runner { call, .. } = to else {
+    // The teller is told whose call it answers, and of the key that whoever
+    // made it named, with the word of its Locus.
+    let Recipient::Runner { key, call } = to else {
         panic!("it is a runner's")
     };
     assert_eq!(**call, fields);
+    let named = json!({ "public_key": key.public_key, "signature": key.signature });
+    assert_eq!(runner.recipient(), json_of(named));
 
     // That number is used up, and the same field is asked for anew.
     let again = runner.call(Callback::SecretGet, &get(1, "value")).await;
@@ -133,7 +143,7 @@ async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened()
     let another = runner
         .call(Callback::OauthToken, &token(2, "GitHub.com"))
         .await;
-    assert_eq!(another, Reply::Plain(200, "another".to_owned()));
+    assert_eq!(another, carried("another"));
     let asked = home.custody.asked();
     let [_, (Job::Mask { .. }, _), (Job::Disclose { values, .. }, _)] = asked.as_slice() else {
         panic!("another value is asked for")
@@ -198,6 +208,11 @@ async fn what_no_need_has_or_a_need_only_attaches_is_shown_to_nobody() {
         r#"{"ask_no":1}"#,
         r#"{"ask_no":0,"field":"value"}"#,
         r#"{"ask_no":1,"field":""}"#,
+        // Whoever reads it is a key and the word for that, and nothing else.
+        r#"{"ask_no":1,"field":"value","recipient":null}"#,
+        r#"{"ask_no":1,"field":"value","recipient":{"public_key":"k"}}"#,
+        r#"{"ask_no":1,"field":"value","recipient":{"public_key":"k","signature":1}}"#,
+        r#"{"ask_no":1,"field":"value","recipient":{"home":"h","public_key":"k","signature":"s"}}"#,
     ] {
         assert_eq!(
             runner.call(Callback::SecretGet, unread).await.refused().0,
@@ -228,7 +243,7 @@ async fn a_run_that_was_shown_a_credential_starts_nothing_and_calls_nothing() {
         let started = asks_for("ck_1", "r:local.http:2.0.4");
         runner.call(Callback::AdmitChild, &started).await.ok();
         let answered = runner.call(Callback::SecretGet, &get(1, "value")).await;
-        assert_eq!(matches!(answered, Reply::Plain(200, _)), shown);
+        assert_eq!(matches!(answered, Reply::Ok(_)), shown);
 
         let another = asks_for("ck_2", "r:local.http:2.0.4");
         let child = runner.call(Callback::AdmitChild, &another).await;
@@ -273,8 +288,10 @@ async fn reads(
     let card = waits(home, run, &mut runner, 1).await;
     answers(home, browser, (card, 0), "allow_once").await;
     home.settle(card, true).await;
-    let shown = runner.call(Callback::SecretGet, &get(1, "value")).await;
-    assert_eq!(shown.ok().as_text(), Some(SECRET));
+    let (fields, get) = (runner.fields(), get(1, "value"));
+    let shown = runner.call_as(Callback::SecretGet, &get, fields.clone(), |_| {});
+    let shown = shown.await.ok();
+    assert_eq!(runner.opens(&fields, &shown).as_deref(), Some(SECRET));
     (run, runner)
 }
 

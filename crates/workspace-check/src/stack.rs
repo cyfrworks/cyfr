@@ -26,6 +26,11 @@ const NEVER_SHIPPED: [&str; 4] = [
 
 const LICENSE: &str = "org.opencontainers.image.licenses=\"Apache-2.0\"";
 
+/// Who the home's Locus is, as the teller is given it: to read, by itself and
+/// not by what the home tells it.
+const IDENTITIES: &str = "./data/locus/public:/run/cyfr-locus:ro";
+const READS_IDENTITIES: [&str; 2] = ["--locus-identities", "/run/cyfr-locus/locus.json"];
+
 /// The home's folder, the teller's and the one both reach, as each program
 /// has them.
 const HOME: &str = "/srv/cyfr/home";
@@ -171,6 +176,15 @@ fn services(text: &str) -> Result<Vec<String>, String> {
         let limits = ["mem_limit", "memswap_limit"].map(text);
         if name == "teller" && limits != [Some("128m"); 2] {
             refuse("is not held to 128m of memory without swap".to_owned());
+        }
+        // teller.md §4.6: a secret is sealed to a key that this file's Locus
+        // signed for.
+        if name == "teller" {
+            let command = list(service, "command");
+            let is_told = command.windows(2).any(|two| two == READS_IDENTITIES);
+            if !is_told || !list(service, "volumes").contains(&IDENTITIES) {
+                refuse("does not read who its Locus is by itself".to_owned());
+            }
         }
         let mounts: Vec<(&str, &str)> = list(service, "volumes")
             .into_iter()
@@ -331,6 +345,16 @@ mod tests {
                 "teller is not held to 128m of memory without swap",
             ),
             (
+                ", \"--locus-identities\", \"/run/cyfr-locus/locus.json\"]",
+                "]",
+                "teller does not read who its Locus is by itself",
+            ),
+            (
+                "to. It\n      # reads that itself: the home could tell it anything.\n      - ./data/locus/public:/run/cyfr-locus:ro",
+                "to.\n      - ./data/locus/public:/run/cyfr-locus",
+                "teller does not read who its Locus is by itself",
+            ),
+            (
                 "- ./data/home:/srv/cyfr/home",
                 "- ./data/home:/srv/cyfr/home\n      - ./data/teller:/x",
                 "cyfrd has the other's folder: ./data/teller",
@@ -351,7 +375,7 @@ mod tests {
                 "teller has a volume in the long form, which is not read here",
             ),
             (
-                "- ./data/teller:/srv/cyfr/teller\n",
+                "      - ./data/teller:/srv/cyfr/teller\n",
                 "",
                 "teller does not have its own folder, ./data/teller, at /srv/cyfr/teller",
             ),

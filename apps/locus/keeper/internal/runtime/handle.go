@@ -21,6 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/limits"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
@@ -385,9 +386,13 @@ type handleState struct {
 	relayGiven atomic.Int64
 
 	// holds and heldLast are the executions of the subtree the runner holds
-	// and of the one it held last, whose events are its own.
-	holds    map[string]bool
-	heldLast map[string]bool
+	// and of the one it held last, whose events are its own, each with its
+	// attempt.
+	holds    map[string]string
+	heldLast map[string]string
+	// vouched is the key each execution it holds was vouched for with: an
+	// attempt has one.
+	vouched  map[string]string
 	holding  string // the root it holds, watched
 	watch    *time.Timer
 	watchFor string
@@ -725,7 +730,8 @@ func (s *handleState) hold(w Work) {
 	a := w.Assignment
 	s.saidDropped()
 	s.opening = w.Opening
-	s.holds = map[string]bool{a.ExecutionID: true}
+	s.holds = map[string]string{a.ExecutionID: a.Attempt}
+	s.vouched = map[string]string{}
 	s.holding = a.ExecutionID
 	s.stopWatch()
 	s.watch = time.NewTimer(watchDelay(a.Deadline, time.Now().UnixMilli(), s.o.WatchdogGrace))
@@ -758,7 +764,7 @@ func (s *handleState) stopWatch() {
 func (s *handleState) onWatch() {
 	execution := s.watchFor
 	s.watchFor = ""
-	if s.holds == nil || !s.holds[execution] {
+	if _, holds := s.holds[execution]; !holds {
 		return
 	}
 	s.o.Log.Warn("runner %s holds %s %d ms past its deadline, and is released", s.o.ID, execution,
@@ -947,8 +953,10 @@ func (s *handleState) heard(m runnerwire.Message) {
 	case runnerwire.Child:
 		s.notify(HandleEvent{Kind: RunnerMessage, Message: m})
 		if s.holds != nil && len(s.holds) < workerwire.MaxReportAttempts {
-			s.holds[m.ExecutionID] = true
+			s.holds[m.ExecutionID] = m.Attempt
 		}
+	case runnerwire.Recipient:
+		s.vouches(m)
 	case runnerwire.Complete:
 		var unwarmed error
 		if m.Clean && s.athanor != "" {
@@ -969,6 +977,42 @@ func (s *handleState) heard(m runnerwire.Message) {
 	}
 }
 
+// vouches answers a runner that asks for the Locus's word for the key it drew for
+// an attempt. All that is said of the attempt is what this service knows of it:
+// whose the work is that the runner was given, and which attempts of it the
+// runner holds. An attempt it does not hold, one of another home's, and a second
+// key for one are its own fault or a fault of whoever took it over, and are
+// answered nothing: its guest is then told that no credential is there.
+func (s *handleState) vouches(m runnerwire.Recipient) {
+	attempt, holds := s.holds[m.ExecutionID]
+	first, again := s.vouched[m.ExecutionID]
+	why := ""
+	switch {
+	case !holds || attempt != m.Attempt || !s.opening.owns(m.ExecutionID) || !s.opening.owns(m.Attempt):
+		why = "for an attempt it does not hold"
+	case again && first != m.PublicKey:
+		why = "for a second key of one attempt"
+	}
+	if why != "" {
+		s.o.Log.Warn("runner %s asked to be vouched for %s, and is not answered", s.o.ID, why)
+		return
+	}
+	signature, err := s.opening.vouch(m.PublicKey, recipient.Runner{Athanor: s.athanor, Execution: m.ExecutionID, Attempt: attempt,
+		Generation: uint64(s.opening.Of.Generation), Service: s.o.ServiceID, Boot: s.o.Boot, Runner: s.o.ID})
+	var line []byte
+	if err == nil {
+		line, err = runnerwire.Encode(runnerwire.Vouched{ExecutionID: m.ExecutionID, Attempt: attempt, Signature: signature})
+	}
+	if err != nil {
+		s.o.Log.Error("runner %s's key was not vouched for: %v", s.o.ID, err)
+		return
+	}
+	s.vouched[m.ExecutionID] = m.PublicKey
+	if err := s.write(line); err != nil {
+		s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("a vouched's write failed: %w", err)})
+	}
+}
+
 // completed closes the subtree: its executions are the ones held last, so
 // its final events, which may follow the complete, are still its own.
 func (s *handleState) completed() {
@@ -977,7 +1021,7 @@ func (s *handleState) completed() {
 		return
 	}
 	s.heldLast = s.holds
-	s.holds = nil
+	s.holds, s.vouched = nil, nil
 	s.holding = ""
 	s.saidDropped()
 }
@@ -1034,7 +1078,8 @@ func (s *handleState) heldEvent(ev runnerwire.Event) bool {
 		return s.holds != nil
 	}
 	for _, e := range named {
-		if !s.holds[e] && !s.heldLast[e] {
+		_, holds := s.holds[e]
+		if _, held := s.heldLast[e]; !holds && !held {
 			return false
 		}
 	}

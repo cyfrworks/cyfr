@@ -48,17 +48,15 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::dest::{Destination, Method};
 use crate::digest::Digest;
 use crate::id::{Activation, AthanorId, EntryId, Generation, HomeId, Mark};
-use crate::locus::host_api::{CallFields, Half};
+use crate::locus::host_api::CallFields;
 use crate::locus::instance;
-use crate::mac::{Field, InvalidField, Key};
-use crate::seal::{self, IV_BYTES};
-use crate::secret::{Secret, eq_ct};
-use crate::{b64, jcs, json};
+use crate::locus::recipient::{self, Disclosed, Vouched};
+use crate::mac::InvalidField;
+use crate::{jcs, json};
 
 /// The wire's version, the first member of `hello`.
 pub const VERSION: &str = "cyfr-teller/v1";
@@ -258,58 +256,28 @@ macro_rules! unsaid {
 unsaid!(
     Envelope: "an envelope",
     GrantCode: "a code",
-    RecipientKey: "a key",
 );
 
-/// The key a disclosed value is sealed under: 32 bytes, unpadded base64url.
-/// It opens nothing that is stored.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RecipientKey(String);
-
-impl Drop for RecipientKey {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
-impl RecipientKey {
-    pub fn new(key: &Key) -> Self {
-        Self(b64::encode_url(key.expose_secret()))
-    }
-
-    /// The key, or none where the text spells none.
-    fn read(&self) -> Option<Key> {
-        let bytes = Zeroizing::new(b64::decode_url(&self.0)?);
-        <[u8; 32]>::try_from(bytes.as_slice()).ok().map(Secret::new)
-    }
-}
-
-impl PartialEq for RecipientKey {
-    fn eq(&self, other: &Self) -> bool {
-        eq_ct(self.0.as_bytes(), other.0.as_bytes())
-    }
-}
-
-impl Eq for RecipientKey {}
-
-/// Who a disclosed value is sealed to. No job answers one unsealed.
+/// Who a disclosed value is sealed to, by a key of its own that the home's
+/// Locus vouches for (`locus::recipient`). No job answers one unsealed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Recipient {
     /// The runner of one attempt, as the answer to the one host call that
     /// asked: a `secret_get`, or an `oauth_token` (`host_api.json`).
     Runner {
-        /// The attempt's seal key.
-        key: RecipientKey,
+        /// The key the runner drew for the attempt.
+        key: Vouched,
         call: Box<CallFields>,
     },
     /// The backends service, as the environment of the programs of one
     /// owner version, which no other lifetime of the service opens
     /// (`locus_backends.json`).
     Session {
-        /// The service's seal key.
-        key: RecipientKey,
+        /// The key the service drew as it started.
+        key: Vouched,
+        /// What the Locus it is of is called.
+        service: String,
         owner: SessionOwner,
         /// Each program, and what each variable of its environment holds.
         programs: BTreeMap<String, BTreeMap<String, Variable>>,
@@ -338,20 +306,6 @@ pub enum Variable {
     Value(usize),
 }
 
-/// What the backends service's environments are sealed as.
-const SESSION_SEAL: &str = "cyfr-locus/v1/backends/seal";
-
-/// A recipient nothing is sealed to: its key is none, or a field it is
-/// bound to holds what no seal carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unsealed;
-
-impl From<InvalidField> for Unsealed {
-    fn from(_: InvalidField) -> Self {
-        Self
-    }
-}
-
 impl Recipient {
     /// Whether it is a runner or a session of this athanor's. A runner says
     /// its athanor as Locus is told it, by the home that it is of: one of the
@@ -366,24 +320,34 @@ impl Recipient {
         }
     }
 
-    /// `plaintext`, which this recipient alone opens.
-    pub fn seal(&self, plaintext: &[u8], iv: &[u8; IV_BYTES]) -> Result<String, Unsealed> {
+    /// Its key, and what is said for it.
+    pub fn key(&self) -> &Vouched {
         match self {
-            Self::Runner { key, call } => {
-                let key = key.read().ok_or(Unsealed)?;
-                Ok(call.seal(&key, Half::Answer, plaintext, iv)?)
-            }
-            Self::Session { key, owner, .. } => {
-                let key = key.read().ok_or(Unsealed)?;
-                let athanor = owner.athanor.to_string();
-                let fields = [
-                    Field::Text(&athanor),
-                    Field::Text(&owner.server),
-                    Field::Integer(owner.generation),
-                    Field::Integer(owner.epoch),
-                    Field::Text(&owner.boot),
-                ];
-                Ok(seal::seal(&key, SESSION_SEAL, &fields, plaintext, iv)?)
+            Self::Runner { key, .. } | Self::Session { key, .. } => key,
+        }
+    }
+
+    /// What the Locus signed for its key. It is made of the recipient's own
+    /// facts here, so a signature for any other key, attempt or start is none
+    /// for this.
+    pub fn statement(&self) -> Result<String, InvalidField> {
+        match self {
+            Self::Runner { key, call } => recipient::runner_statement(&key.public_key, call),
+            Self::Session {
+                key,
+                service,
+                owner,
+                ..
+            } => recipient::session_statement(&key.public_key, service, &owner.boot),
+        }
+    }
+
+    /// What a value disclosed to it by `home` is bound to.
+    pub fn context(&self, home: HomeId) -> Result<String, InvalidField> {
+        match self {
+            Self::Runner { call, .. } => recipient::runner_context(call),
+            Self::Session { service, owner, .. } => {
+                recipient::session_context(home, service, owner)
             }
         }
     }
@@ -555,7 +519,8 @@ pub enum Job {
         timeout_ms: u64,
     },
     /// Seals disclosable values for the one recipient that may read them: a
-    /// runner's one value, or all of a session's environment.
+    /// runner's one value, or all of a session's environment. The home cannot
+    /// say whose the recipient's key is: its Locus does.
     Disclose {
         generation: Generation,
         values: Vec<Disclosing>,
@@ -654,9 +619,7 @@ pub enum Answer {
         scopes: Option<Vec<String>>,
     },
     /// What was disclosed, as its recipient alone reads it.
-    Disclosed {
-        sealed: String,
-    },
+    Disclosed(Disclosed),
     /// The mask is ready, and takes what is to be masked.
     Masking,
     Verified {
@@ -689,9 +652,7 @@ impl std::fmt::Debug for Answer {
             Self::Granted { expires_at, .. } => {
                 write!(f, "a grant that ends at {expires_at:?}")
             }
-            Self::Disclosed { sealed } => {
-                write!(f, "a disclosed value of {} characters", sealed.len())
-            }
+            Self::Disclosed(disclosed) => write!(f, "{disclosed:?}"),
             Self::Masking => f.write_str("a mask is ready"),
             Self::Verified { valid } => write!(f, "a signature that is valid: {valid}"),
             Self::Refused { why, sent: false } => write!(f, "refused: {why:?}"),
@@ -740,7 +701,8 @@ pub enum TellerRefusal {
     NotDisclosable,
     /// The credential has no such field, or none it may be asked for.
     FieldAbsent,
-    /// The recipient is none a value is sealed to, or another athanor's.
+    /// The recipient is none a value is sealed to, or another athanor's, or
+    /// has a key that no Locus of the home's vouches for as its own.
     RecipientRefused,
     /// The message does not hold `{}` inside one string value.
     TemplateRefused,
@@ -1125,7 +1087,7 @@ impl Exchange {
             | (Asked::Seal, Answer::Sealed { .. })
             | (Asked::Begin, Answer::Begun { .. })
             | (Asked::Tokens, Answer::Granted { .. })
-            | (Asked::Disclose, Answer::Disclosed { .. }) => Asked::Done,
+            | (Asked::Disclose, Answer::Disclosed(_)) => Asked::Done,
             // What is signed is whole before anything is said of it.
             (Asked::Verify, Answer::Verified { .. }) if !self.home.open => Asked::Done,
             (Asked::Send, Answer::Head { .. }) => {
@@ -1228,7 +1190,7 @@ mod tests {
     use super::*;
     use crate::dest::{HostPattern, Scheme};
     use crate::locus::worker::Attempt;
-    use crate::testkit::{integer, own_vectors, text, unhex, vectors};
+    use crate::testkit::{integer, own_vectors, text, unhex};
 
     fn binding() -> Binding {
         Binding {
@@ -1672,93 +1634,18 @@ mod tests {
         assert_eq!(TellerRefusal::Internal as usize + 1, REFUSALS.len());
     }
 
-    /// What is sealed for a recipient is what its own wire carries.
-    #[test]
-    fn a_disclosed_value_is_sealed_as_the_carried_wires_seal_it() {
-        let iv = |value: &serde_json::Value| <[u8; IV_BYTES]>::try_from(unhex(value)).unwrap();
-        let key = |value: &serde_json::Value| {
-            RecipientKey::new(&Secret::new(unhex(value).try_into().unwrap()))
-        };
-        let host = vectors("host_api");
-        let keys = host.section("keys");
-        for name in ["secret_get", "oauth_token"] {
-            let calls = host.cases("calls").iter();
-            let call = calls.clone().find(|call| call["callback"] == name).unwrap();
-            let fields = &call["fields"];
-            let named = |name: &str| text(&fields[name]).to_owned();
-            let to = Recipient::Runner {
-                key: key(&keys["attempt_seal_hex"]),
-                call: Box::new(CallFields {
-                    attempt: Attempt {
-                        athanor_id: named("athanor_id"),
-                        execution_id: named("execution_id"),
-                        attempt: named("attempt"),
-                        fence: integer(&fields["fence"]),
-                        generation: integer(&fields["generation"]),
-                        service: named("service"),
-                    },
-                    boot: named("boot"),
-                    runner: named("runner"),
-                    member: named("member"),
-                    ts: integer(&fields["ts"]),
-                    nonce: named("nonce"),
-                }),
-            };
-            let sealed = to.seal(
-                text(&call["answer"]).as_bytes(),
-                &iv(&call["answer_iv_hex"]),
-            );
-            assert_eq!(
-                sealed.as_deref(),
-                Ok(text(&call["answer_sealed"])),
-                "{name}"
-            );
-        }
-
-        let backends = vectors("locus_backends");
-        let (owner, case) = (backends.section("owner"), backends.section("seal"));
-        let session = |boot: &str| Recipient::Session {
-            key: key(backends.section("seal_key_hex")),
-            owner: SessionOwner {
-                athanor: AthanorId::parse(text(&owner["athanor"])).unwrap(),
-                server: text(&owner["server"]).to_owned(),
-                generation: integer(&owner["generation"]),
-                epoch: integer(&owner["epoch"]),
-                boot: boot.to_owned(),
-            },
-            programs: BTreeMap::new(),
-        };
-        let to = session(text(&case["boot"]));
-        let plaintext = text(&case["plaintext"]).as_bytes();
-        let iv = iv(&case["iv_hex"]);
-        let sealed = to.seal(plaintext, &iv);
-        assert_eq!(sealed.as_deref(), Ok(text(&case["sealed"])));
-        // A field no seal carries, and a key that is none.
-        assert_eq!(session("a b").seal(b"x", &iv), Err(Unsealed));
-        let Recipient::Session {
-            owner, programs, ..
-        } = to
-        else {
-            panic!("a session");
-        };
-        let keyless = Recipient::Session {
-            key: RecipientKey("c2hvcnQ".to_owned()),
-            owner,
-            programs,
-        };
-        assert_eq!(keyless.seal(b"x", &iv), Err(Unsealed));
-    }
-
     /// What a job carries that a log must not is not in its debug form.
     #[test]
     fn a_job_is_printed_without_its_keys_and_its_codes() {
-        let key = RecipientKey::new(&Secret::new([7; 32]));
         let code = GrantCode("4/0A-private".to_owned());
-        let said = format!("{key:?} {code:?} {:?}", Envelope("private".to_owned()));
-        assert_eq!(
-            said,
-            "a key of 43 characters a code of 12 characters an envelope of 7 characters"
-        );
+        let said = format!("{code:?} {:?}", Envelope("private".to_owned()));
+        assert_eq!(said, "a code of 12 characters an envelope of 7 characters");
+        let disclosed = Answer::Disclosed(Disclosed {
+            enc: "private".to_owned(),
+            ciphertext: "private".to_owned(),
+        });
+        let said = format!("{disclosed:?}");
+        assert_eq!(said, "a disclosed value of 7 sealed characters");
     }
 
     #[test]
@@ -1784,8 +1671,12 @@ mod tests {
     fn a_runner_is_of_the_athanor_and_the_home_it_names() {
         let (home, athanor) = (binding().home, binding().athanor);
         let other = HomeId::mint([9; 10]);
+        let key = || Vouched {
+            public_key: "k".to_owned(),
+            signature: "s".to_owned(),
+        };
         let runner = |athanor_id: String| Recipient::Runner {
-            key: RecipientKey::new(&Secret::new([7; 32])),
+            key: key(),
             call: Box::new(CallFields {
                 attempt: Attempt {
                     athanor_id,
@@ -1821,7 +1712,8 @@ mod tests {
             boot: "b".to_owned(),
         };
         let session = Recipient::Session {
-            key: RecipientKey::new(&Secret::new([7; 32])),
+            key: key(),
+            service: "loc_a".to_owned(),
             owner,
             programs: BTreeMap::new(),
         };

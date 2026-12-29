@@ -164,8 +164,8 @@ func TestACapacityForRoomCarriesWhatHoldsThePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":10}` ||
-		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":10}` {
+	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":11}` ||
+		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":11}` {
 		t.Errorf("written as %s and %s", none, empty)
 	}
 }
@@ -276,6 +276,14 @@ func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) 
 		{"a pool past 2^53 − 1", func() ([]byte, error) {
 			return WriteHello(HelloAnswer{Boot: "bb", Pool: PoolStat{Size: 1 << 53}})
 		}, ReadError{Kind: "invalid_field", Name: "pool.size"}},
+		{"a recipient of no key", func() ([]byte, error) {
+			return WriteHello(HelloAnswer{Boot: "bb", Recipient: Recipient{Service: "loc_a", PublicKey: "AA"}})
+		}, ReadError{Kind: "invalid_field", Name: "recipient.public_key"}},
+		{"a recipient nobody vouches for", func() ([]byte, error) {
+			a := typedAnswer[HelloAnswer](t, v.Hello.Answer)
+			a.Recipient.Signature = ""
+			return WriteHello(a)
+		}, ReadError{Kind: "invalid_field", Name: "recipient.signature"}},
 		{"a released owner at generation zero", func() ([]byte, error) {
 			return WriteReleased(ReleasedAnswer{Released: []OwnerVersion{{Athanor: "a", Server: "s", E: 1}}})
 		}, ReadError{Kind: "invalid_field", Name: "released[0].g"}},

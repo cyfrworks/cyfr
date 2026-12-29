@@ -50,9 +50,6 @@ pub(crate) struct NotSent {
 /// What a call is answered.
 pub(crate) enum Answer {
     Ok(Value),
-    /// What the teller sealed as the answer to this very call, passed on
-    /// unopened.
-    Sealed(String),
     /// Nothing at all. What was asked may have been done, and nobody can say:
     /// its runner tells its guest so, where any answer would say that it was
     /// or that it was not.
@@ -269,7 +266,6 @@ async fn call(
     let mut sealed = match told {
         Answer::Ok(value) => seal(&write_ok(&value))?,
         Answer::Refused { error, fields } => seal(&write_error(error, &fields))?,
-        Answer::Sealed(sealed) => sealed,
         Answer::Unsure => return Err(Untold),
         Answer::Frames {
             call_id,

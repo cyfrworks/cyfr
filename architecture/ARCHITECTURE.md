@@ -338,7 +338,7 @@ Every run and turn accumulates `read_scopes`: the scope it started in and every 
 
 ### 5.6 Credentials
 
-Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel or the native host, byte for byte alike—directly to Teller's intake key, persisted by `cyfrd` as opaque ciphertext, and decrypted only inside `cyfr-teller` to attach to pinned requests matching the sealed destination. A secret explicitly disclosed to a run by user approval is sealed by Teller to a recipient key `cyfrd` cannot derive *(Not built yet)*. Program provider keys attach through Teller's `send` so provider keys never enter a program's sandbox *(Not built yet)*. Exact guarantees and limits are specified in [SECURITY.md](SECURITY.md) §5.
+Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel or the native host, byte for byte alike—directly to Teller's intake key, persisted by `cyfrd` as opaque ciphertext, and decrypted only inside `cyfr-teller` to attach to pinned requests matching the sealed destination. A secret explicitly disclosed to a run by user approval is sealed by Teller to a key that run's own runner drew and its Locus signed for: `cyfrd` carries it, and can neither open it nor put a key of its own in that place. Program provider keys attach through Teller's `send` so provider keys never enter a program's sandbox *(Not built yet)*. Exact guarantees and limits are specified in [SECURITY.md](SECURITY.md) §5.
 
 ### 5.7 Untrusted code
 

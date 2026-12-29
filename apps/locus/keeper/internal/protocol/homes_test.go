@@ -4,13 +4,50 @@
 package protocol
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
+
+// The keeper signs for the key the programs role drew, and says no more of the key
+// that it signs with than the name it is known by.
+func TestAVouchIsThisLocussOwnWordForTheKeyAndTheStart(t *testing.T) {
+	folder := locushomes.Folder(t.TempDir())
+	id, err := folder.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loci, err := folder.Loci()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := recipient.Draw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const boot = "bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e"
+	reply, err := HomesReply(folder, id, "backends", &Request{Type: TypeVouch, ID: "1", Boot: boot, PublicKey: own.Public()})
+	vouched, ok := reply.(Vouched)
+	if err != nil || !ok || vouched.ID != "1" || vouched.Name != id.Name {
+		t.Fatalf("it is answered %+v, %v", reply, err)
+	}
+	signature, _ := macenvelope.DecodeURL(vouched.Signature)
+	said, err := recipient.SessionStatement(own.Public(), id.Name, boot)
+	if err != nil || !ed25519.Verify(loci[id.Name], []byte(said), signature) {
+		t.Fatalf("%q is not signed by the key the homes know, %v", said, err)
+	}
+	line, _ := Encode(reply)
+	if seed := id.Seed(); strings.Contains(string(line), hex.EncodeToString(seed[:])) {
+		t.Fatal("the answer has the seed")
+	}
+}
 
 // A home is unknown without its file, and with one that is not as it should be,
 // which the keeper's log is told; one whose file this machine could not read is

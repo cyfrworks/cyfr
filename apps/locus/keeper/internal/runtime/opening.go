@@ -17,6 +17,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )
 
@@ -46,6 +47,9 @@ type Opening struct {
 	worker macenvelope.Key
 	seal   macenvelope.Key
 	events *Forwarder
+	// signs is the Locus's own signature of a statement of package recipient
+	// (Homes.welcomed), nil for an opening that no Locus welcomed.
+	signs func(statement string) string
 	// ctx ends with the opening.
 	ctx context.Context
 	end context.CancelFunc
@@ -87,6 +91,23 @@ func (o *Opening) Ended() bool { return o.ctx.Err() != nil }
 // home first (contracts/vectors/instance_wire.json).
 func (o *Opening) owns(id string) bool {
 	return len(id) > len(o.Home)+1 && id[:len(o.Home)] == o.Home && id[len(o.Home)] == '/'
+}
+
+// errNoLocus is an opening that has nobody's key to sign with.
+var errNoLocus = errors.New("runtime: this opening has no Locus to vouch for its runners")
+
+// vouch is the Locus's word that public is the key r's runner drew for that
+// attempt of the home's: what the home's teller takes before it seals a
+// credential's value to the key.
+func (o *Opening) vouch(public string, r recipient.Runner) (string, error) {
+	if o.signs == nil {
+		return "", errNoLocus
+	}
+	statement, err := recipient.RunnerStatement(public, r)
+	if err != nil {
+		return "", err
+	}
+	return o.signs(statement), nil
 }
 
 // hears writes down that the home was heard, and answers whether it still

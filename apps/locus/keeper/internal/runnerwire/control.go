@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )
@@ -57,7 +58,9 @@ type Type string
 const (
 	TypeAssign      Type = "assign"
 	TypeCancelChild Type = "cancel_child"
+	TypeVouched     Type = "vouched"
 	TypeChild       Type = "child"
+	TypeRecipient   Type = "recipient"
 	TypeComplete    Type = "complete"
 	TypeExit        Type = "exit"
 	TypeEvent       Type = "event"
@@ -66,23 +69,23 @@ const (
 // Types are the message types in the order Prima.RunnerControl documents
 // them, a fresh list each call.
 func Types() []Type {
-	return []Type{TypeAssign, TypeCancelChild, TypeChild, TypeComplete, TypeExit, TypeEvent}
+	return []Type{TypeAssign, TypeCancelChild, TypeVouched, TypeChild, TypeRecipient, TypeComplete, TypeExit, TypeEvent}
 }
 
 // Sender is the side that sends a message of type t: the service an
-// assign and a cancel_child, the runner the rest; "" for no type.
+// assign, a cancel_child and a vouched, the runner the rest; "" for no type.
 func (t Type) Sender() Side {
 	switch t {
-	case TypeAssign, TypeCancelChild:
+	case TypeAssign, TypeCancelChild, TypeVouched:
 		return Service
-	case TypeChild, TypeComplete, TypeExit, TypeEvent:
+	case TypeChild, TypeRecipient, TypeComplete, TypeExit, TypeEvent:
 		return Runner
 	}
 	return ""
 }
 
-// Message is one control message: an Assign, CancelChild, Child,
-// Complete, Exit or Event, taken and given by value.
+// Message is one control message: an Assign, CancelChild, Vouched, Child,
+// Recipient, Complete, Exit or Event, taken and given by value.
 type Message interface {
 	Type() Type
 	control()
@@ -106,6 +109,17 @@ type CancelChild struct{ ExecutionID string }
 // Child says the runner started the child ExecutionID of its subtree,
 // whose attempt is Attempt, so a kill of it reaches that runner.
 type Child struct{ ExecutionID, Attempt string }
+
+// Recipient asks the service to vouch for PublicKey, the public half of the key
+// pair the runner drew for Attempt, an attempt of its subtree whose guest asks for
+// a credential's value: an uncompressed point of P-256 in base64url. The private
+// half stays in the runner.
+type Recipient struct{ ExecutionID, Attempt, PublicKey string }
+
+// Vouched is the service's answer to a Recipient: the Locus's signature, in
+// base64url, that the key it named is that attempt's (recipient.RunnerStatement).
+// One that is not answered was not the runner's to ask.
+type Vouched struct{ ExecutionID, Attempt, Signature string }
 
 // Complete says the subtree rooted at ExecutionID is closed with CYFR.
 // Clean is whether every reagent call returned on its own, so the
@@ -137,14 +151,18 @@ type Event struct {
 
 func (Assign) Type() Type      { return TypeAssign }
 func (CancelChild) Type() Type { return TypeCancelChild }
+func (Vouched) Type() Type     { return TypeVouched }
 func (Child) Type() Type       { return TypeChild }
+func (Recipient) Type() Type   { return TypeRecipient }
 func (Complete) Type() Type    { return TypeComplete }
 func (Exit) Type() Type        { return TypeExit }
 func (Event) Type() Type       { return TypeEvent }
 
 func (Assign) control()      {}
 func (CancelChild) control() {}
+func (Vouched) control()     {}
 func (Child) control()       {}
+func (Recipient) control()   {}
 func (Complete) control()    {}
 func (Exit) control()        {}
 func (Event) control()       {}
@@ -257,6 +275,10 @@ const (
 	idValue
 	// keyValue is 32 bytes, 64 lowercase hex digits on the line.
 	keyValue
+	// publicKeyValue and signatureValue are a recipient's key and the word for
+	// it (package recipient), each in base64url.
+	publicKeyValue
+	signatureValue
 	integerValue
 	// inputValue is standard base64 with padding, at most MaxInputBytes
 	// decoded.
@@ -301,9 +323,13 @@ var messages = map[Type][]member{
 			{name: "attempt", value: objectValue, members: attemptMembers},
 			{name: "call", value: keyValue}, {name: "seal", value: keyValue}}}},
 	TypeCancelChild: {{name: "execution_id", value: idValue}},
-	TypeChild:       {{name: "execution_id", value: idValue}, {name: "attempt", value: idValue}},
-	TypeComplete:    {{name: "execution_id", value: idValue}, {name: "clean", value: booleanValue}},
-	TypeExit:        {{name: "runner", value: idValue}, {name: "open", value: idsValue}},
+	TypeVouched: {{name: "execution_id", value: idValue}, {name: "attempt", value: idValue},
+		{name: "signature", value: signatureValue}},
+	TypeChild: {{name: "execution_id", value: idValue}, {name: "attempt", value: idValue}},
+	TypeRecipient: {{name: "execution_id", value: idValue}, {name: "attempt", value: idValue},
+		{name: "public_key", value: publicKeyValue}},
+	TypeComplete: {{name: "execution_id", value: idValue}, {name: "clean", value: booleanValue}},
+	TypeExit:     {{name: "runner", value: idValue}, {name: "open", value: idsValue}},
 	TypeEvent: {{name: "name", value: nameValue}, {name: "measurements", value: measurementsValue},
 		{name: "metadata", value: metadataValue}},
 }
@@ -413,6 +439,14 @@ func readValue(m member, name string, v any, read map[string]any) (any, error) {
 		}
 	case idValue:
 		if !macenvelope.Text(s) {
+			return nil, refuse(InvalidField, name)
+		}
+	case publicKeyValue:
+		if !recipient.PublicKey(s) {
+			return nil, refuse(InvalidField, name)
+		}
+	case signatureValue:
+		if !recipient.Signature(s) {
 			return nil, refuse(InvalidField, name)
 		}
 	case nameValue:
@@ -572,8 +606,12 @@ func message(t Type, read map[string]any) Message {
 		}
 	case TypeCancelChild:
 		return CancelChild{ExecutionID: read["execution_id"].(string)}
+	case TypeVouched:
+		return Vouched{ExecutionID: read["execution_id"].(string), Attempt: read["attempt"].(string), Signature: read["signature"].(string)}
 	case TypeChild:
 		return Child{ExecutionID: read["execution_id"].(string), Attempt: read["attempt"].(string)}
+	case TypeRecipient:
+		return Recipient{ExecutionID: read["execution_id"].(string), Attempt: read["attempt"].(string), PublicKey: read["public_key"].(string)}
 	case TypeComplete:
 		return Complete{ExecutionID: read["execution_id"].(string), Clean: read["clean"].(bool)}
 	case TypeExit:
@@ -626,8 +664,12 @@ func fields(m Message) (Type, map[string]any) {
 			"attempt": map[string]any(m.Keys.Attempt), "call": m.Keys.Call, "seal": m.Keys.Seal}}
 	case CancelChild:
 		return TypeCancelChild, map[string]any{"execution_id": m.ExecutionID}
+	case Vouched:
+		return TypeVouched, map[string]any{"execution_id": m.ExecutionID, "attempt": m.Attempt, "signature": m.Signature}
 	case Child:
 		return TypeChild, map[string]any{"execution_id": m.ExecutionID, "attempt": m.Attempt}
+	case Recipient:
+		return TypeRecipient, map[string]any{"execution_id": m.ExecutionID, "attempt": m.Attempt, "public_key": m.PublicKey}
 	case Complete:
 		return TypeComplete, map[string]any{"execution_id": m.ExecutionID, "clean": m.Clean}
 	case Exit:
@@ -665,12 +707,14 @@ func writeObject(members []member, values map[string]any, path string) (wirejson
 func writeValue(m member, name string, v any, values map[string]any) (any, error) {
 	invalid := refuse(InvalidField, name)
 	switch m.value {
-	case textValue, idValue, nameValue:
+	case textValue, idValue, nameValue, publicKeyValue, signatureValue:
 		s, ok := v.(string)
 		switch {
 		case !ok,
 			m.value == textValue && !printable(s, 0x21, 0x7e),
-			m.value == idValue && !macenvelope.Text(s):
+			m.value == idValue && !macenvelope.Text(s),
+			m.value == publicKeyValue && !recipient.PublicKey(s),
+			m.value == signatureValue && !recipient.Signature(s):
 			return nil, invalid
 		case m.value == nameValue:
 			if _, on := entries[s]; !on {

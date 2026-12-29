@@ -25,6 +25,7 @@ pub mod engine;
 pub mod filter;
 pub mod host;
 pub mod imports;
+pub mod recipient;
 pub mod relay;
 pub mod subtree;
 pub mod wire;

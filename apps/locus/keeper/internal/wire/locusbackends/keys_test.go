@@ -15,7 +15,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// The keys, the header, the seal, lifetimes and masking, as the vectors
+// The keys, the header, lifetimes and masking, as the vectors
 // give them.
 
 // signedSections are the vectors' signed messages, each read whole.
@@ -56,7 +56,6 @@ type keyVectors struct {
 	LiteralEnv    []string                   `json:"literal_env_names"`
 	KeyHex        string                     `json:"key_hex"`
 	ControlKeyHex string                     `json:"control_key_hex"`
-	SealKeyHex    string                     `json:"seal_key_hex"`
 	OwnerKeyHex   string                     `json:"owner_key_hex"`
 	BuildsKeyHex  string                     `json:"builds_key_hex"`
 	Owner         struct {
@@ -65,12 +64,6 @@ type keyVectors struct {
 		Generation uint64 `json:"generation"`
 		Epoch      uint64 `json:"epoch"`
 	} `json:"owner"`
-	Seal struct {
-		Boot      string `json:"boot"`
-		IVHex     string `json:"iv_hex"`
-		Plaintext string `json:"plaintext"`
-		Sealed    string `json:"sealed"`
-	} `json:"seal"`
 	Lifetime struct {
 		Boot      string `json:"boot"`
 		RandomHex string `json:"random_hex"`
@@ -197,13 +190,13 @@ func TestTheProtocolsDataAndBoundsAreTheVectors(t *testing.T) {
 	}
 }
 
-// The control, seal and owner keys derive over the label from what the role is
+// The control and owner keys derive over the label from what the role is
 // given of the home, and no format of the keys shows one.
 func TestTheKeysDeriveFromWhatTheRoleIsGivenAndShowNone(t *testing.T) {
 	v := loadKeys(t)
 	k := NewKeys(rootKey(t, v.KeyHex))
-	if hexOf(k.Control()) != v.ControlKeyHex || hexOf(k.Seal()) != v.SealKeyHex {
-		t.Fatal("the control or seal key is not the vectors'")
+	if hexOf(k.Control()) != v.ControlKeyHex {
+		t.Fatal("the control key is not the vectors'")
 	}
 	o := Owner{v.Owner.Athanor, v.Owner.Server, v.Owner.Generation, v.Owner.Epoch}
 	owner, err := k.Owner(o)
@@ -215,7 +208,7 @@ func TestTheKeysDeriveFromWhatTheRoleIsGivenAndShowNone(t *testing.T) {
 	}
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
 		shown := fmt.Sprintf(verb, k)
-		for _, h := range []string{v.KeyHex, v.ControlKeyHex, v.SealKeyHex} {
+		for _, h := range []string{v.KeyHex, v.ControlKeyHex} {
 			if strings.Contains(shown, h[:16]) {
 				t.Fatalf("%s shows a key: %s", verb, shown)
 			}
@@ -363,28 +356,6 @@ func TestEveryRejectedHeaderIsRefusedAtItsInstant(t *testing.T) {
 		if r != c.Refusal {
 			t.Errorf("%s: refused %q, the vectors %q", c.Name, r, c.Refusal)
 		}
-	}
-}
-
-// The sealed environment opens for its owner version and boot only.
-func TestTheSealedEnvironmentOpensForItsOwnerAndBootOnly(t *testing.T) {
-	v := loadKeys(t)
-	k := NewKeys(rootKey(t, v.KeyHex))
-	o := Owner{v.Owner.Athanor, v.Owner.Server, v.Owner.Generation, v.Owner.Epoch}
-	if got, err := k.Open(o, v.Seal.Boot, v.Seal.Sealed); err != nil || string(got) != v.Seal.Plaintext {
-		t.Fatalf("opened %q, %v", got, err)
-	}
-	others := []Owner{{o.Athanor, o.Server, o.Generation, o.Epoch + 1}, {o.Athanor, "mcp_other", o.Generation, o.Epoch}, {"ath_other", o.Server, o.Generation, o.Epoch}}
-	for _, other := range others {
-		if _, err := k.Open(other, v.Seal.Boot, v.Seal.Sealed); err == nil {
-			t.Errorf("opened for %+v", other)
-		}
-	}
-	if _, err := k.Open(o, "bb_00000000000000000000000000000000", v.Seal.Sealed); err == nil {
-		t.Error("opened for another boot")
-	}
-	if _, err := NewKeys(rootKey(t, v.BuildsKeyHex)).Open(o, v.Seal.Boot, v.Seal.Sealed); err == nil {
-		t.Error("opened under another key")
 	}
 }
 

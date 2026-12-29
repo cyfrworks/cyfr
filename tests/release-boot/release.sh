@@ -718,15 +718,19 @@ cell_cyfr() {
 }
 
 # Starts cell `$1`'s teller. It ends by itself once it was idle, and is started
-# again, as wherever it is deployed.
+# again, as wherever it is deployed. Where the cell has a Locus it reads who that
+# is from where the home does.
 cell_teller_start() {
   local cell="$1"
-  local -a RUNS_WITH=()
+  local -a RUNS_WITH=() reads=()
+  [ ! -d "$cell/locus" ] || reads=(--locus-identities "$cell/locus/found/public/locus.json")
   folder_to "$cell" teller "$TELLER_UID:$(id -g)"
   runs_as "$cell" "$TELLER_UID:$(id -g)"
+  [ ! -d "$cell/locus" ] || RUNS_WITH+=(--volume "$cell/locus/found/public:$cell/locus/found/public:ro")
   docker run --detach --name "$(cell_container "$cell" teller)" --restart unless-stopped --memory 128m --memory-swap 128m \
     "${RUNS_WITH[@]}" --volume "$cell/teller:$cell/teller" --volume "$cell/run:$cell/run" "$RUNS_IN" \
-    "$REL/bin/cyfr-teller" --dir "$cell/teller" --socket "$cell/run/teller.sock" --home-uid "$(id -u)" >/dev/null ||
+    "$REL/bin/cyfr-teller" --dir "$cell/teller" --socket "$cell/run/teller.sock" --home-uid "$(id -u)" \
+    ${reads[@]+"${reads[@]}"} >/dev/null ||
     fail "the teller of CYFR $cell did not start"
 }
 

@@ -12,12 +12,14 @@ pub mod host_api;
 pub mod identity;
 pub mod instance;
 pub mod pool;
+pub mod recipient;
 pub mod stream;
 pub mod worker;
 
 #[cfg(test)]
 mod tests {
     use super::host_api::{CALL, FRAME_LABEL, Half};
+    use super::recipient::{DISCLOSED, ENVIRONMENT, RUNNER, SESSION};
     use super::worker::{
         ASSIGN, ATTEMPT_CALL, ATTEMPT_KEYS, ATTEMPT_SEAL, BACKENDS, BUILDS, DISPATCH_SEAL, LABEL,
     };
@@ -58,8 +60,9 @@ mod tests {
         }
     }
 
-    /// What a MAC or a seal covers begins with its whole domain and a line
-    /// feed, which no domain holds: the bytes of one are never another's.
+    /// What a MAC, a signature or a seal covers begins with its whole domain
+    /// and a line feed, which no domain holds: the bytes of one are never
+    /// another's.
     #[test]
     fn no_signed_domain_begins_another() {
         let signed = |envelope: &Envelope| format!("{}/{}\n", envelope.label, envelope.kind);
@@ -68,6 +71,10 @@ mod tests {
             FRAME_LABEL,
             Half::Body.label(),
             Half::Answer.label(),
+            RUNNER,
+            SESSION,
+            DISCLOSED,
+            ENVIRONMENT,
         ];
         let mut domains = vec![signed(&CALL)];
         domains.extend(sealed.map(|label| format!("{label}\n")));

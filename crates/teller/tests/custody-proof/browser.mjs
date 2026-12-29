@@ -48,19 +48,17 @@ const KEM = bytes("KEM", i2osp(0x0010, 2));
 const HPKE = bytes("HPKE", i2osp(0x0010, 2), i2osp(0x0001, 2), i2osp(0x0002, 2));
 const P256 = { name: "ECDH", namedCurve: "P-256" };
 
-/** {kid, enc, ciphertext}: `document` sealed to `intake` for `binding`. */
-export const seal = async (intake, binding, document) => {
-  const recipient = decode(intake.public_key);
-  const ephemeral = await subtle.generateKey(P256, true, ["deriveBits"]);
-  const enc = new Uint8Array(await subtle.exportKey("raw", ephemeral.publicKey));
-  const recipientKey = await subtle.importKey("raw", recipient, P256, false, []);
-  const shared = await subtle.deriveBits({ name: "ECDH", public: recipientKey }, ephemeral.privateKey, 256);
+/** The one message's cipher between a key of ours and the point `theirs`,
+ * which `enc` was sent as to `recipient`: what it is used for is `info`, and
+ * what it is bound to `aad`. */
+const cipher = async (ours, theirs, enc, recipient, info, aad) => {
+  const point = await subtle.importKey("raw", theirs, P256, false, []);
+  const shared = await subtle.deriveBits({ name: "ECDH", public: point }, ours, 256);
   const empty = new Uint8Array(0);
 
   const extracted = await labeledExtract(KEM, empty, "eae_prk", shared);
   const secret = await labeledExpand(KEM, extracted, "shared_secret", bytes(enc, recipient), 32);
 
-  const info = `cyfr-teller/v1/intake${intake.kid}`;
   const context = bytes(
     [0],
     await labeledExtract(HPKE, empty, "psk_id_hash", empty),
@@ -70,11 +68,34 @@ export const seal = async (intake, binding, document) => {
   const key = await labeledExpand(HPKE, schedule, "key", context, 32);
   const nonce = await labeledExpand(HPKE, schedule, "base_nonce", context, 12);
 
-  const cipher = await subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]);
-  const additionalData = text.encode(canonical(binding));
-  const params = { name: "AES-GCM", iv: nonce, additionalData, tagLength: 128 };
-  const ciphertext = await subtle.encrypt(params, cipher, text.encode(document));
-  return { kid: intake.kid, enc: encode(enc), ciphertext: encode(ciphertext) };
+  const imported = await subtle.importKey("raw", key, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const params = { name: "AES-GCM", iv: nonce, additionalData: text.encode(aad), tagLength: 128 };
+  return {
+    encrypt: (plain) => subtle.encrypt(params, imported, plain),
+    decrypt: (ciphertext) => subtle.decrypt(params, imported, ciphertext),
+  };
+};
+
+/** A key pair of whoever is sealed to. */
+export const pair = async () => {
+  const { privateKey, publicKey } = await subtle.generateKey(P256, true, ["deriveBits"]);
+  return { privateKey, public_key: encode(await subtle.exportKey("raw", publicKey)) };
+};
+
+/** {kid, enc, ciphertext}: `document` sealed to `intake` for `binding`. */
+export const seal = async (intake, binding, document) => {
+  const recipient = decode(intake.public_key);
+  const ephemeral = await pair();
+  const enc = decode(ephemeral.public_key);
+  const { encrypt } = await cipher(ephemeral.privateKey, recipient, enc, recipient, `cyfr-teller/v1/intake${intake.kid}`, canonical(binding));
+  return { kid: intake.kid, enc: ephemeral.public_key, ciphertext: encode(await encrypt(text.encode(document))) };
+};
+
+/** What was sealed to the pair `to` for `info`, and is bound to `aad`. */
+export const open = async (to, info, aad, { enc, ciphertext }) => {
+  const sent = decode(enc);
+  const { decrypt } = await cipher(to.privateKey, sent, sent, decode(to.public_key), info, aad);
+  return new Uint8Array(await decrypt(decode(ciphertext)));
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

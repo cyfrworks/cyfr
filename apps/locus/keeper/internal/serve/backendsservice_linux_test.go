@@ -110,7 +110,12 @@ func backendsOn(t *testing.T, ck *clientKeeper, clock backends.Clock) (*backends
 	root := aHomesRole(t, ck, locusroles.Backends.Name)
 	k := &askingKeeper{Keeper: backends.Keepers(ck.client)}
 	ctx, cancel := context.WithCancel(context.Background())
-	svc := backends.New(ctx, backends.Options{Keys: homekeys.New(k, ""), Boot: backends.NewBoot(), Keeper: k, Clock: clock,
+	boot := backends.NewBoot()
+	reads, err := backends.Reads(ctx, k, boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := backends.New(ctx, backends.Options{Keys: homekeys.New(k, ""), Boot: boot, Reads: reads, Keeper: k, Clock: clock,
 		Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
 		Log: backendsLog{t}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

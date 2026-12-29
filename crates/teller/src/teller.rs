@@ -28,6 +28,7 @@ use crate::folder::Folder;
 use crate::http::Failed;
 use crate::keyring::{self, Keyring};
 use crate::leaving::Leave;
+use crate::loci::Loci;
 use crate::log::{Entry, Outcome};
 use crate::policy::Policy;
 use crate::request::Ready;
@@ -59,6 +60,7 @@ struct Warm {
 pub(crate) struct Teller {
     pub(crate) folder: Folder,
     pub(crate) policy: Policy,
+    pub(crate) loci: Loci,
     warm: Mutex<Option<Warm>>,
     sessions: Semaphore,
     pub(crate) followers: Semaphore,
@@ -136,10 +138,11 @@ const fn is_of_an_account(kind: CredentialKind) -> bool {
 }
 
 impl Teller {
-    pub(crate) fn new(folder: Folder, policy: Policy, leave: Leave) -> Self {
+    pub(crate) fn new(folder: Folder, policy: Policy, loci: Loci, leave: Leave) -> Self {
         Self {
             folder,
             policy,
+            loci,
             warm: Mutex::new(None),
             sessions: Semaphore::new(MAX_SESSIONS),
             followers: Semaphore::new(MAX_FOLLOWING),
@@ -461,8 +464,8 @@ impl Teller {
                 values,
                 to,
             } => {
-                let sealed = self.disclose(generation, &values, &to)?;
-                home.say(Answer::Disclosed { sealed })?;
+                let disclosed = self.disclose(generation, &values, &to)?;
+                home.say(Answer::Disclosed(disclosed))?;
                 Ok(())
             }
             Job::Mask {
@@ -539,6 +542,7 @@ mod tests {
         let teller = Teller::new(
             scratch.folder(),
             Policy::nothing_more(),
+            Loci::default(),
             crate::leaving::places().0,
         );
         teller.hello(home(), Some(Mark::of(opening(1)))).unwrap();
@@ -590,6 +594,7 @@ mod tests {
         let teller = Teller::new(
             scratch.folder(),
             Policy::nothing_more(),
+            Loci::default(),
             crate::leaving::places().0,
         );
         let greeted = |generation| {

@@ -1,31 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `disclose`: a value sealed for the one that may read it. What is sealed
-//! is what that one's own wire carries: a runner's is the answer to its
-//! host call (`host_api.json`), and a session's the environment of its
-//! programs (`locus_backends.json`).
+//! `disclose`: a value sealed for the one that may read it, by HPKE
+//! (`hybrid.rs`). A runner reads the value its host call asked for
+//! (`host_api.json`), and a session the environment of its programs
+//! (`locus_backends.json`).
+//!
+//! Each of them drew its own key pair, and a Locus of the home's says so
+//! (`loci.rs`). The home only carries that word here and the sealed value
+//! back: it can have a value sealed to no key of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use prima::Generation;
-use prima::locus::envelope::VERSION;
-use prima::seal::{IV_BYTES, TAG_BYTES};
+use prima::locus::recipient::Disclosed;
 use prima::teller::{Disclosing, Held, MAX_FRAME_BYTES, Recipient, TellerRefusal, Variable};
+use prima::{Generation, HomeId, b64};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
 use crate::document::{self, Document};
-use crate::keyring::random;
+use crate::hybrid::{self, Use, draws};
 use crate::teller::Teller;
+
+/// The characters of an encapsulated key: an uncompressed point of 65 bytes.
+const ENC_CHARACTERS: usize = 87;
+/// What the cipher adds to what it seals.
+const TAG_BYTES: usize = 16;
 
 /// The most that is disclosed at once: what, sealed, the one frame that
 /// answers it has room for.
 const MAX_DISCLOSED_BYTES: usize = {
-    let sealed = MAX_FRAME_BYTES - br#"{"answer":"disclosed","sealed":""}"#.len();
+    let around = br#"{"answer":"disclosed","ciphertext":"","enc":""}"#.len();
     // Base64 has 3 bytes in 4 characters.
-    sealed * 3 / 4 - IV_BYTES - TAG_BYTES
+    (MAX_FRAME_BYTES - around - ENC_CHARACTERS) * 3 / 4 - TAG_BYTES
 };
 
 /// So many bytes of room, of which what is written takes its own and is not
@@ -57,23 +65,6 @@ pub(crate) fn written(
     let mut out = Zeroizing::new(Vec::with_capacity(length));
     serde_json::to_writer(&mut *out, what).expect("a document is written to memory");
     Ok(out)
-}
-
-/// `{"v":4,"ok":"…"}`, the answer that a text is.
-#[derive(Serialize)]
-struct Told<'a> {
-    v: u64,
-    ok: &'a str,
-}
-
-fn answer(text: &str) -> Result<Zeroizing<Vec<u8>>, TellerRefusal> {
-    written(
-        &Told {
-            v: VERSION,
-            ok: text,
-        },
-        MAX_DISCLOSED_BYTES,
-    )
 }
 
 /// The environment of `programs`, in which every one of `values` has a
@@ -126,12 +117,14 @@ impl Teller {
         held.iter().map(open).collect()
     }
 
+    /// Seals `values` to `to`. Whether it is a recipient at all is known before
+    /// anything is opened for it.
     pub(crate) fn disclose(
         &self,
         generation: Generation,
         values: &[Disclosing],
         to: &Recipient,
-    ) -> Result<String, TellerRefusal> {
+    ) -> Result<Disclosed, TellerRefusal> {
         let held: Vec<_> = values
             .iter()
             .map(|value| Held {
@@ -139,25 +132,48 @@ impl Teller {
                 envelope: value.envelope.clone(),
             })
             .collect();
-        let documents = self.disclosable(generation, &held)?;
+        let home = held.first().ok_or(TellerRefusal::Malformed)?.binding.home;
+        for held in &held {
+            self.admits(held.binding.home, generation)?;
+        }
         let own = |held: &Held| to.is_of(held.binding.home, held.binding.athanor);
-        if !held.iter().all(own) {
+        if !held.iter().all(own) || !self.loci.vouch_for(to) {
             return Err(TellerRefusal::RecipientRefused);
         }
+        let documents = self.disclosable(generation, &held)?;
         let texts = documents
             .iter()
             .zip(values)
             .map(|(document, value)| document.disclosed(&value.field))
             .collect::<Option<Vec<_>>>()
             .ok_or(TellerRefusal::FieldAbsent)?;
-        let plain = match (to, texts.as_slice()) {
-            (Recipient::Runner { .. }, [text]) => answer(text)?,
+        let environment;
+        let (of, plain) = match (to, texts.as_slice()) {
+            (Recipient::Runner { .. }, [text]) => (Use::Runner, text.as_bytes()),
             (Recipient::Runner { .. }, _) => return Err(TellerRefusal::RecipientRefused),
-            (Recipient::Session { programs, .. }, texts) => environment(programs, texts)?,
+            (Recipient::Session { programs, .. }, texts) => {
+                environment = self::environment(programs, texts)?;
+                (Use::Session, environment.as_slice())
+            }
         };
-        to.seal(&plain, &random())
-            .map_err(|_| TellerRefusal::RecipientRefused)
+        if plain.len() > MAX_DISCLOSED_BYTES {
+            return Err(TellerRefusal::TooLarge);
+        }
+        sealed(of, home, to, plain).ok_or(TellerRefusal::RecipientRefused)
     }
+}
+
+/// `plain`, which `to` alone opens, and as what `home` disclosed it as alone.
+/// None where its key is none, or a fact it is bound to has no line.
+fn sealed(of: Use, home: HomeId, to: &Recipient, plain: &[u8]) -> Option<Disclosed> {
+    let public = b64::decode_url(&to.key().public_key)?;
+    let context = to.context(home).ok()?;
+    let (info, aad) = (of.info(""), context.as_bytes());
+    let (enc, ciphertext) = hybrid::seal(&mut draws(), &public, &info, aad, plain)?;
+    Some(Disclosed {
+        enc: b64::encode_url(&enc),
+        ciphertext: b64::encode_url(&ciphertext),
+    })
 }
 
 #[cfg(test)]
@@ -166,29 +182,28 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn an_answer_is_the_one_a_home_writes() {
-        for text in ["s3cr3t", "a \"quoted\"\\ one\n\u{1}é"] {
-            let written = prima::locus::envelope::write_ok(&text.into());
-            assert_eq!(*answer(text).unwrap(), written.into_bytes());
-        }
-    }
-
     /// What is disclosed is as long as its frame has room for, to the byte.
     #[test]
     fn the_most_that_is_disclosed_fills_its_frame() {
         let frame = |bytes: usize| {
-            let sealed = "A".repeat(prima::seal::sealed_len(bytes));
-            Frame::from(Answer::Disclosed { sealed }).write()
+            let characters = |bytes: usize| b64::encode_url(&vec![0; bytes]);
+            let enc = characters(65);
+            assert_eq!(enc.len(), ENC_CHARACTERS);
+            let ciphertext = characters(bytes + TAG_BYTES);
+            Frame::from(Answer::Disclosed(Disclosed { enc, ciphertext })).write()
         };
         assert!(frame(MAX_DISCLOSED_BYTES).is_ok());
         assert!(frame(MAX_DISCLOSED_BYTES + 1).is_err());
-        // Around the text are `{"v":4,"ok":""}`, and a quote is two bytes.
-        let most = MAX_DISCLOSED_BYTES - 15;
-        assert!(answer(&"a".repeat(most)).is_ok());
-        assert_eq!(answer(&"a".repeat(most + 1)), Err(TellerRefusal::TooLarge));
-        assert!(answer(&"\"".repeat(most / 2)).is_ok());
-        let refused = answer(&"\"".repeat(most / 2 + 1));
+        // Around the one text are `{"p":{"K":""}}`, and a quote is two bytes.
+        let most = MAX_DISCLOSED_BYTES - 14;
+        let of = |text: String| {
+            let variables = BTreeMap::from([("K".to_owned(), Variable::Text(text))]);
+            environment(&BTreeMap::from([("p".to_owned(), variables)]), &[]).map(drop)
+        };
+        assert_eq!(of("a".repeat(most)), Ok(()));
+        assert_eq!(of("a".repeat(most + 1)), Err(TellerRefusal::TooLarge));
+        assert_eq!(of("\"".repeat(most / 2)), Ok(()));
+        let refused = of("\"".repeat(most / 2 + 1));
         assert_eq!(refused, Err(TellerRefusal::TooLarge));
     }
 

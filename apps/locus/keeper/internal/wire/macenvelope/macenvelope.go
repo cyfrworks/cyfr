@@ -193,7 +193,7 @@ func Derive(key Key, label string) Key {
 // (Prima.MacEnvelope.derive/4), or the InvalidField of a field that holds
 // no value of its type; from the zero Key, the zero Key.
 func DeriveFields(key Key, label string, fields []Field, m Message) (Key, error) {
-	text, err := lines(label, fields, m)
+	text, err := Lines(label, fields, m)
 	if err != nil {
 		return Key{}, err
 	}
@@ -204,7 +204,7 @@ func DeriveFields(key Key, label string, fields []Field, m Message) (Key, error)
 // base64url: a proof, by whoever wrote it, that they have key and mean m.
 // The zero Key proves nothing.
 func Tag(key Key, label string, fields []Field, m Message) (string, error) {
-	text, err := lines(label, fields, m)
+	text, err := Lines(label, fields, m)
 	if err != nil {
 		return "", err
 	}
@@ -312,7 +312,10 @@ func values(fields []Field, m Message) ([]string, error) {
 	return out, nil
 }
 
-func lines(label string, fields []Field, m Message) (string, error) {
+// Lines is label and then the value of each of m's fields, one on each line: what
+// a key derives over, a signature is of and a seal is bound to. A field that
+// holds no value of its type is an InvalidField.
+func Lines(label string, fields []Field, m Message) (string, error) {
 	vs, err := values(fields, m)
 	if err != nil {
 		return "", err
@@ -570,7 +573,7 @@ func seal(key Key, label string, fields []Field, m Message, plaintext, iv []byte
 	if len(iv) != 12 {
 		return "", errors.New("an iv is 12 bytes")
 	}
-	aad, err := lines(label, fields, m)
+	aad, err := Lines(label, fields, m)
 	if err != nil {
 		return "", err
 	}
@@ -589,7 +592,7 @@ func seal(key Key, label string, fields []Field, m Message, plaintext, iv []byte
 // anything else is ErrUnsealable, or the InvalidField of a message that
 // names no valid value.
 func Open(key Key, label string, fields []Field, m Message, sealed string) ([]byte, error) {
-	aad, err := lines(label, fields, m)
+	aad, err := Lines(label, fields, m)
 	if err != nil {
 		return nil, err
 	}

@@ -313,6 +313,8 @@ impl Job {
 #[derive(Debug, Clone)]
 pub struct Call {
     pub op: String,
+    /// Its arguments, without the recipient of a call that discloses
+    /// something.
     pub args: Value,
     pub attempt: String,
     /// The call's signed header, as posted.
@@ -320,6 +322,9 @@ pub struct Call {
     /// The call's body as the runner wrote it, opened and not yet parsed:
     /// a test compares the bytes themselves, key order included.
     pub body: Vec<u8>,
+    /// The public key a call that discloses something is to be answered to,
+    /// which the test's Locus vouched for.
+    pub recipient: Option<String>,
 }
 
 /// How the script answers a call.
@@ -461,7 +466,7 @@ pub fn died_of(signal: i32) -> String {
 /// dropped, wherever it failed (`died_of`).
 pub struct Service {
     child: Mutex<Child>,
-    stdin: Option<Box<dyn std::io::Write + Send>>,
+    stdin: Stdin,
     lines: mpsc::Receiver<String>,
     stderr: Arc<Mutex<Vec<u8>>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
@@ -472,8 +477,14 @@ pub struct Service {
     pub frames: Arc<Mutex<Vec<Value>>>,
     /// Whether the service's end of the relay has read its last frame.
     pub relay_ended: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether it vouches for the keys the runner asks it to.
+    is_vouching: Arc<std::sync::atomic::AtomicBool>,
     socket: Option<UnixStream>,
 }
+
+/// What the service writes the runner's control channel on, none once it has
+/// ended it.
+type Stdin = Arc<Mutex<Option<Box<dyn std::io::Write + Send>>>>;
 
 /// Where the runner's control channel is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -493,6 +504,11 @@ impl Service {
 
     pub fn start_with(variables: &[(&str, &str)]) -> Service {
         Service::start_on(Control::Stdio, variables)
+    }
+
+    /// Whether it vouches from here on for the keys the runner asks it to.
+    pub fn vouches(&self, vouches: bool) {
+        self.is_vouching.store(vouches, Ordering::Relaxed);
     }
 
     /// Start the binary held to the first `cpus` processors this test may
@@ -603,9 +619,37 @@ impl Service {
             ),
         };
         let (send, lines) = mpsc::channel();
+        let stdin: Stdin = Arc::new(Mutex::new(Some(stdin)));
+        let answers = stdin.clone();
+        let is_vouching = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let vouching = is_vouching.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(output).lines() {
                 let Ok(line) = line else { return };
+                // The one thing the runner asks here is answered as the runtime
+                // role answers it, and no test is told: what comes of it is in
+                // the calls (`Call::recipient`).
+                if let Ok(Message::Recipient {
+                    execution_id,
+                    attempt,
+                    public_key,
+                }) = control::decode(line.as_bytes())
+                {
+                    if !vouching.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    let signature = word(&attempt, &public_key);
+                    let vouched = control::encode(&Message::Vouched {
+                        execution_id,
+                        attempt,
+                        signature,
+                    });
+                    if let Some(stdin) = answers.lock().expect("the control channel").as_mut() {
+                        let _ = stdin.write_all(&vouched.expect("a vouched frame"));
+                        let _ = stdin.flush();
+                    }
+                    continue;
+                }
                 if send.send(line).is_err() {
                     return;
                 }
@@ -621,7 +665,8 @@ impl Service {
             })
         });
         Service {
-            stdin: Some(stdin),
+            is_vouching,
+            stdin,
             child: Mutex::new(child),
             lines,
             stderr,
@@ -643,16 +688,15 @@ impl Service {
     /// Send one control line, as given, answering whether it was written
     /// whole.
     pub fn try_send_line(&mut self, line: &[u8]) -> std::io::Result<()> {
-        let stdin = self.stdin.as_mut().expect("the control channel is open");
+        let mut stdin = self.stdin.lock().expect("the control channel");
+        let stdin = stdin.as_mut().expect("the control channel is open");
         stdin.write_all(line)?;
         stdin.flush()
     }
 
     /// Send one control line, as given.
     pub fn send_line(&mut self, line: &[u8]) {
-        let stdin = self.stdin.as_mut().expect("the control channel is open");
-        stdin.write_all(line).expect("the runner reads");
-        stdin.flush().expect("the runner reads");
+        self.try_send_line(line).expect("the runner reads");
     }
 
     /// Assign `job`, and answer its relay's calls by `script`.
@@ -714,7 +758,7 @@ impl Service {
 
     /// End the control channel.
     pub fn close_control(&mut self) {
-        self.stdin = None;
+        *self.stdin.lock().expect("the control channel") = None;
         if let Some(socket) = &self.socket {
             let _ = socket.shutdown(std::net::Shutdown::Write);
         }
@@ -841,6 +885,59 @@ impl Drop for Service {
     }
 }
 
+/// What the test's Locus says for `public_key`, the key of `attempt`: 64 bytes
+/// that no other key or attempt has. No runner reads whose they are.
+pub fn word(attempt: &str, public_key: &str) -> String {
+    use sha2::Digest as _;
+    let half = |of: &str| sha2::Sha256::digest(format!("{of}\n{attempt}\n{public_key}"));
+    wire::encode_base64url(&[half("one"), half("other")].concat())
+}
+
+/// `args` without the recipient a call that discloses something names, and
+/// that, which has the test's Locus's word.
+pub fn without_recipient(attempt: &str, mut args: Value) -> (Value, Option<String>) {
+    let Some(recipient) = args
+        .as_object_mut()
+        .and_then(|args| args.remove("recipient"))
+    else {
+        return (args, None);
+    };
+    let public_key = recipient["public_key"].as_str().expect("a key").to_owned();
+    let expected = json!({"public_key": public_key, "signature": word(attempt, &public_key)});
+    assert_eq!(recipient, expected, "a key with its own word");
+    (args, Some(public_key))
+}
+
+/// `value` as the teller seals it for the runner whose key is `public_key`, as
+/// the answer to the call `fields` names.
+pub fn disclosed(public_key: &str, fields: &CallFields, value: &str) -> Value {
+    use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _};
+    type P256 = hpke::kem::DhP256HkdfSha256;
+    let point = wire::decode_base64url(public_key).expect("base64url");
+    let (enc, ciphertext) =
+        hpke::single_shot_seal_with_rng::<hpke::aead::AesGcm256, hpke::kdf::HkdfSha256, P256>(
+            &OpModeS::Base,
+            &<P256 as Kem>::PublicKey::from_bytes(&point).expect("a point"),
+            cyfr_runner::recipient::RUNNER.as_bytes(),
+            value.as_bytes(),
+            cyfr_runner::recipient::context(fields)
+                .expect("a call's fields")
+                .as_bytes(),
+            &mut hpke::rand_core::UnwrapErr(getrandom::SysRng),
+        )
+        .expect("sealed");
+    json!({"enc": wire::encode_base64url(&enc.to_bytes()), "ciphertext": wire::encode_base64url(&ciphertext)})
+}
+
+/// CYFR's answer of `value` to `call`: a credential's as the teller sealed it.
+fn ok(call: &Call, fields: &CallFields, value: Value) -> Vec<u8> {
+    let value = match &call.recipient {
+        Some(public_key) => disclosed(public_key, fields, value.as_str().expect("a text")),
+        None => value,
+    };
+    json!({"v": 4, "ok": value}).to_string().into_bytes()
+}
+
 /// The stack of the service end's relay thread, which reads a request
 /// body as CYFR does, at any depth.
 const STACK_BYTES: usize = 64 * 1024 * 1024;
@@ -914,6 +1011,7 @@ pub fn relay_fetching(
                 attempt: fields.attempt.attempt.clone(),
                 header: header.to_owned(),
                 body: Vec::new(),
+                recipient: None,
             });
             let re = frame["seq"].as_u64().expect("a seq");
             let mut writing = out.lock().expect("the writer");
@@ -930,23 +1028,22 @@ pub fn relay_fetching(
         let plain = auth::open_call(&keys.seal, Direction::Body, &fields, &sealed)
             .expect("a body sealed under the attempt's key");
         let request = deep(&plain);
+        let attempt = frame["attempt"].as_str().expect("an attempt").to_owned();
+        let (args, recipient) = without_recipient(&attempt, request["args"].clone());
         let call = Call {
             op: request["op"].as_str().expect("an op").to_owned(),
-            args: request["args"].clone(),
-            attempt: frame["attempt"].as_str().expect("an attempt").to_owned(),
+            args,
+            attempt,
             header: header.to_owned(),
             body: plain.to_vec(),
+            recipient,
         };
         calls.lock().expect("the calls").push(call.clone());
         let re = frame["seq"].as_u64().expect("a seq");
         let (status, body) = match script(&call, &job) {
             Reply::Silent => continue,
             Reply::When(holds, value) => {
-                let body = seal(
-                    &keys,
-                    &fields,
-                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
-                );
+                let body = seal(&keys, &fields, ok(&call, &fields, value));
                 let (out, calls, call) = (out.clone(), calls.clone(), call.clone());
                 std::thread::spawn(move || {
                     eventually(holds);
@@ -966,11 +1063,7 @@ pub fn relay_fetching(
                 continue;
             }
             Reply::Later(after, value) => {
-                let body = seal(
-                    &keys,
-                    &fields,
-                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
-                );
+                let body = seal(&keys, &fields, ok(&call, &fields, value));
                 let (out, calls, call) = (out.clone(), calls.clone(), call.clone());
                 std::thread::spawn(move || {
                     std::thread::sleep(after); // sleep-ok: CYFR's answer comes this much later, as the test scripts it
@@ -1008,25 +1101,14 @@ pub fn relay_fetching(
             }
             Reply::Dropped => (Value::Null, Vec::new()),
             Reply::OkThenEnd(value) => {
-                let body = seal(
-                    &keys,
-                    &fields,
-                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
-                );
+                let body = seal(&keys, &fields, ok(&call, &fields, value));
                 let mut writing = out.lock().expect("the writer");
                 let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1, "kind": "host_answer",
                                     "re": re, "status": 200, "body": wire::encode_base64(&body)});
                 let _ = write_frame(&mut writing.0, &answer);
                 return;
             }
-            Reply::Ok(value) => (
-                json!(200),
-                seal(
-                    &keys,
-                    &fields,
-                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
-                ),
-            ),
+            Reply::Ok(value) => (json!(200), seal(&keys, &fields, ok(&call, &fields, value))),
             Reply::Error(name, extra) => {
                 let mut answer = json!({"v": 4, "error": name});
                 if let Value::Object(extra) = extra {
@@ -1364,20 +1446,19 @@ impl cyfr_runner::host::Post for Scripted {
         let plain = auth::open_call(&keys.seal, Direction::Body, &fields, &body)
             .expect("a body sealed under the attempt's key");
         let request = deep(&plain);
+        let attempt = fields.attempt.attempt.clone();
+        let (args, recipient) = without_recipient(&attempt, request["args"].clone());
         let call = Call {
             op: request["op"].as_str().expect("an op").to_owned(),
-            args: request["args"].clone(),
-            attempt: fields.attempt.attempt.clone(),
+            args,
+            attempt,
             header: header.clone(),
             body: plain.to_vec(),
+            recipient,
         };
         self.calls.push(call.clone());
         let reached = match (self.script)(&call, &self.job) {
-            Reply::Ok(value) => Some(seal(
-                &keys,
-                &fields,
-                json!({"v": 4, "ok": value}).to_string().into_bytes(),
-            )),
+            Reply::Ok(value) => Some(seal(&keys, &fields, ok(&call, &fields, value))),
             Reply::Error(name, extra) => {
                 let mut answer = json!({"v": 4, "error": name});
                 if let Value::Object(extra) = extra {
@@ -1399,6 +1480,7 @@ pub fn caller(job: &Job) -> cyfr_runner::host::Caller {
         boot: BOOT.to_owned(),
         runner: RUNNER.to_owned(),
         member: MEMBER.to_owned(),
+        recipient: cyfr_runner::recipient::Recipient::default(),
     }
 }
 

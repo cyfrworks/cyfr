@@ -31,7 +31,7 @@ use super::{BROKEN, UNANSWERED};
 use crate::Opus;
 use crate::core::program::PROGRAM;
 use crate::core::session::Over;
-use crate::locus::backends::answer::{DiskState, OwnerState};
+use crate::locus::backends::answer::{DiskState, Greeting, OwnerState};
 use crate::locus::backends::client::{Controller, Undone};
 use crate::locus::backends::message::{HomeChange, OwnerEpoch, Process};
 use crate::locus::backends::{Code, Lifetime, OwnerVersion};
@@ -93,19 +93,18 @@ impl Opus {
         }
     }
 
-    /// The service's own start, once it was greeted. Whoever comes first
-    /// greets it, and has it let go of everything it runs of the home that is
-    /// not this opening's.
-    pub(super) async fn greeted(&self) -> Result<String, Refusal> {
+    /// What the service greeted this opening with: which start of it this is,
+    /// and the key that start reads by. Whoever comes first greets it, and has
+    /// it let go of everything it runs of the home that is not this opening's.
+    pub(super) async fn greeted(&self) -> Result<Arc<Greeting>, Refusal> {
         if self.held.is_over() {
             return Err(UNANSWERED);
         }
         let greeting = self.held.greeting();
-        let boot = greeting.get_or_try_init(|| self.greets()).await?;
-        Ok(boot.clone())
+        greeting.get_or_try_init(|| self.greets()).await.cloned()
     }
 
-    async fn greets(&self) -> Result<String, Refusal> {
+    async fn greets(&self) -> Result<Arc<Greeting>, Refusal> {
         let backends = self.locus.backends()?;
         let by = self.controller("");
         let greeting = backends.hello(by.generation, &by.opening).await;
@@ -117,7 +116,7 @@ impl Opus {
         let by = self.controller(&greeting.boot);
         let left = backends.reconcile(&by, Vec::new()).await;
         match left {
-            Ok(_) => Ok(greeting.boot),
+            Ok(_) => Ok(Arc::new(greeting)),
             Err(undone) => Err(self.unsaid(&undone).await),
         }
     }
@@ -276,9 +275,10 @@ impl Opus {
     /// it is done, and one it never answers for keeps no other waiting:
     /// `unreached` is the last such, and the next round begins after it.
     async fn closes(&self, unreached: &mut Option<RunId>) {
-        let Ok(boot) = self.greeted().await else {
+        let Ok(greeting) = self.greeted().await else {
             return;
         };
+        let boot = greeting.boot.as_str();
         let Ok(backends) = self.locus.backends() else {
             return;
         };
@@ -293,7 +293,7 @@ impl Opus {
             owed.rotate_left(first);
         }
         for of in owed {
-            let closed = match process_of(&of, &boot) {
+            let closed = match process_of(&of, boot) {
                 Some((owner, process)) => backends.close(&owner, process).await,
                 None => Ok(()),
             };
@@ -309,7 +309,7 @@ impl Opus {
                     *unreached = Some(of.id);
                     return;
                 }
-                Err(undone) => self.heard(&boot, &undone).await,
+                Err(undone) => self.heard(boot, &undone).await,
             }
         }
         let unused = self.held.owners().into_iter();
@@ -341,17 +341,18 @@ impl Opus {
         if !self.held.takes_sweep() && erased.is_empty() {
             return true;
         }
-        let (Ok(boot), Ok(backends)) = (self.greeted().await, self.locus.backends()) else {
+        let (Ok(greeting), Ok(backends)) = (self.greeted().await, self.locus.backends()) else {
             return false;
         };
-        let by = self.controller(&boot);
+        let boot = greeting.boot.as_str();
+        let by = self.controller(boot);
         let mut is_clear = true;
         for athanor in erased {
             match backends.remove_disk(&by, &athanor.to_string()).await {
                 Ok(DiskState::Removed) => self.held.is_removed(athanor),
                 Ok(DiskState::Removing) => is_clear = false,
                 Err(undone) => {
-                    self.heard(&boot, &undone).await;
+                    self.heard(boot, &undone).await;
                     is_clear = false;
                 }
             }
@@ -362,7 +363,7 @@ impl Opus {
         let there = match backends.homes(&by).await {
             Ok(there) => there,
             Err(undone) => {
-                self.heard(&boot, &undone).await;
+                self.heard(boot, &undone).await;
                 return false;
             }
         };
@@ -388,7 +389,7 @@ impl Opus {
             match gone {
                 Ok(gone) => is_clear &= gone,
                 Err(undone) => {
-                    self.heard(&boot, &undone).await;
+                    self.heard(boot, &undone).await;
                     is_clear = false;
                 }
             }

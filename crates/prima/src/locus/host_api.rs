@@ -6,7 +6,9 @@
 //!
 //! A call's header is verified before a byte of its body is read. Its body
 //! and its answer are sealed with the attempt's seal key as that half of
-//! that call, so neither opens as anything else.
+//! that call, so neither opens as anything else. The home holds that key too:
+//! a credential's value is in an answer only as the teller sealed it to a key
+//! of the runner's own (`recipient`).
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -211,7 +213,7 @@ impl Half {
 }
 
 impl CallFields {
-    fn fields(&self) -> [Field<'_>; 11] {
+    pub(super) fn fields(&self) -> [Field<'_>; 11] {
         let [athanor, execution, attempt, fence, generation, service] = self.attempt.fields();
         [
             athanor,
@@ -1087,6 +1089,7 @@ mod tests {
                 "standing",
                 "keys",
                 "calls",
+                "recipients",
                 "pre_body_refusals",
                 "body_refusals",
                 "report",

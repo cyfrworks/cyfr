@@ -15,12 +15,11 @@ use prima::teller::{
     TellerRefusal, Variable,
 };
 use sanctum::Custody;
+use sanctum::testing::recipient::seal;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::AbortHandle;
-
-use crate::support::nonce;
 
 /// What the teller has for the credential at `revision`.
 pub fn secret(revision: u64) -> String {
@@ -149,8 +148,8 @@ async fn serves(mut stream: UnixStream, said: Arc<Said>) {
                 (name.clone(), Value::Object(variables.collect()))
             });
             let environment = Value::Object(programs.collect::<Map<_, _>>()).to_string();
-            let sealed = to.seal(environment.as_bytes(), &nonce()).unwrap();
-            says(&mut stream, Answer::Disclosed { sealed }).await;
+            let sealed = seal(values[0].binding.home, &to, environment.as_bytes());
+            says(&mut stream, Answer::Disclosed(sealed)).await;
         }
         Control::Job(Job::Exchange {
             grant: Grant::Refresh { account, .. },

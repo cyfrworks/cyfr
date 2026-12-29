@@ -1994,6 +1994,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
             boot: support::BOOT.to_owned(),
             runner: support::RUNNER.to_owned(),
             member: parent.member.clone(),
+            recipient: cyfr_runner::recipient::Recipient::default(),
         },
         runner.relay.clone(),
         runner.control.clone(),
