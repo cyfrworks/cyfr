@@ -2684,9 +2684,11 @@ def action_key(change):
 
 
 CI_BUILD_MUTANTS = [
-    ("the suites' home image made with a plain docker build", built_otherwise("suites.yml", "stack", run="docker build -t cyfr:ci .")),
+    ("the suites' home image made with a plain docker build", built_otherwise("suites.yml", "home-image", run="docker build -t cyfr:ci .")),
     ("the suites' Locus image made with build-push-action", built_otherwise(
         "suites.yml", "locus", uses="docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc", **{"with": {"file": "Dockerfile.locus"}})),
+    ("the older home's image made with a plain docker build", built_otherwise(
+        "suites.yml", "update-old-home", run="docker build -t cyfr:old .")),
     ("the arm64 Locus image made with docker buildx build", built_otherwise(
         "locus-arm64.yml", "pinned-programs", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
     ("another action that builds an image", lambda workflows, actions: actions.update(

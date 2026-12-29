@@ -7,6 +7,7 @@
 # person had.
 #
 #   tests/update-proof/run.sh [--image IMAGE] [--locus IMAGE]
+#                             [--old COMMIT [--old-image IMAGE] [--old-locus IMAGE]]
 #
 # The old side is what choose.sh chooses: the newest published release whose
 # schema is this tree's, or else the pinned base. Its first
@@ -16,7 +17,9 @@
 # (scripts/image.sh, which makes one image of two trees whose Locus is the
 # same), its scaffold and its release.json by its release scripts, and its
 # `cyfr`. The new side is this tree, made the same way. --image and --locus are this tree's two images where they are built
-# already; the old side has --locus too where its Locus is the same. Each
+# already; the old side has --locus too where its Locus is the same.
+# --old-image and --old-locus are the old side's where they are, built from the
+# commit --old, which has to be the one chosen (plan.sh says it beforehand). Each
 # image is labelled with its release's version, so that no image of the one
 # release is taken for the other's. Nothing signs either release, and each
 # `cyfr` is built to read releases from a folder (cmd/release_proof.go). A
@@ -88,17 +91,21 @@ ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source=tests/update-proof/lib.sh
 . "$HERE/lib.sh"
 
-usage="usage: $0 [--image IMAGE] [--locus IMAGE]"
-GIVEN_IMAGE="" GIVEN_LOCUS=""
+usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--old COMMIT [--old-image IMAGE] [--old-locus IMAGE]]"
+GIVEN_IMAGE="" GIVEN_LOCUS="" GIVEN_OLD="" GIVEN_OLD_IMAGE="" GIVEN_OLD_LOCUS=""
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 64; }
   case "$1" in
     --image) GIVEN_IMAGE="$2" ;;
     --locus) GIVEN_LOCUS="$2" ;;
+    --old) GIVEN_OLD="$2" ;;
+    --old-image) GIVEN_OLD_IMAGE="$2" ;;
+    --old-locus) GIVEN_OLD_LOCUS="$2" ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
   shift 2
 done
+[ -n "$GIVEN_OLD" ] || [ -z "$GIVEN_OLD_IMAGE$GIVEN_OLD_LOCUS" ] || { echo "$usage" >&2; exit 64; }
 
 for name in $(compgen -e); do
   case "$name" in COMPOSE_*) unset "$name" ;; esac
@@ -232,10 +239,6 @@ image_of() {
     fail "the image of $1's tree did not build: $(tail -n 30 "$PROOF/logs/image-$1.log")"
   ok "the image of $1's tree is built, in $((SECONDS - began))s"
 }
-
-# The name scripts/image.sh of the checkout `$1` has for its Locus image,
-# which is one name for two trees whose Locus is made of the same.
-locus_name() { (cd "$1" && scripts/image.sh --undated --tag-only locus); }
 
 # ---------------------------------------------------------------------------
 # The install
@@ -487,13 +490,15 @@ mkdir -m 700 "$PERSON"
 (umask 077 && : >"$SECRETS")
 : >"$PROOF/own-pulls"
 
-published="$(gh release list --repo cyfrworks/cyfr --exclude-drafts --limit 50 --json tagName,publishedAt \
-  -q 'sort_by(.publishedAt) | reverse | .[].tagName')" || missing "gh cannot list the published releases"
+published="$(published_releases)" || missing "gh cannot list the published releases"
 # shellcheck disable=SC2086 # one word each
 choice="$(old_side "$ROOT" HEAD $published)" || fail "the old side could not be chosen"
 read -r OLD_KIND OLD_REF <<<"$(head -n 1 <<<"$choice")"
 echo "update proof: $(sed -n 2p <<<"$choice")"
 [ "$OLD_KIND" = base ] || OLD_REF="refs/tags/$OLD_REF"
+if [ -n "$GIVEN_OLD" ]; then
+  why="$(given_is_chosen "$GIVEN_OLD" "$(git -C "$ROOT" rev-parse "$OLD_REF^{commit}")")" || fail "$why"
+fi
 git -C "$ROOT" worktree add -q --detach "$OLD_TREE" "$OLD_REF" || fail "no worktree of $OLD_REF"
 
 tree_layout "$OLD_TREE"
@@ -511,7 +516,8 @@ if [ "$(locus_name "$OLD_TREE")" = "$(locus_name "$ROOT")" ]; then
   old_locus="$new_locus"
   ok "one Locus image for both, whose trees have the same, in $((SECONDS - began))s"
 else
-  old_locus="$(cd "$OLD_TREE" && scripts/image.sh --undated locus)" || fail "the old side's Locus image did not build"
+  old_locus="$GIVEN_OLD_LOCUS"
+  [ -n "$old_locus" ] || old_locus="$(cd "$OLD_TREE" && scripts/image.sh --undated locus)" || fail "the old side's Locus image did not build"
   ok "each side's Locus image, in $((SECONDS - began))s"
 fi
 sweep_dead_runs
@@ -519,9 +525,12 @@ if [ -z "$GIVEN_IMAGE" ]; then
   image_of new "$ROOT"
   GIVEN_IMAGE="$RUN:new"
 fi
-image_of old "$OLD_TREE"
+if [ -z "$GIVEN_OLD_IMAGE" ]; then
+  image_of old "$OLD_TREE"
+  GIVEN_OLD_IMAGE="$RUN:old"
+fi
 NET="$(free_net "$(network_subnets) $(ip -4 route 2>/dev/null || true)")" || missing "$NET"
-makes_release old "$OLD_TREE" "$OLD_VERSION" "$RUN:old" "$old_locus" "$OLD_CYFR"
+makes_release old "$OLD_TREE" "$OLD_VERSION" "$GIVEN_OLD_IMAGE" "$old_locus" "$OLD_CYFR"
 old_schema="$SIDE_SCHEMA" old_says="$SIDE_SAYS"
 makes_release new "$ROOT" "$NEW_VERSION" "$GIVEN_IMAGE" "$new_locus" "$NEW_CYFR"
 NEW_IMAGES=("${SIDE_IMAGES[@]}")

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# Load an image this run built once, in a job of suites.yml that built it by
+# .github/actions/image-build and set it out as the artifact
+# image-<image>-<architecture>, a `docker save` that zstd compressed. The
+# caller checks the repository out first and needs that job.
+name: An image this run built
+description: Download an image a job of this run built and load it under its tag
+inputs:
+  image:
+    description: "'cyfr' (this tree's home, cyfr:ci), 'cyfr-old' (an older home, cyfr:old) or 'locus-old' (its Locus, cyfr-locus:old)"
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Fetch the image
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: image-${{ inputs.image }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+        path: ${{ runner.temp }}/image-${{ inputs.image }}
+    - name: Load the image, and check that it has its tag
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        set -euo pipefail
+        case "$IMAGE" in
+          cyfr) tag=cyfr:ci ;;
+          cyfr-old) tag=cyfr:old ;;
+          locus-old) tag=cyfr-locus:old ;;
+          *) echo "::error::built-image has no image '$IMAGE'"; exit 1 ;;
+        esac
+        zstd -dc "$RUNNER_TEMP/image-$IMAGE/image.tar.zst" | docker load
+        docker image inspect --format '{{.Id}}' "$tag"
+        rm -r "$RUNNER_TEMP/image-$IMAGE"

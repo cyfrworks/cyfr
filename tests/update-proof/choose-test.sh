@@ -7,8 +7,8 @@
 # release that shares head's schema, the pinned base when none does, the first
 # commit after it when a migration came since, and no old side by a pin that
 # does not hold. This checkout itself comes first: every folder of migrations it
-# opens a home with is there and digested, and the pin it carries holds for its
-# head.
+# opens a home with is there and digested, the pin it carries holds for its
+# head, and plan.sh says of it what run.sh takes images by.
 #
 # Usage: bash tests/update-proof/choose-test.sh
 # UPDATE_PROOF_MAIN names main where it is not origin/main. It needs the
@@ -50,6 +50,29 @@ if git -C "$ROOT" rev-parse -q --verify "$main^{commit}" >/dev/null; then
 else
   check "main is here to hold the pinned base to" "no $main" "$main"
 fi
+
+# plan.sh on this checkout, with no release published and a Docker that says its
+# platform alone: the old side is what old_side says it is.
+mkdir -p "$scratch/bin"
+printf '#!/bin/sh\n' >"$scratch/bin/gh"
+printf '#!/bin/sh\n[ "$1" = version ] && echo linux/amd64\n' >"$scratch/bin/docker"
+chmod +x "$scratch/bin/gh" "$scratch/bin/docker"
+planned=$(PATH="$scratch/bin:$PATH" bash "$HERE/plan.sh" 2>"$scratch/why")
+old=$(git -C "$ROOT" rev-parse "$(old_side "$ROOT" HEAD | sed -n 's/^base //p')^{commit}")
+check "the plan names the old side's commit" "$(sed -n 1p <<<"$planned")" "old=$old"
+check "and whether its Locus is this tree's" "$(sed -n 2p <<<"$planned" | grep -cxE 'same_locus=(true|false)')" 1
+check "and nothing else" "$(wc -l <<<"$planned")" 2
+check "and says why" "$(cut -d, -f1 "$scratch/why")" "the old side is ${old:0:12}"
+check "it leaves no worktree" "$(git -C "$ROOT" worktree list | grep -c cyfr-update-plan)" 0
+printf '#!/bin/sh\nexit 1\n' >"$scratch/bin/gh"
+check "without the published releases there is no plan" "$(PATH="$scratch/bin:$PATH" bash "$HERE/plan.sh" 2>/dev/null || echo "exit $?")" "exit 1"
+
+check "images of the commit chosen are the old side's" "$(given_is_chosen "$old" "$old")" ""
+check "and those of another are not" "$(given_is_chosen "$main" "$old" || echo refused)" \
+  "the old side's images were built from $main, and the old side is $old"$'\n'refused
+for given in --old-image --old-locus; do
+  check "$given says of which commit it is" "$(bash "$HERE/run.sh" "$given" an-image 2>/dev/null; echo $?)" 64
+done
 
 # ---------------------------------------------------------------------------
 # A scratch repository

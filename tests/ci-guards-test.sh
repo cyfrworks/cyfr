@@ -9,11 +9,12 @@
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
 # scripts/release.sh's use of the seed guard and its proof that HEAD is
-# green (against a stand-in gh, through jq), for the cases of a person's
-# machine, each of which suites.yml runs once (it reads the workflows through
-# PyYAML), for what lets a check pass in every workflow (a trivy scan's pin and
-# inputs, continue-on-error, the npm audit's lockfiles), for the image
-# builds' layer cache (one workflow writes it and a package, release.yml's
+# green (against a stand-in gh, through jq), for what several machines share,
+# each part of which one of them runs: the cases of a person's machine, the
+# workspace's crates and the runner's checks (it reads the workflows through
+# PyYAML), for the jobs of suites.yml that others need, for what lets a check
+# pass in every workflow (a trivy scan's pin and inputs, continue-on-error,
+# the npm audit's lockfiles), for the image builds' layer cache (one workflow writes it and a package, release.yml's
 # publishing aside), and for the run prefix the proof scripts name what
 # they make under.
 # Each case builds its own scratch git repository and runs the scripts there
@@ -449,69 +450,234 @@ GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT="$scratch/output" bash "$world_chec
 code=$?
 if [ "$code" -eq 64 ] && [ ! -e "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
 
-# --- a person's machine ---
+# --- what several machines share: a person's machine ---
 
-# machine_cases WORKFLOW VM: the job backends-machine runs VM once without
-# names, which runs CASES but APART's, and otherwise by name, each name one of
-# APART's, so each case of CASES runs in exactly one step; neither the job, but
-# for its suite's word, nor a step of them carries an if, and no step a
-# continue-on-error, so every run of the suite runs them all.
+# machine_cases WORKFLOW VM: the job backends-machine runs VM in one step, by
+# the cases each leg of its matrix names, and each case of CASES is in exactly
+# one leg, once; neither the job, but for its suite's word, nor the step
+# carries an if, no step a continue-on-error, and the matrix leaves no leg out
+# and is the legs alone, so every run of the suite runs them all.
 machine_cases() {
   python3 -I - "$1" "$2" <<'PY'
 import ast, sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["backends-machine"]
-tuples = {n.targets[0].id: [e.id for e in n.value.elts] for n in ast.parse(open(sys.argv[2]).read()).body
-          if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id in ("CASES", "APART")}
-cases, apart = tuples["CASES"], tuples["APART"]
+cases = next([e.id for e in n.value.elts] for n in ast.parse(open(sys.argv[2]).read()).body
+             if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "CASES")
 if job.get("if") != "contains(format(' {0} ', inputs.suites), ' backends ')":
     print(f"backends-machine runs on a condition: {job.get('if')}")
-steps, runs = [s for s in job["steps"] if "vm.py" in s.get("run", "")], []
+steps = [s for s in job["steps"] if "vm.py" in s.get("run", "")]
+if len(steps) != 1:
+    print(f"backends-machine runs vm.py in {len(steps)} steps, not one")
 for step in steps:
-    words = step["run"].split()
-    if words[:3] != ["python3", "tests/locus-backends-image/vm.py", "cyfr-locus:ci"]:
-        print(f"backends-machine runs vm.py as {step['run']!r}")
-    runs.append(words[3:])
+    if step["run"].strip() != "python3 tests/locus-backends-image/vm.py cyfr-locus:ci ${{ matrix.cases }}":
+        print(f"backends-machine runs vm.py as {step['run'].strip()!r}")
     for key in ("if", "continue-on-error"):
         if key in step:
             print(f"backends-machine's step '{step['name']}' carries {key}: {step[key]}")
-if runs.count([]) != 1:
-    print(f"backends-machine runs vm.py without names in {runs.count([])} steps, not one")
-for name in sorted(set(apart) - set(cases)):
-    print(f"APART names {name}, which CASES does not hold")
-count = {c: 0 for c in cases}
-for names in runs:
-    for name in names or [c for c in cases if c not in apart]:
-        count[name] = count.get(name, 0) + 1
+matrix = job["strategy"]["matrix"]
+if set(matrix) != {"include"}:
+    print(f"backends-machine's matrix is of {', '.join(sorted(matrix))}, not its legs alone")
+legs = [str(leg.get("cases") or "").split() for leg in matrix.get("include", [])]
+# With no name vm.py runs every case.
+if not all(legs):
+    print("a leg of backends-machine names no case")
+named = [name for leg in legs for name in leg]
 for name in cases:
-    if count[name] != 1:
-        print(f"the case {name} runs in {count[name]} steps, not one")
-for name in sorted(set(count) - set(cases)):
+    if named.count(name) != 1:
+        print(f"the case {name} runs in {named.count(name)} legs, not one")
+for name in sorted(set(named) - set(cases)):
     print(f"backends-machine names {name}, which CASES does not hold")
 PY
 }
-label="suites.yml: each case of a person's machine runs in one step"
+# planted FILE OLD NEW: FILE with its one OLD made NEW, `\n` in either a new
+# line and `\x7c` a `|`, which parts the columns of the tables below.
+planted() {
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+old, new = (it.replace("\\n", "\n").replace("\\x7c", "|") for it in sys.argv[2:])
+assert s.count(old) == 1, (s.count(old), old)
+print(s.replace(old, new), end="")
+PY
+}
+label="suites.yml: each case of a person's machine runs in one leg"
 suites="$root/.github/workflows/suites.yml" vm="$root/tests/locus-backends-image/vm.py"
 machine_cases "$suites" "$vm" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
 while IFS='|' read -r kind old new want; do
   label="suites.yml: the person's machine check refuses $kind ($want)"
-  python3 -I - "$suites" "$old" "$new" > "$scratch/planted.yml" <<'PY'
-import sys
-s = open(sys.argv[1]).read()
-old, new = sys.argv[2].replace("\\n", "\n"), sys.argv[3].replace("\\n", "\n")
-assert s.count(old) == 1, (s.count(old), old)
-print(s.replace(old, new), end="")
-PY
+  planted "$suites" "$old" "$new" > "$scratch/planted.yml"
   machine_cases "$scratch/planted.yml" "$vm" > "$scratch/out" 2> "$scratch/err"
   code=$?
   if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a case in no step|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci\n|the case measurements runs in 0 steps, not one
-a case in two steps|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci measurements keeper_lost\n|the case keeper_lost runs in 2 steps, not one
-a case that is none|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci measurements planted\n|backends-machine names planted, which CASES does not hold
-no default run|vm.py cyfr-locus:ci\n|vm.py cyfr-locus:ci keeper_lost\n|backends-machine runs vm.py without names in 0 steps, not one
-a step that may fail|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci measurements\n        continue-on-error: true\n|backends-machine's step 'Test a person's machine measurements' carries continue-on-error: True
+a case in no leg| keeper_stopped measurements\n| keeper_stopped\n|the case measurements runs in 0 legs, not one
+the boot in no leg|cases: machine_boots |cases: |the case machine_boots runs in 0 legs, not one
+a case in two legs| keeper_stopped measurements\n| keeper_stopped measurements vmm_killed\n|the case vmm_killed runs in 2 legs, not one
+a case twice in one leg| keeper_stopped measurements\n| keeper_stopped measurements measurements\n|the case measurements runs in 2 legs, not one
+a case that is none| keeper_stopped measurements\n| keeper_stopped measurements planted\n|backends-machine names planted, which CASES does not hold
+a leg of no case|cases: guard_lost_at_start keeper_lost keeper_stopped measurements\n|cases:\n|a leg of backends-machine names no case
+a step that names its own cases|vm.py cyfr-locus:ci ${{ matrix.cases }}\n|vm.py cyfr-locus:ci keeper_lost\n|backends-machine runs vm.py as 'python3 tests/locus-backends-image/vm.py cyfr-locus:ci keeper_lost'
+a leg left out|        include:\n          - of: its boot|        exclude:\n          - of: its sleep\n        include:\n          - of: its boot|backends-machine's matrix is of exclude, include, not its legs alone
+a step that may fail|vm.py cyfr-locus:ci ${{ matrix.cases }}\n|vm.py cyfr-locus:ci ${{ matrix.cases }}\n        continue-on-error: true\n|backends-machine's step 'Test a person's machine' carries continue-on-error: True
+a step that may be passed over|vm.py cyfr-locus:ci ${{ matrix.cases }}\n|vm.py cyfr-locus:ci ${{ matrix.cases }}\n        if: matrix.runs\n|backends-machine's step 'Test a person's machine' carries if: matrix.runs
+CASES
+
+# --- the workspace's crates and the runner's checks ---
+
+# crate_shards ROOT WORKFLOW_DIR: each package of ROOT's Cargo.toml is in one
+# shard of scripts/ci/crate-shard.sh and each name there is a package's; and
+# suites.yml's workspace-tests, by --workspace, and fast-product.yml's crates,
+# by the packages the change selects, each run every shard, in one step that
+# nothing passes over.
+crate_shards() {
+  python3 -I - "$1" "$2" <<'PY'
+import os, subprocess, sys, tomllib, yaml
+root, workflows = sys.argv[1:]
+load = lambda *path: tomllib.load(open(os.path.join(*path), "rb"))
+packages = [load(root, member, "Cargo.toml")["package"]["name"] for member in load(root, "Cargo.toml")["workspace"]["members"]]
+SHARDS = ["first", "second"]
+script = os.path.join(root, "scripts/ci/crate-shard.sh")
+held = [name for shard in SHARDS
+        for name in subprocess.run([script, "--list", shard], check=True, capture_output=True, text=True).stdout.split()]
+for name in packages:
+    if held.count(name) != 1:
+        print(f"the package {name} is in {held.count(name)} shards, not one")
+for name in sorted(set(held) - set(packages)):
+    print(f"a shard holds {name}, which is no package of the workspace")
+SELECTED = "needs.classify.outputs.packages != ''"
+for file, name, job_if, step_if, options in (
+    ("suites.yml", "workspace-tests", "contains(format(' {0} ', inputs.suites), ' workspace ')", None, "--workspace"),
+    ("fast-product.yml", "crates", None, SELECTED, "${{ steps.crates.outputs.options }}"),
+):
+    job = yaml.safe_load(open(os.path.join(workflows, file)))["jobs"][name]
+    if job.get("if") != job_if:
+        print(f"{file} {name} runs on a condition: {job.get('if')}")
+    if job["strategy"]["matrix"] != {"shard": SHARDS}:
+        print(f"{file} {name} runs on {job['strategy']['matrix']}, not on each shard once")
+    steps = [s for s in job["steps"] if "crate-shard.sh" in s.get("run", "")]
+    want = "scripts/ci/crate-shard.sh ${{ matrix.shard }} " + options
+    if [s["run"].strip() for s in steps] != [want]:
+        print(f"{file} {name} tests by {[s['run'].strip() for s in steps]}, not by {want}")
+    for step in steps:
+        if step.get("if") != step_if or "continue-on-error" in step:
+            print(f"{file} {name}'s step '{step['name']}' may be passed over or fail")
+PY
+}
+# shard_tree: a tree of what crate_shards reads, copied from this one.
+shard_tree() {
+  rm -rf "$scratch/shards" && mkdir -p "$scratch/shards/scripts/ci" "$scratch/shards/workflows"
+  cp "$root/Cargo.toml" "$scratch/shards/"
+  (cd "$root" && cp --parents contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/*/Cargo.toml "$scratch/shards/")
+  cp "$root/scripts/ci/crate-shard.sh" "$scratch/shards/scripts/ci/"
+  cp "$root/.github/workflows/suites.yml" "$root/.github/workflows/fast-product.yml" "$scratch/shards/workflows/"
+}
+label="crate-shard.sh: each package of the workspace is tested on one machine of the two"
+crate_shards "$root" "$root/.github/workflows" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+while IFS='|' read -r kind file old new want; do
+  label="crate-shard.sh: the shards' check refuses $kind ($want)"
+  shard_tree
+  planted "$scratch/shards/$file" "$old" "$new" > "$scratch/planted" && cat "$scratch/planted" > "$scratch/shards/$file"
+  crate_shards "$scratch/shards" "$scratch/shards/workflows" > "$scratch/out" 2> "$scratch/err"
+  code=$?
+  if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+done <<'CASES'
+a package in no shard|scripts/ci/crate-shard.sh| emissary opus | emissary |the package opus is in 0 shards, not one
+a package in both|scripts/ci/crate-shard.sh| emissary opus | emissary opus cyfrd |the package cyfrd is in 2 shards, not one
+a name that is no package's|scripts/ci/crate-shard.sh| emissary opus | emissary opus planted |a shard holds planted, which is no package of the workspace
+a new package that nobody placed|crates/prima/Cargo.toml|name = "prima"|name = "prima-two"|the package prima-two is in 0 shards, not one
+a suite of one shard|workflows/suites.yml|shard: [first, second]|shard: [first]|suites.yml workspace-tests runs on {'shard': ['first']}, not on each shard once
+a fast lane of one shard|workflows/fast-product.yml|shard: [first, second]|shard: [second]|fast-product.yml crates runs on {'shard': ['second']}, not on each shard once
+a suite of fewer packages|workflows/suites.yml|{{ matrix.shard }} --workspace\n|{{ matrix.shard }} -p opus\n|suites.yml workspace-tests tests by ['scripts/ci/crate-shard.sh ${{ matrix.shard }} -p opus'], not by scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace
+a shard that may fail|workflows/suites.yml|{{ matrix.shard }} --workspace\n|{{ matrix.shard }} --workspace\n        continue-on-error: true\n|suites.yml workspace-tests's step 'Test this shard's crates' may be passed over or fail
+CASES
+
+# What Cargo hands the script runs where its package is of the shard, says
+# whose it is where not, and is refused where it is no shard's.
+shard_runs() { CARGO_PKG_NAME=$2 run "$root/scripts/ci/crate-shard.sh" --run "$1" sh -c 'echo ran "$@"; exit 7' - an-argument; }
+label="crate-shard.sh: a program of the shard runs, with its arguments and its own status"
+shard_runs first opus
+if [ "$code" -eq 7 ] && [ "$(cat "$scratch/out")" = 'ran an-argument' ]; then pass "$label"; else fail "$label"; fi
+label="crate-shard.sh: a program of the other shard does not, and is said to be the other's"
+shard_runs second opus
+if [ "$code" -eq 0 ] && [ "$(cat "$scratch/out")" = 'opus is of the other shard' ]; then pass "$label"; else fail "$label"; fi
+label="crate-shard.sh: a program of no shard is refused"
+shard_runs first planted
+check refused 'planted is in no shard'
+
+# runner_parts WORKFLOW: the legs of suites.yml's job runner are together what
+# scripts/runner.sh's check is, each part in one leg.
+runner_parts() {
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["runner"]
+if job.get("if") != "contains(format(' {0} ', inputs.suites), ' runner ')":
+    print(f"runner runs on a condition: {job.get('if')}")
+if set(job["strategy"]["matrix"]) != {"include"}:
+    print("runner's matrix is not its legs alone")
+parts = sorted(part for leg in job["strategy"]["matrix"]["include"] for part in leg["parts"].split())
+if parts != ["lint", "single", "test"]:
+    print(f"runner's legs run {', '.join(parts)}, not each of lint, single and test once")
+steps = [s for s in job["steps"] if "scripts/runner.sh" in s.get("run", "")]
+if len(steps) != 1 or steps[0].get("env") != {"PARTS": "${{ matrix.parts }}"} or {"if", "continue-on-error"} & set(steps[0]):
+    print("runner does not run its leg's parts in one step that nothing passes over")
+PY
+}
+label="suites.yml: each of the runner's checks runs in one leg"
+runner_parts "$suites" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+while IFS='|' read -r kind old new want; do
+  label="suites.yml: the runner's check refuses $kind ($want)"
+  planted "$suites" "$old" "$new" > "$scratch/planted.yml"
+  runner_parts "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
+  code=$?
+  if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+done <<'CASES'
+a part in no leg|parts: lint single\n|parts: lint\n|runner's legs run lint, test, not each of lint, single and test once
+a part that may fail|          PARTS: ${{ matrix.parts }}\n|          PARTS: ${{ matrix.parts }}\n        continue-on-error: true\n|runner does not run its leg's parts in one step that nothing passes over
+CASES
+
+# --- the jobs others need ---
+
+# needed_run WORKFLOW: a job that is passed over has those that need it passed
+# over too, and a run whose jobs were passed over is green. So each word that
+# starts a job starts every job it needs, and none of them has a condition but
+# such words.
+needed_run() {
+  python3 -I - "$1" <<'PY'
+import re, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+WORD = re.compile(r"contains\(format\(' \{0\} ', inputs\.suites\), ' ([a-z-]+) '\)")
+words = {}
+for name, job in jobs.items():
+    each = [WORD.fullmatch(part) for part in str(job.get("if")).split(" || ")]
+    if not all(each):
+        print(f"{name} runs on {job.get('if')}, which is not its suites' words alone")
+    words[name] = {found[1] for found in each if found}
+for name, job in jobs.items():
+    needs = job.get("needs") or []
+    for needed in [needs] if isinstance(needs, str) else needs:
+        for word in sorted(words[name] - words[needed]):
+            print(f"{name} runs by '{word}', and {needed}, which it needs, does not")
+PY
+}
+label="suites.yml: a word that starts a job starts every job it needs"
+needed_run "$suites" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+while IFS='|' read -r kind old new want; do
+  label="suites.yml: the check of what is needed refuses $kind ($want)"
+  planted "$suites" "$old" "$new" > "$scratch/planted.yml"
+  needed_run "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
+  code=$?
+  if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+done <<'CASES'
+a suite that does not start the home's image|, ' compose ') \x7c\x7c contains|, ' composed ') \x7c\x7c contains|compose-core-a runs by 'compose', and home-image, which it needs, does not
+a needed job that may be passed over|  update-plan:\n    name: An older home, chosen\n    if: contains(|  update-plan:\n    name: An older home, chosen\n    if: github.ref == 'refs/heads/main' && contains(|update runs by 'update', and update-plan, which it needs, does not
 CASES
 
 # --- what lets a check pass ---
