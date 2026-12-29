@@ -33,7 +33,7 @@
 
 | Property | Value |
 |---|---|
-| Path | `crates/cyfrd`: `main.rs`, `description`, `opening`, `wiring`, `scope`, `listen`, `status`, `admin`, `gen/roster.rs` |
+| Path | `crates/cyfrd`: `main.rs`, `description`, `opening`, `wiring`, `scope`, `listen`, `locus`, `status`, `admin`, `gen/roster.rs` |
 | Binary | `cyfrd`, static, no shared libraries. Embedded: the browser host's content-hashed static assets, `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) ([Prism](prism.md) §2), and the catalog digest that `contracts-gen` writes |
 | May depend on | Every shipped workspace crate except `teller`, and none of the development-only ones (`contracts-gen`, `workspace-check`, `cyfr-fixture`; [Architecture](../ARCHITECTURE.md) §2.2); `tokio`, `rustix`, `tracing` |
 | Unsafe | `#![forbid(unsafe_code)]` |
@@ -77,7 +77,7 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `listeners` | Any combination of `loopback`, `proxy`, `tunnel` (requiring 64-lowercase-hex `secret` whenever present), and `home`, each with its address or descriptor and served hostnames |
 | `trusted_proxies` | Trusted upstream proxy addresses (for `proxy` listeners only) |
 | `teller` | Path to Teller's socket (Teller's directory is never named here because `cyfrd` has no use for it) |
-| `locus` | Addresses and keys for this home's Locus roles, or absent (a home without Locus still opens, and refuses runs, builds, and programs) |
+| `locus` | The runtime's address and service, the file that names whom the home takes for its Locus, the secret the two know each other by, and optionally the builds and backends roles' addresses and keys; or absent (a home without Locus still opens, and refuses runs, builds, and programs) |
 | `directory`, `directory_roots`, `account_poll_ms`, `account_freshness_ms` | Account directory address, optional pinned PEM root certificates for it, and optional shorten-only poll/freshness bounds (`2–300 s`, `10–86,400 s`, `freshness >= 3 × poll`, `hosted: false`) |
 | `prism`, `seed` | Built Prism static asset directory and shipped seed entries directory |
 | `telegram_api`, `discord_api`, `discord_gateway`, `whatsapp_api`, `chat_socket_roots`, `status_fd` | Optional chat API/Gateway base URL overrides, optional PEM root certificates for the dedicated chat-socket TLS client alone (`hosted: false`), and optional status pipe descriptor number (default `5` when hosted) |
@@ -221,7 +221,7 @@ All workspace crates wire together in one straight-line function (~1 page) match
 fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Home {
     let quota   = base.quota();
     let custody = Custody::new(&d.teller);
-    let locus   = Arc::new(LocusClient::new(d.locus.as_ref()));
+    let locus   = Arc::new(LocusClient::new(d.locus));          // its `LocusDial` is `locus::Dial` (§4.10)
     let (sending, receiving) = mailbox();                       // the two halves of `Handlers`
 
     let sanctum = Arc::new(base.open(Ports {
@@ -281,12 +281,22 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 | Case | Behavior |
 |---|---|
 | Teller is not up yet | Step 4 waits `10 s`, then exits `75` |
-| Locus is not up | Home opens normally; runs wait or refuse as Opus dictates |
+| Locus is not up | Home opens normally and dials until it is; runs refuse meanwhile |
+| Locus restarts | The home is on it again within seconds; what it no longer runs ends as `runner_exited` |
 | Account directory is unreachable | Home opens normally; Sign-in freshness rules apply |
 | Disk is full at opening | If migrations are due, exits `78` naming the space required; with none due, opens in `Depleted` state |
 | `SIGTERM` received twice | Second signal skips the remaining drain and settles immediately |
 | Started twice by mistake | Second instance finds the OS lock held by a live process and exits `75` |
 | New release opens the file, then old release opens it | Older release encounters an unknown migration and exits `78` |
+
+### 4.10 The way to Locus
+
+`locus.rs` implements `opus::ports::LocusDial`, the home's one connection to its Locus's runtime ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
+
+- **Pinned.** The file `identities` names (`locus_homes.json`) says each Locus's Ed25519 key. It is read at every dial, since a Locus writes it as it starts; without it nothing is dialed. A certificate is taken only for a key that is named. Its names, dates, and issuer mean nothing and are not read.
+- **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/5`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
+- **Fresh.** No session is resumed and no early data is sent. The hello is made over the bytes TLS exports for this connection, and is worth nothing on another.
+- **Said once.** Why no Locus is reached goes to standard error when it changes, not at every dial.
 
 ## 5. Security rules
 
@@ -306,6 +316,7 @@ Every change to `cyfrd` must maintain six security invariants:
 | Check | Budget | How |
 |---|---|---|
 | Description: every accepted and refused case of `host_control.json` | < 1 s | Pure unit tests |
+| Whom the home takes for its Locus: a pinned key, another, a copied certificate without its key, another scheme or protocol, TLS 1.2, no identities | < 1 s | A TLS server in the test's own process |
 | `Scope`: restart limits, escalation, close order, effect outliving its caller | < 1 s | Paused-time tests |
 | Next wake and idle detection | < 1 s | Pure unit tests |
 | Opening order | < 10 s | Temporary home folder with `testkit` components recording when each step touched them; each step fails once to prove nothing after it ran |

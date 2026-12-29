@@ -35,7 +35,7 @@ pub struct Unread;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
+struct Said {
     v: u64,
     loci: BTreeMap<String, Locus>,
 }
@@ -57,15 +57,15 @@ impl Identities {
     pub fn read(text: &[u8]) -> Result<Self, Unread> {
         // A name given twice is refused before it is read as any document.
         json::read(text).map_err(|_| Unread)?;
-        let file: File = serde_json::from_slice(text).map_err(|_| Unread)?;
-        if file.v != VERSION || !(1..=MAX_LOCI).contains(&file.loci.len()) {
+        let said: Said = serde_json::from_slice(text).map_err(|_| Unread)?;
+        if said.v != VERSION || !(1..=MAX_LOCI).contains(&said.loci.len()) {
             return Err(Unread);
         }
         let key = |(name, locus): (String, Locus)| {
             let key = b64::decode_url(&locus.tls_key).filter(|_| is_name(&name))?;
             Some((name, key.try_into().ok()?))
         };
-        let loci = file.loci.into_iter().map(key);
+        let loci = said.loci.into_iter().map(key);
         loci.collect::<Option<_>>().map(Self).ok_or(Unread)
     }
 

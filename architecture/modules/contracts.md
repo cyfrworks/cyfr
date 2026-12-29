@@ -277,6 +277,8 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `teller_wire.json` | Teller jobs, answers, and every refusal | Rust (two processes) |
 | `teller_intake.json` | HPKE sealing of a typed secret, for every kind a person can enter | TypeScript (the browser kernel), Rust (`prism-host`, Teller) |
 | `host_control.json` | Home descriptions, status lines, and exit codes | Go, Rust |
+| `locus_stream.json` | The one stream between a home and its Locus's runtime: frames, hello, welcome and refusals, fencing, credit, bounds, timers, and what each end asks | Rust (`prima`, `opus`), Go (`apps/locus/keeper`) |
+| `locus_homes.json` | The file a Locus knows a home by, its own identity, and the public file a home takes its Locus's key from | Rust (`prima`), Go (`apps/locus/keeper`, `apps/codex`, `enterprise`) |
 | `frame_policy.json` | The two browser content policies Emissary serves verbatim: the kernel document's, and the application frame's sandbox and policy ([emissary.md](emissary.md) §4.5) | Rust, TypeScript |
 
 The four `canvas_` vectors are specified in [canvas.md](canvas.md) §7. Browser sign-in stays pinned by `sign_in.json`.
