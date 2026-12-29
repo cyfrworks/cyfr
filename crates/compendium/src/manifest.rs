@@ -915,6 +915,7 @@ mod tests {
             "r:local.http",
             "r:local.openai",
             "r:local.openrouter",
+            "s:local.cyfr",
             "t:local.canvas",
             "t:local.kanban",
             "t:local.overview",
