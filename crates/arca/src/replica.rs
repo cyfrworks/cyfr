@@ -499,6 +499,14 @@ fn claims_once(
         // One that is new has nothing to have back. Of any other what is not here
         // is there, or is lost.
         let pulls = right != Right::Owns || !has_file && !record.fresh;
+        if right != Right::Owns {
+            // What was put back here, and declared, is not written over by what
+            // another node hands on: whoever did both decides between the two.
+            let here = open::seen(&path, open::site(&path), names, terms, |_| Ok(()))?;
+            if here.is_some_and(|here| here.marker.is_some()) {
+                return Err(OpenError::RestoreDeclared);
+            }
+        }
         if pulls {
             // Nothing here is written over with less than was served.
             below(Some(record.generation))?;

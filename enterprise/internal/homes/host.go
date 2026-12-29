@@ -69,8 +69,11 @@ type Islands interface {
 	Begin(store.Home)
 	End(store.Home)
 	// Kept is the folder of what the programs of a home that is closed keep,
-	// once nothing can change it, or nothing where it has none.
+	// once nothing can change it, or nothing where it has none. Keeps is whether
+	// there is anything in it: now, whatever the home does, or of one that is
+	// closed, once nothing can change it.
 	Kept(context.Context, store.Home) (string, error)
+	Keeps(ctx context.Context, home store.Home, closed bool) (bool, error)
 }
 
 // Group is the object storage of the hosting group, in which a home may be kept
@@ -83,6 +86,8 @@ type Group interface {
 	Relay(home, socket string, user, group int) (io.Closer, error)
 	// Claim is whose the home is by it, or nil where nobody claimed it.
 	Claim(ctx context.Context, home string) (*replica.Claim, string, error)
+	// Settled is whether the storage has all there is of a home by its claim.
+	Settled(*replica.Claim) bool
 	// Forget takes all there is of a home of this node's away.
 	Forget(ctx context.Context, home string) error
 }
@@ -333,7 +338,7 @@ func (h *Host) relays(row store.Home) (ends func(), err error) {
 }
 
 // Stored is what object storage has of the home: whether anybody claimed it
-// there, and whether a whole copy of it is there.
+// there, whether a whole copy of it is there, and whether that is all of it.
 func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error) {
 	if h.Group == nil {
 		return is, errNoGroup
@@ -345,7 +350,7 @@ func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error
 	if err != nil || claim == nil {
 		return is, err
 	}
-	return Stored{Claimed: true, Copied: claim.Base != nil}, nil
+	return Stored{Claimed: true, Copied: claim.Base != nil, Settled: h.Group.Settled(claim)}, nil
 }
 
 // Teller starts the home's teller, as its own user.
@@ -466,17 +471,24 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 		_ = tell.Close()
 	}()
 	_ = theirs.Close()
+	return answered(ctx, "`cyfrd admin "+what+"`", program, tell, answer, mostAnswer)
+}
+
+// answered is what the program answers, of most bytes at the most, once it has
+// done the one thing it was started for and nothing of it is left. tell is what
+// it is told by, and answer what it answers by, each this process's end.
+func answered(ctx context.Context, what string, program Program, tell, answer *os.File, most int) ([]byte, error) {
 	type heard struct {
 		said []byte
 		err  error
 	}
 	read := make(chan heard, 1)
 	go func() {
-		said, err := io.ReadAll(io.LimitReader(answer, mostAnswer+1))
-		if err == nil && len(said) > mostAnswer {
+		said, err := io.ReadAll(io.LimitReader(answer, int64(most)+1))
+		if err == nil && len(said) > most {
 			// It may say all it has to, and end, and is not listened to.
 			_, err = io.Copy(io.Discard, answer)
-			err = errors.Join(fmt.Errorf("`cyfrd admin %s` answered with more than %d bytes", what, mostAnswer), err)
+			err = errors.Join(fmt.Errorf("%s answered with more than %d bytes", what, most), err)
 		}
 		read <- heard{said, err}
 	}()
@@ -489,7 +501,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 		<-program.Ended()
 		// It may have been done by then all the same.
 		if program.Exit() != (control.Exit{}) {
-			return nil, errors.Join(fmt.Errorf("`cyfrd admin %s` was ended: %w", what, context.Cause(ctx)), program.Left())
+			return nil, errors.Join(fmt.Errorf("%s was ended: %w", what, context.Cause(ctx)), program.Left())
 		}
 	}
 	if left := program.Left(); left != nil {
@@ -499,7 +511,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	_ = answer.SetReadDeadline(time.Now().Add(lastSaidWithin))
 	answered := <-read
 	if exit := program.Exit(); exit != (control.Exit{}) {
-		return nil, fmt.Errorf("`cyfrd admin %s` ended %s%s", what, exit, quoted(program.Said()))
+		return nil, fmt.Errorf("%s ended %s%s", what, exit, quoted(program.Said()))
 	}
 	// Half of an answer may read as another.
 	return answered.said, answered.err

@@ -685,14 +685,14 @@ type once struct {
 	failed map[string]bool
 }
 
-func (o *once) Closed(id string, said store.Said) error {
+func (o *once) Closed(id string, to store.State, said store.Said) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if !o.failed[id] {
 		o.failed[id] = true
 		return errors.New("the disk is full")
 	}
-	return o.Rows.Closed(id, said)
+	return o.Rows.Closed(id, to, said)
 }
 
 // A home that only its operator opens is that for the next node too, whatever

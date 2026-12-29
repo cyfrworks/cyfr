@@ -37,10 +37,15 @@ type Rows interface {
 	// that, and Opened of one that is open, and has run it if there was one.
 	Declared(id string) error
 	Opened(id, activation string) error
-	Closed(id string, said store.Said) error
+	// Closed is of one of which nothing runs any more, and that is in the state
+	// to by that: closed, or moving where it was to arrive.
+	Closed(id string, to store.State, said store.Said) error
 	// Replicate is of a home that is kept in object storage as well, or not.
 	Replicate(id string, is bool) error
 	Release(id string) error
+	// Delete is of a home that is removed, which none is that is in a transfer,
+	// and Remove takes the row of one away of which nothing else is left.
+	Delete(id string) error
 	Remove(id string) error
 }
 
@@ -69,11 +74,24 @@ type Machine interface {
 	// where they are.
 	Usage(store.Home) (int64, error)
 	Part(context.Context, store.Home) (Part, error)
+	// Free is how many bytes there is room for at the hosting root, and Programs
+	// whether the home's programs keep something on this machine: for now, or of a
+	// home that is closed for good, once none of them can keep anything more.
+	Free(root string) (int64, error)
+	Programs(ctx context.Context, home store.Home, closed bool) (bool, error)
+	// These have the home's teller, while nobody else has it, move what it keeps
+	// from one machine to another: ImportKey makes the key there that it comes
+	// sealed to, Export seals it here, and Import has it there, and is the last
+	// generation that it served. The same may be asked again.
+	ImportKey(ctx context.Context, home store.Home, transfer string) (Recipient, error)
+	Export(ctx context.Context, home store.Home, transfer string, to Recipient) (Sealed, error)
+	Import(ctx context.Context, home store.Home, transfer string, bundle []byte) (int64, error)
 }
 
-// Stored is what object storage has of a home: whether it is claimed there, and
-// whether a whole copy of it is there, by which another node could have it.
-type Stored struct{ Claimed, Copied bool }
+// Stored is what object storage has of a home: whether it is claimed there,
+// whether a whole copy of it is there, by which another node could have it, and
+// whether that is all there is of the home, whose last opening ended with it.
+type Stored struct{ Claimed, Copied, Settled bool }
 
 // Program is a process of a home's, from its start until it is gone.
 type Program interface {
@@ -261,7 +279,7 @@ func (h *Home) recover(ctx context.Context) error {
 	if state := Restarted(h.state); state != h.state {
 		// Whatever ended it may have left its lease.
 		leased := h.leased.longer(time.Now())
-		if err := h.node.Rows.Closed(h.row.ID, store.Said{Reported: h.reported, Leased: leased.until}); err != nil {
+		if err := h.node.Rows.Closed(h.row.ID, state, store.Said{Reported: h.reported, Leased: leased.until}); err != nil {
 			return err
 		}
 		h.state, h.leased = state, leased
@@ -344,7 +362,7 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 			return "", fmt.Errorf("what is left of the last home at %s: %w", host, err)
 		}
 	}
-	home, err := n.begins(host)
+	home, err := n.begins(newID(), host, store.Removed, n.Rows.Add)
 	if err != nil {
 		return "", err
 	}
@@ -356,7 +374,7 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	if err != nil {
 		within, done := context.WithTimeout(context.WithoutCancel(ctx), cleanWithin)
 		defer done()
-		if left := n.discard(within, home); left != nil {
+		if left := n.discard(within, home, home.told()); left != nil {
 			err = fmt.Errorf("%w; not all that was made of it is gone, and `cyfr-hostd home remove %s` takes it away: %w", err, home.row.ID, left)
 		}
 		return "", err
@@ -382,14 +400,16 @@ func (n *Node) leftAt(host string) string {
 	return ""
 }
 
-// begins is a new home at host that there is nothing of but its row, and that
-// whoever makes it has aside.
-func (n *Node) begins(host string) (*Home, error) {
-	row, err := n.gives(host)
+// begins is a new home of that id at host that there is nothing of but its row,
+// which written writes down, and that whoever makes it has aside.
+func (n *Node) begins(id, host string, state store.State, written func(store.Home) error) (*Home, error) {
+	row, err := n.gives(id, host)
 	if err != nil {
 		return nil, err
 	}
-	if err := n.Rows.Add(row); err != nil {
+	// One that comes from another node is kept in the group's object storage.
+	row.State, row.Replicated = state, state == store.Moving
+	if err := written(row); err != nil {
 		return nil, err
 	}
 	n.mu.Lock()
@@ -400,9 +420,9 @@ func (n *Node) begins(host string) (*Home, error) {
 	return home, nil
 }
 
-// gives is the row of a new home at host, whose users and whose island no
-// other has. They are its own for as long as nobody else makes one.
-func (n *Node) gives(host string) (row store.Home, err error) {
+// gives is the row of a new home of that id at host, whose users and whose
+// island no other has. They are its own for as long as nobody else makes one.
+func (n *Node) gives(id, host string) (row store.Home, err error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	taken := map[int64]bool{}
@@ -414,8 +434,7 @@ func (n *Node) gives(host string) (row store.Home, err error) {
 			taken[home.row.Island.V] = true
 		}
 	}
-	id := newID()
-	row = store.Home{ID: id, Host: host, State: store.Removed, Folder: filepath.Join(n.Root, "homes", id)}
+	row = store.Home{ID: id, Host: host, Folder: filepath.Join(n.Root, "homes", id)}
 	if row.UIDCyfrd, row.UIDTeller, err = n.Users.next(n.last, n.given, n.Known); err != nil {
 		return row, err
 	}
@@ -426,10 +445,10 @@ func (n *Node) gives(host string) (row store.Home, err error) {
 	return row, err
 }
 
-// discard takes away all there is of a home that is removed, and its row
-// last. What it had may be another's then.
-func (n *Node) discard(ctx context.Context, home *Home) error {
-	if err := n.Machine.Unmake(ctx, home.told()); err != nil {
+// discard takes away all there is of a home that is removed, as row has it, and
+// its row last. What it had may be another's then.
+func (n *Node) discard(ctx context.Context, home *Home, row store.Home) error {
+	if err := n.Machine.Unmake(ctx, row); err != nil {
 		return err
 	}
 	if err := n.Rows.Remove(home.row.ID); err != nil {

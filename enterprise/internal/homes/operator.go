@@ -81,13 +81,16 @@ func (h *Home) put(ctx context.Context, from []store.State, do func(context.Cont
 		h.mu.Lock()
 	}
 	state := h.state
-	if h.life != nil {
+	if h.life != nil && state != store.Moving {
 		state = store.Closed
 	}
 	if !slices.Contains(from, state) {
 		defer h.mu.Unlock()
-		if h.state == store.Barred {
+		switch h.state {
+		case store.Barred:
 			return errBarred
+		case store.Moving:
+			return errMoving
 		}
 		return fmt.Errorf("the home is %s", h.state)
 	}
@@ -115,11 +118,12 @@ func (h *Home) back() {
 	h.arrange()
 }
 
-// move moves the home, which an operator has, for the event.
-func (h *Home) move(event Event) error {
+// move moves the home, which somebody has aside, for the event, once written
+// has that on the disk.
+func (h *Home) move(event Event, written func(store.State) error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.to(event, h.written)
+	return h.to(event, written)
 }
 
 // declare has the home be closed again, whose restore is declared, and known
@@ -220,9 +224,15 @@ func (n *Node) Replicate(ctx context.Context, id string) error {
 		return fmt.Errorf("the home did not open: %w", err)
 	}
 	defer visit.Leave()
+	return home.copied(ctx, visit)
+}
+
+// copied answers once a whole copy of the home is in object storage, which it
+// makes while visit has it be open.
+func (h *Home) copied(ctx context.Context, visit Visit) error {
 	for {
 		// What fails once may not the next time.
-		if stored, err := n.Machine.Stored(ctx, home.row); err == nil && stored.Copied {
+		if stored, err := h.node.Machine.Stored(ctx, h.row); err == nil && stored.Copied {
 			return nil
 		}
 		select {
@@ -265,7 +275,8 @@ func (h *Home) replicate(ctx context.Context, is bool) error {
 
 // Remove takes a home away with all there is of it, and closes one that is
 // awake for that. That it is removed is written down first, and its row goes
-// last: one that was not taken away whole is removed by asking again.
+// last: one that was not taken away whole is removed by asking again. One that is
+// in a transfer is not removed: what there is of it is on its way.
 func (n *Node) Remove(ctx context.Context, id string) error {
 	home, err := n.home(id)
 	if err != nil {
@@ -279,20 +290,26 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
 		}
 		if !removed {
-			if err := home.move(Deleted); err != nil {
+			if err := home.move(Deleted, func(store.State) error { return n.Rows.Delete(id) }); err != nil {
 				return err
 			}
 		}
-		n.mu.Lock()
-		if n.byHost[home.row.Host] == home {
-			delete(n.byHost, home.row.Host)
-		}
-		n.mu.Unlock()
-		if err := n.discard(ctx, home); err != nil {
-			return fmt.Errorf("the home is removed, and not all of it is gone yet: %w", err)
-		}
-		return nil
+		return n.takesAway(ctx, home, home.told())
 	})
+}
+
+// takesAway has the name of a home that is removed lead nowhere, and takes away
+// all there is of the home as row has it.
+func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home) error {
+	n.mu.Lock()
+	if n.byHost[home.row.Host] == home {
+		delete(n.byHost, home.row.Host)
+	}
+	n.mu.Unlock()
+	if err := n.discard(ctx, home, row); err != nil {
+		return fmt.Errorf("the home is removed, and not all of it is gone yet: %w", err)
+	}
+	return nil
 }
 
 // Bar has the homes be closed and nobody open them before a restore of each
@@ -313,7 +330,7 @@ func (n *Node) Bar(ctx context.Context, ids ...string) (held []string, err error
 			if barred {
 				return nil
 			}
-			return home.move(RestoreBegun)
+			return home.move(RestoreBegun, home.written)
 		})
 	})
 	for _, home := range all {

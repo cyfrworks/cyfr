@@ -27,7 +27,8 @@ const (
 	RestoreBegun    Event = "restore begun"
 	RestoreDeclared Event = "restore declared"
 	// HandedOver, Arrived and Reclaimed are of a home that moves to another
-	// node: it left this one, it is there, or it is this one's again.
+	// node: it leaves this one, there is no more of it here, or it is this one's
+	// again. Arrived is also of one that was to come here and does not.
 	HandedOver Event = "handed over"
 	Arrived    Event = "arrived"
 	Reclaimed  Event = "reclaimed"
@@ -37,14 +38,15 @@ const (
 
 // moves are every transition there is. Barred, moving and standby are held:
 // nothing but the event that ends it moves a home out of one, and none that is
-// here ends a standby.
+// here ends a standby. A home that comes to this node is moving until it
+// answers here for the first time, however often it is started before.
 var moves = map[store.State]map[Event]store.State{
 	store.Closed:   {Asked: store.Waking, RestoreBegun: store.Barred, HandedOver: store.Moving, Deleted: store.Removed},
 	store.Waking:   {Answered: store.Open, Ended: store.Closed},
 	store.Open:     {Dismissed: store.Draining, Ended: store.Closed},
 	store.Draining: {Ended: store.Closed},
 	store.Barred:   {RestoreDeclared: store.Closed},
-	store.Moving:   {Arrived: store.Removed, Reclaimed: store.Closed},
+	store.Moving:   {Answered: store.Open, Ended: store.Moving, Arrived: store.Removed, Reclaimed: store.Closed},
 	store.Standby:  {},
 	store.Removed:  {},
 }

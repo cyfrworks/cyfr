@@ -447,7 +447,10 @@ func TestALocusThatIsTakenAwayIsNotThereAgain(t *testing.T) {
 	}
 	engine.Did()
 	for _, there := range []bool{false, true} { // As whoever was late does.
-		if err := l.be(one, there); err != nil {
+		l.mu.Lock()
+		one.there = there
+		l.mu.Unlock()
+		if err := l.be(one); err != nil {
 			t.Error(err)
 		}
 	}
@@ -676,4 +679,126 @@ func TestTheProfilesAreTheReleases(t *testing.T) {
 	if err := c.Read(folder); err != nil || c.AppArmor != "cyfr-locus-1748f8a78d80" {
 		t.Errorf("%q, %v", c.AppArmor, err)
 	}
+}
+
+// What a keeper makes before there is any program is nothing of a program's, and
+// whatever else is there is. Nothing is ended to find that out.
+func TestAHomeWhoseProgramsKeepSomethingIsKnown(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	engine.Volumes = t.TempDir()
+	keeps := func(what string, want, fails bool) {
+		t.Helper()
+		if is, err := l.Keeps(t.Context(), home, false); is != want || (err != nil) != fails {
+			t.Errorf("%s: %v, %v", what, is, err)
+		}
+	}
+	keeps("before there is a volume", false, false)
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	engine.Did()
+	// A volume that is not where the engine says is nobody's word that it is empty.
+	keeps("one that is not to be looked at", false, true)
+	folder := filepath.Join(engine.Volumes, "cyfr-"+id+"-homes")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keeps("one with nothing in it", false, false)
+	if err := os.Mkdir(filepath.Join(folder, ".disks"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keeps("one with no record", false, false)
+	for _, path := range []string{".disks/person.json", "person.img"} {
+		path = filepath.Join(folder, path)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		keeps("one with "+path, true, false)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(folder, ".disks")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(folder, "person"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keeps("one with a person's folder and no record", true, false)
+	engine.Fail("GET /volumes/", 1)
+	keeps("an engine that does not say", false, true)
+	home.Island.Valid = false
+	keeps("a home that never had a Locus", false, false)
+	if did := engine.Did(); len(did) != 0 {
+		t.Errorf("it did %q", did)
+	}
+}
+
+// A keeper has something to write until it has ended: of a home that is closed it
+// is ended first, and what it wrote as it ended is known.
+func TestWhatAKeeperWritesAsItEndsIsKnown(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	engine.Volumes = t.TempDir()
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(engine.Volumes, "cyfr-"+id+"-homes")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l.Begin(home)
+	l.settles(t)
+	engine.Ends(func(name string) {
+		if name == "cyfr-"+id+"-keeper" {
+			if err := os.WriteFile(filepath.Join(folder, "person.img"), nil, 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if is, err := l.Keeps(t.Context(), home, false); err != nil || is || len(engine.Containers()) != 2 {
+		t.Errorf("while it runs: %v, %v, beside %v", is, err, engine.Containers())
+	}
+	// It is not taken for ended where the engine does not end it.
+	engine.Fail("POST /containers/", 1)
+	if is, err := l.Keeps(t.Context(), home, true); err == nil {
+		t.Errorf("it runs still, and what it keeps is known: %v", is)
+	}
+	if is, err := l.Keeps(t.Context(), home, true); err != nil || !is || len(engine.Containers()) != 0 {
+		t.Errorf("once it is closed: %v, %v, beside %v", is, err, engine.Containers())
+	}
+	l.End(home)
+	l.settles(t)
+}
+
+// The home is closed for good, and what its programs keep is looked at the last
+// time, while whoever was to start its Locus waits for the island: nothing is
+// started after that.
+func TestALocusThatIsEndedMeanwhileIsNotStarted(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	engine.Did()
+	done, err := l.of(home).takes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Begin(home)
+	// It is at the island's door by then. Where it is not yet, it finds what was
+	// said last all the same.
+	time.Sleep(50 * time.Millisecond)
+	l.End(home)
+	done()
+	l.settles(t)
+	if did := engine.Did(); len(did) != 0 || len(engine.Containers()) != 0 {
+		t.Errorf("it did %q, and there is %v", did, engine.Containers())
+	}
+	// The control: it is started where that is what was said last.
+	l.Begin(home)
+	l.settles(t)
+	if len(engine.Containers()) != 2 {
+		t.Errorf("there is %v", engine.Containers())
+	}
+	l.End(home)
+	l.settles(t)
 }

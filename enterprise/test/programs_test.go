@@ -326,6 +326,7 @@ func (i *islands) End(store.Home) {
 	time.Sleep(late)
 	_ = i.does("end")
 }
+func (i *islands) Keeps(context.Context, store.Home, bool) (bool, error) { return false, nil }
 func (i *islands) Kept(_ context.Context, home store.Home) (string, error) {
 	return "/volumes/" + home.ID, nil
 }

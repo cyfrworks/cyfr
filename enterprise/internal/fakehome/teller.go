@@ -27,6 +27,10 @@ type Teller struct {
 	PID, UID, GID int
 	// Starts is how often there was one of this home's.
 	Starts int64
+	// Keyring is what its one secret is known by, and Floor the last generation
+	// that asked it for anything.
+	Keyring string
+	Floor   int64
 	// Status is its /proc/self/status, by name.
 	Status map[string]string
 }
@@ -75,6 +79,9 @@ func teller() (code int, err error) {
 		return tellerFailed, err
 	}
 	defer held.Close()
+	if err := serves(folder); err != nil {
+		return tellerRefused, err
+	}
 	starts, err := counts(filepath.Join(folder, "starts"))
 	if err != nil {
 		return tellerFailed, err
@@ -115,7 +122,7 @@ func teller() (code int, err error) {
 		return tellerFailed, err
 	}
 	defer listener.Close()
-	is := Teller{PID: os.Getpid(), UID: os.Getuid(), GID: os.Getgid(), Starts: starts, Status: status()}
+	is := Teller{PID: os.Getpid(), UID: os.Getuid(), GID: os.Getgid(), Starts: starts, Keyring: Keyring(folder), Status: status()}
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -123,6 +130,12 @@ func teller() (code int, err error) {
 				return
 			}
 			if user, err := homesock.Peer(conn); err == nil && user == home {
+				var generation int64
+				_ = conn.SetReadDeadline(time.Now().Add(saysWithin))
+				if json.NewDecoder(conn).Decode(&generation) == nil {
+					_ = raises(folder, generation)
+				}
+				is.Floor = floorOf(folder)
 				_ = json.NewEncoder(conn).Encode(is)
 			}
 			_ = conn.Close()
@@ -138,12 +151,18 @@ func teller() (code int, err error) {
 	}
 }
 
-// asks is what the teller at the socket says it is, once it is there.
-func asks(socket string, within time.Duration) (is *Teller, err error) {
+// saysWithin is how long whoever connects has to say which generation it is of.
+const saysWithin = 5 * time.Second
+
+// asks is what the teller at the socket says it is, once it is there, to a home of
+// the generation, or 0 for one that only asks.
+func asks(socket string, generation int64, within time.Duration) (is *Teller, err error) {
 	for until := time.Now().Add(within); ; time.Sleep(5 * time.Millisecond) {
 		conn, dialed := net.Dial("unix", socket)
 		if err = dialed; err == nil {
-			err = json.NewDecoder(conn).Decode(&is)
+			if err = json.NewEncoder(conn).Encode(generation); err == nil {
+				err = json.NewDecoder(conn).Decode(&is)
+			}
 			_ = conn.Close()
 		}
 		if err == nil || time.Now().After(until) {

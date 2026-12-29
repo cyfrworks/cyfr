@@ -5,6 +5,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -270,8 +271,8 @@ func TestAFileIsWhatItWasBeforeAChangeThatIsNotWhole(t *testing.T) {
 	if is := folder(t, path); !reflect.DeepEqual(is, was) {
 		t.Error("it is another")
 	}
-	path = torn(t, []string{schema, "INSERT INTO nodes VALUES ('one', '', 0, 0, 0, 0, 0, 0, 0, 0, '', 0, 0)"}, "PRAGMA user_version = 5", "DELETE FROM nodes")
-	if got := nodes(t, open(t, path)); !reflect.DeepEqual(got, []Node{{ID: "one"}}) {
+	path = torn(t, []string{schema, "INSERT INTO nodes VALUES ('" + silent("one").ID + "', x'" + hex.EncodeToString(public("one")) + "', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'offline', 0, 0)"}, "PRAGMA user_version = 5", "DELETE FROM nodes")
+	if got := nodes(t, open(t, path)); !reflect.DeepEqual(got, []Node{silent("one")}) {
 		t.Errorf("it holds %+v", got)
 	}
 }
