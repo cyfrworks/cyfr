@@ -6,6 +6,7 @@ package drivers
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -28,7 +29,7 @@ func TestEachDriverIsDeclaredWholeAndOnce(t *testing.T) {
 		if d.Tools.MaxBytes < 0 || d.Tools.MaxDescription < 0 {
 			t.Errorf("%s: limits that do not read: %+v", d.Driver, d.Tools)
 		}
-		if Named(d.Driver) != d {
+		if !reflect.DeepEqual(Named(d.Driver), d) {
 			t.Errorf("%s is not found by its name", d.Driver)
 		}
 	}

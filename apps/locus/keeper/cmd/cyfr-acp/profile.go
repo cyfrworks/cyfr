@@ -7,12 +7,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/drivers"
+	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
 )
 
 // profile is what one program differs in under the one ACP driver: data,
@@ -190,7 +192,8 @@ var opencode = &profile{
 		// of providers, each then a page and a code, an address to paste
 		// back or a key, so any machine's browser does.
 		SignIn:  []string{"acp", "--login"},
-		Account: openCodeAccount},
+		Account: openCodeAccount,
+		KeyEnv:  openCodeKeys},
 	// A client's server replaces a configured one of its name (2.4.1, 2.6.7).
 	binds: [3]int{2, 4, 1},
 	// A call is CYFR's by exactly the name OpenCode spells for one of the
@@ -232,6 +235,24 @@ var opencode = &profile{
 	access: []brainwire.Access[nativeAccess]{
 		{Choice: brainwire.Choice{ID: "full-access", Name: "Build"}, Native: nativeAccess{mode: "build"}},
 	},
+}
+
+// openCodeKeys has OpenCode ask each provider at the driver, by the settings
+// its providers page has for one behind a proxy, in the configuration a
+// variable carries: nothing of it is written in the person's folder, and it
+// goes before what they set there. A provider's own path of its API's version
+// stands in the address, as OpenCode's own address for Anthropic has it.
+func openCodeKeys(keys []keyrelay.Key) ([]string, error) {
+	providers := map[string]any{}
+	for _, k := range keys {
+		at := k.At()
+		if k.Provider == "anthropic" {
+			at += "/v1"
+		}
+		providers[k.Provider] = map[string]any{"settings": map[string]any{"baseURL": at, "apiKey": k.Token}}
+	}
+	content, err := json.Marshal(map[string]any{"providers": providers})
+	return []string{"OPENCODE_CONFIG_CONTENT=" + string(content)}, err
 }
 
 // openCodeFailure reads what OpenCode's page has in a failed prompt's error
@@ -307,8 +328,10 @@ var grok = &profile{
 		// Seen in Grok Build 2.0.25: a menu of two accounts, Cursor's and
 		// xAI's, each then a page opened on any machine, the login waiting
 		// for the sign-in there.
-		SignIn:  []string{"login"},
-		Account: grokAccount},
+		SignIn:   []string{"login"},
+		Account:  grokAccount,
+		KeyEnv:   grokKeys,
+		SignedIn: grokSignedIn},
 	rules: true,
 	// Beside a server of its name in the person's own settings the client's is
 	// the one called; beside one in the folder's neither starts, and a start
@@ -370,6 +393,16 @@ var grok = &profile{
 	access: []brainwire.Access[nativeAccess]{
 		{Choice: brainwire.Choice{ID: "full-access", Name: "Agent"}},
 	},
+}
+
+// grokKeys has Grok ask xAI at the driver, by the two variables its settings
+// page has for a key and for where one is used. The address names the token
+// too, since Grok asks some of what it asks there without the key.
+func grokKeys(keys []keyrelay.Key) ([]string, error) {
+	if len(keys) != 1 || keys[0].Provider != "xai" {
+		return nil, errors.New("Grok Build asks xAI alone with a key")
+	}
+	return []string{"GROK_XAI_API_BASE_URL=" + keys[0].At(), "XAI_API_KEY=" + keys[0].Token}, nil
 }
 
 // grokUsage is the usage Grok's page has in a prompt answer's `_meta`, whose

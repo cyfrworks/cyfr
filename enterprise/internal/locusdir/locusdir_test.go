@@ -198,7 +198,7 @@ func TestNothingIsDoneByALink(t *testing.T) {
 		if told := l.Admit(one); told != nil {
 			t.Errorf("with %q a link it is told %+v", name, told)
 		}
-		if err := l.Sweep(nil); err == nil {
+		if err := l.Sweep(); err == nil {
 			t.Errorf("with %q a link it was swept", name)
 		}
 		if l.Dismiss(one); !strings.Contains(wrote.String(), "is known to its Locus still") {
@@ -332,14 +332,14 @@ func TestWhatIsSweptIsGoneAfterAPowerCut(t *testing.T) {
 	l.Admit(one)
 	l.Admit(other)
 	times := syncs(t, nil)
-	if err := l.Sweep([]store.Home{one, other}); err != nil || *times != 0 {
+	if err := l.Sweep(one.ID, other.ID); err != nil || *times != 0 {
 		t.Errorf("with nothing to sweep: %v, synced %d times", err, *times)
 	}
-	if err := l.Sweep([]store.Home{one}); err != nil || *times != 1 {
+	if err := l.Sweep(one.ID); err != nil || *times != 1 {
 		t.Errorf("%v, synced %d times", err, *times)
 	}
 	syncs(t, errors.New("the disk says no"))
-	if err := l.Sweep(nil); err == nil {
+	if err := l.Sweep(); err == nil {
 		t.Error("nobody is told that it may be there again")
 	}
 }
@@ -351,13 +351,13 @@ func TestAHomeThatIsNoneOfTheNodesIsKnownNoMore(t *testing.T) {
 	if err := os.WriteFile(l.credential(one.ID)+".new", nil, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Sweep([]store.Home{one}); err != nil {
+	if err := l.Sweep(one.ID); err != nil {
 		t.Fatal(err)
 	}
 	if all, err := os.ReadDir(l.homes()); err != nil || len(all) != 1 || all[0].Name() != one.ID+".json" {
 		t.Errorf("there is %v, %v", all, err)
 	}
-	if err := (&Locus{Folder: t.TempDir()}).Sweep(nil); err != nil {
+	if err := (&Locus{Folder: t.TempDir()}).Sweep(); err != nil {
 		t.Error(err)
 	}
 }

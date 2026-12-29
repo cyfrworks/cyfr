@@ -29,7 +29,9 @@ import (
 type description struct {
 	HomeID, Folder, Teller string
 	// Witness is where its rollback witness is, or nothing where its teller is that.
-	Witness              string
+	Witness string
+	// Place is where it asks for a place on another node, or nothing where it has none.
+	Place                string
 	Host                 string // at the home's socket
 	ListenerFD, StatusFD int    // 0 where it is told of none
 	Connections          int
@@ -378,6 +380,10 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	if at, there := may(top, "witness", socket); there {
 		d.Witness = at
 		places = append(places, place{"witness", at})
+	}
+	if at, there := may(top, "place", socket); there {
+		d.Place = at
+		places = append(places, place{"place", at})
 	}
 	d.Opens = true
 	if value, there := may(top, "blobs", anything); there {

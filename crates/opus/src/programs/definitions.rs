@@ -52,6 +52,7 @@ impl From<&ProgramCreateArgs> for Definition {
         Self {
             command: args.command.clone(),
             environment: args.environment.clone().unwrap_or_default(),
+            keys: args.keys.clone().unwrap_or_default(),
             folder: args.folder.clone(),
             hosts: args.hosts.clone(),
         }
@@ -63,6 +64,7 @@ impl From<&ProgramUpdateArgs> for Definition {
         Self {
             command: args.command.clone(),
             environment: args.environment.clone().unwrap_or_default(),
+            keys: args.keys.clone().unwrap_or_default(),
             folder: args.folder.clone(),
             hosts: args.hosts.clone(),
         }
@@ -227,6 +229,7 @@ impl Programs<'_> {
             let (over, open): (Vec<_>, Vec<_>) =
                 sessions.partition(|session| session.state == State::Ended);
             let over = over.into_iter().take(MAX_OVER);
+            let keys = it.definition.providers().collect();
             let environment = it.definition.environment.into_iter();
             Ok(program::Program {
                 program: it.name,
@@ -235,6 +238,7 @@ impl Programs<'_> {
                 command: it.definition.command,
                 folder: it.definition.folder,
                 environment: environment.map(|variable| variable.name).collect(),
+                keys,
                 hosts: it.definition.hosts.unwrap_or_default(),
                 sessions: open.into_iter().map(program::Session::from).collect(),
                 ended: over.map(program::Ended::from).collect(),
@@ -244,8 +248,8 @@ impl Programs<'_> {
     }
 
     /// Has the program that is as `program` says from here on be given the
-    /// credentials of its environment, which its person `signed` for with
-    /// `op`, in the place of any it had.
+    /// credentials of its environment and its keys, which its person `signed`
+    /// for with `op`, in the place of any it had.
     fn gives<'x, O: Operation>(
         &self,
         tx: &WriteTx<'x>,

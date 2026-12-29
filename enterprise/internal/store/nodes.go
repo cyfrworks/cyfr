@@ -29,7 +29,11 @@ type Node struct {
 	// ID is of Public, by which the node is known. Neither ever changes.
 	ID     string
 	Public ed25519.PublicKey
+	// Dials is where this node's operator says that its cyfr-hostd is asked, a host
+	// and a port, or empty where they did not. It is nothing that the node says.
+	Dials string
 
+	// Address is the host at which homes of other nodes dial its Locus.
 	Address string
 	// KVM is whether virtual machines run on it.
 	KVM bool
@@ -60,7 +64,7 @@ const said = "address, kvm, capacity_bytes, available_bytes, cpu_capacity, activ
 
 // Nodes are all there are, by their ids.
 func (s *Store) Nodes() ([]Node, error) {
-	rows, err := s.db.Query("SELECT id, public_key, " + said + " FROM nodes ORDER BY id")
+	rows, err := s.db.Query("SELECT id, public_key, dials, " + said + " FROM nodes ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +73,7 @@ func (s *Store) Nodes() ([]Node, error) {
 	for rows.Next() {
 		var n Node
 		var public []byte
-		if err := rows.Scan(&n.ID, &public, &n.Address, &n.KVM, &n.Capacity, &n.Available, &n.Processors, &n.Active, &n.Reserved, &n.Hibernated, &n.HibernatedBytes, &n.KeptDisks, &n.DiskFree, &n.State, &n.Epoch, &n.At); err != nil {
+		if err := rows.Scan(&n.ID, &public, &n.Dials, &n.Address, &n.KVM, &n.Capacity, &n.Available, &n.Processors, &n.Active, &n.Reserved, &n.Hibernated, &n.HibernatedBytes, &n.KeptDisks, &n.DiskFree, &n.State, &n.Epoch, &n.At); err != nil {
 			return nil, err
 		}
 		n.Public = public
@@ -110,6 +114,11 @@ func (s *Store) Trust(id string, public ed25519.PublicKey) error {
 	})
 }
 
+// Dial writes down where the cyfr-hostd of a node that is trusted is asked.
+func (s *Store) Dial(id, at string) error {
+	return s.one("node "+id, "UPDATE nodes SET dials = ? WHERE id = ?", at, id)
+}
+
 // Trusted is the key that the node of that id is known by, or ErrUntrusted.
 func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 	var public []byte
@@ -127,12 +136,18 @@ func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 // ErrMoves while a home is on its way to the node or from it, and ErrStands while
 // one of the two stands by for a home of the other's: each has yet to hear from the
 // other then.
+//
+// Each credential that a home of this node's had there, or that a home had here by
+// that node's word, is live no more: whoever calls this takes away what is here.
 func (s *Store) Untrust(id string) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isNone(tx, ErrMoves, "SELECT 1 FROM transfers WHERE ? IN (from_node, to_node) AND state NOT IN ('done', 'abandoned')", id); err != nil {
 			return err
 		}
 		if err := isNone(tx, ErrStands, "SELECT 1 FROM standbys WHERE ? IN (primary_node, standby_node) AND state NOT IN ('taken', 'cleared')", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("UPDATE credentials SET live = 0 WHERE ? IN (node_id, by_node)", id); err != nil {
 			return err
 		}
 		return one(tx, "node "+id, "DELETE FROM nodes WHERE id = ?", id)

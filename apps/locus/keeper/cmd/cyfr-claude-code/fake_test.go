@@ -32,7 +32,7 @@ import (
 // answering in the shapes the bridge hands on from the SDK 0.3.353 with
 // Claude Code 2.1.353 (the real bridge and SDK run in the image's proof,
 // tests/locus-backends-image/brain_claude_code.py). It keeps every line it
-// is written in `$HOME/jobs`. FAKE_REPLY is its one answer to a listing
+// is written in `$HOME/jobs`, and its environment in `$HOME/env`. FAKE_REPLY is its one answer to a listing
 // or a removal in place of its own, or `silence`, `end` or `killed`.
 //
 // A question of `ask …` (questions) waits for its answer, which it says
@@ -198,6 +198,7 @@ func fakeBridge() int {
 	}
 	f := &fake{total: map[string][4]int{}, work: make(chan [2]string, 16), answers: map[string]chan json.RawMessage{}, stopped: make(chan struct{})}
 	fmt.Fprintln(os.Stderr, stderrCanary)
+	keep("env", []byte(strings.Join(os.Environ(), "\n")))
 	if os.Getenv("FAKE_START") == "deaf" {
 		return untilClosed()
 	}

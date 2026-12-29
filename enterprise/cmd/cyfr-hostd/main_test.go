@@ -35,9 +35,14 @@ import (
 
 // This test's program is the fake home, and, started as `hostd`, what main
 // is, but that whoever runs the test need not be root.
+// procOf names the /proc that a test has its cyfr-hostd find.
+const procOf = "CYFR_TEST_PROC"
+
 func TestMain(m *testing.M) {
 	fakehome.Main()
 	if len(os.Args) > 1 && os.Args[1] == "hostd" {
+		// What it has for virtual machines is not what this machine happens to have.
+		kvm, proc = os.DevNull, os.Getenv(procOf)
 		os.Exit(run(os.Args[2:], os.Geteuid() != 0))
 	}
 	os.Exit(m.Run())
@@ -81,6 +86,7 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		with("--mode", "terminate", "--acme-directory", "https://ca.example/directory", "--acme-email", "operator@home.example"),
 		with(append(files, "--mode", "terminate")...),
 		with(bucket...), with(append(bucket, "--replica-endpoint", "https://s3.example:9000", "--replica-prefix", "cyfr/eu-1")...),
+		with("--place"), with("--place", "--locus", "10.0.0.2", "--kvm-listen", "10.0.0.2:7443", "--kvm-host", "kvm-1.example", "--kvm-memory", "65536", "--kvm-asleep", "/srv/asleep"),
 		with(append(bucket, "--replica-endpoint", "http://127.0.0.1:9000")...), with(append(bucket, "--replica-endpoint", "http://[::1]:9000")...),
 	} {
 		if _, err := read(args, io.Discard); err != nil {
@@ -110,6 +116,10 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"a storage that is reached in the clear": with(append(bucket, "--replica-endpoint", "http://s3.example")...), "one with a path": with(append(bucket, "--replica-endpoint", "https://s3.example/homes")...),
 		"a storage that names a user":   with(append(bucket, "--replica-endpoint", "https://operator:directory-secret@s3.example")...),
 		"a prefix that leads elsewhere": with(append(bucket, "--replica-prefix", "a/../b")...), "one with a slash at its end ": with(append(bucket, "--replica-prefix", "a/")...),
+		"virtual machines for nobody": with("--kvm-host", "10.0.0.2"), "as many for nobody": with("--kvm-memory", "1024"), "some that sleep for nobody": with("--kvm-asleep", "/srv/asleep"),
+		"virtual machines and no Locus": with("--kvm-listen", "10.0.0.2:7443", "--kvm-host", "10.0.0.2"), "a Locus that nobody is told of": with("--locus", "10.0.0.2", "--kvm-listen", "10.0.0.2:7443"),
+		"a Locus's host with a port": with("--locus", "10.0.0.2", "--kvm-listen", "10.0.0.2:7443", "--kvm-host", "10.0.0.2:4200"), "a name to listen at": with("--locus", "10.0.0.2", "--kvm-listen", "kvm-1.example:7443", "--kvm-host", "10.0.0.2"),
+		"less than no memory": with("--locus", "10.0.0.2", "--kvm-listen", "10.0.0.2:7443", "--kvm-host", "10.0.0.2", "--kvm-memory", "-1"), "a folder from here": with("--locus", "10.0.0.2", "--kvm-listen", "10.0.0.2:7443", "--kvm-host", "10.0.0.2", "--kvm-asleep", "asleep"),
 		"something more": with("home"), "an option there is not": with("--home", "x"),
 		// The last that is named holds: an address that is no directory's, and
 		// one that a secret may be in.
@@ -215,6 +225,8 @@ type daemon struct {
 	*testing.T
 	cmd     *exec.Cmd
 	address string
+	// kvm is where other nodes ask it, if they do.
+	kvm string
 	// said is what it wrote down, once it has ended.
 	said chan string
 }
@@ -258,8 +270,14 @@ func startsIn(t *testing.T, group, root string, more ...string) (*daemon, error)
 			return nil, fmt.Errorf("it said %s, %w", before.String(), cmd.Wait())
 		}
 		var line struct{ Msg, At string }
-		if json.Unmarshal([]byte(text), &line) == nil && line.Msg == "serving" {
+		if json.Unmarshal([]byte(text), &line) != nil {
+			continue
+		}
+		switch line.Msg {
+		case "serving":
 			d.address = line.At
+		case "runs virtual machines for other nodes":
+			d.kvm = line.At
 		}
 	}
 	go func() {

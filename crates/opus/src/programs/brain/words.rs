@@ -24,8 +24,10 @@ use crate::locus::brain::question::{
     About, Asks, Choice, Field, Format, Offered, Outcome, Pick, Question, Takes, ToolKind,
 };
 use crate::locus::brain::reason::held;
+use crate::locus::brain::relay::Providers;
 use crate::locus::brain::session::Left;
 use crate::locus::brain::value::{Id, Version};
+use crate::ops::program::Key;
 
 /// Types that hold what people and programs said: each prints as its name
 /// alone.
@@ -533,6 +535,12 @@ impl<T: fmt::Debug> fmt::Debug for BrainAnswer<T> {
 /// A text the wire has as an id.
 pub(super) fn id(text: &str) -> Option<Id> {
     Id::new(text)
+}
+
+/// The providers a command names, where the program has a key for any.
+pub(super) fn providers(asks: &[Key]) -> Option<Providers> {
+    let providers = asks.iter().map(|it| it.provider.wire()).collect();
+    Providers::new(providers).filter(|_| !asks.is_empty())
 }
 
 pub(super) fn ids(texts: &[String]) -> Option<Vec<Id>> {

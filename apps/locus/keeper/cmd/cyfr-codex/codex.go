@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
 )
 
 // Codex's app-server protocol on its standard input and output, as the
@@ -100,19 +101,26 @@ func initializedLine() []byte {
 // system prompt as developer instructions beside Codex's own, the start's
 // model, and CYFR's tools as the MCP server `server` of this thread's own
 // configuration (toolServer), or none when it is nil.
-func threadStart(id, system string, server map[string]any, config brainwire.Config, policy threadPolicy) []byte {
-	return request(id, "thread/start", threadParams(system, server, config, policy))
+func threadStart(id, system string, server map[string]any, config brainwire.Config, policy threadPolicy, keys []keyrelay.Key) []byte {
+	return request(id, "thread/start", threadParams(system, server, config, policy, keys))
 }
 
 // threadResume resumes the thread the folder holds, under its access's
 // policy and with this start's tools, whatever it was started with.
-func threadResume(id, thread, system string, server map[string]any, config brainwire.Config, policy threadPolicy) []byte {
-	params := threadParams(system, server, config, policy)
+func threadResume(id, thread, system string, server map[string]any, config brainwire.Config, policy threadPolicy, keys []keyrelay.Key) []byte {
+	params := threadParams(system, server, config, policy, keys)
 	params["threadId"], params["excludeTurns"] = thread, true
 	return request(id, "thread/resume", params)
 }
 
-func threadParams(system string, server map[string]any, config brainwire.Config, policy threadPolicy) map[string]any {
+// A thread asks OpenAI at the driver where the person gave the program a key
+// for it (`keys`), by Codex's own setting for where its own provider is: the
+// thread stays that provider's, which Codex lets no later start change, so one
+// goes on with the key and without. Codex sends no token there but a sign-in's,
+// so the address names the driver's; a sign-in it keeps is not used, and what
+// it sends of that goes no further than the driver. A body Codex writes for a
+// sign-in it compresses, which the provider reads from a key's holder plain.
+func threadParams(system string, server map[string]any, config brainwire.Config, policy threadPolicy, keys []keyrelay.Key) map[string]any {
 	params := map[string]any{"approvalPolicy": policy.approvalPolicy, "sandbox": policy.sandbox}
 	if system != "" {
 		params["developerInstructions"] = system
@@ -120,8 +128,16 @@ func threadParams(system string, server map[string]any, config brainwire.Config,
 	if config.Model != "" {
 		params["model"] = config.Model
 	}
+	own := map[string]any{}
 	if server != nil {
-		params["config"] = map[string]any{"mcp_servers": server}
+		own["mcp_servers"] = server
+	}
+	for _, k := range keys {
+		own["openai_base_url"] = k.At()
+		own["features"] = map[string]any{"enable_request_compression": false}
+	}
+	if len(own) > 0 {
+		params["config"] = own
 	}
 	return params
 }

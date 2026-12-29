@@ -196,6 +196,8 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 7. Caller-supplied headers carry no credential, framing, routing, or override header.
 8. TLS connects to the pinned IP address using the URL's host as the verification name.
 
+What a coding program asks its provider goes out by this same job: Opus names the address its person signed for with the key, and the driver that passed the request on is handed only the masked response ([opus.md](opus.md) §4.10).
+
 Once connected, request and response bodies stream both ways within the job's limits. Redirects are returned as ordinary responses rather than followed, and a `101` response ends `send`.
 
 **Edge cases**

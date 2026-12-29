@@ -96,6 +96,13 @@ type Witness interface {
 	Answer(home, socket string, user, group int) (io.Closer, error)
 }
 
+// Pool has homes be placed on the nodes of the hosting group that run virtual machines.
+type Pool interface {
+	// Answer answers the home at the socket, which is the user's and the group's of
+	// those numbers, until that is closed: it is on no node by it any more then.
+	Answer(home, socket string, user, group int) (io.Closer, error)
+}
+
 // errNoWitness is of a machine whose homes have nobody to tell how far they have
 // come: none opens there.
 var errNoWitness = errors.New("the home has no rollback witness, and does not open without one")
@@ -130,6 +137,8 @@ type Host struct {
 	Identities string
 	// Witness is this node's, which no home opens without.
 	Witness Witness
+	// Pool is where homes may be placed, or nil where they have the node's Locus alone.
+	Pool Pool
 	// Group is the object storage, or nil where no home is kept in one, and
 	// Node this node's id there.
 	Group Group
@@ -312,55 +321,62 @@ func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 }
 
 // describe is the document that tells the home of itself, and of its Locus where
-// it is given one. takeover is as Start has it.
-func (h *Host) describe(row store.Home, locus *control.Locus, takeover string) ([]byte, error) {
+// it is given one. opens is whether it is to serve, and not to do one thing and end,
+// for which it needs no place. takeover is as Start has it.
+func (h *Host) describe(row store.Home, locus *control.Locus, opens bool, takeover string) ([]byte, error) {
 	at := place(row.Folder)
 	told := control.Hosted(row.ID, row.Host, at.home(), at.tellerSocket(), at.witnessSocket(), h.Directory)
 	told.Prism, told.Seed, told.Locus = h.Prism, h.Seed, locus
 	if row.Replicated {
 		told.Replica = &control.Replica{Socket: at.replicaSocket(), Node: h.Node, Standby: row.Standby, Takeover: takeover}
 	}
+	if opens && h.Pool != nil {
+		told.Place = at.placeSocket()
+	}
 	return told.Encode()
 }
 
 // attends has this node be at the sockets that a home asks it at, each of them the
-// home's alone, until ends is called: as its witness, and as its relay.
-func (h *Host) attends(row store.Home) (ends func(), err error) {
+// home's alone, until ends is called: as its witness, as its relay where it is kept in
+// object storage, and where it opens, as what places it.
+func (h *Host) attends(row store.Home, opens bool) (ends func(), err error) {
 	if h.Witness == nil {
 		return nil, errNoWitness
 	}
-	at, by := place(row.Folder).witnessSocket(), h.owners(row)
-	witness, err := h.Witness.Answer(row.ID, at, by.cyfrd, by.group)
-	if err != nil {
-		return nil, fmt.Errorf("its rollback witness: %w", err)
-	}
-	unwitnessed := func() { _ = errors.Join(witness.Close(), os.Remove(at)) }
-	unrelayed, err := h.relays(row)
-	if err != nil {
-		unwitnessed()
-		return nil, err
-	}
-	return func() {
-		unrelayed()
-		unwitnessed()
-	}, nil
-}
-
-// relays has the home be relayed to its object storage, if it is kept in one,
-// until ends is called.
-func (h *Host) relays(row store.Home) (ends func(), err error) {
-	if !row.Replicated {
-		return func() {}, nil
-	}
-	if h.Group == nil {
+	if row.Replicated && h.Group == nil {
 		return nil, errNoGroup
 	}
-	at, by := place(row.Folder).replicaSocket(), h.owners(row)
-	relay, err := h.Group.Relay(row.ID, at, by.cyfrd, by.group)
-	if err != nil {
-		return nil, fmt.Errorf("its relay to the object storage: %w", err)
+	var all []func()
+	ends = func() {
+		for _, end := range slices.Backward(all) {
+			end()
+		}
 	}
-	return func() { _ = errors.Join(relay.Close(), os.Remove(at)) }, nil
+	by := h.owners(row)
+	is := func(what, at string, answers func(home, socket string, user, group int) (io.Closer, error)) {
+		if err != nil {
+			return
+		}
+		socket, failed := answers(row.ID, at, by.cyfrd, by.group)
+		if failed != nil {
+			err = fmt.Errorf("its %s: %w", what, failed)
+			return
+		}
+		all = append(all, func() { _ = errors.Join(socket.Close(), os.Remove(at)) })
+	}
+	at := place(row.Folder)
+	is("rollback witness", at.witnessSocket(), h.Witness.Answer)
+	if row.Replicated {
+		is("relay to the object storage", at.replicaSocket(), h.Group.Relay)
+	}
+	if opens && h.Pool != nil {
+		is("place on other nodes", at.placeSocket(), h.Pool.Answer)
+	}
+	if err != nil {
+		ends()
+		return nil, err
+	}
+	return ends, nil
 }
 
 // Stored is what object storage has of the home: whether anybody claimed it
@@ -417,7 +433,7 @@ func (h *Host) Start(row store.Home, takeover string) (_ Process, err error) {
 			leaves()
 		}
 	}()
-	text, err := h.describe(row, locus, takeover)
+	text, err := h.describe(row, locus, true, takeover)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +462,7 @@ func (h *Host) Start(row store.Home, takeover string) (_ Process, err error) {
 	for fd, file := range map[int]*os.File{control.DescriptionFD: description, control.ListenerFD: listener, control.StatusFD: said} {
 		cmd.ExtraFiles[fd-3] = file
 	}
-	unattended, err := h.attends(row)
+	unattended, err := h.attends(row, true)
 	if err != nil {
 		return nil, errors.Join(err, tell.Close(), status.Close(), os.Remove(at.httpSocket()))
 	}
@@ -474,7 +490,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	if err := at.check(by); err != nil {
 		return nil, err
 	}
-	text, err := h.describe(row, nil, "") // It runs nothing.
+	text, err := h.describe(row, nil, false, "") // It runs nothing.
 	if err != nil {
 		return nil, err
 	}
@@ -492,7 +508,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	cmd := exec.Command(h.Cyfrd, "admin", what, "--description", fmt.Sprintf("fd:%d", control.DescriptionFD))
 	cmd.ExtraFiles = []*os.File{description}
 	cmd.Stdout = theirs
-	unattended, err := h.attends(row)
+	unattended, err := h.attends(row, false)
 	if err != nil {
 		return nil, errors.Join(err, tell.Close())
 	}

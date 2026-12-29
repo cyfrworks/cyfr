@@ -3,7 +3,8 @@
 
 //! Everybody a disclosed value passes, beside the home that carries it: the
 //! Locus that says whose a key is, whoever reads by it, and the teller, as far
-//! as it seals. They are for tests, and no release has them.
+//! as it seals; and a browser, which seals to the teller what its person types.
+//! They are for tests, and no release has them.
 //!
 //! ```
 //! use sanctum::testing::recipient::{Locus, Reads, seal};
@@ -38,7 +39,7 @@ use hpke::{
 };
 
 use prima::locus::recipient::{Disclosed, Vouched};
-use prima::teller::Recipient;
+use prima::teller::{Binding, IntakeKey, Recipient, Sealed};
 use prima::{HomeId, b64};
 
 /// What a value is sealed as to a runner, and to the backends service.
@@ -153,18 +154,39 @@ impl Reads {
 /// `plain`, as the teller of `home` seals it to `to`. It asks nobody whose the
 /// key is.
 pub fn seal(home: HomeId, to: &Recipient, plain: &[u8]) -> Disclosed {
-    let public = b64::decode_url(&to.key().public_key).expect("base64url");
+    let context = to.context(home).expect("its facts have lines");
+    let (enc, ciphertext) = sealed(&to.key().public_key, label(to), &context, plain);
+    Disclosed { enc, ciphertext }
+}
+
+/// `document` as the kernel's form seals it to a teller's intake key
+/// (`teller_intake.json`), to be kept as `binding` says.
+pub fn seal_as_a_browser(key: &IntakeKey, binding: &Binding, document: &str) -> Sealed {
+    let label = format!("cyfr-teller/v1/intake{}", key.kid);
+    let context = binding.canonical().expect("it is written");
+    let (enc, ciphertext) = sealed(&key.public_key, &label, &context, document.as_bytes());
+    Sealed {
+        kid: key.kid.clone(),
+        enc,
+        ciphertext,
+    }
+}
+
+/// `plain` sealed to `public` as `label`, bound to `context`: what opens it, and
+/// it.
+fn sealed(public: &str, label: &str, context: &str, plain: &[u8]) -> (String, String) {
+    let public = b64::decode_url(public).expect("base64url");
     let (enc, ciphertext) = single_shot_seal_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
         &OpModeS::Base,
         &<DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&public).expect("a public key"),
-        label(to).as_bytes(),
+        label.as_bytes(),
         plain,
-        to.context(home).expect("its facts have lines").as_bytes(),
+        context.as_bytes(),
         &mut UnwrapErr(getrandom::SysRng),
     )
     .expect("it is sealed");
-    Disclosed {
-        enc: b64::encode_url(&enc.to_bytes()),
-        ciphertext: b64::encode_url(&ciphertext),
-    }
+    (
+        b64::encode_url(&enc.to_bytes()),
+        b64::encode_url(&ciphertext),
+    )
 }

@@ -66,10 +66,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/drivers"
+	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
 )
 
 func main() {
@@ -99,4 +101,14 @@ var program = brainwire.Program{
 	// which no other machine's browser reaches (0.167.0 to 0.179.0).
 	SignIn:  []string{"login", "--device-auth"},
 	Account: account,
+	KeyEnv:  keyEnv,
+}
+
+// keyEnv sets nothing: Codex takes where it asks OpenAI from the thread's own
+// configuration (threadParams), and names no token there but in the address.
+func keyEnv(keys []keyrelay.Key) ([]string, error) {
+	if len(keys) != 1 || keys[0].Provider != "openai" {
+		return nil, errors.New("OpenAI Codex asks OpenAI alone with a key")
+	}
+	return nil, nil
 }

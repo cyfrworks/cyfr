@@ -389,6 +389,14 @@ impl Secured {
         to.flush().unwrap();
         String::from_utf8(came).unwrap()
     }
+
+    /// Goes on with an answer that said there was more to come.
+    #[allow(dead_code, reason = "not every test this is a part of has one")]
+    pub fn goes_on(&mut self, more: &str) {
+        let to = self.0.stdin.as_mut().unwrap();
+        to.write_all(more.as_bytes()).unwrap();
+        to.flush().unwrap();
+    }
 }
 
 /// It is through once the last of its connections has read its answer and

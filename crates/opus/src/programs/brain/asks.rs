@@ -14,13 +14,13 @@ use tokio::time::{Instant, sleep_until};
 use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
 use crate::core::session::Over;
 use crate::locus::backends::client::Undone;
-use crate::locus::brain::command::{Command, Forget};
+use crate::locus::brain::command::{Command, Forget, Query};
 use crate::locus::brain::event::Event;
 use crate::locus::brain::session::{Exchange, Told};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 use crate::programs::held::Holds;
-use crate::programs::output::{Line, Written};
+use crate::programs::output::Line;
 use crate::programs::rows::{self, Session as Row};
 use crate::programs::sessions::{Enter, Wants, over};
 use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
@@ -54,7 +54,9 @@ impl Programs<'_> {
         by: &ProgramUser,
         name: &str,
     ) -> Result<BrainAnswer<BrainModels>, Refusal> {
-        let event = self.asks(by, name, Command::Models).await?;
+        let event = self
+            .asks(by, name, |id| Command::Models(Query { id, keys: None }))
+            .await?;
         answer(event, |event| match event {
             Event::Models(listing) => Some(listing.into()),
             _ => None,
@@ -68,7 +70,9 @@ impl Programs<'_> {
         by: &ProgramUser,
         name: &str,
     ) -> Result<BrainAnswer<BrainStatus>, Refusal> {
-        let event = self.asks(by, name, Command::Status).await?;
+        let event = self
+            .asks(by, name, |id| Command::Status(Query { id, keys: None }))
+            .await?;
         answer(event, |event| match event {
             Event::Status(status) => Some(status.into()),
             _ => None,
@@ -146,12 +150,11 @@ impl Programs<'_> {
         name: &str,
         command: impl FnOnce(Id) -> Command,
     ) -> Result<Event, Refusal> {
-        let command = command(words::id("c").ok_or(BROKEN)?);
+        let mut command = command(words::id("c").ok_or(BROKEN)?);
         let repairs = matches!(command, Command::Update(_));
         let changes = repairs || matches!(command, Command::Forget(_));
         let within = command.answered_within_ms().unwrap_or(0) + BEYOND_MS;
         let until = Instant::now() + Duration::from_millis(within);
-        let mut exchange = Exchange::of(command).map_err(|_| UNFIT)?;
         let server = self.opus.thinks(name, &by.enter).await?.server;
         let wants = Wants {
             program: name.to_owned(),
@@ -165,14 +168,18 @@ impl Programs<'_> {
             repairs,
         };
         let live = self.opus.opens(wants, by.enter.clone()).await?;
-        let mut written = Written::of(self.opus, &live);
+        // What it asks its provider then goes on beside this.
+        if let Command::Models(query) | Command::Status(query) = &mut command {
+            query.keys = words::providers(&live.asks);
+        }
+        let mut exchange = Exchange::of(command).map_err(|_| UNFIT)?;
         // What changes the program may have been done once it was told of it,
         // whatever is heard of that.
         let mut changing = None;
         let (ended, why) = loop {
             let line = tokio::select! {
                 biased;
-                line = written.line() => line,
+                line = live.line(self.opus) => line,
                 () = sleep_until(until) => break (Over::SILENT, SILENT),
             };
             let line = match line {
