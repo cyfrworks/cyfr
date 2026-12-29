@@ -22,7 +22,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
+	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
@@ -314,12 +314,12 @@ func ownAsker(t *testing.T) (*runtimetest.Host, *bound, *relayState) {
 	t.Helper()
 	host := runtimetest.Start(t)
 	a := host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: []byte("reagent")})
-	b, ok := boundOf(a.Assignment, a.Keys, host.URL)
+	b, ok := boundOf(a.Assignment, a.Keys, openingOf(t, host))
 	if !ok {
 		t.Fatal("the attempt's keys do not name its attempt")
 	}
 	s := &relayState{p: RelayParams{Runner: relayRunner, Log: &testLog{},
-		Options: RelayOptions{Host: NewHostClient(), Count: count.New(int64(locusroles.Runtime.Memory.Answering))}}}
+		Options: RelayOptions{Count: count.New(int64(locusroles.Runtime.Memory.Answering))}}}
 	return host, b, s
 }
 
@@ -822,22 +822,24 @@ func TestAnAttachedFetchOutsideTheEdgeOrLimitsIsRefusedBeforeAnyCall(t *testing.
 // whose answer never came does: no code tells a runner it was not sent.
 func TestAnAttachedFetchThatReachedNoCYFREndsUncertain(t *testing.T) {
 	r := newFetchRig(t)
-	r.host.Close()
+	openingOf(t, r.host).close()
 	if got := r.read(r.attached("call_1", "GET", "https://api.test/x", nil, nil), true); got.end != "uncertain" {
 		t.Fatalf("ended %q", got.end)
 	}
 }
 
-// A transport failure after an attached fetch's status, the connection to
-// CYFR cut inside its frames, ends the fetch http_error: the frame read
-// before the cut is relayed, and nothing reads the cut as the answer's end.
-func TestAnAttachedFetchWhoseConnectionToCYFRIsCutAfterItsStatusEndsHTTPError(t *testing.T) {
+// An attached fetch whose answer breaks off after its status, inside its
+// frames, ends http_error: the frame read before is relayed, and nothing
+// reads the break as the answer's end.
+func TestAnAttachedFetchWhoseAnswerBreaksOffAfterItsStatusEndsHTTPError(t *testing.T) {
 	frame := []byte("cabcde")
 	chunk := append([]byte{0, 0, 0, byte(len(frame))}, frame...)
-	cyfr := rawCYFR(t, "HTTP/1.1 200 OK\r\ncontent-type: "+hostapi.FramesContentType+"\r\ntransfer-encoding: chunked\r\n\r\n"+
-		strconv.FormatInt(int64(len(chunk)), 16)+"\r\n"+string(chunk)+"\r\n", nil)
-	r := relayAt(t, runtimetest.Start(t), count.New(int64(locusroles.Runtime.Memory.Answering)), cyfr,
-		func(o *runtimetest.AttemptOptions) { o.Egress, o.NoHostURL = openEgress, true })
+	host := runtimetest.Start(t)
+	r := fetchRigOn(t, host, count.New(answering))
+	reach(t, openingOf(t, host), answers(func(a *stream.Asked) {
+		_ = a.Begin(200, nil)
+		_ = a.Write(context.Background(), chunk)
+	}))
 	got := r.read(r.attached("call_cut", "GET", "https://api.test/x", nil, nil), true)
 	if got.end != "http_error" || len(got.frames) != 1 || !bytes.Equal(got.frames[0], frame) {
 		t.Fatalf("ended %q with %q", got.end, got.frames)
@@ -1010,7 +1012,7 @@ func TestATakeRateNeverSentIsNotUncertain(t *testing.T) {
 	up := serveUpstream(t, reached)
 	r := newFetchRig(t)
 	pin := r.pin(up.url("/"), "fetch", "")
-	r.host.Close()
+	openingOf(t, r.host).close()
 	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "rate_limited" {
 		t.Fatalf("ended %q", got.end)
 	}

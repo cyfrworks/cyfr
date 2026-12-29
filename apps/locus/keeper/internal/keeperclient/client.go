@@ -470,6 +470,10 @@ func (c *Client) route(reply any) {
 		c.answered(r.ID, r, nil)
 	case protocol.DiskReply:
 		c.answered(r.ID, r, nil)
+	case protocol.Identified:
+		c.answered(r.ID, r, nil)
+	case protocol.HomeKeyed:
+		c.answered(r.ID, r, nil)
 	}
 }
 
@@ -733,6 +737,7 @@ var askable = map[string]bool{
 	protocol.TypeHomeMake: true, protocol.TypeHomeMeasure: true, protocol.TypeHomeReset: true,
 	protocol.TypeHomeRetire: true, protocol.TypeHomeList: true,
 	protocol.TypePacksHold: true, protocol.TypePacksPut: true, protocol.TypeDiskRemove: true,
+	protocol.TypeIdentity: true, protocol.TypeHomeKey: true,
 }
 
 // Ask sends req under an id of the client's own and answers the keeper's

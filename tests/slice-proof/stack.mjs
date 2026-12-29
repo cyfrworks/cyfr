@@ -146,7 +146,7 @@ export async function stack({ kept = false } = {}) {
     const own = (last) => ["--network", `${name}-net`, "--ip", `${net}.${last}`];
     const [world, edge] = [`${net}.2`, `${net}.3`];
 
-    const secret = randomBytes(32);
+    const secret = randomBytes(32).toString("hex");
     const description = {
       version: 1,
       home_id: HOME,
@@ -159,22 +159,29 @@ export async function stack({ kept = false } = {}) {
       seed: "/seed",
       private_hosts: ["wttr.in", ...KEYED],
       status_fd: 5,
-      locus: { worker: "http://127.0.0.1:4200", service: SERVICE, host_api: "http://127.0.0.1:4300", host_bind: "127.0.0.1:4300", secret: secret.toString("hex") },
+      locus: { address: "127.0.0.1:4200", service: SERVICE, identities: "/run/cyfr-locus/locus.json", secret },
     };
+    // What Locus knows the home by.
+    const known = { memory_bytes: null, processors: null, secret, v: 1 };
     const policy = { private_hosts: KEYED, certificate_roots: [root] };
 
     // What an operator does before anything starts. The folder of the
-    // teller's socket hands its group, the home's, to the socket in it.
+    // teller's socket hands its group, the home's, to the socket in it. Who
+    // Locus says it is has a volume of its own, which the home reads.
     const { cyfrd, teller } = USERS;
-    const volumes = [...volume("home", "/v/home"), ...volume("teller", "/v/teller"), ...volume("run-teller", "/v/run-teller"), ...volume("run-home", "/v/run-home")];
-    for (const role of ["home", "teller", "run-teller", "run-home"]) await docker("volume", "create", ...label, `${name}-${role}`);
+    const roles = ["home", "teller", "run-teller", "run-home", "locus", "identities"];
+    const volumes = roles.flatMap((role) => volume(role, `/v/${role}`));
+    for (const role of roles) await docker("volume", "create", ...label, `${name}-${role}`);
     const script = `
-      node -e 'const { policy, description } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description);'
-      chmod 0400 /v/run-home/description.json
+      mkdir -m 0700 /v/locus/homes
+      mkdir -m 0755 /v/locus/public
+      node -e 'const { policy, description, known } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description); put("/v/locus/homes/${HOME}.json", known);'
+      chmod 0400 /v/run-home/description.json /v/locus/homes/${HOME}.json
+      chown -R ${USERS.locus}:${USERS.locus} /v/locus /v/identities && chmod 0711 /v/locus && chmod 0755 /v/identities
       chown -R ${teller}:${teller} /v/teller && chmod 0700 /v/teller
       chown -R ${cyfrd}:${cyfrd} /v/home /v/run-home && chmod 0700 /v/home && chmod 0750 /v/run-home
       chown ${teller}:${cyfrd} /v/run-teller && chmod 2770 /v/run-teller`;
-    await run("docker", ["run", "--rm", "-i", ...volumes, IMAGE, "sh", "-ec", script], { input: JSON.stringify({ policy, description }) });
+    await run("docker", ["run", "--rm", "-i", ...volumes, IMAGE, "sh", "-ec", script], { input: JSON.stringify({ policy, description, known }) });
 
     // The link that sets the home up, which its operator is given once: as the
     // home's own user, while nobody serves it. What it says is not said again.
@@ -187,11 +194,8 @@ export async function stack({ kept = false } = {}) {
     const start = (role, user, options, ...command) =>
       docker("run", "-d", "--name", `${name}-${role}`, ...label, "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", ...options, IMAGE, ...command);
     const low = ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0"];
-    const key = createHmac("sha256", secret).update(`cyfr-locus/v1/runtime\n${SERVICE}`).digest("hex");
     const locus = {
       LOCUS_RUNTIME_SERVICE_ID: SERVICE,
-      LOCUS_RUNTIME_KEY: key,
-      LOCUS_RUNTIME_HOST_API_URL: description.locus.host_api,
       LOCUS_RUNTIME_BIND: "127.0.0.1",
       LOCUS_RUNTIME_PORT: 4200,
       LOCUS_LOG_LEVEL: "warning",
@@ -201,12 +205,12 @@ export async function stack({ kept = false } = {}) {
     };
     // Its standard input is its keeper's, and stays open. It is given its
     // own settings and nothing of this container's.
-    await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner");
+    await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls"), ...volume("locus", "/locus"), ...volume("identities", "/locus/public")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner", "--locus", "/locus");
     await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...OUTSIDE.flatMap((name) => ["--network-alias", name]), "-e", "NODE_EXTRA_CA_CERTS=/tls/root.crt"], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
       start("teller", `${teller}:${teller}`, [...own(4), "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd),
       // Its status goes where its log does, on a descriptor of its own.
-      start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
+      start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home"), ...volume("identities", "/run/cyfr-locus:ro")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
       // The daemon's own user, let in by the socket's group.
       start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", "home.test", ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
     ]);
@@ -282,7 +286,8 @@ export async function stack({ kept = false } = {}) {
       },
     };
     await every([whole.says("world", '"listening"'), whole.says("edge", '"listening"'), whole.says("locus", "runtime ready"), whole.says("cyfrd", '"t":"ready"')]).catch(async (why) => {
-      const own = inventory({ "the secret of Locus": secret.toString("hex"), "its key": key });
+      const key = createHmac("sha256", Buffer.from(secret, "hex")).update(`cyfr-locus/v1/runtime\n${SERVICE}`).digest("hex");
+      const own = inventory({ "the secret of Locus": secret, "the key it gives its runtime": key });
       for (const role of PARTS) console.error(await whole.report(role, own).catch(String));
       throw why;
     });

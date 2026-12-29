@@ -3,8 +3,9 @@
 
 //! Any bytes are a message of the carried Locus wires or are refused: a
 //! worker's request and answer, an assignment and the keys of its attempt,
-//! a runner's call and its frames, an authority, a pool's account and an
-//! instance's name. What is read under a key was written under it, and is
+//! a runner's call and its frames, an authority, a pool's account, an
+//! instance's name, a frame of a home's stream and whom it takes for its
+//! Locus. What is read under a key was written under it, and is
 //! written again to what reads the same.
 //!
 //! The input's first 32 bytes are the key, its next 12 a nonce, and the
@@ -16,6 +17,8 @@ use prima::locus::host_api::{self, Callback, Frame, FrameRefusal, Frames};
 use prima::locus::worker::{
     self, Assignment, Token, TokenRefusal, open_attempt_keys, seal_attempt_keys,
 };
+use prima::locus::identity::Identities;
+use prima::locus::stream::{self, End, HEAD_BYTES, Head, Ledger};
 use prima::locus::{authority, envelope, instance, pool};
 use prima::mac::Key;
 use prima::seal::IV_BYTES;
@@ -123,6 +126,45 @@ fn attempt_keys(key: &Key, another: &Key, iv: &[u8; IV_BYTES], text: &str) {
     assert!(same_keys.call.eq_ct(&keys.call) && same_keys.seal.eq_ct(&keys.seal));
 }
 
+/// The frames of a stream whose ends said these bytes, one after the other: a
+/// frame that is read is written to the bytes it was read from, whatever an
+/// end takes the other may say, and no more is ever open than may be.
+fn streams(mut bytes: &[u8]) {
+    let (mut home, mut locus) = (Ledger::new(End::Home), Ledger::new(End::Locus));
+    while let Some((head, rest)) = bytes.split_first_chunk::<HEAD_BYTES>() {
+        let Ok(read) = Head::read(head) else { return };
+        let Some((payload, rest)) = rest.split_at_checked(read.bytes) else {
+            return;
+        };
+        let Ok(frame) = stream::Frame::read(read, payload.to_vec()) else {
+            return;
+        };
+        let written = frame.write().expect("a frame that was read is written");
+        assert_eq!(written, [&head[..], payload].concat());
+        // Whose turn it is to say something is no part of a frame: it is the
+        // home's where the exchange is one the home may open.
+        let by_home = frame.exchange() % 2 == 1;
+        let (by, to) = if by_home {
+            (&mut home, &mut locus)
+        } else {
+            (&mut locus, &mut home)
+        };
+        match (by.sends(&frame), to.takes(&frame)) {
+            (Ok(()), Ok(_)) => {}
+            (Err(own), Err(other)) => {
+                assert_eq!(own, other);
+                return;
+            }
+            (own, other) => panic!("one end has {own:?} of what the other has {other:?}"),
+        }
+        for end in [End::Home, End::Locus] {
+            assert_eq!(home.count(end), locus.count(end));
+            assert!(home.count(end) <= stream::MAX_EXCHANGES);
+        }
+        bytes = rest;
+    }
+}
+
 fuzz_target!(|bytes: &[u8]| {
     let Some((key, rest)) = bytes.split_first_chunk::<32>() else {
         return;
@@ -154,6 +196,8 @@ fuzz_target!(|bytes: &[u8]| {
         let _ = worker::read_dispatched(status, bytes);
         let _ = worker::read_reported(status, bytes);
     }
+    let _ = Identities::read(bytes);
+    streams(bytes);
     frame(&key, &another, iv, bytes);
     answer(&key, iv, bytes);
 
@@ -162,9 +206,7 @@ fuzz_target!(|bytes: &[u8]| {
         attempt_keys(&key, &another, iv, text);
         let _ = authority::parse_duration(text);
         let _ = envelope::base_url(text);
-        let _ = envelope::host_url(text);
         let _ = Callback::from_name(text);
-        let _ = Callback::from_route(text);
         if let Ok((home, local)) = instance::decode(text) {
             assert_eq!(instance::encode(home, local).as_deref(), Ok(text));
         }

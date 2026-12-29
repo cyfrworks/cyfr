@@ -12,7 +12,7 @@ use super::*;
 #[tokio::test]
 async fn a_person_has_so_much_start_by_itself_and_no_more() {
     const MOST: usize = 128;
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let daily = || note(cron("0 8 * * *", 0));
     let (first, _) = sets(&home, Some("k1"), daily()).await.unwrap();
     let mut paused = daily();

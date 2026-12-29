@@ -5,7 +5,9 @@ package serve
 
 import (
 	"fmt"
+	"os"
 	"os/user"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/pool"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // theRoles is the image's command line, before its pools.
@@ -237,7 +240,7 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 		"PATH=/usr/bin", "HOME=/root", "USER=root", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "LANGUAGE=en",
 		"HOSTNAME=locus", "CYFR_LOG_FORMAT=json",
 		"RUSTUP_HOME=/usr/local/rustup", "CARGO_HOME=/usr/local/cargo",
-		"LOCUS_RUNTIME_KEY=rk", "LOCUS_RUNTIME_PORT=4200", "LOCUS_RUNTIME_CPU_LIMIT=4",
+		"LOCUS_RUNTIME_SERVICE_ID=wrk_a", "LOCUS_RUNTIME_PORT=4200", "LOCUS_RUNTIME_CPU_LIMIT=4",
 		"LOCUS_BUILDS_KEY=bk", "LOCUS_BUILDS_CPU_LIMIT=2", "LOCUS_RUNTIMES_KEY=x", "LOCUS_LOG_LEVEL=info",
 		"LOCUS_CORE_RESERVE_BYTES=2415919104", "LOCUS_SERVICE_BYTES=838860800",
 		"KEEPER_CHANNEL=socket:[1]", "KEEPER_RUN_DIR=/elsewhere",
@@ -246,7 +249,7 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 	want := map[string]string{
 		"PATH": "/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LANGUAGE": "en",
 		"RUSTUP_HOME": "/usr/local/rustup", "CARGO_HOME": "/usr/local/cargo",
-		"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_PORT": "4200", "LOCUS_LOG_LEVEL": "info",
+		"LOCUS_RUNTIME_SERVICE_ID": "wrk_a", "LOCUS_RUNTIME_PORT": "4200", "LOCUS_LOG_LEVEL": "info",
 		"HOME": "/run/locus/runtime", "KEEPER_CHANNEL": "socket:[4242]", "KEEPER_RUN_DIR": "/run/locus/runtime",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -258,14 +261,14 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 // other role's variable of that name is its own, which its role refuses, and
 // so is every role's LOCUS_<NAME>_RUNNERS, which the keeper does not read.
 func TestRoleEnvironHoldsNoRunnersProcessorsOfTheFloorsRole(t *testing.T) {
-	environ := []string{"LOCUS_RUNTIME_KEY=rk", "LOCUS_RUNTIME_RUNNER_PROCESSORS=2", "LOCUS_RUNTIME_RUNNERS=16", "LOCUS_RUNTIME_CPU_LIMIT=4",
+	environ := []string{"LOCUS_RUNTIME_PORT=1", "LOCUS_RUNTIME_RUNNER_PROCESSORS=2", "LOCUS_RUNTIME_RUNNERS=16", "LOCUS_RUNTIME_CPU_LIMIT=4",
 		"LOCUS_BUILDS_RUNNER_PROCESSORS=2", "LOCUS_BUILDS_RUNNERS=16"}
 	for _, c := range []struct {
 		role RoleSpec
 		want map[string]string
 	}{
-		{RoleSpec{Name: "runtime", Floor: true}, map[string]string{"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_RUNNERS": "16"}},
-		{RoleSpec{Name: "runtime"}, map[string]string{"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_RUNNER_PROCESSORS": "2", "LOCUS_RUNTIME_RUNNERS": "16"}},
+		{RoleSpec{Name: "runtime", Floor: true}, map[string]string{"LOCUS_RUNTIME_PORT": "1", "LOCUS_RUNTIME_RUNNERS": "16"}},
+		{RoleSpec{Name: "runtime"}, map[string]string{"LOCUS_RUNTIME_PORT": "1", "LOCUS_RUNTIME_RUNNER_PROCESSORS": "2", "LOCUS_RUNTIME_RUNNERS": "16"}},
 		{RoleSpec{Name: "builds"}, map[string]string{"LOCUS_BUILDS_RUNNER_PROCESSORS": "2", "LOCUS_BUILDS_RUNNERS": "16"}},
 	} {
 		got := RoleEnviron(environ, c.role, "/run/locus/r", "socket:[1]")
@@ -333,13 +336,44 @@ func TestRunnerProcessorsAreAWholeNumberUpToTheCeiling(t *testing.T) {
 	}
 }
 
-func TestKeyedNeedsTheRolesOwnKeyNotEmpty(t *testing.T) {
-	r := RoleSpec{Name: "builds"}
+// A role starts with its own key, not empty, and the one that serves homes
+// where the folder they have their files in is there, whatever keys are set.
+func TestARoleStartsByItsOwnKeyOrWhereItsHomesAre(t *testing.T) {
+	var cfg Config
 	for environ, want := range map[string]bool{
 		"LOCUS_BUILDS_KEY=k": true, "LOCUS_BUILDS_KEY=": false, "LOCUS_RUNTIME_KEY=k": false, "LOCUS_BUILDS_KEYS=k": false,
 	} {
-		if got := Keyed([]string{environ}, r); got != want {
-			t.Errorf("Keyed(%q) = %t", environ, got)
+		if got := cfg.Starts([]string{environ}, RoleSpec{Name: "builds"}); got != want {
+			t.Errorf("builds starts with %q: %t", environ, got)
+		}
+	}
+	dir := t.TempDir()
+	cfg.Locus = locushomes.Folder(dir)
+	runtime := RoleSpec{Name: "runtime", Homes: true}
+	if cfg.Starts([]string{"LOCUS_RUNTIME_KEY=k"}, runtime) {
+		t.Error("the runtime starts by a key, with no homes' folder")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "homes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Starts(nil, runtime) {
+		t.Error("the runtime does not start where its homes' folder is")
+	}
+}
+
+// --homes names the one role that serves homes, and their folder.
+func TestHomesNamesARoleAndAFolder(t *testing.T) {
+	const args = "--role runtime:10011:4200:runner --pool runner:30101-30108:relay --home-root /var/lib/locus/homes --guard /run/g --self-role runtime"
+	cfg, err := ParseArgs(strings.Fields(args + " --homes runtime:/srv/locus"))
+	if err != nil || !cfg.Roles[0].Homes || cfg.Locus != "/srv/locus" {
+		t.Fatalf("%+v, %v", cfg, err)
+	}
+	if cfg, err = ParseArgs(strings.Fields(args)); err != nil || cfg.Roles[0].Homes || cfg.Locus != "" {
+		t.Fatalf("without --homes: %+v, %v", cfg, err)
+	}
+	for _, bad := range []string{"runtime", "runtime:", "runtime:srv/locus", "runtime:/srv/locus/", "runtime:/", "builds:/srv/locus", "/srv/locus"} {
+		if _, err := ParseArgs(strings.Fields(args + " --homes " + bad)); err == nil {
+			t.Errorf("--homes %s is taken", bad)
 		}
 	}
 }

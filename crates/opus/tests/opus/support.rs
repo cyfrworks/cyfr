@@ -18,6 +18,8 @@ use arca::{FileStanding, Lane, LeaseKeeper, Quota};
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
+use opus::ports::LocusDial;
+pub use opus::testkit::locus::runtime::Runtime;
 pub use opus::testkit::locus::worker::*;
 use opus::testkit::{Hosts, Papers, Tools};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
@@ -222,19 +224,17 @@ pub struct Home {
 }
 
 impl Home {
-    /// One on the Locus whose worker service is at `worker` and whose
-    /// runners call back at `host_api`. Guarded calls are answered as
-    /// `lines` say, hosts are where `hosts` say, and `egress` is what the
+    /// One on the Locus whose runtime is `runtime`. Guarded calls are answered
+    /// as `lines` say, hosts are where `hosts` say, and `egress` is what the
     /// operator said of them.
-    pub async fn open(
-        worker: &str,
-        host_api: &str,
+    pub async fn open<R: LocusDial + Clone + 'static>(
+        runtime: &R,
         lines: Vec<LineAnswer>,
         hosts: Hosts,
         egress: EgressPolicy,
         custody: FakeCustody,
     ) -> Self {
-        let places = (worker, host_api, hosts, egress);
+        let places = (runtime, hosts, egress);
         let teller = custody.custody();
         Self::of(Gate::Says(lines), places, custody, teller).await.0
     }
@@ -243,26 +243,24 @@ impl Home {
     /// rows: its one person is an account that signed in, and the caller
     /// their browser is.
     pub async fn open_live(
-        worker: &str,
-        host_api: &str,
+        runtime: &Runtime,
         hosts: Hosts,
         egress: EgressPolicy,
     ) -> (Self, sanctum::Caller) {
         let custody = FakeCustody::default();
         let teller = custody.unkept();
-        Self::open_with(worker, host_api, hosts, egress, custody, teller).await
+        Self::open_with(runtime, hosts, egress, custody, teller).await
     }
 
     /// The same, with the teller that `teller` asks.
     pub async fn open_with(
-        worker: &str,
-        host_api: &str,
+        runtime: &Runtime,
         hosts: Hosts,
         egress: EgressPolicy,
         custody: FakeCustody,
         teller: Custody,
     ) -> (Self, sanctum::Caller) {
-        let places = (worker, host_api, hosts, egress);
+        let places = (runtime, hosts, egress);
         let (home, browser) = Self::of(Gate::Live, places, custody, teller).await;
         (home, browser.expect("its person signed in"))
     }
@@ -270,23 +268,23 @@ impl Home {
     /// The home in `folder`, made there if there is none.
     pub async fn within(
         folder: &Path,
-        worker: &str,
+        runtime: &Runtime,
         hosts: Hosts,
         custody: FakeCustody,
     ) -> (Self, sanctum::Caller) {
         let teller = custody.unkept();
-        Self::within_with(folder, worker, hosts, custody, teller).await
+        Self::within_with(folder, runtime, hosts, custody, teller).await
     }
 
     /// The same, with the teller that `teller` asks.
     pub async fn within_with(
         folder: &Path,
-        worker: &str,
+        runtime: &Runtime,
         hosts: Hosts,
         custody: FakeCustody,
         teller: Custody,
     ) -> (Self, sanctum::Caller) {
-        let places = (worker, "http://127.0.0.1:1", hosts, listed(&[]));
+        let places = (runtime, hosts, listed(&[]));
         let (home, browser) = Self::of(Gate::Within(folder), places, custody, teller).await;
         (home, browser.expect("its person signed in"))
     }
@@ -297,9 +295,9 @@ impl Home {
         lease.release().await.unwrap();
     }
 
-    async fn of(
+    async fn of<R: LocusDial + Clone + 'static>(
         gate: Gate<'_>,
-        (worker, host_api, hosts, egress): (&str, &str, Hosts, EgressPolicy),
+        (runtime, hosts, egress): (&R, Hosts, EgressPolicy),
         custody: FakeCustody,
         teller: Custody,
     ) -> (Self, Option<sanctum::Caller>) {
@@ -356,9 +354,8 @@ impl Home {
             filled.await.unwrap();
         }
         let endpoint = LocusEndpoint {
-            worker: worker.to_owned(),
+            dial: Arc::new(runtime.clone()),
             service: SERVICE.to_owned(),
-            host_api: host_api.to_owned(),
             root: root(),
             builds: None,
             backends: None,

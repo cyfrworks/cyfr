@@ -64,7 +64,7 @@ func TestAKillStopsARealRunnerItsExitIsReportedOnceAndTheKillIsIdempotent(t *tes
 	if status, answer := r.kill(a.Assignment.ExecutionID); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill again was answered %d %s", status, answer)
 	}
-	if status, answer := r.kill("exec_never_here"); status != 200 || answer != notFoundAnswer {
+	if status, answer := r.kill(r.host.ID("exec_never_here")); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("a kill of nothing was answered %d %s", status, answer)
 	}
 }
@@ -140,9 +140,9 @@ func attachRunners(r *serviceRig) []any {
 	return out
 }
 
-// A real runner's operator events reach the host in a batch signed with the
-// service's dispatch key, each on the runner control's roster (D7).
-func TestARealRunnersEventsReachTheHostInASignedBatch(t *testing.T) {
+// A real runner's operator events reach its home in a batch, each on the
+// runner control's roster (D7).
+func TestARealRunnersEventsReachTheHostInABatch(t *testing.T) {
 	r := startService(t, realRunners)
 	r.started(r.attempt(reagent(t, "echo.wasm")))
 	r.waitUntil("a batch of events", func() bool { return len(r.host.Requests("report_events")) > 0 })
@@ -151,7 +151,7 @@ func TestARealRunnersEventsReachTheHostInASignedBatch(t *testing.T) {
 		roster[e.Name] = true
 	}
 	for _, req := range r.host.Requests("report_events") {
-		if req.Refused != "" || !strings.HasPrefix(req.Header, "v1 kind=report ") {
+		if req.Refused != "" {
 			t.Fatalf("the batch was %+v", req)
 		}
 		for _, e := range req.Args["events"].([]any) {
@@ -224,11 +224,11 @@ func TestAKeeperWithNoRoomForAnyRunnerIsNamedInTheStatus(t *testing.T) {
 // that starts a child and exits as soon as it reads its assign is reported
 // naming its root and its child.
 func TestWhateverTheOrderOfAnAssignsAnswerAndItsRunnersFramesTheReportNamesItsChild(t *testing.T) {
-	child, _ := runnerwire.Encode(runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
+	host := runtimetest.Start(t)
+	child, _ := runnerwire.Encode(runnerwire.Child{ExecutionID: host.ID("exec_child"), Attempt: host.ID("att_child")})
 	exit, _ := runnerwire.Encode(runnerwire.Exit{Runner: "RUNNER_ID", Open: []string{}})
 	exitLine := strings.Replace(strings.TrimSuffix(string(exit), "\n"), "RUNNER_ID", `'"$RUNTIME_RUNNER_ID"'`, 1)
 	for i := 0; i < 10; i++ {
-		var r *serviceRig
 		answering := func(o *ServiceOptions) {
 			o.pool = func(po *PoolOptions) {
 				po.Command = []string{"/bin/sh", "-c", `IFS= read -r line <&3
@@ -238,11 +238,14 @@ printf '%s' '` + strings.TrimSuffix(string(child), "\n") + `
 exec sleep 600`}
 			}
 		}
-		r = startService(t, answering)
+		// Each round is a home of its own, by the ids of one.
+		home := runtimetest.Start(t)
+		home.Home = host.Home
+		r := startServiceFor(t, home, answering)
 		a := r.attempt(reagent(t, "echo.wasm"))
 		r.started(a)
 		got := attemptsOf(r.report())
-		if !slices.Equal(sorted(got), sorted([]string{a.Assignment.Attempt, "att_child"})) {
+		if !slices.Equal(sorted(got), sorted([]string{a.Assignment.Attempt, r.host.ID("att_child")})) {
 			t.Fatalf("run %d: the report names %v", i, got)
 		}
 	}

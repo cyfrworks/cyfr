@@ -16,8 +16,8 @@ import (
 // stackKeys answers the assignments that give a .env whose values are values
 // the keys the stack needs and it lacks, and nothing else; the caller writes
 // them through the engine's editor (access.EditEnv). A key that is present is
-// never rewritten, but the AppArmor profile's name, cyfr's own; one that
-// contradicts another is refused (envKeys.runtimePair). Each key reads as its
+// never rewritten, but the AppArmor profile's name, cyfr's own; a malformed
+// one is refused (envKeys.runtime). Each key reads as its
 // last assignment, as compose and every read of the CLI read it.
 //
 // The CYFR's id is made for a new .env alone, as its tunnel key is: a home
@@ -30,7 +30,7 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 			return nil, nil, err
 		}
 	}
-	if err := keys.runtimePair(values); err != nil {
+	if err := keys.runtime(values); err != nil {
 		return nil, nil, err
 	}
 	keys.profile(values, fresh)

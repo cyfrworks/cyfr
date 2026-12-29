@@ -5,8 +5,8 @@
 
 The stack is tests/locus-runtime-image's: docker-compose.yml's services with
 the image named, the guard's port published on the loopback and a stand-in for
-the home's host API. It is given the other two roles' keys beside the
-runtime's, so every role runs, and each setting that compose file asks for at
+the home. It is given the other two roles' keys beside the home's file, so
+every role runs, and each setting that compose file asks for at
 what the runtime takes when nobody sets it. No device is given it, as on a
 machine that runs no VM: an idle home has none of those either.
 
@@ -59,6 +59,7 @@ class Locus(stack.Stack):
 
     def start_timed(self):
         """Starts it, and answers the seconds until each milestone."""
+        self.known()
         began, wall = time.monotonic(), time.time()
         said = {}
 
@@ -89,7 +90,6 @@ class Locus(stack.Stack):
         until("started", runs)
         until("answers", lambda: run("docker", "exec", self.container, "locus-health", check=False).returncode == 0)
         self.guard = container(stack.GUARD)
-        self.base = "http://" + self.compose("port", stack.GUARD, str(stack.PORT)).stdout.strip()
         until("warm", self.is_warm)
         until("healthy", lambda: inspect(self.container)["State"]["Health"]["Status"] == "healthy")
         making.join()
@@ -110,11 +110,9 @@ class Locus(stack.Stack):
         super().down()
 
     def is_warm(self):
-        """Every runner of the floor is counted, and runs its program: one is
-        counted from its spawn."""
-        counts = self.runners()
-        if not counts or counts["fresh"] < FLOOR_RUNNERS:
-            return False
+        """Every runner of the floor runs its program, as the machine has it: the
+        runtime tells its home alone how many it has, and to be that home takes
+        time of its own."""
         return sum(process["cmd"] == RUNNER for process in self.host_processes()) >= FLOOR_RUNNERS
 
 

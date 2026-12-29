@@ -7,10 +7,12 @@
 use std::net::{IpAddr, SocketAddr};
 
 use arca::AthanorRead;
+use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Generation, Refusal, RunId, ScopeSet};
 use sanctum::{Attached, BegunBy, ToolFacts, ToolProxy};
+use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
 
@@ -61,6 +63,34 @@ pub trait OutwardHttp: Send + Sync {
     /// refusal of class `uncertain` says that it may have left, and any other
     /// that it did not.
     fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
+}
+
+/// A connection to a home's Locus, whose other end proved to be it.
+pub struct DialedLocus {
+    pub from: Box<dyn AsyncRead + Send + Unpin>,
+    pub to: Box<dyn AsyncWrite + Send + Unpin>,
+    /// What both ends draw from this connection, and nobody else can.
+    pub exporter: [u8; 32],
+}
+
+/// Why a home is not on its Locus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoLocus {
+    /// No connection to it could be made, and why.
+    Unreached(String),
+    /// It does not take this home, or this opening of it.
+    Refused(Unwelcome),
+    /// It said nothing that reads.
+    Silent,
+}
+
+/// What dials the home's Locus. Opus speaks TLS to nobody, and `cyfrd`
+/// implements it.
+pub trait LocusDial: Send + Sync {
+    /// Makes one connection, or says why there is none.
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>>;
+    /// What came of a dial, once the Locus answered the home on it or did not.
+    fn comes_to(&self, told: Result<(), &NoLocus>);
 }
 
 /// Which attempt of each run is open, and what else goes on for a person by

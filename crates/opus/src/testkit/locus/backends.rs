@@ -46,12 +46,14 @@ pub use crate::locus::backends::{
 };
 
 use self::service::{Answered, Says, Service};
+use super::http::read_head;
 use crate::LocusClient;
 use crate::locus::backends::BOOT_HEADER;
 use crate::locus::backends::answer::{EndedBy, Refused, Uids};
 use crate::locus::backends::client::{Backends, BackendsEndpoint};
 use crate::locus::backends::message::{Process, Size};
-use crate::locus::{http, now_ms};
+use crate::locus::http::read_exactly;
+use crate::locus::now_ms;
 
 /// The bounds the service alone is held to, as the stand-in has them.
 #[cfg(test)]
@@ -344,7 +346,7 @@ async fn serve(service: &Service, stream: TcpStream) {
     if service.state().is_down {
         return;
     }
-    let Ok(Some(head)) = http::read_head(&mut stream).await else {
+    let Ok(Some(head)) = read_head(&mut stream).await else {
         return;
     };
     let auth: Vec<&str> = head.header(AUTH_HEADER).into_iter().collect();
@@ -360,7 +362,7 @@ async fn serve(service: &Service, stream: TcpStream) {
                 Some(Answered::refused(&Code::TooLarge.into(), true))
             }
             Some(bytes) => {
-                let Ok(body) = http::read_exactly(&mut stream, bytes).await else {
+                let Ok(body) = read_exactly(&mut stream, bytes).await else {
                     service.withdraw(&admitted);
                     return;
                 };

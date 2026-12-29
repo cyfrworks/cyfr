@@ -5,10 +5,13 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -168,8 +171,8 @@ func TestTheRealProgramsEndWithTheirDaemon(t *testing.T) {
 }
 
 // A real home and a real Locus of its own, of the image that CYFR_LOCUS_IMAGE
-// names, by this machine's own engine and on its own network: each answers
-// where the other calls it, and the home does not wait for that.
+// names, by this machine's own engine and on its own network: the home has its
+// one stream there, and does not wait for it.
 func TestARealHomeHasARealLocus(t *testing.T) {
 	image := os.Getenv("CYFR_LOCUS_IMAGE")
 	if image == "" {
@@ -184,30 +187,47 @@ func TestARealHomeHasARealLocus(t *testing.T) {
 		t.Fatalf("it does not open; the daemon wrote down\n%s", d.ends(d.terminate))
 	}
 	t.Logf("the home answers %s after it was asked for", time.Since(began).Round(time.Millisecond))
-	// The first home has the first island.
-	asks := http.Client{Timeout: time.Second}
-	answers := func(at string) func() bool {
-		return func() bool {
-			got, err := asks.Get("http://" + at + "/")
-			if err != nil {
-				return false
-			}
-			got.Body.Close()
-			return true
-		}
-	}
-	const home, locus = "10.212.0.1:4300", "10.212.0.2:4200"
-	eventually(t, "the home answers its Locus", answers(home))
-	eventually(t, "its Locus answers", answers(locus))
-	t.Logf("its Locus answers %s after it was asked for", time.Since(began).Round(time.Millisecond))
+	// The first home has the first island. One whose hello was refused would
+	// have hung up, and dialled again.
+	eventually(t, "the home has a stream to its Locus", func() bool {
+		had := dialled(t, "10.212.0.2:4200")
+		time.Sleep(time.Second)
+		return had != "" && dialled(t, "10.212.0.2:4200") == had
+	})
+	t.Logf("its stream is there %s after it was asked for", time.Since(began).Round(time.Millisecond))
 	does(t, root, "home", "close", id)
-	eventually(t, "its Locus is gone", func() bool { return !answers(locus)() })
+	eventually(t, "its Locus is gone", func() bool { return dialled(t, "10.212.0.2:4200") == "" })
 	if said := d.ends(d.terminate); strings.Contains(said, "ERROR") {
 		t.Errorf("it wrote down\n%s", said)
 	}
 	if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "cyfr-"+id+"-homes") {
 		t.Errorf("a snapshot is of\n%s", parts)
 	}
+}
+
+// dialled is where this machine's one connection to the address is from, as the
+// kernel writes it, or nothing where there is none, or more than one.
+func dialled(t *testing.T, at string) string {
+	t.Helper()
+	to := netip.MustParseAddrPort(at)
+	four := to.Addr().As4()
+	slices.Reverse(four[:])
+	wanted := fmt.Sprintf("%X:%04X", four, to.Port())
+	table, err := os.ReadFile("/proc/net/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const established = "01"
+	var from []string
+	for line := range strings.Lines(string(table)) {
+		if of := strings.Fields(line); len(of) > 3 && of[2] == wanted && of[3] == established {
+			from = append(from, of[1])
+		}
+	}
+	if len(from) != 1 {
+		return ""
+	}
+	return from[0]
 }
 
 // What the real programs refuse is their operator's to see to, who is told

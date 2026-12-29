@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::core::run::{Closed, Event};
-use crate::locus::{Killed, attempt_id, authority, execution_id, now_ms, random};
+use crate::locus::{Killed, UNAVAILABLE, attempt_id, authority, execution_id, now_ms, random};
 use crate::ops::{RunStart, RunStop};
 use crate::tables::{CURSORS, GIVEN_UP, OpusTables};
 use crate::{Opus, core, rows, schedules};
@@ -771,7 +771,6 @@ impl Opus {
             attempt: attempt.clone(),
             boot: given.boot.to_owned(),
             member: store.activation().to_string(),
-            host_url: Some(endpoint.host_api.clone()),
             issued_at: now,
             claim_by: now + CLAIM_MS,
             parent_execution_id: given.parent.map(|parent| execution_id(home, parent)),
@@ -814,7 +813,7 @@ impl Opus {
         } = begun;
         let failed = |why: Refusal| RunEnd::Failed(why);
         let endpoint = self.locus.endpoint().map_err(failed)?;
-        let boot = self.locus.boot().await.map_err(failed)?;
+        let runtime = self.locus.runtime().await.map_err(failed)?;
         let deadline = now_ms() + timeout_ms(&runnable).map_err(failed)?;
         // Whatever it was for may have ended meanwhile, and it with that.
         let given_out = self.sanctum.store().write(Lane::Normal, move |tx| {
@@ -835,7 +834,7 @@ impl Opus {
             person,
             runnable: &runnable,
             input: &input,
-            boot: &boot,
+            boot: &runtime.boot,
             parent: None,
             root: id,
             chain: &[runnable.entry.unversioned().to_string()],
@@ -852,11 +851,13 @@ impl Opus {
             sealed_keys: sealed_keys.map_err(unassignable)?,
             input,
         };
-        match self.locus.start(&boot, &start).await {
-            Dispatched::Done => Ok(()),
-            Dispatched::Refused(_) => Err(failed(REFUSED_BY_LOCUS)),
+        match runtime.start(&start).await {
+            Some(Dispatched::Done) => Ok(()),
+            Some(Dispatched::Refused(_)) => Err(failed(REFUSED_BY_LOCUS)),
             // It may be running, and nobody asks twice.
-            Dispatched::Lost => Err(RunEnd::Uncertain),
+            Some(Dispatched::Lost) => Err(RunEnd::Uncertain),
+            // The home is off that Locus by now, which was asked nothing.
+            None => Err(failed(UNAVAILABLE)),
         }
     }
 
@@ -989,8 +990,7 @@ mod tests {
     use arca::Store;
     use compendium::testkit::FakeBuilds;
     use compendium::{Compendium, Shipped};
-    use prima::locus::worker::Root;
-    use prima::{Catalog, Secret, StandingId, TurnId};
+    use prima::{Catalog, StandingId, TurnId};
     use sanctum::testing::{
         AllowGate, Fences, NoQuota, Parts, athanor_of, channel, people, person,
     };
@@ -1000,6 +1000,8 @@ mod tests {
     use crate::LocusEndpoint;
     use crate::ops::RunStartArgs;
     use crate::testkit::Hosts;
+    use crate::testkit::locus::runtime::Runtime;
+    use crate::testkit::locus::worker::{SERVICE, root};
 
     #[tokio::test]
     async fn a_run_is_answered_for_by_the_standing_that_began_whatever_asked_for_it() {
@@ -1024,10 +1026,9 @@ mod tests {
         // Nothing listens there, so that each run ends as it is started. Its
         // row stays.
         let endpoint = LocusEndpoint {
-            worker: "http://127.0.0.1:1".to_owned(),
-            service: "wrk_test".to_owned(),
-            host_api: "http://127.0.0.1:1".to_owned(),
-            root: Root::new(Secret::new([7; 32])),
+            dial: Arc::new(Runtime::nowhere()),
+            service: SERVICE.to_owned(),
+            root: root(),
             builds: None,
             backends: None,
         };
@@ -1056,132 +1057,71 @@ mod tests {
         }
     }
 
-    /// A worker service's own start, as the one of these tests says it.
-    const BOOT: &str = "boot_test";
-
     /// What a test's worker service answers a kill.
     #[derive(Clone, Copy)]
     enum Kill {
         Done,
         /// No runner of its boot holds or held the run.
         NotHeld,
-        /// The header did not verify.
-        Refused,
-        /// The word of a run it does not hold, at the status of a request
-        /// it did not take for this home's.
+        /// It did not read what it was asked.
+        Unread,
+        /// The word of a run it does not hold, at another status than that is
+        /// said at.
         Disowned,
         /// Nothing that says.
         Lost,
-        /// The connection is closed with no answer.
+        /// It says that nobody can say.
         Drops,
-        /// The connection is held, and nothing is said on it.
+        /// Nothing is said for as long as the home waits.
         Stalls,
     }
 
-    /// A worker service that says its start and answers each kill as the
-    /// test last said, and keeps what it was asked: the callback, the start
-    /// its header names, and the run.
+    impl Kill {
+        async fn says(self) -> Option<(u16, String)> {
+            use prima::locus::envelope::{write_error, write_ok};
+            let refused = |status, why| (status, write_error(why, &json::Members::default()));
+            Some(match self {
+                Self::Done => (200, write_ok(&Value::Bool(true))),
+                Self::NotHeld => refused(200, "not_found"),
+                Self::Unread => refused(400, "malformed"),
+                Self::Disowned => refused(500, "not_found"),
+                Self::Lost => refused(503, "unavailable"),
+                Self::Drops => return None,
+                Self::Stalls => std::future::pending().await,
+            })
+        }
+    }
+
+    /// A worker service that answers each kill as the test last said, and
+    /// keeps what it was asked: the callback, and the run.
     struct Service {
-        url: String,
-        asked: Arc<std::sync::Mutex<Vec<[String; 3]>>>,
-        /// Whether it says its start, and what it answers a kill.
-        answers: Arc<std::sync::Mutex<(bool, Kill)>>,
+        runtime: Runtime,
+        asked: Arc<std::sync::Mutex<Vec<[String; 2]>>>,
+        /// What it answers a kill.
+        kill: Arc<std::sync::Mutex<Kill>>,
         /// The run whose kill it answers otherwise, and how.
         stuck: Arc<std::sync::Mutex<Option<(String, Kill)>>>,
     }
 
     impl Service {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a test's worker service answers under no home's scope"
-        )]
-        async fn serve() -> Self {
-            use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
+        fn serve() -> Self {
             let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let answers = Arc::new(std::sync::Mutex::new((true, Kill::Done)));
+            let kill = Arc::new(std::sync::Mutex::new(Kill::Done));
             let stuck = Arc::new(std::sync::Mutex::new(None::<(String, Kill)>));
-            let (keeps, says, sticks) = (asked.clone(), answers.clone(), stuck.clone());
-            tokio::spawn(async move {
-                while let Ok((stream, _)) = listener.accept().await {
-                    let mut stream = BufReader::new(stream);
-                    let (mut length, mut boot) = (0, String::new());
-                    loop {
-                        let mut line = String::new();
-                        stream.read_line(&mut line).await.unwrap();
-                        let Some((name, value)) = line.trim_end().split_once(": ") else {
-                            if line.trim_end().is_empty() {
-                                break;
-                            }
-                            continue;
-                        };
-                        if name == "content-length" {
-                            length = value.parse().unwrap();
-                        }
-                        if name == prima::locus::envelope::AUTH_HEADER {
-                            let named = value.split(' ').find_map(|it| it.strip_prefix("boot="));
-                            boot = named.unwrap().to_owned();
-                        }
-                    }
-                    let mut body = vec![0; length];
-                    stream.read_exact(&mut body).await.unwrap();
-                    let (op, args) = prima::locus::envelope::read_request(&body).unwrap();
-                    let run = args.get("execution_id").and_then(Value::as_text);
-                    let run = run.unwrap_or_default().to_owned();
-                    keeps.lock().unwrap().push([op.clone(), boot, run.clone()]);
-                    let (starts, mut kill) = *says.lock().unwrap();
-                    if let Some((_, other)) =
-                        sticks.lock().unwrap().as_ref().filter(|it| it.0 == run)
-                    {
-                        kill = *other;
-                    }
-                    match (op.as_str(), kill) {
-                        ("kill", Kill::Drops) => continue,
-                        ("kill", Kill::Stalls) => {
-                            tokio::spawn(async move {
-                                tokio::time::sleep(Duration::from_secs(60)).await;
-                                drop(stream);
-                            });
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    let answer = Self::answer(&op, starts, kill);
-                    let answer = format!(
-                        "HTTP/1.1 {} X\r\ncontent-length: {}\r\n\r\n{}",
-                        answer.0,
-                        answer.1.len(),
-                        answer.1
-                    );
-                    let _ = stream.write_all(answer.as_bytes()).await;
-                }
+            let (keeps, says, sticks) = (asked.clone(), kill.clone(), stuck.clone());
+            let runtime = Runtime::new(move |asked| {
+                let run = asked.args.get("execution_id").and_then(Value::as_text);
+                let run = run.unwrap_or_default().to_owned();
+                let sticks = sticks.lock().unwrap().clone();
+                let other = sticks.filter(|it| it.0 == run).map(|(_, kill)| kill);
+                keeps.lock().unwrap().push([asked.op, run]);
+                other.unwrap_or(*says.lock().unwrap()).says()
             });
             Self {
-                url,
+                runtime,
                 asked,
-                answers,
+                kill,
                 stuck,
-            }
-        }
-
-        fn answer(op: &str, starts: bool, kill: Kill) -> (u16, String) {
-            use prima::locus::envelope::{write_error, write_ok};
-            let refused = |status, why| (status, write_error(why, &json::Members::default()));
-            match (op, kill) {
-                ("status", _) if starts => {
-                    let status = format!(
-                        r#"{{"attempts":[],"boot":"{BOOT}","memory_bytes":null,"refusal":null,
-                        "runners":{{"busy":0,"fresh":1,"idle":0,"tainted":0}},"service":"wrk_test"}}"#
-                    );
-                    (200, write_ok(&json::read(status.as_bytes()).unwrap()))
-                }
-                ("status", _) => refused(500, "lost"),
-                (_, Kill::Done) => (200, write_ok(&Value::Bool(true))),
-                (_, Kill::NotHeld) => refused(200, "not_found"),
-                (_, Kill::Refused) => refused(401, "bad_mac"),
-                (_, Kill::Disowned) => refused(401, "not_found"),
-                (_, Kill::Lost | Kill::Drops | Kill::Stalls) => refused(503, "unavailable"),
             }
         }
 
@@ -1195,12 +1135,12 @@ mod tests {
         }
 
         /// What it was asked since the test last looked.
-        fn asked(&self) -> Vec<[String; 3]> {
+        fn asked(&self) -> Vec<[String; 2]> {
             std::mem::take(&mut *self.asked.lock().unwrap())
         }
 
-        fn answers(&self, starts: bool, kill: Kill) {
-            *self.answers.lock().unwrap() = (starts, kill);
+        fn answers(&self, kill: Kill) {
+            *self.kill.lock().unwrap() = kill;
         }
 
         /// Answers the kill of `run` as `kill`, whatever it answers the rest.
@@ -1210,8 +1150,8 @@ mod tests {
     }
 
     /// A home on a clock the test holds, with an Opus on the Locus whose
-    /// worker service is at `worker`. This opening has started nothing.
-    fn opened(worker: &str) -> (Opus, arca::testkit::Clock) {
+    /// runtime is `runtime`. This opening has started nothing.
+    fn opened(runtime: &Runtime) -> (Opus, arca::testkit::Clock) {
         let clock = arca::testkit::clock();
         let parts = Parts {
             clock: clock.clone(),
@@ -1223,10 +1163,9 @@ mod tests {
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
         let endpoint = LocusEndpoint {
-            worker: worker.to_owned(),
-            service: "wrk_test".to_owned(),
-            host_api: "http://127.0.0.1:1".to_owned(),
-            root: Root::new(Secret::new([7; 32])),
+            dial: Arc::new(runtime.clone()),
+            service: SERVICE.to_owned(),
+            root: root(),
             builds: None,
             backends: None,
         };
@@ -1273,8 +1212,8 @@ mod tests {
     /// service end it.
     #[tokio::test]
     async fn a_home_whose_disk_is_nearly_full_settles_what_the_last_opening_left() {
-        let service = Service::serve().await;
-        let (opus, clock) = opened(&service.url);
+        let service = Service::serve();
+        let (opus, clock) = opened(&service.runtime);
         let store = opus.sanctum.store().clone();
         let run = left_open(&store, 1).await;
         clock.leave_free(0);
@@ -1293,18 +1232,24 @@ mod tests {
 
         tend(&opus, &mut unreached).await;
         let killed = execution_id(store.home(), run);
-        assert_eq!(service.asked().last().unwrap()[2], killed);
+        assert_eq!(service.asked().last().unwrap()[1], killed);
         assert_eq!(owed(&store).await, []);
         assert_eq!(store.reserve(), arca::ReserveState::Depleted);
     }
 
-    /// An opening that started nothing was told no start of its worker
-    /// service. It asks, and the run an earlier opening left is ended there;
-    /// until the service says it runs it no more, the end stays owed.
+    /// Ready once `opus` is on its Locus, which it was off.
+    async fn is_on(opus: &Opus) {
+        while opus.locus.runtime().await.is_err() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// The run an earlier opening left is ended by the worker service; until
+    /// that says it runs it no more, the end stays owed.
     #[tokio::test]
     async fn a_run_an_earlier_opening_left_is_owed_its_end_until_the_service_says_so() {
-        let service = Service::serve().await;
-        let (opus, _clock) = opened(&service.url);
+        let service = Service::serve();
+        let (opus, _clock) = opened(&service.runtime);
         let store = opus.sanctum.store().clone();
         let both = [left_open(&store, 1).await, left_open(&store, 2).await];
         opus.settle().await.unwrap();
@@ -1312,49 +1257,39 @@ mod tests {
         assert!(service.asked().is_empty());
         let mut unreached = None;
 
-        let of = |run: RunId| execution_id(store.home(), run);
-        let line = |op: &str, boot: &str, run: &str| [op, boot, run].map(str::to_owned);
-        let learns = line("status", "boot_unknown", "");
-        // The service is there and ends nothing: each is asked for under
-        // the start it says, and both are still owed. Neither is its word
-        // for a run it does not hold an end at another status than its own.
-        for unsettled in [Kill::Lost, Kill::Refused, Kill::Disowned] {
-            service.answers(true, unsettled);
+        let kills = |run: RunId| ["kill".to_owned(), execution_id(store.home(), run)];
+        // The service is there and ends nothing: each is asked for, and both
+        // are still owed. Neither is its word for a run it does not hold an
+        // end at another status than its own.
+        for unsettled in [Kill::Lost, Kill::Unread, Kill::Disowned] {
+            service.answers(unsettled);
             tend(&opus, &mut unreached).await;
-            let asked = [
-                learns.clone(),
-                line("kill", BOOT, &of(both[0])),
-                learns.clone(),
-                line("kill", BOOT, &of(both[1])),
-            ];
-            assert_eq!(service.asked(), asked);
+            assert_eq!(service.asked(), both.map(kills));
             assert_eq!(owed(&store).await, both);
         }
-        // It does not say its start: no kill is addressed to it.
-        service.answers(false, Kill::Done);
+        // The home is off its Locus: no kill is asked for.
+        service.answers(Kill::Done);
+        service.runtime.goes_down();
         tend(&opus, &mut unreached).await;
-        assert_eq!(service.asked(), std::slice::from_ref(&learns));
+        assert!(service.asked().is_empty());
         assert_eq!(owed(&store).await, both);
         assert_eq!(unreached, Some(both[0]));
 
         // It holds neither any more, as one that started again does not. The
         // one it said nothing of is the last it is asked for.
-        service.answers(true, Kill::NotHeld);
+        service.answers(Kill::NotHeld);
+        service.runtime.comes_up("boot_again", &[]);
+        is_on(&opus).await;
         tend(&opus, &mut unreached).await;
-        let asked = [
-            learns,
-            line("kill", BOOT, &of(both[1])),
-            line("kill", BOOT, &of(both[0])),
-        ];
-        assert_eq!(service.asked(), asked);
+        assert_eq!(service.asked(), [both[1], both[0]].map(kills));
         assert_eq!(owed(&store).await, []);
 
-        // One it ends is owed no more, under the start it last said.
+        // One it ends is owed no more.
         let third = left_open(&store, 3).await;
         opus.settle().await.unwrap();
-        service.answers(true, Kill::Done);
+        service.answers(Kill::Done);
         tend(&opus, &mut unreached).await;
-        assert_eq!(service.asked(), [line("kill", BOOT, &of(third))]);
+        assert_eq!(service.asked(), [kills(third)]);
         assert_eq!(owed(&store).await, []);
         tend(&opus, &mut unreached).await;
         assert!(service.asked().is_empty());
@@ -1366,8 +1301,8 @@ mod tests {
     #[tokio::test]
     async fn a_run_the_service_does_not_end_keeps_no_other_waiting() {
         for unsettled in [Kill::Lost, Kill::Disowned] {
-            let service = Service::serve().await;
-            let (opus, _clock) = opened(&service.url);
+            let service = Service::serve();
+            let (opus, _clock) = opened(&service.runtime);
             let store = opus.sanctum.store().clone();
             let (first, second) = (left_open(&store, 1).await, left_open(&store, 2).await);
             opus.settle().await.unwrap();
@@ -1381,14 +1316,14 @@ mod tests {
                 .asked()
                 .into_iter()
                 .filter(|asked| asked[0] == "kill")
-                .map(|asked| asked[2].clone())
+                .map(|asked| asked[1].clone())
                 .collect();
             assert_eq!(killed, [of(first), of(second)]);
             assert_eq!(owed(&store).await, [first]);
 
             tend(&opus, &mut unreached).await;
             let again = service.asked();
-            assert_eq!(again.last().unwrap()[2], of(first));
+            assert_eq!(again.last().unwrap()[1], of(first));
             assert_eq!(owed(&store).await, [first]);
         }
     }
@@ -1397,16 +1332,16 @@ mod tests {
     fn killed(service: &Service) -> Vec<String> {
         let asked = service.asked().into_iter();
         let kills = asked.filter(|asked| asked[0] == "kill");
-        kills.map(|asked| asked[2].clone()).collect()
+        kills.map(|asked| asked[1].clone()).collect()
     }
 
-    /// A run whose kill the service says nothing to, while it says its start
-    /// and ends the others, keeps no other waiting: the round ends at it, and
+    /// A run whose kill the service says nothing to, while it
+    /// ends the others, keeps no other waiting: the round ends at it, and
     /// the next begins after it. It is asked for again once the rest were.
     #[tokio::test]
     async fn a_run_whose_kill_is_cut_off_keeps_no_other_waiting() {
-        let service = Service::serve().await;
-        let (opus, _clock) = opened(&service.url);
+        let service = Service::serve();
+        let (opus, _clock) = opened(&service.runtime);
         let store = opus.sanctum.store().clone();
         let runs = [
             left_open(&store, 1).await,
@@ -1446,16 +1381,16 @@ mod tests {
     /// has, and is one that was cut off.
     #[tokio::test]
     async fn a_run_whose_kill_is_never_answered_keeps_no_other_waiting() {
-        let service = Service::serve().await;
-        let (opus, _clock) = opened(&service.url);
+        let service = Service::serve();
+        let (opus, _clock) = opened(&service.runtime);
         let store = opus.sanctum.store().clone();
         let both = [left_open(&store, 1).await, left_open(&store, 2).await];
         opus.settle().await.unwrap();
         let of = |run: RunId| execution_id(store.home(), run);
         service.sticks_at(&of(both[0]), Kill::Stalls);
         let mut unreached = None;
-        // Once the service has the kill, nothing more comes over the wire:
-        // its time may pass at once.
+        // Once the service has the kill, it says nothing more: its time may
+        // pass at once.
         let has_it = async {
             while !service.was_asked("kill") {
                 tokio::time::sleep(Duration::from_millis(1)).await;

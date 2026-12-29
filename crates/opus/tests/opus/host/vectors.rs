@@ -13,7 +13,6 @@ use sanctum::VaultEntry;
 
 use super::secrets::finds_nothing;
 use super::*;
-use crate::support::{posts_report, signed_report};
 
 const VECTOR: &str = "r:local.vector";
 /// Where the vectors' hosts are: a home connects to no address that
@@ -118,14 +117,14 @@ fn assert_pins(case: &Case, answered: &Value) {
 
 /// A home with the vectors' reagent, whose guarded calls go as `lines` say.
 async fn holds_vector(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Worker) {
-    let worker = Worker::serve().await;
+    let worker = Worker::serve();
     let at = |host: u8| format!("{FOUR}{host}").parse().unwrap();
     let hosts = Hosts::default()
         .at("api.example.test", at(10))
         .at("api.example.test", at(11))
         .at("wttr.in", at(30))
         .at("api.example.com", at(40));
-    let home = Home::open(&worker.url, NOWHERE, lines, hosts, listed(&[]), custody).await;
+    let home = Home::open(&worker.runtime, lines, hosts, listed(&[]), custody).await;
     let attach = json!({ "in": "header", "name": "Authorization", "template": "Bearer {value}" });
     let bearer = |kind: &str| {
         json!({
@@ -336,30 +335,17 @@ fn args_of(case: &serde_json::Value) -> String {
 }
 
 #[tokio::test]
-async fn a_batch_of_events_is_taken_once_and_at_its_own_route() {
+async fn a_batch_of_events_is_taken_whole_or_not_at_all() {
     let (home, _worker) = home(vec![], FakeCustody::default()).await;
-    let opus = &home.opus;
     let events = vectors("host_api").section("events_report");
-    let refused = |error: &serde_json::Value| (200, json!({ "error": error, "v": 4 }));
-    let read = |(status, body): (u16, String)| {
-        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
-        (status, body)
-    };
-    let (callback, args) = (Callback::ReportEvents, args_of(events));
-    let (header, body) = signed_report(callback, &args);
-    let taken = posts_report(opus, callback, &header, &body).await;
+    let callback = Callback::ReportEvents;
+    let taken = report(&home.opus, callback, &args_of(events)).await;
     assert_eq!(taken, (200, text(&events["answer"]).to_owned()));
-    // The very same again is of a sender that is gone.
-    let again = posts_report(opus, callback, &header, &body).await;
-    assert_eq!(read(again), refused(&events["replay_error"]));
     let off = &events["off_roster"];
-    let answered = report(opus, callback, &args_of(off)).await;
-    assert_eq!(read(answered), refused(&off["error"]));
-    let other = &events["other_route"];
-    let (header, body) = signed_report(callback, &args);
-    let route = Callback::from_name(text(&other["route"])).unwrap();
-    let answered = posts_report(opus, route, &header, &body).await;
-    assert_eq!(read(answered), refused(&other["error"]));
+    let refused = report(&home.opus, callback, &args_of(off)).await;
+    let read: serde_json::Value = serde_json::from_str(&refused.1).unwrap();
+    assert_eq!(refused.0, 200);
+    assert_eq!(read, json!({ "error": off["error"], "v": 4 }));
 }
 
 /// A runner's exit ends what it held where the opening it names is this one
@@ -425,7 +411,6 @@ fn every_section_is_somebody_s() {
         &[
             // The wire's own, which `prima::locus` reads.
             "attached_requests",
-            "auth_header",
             "body_refusals",
             "credential_headers",
             "domain_cases",
@@ -443,7 +428,6 @@ fn every_section_is_somebody_s() {
             "pin_requests",
             "pre_body_refusals",
             "retries",
-            "routes",
             "standing",
             "timeouts_ms",
             "uncertain_ops",
@@ -456,7 +440,6 @@ fn every_section_is_somebody_s() {
             "domain_bytes",
             "frame_body_bytes",
             "frame_splits",
-            "frames_content_types",
             "host_headers",
             "method_bytes",
             "pin_answer_refusals",

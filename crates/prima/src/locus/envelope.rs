@@ -149,13 +149,6 @@ pub fn base_url(text: &str) -> Option<&str> {
     (!host.is_empty() && is_port(port)).then_some(base)
 }
 
-/// The base URL `text` spells as the address a worker calls a home at: a
-/// name or an IPv4 address, and never an IPv6 one.
-pub fn host_url(text: &str) -> Option<&str> {
-    let base = base_url(text)?;
-    (!authority(base)?.starts_with('[')).then_some(base)
-}
-
 /// What follows the scheme, with an empty user information dropped.
 fn authority(base: &str) -> Option<&str> {
     let (scheme, authority) = base.split_once("://")?;
@@ -260,21 +253,28 @@ mod tests {
         }
     }
 
+    /// The base of a service a home asks over HTTP: a scheme, a host and a
+    /// port, and nothing that would move a request under it elsewhere.
     #[test]
-    fn worker_api_urls() {
-        for case in vectors("worker_api").cases("base_urls") {
-            assert_eq!(
-                base_url(text(&case["text"])),
-                case["base"].as_str(),
-                "{case}"
-            );
+    fn a_base_url_is_a_place_and_nothing_more() {
+        for (text, base) in [
+            ("http://locus:4100", Some("http://locus:4100")),
+            ("http://locus:4100/", Some("http://locus:4100")),
+            ("https://locus.test", Some("https://locus.test")),
+        ] {
+            assert_eq!(base_url(text), base, "{text}");
         }
-        for case in vectors("worker_api").cases("host_urls") {
-            assert_eq!(
-                host_url(text(&case["text"])),
-                case["base"].as_str(),
-                "{case}"
-            );
+        for text in [
+            "",
+            "locus:4100",
+            "ftp://locus:4100",
+            "http://",
+            "http://user@locus:4100",
+            "http://locus:4100?at=1",
+            "http://locus:4100#at",
+            " http://locus:4100",
+        ] {
+            assert_eq!(base_url(text), None, "{text}");
         }
     }
 }

@@ -41,8 +41,6 @@ pub(crate) type Connection = Box<dyn AsyncConn>;
 /// has them with it, and gives them back by closing it.
 struct Held {
     connection: Connection,
-    /// Ready once whoever reads it is to take its other end for gone.
-    leaves: Option<BoxFuture<'static, ()>>,
     _places: (OwnedSemaphorePermit, OneOf),
 }
 
@@ -52,13 +50,6 @@ impl AsyncRead for Held {
         cx: &mut Context<'_>,
         into: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        if let Some(leaves) = &mut self.leaves
-            && leaves.as_mut().poll(cx).is_ready()
-        {
-            // It stays gone: what is ready is not asked again.
-            self.leaves = Some(Box::pin(std::future::ready(())));
-            return Poll::Ready(Ok(()));
-        }
         Pin::new(&mut self.connection).poll_read(cx, into)
     }
 }
@@ -93,16 +84,9 @@ impl AsyncWrite for Held {
     }
 }
 
-/// A connection that was let in.
-pub(crate) enum LetIn {
-    /// By a listener of the home's.
-    Asker(AcceptedIngress<Connection>),
-    /// Where the runners of the home's Locus call it back.
-    Runner(Connection),
-}
-
-/// What answers each connection.
-pub(crate) type Answers = Arc<dyn Fn(LetIn) -> BoxFuture<'static, ()> + Send + Sync>;
+/// What answers each connection that is let in.
+pub(crate) type Answers =
+    Arc<dyn Fn(AcceptedIngress<Connection>) -> BoxFuture<'static, ()> + Send + Sync>;
 
 /// Every listener of a home, bound, with nobody let in yet.
 pub(crate) struct Listeners {
@@ -122,8 +106,7 @@ enum On {
 }
 
 struct Way {
-    /// None where the runners of the home's Locus call it back.
-    ingress: Option<Ingress>,
+    ingress: Ingress,
     may: May,
 }
 
@@ -286,32 +269,19 @@ impl Listeners {
                 Ingress::Proxy => May::Proxies(description.trusted_proxies.clone()),
                 Ingress::HomeSocket => May::Users(geteuid().as_raw()),
             };
-            let (on, ingress) = (On::bind(&listener.at).await?, Some(listener.ingress));
+            let (on, ingress) = (On::bind(&listener.at).await?, listener.ingress);
             let way = Way { ingress, may };
-            doors.push(Door { on, way });
-        }
-        if let Some(bind) = description.host_bind {
-            let (on, may) = (On::bind(&At::Address(bind)).await?, May::Anybody);
-            let way = Way { ingress: None, may };
             doors.push(Door { on, way });
         }
         let limits = description.limits;
         Ok(Self { doors, limits })
     }
 
-    /// Lets people in, and the runners of the home's Locus: each listener is
-    /// one task of `scope`, and each connection one of `connections`, that
-    /// `answers` answers. A runner is taken for gone once
-    /// `leaves` is cancelled, which whoever answers it hears of in no other
-    /// way.
-    pub(crate) fn serve(
-        self,
-        (scope, connections): (&Scope, &Scope),
-        answers: &Answers,
-        leaves: &Token,
-    ) {
+    /// Lets people in: each listener is one task of `scope`, and each
+    /// connection one of `connections`, that `answers` answers.
+    pub(crate) fn serve(self, (scope, connections): (&Scope, &Scope), answers: &Answers) {
         for door in self.doors {
-            let name = door.way.name();
+            let name = name_of(door.way.ingress);
             let accepts = Arc::new(Accepts {
                 door,
                 room: Arc::new(Semaphore::new(self.limits.connections)),
@@ -321,7 +291,6 @@ impl Listeners {
                 }),
                 connections: connections.clone(),
                 answers: answers.clone(),
-                leaves: leaves.clone(),
             });
             let each = |accepts: Arc<Accepts>, token: Token| async move {
                 tokio::select! {
@@ -335,10 +304,6 @@ impl Listeners {
 }
 
 impl Way {
-    fn name(&self) -> &'static str {
-        self.ingress.map_or("host", name_of)
-    }
-
     fn lets_in(&self, peer: &Peer) -> bool {
         match (&self.may, peer) {
             (May::Anybody, _) => true,
@@ -348,14 +313,6 @@ impl Way {
             }
             (May::Users(own), Peer::Process { uid }) => *uid == 0 || uid == own,
             (May::Proxies(_), Peer::Process { .. }) | (May::Users(_), Peer::Address(_)) => false,
-        }
-    }
-
-    /// `connection` as what this listener let in.
-    fn seals(&self, peer: Peer, connection: Connection) -> LetIn {
-        match self.ingress {
-            None => LetIn::Runner(connection),
-            Some(ingress) => LetIn::Asker(AcceptedIngress::seal(ingress, peer, connection)),
         }
     }
 }
@@ -420,7 +377,6 @@ struct Accepts {
     peers: Arc<Peers>,
     connections: Scope,
     answers: Answers,
-    leaves: Token,
 }
 
 impl Accepts {
@@ -440,26 +396,23 @@ impl Accepts {
                 continue;
             };
             let way = &self.door.way;
+            let name = name_of(way.ingress);
             if !way.lets_in(&peer) {
                 // Once, so that whoever keeps asking fills no log.
                 if !std::mem::replace(&mut said, true) {
-                    eprintln!("cyfrd: somebody asked at {} who may not", way.name());
+                    eprintln!("cyfrd: somebody asked at {name} who may not");
                 }
                 continue;
             }
             let Some(one) = self.peers.one(Who::from(&peer)) else {
                 continue;
             };
-            let held = Box::new(Held {
+            let held: Connection = Box::new(Held {
                 connection,
-                leaves: way.ingress.is_none().then(|| {
-                    let leaves = self.leaves.clone();
-                    Box::pin(async move { leaves.cancelled().await }) as BoxFuture<'static, ()>
-                }),
                 _places: (room, one),
             });
-            let answered = (self.answers)(way.seals(peer, held));
-            self.connections.effect(way.name(), answered);
+            let sealed = AcceptedIngress::seal(way.ingress, peer, held);
+            self.connections.effect(name, (self.answers)(sealed));
         }
     }
 }

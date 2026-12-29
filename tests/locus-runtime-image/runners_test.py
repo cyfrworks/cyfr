@@ -69,10 +69,10 @@ class NoRoute(unittest.TestCase):
             if args[args.index("-t") + 1] == "41":
                 return subprocess.CompletedProcess(args, role_status, "", role_said)
             return subprocess.CompletedProcess(args, 7, "", TRYING + "* Immediate connect fail: Network is unreachable")
-        stack = types.SimpleNamespace(project="fake", container="fake", image="fake", host_gateway=lambda: "127.0.0.1",
+        stack = types.SimpleNamespace(project="fake", container="fake", image="fake", host_gateway=lambda: "127.0.0.1", address=lambda: "127.0.0.1",
                                       service_pid=lambda: 41, processes=lambda: [], runner_processes=lambda: listed)
         with mock.patch.object(runners, "run", run), mock.patch.object(runners, "run_name", lambda _n: []):
-            runners.test_runner_has_no_route(stack, types.SimpleNamespace(host="test", port=1))
+            runners.test_runner_has_no_route(stack, types.SimpleNamespace(host="test"))
 
     def test_a_route_from_the_role_and_none_from_its_runners_passes(self):
         self.proof(7, TRYING + "* connect to 127.0.0.1 port 9 failed: Connection refused", [{"pid": 42, "uid": 31001}])

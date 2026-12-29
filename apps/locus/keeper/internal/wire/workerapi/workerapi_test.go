@@ -18,7 +18,6 @@ import (
 // of Prima.WorkerAPI, that a worker service's side reproduces.
 type vectors struct {
 	Version    int               `json:"version"`
-	Routes     map[string]string `json:"routes"`
 	Retries    map[string]string `json:"retries"`
 	TimeoutsMs map[string]int    `json:"timeouts_ms"`
 	Status     struct {
@@ -62,11 +61,6 @@ func TestEveryCallbacksRetryAndTimeoutAreTheVectors(t *testing.T) {
 	v := load(t)
 	if len(v.Retries) != len(Callbacks()) || !reflect.DeepEqual(v.Retries, Retry()) || !reflect.DeepEqual(v.TimeoutsMs, TimeoutMs()) {
 		t.Fatalf("the vector's retries %v and timeouts %v, the package's %v and %v", v.Retries, v.TimeoutsMs, Retry(), TimeoutMs())
-	}
-	for _, c := range Callbacks() {
-		if v.Routes[c] != "/worker/v1/"+c {
-			t.Errorf("%s's route %q", c, v.Routes[c])
-		}
 	}
 }
 

@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 
 use crate::wire::{
     Integer, Json, MAX_INTEGER, bounded, decode_base64url, encode_base64url_into, integer,
-    is_digest, is_host_url, is_id, parse,
+    is_digest, is_id, parse,
 };
 
 /// The version an assignment carries as `v`.
@@ -42,13 +42,12 @@ pub const MAX_LIST: usize = 256;
 pub const MAX_LIBRARIES: usize = 2;
 
 /// The members an assignment carries.
-const MEMBERS: [&str; 22] = [
+const MEMBERS: [&str; 21] = [
     "v",
     "generation",
     "service",
     "boot",
     "member",
-    "host_url",
     "issued_at",
     "claim_by",
     "execution_id",
@@ -102,7 +101,6 @@ pub struct Assignment {
     pub service: String,
     pub boot: String,
     pub member: String,
-    pub host_url: Option<String>,
     pub issued_at: u64,
     pub claim_by: u64,
     pub execution_id: String,
@@ -178,12 +176,6 @@ fn decode(wire: &Map<String, Value>) -> Option<Assignment> {
         service: id(get("service")?)?,
         boot: id(get("boot")?)?,
         member: id(get("member")?)?,
-        host_url: optional(get("host_url"), |value| {
-            value
-                .as_str()
-                .filter(|text| is_host_url(text))
-                .map(str::to_owned)
-        })?,
         issued_at: time(get("issued_at")?)?,
         claim_by: time(get("claim_by")?)?,
         execution_id: id(get("execution_id")?)?,

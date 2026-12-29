@@ -8,8 +8,9 @@
 #
 # IMAGE is Dockerfile's, which is built here and removed after when
 # none is given. With --locus the Locus of that image and its guard
-# are started too, and the home is reached from where the runtime calls it.
-# That needs the AppArmor profile loaded (scripts/ci/apparmor-profile.sh).
+# are started too: the home keeps one stream to it, and nothing of it reaches
+# the home. That needs the AppArmor profile loaded
+# (scripts/ci/apparmor-profile.sh).
 # With --browsers the home is met in Chromium, Firefox and WebKit, as the
 # image and the library of tests/browser have them (browsers.mjs).
 #
@@ -58,6 +59,7 @@ cleanup() {
   if [ -e "$tree/.env" ]; then
     compose --profile '*' down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   fi
+  docker rm --force "$name-listens" >/dev/null 2>&1 || true
   # What the home's users made is theirs to remove, or root's.
   docker run --rm --network none --volume "$tree:/tree" "$tools" rm -rf /tree/data >/dev/null 2>&1 || true
   rm -rf "$tree"
@@ -141,7 +143,7 @@ ok 'they are users 10001 and 10002, with no right, and can gain none'
 ok 'the teller has 128 MiB, and no swap'
 
 mounts() { of "$1" '{{range .Mounts}}{{.Destination}} {{end}}' | tr ' ' '\n' | sed '/^$/d' | sort | paste -sd ' '; }
-[ "$(mounts cyfrd)" = '/run/cyfr /run/cyfr-edge /run/cyfr-link /srv/cyfr/home' ] || fail "cyfrd has $(mounts cyfrd)"
+[ "$(mounts cyfrd)" = '/run/cyfr /run/cyfr-edge /run/cyfr-link /run/cyfr-locus /srv/cyfr/home' ] || fail "cyfrd has $(mounts cyfrd)"
 [ "$(mounts teller)" = '/run/cyfr /srv/cyfr/teller' ] || fail "the teller has $(mounts teller)"
 
 # The same users, where all three folders are: what stops them is whose they
@@ -150,18 +152,25 @@ as() { # UID SCRIPT
   docker run --rm --network none --user "$1:10001" --cap-drop ALL --security-opt no-new-privileges \
     --volume "$tree/data:/data" "$tools" sh -c "$2" 2>&1
 }
-stands=$(docker run --rm --network none --volume "$tree/data:/data:ro" "$tools" stat -c '%a %u:%g %n' /data /data/home /data/teller /data/run /data/run/teller.sock)
+stands=$(docker run --rm --network none --volume "$tree/data:/data:ro" "$tools" stat -c '%a %u:%g %n' /data /data/home /data/teller /data/run /data/run/teller.sock /data/locus /data/locus/homes)
 [ "$stands" = "711 0:0 /data
 700 10001:10001 /data/home
 700 10002:10001 /data/teller
 1770 0:10001 /data/run
-660 10002:10001 /data/run/teller.sock" ] || fail "the folders are not as they were made: $stands"
-as 10001 'cat /data/home/home.db >/dev/null && ls /data/teller; touch /data/teller/x; rm -f /data/run/teller.sock; test -S /data/run/teller.sock && echo there' >"$tree/home" || true
+660 10002:10001 /data/run/teller.sock
+711 0:0 /data/locus
+700 0:0 /data/locus/homes" ] || fail "the folders are not as they were made: $stands"
+# What the home and its Locus know each other by is each its reader's alone, and
+# nothing is left of how it was put there.
+held=$(docker run --rm --network none --volume "$tree/data:/data:ro" "$tools" sh -c 'cd /data && stat -c "%a %u:%g %n" locus/homes/* home/home.json && ls -A locus/homes home | grep -c "\.new$"' || true)
+grep -qxE '400 0:0 locus/homes/[a-z2-7]{16}\.json' <<<"$held" && [ "$(sed 1d <<<"$held")" = '400 10001:10001 home/home.json
+0' ] || fail "what they know each other by is not as it was put: $held"
+as 10001 'cat /data/home/home.db >/dev/null && ls /data/teller; ls /data/locus/homes; touch /data/teller/x; rm -f /data/run/teller.sock; test -S /data/run/teller.sock && echo there' >"$tree/home" || true
 as 10002 'cat /data/teller/keyring.json >/dev/null && ls /data/home; cat /data/home/home.json; touch /data/home/x' >"$tree/teller" || true
-[ "$(grep -c 'Permission denied' "$tree/home")" = 2 ] && grep -q 'Operation not permitted' "$tree/home" && grep -qx there "$tree/home" ||
+[ "$(grep -c 'Permission denied' "$tree/home")" = 3 ] && grep -q 'Operation not permitted' "$tree/home" && grep -qx there "$tree/home" ||
   fail "the home's user: $(cat "$tree/home")"
 [ "$(grep -c 'Permission denied' "$tree/teller")" = 3 ] && [ "$(wc -l <"$tree/teller")" = 3 ] || fail "the teller's user: $(cat "$tree/teller")"
-ok "neither opens the other's folder, and the home cannot take the teller's socket away"
+ok "neither opens the other's folder, the home cannot take the teller's socket away, and does not list whom its Locus knows"
 
 got=0
 docker run --rm --network none --user 10001:10001 --cap-drop ALL --entrypoint /usr/local/bin/cyfr-teller --volume "$tree/data:/srv/cyfr" \
@@ -207,17 +216,34 @@ if [ -n "$locus" ]; then
       done
       echo "no process is $1"' sh "$1" "$2" || true
   }
-  api=$CYFR_NET.2:4300 role='cyfr-locus role runtime' keeper='cyfr-locus serve'
-  answered=$(from_space "$role" "$api")
-  grep -q 'HTTP/1.1 [1-5]' <<<"$answered" || fail "the home does not answer the runtime: $answered"
+  # The home's one connection to it, from where it dialled. A hello that was
+  # refused would have closed it, and another be there a second later.
+  stream() {
+    docker run --rm --network "container:${id[cyfrd]}" --cap-drop ALL "$tools" netstat -tn |
+      awk -v at="$CYFR_NET." 'index($5, at) == 1 && $5 ~ /:4200$/ && $6 == "ESTABLISHED" { print $4 }'
+  }
+  keeps_one() { local had; had=$(stream) && [ -n "$had" ] && sleep 1 && [ "$(stream)" = "$had" ]; }
+  until_so 'the home keeps a stream to its Locus' 30 keeps_one
+  [ "$(stream | wc -l)" = 1 ] || fail "the home has more than one stream to its Locus: $(stream)"
+  # Whoever is on their network reaches what listens beside the home, so that
+  # a refusal is the guard's.
+  docker run --detach --rm --name "$name-listens" --network "container:${id[cyfrd]}" "$tools" httpd -f -p 4300 >/dev/null
+  role='cyfr-locus role runtime' keeper='cyfr-locus serve'
+  reached() { # What it has nothing for it answers, and wget fails for that.
+    answered=$(docker run --rm --network "${name}_locus" "$tools" wget -T 5 -S -O /dev/null "http://$CYFR_NET.2:4300/" 2>&1) || true
+    grep -q 'HTTP/1.1 404' <<<"$answered"
+  }
+  until_so 'something listens beside the home' 10 reached
   refused() { # COMMAND ADDRESS
     answered=$(from_space "$1" "$2")
     grep -q "can't connect\|timed out" <<<"$answered" || fail "$1 reaches $2: $answered"
   }
-  refused "$keeper" "$api"
-  refused "$role" "$CYFR_NET.2:4000"
-  refused "$role" "$CYFR_NET.130:4300"
-  ok 'the carried Locus and its guard are healthy, and the runtime reaches the home where it calls it and nowhere else'
+  for address in 2 130; do
+    refused "$keeper" "$CYFR_NET.$address:4300"
+    refused "$role" "$CYFR_NET.$address:4300"
+  done
+  docker rm --force "$name-listens" >/dev/null
+  ok 'the carried Locus and its guard are healthy, the home keeps one stream to it, and nothing of it reaches the home'
 fi
 
 # --- and the teller comes back cold ---------------------------------------

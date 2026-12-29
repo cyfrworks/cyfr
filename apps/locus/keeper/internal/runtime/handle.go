@@ -110,7 +110,7 @@ type HandleOptions struct {
 	// Owner hears what happens to it (HandleEvent); it must not block.
 	Owner func(HandleEvent)
 	// Events takes each operator event it forwards; it must not block.
-	Events func(runnerwire.Event)
+	Events func(*Opening, runnerwire.Event)
 	// Relay is what its relay posts with.
 	Relay RelayOptions
 	// WatchdogGrace is how far past an assignment's deadline it may hold
@@ -196,14 +196,13 @@ func (u *Unsent) Error() string { return "runtime: the assign reached no runner:
 var ErrHandleFailed = errors.New("runtime: the runner's handle did not answer the assign")
 
 // Work is what an assign hands a runner: the assignment read, its input,
-// the attempt's opened keys, where its calls go when the assignment names
-// no address, and the start's deadline, after which nothing of it is
-// written.
+// the attempt's opened keys, the opening that started it, which its calls go
+// to, and the start's deadline, after which nothing of it is written.
 type Work struct {
 	Assignment assignment.Assignment
 	Input      []byte
 	Keys       workerauth.AttemptKeys
-	HostURL    string
+	Opening    *Opening
 	Deadline   time.Time
 }
 
@@ -364,6 +363,7 @@ type handleState struct {
 	pending   [][]byte // lines held until the channel attaches
 	waiting   []*assignCmd
 	athanor   string
+	opening   *Opening // the last work's, which its events are of
 	buffer    []byte
 	closed    bool
 	exited    *protocol.Exited
@@ -652,12 +652,12 @@ func (s *handleState) assigned(w Work) error {
 		return &Unsent{Reason: "past_deadline"}
 	}
 	s.athanor = athanor
-	b := &binding{assignment: w.Assignment, keys: w.Keys, hostURL: w.HostURL}
+	b := &binding{assignment: w.Assignment, keys: w.Keys, opening: w.Opening}
 	if s.relay == nil {
 		// Held until the runner attaches, its relay bound first.
 		s.binding = b
 		s.pending = append(s.pending, line)
-		s.hold(w.Assignment)
+		s.hold(w)
 		return nil
 	}
 	if err := s.relay.bind(b); err != nil {
@@ -669,11 +669,11 @@ func (s *handleState) assigned(w Work) error {
 		}
 		// It may have arrived: the runner is held to what it may run, and
 		// fails.
-		s.hold(w.Assignment)
+		s.hold(w)
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("an assign's write failed: %w", err)})
 		return err
 	}
-	s.hold(w.Assignment)
+	s.hold(w)
 	return nil
 }
 
@@ -721,8 +721,10 @@ func (s *handleState) write(line []byte) error {
 // watch: a runner that still holds it the grace past its deadline, on the
 // clock the deadline was set on, and never later than the grace past the
 // longest a subtree runs, is released.
-func (s *handleState) hold(a assignment.Assignment) {
+func (s *handleState) hold(w Work) {
+	a := w.Assignment
 	s.saidDropped()
+	s.opening = w.Opening
 	s.holds = map[string]bool{a.ExecutionID: true}
 	s.holding = a.ExecutionID
 	s.stopWatch()
@@ -1022,7 +1024,7 @@ func (s *handleState) forwarded(ev runnerwire.Event) {
 	}
 	s.budget--
 	if s.o.Events != nil {
-		s.o.Events(ev)
+		s.o.Events(s.opening, ev)
 	}
 }
 

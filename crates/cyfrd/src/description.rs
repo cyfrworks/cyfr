@@ -15,7 +15,7 @@ use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use arca::Replica;
-use opus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusEndpoint};
+use opus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy};
 use prima::digest::decode_hex;
 use prima::identity::grammar::{Address, Home};
 use prima::json::{self, Members, Value};
@@ -159,10 +159,20 @@ pub(crate) struct Description {
     pub(crate) egress: EgressPolicy,
     /// The descriptor its supervisor hears it on.
     pub(crate) status_fd: Option<u32>,
-    /// Where the home's Locus is. None for a home that runs nothing.
-    pub(crate) locus: Option<LocusEndpoint>,
-    /// Where the runners of that Locus call the home back.
-    pub(crate) host_bind: Option<SocketAddr>,
+    /// The home's Locus. None for a home that runs nothing.
+    pub(crate) locus: Option<Locus>,
+}
+
+/// Where a home's Locus is, and what the two know each other by.
+pub(crate) struct Locus {
+    /// Where its runtime listens: a host and a port.
+    pub(crate) address: String,
+    pub(crate) service: String,
+    /// The file that says whom the home takes for it.
+    pub(crate) identities: PathBuf,
+    pub(crate) root: Root,
+    pub(crate) builds: Option<BuildsEndpoint>,
+    pub(crate) backends: Option<BackendsEndpoint>,
 }
 
 fn refused(why: impl Into<String>) -> Stop {
@@ -257,6 +267,14 @@ fn socket_path(value: Value) -> Option<PathBuf> {
 
 fn socket_address(value: Value) -> Option<SocketAddr> {
     text(value)?.parse().ok()
+}
+
+/// A host and a port, and nothing more of an address.
+fn host_and_port(value: Value) -> Option<String> {
+    let text = text(value).filter(|text| !text.contains('@'))?;
+    let port = text.rsplit_once(':')?.1.parse::<u16>().ok()?;
+    let url = format!("http://{text}");
+    (port > 0 && envelope::base_url(&url) == Some(&url)).then_some(text)
 }
 
 /// The base address of a service of the island's, which is reached in the
@@ -492,13 +510,8 @@ impl Description {
             hosts.iter().all(|host| is_host(host)).then_some(hosts)
         };
         let private_hosts = fields.may("private_hosts", HOSTS, private_hosts)?;
-        let locus = fields.may("locus", "", Some)?.map(endpoint).transpose()?;
-        let (locus, host_bind) = locus.unzip();
-        let own = locus
-            .iter()
-            .flat_map(served)
-            .chain(host_bind.map(|it| it.ip()));
-        let own: BTreeSet<_> = own.collect();
+        let locus = fields.may("locus", "", Some)?.map(locus).transpose()?;
+        let own: BTreeSet<_> = locus.iter().flat_map(served).collect();
         let egress = EgressPolicy {
             private_hosts: private_hosts.unwrap_or_default(),
             own: own.into_iter().map(IpAddr::into).collect(),
@@ -513,7 +526,6 @@ impl Description {
         let relay = replica.iter().map(|it| At::Socket(it.socket.clone()));
         places.extend(relay.map(|at| ("replica.socket".to_owned(), at)));
         places.extend(listeners.iter().map(|it| (it.member(), it.at.clone())));
-        places.extend(host_bind.map(|bind| ("locus.host_bind".to_owned(), At::Address(bind))));
         places.extend(status_fd.map(|number| ("status_fd".to_owned(), At::Given(number))));
         apart(&places)?;
         let description = Self {
@@ -543,7 +555,6 @@ impl Description {
             egress,
             status_fd,
             locus,
-            host_bind,
         };
         fields.end()?;
         Ok(description)
@@ -791,10 +802,10 @@ fn role_of(of: &'static str, value: Value) -> Result<(String, Key), Stop> {
 }
 
 /// The addresses `locus` answers on, which are no run's to reach.
-fn served(locus: &LocusEndpoint) -> impl Iterator<Item = IpAddr> {
+fn served(locus: &Locus) -> impl Iterator<Item = IpAddr> {
     let builds = locus.builds.iter().map(|it| &it.url);
     let urls = builds.chain(locus.backends.iter().map(|it| &it.url));
-    urls.chain([&locus.worker]).filter_map(|url| {
+    urls.chain([&locus.address]).filter_map(|url| {
         let authority = url.trim_start_matches("http://").trim_end_matches('/');
         let at = authority.parse::<SocketAddr>().map(|at| at.ip());
         // It may name no port.
@@ -803,13 +814,11 @@ fn served(locus: &LocusEndpoint) -> impl Iterator<Item = IpAddr> {
     })
 }
 
-/// The home's Locus, and the address its runners call the home back at.
-fn endpoint(value: Value) -> Result<(LocusEndpoint, SocketAddr), Stop> {
+fn locus(value: Value) -> Result<Locus, Stop> {
     let mut fields = Fields::of("locus.", value)?;
-    let worker = fields.need("worker", URL, in_the_clear)?;
+    let address = fields.need("address", "is not a host and a port", host_and_port)?;
     let service = fields.need("service", "is no name", text)?;
-    let host_api = fields.need("host_api", URL, in_the_clear)?;
-    let host_bind = fields.need("host_bind", ADDRESS, socket_address)?;
+    let identities = fields.need("identities", PATH, path)?;
     let root = Root::new(fields.need("secret", KEY, key)?);
     let mut beside = |name, of| {
         let role = fields.may(name, "", Some)?;
@@ -817,24 +826,18 @@ fn endpoint(value: Value) -> Result<(LocusEndpoint, SocketAddr), Stop> {
     };
     let builds = beside("builds", "locus.builds.")?;
     let backends = beside("backends", "locus.backends.")?;
-    // Whoever reaches it is asked for its attempt's keys, and only the
-    // island's own network has a reason to reach it.
-    if !is_internal(host_bind.ip()) {
-        return Err(fields.wrong("host_bind", "is not an address of a network of its own"));
-    }
     fields.end()?;
-    let endpoint = LocusEndpoint {
-        worker,
+    Ok(Locus {
+        address,
         service,
-        host_api,
+        identities,
         root,
         builds: builds.map(|(url, key)| BuildsEndpoint { url, key }),
         backends: backends.map(|(url, key)| BackendsEndpoint {
             url,
             key: BackendsKey::new(key),
         }),
-    };
-    Ok((endpoint, host_bind))
+    })
 }
 
 #[cfg(test)]

@@ -363,9 +363,9 @@ mod tests {
         let off = &report["off_roster"];
         assert_eq!(off["error"], "malformed");
         assert_eq!(read_report_events(&events(&off["body"])), None);
-        // A body is read at its own route alone.
-        let elsewhere = Callback::from_name(said(&report["other_route"]["route"])).unwrap();
-        assert!(read_call(elsewhere, said(&report["body"]).as_bytes()).is_err());
+        // A body is read as what it was asked as alone.
+        let body = said(&report["body"]).as_bytes();
+        assert!(read_call(Callback::RunnerExited, body).is_err());
 
         let one = |event: &str, times: usize| {
             let events = vec![event; times].join(",");

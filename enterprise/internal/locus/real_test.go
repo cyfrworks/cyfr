@@ -5,13 +5,13 @@ package locus
 
 import (
 	"log/slog"
-	"net"
-	"net/http"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -19,7 +19,7 @@ import (
 // A Locus of the image that CYFR_LOCUS_IMAGE names, by this machine's own
 // engine. It takes the AppArmor profile that scripts/ci/apparmor-profile.sh
 // loads.
-func TestALocusOfTheRealImageAnswersItsHome(t *testing.T) {
+func TestALocusOfTheRealImageWelcomesItsHome(t *testing.T) {
 	image := os.Getenv("CYFR_LOCUS_IMAGE")
 	if image == "" {
 		t.Skip("CYFR_LOCUS_IMAGE names none")
@@ -50,26 +50,27 @@ func TestALocusOfTheRealImageAnswersItsHome(t *testing.T) {
 	if at == nil {
 		t.Fatal("it is told of none")
 	}
-	// Its home can listen where it is called back at.
-	listener, err := net.Listen("tcp", at.HostBind)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
 	began := time.Now()
 	l.Begin(home)
-	asks := http.Client{Timeout: time.Second}
 	for {
-		got, err := asks.Get(at.Worker + "/")
+		err := locustest.Welcomes(home.ID, *at)
 		if err == nil {
-			got.Body.Close()
-			t.Logf("it answers %d after %s", got.StatusCode, time.Since(began).Round(time.Millisecond))
+			t.Logf("it welcomes its home after %s", time.Since(began).Round(time.Millisecond))
 			break
 		}
 		if time.Since(began) > time.Minute {
 			t.Fatal(err)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	// Whoever has not its secret is nobody's home there.
+	another := *at
+	another.Secret = control.Secret(strings.Repeat("0f", 32))
+	if err := locustest.Welcomes(home.ID, another); err == nil || !strings.Contains(err.Error(), "bad_mac") {
+		t.Errorf("another secret is answered with %v", err)
+	}
+	if err := locustest.Welcomes("smoke33333333333", *at); err == nil || !strings.Contains(err.Error(), "unknown_home") {
+		t.Errorf("another home is answered with %v", err)
 	}
 	folder, err := l.Kept(t.Context(), home)
 	if err != nil || folder == "" {

@@ -8,9 +8,7 @@ package role
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -19,16 +17,22 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // The runtime role as the shipped binary serves it: its service starts once
-// the keeper answers its runner pool's size, and a keeper that never
-// answers ends the boot.
+// the keeper answers its runner pool's size and who this Locus is, and a
+// keeper that never answers ends the boot.
 
 // playKeeper answers, on the keeper's end of a role's channel, each ask of
-// the runner pool's size with size, and nothing else.
-func playKeeper(t *testing.T, keeper net.Conn, size int) {
+// the runner pool's size with size, and who this Locus is and what its homes
+// are known by from folder, and nothing else.
+func playKeeper(t *testing.T, keeper net.Conn, size int, folder locushomes.Folder) {
+	t.Helper()
+	id, err := folder.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		lines := bufio.NewReader(keeper)
 		for {
@@ -37,48 +41,66 @@ func playKeeper(t *testing.T, keeper net.Conn, size int) {
 				return
 			}
 			req, refused := protocol.ParseRequest(line)
-			if refused != nil || req.Type != protocol.TypePool {
+			if refused != nil {
 				continue
 			}
-			reply, _ := protocol.Encode(protocol.NewPoolReply(req.ID, req.Pool, size, size, 0))
-			if _, err := keeper.Write(reply); err != nil {
+			var reply any
+			switch req.Type {
+			case protocol.TypePool:
+				reply = protocol.NewPoolReply(req.ID, req.Pool, size, size, 0)
+			case protocol.TypeIdentity, protocol.TypeHomeKey:
+				reply, _ = protocol.HomesReply(folder, id, req)
+			default:
+				continue
+			}
+			answer, _ := protocol.Encode(reply)
+			if _, err := keeper.Write(answer); err != nil {
 				return
 			}
 		}
 	}()
 }
 
-// The runtime role asks the keeper for its runner pool, and once answered
-// serves the worker routes: a signed status is answered with its service,
-// its boot and its runners counted.
-func TestTheRuntimeRoleServesOnceTheKeeperAnswersItsPool(t *testing.T) {
+// The runtime role asks the keeper for its runner pool and its identity, and
+// once answered is there for the homes the keeper knows: one that dials it is
+// welcomed under the service's id and a boot of its own, and its status is
+// answered with its runners counted. stream-check finds it there, and says
+// why it does not where it is another Locus's, or nobody is.
+func TestTheRuntimeRoleServesTheHomesTheKeeperKnows(t *testing.T) {
 	keeper, theirs, name := channelPair(t)
-	playKeeper(t, keeper, 2)
+	folder := locushomes.Folder(t.TempDir())
+	home := runtimetest.Start(t)
+	home.Known(folder)
+	playKeeper(t, keeper, 2, folder)
 	role := start(t, roleEnv(t, name, nil), "runtime", theirs)
-	p := port(t, role.ready)
-	key := runtimetest.ServiceKeyOf(t, "wrk_local", strings.Repeat("ab", 32))
-	body := []byte(`{"args":{},"op":"status","v":4}`)
-	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+p+workerwire.WorkerRoute("status"), bytes.NewReader(body))
-	if err != nil {
+	address := "127.0.0.1:" + port(t, role.ready)
+	status := statusOf(t, home, address, folder)
+	if status.Service != "wrk_local" || !strings.HasPrefix(status.Boot, "boot_") || len(status.Runners) != 4 {
+		t.Fatalf("the status is %+v; the role's standard error: %s", status, role.stderr.String())
+	}
+	var said bytes.Buffer
+	if code := streamCheck([]string{address}, string(folder), &said); code != 0 || said.Len() != 0 {
+		t.Fatalf("the stream's check ended %d: %s", code, said.String())
+	}
+	another := locushomes.Folder(t.TempDir())
+	if _, err := another.Identity(); err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set(workerwire.AuthHeader, runtimetest.SignRequest(t, key, "wrk_local", "boot_any", time.Now().UnixMilli(), "n_role", body))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var answer struct {
-		V  int `json:"v"`
-		Ok struct {
-			Service string            `json:"service"`
-			Boot    string            `json:"boot"`
-			Runners map[string]uint64 `json:"runners"`
-		} `json:"ok"`
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&answer) != nil || answer.Ok.Service != "wrk_local" ||
-		!strings.HasPrefix(answer.Ok.Boot, "boot_") || len(answer.Ok.Runners) != 4 {
-		t.Fatalf("the status was answered %d %+v; the role's standard error: %s", resp.StatusCode, answer, role.stderr.String())
+	for why, c := range map[string]struct {
+		args   []string
+		folder string
+		code   int
+	}{
+		"another Locus's homes": {[]string{address}, string(another), 1},
+		"no Locus's homes":      {[]string{address}, t.TempDir(), 1},
+		"nobody there":          {[]string{"127.0.0.1:1"}, string(folder), 1},
+		"no address":            {[]string{"locus:4200"}, string(folder), ExitUsage},
+		"nothing":               {nil, string(folder), ExitUsage},
+	} {
+		said.Reset()
+		if code := streamCheck(c.args, c.folder, &said); code != c.code || said.Len() == 0 {
+			t.Errorf("%s: the stream's check ended %d: %s", why, code, said.String())
+		}
 	}
 }
 

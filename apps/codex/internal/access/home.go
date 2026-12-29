@@ -39,6 +39,9 @@ const (
 	TellerFolder = "/srv/cyfr/teller"
 	// HomeDescription is the home's description.
 	HomeDescription = HomeFolder + "/home.json"
+	// identitiesFolder is where cyfrd has what its Locus says of itself,
+	// which Locus writes in the project's data/locus/public.
+	identitiesFolder = "/run/cyfr-locus"
 
 	tellerSocket = "/run/cyfr/teller.sock"
 	edgeSocket   = "/run/cyfr-edge/http.sock"
@@ -47,11 +50,10 @@ const (
 	seedFolder   = "/usr/share/cyfr/seed"
 )
 
-// The ports of the stack's own networks: where cyfrd's Locus's runners call it
-// back, and Locus's roles. cyfrd listens for this machine at the port it is
-// published at.
+// The ports of Locus's roles on the stack's own network. cyfrd listens for
+// this machine at the port it is published at, and for its Locus at none: it
+// is the home that dials.
 const (
-	hostAPIPort  = 4300
 	runtimePort  = 4200
 	buildsPort   = 4100
 	backendsPort = 4101
@@ -221,7 +223,7 @@ func published(h Head) ([]Listener, error) {
 // one comes from this machine, and is believed about who they forward for.
 // So a network a compose file adds to that would be let in as this machine
 // is. A cyfrd in the host's network is refused too: nothing is published
-// there, and Locus's runners have no address of its to call.
+// there, and it is on no network of the stack's.
 func checkPublished(c config, b Boot) error {
 	cyfrd := c.Services[CyfrService]
 	if cyfrd.NetworkMode != "" {
@@ -293,15 +295,15 @@ type SocketListener struct {
 	Secret string   `json:"secret,omitempty"`
 }
 
-// HomeLocus is where the home's Locus is, and what the two hold alike.
+// HomeLocus is where the home dials its Locus's runtime, the file of the
+// identities it takes for its own, and what the two hold alike.
 type HomeLocus struct {
-	Worker   string     `json:"worker"`
-	Service  string     `json:"service"`
-	HostAPI  string     `json:"host_api"`
-	HostBind string     `json:"host_bind"`
-	Secret   string     `json:"secret"`
-	Builds   *LocusRole `json:"builds,omitempty"`
-	Backends *LocusRole `json:"backends,omitempty"`
+	Address    string     `json:"address"`
+	Service    string     `json:"service"`
+	Identities string     `json:"identities"`
+	Secret     string     `json:"secret"`
+	Builds     *LocusRole `json:"builds,omitempty"`
+	Backends   *LocusRole `json:"backends,omitempty"`
 }
 
 // LocusRole is a role of the home's Locus beside its runtime.
@@ -317,12 +319,23 @@ type tellerPolicy struct {
 	CertificateRoots []string `json:"certificate_roots"`
 }
 
+// locusHome is the file Locus knows a home by, homes/<its id>.json
+// (contracts/vectors/locus_homes.json): its secret, and what it may have of
+// the machine there, which for the only home of a Locus is all of it.
+type locusHome struct {
+	MemoryBytes *int64 `json:"memory_bytes"`
+	Processors  *int64 `json:"processors"`
+	Secret      string `json:"secret"`
+	Version     int    `json:"v"`
+}
+
 // home is what a start of one head writes: the home's description, the
-// teller's policy, and where the home is published.
+// teller's policy, the file its Locus knows it by, and where the home is
+// published.
 type home struct {
-	id                  string
-	description, policy []byte
-	published           []Listener
+	id                         string
+	description, policy, known []byte
+	published                  []Listener
 }
 
 // home describes .env's home at h, over the configuration c, whose fixed
@@ -348,6 +361,9 @@ func (e *Engine) home(h Head, c config) (home, error) {
 	if err != nil {
 		return home{}, err
 	}
+	if !dialsLocus(c) {
+		d.Locus = nil
+	}
 	description, err := json.Marshal(d)
 	if err != nil {
 		return home{}, err
@@ -356,13 +372,29 @@ func (e *Engine) home(h Head, c config) (home, error) {
 	if err != nil {
 		return home{}, err
 	}
+	var known []byte
+	if d.Locus != nil {
+		if known, err = json.Marshal(locusHome{Secret: d.Locus.Secret, Version: 1}); err != nil {
+			return home{}, err
+		}
+	}
 	ways, err := published(h)
-	return home{d.HomeID, description, policy, ways}, err
+	return home{d.HomeID, description, policy, known, ways}, err
+}
+
+// dialsLocus is whether the home of the stack c is one that dials its Locus,
+// which it needs Locus's identities for. The home of another release's stack
+// may be none: an update that fails before its switch starts that stack again,
+// and so does a start once the program alone was updated. What such a home is
+// told of its Locus is its own release's to say (keptLocus).
+func dialsLocus(c config) bool {
+	return slices.ContainsFunc(c.Services[CyfrService].Volumes, func(v mount) bool { return v.Target == identitiesFolder })
 }
 
 // addresses are what the stack's networks fix: cyfrd's address on its own,
 // the gateway by which this machine reaches it there, and its address on
-// Locus's, empty for a stack without one.
+// Locus's, which Locus's guard keeps every role from, empty for a stack
+// without one.
 type addresses struct{ own, gateway, island string }
 
 func addressesOf(c config) (addresses, error) {
@@ -446,8 +478,12 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 		return set(name), nil
 	}
 	id := set(InstanceVar)
-	if id == "" {
-		return Description{}, fmt.Errorf("access: .env sets no %s, the id that names this CYFR for good, and its database opens under no other. Nothing started. Put the line %s=<the id> back: the .env of each snapshot in backups/ has it, and data/home/home.json says it as home_id", InstanceVar, InstanceVar)
+	if !homeID.MatchString(id) {
+		says := "sets no " + InstanceVar
+		if id != "" {
+			says = "has a " + InstanceVar + " that is no CYFR's"
+		}
+		return Description{}, fmt.Errorf("access: .env %s, the id that names this CYFR for good, and its database opens under no other. Nothing started. Put the line %s=<the id> back: the .env of each snapshot in backups/ has it, and data/home/home.json says it as home_id", says, InstanceVar)
 	}
 	private, err := privateHosts(set(privateVar))
 	if err != nil {
@@ -499,11 +535,15 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 	if err != nil {
 		return Description{}, err
 	}
-	calls := net.JoinHostPort(at.island, strconv.Itoa(hostAPIPort))
+	// Either reads it in either case, and Locus's file has it in one.
+	root = strings.ToLower(root)
+	if !lowerKey.MatchString(root) {
+		return Description{}, fmt.Errorf("access: %s in .env is not 64 hexadecimal digits. Nothing started. Replace it with `openssl rand -hex 32`", runtimeVar)
+	}
 	role := func(port int) string { return "http://" + net.JoinHostPort(locusService, strconv.Itoa(port)) }
 	d.Locus = &HomeLocus{
-		Worker: role(runtimePort), Service: cmp.Or(set(serviceIDVar), defaultLocus),
-		HostAPI: "http://" + calls, HostBind: calls, Secret: root,
+		Address: net.JoinHostPort(locusService, strconv.Itoa(runtimePort)), Service: cmp.Or(set(serviceIDVar), defaultLocus),
+		Identities: identitiesFolder + "/locus.json", Secret: root,
 	}
 	if key := set(buildsVar); key != "" {
 		d.Locus.Builds = &LocusRole{URL: role(buildsPort), Secret: key}
@@ -513,6 +553,9 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 	}
 	return d, nil
 }
+
+// homeID is the id of a CYFR (crates/prima's HomeId).
+var homeID = regexp.MustCompile(`^[a-z2-7]{16}$`)
 
 // lowerKey is 32 bytes in lowercase hexadecimal.
 var lowerKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -541,8 +584,10 @@ func privateHosts(text string) ([]string, error) {
 // placeScript makes the home's three folders under /place, each its
 // program's own, and puts the description and the policy it is handed on its
 // standard input, one a line in base64, each whole at its name or not at all.
-// A file that is there as it should be is left. It says fresh when the home
-// has no database yet.
+// Given the home's id, it makes the folder the home and its Locus share too,
+// and puts the third line there as what Locus knows the home by, the only one
+// it knows. A file that is there as it should be is left. It says fresh when
+// the home has no database yet.
 //
 // It runs as root, and home and teller are other users' to write in, who may
 // be at it meanwhile. So nothing is made, given away or written to by a name
@@ -578,11 +623,21 @@ put() {
 }
 put home/home.json 10001:10001
 put teller/policy.json 10002:10001
+if [ $# -gt 0 ]; then
+  folder locus 0:0 0711
+  folder locus/homes 0:0 0700
+  folder locus/public 0:0 0755
+  for held in locus/homes/*; do
+    [ "$held" = "locus/homes/$1.json" ] || rm -rf "$held"
+  done
+  put "locus/homes/$1.json" 0:0
+fi
 [ -e home/home.db ] || echo fresh
 `
 
 // placeHome is what a start of h writes for CYFR before it starts it: its
-// folders, its description and its teller's policy (placeScript), through a
+// folders, its description, its teller's policy and what its Locus knows it
+// by (placeScript), through a
 // container of the image the stack's Locus runs, since they are other
 // users' than the person's and cyfrd's own image holds nothing but its
 // programs. It answers why it failed, or "".
@@ -607,16 +662,44 @@ func (e *Engine) place(ctx context.Context, h Head, c config) (fresh bool, err e
 	if err := os.MkdirAll(data, 0o755); err != nil {
 		return false, fmt.Errorf("access: %w", err)
 	}
-	stdin := base64.StdEncoding.EncodeToString(home.description) + "\n" + base64.StdEncoding.EncodeToString(home.policy) + "\n"
-	res, err := e.docker.Run(ctx, Call{Deadline: StartDeadline, Stdin: strings.NewReader(stdin), Args: ContainerRun(
+	files := [][]byte{home.description, home.policy}
+	script := []string{"-c", placeScript}
+	if dialsLocus(c) {
+		files, script = append(files, home.known), append(script, "sh", home.id)
+	} else if files[0], err = e.keptLocus(ctx, home.description, data, image); err != nil {
+		return false, err
+	}
+	var stdin strings.Builder
+	for _, file := range files {
+		stdin.WriteString(base64.StdEncoding.EncodeToString(file) + "\n")
+	}
+	res, err := e.docker.Run(ctx, Call{Deadline: StartDeadline, Stdin: strings.NewReader(stdin.String()), Args: ContainerRun(append([]string{
 		"--rm", "-i", "--network", "none", "--log-driver", "none", "--user", "0:0", "--cap-drop", "ALL",
 		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "FSETID",
 		"--security-opt", "no-new-privileges", "--read-only",
-		"--mount", "type=bind,source="+data+",target=/place", "--entrypoint", "sh", image, "-c", placeScript)})
+		"--mount", "type=bind,source=" + data + ",target=/place", "--entrypoint", "sh", image}, script...)...)})
 	if err != nil {
 		return false, fmt.Errorf("access: CYFR's folders could not be written: %s", e.callFailed("docker run", err, res.Stderr))
 	}
 	return strings.TrimSpace(string(res.Stdout)) == "fresh", nil
+}
+
+// keptLocus is description with what the home's own release says there of its
+// Locus, which is all of it that another release writes in a form of its own:
+// so that a home that is started again as it was is told what it was. It is
+// read as cyfrd's user, who may be told no more than that.
+func (e *Engine) keptLocus(ctx context.Context, description []byte, data, image string) ([]byte, error) {
+	res, err := e.docker.Run(ctx, Call{Deadline: StartDeadline, Args: ContainerRun(
+		"--rm", "--network", "none", "--log-driver", "none", "--user", "10001:10001", "--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges", "--read-only",
+		"--mount", "type=bind,source="+data+",target=/place,readonly", "--entrypoint", "cat", image, "/place/home/home.json")})
+	var told struct {
+		Locus json.RawMessage `json:"locus"`
+	}
+	if err != nil || json.Unmarshal(res.Stdout, &told) != nil || told.Locus == nil {
+		return nil, errors.New("access: this CYFR's docker-compose.yml is another release's, and data/home/home.json does not say where its Locus is, which only the cyfr of that release writes. Nothing started. Start it with that release's cyfr first, or, where it never ran, set up a CYFR in an empty folder")
+	}
+	return slices.Concat(description[:len(description)-1], []byte(`,"locus":`), told.Locus, []byte("}")), nil
 }
 
 // PlaceHome writes what a start of .env's head writes before it starts
@@ -713,6 +796,14 @@ func TellsUnread(text string) bool {
 	return unreadIn.MatchString(text) || strings.Contains(text, DatabaseUnread)
 }
 
+// ofItsLocus begins what cyfrd says of its Locus while it is open, which it is
+// whether or not it has one (crates/cyfrd/src/locus.rs).
+var ofItsLocus = regexp.MustCompile(`^` + CyfrService + `: (the home is on its Locus$|no Locus is reached: |its Locus )`)
+
+// SaysOfItsLocus is whether a line of cyfrd's log tells of its Locus, and so is
+// never why it ended.
+func SaysOfItsLocus(line string) bool { return ofItsLocus.MatchString(line) }
+
 // lastFault is what the container name of cyfrd ended with in its run from began
 // to ended, as its log has it, without the program's name; "" where the log says
 // nothing of that run. A run that Docker has begun since is another.
@@ -723,7 +814,8 @@ func (e *Engine) lastFault(ctx context.Context, name, began, ended string) strin
 	}
 	said := ""
 	for line := range strings.Lines(string(res.Stdout) + "\n" + string(res.Stderr)) {
-		if why, ok := strings.CutPrefix(strings.TrimSpace(line), CyfrService+": "); ok {
+		line = strings.TrimSpace(line)
+		if why, ok := strings.CutPrefix(line, CyfrService+": "); ok && !SaysOfItsLocus(line) {
 			said = why
 		}
 	}

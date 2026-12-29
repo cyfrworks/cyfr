@@ -69,7 +69,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    ENDPOINT_ADDRESS, HERE, HOST_API_ADDRESS, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
+    ENDPOINT_ADDRESS, HERE, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
     RUNTIME_PORT, SERVICE, STATUSES, VERSION, Controller, Stack, eventually, expect, backend_environ, owner_of,
     post, probe, require_docker, run, wire_json,
 )
@@ -83,7 +83,7 @@ OWNER = owner_of("e2e")
 # The home's image, which the second half runs.
 CYFR_IMAGE = os.environ.get("CYFR_IMAGE", "cyfr:ci")
 # The lease cyfrd asks for each owner (crates/opus/src/programs/environment.rs).
-LEASE_MS = 30_000
+LEASE_MS = 15_000
 CYFR_PORT = 4000
 HELPER = os.path.join(HERE, "e2e.mjs")
 STANDIN = os.path.join(ROOT, "tests", "registry-stand-in", "standin.py")
@@ -303,9 +303,8 @@ class CyfrdStack(Stack):
         with open(self.override, "w", encoding="utf-8") as handle:
             handle.write(CYFRD_OVERRIDE)
 
-        # Make data/{home,teller,run} with their owners and modes (scripts/prepare-home.sh), by the Locus image.
+        # Make data/{home,teller,run,locus} with their owners and modes (scripts/prepare-home.sh), by the Locus image.
         self.data_dir = os.path.join(self.project_dir, "data")
-        os.makedirs(self.data_dir, mode=0o755)
         self.runtime_secret = secrets.token_bytes(32)
         home_desc = {
             "version": 1,
@@ -324,10 +323,9 @@ class CyfrdStack(Stack):
             "prism": "/usr/share/cyfr/prism",
             "seed": "/usr/share/cyfr/seed",
             SERVICE: {
-                "worker": f"http://{SERVICE}:{RUNTIME_PORT}",
+                "address": f"{SERVICE}:{RUNTIME_PORT}",
                 "service": "wrk_locus",
-                "host_api": f"http://{HOST_API_ADDRESS}:{imagesuite.HOST_API_PORT}",
-                "host_bind": f"{HOST_API_ADDRESS}:{imagesuite.HOST_API_PORT}",
+                "identities": "/run/cyfr-locus/locus.json",
                 "secret": self.runtime_secret.hex(),
                 "backends": {
                     "url": f"http://{SERVICE}:{PORT}",
@@ -344,12 +342,19 @@ class CyfrdStack(Stack):
              "install -d -m 0700 -o 10001 -g 10001 /data/home\n"
              "install -d -m 0700 -o 10002 -g 10001 /data/teller\n"
              "install -d -m 1770 -o 0 -g 10001 /data/run\n"
+             "install -d -m 0711 -o 0 -g 0 /data/locus\n"
+             "install -d -m 0700 -o 0 -g 0 /data/locus/homes\n"
+             "install -d -m 0755 -o 0 -g 0 /data/locus/public\n"
+             "read -r home\n"
+             "read -r known\n"
+             "printf %s \"$known\" >\"/data/locus/homes/$home.json\"\n"
+             "chmod 0400 \"/data/locus/homes/$home.json\"\n"
              "cat >/data/home/home.json\n"
              "chown 10001:10001 /data/home/home.json\n"
              "chmod 0400 /data/home/home.json\n"
              "chown 0:0 /data\n"
              "chmod 0711 /data\n"],
-            input=json.dumps(home_desc), text=True, capture_output=True, check=False,
+            input=f"{home_desc['home_id']}\n{imagesuite.home_file(self.runtime_secret.hex())}\n{json.dumps(home_desc)}", text=True, capture_output=True, check=False,
         )
         expect(prep.returncode == 0, "the data folders of cyfrd and the teller are made", prep.stdout + prep.stderr)
 
@@ -580,12 +585,12 @@ def cyfrd_controller(image):
         expect(status == 200 and answer["resumed"] is False,
                "an open signed under cyfrd's owner is served while cyfrd holds it", answer)
 
-        # The controller dies with its owner held; wait out its lease of 30 s
-        # (cyfrd renews every LEASE_MS / 3 = 10 s, so at least ~20 s remain at kill).
+        # The controller dies with its owner held; wait out its lease (cyfrd
+        # renews it each third of it, so at least two thirds remain at the kill).
         killed_at = time.monotonic()
         run("docker", "kill", stack.cyfrd)
         status, answer = served()
-        expect(status == 200, "the dead controller's owner is still served inside its 30s lease", answer)
+        expect(status == 200, "the dead controller's owner is still served inside its lease", answer)
 
         controller.seq = 10**12
 
@@ -600,8 +605,8 @@ def cyfrd_controller(image):
         min_lease_s = LEASE_MS / 1000 / 2
         max_lease_s = LEASE_MS / 1000 + 5
         expect(min_lease_s <= released_after <= max_lease_s,
-               f"the owner stays held through its lease and releases once the 30s lease runs out "
-               f"({released_after:.1f}s after kill, expected [{min_lease_s:.0f}s, {max_lease_s:.0f}s])")
+               f"the owner stays held through its lease and releases once it runs out "
+               f"({released_after:.1f}s after kill, expected [{min_lease_s:.1f}s, {max_lease_s:.1f}s])")
         status, answer = served()
         expect(isinstance(answer, dict) and answer.get("error") in ("lapsed", "unknown_owner")
                and status == STATUSES[answer["error"]] and answer == {"version": VERSION, "error": answer["error"]},

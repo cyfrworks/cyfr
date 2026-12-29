@@ -29,7 +29,8 @@ fn placed(place: &Place, told: &Value) -> Value {
         }
     }
     if told["locus"].is_object() {
-        told["locus"]["host_bind"] = format!("127.0.0.1:{}", port()).into();
+        told["locus"]["address"] = "127.0.0.1:1".into();
+        told["locus"]["identities"] = here("locus.json");
     }
     if told["prism"].is_string() {
         told["prism"] = here("prism");
@@ -180,6 +181,7 @@ fn every_description_that_is_accepted_opens_a_home_or_is_said_not_to() {
             }
             started.tells(Signal::TERM);
             let (ended, said) = started.ended();
+            let said = besides_its_locus(&said);
             assert_eq!((ended, &*said), (code("drained"), ""), "{why}");
         } else {
             assert_eq!(started.line(), None, "{why}");

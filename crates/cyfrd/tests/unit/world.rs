@@ -8,7 +8,9 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
+use opus::ports::LocusDial;
 use opus::testkit::locus::backends::FakeBackends;
+use opus::testkit::locus::runtime::Runtime;
 use opus::testkit::locus::worker::{SERVICE, root as shared_secret};
 use opus::testkit::programs::brain::FakeBrain;
 use prima::identity::grammar::Address;
@@ -125,21 +127,33 @@ impl World {
     }
 
     pub(super) async fn of(opening: arca::Opening, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+        Self::on(Arc::new(Runtime::nowhere()), &[], opening, bridges).await
+    }
+
+    /// One whose runs go on the Locus that `dial` reaches, and may reach these
+    /// hosts of the operator's own network.
+    pub(super) async fn on(
+        dial: Arc<dyn LocusDial>,
+        private_hosts: &[String],
+        opening: arca::Opening,
+        bridges: Vec<Box<dyn ChatBridge>>,
+    ) -> Self {
         let backends = FakeBackends::serve().await;
         let script = Arc::new(Mutex::new(Script::default()));
         let plays = script.clone();
         let brain = FakeBrain::scripted(&backends, COMMAND, move |told| {
             plays.lock().unwrap().next(told)
         });
-        let mut description = described(&least()).ok().unwrap();
+        let mut told = least();
+        told["private_hosts"] = json!(private_hosts);
+        let mut description = described(&told).ok().unwrap();
         let custody = Custody::new(&description.teller);
         let mut prepared = Prepared::of(&mut description).ok().unwrap();
         prepared.directory = directory(&[&alice(), &bob()]).await;
         prepared.bridges = bridges;
         prepared.locus = Some(LocusEndpoint {
-            worker: "http://127.0.0.1:1".to_owned(),
+            dial,
             service: SERVICE.to_owned(),
-            host_api: "http://127.0.0.1:1".to_owned(),
             root: shared_secret(),
             builds: None,
             backends: Some(backends.endpoint()),

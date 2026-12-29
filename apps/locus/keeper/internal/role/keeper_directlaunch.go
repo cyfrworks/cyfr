@@ -17,14 +17,16 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/runtime"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // Usage is the role subcommand's usage line in the test build.
-const Usage = "cyfr-locus role runtime --runner PATH | cyfr-locus role builds"
+const Usage = "cyfr-locus role runtime --runner PATH --locus DIR | cyfr-locus role builds"
 
 // keeperArgs is whether what follows the role's name is what the test
 // build takes: for the runtime, --runner and the runner program's absolute
-// path; for builds, nothing. The test build has no backends role: no core
+// path, then --locus and the absolute path of the Locus folder its homes
+// have their files in; for builds, nothing. The test build has no backends role: no core
 // test starts it (they speak to a scripted backends), so it has no direct
 // launcher.
 func keeperArgs(name string, args []string) bool {
@@ -34,7 +36,7 @@ func keeperArgs(name string, args []string) bool {
 	if name == "builds" {
 		return len(args) == 0
 	}
-	return len(args) == 2 && args[0] == "--runner" && filepath.IsAbs(args[1])
+	return len(args) == 4 && args[0] == "--runner" && filepath.IsAbs(args[1]) && args[2] == "--locus" && filepath.IsAbs(args[3])
 }
 
 // openKeeper opens the test build's keeper: the role's direct launcher,
@@ -46,23 +48,21 @@ func keeperArgs(name string, args []string) bool {
 // channel lost, and the role ends as a shipped role ends at its channel's
 // loss. Whatever started the role holds its input, so the role ends with
 // it, a test suite that dies among them. A test build binds loopback
-// alone: the runtime's test control is unsigned, and lists and retires
-// runners for whoever reaches it; builds carry no control of the kind,
-// and keep the one rule of a test build.
+// alone, since nothing it runs is isolated from anything.
 func openKeeper(name string, args []string, s roleSettings, _ *Log, stdin io.Reader) (keeperOf, int, string) {
 	bind, _ := s.listen()
 	if ip, err := netip.ParseAddr(bind); err != nil || !ip.IsLoopback() {
 		if name == "builds" {
 			return keeperOf{}, ExitConfig, "LOCUS_BUILDS_BIND=" + bind + " is not a loopback address: the test build's builds role binds loopback alone"
 		}
-		return keeperOf{}, ExitConfig, "LOCUS_RUNTIME_BIND=" + bind + " is not a loopback address: the test build's runtime role, whose test control is unsigned, binds loopback alone"
+		return keeperOf{}, ExitConfig, "LOCUS_RUNTIME_BIND=" + bind + " is not a loopback address: the test build's runtime role binds loopback alone"
 	}
 	var k keeperOf
 	if name == "builds" {
 		launcher := builds.NewDirectLauncher(os.TempDir())
 		k.builds, k.close = launcher, launcher.Close
 	} else {
-		launcher := runtime.NewDirectLauncher(args[1])
+		launcher := runtime.NewDirectLauncher(args[1], locushomes.Folder(args[3]))
 		k.runtime, k.close = launcher, launcher.Close
 	}
 	// The role's output may end with its input, as a Port's close ends both:

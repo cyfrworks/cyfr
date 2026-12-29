@@ -21,7 +21,6 @@ import (
 // hostSections are the sections of contracts/vectors/host_api.json this test reads.
 type hostSections struct {
 	Version         int               `json:"version"`
-	Routes          map[string]string `json:"routes"`
 	Retries         map[string]string `json:"retries"`
 	TimeoutsMs      map[string]int    `json:"timeouts_ms"`
 	MaxBodyBytes    int               `json:"max_body_bytes"`
@@ -31,11 +30,10 @@ type hostSections struct {
 	Keys            map[string]string `json:"keys"`
 	// A call's members this test reads are its fields; the rest are
 	// Prima's and the relay's.
-	Calls              []map[string]json.RawMessage `json:"calls"`
-	AnswerOutcomes     json.RawMessage              `json:"answer_outcomes"`
-	FramesContentTypes json.RawMessage              `json:"frames_content_types"`
-	AnswerBounds       json.RawMessage              `json:"answer_bounds"`
-	GuardedCases       map[string][]guardedCase     `json:"guarded_cases"`
+	Calls          []map[string]json.RawMessage `json:"calls"`
+	AnswerOutcomes json.RawMessage              `json:"answer_outcomes"`
+	AnswerBounds   json.RawMessage              `json:"answer_bounds"`
+	GuardedCases   map[string][]guardedCase     `json:"guarded_cases"`
 }
 
 // guardedCase is one call of the vectors' guarded_cases: its callback, the
@@ -72,16 +70,16 @@ func load(t *testing.T) hostSections {
 	return top
 }
 
-func TestEveryCallbacksRouteRetryAndTimeoutAreTheVectors(t *testing.T) {
+func TestEveryCallbacksRetryAndTimeoutAreTheVectors(t *testing.T) {
 	top := load(t)
-	routes, retries, timeouts := top.Routes, top.Retries, top.TimeoutsMs
+	retries, timeouts := top.Retries, top.TimeoutsMs
 	maxBody, maxAnswer := top.MaxBodyBytes, top.MaxAnswerBytes
-	if len(retries) == 0 || !reflect.DeepEqual(retries, Retries()) || len(routes) != len(retries) || len(timeouts) != len(retries) {
+	if len(retries) == 0 || !reflect.DeepEqual(retries, Retries()) || len(timeouts) != len(retries) {
 		t.Fatalf("the vector's retries %v, the package's %v", retries, Retries())
 	}
-	for callback, route := range routes {
-		if got, ok := Route(callback); !ok || got != route || timeouts[callback] != TimeoutMs {
-			t.Errorf("%s: route %q, %v, timeout %d", callback, got, ok, timeouts[callback])
+	for callback := range retries {
+		if !Known(callback) || timeouts[callback] != TimeoutMs {
+			t.Errorf("%s: known %v, timeout %d", callback, Known(callback), timeouts[callback])
 		}
 	}
 	if maxBody != MaxBodyBytes || maxAnswer != MaxAnswerBytes || top.MaxReportEvents != MaxReportEvents {
@@ -159,13 +157,12 @@ func TestTheUncertainOpsAreTheNeverCallsARunnerCanPost(t *testing.T) {
 	}
 }
 
-// A callback the host API has not has no route and is never tried, as
-// Prima refuses its name; and a Result no call made says nothing came of
-// it (the review's probes).
+// A callback the host API has not is never tried, as Prima refuses its
+// name; and a Result no call made says nothing came of it.
 func TestAnUnknownCallbackIsNeverTriedAndNoResultIsAnAnswer(t *testing.T) {
 	for _, callback := range []string{"no_such_callback", "storagee", "", "Renew"} {
-		if route, ok := Route(callback); ok {
-			t.Errorf("%q has the route %q", callback, route)
+		if Known(callback) {
+			t.Errorf("%q is known", callback)
 		}
 		tries := 0
 		r, err := Call(callback, macenvelope.Key{}, func() (macenvelope.Message, Sent) {
@@ -558,19 +555,6 @@ func TestAnUnavailableRefusalAnswersABatchAndLosesAnExitReport(t *testing.T) {
 	})
 	if r.Outcome != Uncertain || r.Posted != 1 {
 		t.Errorf("a batch refused 400: %+v", r)
-	}
-}
-
-func TestAnAnswerCarriesFramesByItsContentType(t *testing.T) {
-	for _, raw := range wiretest.Cases(t, load(t).FramesContentTypes, 12) {
-		var c struct {
-			ContentTypes []string `json:"content_types"`
-			Frames       bool     `json:"frames"`
-		}
-		wiretest.Decode(t, raw, &c, []string{"content_types", "frames"})
-		if Frames(c.ContentTypes) != c.Frames {
-			t.Errorf("%q: %v", c.ContentTypes, !c.Frames)
-		}
 	}
 }
 

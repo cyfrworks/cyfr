@@ -35,6 +35,12 @@ import (
 // The builds service on the keeper's own server: a build's place, its
 // spawn and their end on the real keeper, and a handler's panic.
 
+// everyNonce is a nonce table that has seen none: each request here is
+// signed afresh.
+type everyNonce struct{}
+
+func (everyNonce) Fresh(string, int64) bool { return true }
+
 // recordingKeeper is the role's keeper, the places and spawns it was
 // asked for kept.
 type recordingKeeper struct {

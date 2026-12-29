@@ -63,7 +63,7 @@ runner's own uid, outside that namespace, may not):
   control stream: an attempt the scripted control plane minted, the probe
   reagent's call that takes all the memory its run may have (memory.py's
   `holding`), whose every host call the runner makes on its relay this
-  machine posts to the plane and answers with the plane's answer. While
+  machine asks the plane and answers with the plane's answer. While
   the work holds its 64 MiB, once its emit `memory.holding` says so (the
   plane holds that emit's answer), a reading the keeper took
   after it is `run` of that athanor and holds at least half of those
@@ -102,11 +102,10 @@ before its first step on the two refusals it reads: where
 user.max_user_namespaces is 0, or where
 kernel.apparmor_restrict_unprivileged_userns is 1 and Docker's default
 AppArmor profile, which allows them then, is not in force (`docker info`
-lists no `name=apparmor` security option). The service steps sign their
-requests with the scripted control plane's keys (control_plane.py); none
-of them needs the service to reach it. `measure`'s work is that plane's
-too, reached by this machine alone, as the runner's relay reaches it
-through its service. The keeper steps' clients speak the keeper's
+lists no `name=apparmor` security option). The service steps ask over the
+stream the scripted control plane makes (control_plane.py). `measure`'s
+work is that plane's too, which this machine asks as the runner's relay
+does through its service. The keeper steps' clients speak the keeper's
 protocol (`V`), each placing the place its spawn names first, naming no
 bound on a spawn, and reading the place's `placed` answer with the bound
 the keeper sets on a runner: half of the pool's work, the machine's whole
@@ -128,13 +127,11 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from control_plane import ControlPlane  # noqa: E402
+from control_plane import DROP, ControlPlane  # noqa: E402
 from memory import CHILD_BYTES as HOLD_BYTES, PROBE, PROBE_REF, holding, wasm  # noqa: E402
 from stack import (HOME_ROOT, POOL_FIRST, POOL_LAST, PROFILE, RELEASE, ROLE, RUN_DIR, SERVICE, SERVICE_UID,  # noqa: E402
                    SERVICE_USER, Stack, expect, run, wait_until)
@@ -146,11 +143,13 @@ IMAGE_PROFILE = "/etc/cyfr/keeper.json"
 KEEPER_STEPS = ("refusals", "connect", "names", "relay", "nested", "measure")
 STEPS = KEEPER_STEPS + ("spawn", "cgroup", "network", "descriptors", "kill", "reuse", "restart")
 POOL = f"{ROLE['pool']}:{POOL_FIRST}-{POOL_LAST}:{ROLE['reach']}"
+# The folder the keeper has with its homes, whose homes start the role.
+LOCUS_FOLDER = os.path.dirname(ROLE["homes"])
 TOKEN = "0123456789abcdef" * 4
 # The place every spawn of the keeper steps but `measure` names.
 PLACE = "p1"
 # The keeper's protocol: every line carries its version.
-V = 13
+V = 14
 BOOT_S = 90
 NO_CAPS = "0000000000000000"
 
@@ -224,14 +223,15 @@ CLIENT_DONE = "<<<client done "
 
 
 def keeper_run(image, client_script, seccomp=True, timeout=120, mounts=(), guard=None, pool_args=None,
-               apparmor=APPARMOR, guarded=True, on_start=None):
+               apparmor=APPARMOR, guarded=True, on_start=None, homes=None):
     """cyfr-locus from the image under the shipped service's options, serving the runtime's role, whose process is
     a shell running `client_script`, and the relay pool, in the network namespace of `guard` (an
     `imagesuite.Guard`), or of a guard of its own made for the run. `guarded=False` names a guard's control no
     guard serves. Without `seccomp` it runs under Docker's default seccomp profile, and with `apparmor` None under
-    Docker's default AppArmor profile. `on_start` is told the container's id once it runs. Answers the run as a
-    finished process: the keeper's status where it ended, else the client script's once it is done, and what the
-    container printed."""
+    Docker's default AppArmor profile. `on_start` is told the container's id once it runs. `homes` are the homes
+    that have their files there before the keeper starts, each with its secret. Answers the run as a finished
+    process: the keeper's status where it ended, else the client script's once it is done, and what the container
+    printed."""
     own = None
     if guard is None and guarded:
         own = guard = imagesuite.Guard(image, f"locus-keeper-run-{os.getpid()}-{secrets.token_hex(4)}", runner=run)
@@ -245,14 +245,18 @@ def keeper_run(image, client_script, seccomp=True, timeout=120, mounts=(), guard
                 "--cap-add", "SETGID", "--cap-add", "KILL", "--security-opt", "no-new-privileges:true",
                 "--security-opt", "writable-cgroups=true", "--read-only", "--ipc", "none", "--init",
                 *imagesuite.role_mounts(RELEASE, ROLE, home_size="64m"),
-                "-e", f"{ROLE['key']}={secrets.token_hex(32)}"]
+                # The folder of homes, whether or not any has a file there: that there is one starts the role.
+                "--tmpfs", f"{LOCUS_FOLDER}:mode=0711,size=1m", "--tmpfs", f"{ROLE['homes']}:mode=0700,size=1m"]
         if seccomp:
             args += ["--security-opt", f"seccomp={PROFILE}"]
         if apparmor:
             args += ["--security-opt", f"apparmor={apparmor}"]
         args += ["--security-opt", "systempaths=unconfined"]
-        args += ["--entrypoint", "cyfr-locus", image, "serve", "--role", imagesuite.role_spec(ROLE),
-                 *(pool_args or ["--pool", POOL]), "--home-root", RELEASE["home_root"],
+        # Each home's file is root's alone, as whoever makes a home puts it.
+        knows = "".join(f"printf %s '{imagesuite.home_file(secret)}' >{ROLE['homes']}/{home}.json; "
+                        f"chmod 0400 {ROLE['homes']}/{home}.json; " for home, secret in (homes or {}).items())
+        args += ["--entrypoint", "sh", image, "-euc", f'umask 077; {knows}exec cyfr-locus "$@"', "sh", "serve", "--role", imagesuite.role_spec(ROLE),
+                 "--homes", f"{ROLE['name']}:{LOCUS_FOLDER}", *(pool_args or ["--pool", POOL]), "--home-root", RELEASE["home_root"],
                  "--guard", imagesuite.Guard.CONTROL, "--", "/bin/sh", "-c", client]
         name = run(*args).stdout.strip()
         if on_start:
@@ -690,7 +694,9 @@ RUNNER_ARGV = ["/usr/local/bin/cyfr-runner"]
 RUNNER = "runner_measured"
 RUNNER_ENV = {"RUNTIME_RUNNER_ID": RUNNER, "RUNTIME_SERVICE_ID": SERVICE, "RUNTIME_BOOT_ID": "boot_measured"}
 RELEASE_GRACE_MS = 2_000
-ATHANOR = "ath_measured"
+# The home that is known here, whose run it is: its id begins the id of everything of its.
+HOME = "abcdefghijklmnop"
+ATHANOR = f"{HOME}/ath_measured"
 # The runner's owners, one step each, read once the keeper has read its group: the place's own, then the owner an
 # `assign` sent before the step gives it where the step before's was another (`assigns`). `working` is read while the
 # runner does the work of the athanor its place was assigned to.
@@ -922,7 +928,7 @@ def held_output(output):
 def judge_work(served, calls, attempt):
     """The work's verdict: what this machine served the runner (`serve_work`) and the plane's calls of its attempt."""
     expect(served.get("error") is None and served.get("relay") == list(WORK_CALLS),
-           "measure: every host call of the work came on the runner's relay, which this machine posted to the plane", served)
+           "measure: every host call of the work came on the runner's relay, which this machine asked the plane", served)
     expect([(call["op"], call.get("answered"), call.get("runner")) for call in calls] == [(op, "ok", RUNNER) for op in WORK_CALLS]
            and [call.get("events") for call in calls if call["op"] == "push_deltas"] == WORK_EVENTS and calls[3].get("let") is True
            and held_output(calls[4]["args"]["outcome"]["output"]),
@@ -963,23 +969,16 @@ def opened_keys(attempt):
     return {"attempt": {name: attempt[name] for name in ATTEMPT_FIELDS}, "call": attempt["call_key"].hex(), "seal": attempt["seal_key"].hex()}
 
 
-def post_call(plane, call):
-    """The plane's status and body for the runner's host call `call`, posted unchanged as its service posts it; no status
+def ask_plane(plane, call):
+    """The plane's status and body for the runner's host call `call`, asked unchanged as its service asks it; no status
     where no answer came."""
-    request = urllib.request.Request(f"http://{plane.host}:{plane.port}/host/v1/{call['op']}", data=base64.b64decode(call["body"]),
-                                     headers={"x-cyfr-auth": call["header"], "content-type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.status, response.read()
-    except urllib.error.HTTPError as error:
-        return error.code, error.read()
-    except OSError:
-        return None, b""
+    answer, _entry = plane.take(call["op"], call["header"], base64.b64decode(call["body"]))
+    return (None, b"") if answer is DROP else (answer.status, answer.body)
 
 
 def serve_work(attach, plane, attempt):
-    """The measured runner's worker service, on its attach connection: it opens the relay, posts each host call the
-    runner makes on it to the plane and answers it with the plane's answer, sends the runner `attempt` on its control
+    """The measured runner's worker service, on its attach connection: it opens the relay, asks the plane each host call the
+    runner makes on it and answers it with the plane's answer, sends the runner `attempt` on its control
     stream once the client marks `assigned`, and keeps every control line the runner sends, marking `complete` once one
     is. What it saw is `attach.result`: the host calls' ops (any other relay frame by its kind), the control lines and
     the runner's standard error."""
@@ -987,7 +986,7 @@ def serve_work(attach, plane, attempt):
     lock, seq, conn = threading.Lock(), [0], None
 
     def answer(call):
-        status, body = post_call(plane, call)
+        status, body = ask_plane(plane, call)
         with lock:
             frame = {"v": 1, "attempt": call["attempt"], "seq": seq[0], "kind": "host_answer", "re": call["seq"], "status": status,
                      "body": base64.b64encode(body).decode()}
@@ -1047,7 +1046,9 @@ def held_until_measured(plane, attach):
 
 def test_measure(image):
     env = RUNNER_ENV
-    plane = ControlPlane(secrets.token_bytes(32), SERVICE).serve()
+    plane = ControlPlane(secrets.token_bytes(32), SERVICE)
+    plane.home = HOME
+    plane.serve()
     marks = ClientMarks()
     attach = Attach(marks)
     attempt = plane.mint(RUNNER_ENV["RUNTIME_BOOT_ID"], PROBE_REF, wasm(PROBE), holding(), ATHANOR, WORK_TIMEOUT_MS)
@@ -1055,7 +1056,7 @@ def test_measure(image):
     serving = threading.Thread(target=serve_work, args=(attach, plane, attempt), daemon=True)
     serving.start()
     try:
-        ran = keeper_run(image, places_client(env), timeout=180, mounts=[attach.mount],
+        ran = keeper_run(image, places_client(env), timeout=180, mounts=[attach.mount], homes={plane.home: plane.root.hex()},
                          on_start=lambda container: setattr(marks, "container", container))
         serving.join(60)
     finally:

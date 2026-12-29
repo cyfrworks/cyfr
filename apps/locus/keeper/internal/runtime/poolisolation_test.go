@@ -26,7 +26,7 @@ import (
 // athanor each label asked for.
 func (p *poolRig) givenOnce(athanors map[any]string) {
 	p.t.Helper()
-	_ = p.pool.Status()
+	_ = p.status()
 	p.collect()
 	given := map[string]string{}
 	for _, e := range p.all {

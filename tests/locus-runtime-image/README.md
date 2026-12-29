@@ -4,10 +4,12 @@
 # runtime image tests
 
 These suites run the Locus image (`Dockerfile.locus`) as
-`docker-compose.yml`'s `locus` service behind its guard, holding the
-runtime's key alone, layered with `compose.runtime.yml` for the image
-under test, a loopback port and the pool settings a case chooses,
-against a scripted control plane on this machine. They read what only
+`docker-compose.yml`'s `locus` service behind its guard, with one home's
+file and no other role's key, layered with `compose.runtime.yml` for the
+image under test, a loopback port, a folder of homes of the project's own
+and the pool settings a case chooses, against a scripted control plane on
+this machine: a home, which dials that port and keeps its stream to its
+Locus as CYFR does. They read what only
 the image shows: the runners' processes, uids, homes, memory groups and
 memory, and the container's CPU and log. The `locus` job of
 `.github/workflows/suites.yml` runs `runners.py` (which runs
@@ -17,15 +19,18 @@ needs no image; `memory.py --measure` stays a manual measurement.
 
 | Suite | What it shows |
 |---|---|
-| `runners.py` | as compose runs it: nine runs at once each given a runner, runners ended at their bounds, settlement and cleanup, a run's two computing children on a runner of one processor and of two, the relay, pinned egress, attached requests and the shipped model reagents' requests, the service's own memory within its count under a burst of answers and a fetch, the queue age of a fresh runner, and `memory.py`'s cases |
+| `runners.py` | as compose runs it: nine runs at once each given a runner, runners ended at their bounds, settlement and cleanup, a home gone for a moment and one gone for good, a home whose file is removed, no packet of Locus's at the home's address, a run's two computing children on a runner of one processor and of two, the relay, pinned egress, attached requests and the shipped model reagents' requests, the service's own memory within its count under a burst of answers and a fetch, the queue age of a fresh runner, and `memory.py`'s cases |
 | `memory.py` | every runner in a memory group of its own at the service's bound, and no runner at all without `writable-cgroups=true`; `--measure` prints each workload's group peak |
 | `namespace.py` | each runner in a user and network namespace of its own, with no route out; it fails before its first step where `user.max_user_namespaces` is 0, or where `kernel.apparmor_restrict_unprivileged_userns` is 1 and `docker info` lists no `name=apparmor` security option |
 | `canary.py` | the credential canary: a credential CYFR attaches to a guest's request reaches neither the runner nor the worker service |
 
 The suites share `stack.py` (the service under compose, and the observer
-that reads inside the container), `control_plane.py` (CYFR's host API as
-the tests script it) and `worker_auth.py` (the worker wire's keys,
-headers and seals, held to the vectors of `contracts/vectors/`);
+that reads inside the container), `control_plane.py` (a home as the tests
+script it) and `worker_auth.py` (the worker wire's keys, headers and seals,
+held to the vectors of `contracts/vectors/`). The control plane's end of the
+stream is a small Go program over the keeper's own package,
+`apps/locus/keeper/internal/runtime/runtimetest/home`, which a suite builds
+as it starts and no image carries;
 `stack.py` builds on `tests/imagesuite.py`, which the builder and
 backends image suites share too, and which `tests/imagesuite_test.py`
 checks without Docker. The guests are the runner's own test reagents
@@ -59,7 +64,7 @@ temporary directory a run makes (`tests/browser/README.md`, Run names). A TERM o
 temporary directories removed.
 They need Docker Engine 28 or later with Compose on a cgroup v2 host that
 allows unprivileged user namespaces (`docker-compose.yml`'s `locus` service says
-why), and Python 3. Each case prints an `ok:` line per assertion and
+why), Python 3, and Go as `apps/locus/keeper/go.mod` says. Each case prints an `ok:` line per assertion and
 stops at the first `FAIL:`.
 
 ## The credential canary

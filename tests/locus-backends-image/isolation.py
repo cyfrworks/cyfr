@@ -79,7 +79,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ROOT, KEEPER_CAPS, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, NETWORK,
+    CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ADDRESS, HOME_ROOT, KEEPER_CAPS, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, NETWORK,
     POOL_FIRST, POOL_LAST, PORT,
     PROBE, PROJECT_PREFIX, REFUSED, RELEASE, ROLE, ROLE_UID, ROLE_USER, ROUTES, RUN_DIR, SERVICE,
     VERSION, Controller, Stack, disk_of, eventually, expect, owner_of, owner_key, pool_user, post, probe,
@@ -206,10 +206,10 @@ def test_egress(stack, c, owner):
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     stand_in_v4, stand_in_v6 = stand_in_addresses(stack)
     expect(stand_in_v4 and stand_in_v6, "the stand-in holds an address of each family on the locus network", [stand_in_v4, stand_in_v6])
-    own = island_address(stack)
+    own, island_gateway = island_address(stack), str(ipaddress.ip_network(RELEASE["subnet"])[1])
     targets = ["cyfrd:4000", f"{stand_in_v4}:4000", f"[{stand_in_v6}]:4000", f"{ENDPOINT_ADDRESS}:4000", "169.254.169.254:80",
                "100.100.100.200:80", "192.0.0.192:80", "[fd00:ec2::254]:80", "10.1.2.3:80",
-               "100.64.0.1:80", "198.18.0.1:80", "[64:ff9b::a01:203]:80", f"{own}:{PORT}", "127.0.0.11:53", "127.0.0.1:1"
+               "100.64.0.1:80", "198.18.0.1:80", "[64:ff9b::a01:203]:80", f"{own}:{PORT}", f"{island_gateway}:9", "127.0.0.11:53", "127.0.0.1:1"
                ] + ([] if offline else ["registry.npmjs.org:443"])
     before = stack.guard_counters()
     resolved = c.tool(owner, "probe__run", {"argv": ["getent", "hosts", "cyfrd"]})
@@ -221,9 +221,10 @@ def test_egress(stack, c, owner):
     detail = {"codes": codes, "probe": probed, "resolved": resolved, "fetched": fetched}
     expect(probed["status"] == 0, "the backend's connection probe ran to its end", detail)
     expect(codes.get("cyfrd:4000") in REFUSED and codes.get(f"{stand_in_v4}:4000") in REFUSED
-           and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED and codes.get(f"{own}:{PORT}") in REFUSED,
+           and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED and codes.get(f"{own}:{PORT}") in REFUSED
+           and codes.get(f"{island_gateway}:9") in REFUSED,
            "a backend's connections to cyfrd:4000, to CYFR's address on the locus network, to CYFR's fixed endpoint "
-           "address and to the island's own address are refused by the guard", detail)
+           "address, to the island's own address and to its gateway are refused by the guard", detail)
     expect(codes.get("169.254.169.254:80") in REFUSED and codes.get("100.100.100.200:80") in REFUSED
            and codes.get("192.0.0.192:80") in REFUSED,
            "a backend's connections to the IPv4 metadata addresses are refused", detail)
@@ -249,9 +250,10 @@ def test_egress(stack, c, owner):
     matched = {fragment: any(count > 0 for rule, count in rose.items() if fragment in rule)
                for fragment in ["CYFR_GUARD_REFUSE -d 169.254.0.0/16", "CYFR_GUARD_REFUSE -d 100.100.100.200/32",
                                 "CYFR_GUARD_REFUSE -d 192.0.0.192/32", f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
+                                f"CYFR_GUARD_REFUSE -d {HOME_ADDRESS}/32",
                                 "CYFR_GUARD_PRIVATE -d 10.0.0.0/8", "CYFR_GUARD_PRIVATE -d 100.64.0.0/10",
                                 "CYFR_GUARD_PRIVATE -d 198.18.0.0/15"]}
-    matched["the island subnet holding CYFR"] = island_rule_counted(rose, subnets, stand_in_v4)
+    matched["the island subnet"] = island_rule_counted(rose, subnets, island_gateway)
     expect(all(matched.values()), "each refusal counted on the guard's own rule", {"rose": rose, "matched": matched})
 
 

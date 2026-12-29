@@ -6,10 +6,8 @@ package workerwire
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
-	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -19,17 +17,14 @@ import (
 // vectors is the part of contracts/vectors/worker_api.json that holds
 // Prima.WorkerWire at a function's boundary.
 type vectors struct {
-	Version           int               `json:"version"`
-	Routes            map[string]string `json:"routes"`
-	MaxBodyBytes      int               `json:"max_body_bytes"`
-	MaxReportAttempts int               `json:"max_report_attempts"`
+	Version           int `json:"version"`
+	MaxBodyBytes      int `json:"max_body_bytes"`
+	MaxReportAttempts int `json:"max_report_attempts"`
 	Requests          []struct {
 		Callback string `json:"callback"`
 		Body     string `json:"body"`
 		Answer   string `json:"answer"`
-		// Held by the listener's and workerauth's tests, not compared here.
-		Fields   json.RawMessage `json:"fields"`
-		Header   json.RawMessage `json:"header"`
+		// Held by the service's tests, not compared here.
 		Refusals json.RawMessage `json:"refusals"`
 	} `json:"requests"`
 	RequestBodies []struct {
@@ -61,14 +56,6 @@ type vectors struct {
 		Args   json.RawMessage `json:"args" wire:"optional"`
 		Bytes  string          `json:"bytes"`
 	} `json:"answer_writes"`
-	BaseURLs []struct {
-		Text string  `json:"text"`
-		Base *string `json:"base" wire:"null,required"`
-	} `json:"base_urls"`
-	HostURLs []struct {
-		Text string  `json:"text"`
-		Base *string `json:"base" wire:"null,required"`
-	} `json:"host_urls"`
 	KeeperRefusals []struct {
 		Why    string  `json:"why"`
 		Code   *string `json:"code" wire:"null,required"`
@@ -111,17 +98,6 @@ func TestTheWiresFiguresAreTheVectors(t *testing.T) {
 	if v.Version != Version || v.MaxBodyBytes != MaxBodyBytes || v.MaxReportAttempts != MaxReportAttempts {
 		t.Fatalf("version %d, body bound %d, report attempts %d; the package's %d, %d, %d",
 			v.Version, v.MaxBodyBytes, v.MaxReportAttempts, Version, MaxBodyBytes, MaxReportAttempts)
-	}
-	for callback, route := range v.Routes {
-		if WorkerRoute(callback) != route {
-			t.Errorf("%s's route %q", callback, WorkerRoute(callback))
-		}
-		if c, ok := WorkerCallback(route); !ok || c != callback {
-			t.Errorf("%s reads as %q", route, c)
-		}
-	}
-	if _, ok := WorkerCallback("/worker/v1/attach"); ok {
-		t.Error("attach is no worker route")
 	}
 }
 
@@ -255,89 +231,5 @@ func TestEveryKeeperRefusalIsAnsweredTheStartsRefusalPrimaReads(t *testing.T) {
 	}
 	if !answered["unavailable"] || !answered["no_memory"] {
 		t.Errorf("the vector's refusals answer only %v", answered)
-	}
-}
-
-// Every address CYFR is called at reads as Prima reads it: a base URL
-// whose host is not written in brackets.
-func TestEveryHostURLReadsAsPrimaReadsIt(t *testing.T) {
-	v := load(t)
-	if len(v.HostURLs) < 10 {
-		t.Fatalf("%d host URLs", len(v.HostURLs))
-	}
-	for _, c := range v.HostURLs {
-		base, ok := HostURL(c.Text)
-		switch {
-		case c.Base == nil && ok:
-			t.Errorf("%q reads as %q", c.Text, base)
-		case c.Base != nil && (!ok || base != *c.Base):
-			t.Errorf("%q reads as %q, %v; want %q", c.Text, base, ok, *c.Base)
-		}
-	}
-}
-
-// TestEveryTextReadAsABaseURLIsDialedWhereItIsWritten holds what BaseURL
-// is for: the host and port network.ParseURI reads, as Elixir's URI.parse/1
-// does and the core's client dials, are those written in the text, the
-// bracket's content for a bracketed address and the scheme's port where
-// none is written.
-func TestEveryTextReadAsABaseURLIsDialedWhereItIsWritten(t *testing.T) {
-	v := load(t)
-	var texts []string
-	for _, c := range v.BaseURLs {
-		texts = append(texts, c.Text)
-	}
-	for _, c := range v.HostURLs {
-		texts = append(texts, c.Text)
-	}
-	for _, text := range texts {
-		base, ok := BaseURL(text)
-		if !ok {
-			continue
-		}
-		scheme, authority, _ := strings.Cut(base, "://")
-		authority = strings.TrimPrefix(authority, "@")
-		var host, port string
-		if bracketed, isBracketed := strings.CutPrefix(authority, "["); isBracketed {
-			host, port, _ = strings.Cut(bracketed, "]")
-		} else {
-			var named bool
-			host, port, named = strings.Cut(authority, ":")
-			if named {
-				port = ":" + port
-			}
-		}
-		if port == "" {
-			port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(scheme)]
-		} else {
-			port = strings.TrimPrefix(port, ":")
-		}
-		u := network.ParseURI(text)
-		if u.Host == nil || *u.Host != host || u.Port == nil || *u.Port != port {
-			t.Errorf("%q is dialed at %v:%v; written %q:%q", text, deref(u.Host), deref(u.Port), host, port)
-		}
-	}
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return "<none>"
-	}
-	return *s
-}
-
-func TestEveryBaseURLReadsAsPrimaReadsIt(t *testing.T) {
-	v := load(t)
-	if len(v.BaseURLs) < 30 {
-		t.Fatalf("%d base URLs", len(v.BaseURLs))
-	}
-	for _, c := range v.BaseURLs {
-		base, ok := BaseURL(c.Text)
-		switch {
-		case c.Base == nil && ok:
-			t.Errorf("%q reads as %q", c.Text, base)
-		case c.Base != nil && (!ok || base != *c.Base):
-			t.Errorf("%q reads as %q, %v; want %q", c.Text, base, ok, *c.Base)
-		}
 	}
 }

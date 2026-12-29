@@ -15,7 +15,7 @@ THE FIRST RUN lays down this cyfr's release: docker-compose.yml with every image
 
 One computer holds one CYFR: where Docker holds another's, the first run is refused before it writes anything, naming its folder. On Ubuntu 26.04 it offers to install Docker where it is missing, and loads the AppArmor profile Locus runs under, both through one sudo.
 
-EACH START writes what CYFR is started with, from .env: its description (data/home/home.json) and what its keys' holder may reach (data/teller/policy.json). So change a setting in .env, or by 'cyfr access', and start CYFR again; an edit of either file does not last. A CYFR_* line in .env that nothing reads is refused by its name, and a keyring is never read from there: CYFR's is in data/teller, which one program alone opens.
+EACH START writes what CYFR is started with, from .env: its description (data/home/home.json), what its keys' holder may reach (data/teller/policy.json) and what its Locus knows it by (data/locus/homes). So change a setting in .env, or by 'cyfr access', and start CYFR again; an edit of any of the three does not last. A CYFR_* line in .env that nothing reads is refused by its name, and a keyring is never read from there: CYFR's is in data/teller, which one program alone opens.
 
 What runs is cyfrd, which is CYFR; teller, which alone reads its keys; locus and locus-guard, where reagents, builds and programs run; link while the link is on; and caddy for a domain or tailscale for a tailnet address. The three folders under data/ belong to those programs' own users.
 

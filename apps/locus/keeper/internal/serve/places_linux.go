@@ -12,6 +12,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 // readEvery is how often the reader reads every live spawn's group and
@@ -70,6 +71,11 @@ type place struct {
 	// the wall is in (machineFor), whose one charge holds it; nil for a
 	// place on the host.
 	machine *machine
+	// known is what the homes its athanor may be of were known by here as it
+	// became theirs (knownBy), and unknown that none is known so any more
+	// (endUnknown): no spawn may name the place then.
+	known   map[string]macenvelope.Key
+	unknown bool
 }
 
 // removal is what a retirement whose group could not be removed leaves to
@@ -111,6 +117,11 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
 		return
 	}
+	known, admitted := s.admits(req.Athanor)
+	if !admitted {
+		s.unadmitted(c, req)
+		return
+	}
 	s.mu.Lock()
 	_, held := c.places[req.ID]
 	// A session of a person whose disk is being removed is placed no more
@@ -122,11 +133,11 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		if req.AthanorMax != nil {
 			e.AthanorMax = *req.AthanorMax
 		}
-		p := &place{whose: whoseOf(req), entry: e}
+		p := &place{whose: whoseOf(req), entry: e, known: known}
 		// On a keeper that gives the wall every session of a person runs in
 		// their VM, charged once by it.
 		if s.wall && c.role.spec.Kept && admission.Kinds[req.Kind] == admission.Session && req.Athanor != "" {
-			p.machine = s.machineFor(c.role, req.Athanor, req.AthanorMax)
+			p.machine = s.machineFor(c.role, req.Athanor, req.AthanorMax, known)
 			p.machine.places++
 			e.Machine = p.machine.entry
 		}
@@ -307,12 +318,17 @@ func (s *server) handleAssign(c *client, req *protocol.Request) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
 		return
 	}
+	known, admitted := s.admits(req.Athanor)
+	if !admitted {
+		s.unadmitted(c, req)
+		return
+	}
 	s.mu.Lock()
 	p := c.places[req.Place]
 	other := false
 	if p != nil {
 		if other = !s.ledger.Assign(p.entry, req.Kind, req.Athanor, req.Subject, now()); !other {
-			p.whose = whoseOf(req)
+			p.whose, p.known, p.unknown = whoseOf(req), known, false
 		}
 	}
 	s.mu.Unlock()
@@ -381,20 +397,43 @@ const (
 	// claimRemoving: the place is a session's of a person whose disk is
 	// being removed (removeDisk); the place is freed.
 	claimRemoving
+	// claimUnknown: the place is of a home that is known here no more
+	// (endUnknown); the place is freed.
+	claimUnknown
 )
 
 // claimPlace has a starting spawn of c name its place. Whose packs it
 // binds is decided in the same step, under s.mu: only its place's
 // athanor's, of the kept role whose keeper keeps them; no assign reaches
 // that role's places (handleAssign), so the athanor checked is the athanor
-// bound. A claimed spawn's bounds are those of its place's kind at its
+// bound. Its home's file is read again first: a place is good for as long as
+// that says what it said as the place was made, and not until the next look at
+// it (endUnknown). A claimed spawn's bounds are those of its place's kind at its
 // claim.
 func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.Limits) {
+	athanor := ""
+	s.mu.Lock()
+	if p := c.places[req.Place]; p != nil {
+		athanor = p.whose.Athanor
+	}
+	s.mu.Unlock()
+	known, _ := s.admits(athanor)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := c.places[req.Place]
 	if p == nil || p.named || !p.entry.Admitted() {
 		return claimNone, admission.Limits{}
+	}
+	if p.machine != nil {
+		s.endIfUnknown(p.machine, known)
+	}
+	// One that became another's meanwhile was read for that (handleAssign).
+	if p.whose.Athanor == athanor && athanor != "" && s.servesHomes() && !isKnown(p.known, known) {
+		p.unknown = true
+	}
+	if p.unknown {
+		s.freePlace(c, req.Place)
+		return claimUnknown, admission.Limits{}
 	}
 	a := personsPlace(c, p)
 	if a != "" && s.removing(a) {

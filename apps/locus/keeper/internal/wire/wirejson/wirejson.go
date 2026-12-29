@@ -492,7 +492,22 @@ func Write(v any) ([]byte, error) {
 	return w.buf, nil
 }
 
-type writer struct{ buf []byte }
+// Canonical writes v as Write does, in the canonical form of RFC 8785: a
+// control character's hexadecimal is lowercase, and a map of any size is
+// written by its names, which are ASCII, whose order by bytes is the form's
+// own.
+func Canonical(v any) ([]byte, error) {
+	w := writer{canonical: true}
+	if !w.value(v) {
+		return nil, ErrUnwritable
+	}
+	return w.buf, nil
+}
+
+type writer struct {
+	buf       []byte
+	canonical bool
+}
 
 func (w *writer) value(v any) bool {
 	switch v := v.(type) {
@@ -540,7 +555,7 @@ func (w *writer) value(v any) bool {
 	case Ordered:
 		return w.members(v)
 	case map[string]any:
-		if len(v) > 32 {
+		if len(v) > 32 && !w.canonical {
 			return false
 		}
 		names := make([]string, 0, len(v))
@@ -593,7 +608,10 @@ func (w *writer) members(members Ordered) bool {
 	return true
 }
 
-const upperHex = "0123456789ABCDEF"
+const (
+	upperHex = "0123456789ABCDEF"
+	lowerHex = "0123456789abcdef"
+)
 
 func (w *writer) str(s string) bool {
 	if !utf8.ValidString(s) {
@@ -623,7 +641,11 @@ func (w *writer) str(s string) bool {
 		case '\r':
 			w.buf = append(w.buf, '\\', 'r')
 		default:
-			w.buf = append(w.buf, '\\', 'u', '0', '0', upperHex[c>>4], upperHex[c&0xF])
+			digits := upperHex
+			if w.canonical {
+				digits = lowerHex
+			}
+			w.buf = append(w.buf, '\\', 'u', '0', '0', digits[c>>4], digits[c&0xF])
 		}
 		start = i + 1
 	}

@@ -743,9 +743,6 @@ impl Reader<'_> {
 // The environment
 // ============================================================================
 
-/// The service's own key, which a runner never holds: seeing it, a runner
-/// refuses to start.
-pub const SERVICE_KEY: &str = "LOCUS_RUNTIME_KEY";
 /// The id the runner presents in its host calls.
 pub const RUNNER_ID: &str = "RUNTIME_RUNNER_ID";
 /// The worker service it presents from.
@@ -785,7 +782,6 @@ pub struct Environment {
 /// Why an environment does not start a runner, and the variable it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvironmentRefusal {
-    Refused(&'static str),
     Missing(&'static str),
     Malformed(&'static str),
 }
@@ -793,12 +789,6 @@ pub enum EnvironmentRefusal {
 impl std::fmt::Display for EnvironmentRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            EnvironmentRefusal::Refused(name) => {
-                write!(
-                    f,
-                    "a runner must not see {name}: the service's key never leaves the service"
-                )
-            }
             EnvironmentRefusal::Missing(name) => write!(f, "{name} is not set"),
             EnvironmentRefusal::Malformed(name) => write!(f, "{name} is malformed"),
         }
@@ -806,17 +796,14 @@ impl std::fmt::Display for EnvironmentRefusal {
 }
 
 impl Environment {
-    /// The runner an environment names, or the first refusal: the
-    /// service's key, then the runner id, the service, the boot, the
-    /// control descriptor and the relay socket. A name it does not read is
+    /// The runner an environment names, or the first refusal: the runner
+    /// id, then the service, the boot, the control descriptor and the relay
+    /// socket. A name it does not read is
     /// ignored; a value that is no text is malformed.
     pub fn read(
         variables: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Result<Self, EnvironmentRefusal> {
         let variables: BTreeMap<OsString, OsString> = variables.into_iter().collect();
-        if variables.contains_key(&OsString::from(SERVICE_KEY)) {
-            return Err(EnvironmentRefusal::Refused(SERVICE_KEY));
-        }
         let get = |name: &'static str| match variables.get(&OsString::from(name)) {
             None => Ok(None),
             Some(value) => value

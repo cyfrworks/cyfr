@@ -158,8 +158,8 @@ fn written(description: &Description, told: &Value) -> Value {
         let root = Root::new(Secret::new(root));
         assert!(locus.root.assign_key().eq_ct(&root.assign_key()));
         whole["locus"] = json!({
-            "worker": locus.worker, "service": locus.service, "host_api": locus.host_api,
-            "host_bind": description.host_bind.unwrap().to_string(), "secret": hex,
+            "address": locus.address, "service": locus.service, "identities": locus.identities,
+            "secret": hex,
         });
         let key = |role: &str| {
             let secret = told["locus"][role]["secret"].clone();
@@ -332,32 +332,31 @@ fn how_an_accounts_keys_are_held_to_its_directory_is_only_ever_shortened() {
 }
 
 #[test]
-fn what_locus_and_the_home_answer_each_other_on_is_no_runs_to_reach() {
+fn where_a_locus_listens_is_no_runs_to_reach() {
     let mut whole = least();
     assert_eq!(described(&whole).ok().unwrap().egress.own, []);
     whole["private_hosts"] = json!(["models.lan", "10.0.0.7"]);
     whole["locus"] = json!({
-        "worker": "http://127.0.0.1:4100", "service": "wrk_home",
-        "host_api": "http://127.0.0.2:4001", "host_bind": "127.0.0.2:4001",
-        "secret": "07".repeat(32),
+        "address": "127.0.0.1:4200", "service": "wrk_home",
+        "identities": "/run/cyfr-locus/locus.json", "secret": "07".repeat(32),
     });
     let own = |whole: &Value| -> Vec<String> {
         let egress = described(whole).ok().unwrap().egress;
         assert_eq!(egress.private_hosts, ["models.lan", "10.0.0.7"]);
         egress.own.iter().map(ToString::to_string).collect()
     };
-    assert_eq!(own(&whole), ["127.0.0.1/32", "127.0.0.2/32"]);
+    assert_eq!(own(&whole), ["127.0.0.1/32"]);
     // Each of its roles, wherever that is, and however it is written.
     let role = |url: &str| json!({ "url": url, "secret": "08".repeat(32) });
     whole["locus"]["builds"] = role("http://127.0.0.3");
     whole["locus"]["backends"] = role("http://127.0.0.4:4400/");
     let last = ["127.0.0.3/32", "127.0.0.4/32"];
-    assert_eq!(own(&whole)[2..], last);
+    assert_eq!(own(&whole)[1..], last);
     whole["locus"]["backends"] = role("http://127.0.0.3:4400");
-    assert_eq!(own(&whole)[2..], last[..1]);
+    assert_eq!(own(&whole)[1..], last[..1]);
     for bracketed in ["http://[fd00::3]", "http://[fd00::3]:4400/"] {
         whole["locus"]["backends"] = role(bracketed);
-        assert_eq!(own(&whole)[3..], ["fd00::3/128"], "{bracketed}");
+        assert_eq!(own(&whole)[2..], ["fd00::3/128"], "{bracketed}");
     }
 }
 

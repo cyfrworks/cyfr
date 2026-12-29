@@ -18,6 +18,7 @@ use arca::{Lane, ScopedRead, Store};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use prima::json::Value;
+use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
 use sanctum::testing::{NoQuota, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
@@ -201,6 +202,27 @@ impl Scripted {
     }
 }
 
+/// Starts what it is given on the test's own runtime, where nobody ends it.
+pub struct Spawns;
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+impl Tasks for Spawns {
+    fn effect(&self, _name: &'static str, work: BoxFuture<'static, ()>) {
+        tokio::spawn(work);
+    }
+
+    fn computes(&self, _name: &'static str, work: Computing) {
+        work();
+    }
+
+    fn run(&self, _name: &'static str, work: Work) {
+        tokio::spawn(work(Token::default()));
+    }
+}
+
 /// The hosts a test's runs may name, each with the addresses it is at, in
 /// the order it answers them. Any other name has none. Clones are the same
 /// hosts, and remember what was looked up.
@@ -259,7 +281,9 @@ impl Hosts {
         compendium: Arc<Compendium>,
         endpoint: impl Into<Option<LocusEndpoint>>,
     ) -> Opus {
-        let locus = Arc::new(LocusClient::new(endpoint.into()));
+        let endpoint = endpoint.into();
+        let is_on_one = endpoint.is_some();
+        let locus = Arc::new(LocusClient::new(endpoint));
         let built = Opus::new(
             sanctum,
             compendium,
@@ -268,10 +292,14 @@ impl Hosts {
             Arc::new(self.outside.clone()),
             Arc::new(NoQuota),
         );
-        Opus {
+        let opus = Opus {
             names: Arc::new(self),
             ..built
+        };
+        if is_on_one {
+            locus::runtime::keeps(&opus);
         }
+        opus
     }
 }
 

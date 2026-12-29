@@ -685,7 +685,7 @@ func TestWhatAHomeHadOfALocusIsKnownAfterARestore(t *testing.T) {
 	id, _ := creates(t, root, "home.example")
 	d.ends(d.terminate)
 	// All that no path of `node parts` is of.
-	for _, name := range []string{filepath.Join("homes", id, "locus.keys"), filepath.Join("homes", id, "run"), "settings.json"} {
+	for _, name := range []string{filepath.Join("homes", id, "locus"), filepath.Join("homes", id, "run"), "settings.json"} {
 		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -984,8 +984,8 @@ func TestWhatIsWrittenDownIsTheDaemonsOwn(t *testing.T) {
 }
 
 // What a home has of a Locus is made with it and goes with it, and what an
-// earlier node left running is ended by the next. This machine has no address
-// on an engine's network that is none: test/boot.sh --locus has the rest.
+// earlier node left running is ended by the next. The engine here runs nothing:
+// test/boot.sh --locus has the rest.
 func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
 	t.Parallel()
 	root, engine := daemons(t), locustest.New(t)
@@ -995,14 +995,15 @@ func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
 	if networks, volumes := engine.Kept(); networks != 1 || volumes != 3 {
 		t.Errorf("there are %d networks and %d volumes", networks, volumes)
 	}
-	key, err := os.ReadFile(filepath.Join(root, "homes", id, "locus.keys"))
-	if err != nil {
-		t.Fatal(err)
+	var known struct{ Secret string }
+	text, err := os.ReadFile(filepath.Join(root, "homes", id, "locus", "homes", id+".json"))
+	if err := errors.Join(err, json.Unmarshal(text, &known)); err != nil || known.Secret == "" {
+		t.Fatalf("its Locus knows it by %q, %v", known.Secret, err)
 	}
 	if _, status := d.ask("home.example"); status != http.StatusOK {
 		t.Errorf("it answered %d", status)
 	}
-	if said := d.ends(d.terminate); strings.Contains(said, strings.TrimSpace(string(key))) || !strings.Contains(said, "a home opens without a Locus") {
+	if said := d.ends(d.terminate); strings.Contains(said, known.Secret) || strings.Contains(said, "a home opens without a Locus") {
 		t.Errorf("it wrote down\n%s", said)
 	}
 	leaves := func() {

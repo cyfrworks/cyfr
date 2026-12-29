@@ -25,6 +25,7 @@ mod generated;
 #[path = "../tests/unit/kills.rs"]
 mod kills;
 mod listen;
+mod locus;
 mod opening;
 mod outward;
 mod process;

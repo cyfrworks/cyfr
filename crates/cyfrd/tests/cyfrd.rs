@@ -342,16 +342,24 @@ fn what_it_cannot_be_started_with_is_said_and_not_tried_again() {
     assert_eq!(std::fs::read_dir(place.at("home")).unwrap().count(), 0);
 }
 
+/// What a home `said` but that its Locus has not said who it is, which it
+/// says once at the most.
+fn besides_its_locus(said: &str) -> String {
+    let none = "cyfrd: no Locus is reached: nothing says who it is: ";
+    let (locus, more): (Vec<_>, Vec<_>) = said.lines().partition(|line| line.starts_with(none));
+    assert!(locus.len() <= 1, "{said}");
+    more.join("\n")
+}
+
 #[test]
 fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
     let place = Place::new();
     let teller = teller(&place.at("run/teller.sock"));
-    let (at, host) = (port(), port());
+    let at = port();
     let locus = json!({
-        "worker": "http://127.0.0.1:1",
+        "address": "127.0.0.1:1",
         "service": "wrk_home",
-        "host_api": format!("http://127.0.0.1:{host}"),
-        "host_bind": format!("127.0.0.1:{host}"),
+        "identities": place.at("locus.json"),
         "secret": "07".repeat(32),
     });
     let description = place.describes(at, &json!({ "status_fd": 5, "locus": locus }));
@@ -367,9 +375,6 @@ fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
     assert_eq!(asks(local(), "home.example", "/nothing"), elsewhere);
     assert_eq!(asks(hosted(), "home.example", "/nothing"), no_page);
     assert_eq!(asks(hosted(), "localhost", "/nothing"), elsewhere);
-    // And to the runners of its Locus, who have no screen to ask for.
-    let runner = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], host))).unwrap();
-    assert_eq!(asks(runner, "127.0.0.1", "/"), no_page);
     let mode = std::fs::metadata(&there).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o660);
 
@@ -383,7 +388,7 @@ fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
     let exit = json!({ "t": "exit", "generation": 1 });
     assert_eq!((started.line(), started.line()), (Some(exit), None));
     let (code, said) = started.ended();
-    assert_eq!((code, said.as_str()), (0, ""));
+    assert_eq!((code, besides_its_locus(&said)), (0, String::new()));
 
     let started = Started::open(&place, &description);
     let generations: Vec<_> = teller

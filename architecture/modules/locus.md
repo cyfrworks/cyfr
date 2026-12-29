@@ -77,7 +77,7 @@ One goroutine per VM takes it to sleep and back (`internal/serve/machine_sleep_l
 5. The record takes the next sequence, the manifest is published whole or not at all, and the record then says it may be resumed.
 6. The VMM is asked to end by `SIGTERM`, and counts as a saved one only if that is what ended it. It is reaped, its route and group go, and the ledger lets its room go.
 
-**Work that comes first wins.** So does the VM's end, which waits from step 4 on until what was written is whole or gone, so no VM is released with a checkpoint left behind. A VMM that ended by itself, and not as the keeper ended it to sleep, is such an end. Before step 6 it has the VM go on as it was, from whichever step it reached. A step that fails does the same, and that VM is not tried again until it has had work: until then its programs are asked to end where their room is needed. A guest that held its programs and does not confirm that they go on ends its VM.
+**Work that comes first wins.** So does the VM's end, which waits from step 4 on until what was written is whole or gone, so no VM is released with a checkpoint left behind. A VMM that ended by itself, and not as the keeper ended it to sleep, is such an end. Before step 6 work has the VM go on as it was, from whichever step it reached; the VM's end lets nothing of it go on. A step that fails has it go on too, and that VM is not tried again until it has had work: until then its programs are asked to end where their room is needed. A guest that held its programs and does not confirm that they go on ends its VM.
 
 A session's streams to its role stay open while its VM sleeps. The session is told nothing.
 
@@ -99,6 +99,7 @@ Outside a rest the host asked for, the end of the control or memory connection e
 |---|---|
 | A checkpoint that is corrupt, spent, or not of what is there now | The VM ends, and every session in it. The keeper's log says why, and the next session boots the disk |
 | A disk's removal, or the keeper's end | The VM ends and its checkpoint is removed. No VMM is started |
+| The end of the home's credential it was made under, gone or changed ([Security](../SECURITY.md)) | The VM ends and its checkpoint is removed, on its way to sleep or back too, before a program of it goes on. The next session boots the disk |
 | A session's release | That session ends at once and its programs never run again. The last one's release ends the VM |
 | The guard's loss | Nothing: a VM asleep has no route |
 
@@ -113,7 +114,9 @@ A session that ends with its VM exits by `SIGKILL` with no memory cause. The rea
 | Which volumes are taken as encrypted | `internal/checkpoint` |
 | Sleep, waking, single use, tampering, releases, room | `internal/serve/machine_sleep_linux_test.go` |
 | The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |
+| A VM's end with the credential it was made under: asleep, being saved, waking, booting and running | `internal/serve/homes_machine_linux_test.go` |
 | The ledger's reservations | `internal/admission/sleep_test.go` |
 | A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
 | The same for another's room, and a tampered checkpoint refused | `tests/locus-backends-image/vm.py sleeps_for_anothers_room` |
+| A real VM asleep and one that runs, over within 5 seconds of the credential's end, the disk whole | `tests/locus-backends-image/vm.py ends_with_its_homes_secret` |
 | A volume that is not encrypted | `tests/locus-backends-image/vm.py unencrypted_saves_nothing` |

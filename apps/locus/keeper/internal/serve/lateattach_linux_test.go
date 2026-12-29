@@ -156,7 +156,7 @@ func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	log := &handleLog{}
 	runtime.StartHandle(runtime.HandleOptions{ID: "rn-late-1", ServiceID: "svc-1", Boot: "boot-1",
 		Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", "echo the runner could not start >&2; exit 3"},
-		Owner: func(e runtime.HandleEvent) { events <- e }, Events: func(runnerwire.Event) {}, Log: log,
+		Owner: func(e runtime.HandleEvent) { events <- e }, Events: func(*runtime.Opening, runnerwire.Event) {}, Log: log,
 		WatchdogGrace: time.Second})
 	until := func(kind runtime.HandleEventKind, d time.Duration) bool {
 		deadline := time.After(d)
@@ -217,11 +217,11 @@ func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *t
 	}
 	t.Cleanup(restore)
 	p, _, log := runtimePool(t, ck, `cat <&3 >/dev/null; exit 3`)
-	tainted := func() uint64 { return p.Status().Runners["tainted"] }
+	tainted := func() uint64 { return p.Status(runtimeHome).Runners["tainted"] }
 	poll := func(what string, done func() bool) time.Time {
 		for until := time.Now().Add(60 * time.Second); !done(); {
 			if time.Now().After(until) {
-				t.Fatalf("%s: the pool counted %v; the log: %s", what, p.Status().Runners, log)
+				t.Fatalf("%s: the pool counted %v; the log: %s", what, p.Status(runtimeHome).Runners, log)
 			}
 			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the pool's counts
 		}

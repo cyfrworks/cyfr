@@ -25,7 +25,7 @@ use sanctum::testing::{FakeCustody, person, resident};
 use sanctum::{Caller, GateRejection, RawCall, RawSubject};
 use serde_json::{Value, json, value::to_raw_value};
 
-use super::support::{Home, Reply, Runner, Worker, listed, value};
+use super::support::{Home, Reply, Runner, Runtime, Worker, listed, value};
 
 #[path = "triggers/hook.rs"]
 mod hook;
@@ -34,14 +34,14 @@ mod limits;
 #[path = "triggers/webhooks.rs"]
 mod webhooks;
 
-const NOWHERE: &str = "http://127.0.0.1:1";
 const HTTP: &str = "r:local.http";
 const MINUTE: u64 = 60_000;
 
-/// A home on the worker service at `worker`, whose teller is `custody`.
-async fn home(worker: &str, custody: FakeCustody) -> Home {
+/// A home on the Locus whose runtime is `runtime`, and whose teller is
+/// `custody`.
+async fn home(runtime: &Runtime, custody: FakeCustody) -> Home {
     let hosts = Hosts::default();
-    Home::open(worker, NOWHERE, vec![], hosts, listed(&[]), custody).await
+    Home::open(runtime, vec![], hosts, listed(&[]), custody).await
 }
 
 fn thread() -> ThreadId {
@@ -245,7 +245,7 @@ fn fetches(when: Value) -> Value {
 /// by itself here, and the store's does not.
 #[tokio::test(start_paused = true)]
 async fn what_is_due_is_fired_when_the_stores_clock_says_so() {
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let start = home.clock.now().0;
     let schedules = home.opus.schedules();
     assert_eq!(schedules.next_due().await, Ok(None));
@@ -294,7 +294,7 @@ async fn what_is_due_is_fired_when_the_stores_clock_says_so() {
 /// clock is set right, with nobody touching it.
 #[tokio::test(start_paused = true)]
 async fn a_clock_that_is_set_right_leaves_nothing_waiting_for_the_wrong_one() {
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let _driver = drives(&home).await;
     let mut fired = home.sanctum.store().signal(Head::of(SCHEDULE_FIRED));
     let hourly = note(cron("0 * * * *", 0));
@@ -318,8 +318,8 @@ async fn a_clock_that_is_set_right_leaves_nothing_waiting_for_the_wrong_one() {
 
 #[tokio::test]
 async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
-    let mut worker = Worker::serve().await;
-    let home = home(&worker.url, FakeCustody::default()).await;
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
     resident(&home.sanctum, home.me).await;
     // Twenty past nine in the evening where it is eight hours later than in
     // UTC.
@@ -399,7 +399,7 @@ impl ParseEntry for str {
 
 #[tokio::test]
 async fn a_schedule_is_changed_whole_and_goes_on_or_waits_as_it_is_told() {
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let first = note(cron("0 8 * * *", 0));
     let (id, next) = sets(&home, Some("k1"), first.clone()).await.unwrap();
     // The very same call again makes no other.
@@ -451,7 +451,7 @@ async fn a_schedule_is_changed_whole_and_goes_on_or_waits_as_it_is_told() {
 
 #[tokio::test]
 async fn what_would_never_start_is_refused_as_it_is_set() {
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let now = home.clock.now().0;
     let mut elsewhere = note(cron("0 8 * * *", 0));
     elsewhere["schedule"] = json!(StandingId::mint(1, [1; 10]));
@@ -497,7 +497,7 @@ fn counts(name: &str) -> Value {
 
 #[tokio::test]
 async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let with = |member: &str, value: Value| {
         let mut args = counts("many");
         args[member] = value;
@@ -540,8 +540,8 @@ async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
 /// from the function's own answer to the page, through a runner.
 #[tokio::test]
 async fn a_page_is_sent_each_result_a_feed_keeps() {
-    let mut worker = Worker::serve().await;
-    let home = home(&worker.url, FakeCustody::default()).await;
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
     resident(&home.sanctum, home.me).await;
     let feed = feeds(&home, counts("many")).await.unwrap();
     let driver = drives(&home).await;
@@ -615,7 +615,7 @@ async fn a_page_is_sent_each_result_a_feed_keeps() {
 /// page at a time, for its own person alone.
 #[tokio::test]
 async fn each_kind_is_listed_and_ended_by_its_own_operations() {
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let daily = || note(cron("0 8 * * *", 0));
     let mut made = Vec::new();
     for n in 0..53 {

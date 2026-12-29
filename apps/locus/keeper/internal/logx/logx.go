@@ -5,8 +5,7 @@
 // JSON object per line when CYFR_LOG_FORMAT=json, in the shape
 // Prima.JsonFormatter writes. Lines carry no backend output, and no
 // environment value but the egress guard's own configuration, which its
-// lines name as its shell form's did (package guard): cyfr's fixed address,
-// core's host API and the private hosts.
+// lines name (package guard): cyfr's fixed addresses and the private hosts.
 package logx
 
 import (

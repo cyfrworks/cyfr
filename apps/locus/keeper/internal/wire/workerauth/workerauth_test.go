@@ -39,12 +39,6 @@ type vectors struct {
 		Runner    string `json:"runner"`
 		TS        uint64 `json:"ts"`
 	} `json:"call"`
-	Request dispatchVector `json:"request"`
-	Report  struct {
-		dispatchVector
-		// The runner a report names, carried by its canonical string.
-		Runner string `json:"runner"`
-	} `json:"report"`
 	SealedAttemptKeys struct {
 		Sealed string `json:"sealed"`
 		// Its iv is macenvelope's test's, which reproduces the seal.
@@ -90,14 +84,6 @@ type vectors struct {
 	} `json:"open_call"`
 }
 
-type dispatchVector struct {
-	Body      string `json:"body"`
-	Canonical string `json:"canonical"`
-	Header    string `json:"header"`
-	Nonce     string `json:"nonce"`
-	TS        uint64 `json:"ts"`
-}
-
 type headerCase struct {
 	Kind     string                     `json:"kind"`
 	Why      string                     `json:"why"`
@@ -132,7 +118,7 @@ func deriveOver(root macenvelope.Key, label string, fields []macenvelope.Field, 
 }
 
 func workerKey(root macenvelope.Key, service string) (macenvelope.Key, error) {
-	return deriveOver(root, label, dispatchFields[:1], macenvelope.Message{"service": service})
+	return deriveOver(root, label, []macenvelope.Field{{Name: "service", Type: macenvelope.String}}, macenvelope.Message{"service": service})
 }
 
 func attemptCallKey(root macenvelope.Key, attempt macenvelope.Message) (macenvelope.Key, error) {
@@ -141,22 +127,6 @@ func attemptCallKey(root macenvelope.Key, attempt macenvelope.Message) (macenvel
 
 func attemptSealKey(root macenvelope.Key, attempt macenvelope.Message) (macenvelope.Key, error) {
 	return deriveOver(root, label+"/seal", AttemptFields(), attempt)
-}
-
-func requestHeader(dispatchKey macenvelope.Key, d macenvelope.Message, body []byte) (string, error) {
-	return Request.Header(dispatchKey, d, body)
-}
-
-func verifyReportHeader(root macenvelope.Key, header string, now int64) (Verified, error) {
-	p, err := Report.Parse(header)
-	if err != nil {
-		return Verified{}, err
-	}
-	w, err := workerKey(root, p.Message["service"].(string))
-	if err != nil {
-		return Verified{}, err
-	}
-	return verify(Report, DispatchKey(w), header, now)
 }
 
 // sameFields is whether a verified header's fields are the case's, each of
@@ -232,10 +202,6 @@ func (v vectors) call(t *testing.T) macenvelope.Message {
 	return m
 }
 
-func (v vectors) dispatch(d dispatchVector) macenvelope.Message {
-	return macenvelope.Message{"service": v.Service, "boot": v.Boot, "ts": d.TS, "nonce": d.Nonce}
-}
-
 func hexOf(k macenvelope.Key, t *testing.T, want string) bool {
 	t.Helper()
 	return k.Equal(key(t, want))
@@ -254,7 +220,7 @@ func TestEveryKeyDerivesAsTheVectorsSay(t *testing.T) {
 	}
 	sealKey, _ := attemptSealKey(root, message(t, attemptFields(), v.Attempt))
 	for name, k := range map[string]macenvelope.Key{
-		"assign_hex": assignKey(root), "worker_hex": worker, "dispatch_hex": DispatchKey(worker),
+		"assign_hex": assignKey(root), "worker_hex": worker,
 		"dispatch_seal_hex": DispatchSealKey(worker), "attempt_call_hex": callKey, "attempt_seal_hex": sealKey,
 	} {
 		if !hexOf(k, t, v.Keys[name]) {
@@ -282,20 +248,6 @@ func TestEveryHeaderAndCanonicalStringReproduces(t *testing.T) {
 	}
 	if got, _ := Call.Canonical(call, []byte(v.Call.Body)); got != v.Call.Canonical {
 		t.Errorf("the call's canonical string: %q", got)
-	}
-	dk := key(t, v.Keys["dispatch_hex"])
-	for name, c := range map[string]struct {
-		d      dispatchVector
-		e      macenvelope.Envelope
-		header func(macenvelope.Key, macenvelope.Message, []byte) (string, error)
-	}{"request": {v.Request, Request, requestHeader}, "report": {v.Report.dispatchVector, Report, ReportHeader}} {
-		m := v.dispatch(c.d)
-		if got, err := c.header(dk, m, []byte(c.d.Body)); err != nil || got != c.d.Header {
-			t.Errorf("the %s's header: %q, %v", name, got, err)
-		}
-		if got, _ := c.e.Canonical(m, []byte(c.d.Body)); got != c.d.Canonical {
-			t.Errorf("the %s's canonical string: %q", name, got)
-		}
 	}
 	var r struct {
 		MaxSignedHeaderBytes int `json:"max_signed_header_bytes"`
@@ -338,36 +290,20 @@ func TestSealedKeysAndSealedCallsReproduceAndOpen(t *testing.T) {
 	}
 }
 
-func verifier(t *testing.T, v vectors, kind string) (macenvelope.Envelope, func(string, int64) (Verified, error)) {
-	switch kind {
-	case "call":
-		return Call, func(h string, now int64) (Verified, error) {
-			return VerifyHostCallHeaderUnder(key(t, v.Keys["attempt_call_hex"]), h, now)
-		}
-	case "request":
-		return Request, func(h string, now int64) (Verified, error) {
-			return VerifyRequestHeader(key(t, v.Keys["dispatch_hex"]), h, now)
-		}
-	case "report":
-		return Report, func(h string, now int64) (Verified, error) {
-			return verifyReportHeader(key(t, v.RootHex), h, now)
-		}
-	}
-	t.Fatalf("no kind %q", kind)
-	return macenvelope.Envelope{}, nil
-}
-
 // Every header reads, or is refused, as Prima's verifier answers it: its
-// grammar for each kind, and the refusals in their order.
+// grammar, and the refusals in their order.
 func TestEveryHeaderVerifiesOrIsRefusedAsPrimaAnswers(t *testing.T) {
 	v := load(t)
+	callKey := key(t, v.Keys["attempt_call_hex"])
 	cases := append(append(append([]headerCase{}, v.Headers.Accepted...), v.Headers.Refused...), v.Verify...)
-	if len(v.Headers.Accepted) < 15 || len(v.Headers.Refused) < 90 || len(v.Verify) < 30 {
+	if len(v.Headers.Accepted) < 6 || len(v.Headers.Refused) < 36 || len(v.Verify) < 10 {
 		t.Fatalf("%d accepted, %d refused, %d verify", len(v.Headers.Accepted), len(v.Headers.Refused), len(v.Verify))
 	}
 	for _, c := range cases {
-		e, verify := verifier(t, v, c.Kind)
-		got, err := verify(c.Header, c.Now)
+		if c.Kind != "call" {
+			t.Fatalf("%s: no kind %q", c.Why, c.Kind)
+		}
+		got, err := VerifyHostCallHeaderUnder(callKey, c.Header, c.Now)
 		switch {
 		case c.Error != nil:
 			if err == nil || err.Error() != *c.Error {
@@ -375,7 +311,7 @@ func TestEveryHeaderVerifiesOrIsRefusedAsPrimaAnswers(t *testing.T) {
 			}
 		case err != nil:
 			t.Errorf("%s %s: %v", c.Kind, c.Why, err)
-		case !sameFields(e, got.Fields, c.Fields) || got.BodyHash != c.BodyHash:
+		case !sameFields(Call, got.Fields, c.Fields) || got.BodyHash != c.BodyHash:
 			t.Errorf("%s %s: %v %s, want %s %s", c.Kind, c.Why, got.Fields, got.BodyHash, c.Fields, c.BodyHash)
 		}
 	}
@@ -457,7 +393,7 @@ func TestNothingSecretIsPrinted(t *testing.T) {
 			t.Errorf("%s prints %q", verb, got)
 		}
 	}
-	_, err := VerifyRequestHeader(key(t, v.Keys["dispatch_hex"]), v.Request.Header, 0)
+	_, err := VerifyHostCallHeaderUnder(key(t, v.Keys["attempt_call_hex"]), v.Call.Header, 0)
 	if err == nil || strings.Contains(err.Error(), v.Boot) {
 		t.Errorf("a refusal: %v", err)
 	}
@@ -470,22 +406,17 @@ func TestTheZeroKeyGrantsNothing(t *testing.T) {
 	v := load(t)
 	zeroBytes, _ := macenvelope.KeyFromBytes(make([]byte, 32))
 	bad, _ := macenvelope.DecodeRoot("not a root")
-	d := macenvelope.Message{"service": "wrk_x", "boot": "b", "ts": uint64(1000), "nonce": "n"}
-	forged, err := requestHeader(zeroBytes, d, []byte("{}"))
+	call := v.call(t)
+	forged, err := HostCallHeader(zeroBytes, call, []byte("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := VerifyRequestHeader(zeroBytes, forged, 1000); err != nil {
+	if _, err := VerifyHostCallHeaderUnder(zeroBytes, forged, int64(v.Call.TS)); err != nil {
 		t.Fatalf("32 zero bytes are a key: %v", err)
 	}
-	call := v.call(t)
-	callForged, _ := HostCallHeader(zeroBytes, call, []byte("{}"))
 	sealed, _ := SealCall(zeroBytes, Body, call, []byte("secret"))
 	for name, k := range map[string]macenvelope.Key{"the zero Key": {}, "a failed DecodeRoot": bad} {
-		if _, err := VerifyRequestHeader(k, forged, 1000); !errors.Is(err, ErrBadMAC) {
-			t.Errorf("%s verifies a request: %v", name, err)
-		}
-		if _, err := VerifyHostCallHeaderUnder(k, callForged, int64(v.Call.TS)); !errors.Is(err, ErrBadMAC) {
+		if _, err := VerifyHostCallHeaderUnder(k, forged, int64(v.Call.TS)); !errors.Is(err, ErrBadMAC) {
 			t.Errorf("%s verifies a call: %v", name, err)
 		}
 		if got, err := OpenCall(k, Body, call, sealed); !errors.Is(err, ErrUnsealable) {
@@ -500,11 +431,8 @@ func TestTheZeroKeyGrantsNothing(t *testing.T) {
 		if _, err := HostCallHeader(k, call, nil); err == nil {
 			t.Errorf("%s signs a call", name)
 		}
-		if _, err := ReportHeader(k, d, nil); err == nil {
-			t.Errorf("%s signs a report", name)
-		}
-		if !DispatchKey(k).Zero() || !DispatchSealKey(k).Zero() {
-			t.Errorf("%s derives a dispatch key", name)
+		if !DispatchSealKey(k).Zero() {
+			t.Errorf("%s derives a key", name)
 		}
 	}
 }

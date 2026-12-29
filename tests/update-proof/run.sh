@@ -462,6 +462,7 @@ else:
   answers || fail "nothing answers at http://localhost:$PORT after the update"
   [ "$(in_data "$STANDS")" = "$STOOD" ] || fail "the home's folders are not whose they were: $(in_data "$STANDS")"
   [ "$(keyring)" = "$KEYS" ] || fail "the updated home has other keys"
+  [ "$(in_data 'ls /data/locus/homes')" = "$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$WORK/.env").json" ] || fail "the updated home's Locus knows $(in_data 'ls /data/locus/homes')"
   ok "the home answers, each of its folders is its program's alone, and it has the keys it had"
 }
 

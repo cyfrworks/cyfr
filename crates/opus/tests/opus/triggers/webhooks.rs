@@ -60,9 +60,9 @@ fn is_nobodys(received: Result<Received, Refusal>) {
 
 #[tokio::test]
 async fn a_delivery_starts_a_run_that_is_given_all_that_may_be_known_of_it() {
-    let mut worker = Worker::serve().await;
+    let mut worker = Worker::serve();
     let custody = FakeCustody::default();
-    let home = home(&worker.url, custody.clone()).await;
+    let home = home(&worker.runtime, custody.clone()).await;
     hook::held(&home, hook::LEAST).await;
     let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
     let (id, path) = creates(&home, Some("k1"), made.clone()).await.unwrap();
@@ -132,8 +132,8 @@ async fn a_delivery_starts_a_run_that_is_given_all_that_may_be_known_of_it() {
 
 #[tokio::test]
 async fn a_delivery_sent_twice_at_once_starts_one_run() {
-    let mut worker = Worker::serve().await;
-    let home = home(&worker.url, FakeCustody::default()).await;
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
     hook::held(&home, hook::LEAST).await;
     let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
     let (_, path) = creates(&home, None, made).await.unwrap();
@@ -162,7 +162,7 @@ async fn a_delivery_sent_twice_at_once_starts_one_run() {
 #[tokio::test]
 async fn whoever_is_not_taken_is_told_nothing_of_why() {
     let custody = FakeCustody::default().verifies(Ok(false));
-    let home = home(NOWHERE, custody.clone()).await;
+    let home = home(&Runtime::nowhere(), custody.clone()).await;
     let mut received = home.sanctum.store().signal(Head::of(WEBHOOK_RECEIVED));
     received.mark_unchanged();
     let (id, path) = creates(&home, None, noting()).await.unwrap();
@@ -221,7 +221,7 @@ async fn whoever_is_not_taken_is_told_nothing_of_why() {
 #[tokio::test]
 async fn what_is_no_delivery_is_refused_before_anything_runs() {
     let custody = FakeCustody::default();
-    let home = home(NOWHERE, custody.clone()).await;
+    let home = home(&Runtime::nowhere(), custody.clone()).await;
     let (_, path) = creates(&home, None, noting()).await.unwrap();
     let slug = slug(&path);
     let webhooks = home.opus.webhooks();
@@ -245,8 +245,8 @@ async fn what_is_no_delivery_is_refused_before_anything_runs() {
 /// its run, whatever else that is sent with it.
 #[tokio::test]
 async fn a_body_too_large_for_a_run_is_not_taken() {
-    let mut worker = Worker::serve().await;
-    let home = home(&worker.url, FakeCustody::default()).await;
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
     hook::held(&home, &hook::most()).await;
     let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
     let (_, path) = creates(&home, None, made).await.unwrap();
@@ -280,7 +280,7 @@ async fn a_body_too_large_for_a_run_is_not_taken() {
 
 #[tokio::test]
 async fn a_webhook_that_could_take_no_delivery_is_not_made() {
-    let home = home(NOWHERE, FakeCustody::default()).await;
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     hook::held(&home, hook::LEAST).await;
     let sent = |sent: Value| {
         let mut args = noting();

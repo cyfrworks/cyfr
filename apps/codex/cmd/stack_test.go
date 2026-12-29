@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"encoding/hex"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -25,7 +24,7 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	for _, c := range changes {
 		added = append(added, c.key)
 	}
-	want := []string{backendsKeyVar, workerRootVar, serviceKeyVar, appArmorEnv, instanceIDVar, buildsKeyVar, link.KeyVar, link.PublicVar, link.SecretVar}
+	want := []string{backendsKeyVar, workerRootVar, appArmorEnv, instanceIDVar, buildsKeyVar, link.KeyVar, link.PublicVar, link.SecretVar}
 	if !slices.Equal(added, want) {
 		t.Errorf("a new .env was given %v, want %v", added, want)
 	}
@@ -34,17 +33,13 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	}
 	again, _ := newEnvFromTemplate(t)
 	values, others := envValuesOf(got), envValuesOf(again)
-	for _, key := range []string{backendsKeyVar, workerRootVar, serviceKeyVar, buildsKeyVar, link.PublicVar, link.SecretVar} {
+	for _, key := range []string{backendsKeyVar, workerRootVar, buildsKeyVar, link.PublicVar, link.SecretVar} {
 		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(values[key]) || values[key] == others[key] {
 			t.Errorf("%s is %q, and %q in another .env; want 64 lowercase hexadecimal digits of its own", key, values[key], others[key])
 		}
 	}
 	if id := values[instanceIDVar]; !regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(id) || id == others[instanceIDVar] {
 		t.Errorf("%s is %q, and %q in another .env; want 16 characters of [a-z2-7] of its own", instanceIDVar, id, others[instanceIDVar])
-	}
-	root, _ := decodeHexKey(values[workerRootVar])
-	if values[serviceKeyVar] != hex.EncodeToString(workerKey(root, defaultServiceID)) {
-		t.Errorf("%s does not derive from %s", serviceKeyVar, workerRootVar)
 	}
 	if v, there := values[access.KeyringVar]; there {
 		t.Errorf("a new .env assigns %s=%q", access.KeyringVar, v)
@@ -59,18 +54,15 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 // another tunnel key, which every saved link names.
 func TestAnExistingEnvIsGivenOnlyWhatTheStackLacks(t *testing.T) {
 	const root = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-	bytes, _ := decodeHexKey(root)
-	key := hex.EncodeToString(workerKey(bytes, "wrk_locus"))
 	const profile = appArmorEnv + "=" + "mine\n"
 	for name, c := range map[string]struct {
 		env, refused string
 		added        []string
 	}{
-		"nothing but an address": {env: "CYFR_HOST=localhost\n" + profile, added: []string{backendsKeyVar, workerRootVar, serviceKeyVar}},
-		"a root and no key":      {env: backendsKeyVar + "=" + root + "\n" + workerRootVar + "=" + root + "\n" + profile, added: []string{serviceKeyVar}},
-		"every key":              {env: backendsKeyVar + "=" + root + "\n" + workerRootVar + "=" + root + "\n" + serviceKeyVar + "=" + key + "\n" + profile},
-		"a key and no root":      {env: serviceKeyVar + "=" + key + "\n" + profile, refused: "LOCUS_RUNTIME_KEY is set in .env but CYFR_LOCUS_RUNTIME_ROOT, the root it is derived from, is not"},
-		"another root's key":     {env: workerRootVar + "=" + strings.Repeat("ab", 32) + "\n" + serviceKeyVar + "=" + key + "\n" + profile, refused: "LOCUS_RUNTIME_KEY in .env is not the key CYFR_LOCUS_RUNTIME_ROOT derives"},
+		"nothing but an address": {env: "CYFR_HOST=localhost\n" + profile, added: []string{backendsKeyVar, workerRootVar}},
+		"every key":              {env: backendsKeyVar + "=" + root + "\n" + workerRootVar + "=" + root + "\n" + profile},
+		"half a root":            {env: workerRootVar + "=" + root[:32] + "\n" + profile, refused: "CYFR_LOCUS_RUNTIME_ROOT in .env is not 64 hexadecimal digits"},
+		"a service of no name":   {env: serviceIDVar + "=mine\n" + profile, refused: "LOCUS_RUNTIME_SERVICE_ID in .env is \"mine\", which is not `wrk_` followed by"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, changes, err := withStackKeys(c.env)
@@ -132,7 +124,7 @@ func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 	for _, said := range []string{
 		"cyfrd: /srv/cyfr/home/home.json: this program writes to it, and a home is told by one it cannot",
 		"cyfr-teller: the keyring is older than its floor",
-		"[Locus] FATAL: a server holding LOCUS_RUNTIME_KEY serves the runtime alone.",
+		"[Locus] FATAL: LOCUS_RUNTIME_BIND is no address of this server's.",
 	} {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.answer("up.exit", "1")

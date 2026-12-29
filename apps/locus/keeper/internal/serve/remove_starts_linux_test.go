@@ -87,7 +87,7 @@ func TestAStartClaimedBeforeTheMarkIsWaitedForAndRefused(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("203.0.113.7")}, nil
 	}
 	var steps []string
-	k.s.removalStep = func(step string) {
+	k.s.onStep = func(step string) {
 		steps = append(steps, step)
 		if step == "standing" {
 			release()
@@ -163,7 +163,7 @@ func TestARemovalOfAPersonWithNoRecordRemovesTheirPacks(t *testing.T) {
 	}
 	var marked []home.Disk
 	removing := "ath_p"
-	k.s.removalStep = func(step string) {
+	k.s.onStep = func(step string) {
 		if step != "marked" {
 			return
 		}
@@ -247,7 +247,7 @@ func TestAMarkedDiskRemovedByAnAskBeforeItsTurnIsNotLoggedAsLeft(t *testing.T) {
 		}
 	}
 	var asked atomic.Bool
-	k.s.removalStep = func(string) {
+	k.s.onStep = func(string) {
 		if !asked.CompareAndSwap(false, true) {
 			return // the asked removal's own steps
 		}
@@ -295,7 +295,7 @@ func TestAFollowersBootAfterTheLastReleaseReadsTheMarkAndBootsNothing(t *testing
 		defer k.s.mu.Unlock()
 		return next.booting
 	})
-	k.s.removalStep = func(step string) {
+	k.s.onStep = func(step string) {
 		if step == "standing" {
 			sweepRoutes(k.s)
 		}

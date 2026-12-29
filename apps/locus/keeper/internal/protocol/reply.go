@@ -46,6 +46,8 @@ const (
 	kPool
 	kReport
 	kHeld
+	kLocusName
+	kSecret
 )
 
 // replyMember is one member of a reply: its name, its kind, whether null
@@ -78,6 +80,8 @@ var replyMembers = map[string][]replyMember{
 	TypePacks:        {{name: "id", kind: kID}, {name: "state", kind: kPacksState}},
 	TypeDisk:         {{name: "id", kind: kID}, {name: "state", kind: kDiskState}},
 	TypeReported:     {{name: "id", kind: kID}, {name: "report", kind: kReport}},
+	TypeIdentified:   {{name: "id", kind: kID}, {name: "name", kind: kLocusName}, {name: "tls_seed", kind: kSecret}},
+	TypeHomeKeyed:    {{name: "id", kind: kID}, {name: "key", kind: kSecret}},
 }
 
 const (
@@ -94,6 +98,8 @@ var (
 	memoryEnds    = []string{MemoryCap, MemoryMachine, MemoryEither}
 	packsStates   = []string{PacksHeld, PacksMissing, PacksTaken}
 	diskStates    = []string{DiskRemoved, DiskRemoving}
+	// locusNamePattern is the name a Locus is known by to its homes.
+	locusNamePattern = regexp.MustCompile(`^loc_[a-z0-9_-]{1,64}$`)
 )
 
 // errReply is any line that is no reply: its refusal names no value.
@@ -102,7 +108,8 @@ var errReply = errors.New("not a reply of this protocol")
 // ParseReply reads one line the keeper sent a client into the reply its
 // type names, as a value: Spawned, ErrorReply, Placed, Assigned, GiveWay,
 // Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
-// HomeRetired, Homes, Reported, PacksReply or DiskReply. Every line Prima's reader
+// HomeRetired, Homes, Reported, PacksReply, DiskReply, Identified or
+// HomeKeyed. Every line Prima's reader
 // refuses is refused, and the error names neither the line nor a value of
 // it: a reading not made (a measure without its bytes, or of none) is an
 // error, never a zero; an `exited` carries exactly one of a code and a
@@ -157,6 +164,10 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return text, isText && idPattern.MatchString(text)
 	case kAthanor:
 		return text, isText && athanorPattern.MatchString(text)
+	case kLocusName:
+		return text, isText && locusNamePattern.MatchString(text)
+	case kSecret:
+		return text, isText && tokenPattern.MatchString(text)
 	case kPool:
 		return text, isText && poolPattern.MatchString(text)
 	case kSpawnID:
@@ -370,6 +381,10 @@ func reply(typ string, read map[string]any) (any, error) {
 		return NewPacksReply(text("id"), text("state")), nil
 	case TypeDisk:
 		return NewDiskReply(text("id"), text("state")), nil
+	case TypeIdentified:
+		return NewIdentified(text("id"), text("name"), text("tls_seed")), nil
+	case TypeHomeKeyed:
+		return NewHomeKeyed(text("id"), text("key")), nil
 	case TypeReported:
 		r, _ := read["report"].(locuspool.Report)
 		return NewReported(text("id"), reportOf(r)), nil

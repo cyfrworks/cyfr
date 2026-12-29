@@ -662,7 +662,6 @@ async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
         "/api/v2/call/",
         "/api/healthz",
         "/mcp",
-        "/host/v1/attach",
         // What answers on another listener alone is nothing on this one.
         "/link/control",
     ] {
