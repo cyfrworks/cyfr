@@ -40,8 +40,8 @@ A VM that holds no session is never saved: there is nothing in it to come back t
 A saved VM's memory holds whatever its programs held, their keys among it. The VMM maps that file directly, so it cannot be encrypted by the keeper: the volume under it must be.
 
 - **The setting.** `LOCUS_CHECKPOINT_DIR` names the folder an operator mounted the volume at, inside the Locus container. It is an absolute path no space sees, such as `/var/lib/cyfr-checkpoints`. It is the keeper's alone, and no role reads it.
-- **The proof.** `internal/checkpoint` reads the container's mount table and the kernel's block devices (`/sys/dev/block/*/dm/uuid`). It accepts a dm-crypt device, or one that stands on dm-crypt devices alone, such as a logical volume on LUKS. dm-verity and dm-integrity encrypt nothing and are refused. It is asked at the keeper's start, before each saving and before each waking.
-- **No proof, no writing.** Without the setting, or where the proof fails, the keeper says so in its log and saves nothing.
+- **The proof.** `internal/checkpoint` reads the container's mount table and the kernel's block devices (`/sys/dev/block/*/dm/uuid`). It accepts a dm-crypt device, or one that stands on dm-crypt devices alone, such as a logical volume on LUKS. dm-verity and dm-integrity encrypt nothing and are refused. The store's own folders, and each VM's, must be on that very device: another mounted below the volume is refused. It is asked at the keeper's start, before each saving and before each waking.
+- **No proof, no writing.** Without the setting, where the proof fails, or where the keeper cannot read what a checkpoint is bound to, it says so in its log and saves nothing.
 - **Size.** A VM is saved only where its whole memory fits and an eighth of the volume stays free.
 - **Backups.** The volume is apart from the kept homes, so no backup of those holds a checkpoint. It needs none of its own: no checkpoint outlives the keeper that wrote it.
 
@@ -50,7 +50,7 @@ A saved VM's memory holds whatever its programs held, their keys among it. The V
 <volume>/manifests/<person>-<n>/    0700, the keeper's: manifest.json, manifest.mac (0600)
 ```
 
-The keeper holds no capability over files, so what the VMM writes is the VMM's uid's. The VMM's space is given its own folder of `machines/` and nothing else of the volume.
+The keeper holds no capability over files, so what the VMM writes is the VMM's uid's. The VMM's space is given its own folder of `machines/` and nothing else of the volume. The keeper trusts nothing of what a VMM left there: it follows no link, waits for no pipe, reads no file past the size it may be, and removes whatever stands there.
 
 ## 4. What a checkpoint is bound to
 
@@ -77,7 +77,7 @@ One goroutine per VM takes it to sleep and back (`internal/serve/machine_sleep_l
 5. The record takes the next sequence, the manifest is published whole or not at all, and the record then says it may be resumed.
 6. The VMM is reaped as a saved one, its route and group go, and the ledger lets its room go.
 
-**Work that comes first wins.** Before step 6 it has the VM go on as it was, from whichever step it reached. A step that fails does the same, and that VM is not tried again until it has had work.
+**Work that comes first wins.** Before step 6 it has the VM go on as it was, from whichever step it reached. A step that fails does the same, and that VM is not tried again until it has had work: until then its programs are asked to end where their room is needed. A guest that held its programs and does not confirm that they go on ends its VM.
 
 A session's streams to its role stay open while its VM sleeps. The session is told nothing.
 
@@ -88,7 +88,7 @@ A session's streams to its role stay open while its VM sleeps. The session is to
 3. A new VMM, with a new route that allows nothing yet, loads the checkpoint and stands still.
 4. The guest goes on with every program frozen. The host gives it fresh entropy, the time and its card's address. The guest credits the entropy, reseeds its generator and proves it by an HMAC under that entropy over bytes it drew after.
 5. The control, memory and stream connections are made again, and each stream goes on from the byte it was at.
-6. The route allows what the sessions may reach. The guest's keeper speaks again and ends every session that was released while the VM slept.
+6. The route allows what the sessions may reach. The guest's keeper speaks again and releases every session that was released while the VM slept or as it woke. The host waits until each is released, its whole group gone, not only its first process.
 7. The programs go on.
 
 Outside a rest the host asked for, the end of the control or memory connection ends what it always did.
