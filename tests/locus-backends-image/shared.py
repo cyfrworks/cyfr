@@ -47,7 +47,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    CONNECT_PROBE, KEPT_ROOT, REFUSED, Stack, disk_of, eventually, expect, owner_of, probe, require_docker, run,
+    CONNECT_PROBE, KEPT_ROOT, REFUSED, Stack, TLS_PROBE, disk_of, eventually, expect, owner_of, probe,
+    require_docker, run,
 )
 import imagesuite  # noqa: E402
 import packs  # noqa: E402
@@ -183,12 +184,15 @@ def walk(stack, program, offline):
         expect(page(c, NAMED) == NOTHING and temporary(c, NAMED) == ["none", "none"],
                "the person's program that names its hosts finds neither the page nor the files")
         status, answer = c.mcp(NAMED, "probe", key="k", home_id=NAMED["server"]).call(
-            "run", {"argv": ["node", "-e", CONNECT_PROBE, "targets", "1.1.1.1:443", UNLISTED]})
-        expect(status == 200, "the program that names its hosts tries two addresses", answer)
-        printed = json.loads(answer["result"]["content"][0]["text"])["stdout"]
-        reached = dict(line.split("=", 1) for line in printed.splitlines())
-        expect(reached.get("1.1.1.1:443") == "connected" and reached.get(UNLISTED) in REFUSED,
-               "and reaches the host its row names, and is refused another", reached)
+            "run", {"argv": ["node", "-e", CONNECT_PROBE, "targets", UNLISTED]})
+        expect(status == 200, "the program that names its hosts tries an address of none", answer)
+        reached = json.loads(answer["result"]["content"][0]["text"])["stdout"].strip()
+        status, answer = c.mcp(NAMED, "probe", key="k", home_id=NAMED["server"]).call(
+            "run", {"argv": ["node", "-e", TLS_PROBE, "targets", f"{LISTED_HOST}@1.1.1.1:443"]})
+        expect(status == 200, "and asks for the host its row names", answer)
+        served = json.loads(answer["result"]["content"][0]["text"])["stdout"].strip()
+        expect(reached.partition("=")[2] in REFUSED and served == f"{LISTED_HOST}@1.1.1.1:443=served",
+               "it is refused the one and served by the other", [reached, served])
         closed(c, NAMED)
 
     session = waits(c, ONE)

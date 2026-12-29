@@ -328,7 +328,8 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 |---|---|---|
 | Reagent run (no connection) | Hosts allowed by manifest and user approval | Opus decides and pins IP; Locus dials |
 | Reagent run (with connection) | Same, intersected with credential's sealed binding | Opus decides and pins IP; Teller re-checks and dials |
-| Program session or build | Allowed hosts resolved at startup (with TLS SNI splicing *(Not built yet)*) | `locus-guard` |
+| Program session or build that names hosts | Those hosts by name, over TLS on port 443 of the addresses they resolved to at startup | `locus-guard`, by TLS SNI |
+| Program session or build that names none | Any public address | `locus-guard` |
 | `cyfrd` itself | Account directory, OCI registries, S3 | Fixed inventory in home description via pinned transport |
 | `cyfr-hostd` | The operator's object storage, the account directory, and the certificate authority | Its own command line; no home can name a destination |
 | `cyfr-teller` | Ticket target, verified against envelope binding | Teller itself |
@@ -338,6 +339,11 @@ Egress rules:
 - Cloud metadata, link-local, loopback, and home-internal networks are denied before allow rules by Prima's unified address policy (`locus-guard` enforces its own rules for programs and builds).
 - Private network addresses are reachable only if explicitly allowlisted by the host operator; Teller loads that list from its own configuration file.
 - Hostnames resolve once and connect via the pinned IP while preserving the original hostname for TLS SNI/verification and `Host` headers.
+- `locus-guard` holds a program session or build with named hosts to them without terminating TLS: it reads the one server name of the ClientHello, dials the address the program dialled only where the session's hosts hold that name at that address, sends the client's own bytes, and passes the rest both ways. It holds no key and no certificate, and the program verifies the server itself.
+  - Any other name at an allowed host's address, a missing name, more than one, an address in a name's place, an encrypted ClientHello (ECH), a second ClientHello for another name, and anything that is not TLS are refused before a byte reaches the server. Every other port, UDP (QUIC among it), and every address of no named host are refused at once.
+  - A session that ends takes its hosts with it: a connection to a host that no live session of the person's VM names is reset at once, as is one the guard passed unread while a session without named hosts was live.
+  - The guard reads the name the connection asks for and not the requests inside it. A server that answers one of its names over a connection made for another (domain fronting) is held by that server alone.
+  - A private host the operator allowlists is reached directly, by address and at any port, whatever hosts a session names.
 - URL userinfo and guest-supplied framing, routing, or method-override headers are rejected.
 
 ## 9. Browser and client host
@@ -445,7 +451,7 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 
 - Every `cyfr-runner`, build, and program session runs in isolated user, network, IPC, PID, mount, and cgroup namespaces with zero Linux capabilities and a seccomp filter blocking namespace and mount syscalls.
 - `cyfr-runner` has no network routes and no DNS resolver; its only I/O channels are inherited file descriptors.
-- Builds and program sessions receive one guarded egress route created by `locus-guard` before exec (with TLS SNI hostname enforcement without terminating TLS *(Not built yet)*); spaces cannot reach each other and have zero IPv6 egress.
+- Builds and program sessions receive one guarded egress route created by `locus-guard` before exec, held to the hosts it names by TLS SNI without terminating TLS (§8.2); spaces cannot reach each other and have zero IPv6 egress.
 - One user's programs share a dedicated UID and (where KVM is available) a dedicated Firecracker VM, isolated from all other users.
 - The Locus keeper makes zero authorization decisions and runs a reagent only for a home whose credential it holds. A home's credential is `homes/<home id>.json`, root's alone (`0400`), which no role, runner, build, program, or person's VM can read; the runtime role is given the one key made of it that a hello is checked by. The credential a stream was opened under decides whose runs `start`, `kill`, `status`, and `pool` reach. The keeper takes no file that is not its own user's alone. It reads each again at every start and while its home has work here: within 5 seconds of a file being gone, changed, or opened to others, the home's stream is closed and every runner, build, and program session of its is ended, whichever role runs it and however its lease is renewed. A person's VM whose guest does not end in that time is killed. It fails closed: where the file, or the keeper, cannot be asked for 15 seconds, the home is known no more. A program session's id names no home yet, so it is held to the homes the Locus knew as it began: it ends once none of them is known by the secret it had then, which is as exact as an id where a Locus has one home *(ids of homes for it, with homes that share a Locus: Not built yet)*. A person's VM ends with the credential it was made under, whatever holds it: one that sleeps is never resumed and its checkpoint is removed, and a session under another credential boots a VM of its own. `cyfr-hostd` reads a home's credential by the same rules as the keeper.
 - **The home takes one Locus's key and no other.** `cyfrd` dials over TLS 1.3 alone, without early data or resumption, and takes a certificate only when its public key is one `public/locus.json` names and its holder signs the handshake with it. No certificate authority, name, or expiry decides. Its hello carries a MAC under the home's key over that connection's exported bytes, so nobody between the two can pass it on.
