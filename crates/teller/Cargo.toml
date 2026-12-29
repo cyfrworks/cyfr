@@ -23,7 +23,7 @@ testkit = []
 
 [dependencies]
 aes-gcm.workspace = true
-getrandom.workspace = true
+getrandom = { workspace = true, features = ["sys_rng"] }
 hkdf.workspace = true
 hmac.workspace = true
 hpke.workspace = true

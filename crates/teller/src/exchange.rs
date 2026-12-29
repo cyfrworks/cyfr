@@ -233,22 +233,14 @@ fn tokens(status: u16, body: &Secret<Vec<u8>>) -> Result<(Token, Said), TellerRe
     if matches!(status, 400..500) && !matches!(status, 408 | 429) {
         return Err(TellerRefusal::GrantRefused);
     }
-    let said: Said =
-        serde_json::from_slice(body.expose_secret()).map_err(|_| TellerRefusal::GrantFailed)?;
+    let said = serde_json::from_slice(body.expose_secret());
+    let mut said: Said = said.map_err(|_| TellerRefusal::GrantFailed)?;
     if said.error.is_some() && matches!(status, 200..300) {
         return Err(TellerRefusal::GrantRefused);
     }
-    let Said { access_token, .. } = said;
-    let access = access_token
-        .filter(|_| matches!(status, 200..300))
-        .ok_or(TellerRefusal::GrantFailed)?;
-    Ok((
-        access,
-        Said {
-            access_token: None,
-            ..said
-        },
-    ))
+    let access = said.access_token.take();
+    let access = access.filter(|_| matches!(status, 200..300));
+    Ok((access.ok_or(TellerRefusal::GrantFailed)?, said))
 }
 
 /// Whether a provider that granted nothing by `why`, with this status, may
@@ -295,6 +287,14 @@ impl Teller {
         if !secrets.is_a_persons() {
             return Err(TellerRefusal::KindRefused.into());
         }
+        let asked = |given, address| Asked {
+            generation,
+            client,
+            secrets: [&secrets, given],
+            address,
+            until,
+            sent,
+        };
         let granted = match grant {
             Grant::Begin => return Ok(self.begin(generation, client)?),
             Grant::Code {
@@ -321,14 +321,7 @@ impl Teller {
                     ("client_id", &of.client_id),
                     (CODE_VERIFIER, verifier),
                 ];
-                let asked = Asked {
-                    generation,
-                    client,
-                    secrets: [&secrets, &attempt],
-                    address: *address,
-                    until,
-                    sent,
-                };
+                let asked = asked(&attempt, *address);
                 let granted = self.ask(asked, &fields, account, None).await;
                 granted.map_err(|not| not.why)?
             }
@@ -345,14 +338,7 @@ impl Teller {
                     (REFRESH_TOKEN, refresh),
                     ("client_id", &of.client_id),
                 ];
-                let asked = Asked {
-                    generation,
-                    client,
-                    secrets: [&secrets, &held],
-                    address: *address,
-                    until,
-                    sent,
-                };
+                let asked = asked(&held, *address);
                 let ask = self.ask(asked, &fields, &next, Some(refresh));
                 self.refreshes.once(account, until, sent, ask).await?
             }
@@ -385,20 +371,10 @@ impl Teller {
         account: &Binding,
         kept: Option<&str>,
     ) -> Result<Granted, NotGranted> {
-        let Asked {
-            generation,
-            client,
-            secrets,
-            address,
-            until,
-            sent,
-        } = asked;
+        let (client, sent) = (asked.client, asked.sent);
         let mut fields = fields.to_vec();
-        fields.extend(
-            secrets[0]
-                .field(CLIENT_SECRET)
-                .map(|text| (CLIENT_SECRET, text)),
-        );
+        let secret = asked.secrets[0].field(CLIENT_SECRET);
+        fields.extend(secret.map(|text| (CLIENT_SECRET, text)));
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         let head = RequestHead {
             method: Method::Post,
@@ -409,7 +385,7 @@ impl Teller {
             ],
         };
         let carries = Carries::Nothing;
-        let ready = request::ready(&client.binding, &self.policy, carries, &head, address)?;
+        let ready = request::ready(&client.binding, &self.policy, carries, &head, asked.address)?;
         let began = keyring::now();
         let tls = self.policy.tls();
         let fetched = http::fetch(
@@ -418,9 +394,9 @@ impl Teller {
             &tls,
             MAX_ANSWER_BYTES,
             &self.leave,
-            || self.goes_out(client.binding.home, generation, sent),
+            || self.goes_out(client.binding.home, asked.generation, sent),
         );
-        let fetched = timeout_at(until, fetched).await;
+        let fetched = timeout_at(asked.until, fetched).await;
         let fetched = fetched.unwrap_or(Err(TellerRefusal::Timeout.into()));
         let (status, body) = fetched.map_err(|why| NotGranted {
             why,
@@ -455,7 +431,7 @@ impl Teller {
             None => None,
         };
         let ends = |seconds: u64| began.saturating_add(seconds).saturating_mul(1000);
-        let [own, given] = secrets;
+        let [own, given] = asked.secrets;
         let mask = document::forms([own, given, &read]);
         Ok(Granted {
             envelope,

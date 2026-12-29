@@ -18,6 +18,8 @@ use tokio::net::UnixStream;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::time::{Instant, timeout};
 
+use crate::control::MAX_FOLLOWING;
+use crate::custody::Custody;
 use crate::document::Document;
 use crate::envelope::NotResealed;
 use crate::exchange::Refreshes;
@@ -31,6 +33,7 @@ use crate::policy::Policy;
 use crate::request::Ready;
 use crate::send::Send;
 use crate::socket::Socket;
+use crate::transfer::Why;
 use crate::verify::Verify;
 use crate::wire::{Gone, Home, Turn};
 use crate::{envelope, intake, log};
@@ -54,13 +57,14 @@ struct Warm {
 }
 
 pub(crate) struct Teller {
-    folder: Folder,
+    pub(crate) folder: Folder,
     pub(crate) policy: Policy,
     warm: Mutex<Option<Warm>>,
     sessions: Semaphore,
+    pub(crate) followers: Semaphore,
     /// The last opening greeted, for the masks and sockets of those before
     /// it.
-    served: watch::Sender<Option<Generation>>,
+    pub(crate) served: watch::Sender<Option<Generation>>,
     pub(crate) refreshes: Refreshes,
     /// Where the connections of its jobs go as they end.
     pub(crate) leave: Leave,
@@ -138,6 +142,7 @@ impl Teller {
             policy,
             warm: Mutex::new(None),
             sessions: Semaphore::new(MAX_SESSIONS),
+            followers: Semaphore::new(MAX_FOLLOWING),
             served: watch::Sender::new(None),
             refreshes: Refreshes::default(),
             leave,
@@ -194,6 +199,14 @@ impl Teller {
             }
         };
         job(&self.folder, warm)
+    }
+
+    /// All it keeps for `home`, as it is at this moment. Whatever changes the
+    /// floor or the keyring has the same lock while it does, and has it in the
+    /// folder before it is done. No key it reads stays in memory.
+    pub(crate) fn custody(&self, home: HomeId) -> Result<Custody, Why> {
+        let _unchanged = self.state();
+        Custody::read(&self.folder, home)
     }
 
     /// The keyring, whichever opening asks: for what was done under one
@@ -286,6 +299,9 @@ impl Teller {
             if let Err(why) = warm.keyring.tend(folder, keyring::now()) {
                 log::trouble("keyring.json", &why);
             }
+            // A greeting alone changes the floor or the keyring, and is told of
+            // though neither did.
+            self.served.send_modify(|_| ());
             Ok((floor, warm.keyring.intake().public()))
         })
     }
@@ -511,6 +527,63 @@ pub(crate) async fn within<T>(
 mod tests {
     use super::*;
     use crate::testing::{Scratch, home, opening};
+
+    /// The floor and the keyring are changed together, over and over, and the
+    /// policy beside them: whatever is read meanwhile is of one step and of no
+    /// two, and each policy is whole.
+    #[test]
+    fn what_it_keeps_is_read_as_it_is_at_one_moment() {
+        const STEP: u64 = 31 * 24 * 60 * 60;
+        const STEPS: u64 = 150;
+        let scratch = Scratch::new();
+        let teller = Teller::new(
+            scratch.folder(),
+            Policy::nothing_more(),
+            crate::leaving::places().0,
+        );
+        teller.hello(home(), Some(opening(1))).unwrap();
+        let since = |keyring: &[u8]| {
+            let keyring: serde_json::Value = serde_json::from_slice(keyring).unwrap();
+            keyring["since"].as_u64().unwrap()
+        };
+        let began = since(&teller.custody(home()).unwrap().files[keyring::FILE]);
+        let is_over = AtomicBool::new(false);
+        let seen = std::thread::scope(|scope| {
+            let reads = || {
+                let mut seen = std::collections::BTreeSet::new();
+                while !is_over.load(Ordering::SeqCst) {
+                    let custody = teller.custody(home()).unwrap();
+                    let step = custody.generation.get() - 1;
+                    assert_eq!(
+                        since(&custody.files[keyring::FILE]),
+                        began + step * STEP,
+                        "{step}"
+                    );
+                    seen.insert((step, custody.revision()));
+                }
+                seen
+            };
+            let readers = [scope.spawn(reads), scope.spawn(reads)];
+            for step in 1..=STEPS {
+                let changed = teller.with_keys(|folder, warm| {
+                    warm.floor.raise(folder, home(), opening(step + 1))?;
+                    let tended = warm.keyring.tend(folder, began + step * STEP);
+                    tended.map_err(|_| TellerRefusal::Internal)
+                });
+                changed.unwrap();
+                let policy = format!("{{\"private_hosts\":[\"m{step}.lan\"]}}");
+                let (new, old) = ("policy.new", "policy.json");
+                std::fs::write(scratch.path().join(new), policy).unwrap();
+                std::fs::rename(scratch.path().join(new), scratch.path().join(old)).unwrap();
+            }
+            is_over.store(true, Ordering::SeqCst);
+            readers.map(|it| it.join().unwrap())
+        });
+        for seen in seen {
+            let steps: std::collections::BTreeSet<_> = seen.iter().map(|(step, _)| step).collect();
+            assert!(steps.len() > 10, "it was read at {} steps", steps.len());
+        }
+    }
 
     /// A later opening is greeted between a session's own check and its
     /// first turn, or in the middle of it: either way it is over.

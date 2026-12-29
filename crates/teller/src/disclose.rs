@@ -45,12 +45,15 @@ impl io::Write for Room {
 }
 
 /// `what` as JSON, in one buffer of its own length. That is counted first,
-/// and no buffer is made for more than may be disclosed: one value may be
-/// asked for in thousands of places.
-fn written(what: &impl Serialize) -> Result<Zeroizing<Vec<u8>>, TellerRefusal> {
-    let mut room = Room(MAX_DISCLOSED_BYTES);
+/// and no buffer is made for more than `most`: one value may be asked for in
+/// thousands of places.
+pub(crate) fn written(
+    what: &impl Serialize,
+    most: usize,
+) -> Result<Zeroizing<Vec<u8>>, TellerRefusal> {
+    let mut room = Room(most);
     serde_json::to_writer(&mut room, what).map_err(|_| TellerRefusal::TooLarge)?;
-    let length = MAX_DISCLOSED_BYTES - room.0;
+    let length = most - room.0;
     let mut out = Zeroizing::new(Vec::with_capacity(length));
     serde_json::to_writer(&mut *out, what).expect("a document is written to memory");
     Ok(out)
@@ -64,10 +67,13 @@ struct Told<'a> {
 }
 
 fn answer(text: &str) -> Result<Zeroizing<Vec<u8>>, TellerRefusal> {
-    written(&Told {
-        v: VERSION,
-        ok: text,
-    })
+    written(
+        &Told {
+            v: VERSION,
+            ok: text,
+        },
+        MAX_DISCLOSED_BYTES,
+    )
 }
 
 /// The environment of `programs`, in which every one of `values` has a
@@ -94,7 +100,7 @@ fn environment(
     if placed.len() < values.len() {
         return Err(TellerRefusal::RecipientRefused);
     }
-    written(&filled)
+    written(&filled, MAX_DISCLOSED_BYTES)
 }
 
 impl Teller {

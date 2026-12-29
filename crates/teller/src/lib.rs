@@ -12,6 +12,9 @@
 //! and its supervisor starts it cold again: what the libraries it speaks
 //! TLS and HTTP with left in memory ends with it.
 //!
+//! What it keeps goes to another machine's teller by `cyfr-teller import-key`,
+//! `export` and `import`, which are its operator's (`transfer.rs`).
+//!
 //! `cyfr-teller --self-test` seals, reseals and opens a throwaway secret
 //! under a throwaway key, for whoever built it to see that it can.
 #![forbid(unsafe_code)]
@@ -19,6 +22,8 @@
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("teller's `testkit` feature is for tests: a release build must not enable it");
 
+mod control;
+mod custody;
 mod disclose;
 mod document;
 mod envelope;
@@ -26,6 +31,7 @@ mod exchange;
 mod floor;
 mod folder;
 mod http;
+mod hybrid;
 mod intake;
 mod keyring;
 mod leaving;
@@ -44,6 +50,7 @@ mod teller;
 mod testing;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+mod transfer;
 mod verify;
 mod websocket;
 mod wire;
@@ -53,6 +60,7 @@ use std::path::PathBuf;
 
 pub use process::serve;
 pub use self_test::self_test;
+pub use transfer::run;
 
 /// How it is started: `cyfr-teller --dir <folder> --socket <path>
 /// --home-uid <uid>`.
@@ -79,6 +87,8 @@ pub enum Refused {
     Socket,
     /// Its `policy.json` does not read as one.
     Policy(String),
+    /// What a move of its files is refused for.
+    Transfer(String),
 }
 
 impl std::fmt::Display for Refused {
@@ -92,6 +102,7 @@ impl std::fmt::Display for Refused {
             Self::Folder(why) => write!(f, "--dir {why}"),
             Self::Socket => f.write_str("--socket names a file that is no socket"),
             Self::Policy(why) => write!(f, "policy.json {why}"),
+            Self::Transfer(why) => f.write_str(why),
         }
     }
 }
@@ -130,24 +141,29 @@ impl Display for Stop {
 
 impl std::error::Error for Stop {}
 
+/// What `args` say after each of `names`, which are all there may be and are
+/// each there once at the most.
+fn options<const N: usize>(
+    names: [&str; N],
+    args: impl IntoIterator<Item = String>,
+) -> Result<[Option<String>; N], Refused> {
+    let mut values = [const { None }; N];
+    let mut args = args.into_iter();
+    while let Some(name) = args.next() {
+        let value = args.next().filter(|value| !value.is_empty());
+        let slot = names.iter().position(|it| *it == name);
+        match slot.map(|at| &mut values[at]) {
+            Some(slot @ None) if value.is_some() => *slot = value,
+            _ => return Err(Refused::Argument(name)),
+        }
+    }
+    Ok(values)
+}
+
 impl Config {
     /// The configuration `args`, without the program's own name, spell.
     pub fn read(args: impl IntoIterator<Item = String>) -> Result<Self, Refused> {
-        let (mut dir, mut socket, mut home_uid) = (None, None, None);
-        let mut args = args.into_iter();
-        while let Some(name) = args.next() {
-            let slot = match name.as_str() {
-                "--dir" => &mut dir,
-                "--socket" => &mut socket,
-                "--home-uid" => &mut home_uid,
-                _ => return Err(Refused::Argument(name)),
-            };
-            let value = args.next().filter(|value| !value.is_empty());
-            if value.is_none() || slot.is_some() {
-                return Err(Refused::Argument(name));
-            }
-            *slot = value;
-        }
+        let [dir, socket, home_uid] = options(["--dir", "--socket", "--home-uid"], args)?;
         let argument = |name: &str| Refused::Argument(name.to_owned());
         let need = |value: Option<String>, name: &str| value.ok_or_else(|| argument(name));
         let home_uid = need(home_uid, "--home-uid")?;

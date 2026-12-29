@@ -5,6 +5,8 @@
 //! `tests/custody-proof`.
 
 mod support;
+#[path = "process/transfer.rs"]
+mod transfer;
 
 use std::cell::Cell;
 use std::fs::{File, Permissions};
