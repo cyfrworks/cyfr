@@ -42,7 +42,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 | Browser delivery | Static, content-hashed assets embedded in `cyfrd`: `/_k/<hash>.js` (kernel), `/_app/<hash>/*` (application), served immutable |
 | Native delivery | The same `app/` build and the kernel's system document, embedded in the signed binary. A home never supplies code to a native client. |
 | Rendering engines | WebKitGTK (Linux), `WKWebView` (macOS, iOS), WebView2 (Windows), Android System WebView on Android 12 (API 31) or later; Chromium, Firefox, and WebKit browsers for the browser host |
-| Enforced budgets | `kernel/` ≤ 2,600 handwritten lines and ≤ 20 kB gzip (browser entry, generated allowlist included); `app/` first load ≤ 300 kB gzip and its lazy 3D chunk ≤ 800 kB gzip (**Default**) |
+| Enforced budgets | `app/` first load ≤ 300 kB gzip and its lazy 3D chunk ≤ 800 kB gzip (**Default**) |
 | Application framework | **Default:** Preact with signals; **override:** any framework, as nothing outside `app/` depends on it |
 
 ```

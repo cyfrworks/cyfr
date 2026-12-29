@@ -65,29 +65,45 @@ jobs:
 
       - &rust
         name: Set up the Rust release rust-toolchain.toml names
-        run: |
+        run: &rust-release |
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
-      # What main last built of this lockfile with this release of Rust, or else
-      # of another: a change of either builds again what it changes alone.
-      - &cargo-cache
-        name: Set out Cargo's cache
-        id: cache
+      # The two programs as main built them from these sources: Cargo's cache is
+      # read, which takes over a minute, only where they have to be built.
+      - &tools
+        name: Set out contracts-gen and workspace-check
+        id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: |
+            target/debug/contracts-gen
+            target/debug/workspace-check
+          key: v2-lane-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'contracts/gen/**', 'crates/workspace-check/**') }}
+
+      # What the workspace depends on, as main built it of this lockfile with
+      # this release of Rust, or else of another: a change of either builds again
+      # what it changes alone. main takes no other's, since what it leaves would
+      # then hold both.
+      - &tools-cargo
+        name: Set out Cargo's cache
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &cargo-cached
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
           restore-keys: |
-            v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            v2-cargo-${{ runner.os }}-
+            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
+            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-', runner.os) || '' }}
 
-      - name: Compile contracts-gen and workspace-check
+      - &tools-built
+        name: Compile contracts-gen and workspace-check
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           mkdir -p target
           rm -f "$CYFR_LINK_LOG"
@@ -126,22 +142,28 @@ jobs:
         if: always()
         run: python3 -I scripts/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  crates:
-    name: The changed crates
-    needs: classify
+      # A pull request reads main's and leaves none.
+      - name: Set aside contracts-gen and workspace-check
+        if: github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/contracts-gen
+            target/debug/workspace-check
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+
+  # What reads the tree and needs none of its crates built.
+  rules:
+    name: The tree's rules and its scripts
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     env: *linker
     steps:
       - *checkout
       - *rust
-      - *cargo-cache
 
       - name: Check formatting
-        run: |
-          mkdir -p target
-          rm -f "$CYFR_LINK_LOG"
-          cargo fmt --all -- --check
+        run: cargo fmt --all -- --check
 
       - name: Check the licence headers and the retired names
         run: |
@@ -151,43 +173,85 @@ jobs:
       - name: Check that no shipped seed version changed
         run: scripts/ci/seed-guard.sh "$BASE"
 
-      # main's run builds every crate, and the cache it leaves holds them.
-      - name: Check which crates to build
-        id: crates
-        if: needs.classify.outputs.packages != ''
-        env:
-          PACKAGES: ${{ needs.classify.outputs.packages }}
-        run: |
-          options=
-          for package in $PACKAGES; do options="$options -p $package"; done
-          [ "$GITHUB_EVENT_NAME" = pull_request ] || options=--workspace
-          echo "options=$options" | tee -a "$GITHUB_OUTPUT"
+      # What the stage chooses its rows by, which it builds where they are not
+      # marked as newer than their sources.
+      - *tools
+      - *tools-cargo
+      - *tools-built
 
-      - name: Lint the changed crates and their dependents
-        if: needs.classify.outputs.packages != ''
-        run: cargo clippy --locked ${{ steps.crates.outputs.options }} --all-targets -- -D warnings
-
-      - name: Compile their tests
-        if: needs.classify.outputs.packages != ''
-        run: cargo test --locked ${{ steps.crates.outputs.options }} --no-run
-
-      - name: Test them
-        if: needs.classify.outputs.packages != ''
-        run: cargo test --locked ${{ steps.crates.outputs.options }}
-
-      - name: Compile what the stage chooses its rows by
-        run: cargo build --locked -p contracts-gen -p workspace-check
+      - name: Set the two programs as built of this checkout
+        run: touch target/debug/.stage-tools
 
       - name: Test the stage, the measurements and the release's parts
         run: scripts/scripts-test.sh
 
       - *links
 
-      # Under a key of this commit's own, since a cache that is saved is never
-      # written again. A change of no crate leaves the last one as it is, and
-      # a pull request's would be read by no other.
+  # Each builds the same crates and tests its own shard of them
+  # (scripts/ci/crate-shard.sh). The first lints them all too, and on main it
+  # leaves the cache where there is none of its key.
+  crates:
+    name: The changed crates (${{ matrix.shard }})
+    needs: classify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [first, second]
+    env: *linker
+    steps:
+      - *checkout
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        if: needs.classify.outputs.packages != ''
+        run: *rust-release
+
+      - name: Set out Cargo's cache
+        id: cache
+        if: needs.classify.outputs.packages != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *cargo-cached
+
+      # main's run builds every crate, and so the cache it leaves is of all they
+      # depend on.
+      - name: Check which crates to build
+        id: crates
+        if: needs.classify.outputs.packages != ''
+        env:
+          PACKAGES: ${{ needs.classify.outputs.packages }}
+        run: |
+          mkdir -p target
+          rm -f "$CYFR_LINK_LOG"
+          options=
+          for package in $PACKAGES; do options="$options -p $package"; done
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || options=--workspace
+          echo "options=$options" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Lint the changed crates and their dependents
+        if: matrix.shard == 'first' && needs.classify.outputs.packages != ''
+        run: cargo clippy --locked ${{ steps.crates.outputs.options }} --all-targets -- -D warnings
+
+      - name: Compile their tests
+        if: needs.classify.outputs.packages != ''
+        run: cargo test --locked ${{ steps.crates.outputs.options }} --no-run
+
+      - name: Test this shard of them
+        if: needs.classify.outputs.packages != ''
+        run: scripts/ci/crate-shard.sh ${{ matrix.shard }} ${{ steps.crates.outputs.options }}
+
+      - *links
+
+      # A key that is saved is never written again, so it is of all that chooses
+      # what is built of a dependency: the lockfile, the release of Rust and the
+      # features the crates' manifests ask for. A pull request's would be read by
+      # no other.
+      - name: Set Cargo's cache to what the workspace depends on
+        if: &saves matrix.shard == 'first' && github.ref == 'refs/heads/main' && needs.classify.outputs.packages != '' && steps.cache.outputs.cache-hit != 'true'
+        run: python3 -I scripts/ci/cargo-cache-prune.py target
+
       - name: Set aside Cargo's cache
-        if: github.ref == 'refs/heads/main' && needs.classify.outputs.packages != ''
+        if: *saves
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -296,7 +360,7 @@ jobs:
 
   verdict:
     name: Fast product verdict
-    needs: [classify, crates, prism, prism-native, account, dependency-policy]
+    needs: [classify, rules, crates, prism, prism-native, account, dependency-policy]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -304,6 +368,7 @@ jobs:
       - name: Check that the selected jobs passed
         env:
           CLASSIFY: ${{ needs.classify.result }}
+          RULES: ${{ needs.rules.result }}
           CRATES: ${{ needs.crates.result }}
           DEPENDENCY_POLICY: ${{ needs.dependency-policy.result }}
           RUN_PRISM: ${{ needs.classify.outputs.run_prism }}
@@ -313,9 +378,9 @@ jobs:
           RUN_ACCOUNT: ${{ needs.classify.outputs.run_account }}
           ACCOUNT: ${{ needs.account.result }}
         run: |
-          printf 'classify=%s crates=%s dependency-policy=%s run-prism=%s prism=%s run-prism-native=%s prism-native=%s run-account=%s account=%s\n' \
-            "$CLASSIFY" "$CRATES" "$DEPENDENCY_POLICY" "$RUN_PRISM" "$PRISM" "$RUN_PRISM_NATIVE" "$PRISM_NATIVE" "$RUN_ACCOUNT" "$ACCOUNT"
-          [ "$CLASSIFY:$CRATES:$DEPENDENCY_POLICY" = success:success:success ] || exit 1
+          printf 'classify=%s rules=%s crates=%s dependency-policy=%s run-prism=%s prism=%s run-prism-native=%s prism-native=%s run-account=%s account=%s\n' \
+            "$CLASSIFY" "$RULES" "$CRATES" "$DEPENDENCY_POLICY" "$RUN_PRISM" "$PRISM" "$RUN_PRISM_NATIVE" "$PRISM_NATIVE" "$RUN_ACCOUNT" "$ACCOUNT"
+          [ "$CLASSIFY:$RULES:$CRATES:$DEPENDENCY_POLICY" = success:success:success:success ] || exit 1
           for job in "$RUN_PRISM:$PRISM" "$RUN_PRISM_NATIVE:$PRISM_NATIVE" "$RUN_ACCOUNT:$ACCOUNT"; do
             case "$job" in
               true:success|false:skipped) ;;

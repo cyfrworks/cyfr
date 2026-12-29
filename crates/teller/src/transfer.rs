@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::time::{Instant, sleep};
 
 use crate::control::{self, Asked};
-use crate::custody::Custody;
+use crate::custody::{self, Custody};
 use crate::disclose::written;
 use crate::floor::{self, Floor};
 use crate::folder::Folder;
@@ -158,14 +158,14 @@ fn import(folder: &Folder, of: Move<'_>, bundle: &[u8]) -> Result<Generation, St
     if floor.probe(of.0).map_err(|_| Why::OTHER_HOME)? > Some(custody.generation) {
         return Err(Why::BUNDLE_OLDER.into());
     }
-    let writes = |(name, mode): (&str, u32)| match custody.files.get(name) {
+    let writes = |(name, text, mode): (&str, Option<&custody::Text>, u32)| match text {
         Some(text) => folder.replace(name, text, mode),
         None => folder.remove(name),
     };
     let order = [
-        (floor::FILE, 0o600),
-        (policy::FILE, 0o600),
-        (keyring::FILE, 0o400),
+        (floor::FILE, Some(&custody.floor), 0o600),
+        (policy::FILE, custody.policy.as_ref(), 0o600),
+        (keyring::FILE, Some(&custody.keyring), 0o400),
     ];
     let written = order.into_iter().try_for_each(writes);
     let written = written.and_then(|()| folder.remove(PENDING));

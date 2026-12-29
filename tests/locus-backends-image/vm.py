@@ -211,8 +211,8 @@ Prerequisites: harness.py's, /dev/kvm and /dev/net/tun on the host, and
 the public network for the routes case's reaching steps, which are
 skipped, each with its reason, under CYFR_TEST_OFFLINE=1. Usage:
 tests/locus-backends-image/vm.py IMAGE [CASE]...: with no CASE every case
-but replay and measurements, which a job of its own names, the guest checks
-first; with CASEs those alone, in order.
+but replay, the guest checks (machine_boots) first; with CASEs those alone,
+in order.
 """
 
 import datetime
@@ -2530,31 +2530,9 @@ def measurements(image):
         stack.down()
 
 
-# A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
-CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
-         cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room,
-         ends_with_its_homes_secret, two_homes_in_vm, unencrypted_saves_nothing,
-         two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
-         keeper_lost, keeper_stopped, measurements)
-NAMED = {case.__name__: case for case in (*CASES, replay)}
-# The cases of CASES the default run leaves out, which a step of their own runs by name: suites.yml's job
-# backends-machine runs each case of CASES in one of its steps (tests/ci-guards-test.sh holds it).
-APART = (measurements,)
-
-
-def main():
-    if len(sys.argv) < 2 or any(name not in NAMED for name in sys.argv[2:]):
-        sys.exit("usage: tests/locus-backends-image/vm.py IMAGE [CASE]..., a CASE one of " + ", ".join(NAMED))
-    image, named = sys.argv[1], sys.argv[2:]
-    require_docker()
-    if not os.path.exists(KVM):
-        sys.exit(f"FAIL: this host has no {KVM}: a person's machine needs KVM")
-    if named:
-        for name in named:
-            print(f"== {name}: {NAMED[name].__doc__.split(chr(10))[0]}", flush=True)
-            NAMED[name](image)
-        print(f"PASS: {', '.join(named)}")
-        return
+def machine_boots(image):
+    """A person's machine boots from the image's programs, as the keeper makes them, with no session: the device's
+    making, the VMM's confinement, two starts at once and what a session's churn costs."""
     project = f"{PROJECT_PREFIX}vm-{secrets.token_hex(3)}"
     stack = Stack(project, image)
     stack.up()
@@ -2642,12 +2620,30 @@ def main():
         stack.down()
         for volume in volumes:
             run("docker", "volume", "rm", "--force", volume, check=False)
-    print("ok: a person's machine boots from the image's programs, as the keeper makes them", flush=True)
 
-    for case in (case for case in CASES if case not in APART):
-        print(f"== {case.__name__}: {case.__doc__.split(chr(10))[0]}", flush=True)
-        case(image)
-    print("PASS: a person's machine boots from the image's programs, and a person's sessions run in their own VM")
+
+# Every case, in order: a machine's boot, and then a person's sessions in their VM. suites.yml's job backends-machine
+# has each in one of its legs (tests/ci-guards-test.sh holds it).
+CASES = (machine_boots, disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm,
+         ledger_pressure, cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room,
+         ends_with_its_homes_secret, two_homes_in_vm, unencrypted_saves_nothing,
+         two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
+         keeper_lost, keeper_stopped, measurements)
+# replay is run by its name alone.
+NAMED = {case.__name__: case for case in (*CASES, replay)}
+
+
+def main():
+    if len(sys.argv) < 2 or any(name not in NAMED for name in sys.argv[2:]):
+        sys.exit("usage: tests/locus-backends-image/vm.py IMAGE [CASE]..., a CASE one of " + ", ".join(NAMED))
+    image, names = sys.argv[1], sys.argv[2:] or [case.__name__ for case in CASES]
+    require_docker()
+    if not os.path.exists(KVM):
+        sys.exit(f"FAIL: this host has no {KVM}: a person's machine needs KVM")
+    for name in names:
+        print(f"== {name}: {NAMED[name].__doc__.split(chr(10))[0]}", flush=True)
+        NAMED[name](image)
+    print(f"PASS: {', '.join(names)}")
 
 
 if __name__ == "__main__":

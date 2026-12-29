@@ -34,8 +34,9 @@ async function expand(of: Uint8Array, prk: Uint8Array<ArrayBuffer>, label: strin
 /** What the teller opens: the encapsulated key, and the sealed text. */
 export type Sealed = { enc: Uint8Array<ArrayBuffer>; ciphertext: Uint8Array<ArrayBuffer> };
 
-/** `plaintext` sealed to `recipient`, an uncompressed P-256 point, under `info` and bound to `aad`. `ephemeral` is a fresh key of this seal alone. */
 type Bytes = Uint8Array<ArrayBuffer>;
+
+/** `plaintext` sealed to `recipient`, an uncompressed P-256 point, under `info` and bound to `aad`. `ephemeral` is a fresh key of this seal alone. */
 export async function seal(recipient: Bytes, info: Uint8Array, aad: Bytes, plaintext: Bytes, ephemeral?: CryptoKeyPair): Promise<Sealed> {
   const theirs = await subtle.importKey("raw", recipient, curve, false, []);
   const ours = ephemeral ?? (await subtle.generateKey(curve, false, ["deriveBits"]));
