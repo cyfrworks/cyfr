@@ -444,12 +444,9 @@ fn no_more_is_sealed_or_opened_than_the_limit() {
     let plain = |files: &Value| prima::jcs::canonical(&prima::json::read(&bytes(files)).unwrap());
     let plain = |files: &Value| plain(files).unwrap();
     let custody = |files: &Value| {
-        let files = files.as_object().unwrap().iter();
-        let kept = |file: &Value| Zeroizing::new(text(file).as_bytes().to_vec());
-        Custody::of(
-            home(),
-            files.map(|(name, it)| (name.clone(), kept(it))).collect(),
-        )
+        let kept = |name: &str| Some(Zeroizing::new(text(files.get(name)?).as_bytes().to_vec()));
+        let [floor, keyring, policy] = crate::custody::NAMES.map(kept);
+        Custody::of(home(), floor, keyring, policy)
     };
     let takes = |files: &Value| {
         let (_scratch, folder) = waiting();

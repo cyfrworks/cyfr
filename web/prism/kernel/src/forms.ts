@@ -148,7 +148,12 @@ export class Forms {
     const [title, what] = said[asked?.op ?? ""] ?? [];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word } = given;
-    const posts = word ? [el("p", {}, "First give the chat app these two. They are shown once."), el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word)))] : [];
+    const posts = word
+      ? [
+          el("p", {}, "First give the chat app these two. They are shown once."),
+          el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
+        ]
+      : [];
     if (title && what) void this.ask(title, String(what), posts);
   }
 
