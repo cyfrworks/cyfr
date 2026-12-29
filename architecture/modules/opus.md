@@ -47,7 +47,7 @@ opus::locus    the wires: the home's stream, host calls, builds, backends, brain
 opus::{runs, host, builds, schedules, webhooks, feeds, toolservers, programs, files, usage}   drivers: commit, then act
 ```
 
-`opus::locus` is `pub(crate)`, and a home has one Locus. `LocusEndpoint` is where that is and what the two know each other by, from the home's description: what dials its runtime (`ports::LocusDial`, which `cyfrd` implements), the runtime's id and the home's secret, and the addresses and keys of the builds and the programs role. `LocusClient` holds it with the stream there is now, and every call to a Locus goes through it. A Locus chosen by athanor and kind of work, on a hoster's KVM pool or of a person's own, is *(Not built yet)*.
+`opus::locus` is `pub(crate)`, and a home has one Locus. `LocusEndpoint` is where that is and what the two know each other by, from the home's description: what dials its runtime (`ports::LocusDial`, which `cyfrd` implements), the runtime's id, the one secret the home and its Locus share, and where the builds and the programs role are. `LocusClient` holds it with the stream there is now, and every call to a Locus goes through it. A Locus chosen by athanor and kind of work, on a hoster's KVM pool or of a person's own, is *(Not built yet)*.
 
 ## 3. Public contracts and owned state
 
@@ -261,7 +261,7 @@ The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
 ### 4.11 Locus wires
 
-`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. The home dials its Locus's runtime and keeps one authenticated stream to it; nothing of Locus ever connects to a home ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7):
+`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. The home dials its Locus's runtime and keeps one authenticated stream to it; nothing of Locus ever connects to a home ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). It asks the other two roles over HTTP. A Locus may be other homes' too, so whatever is asked is asked as this home:
 
 | Role | Connection | Vectors |
 |---|---|---|
@@ -270,6 +270,8 @@ The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 | Backends | Client | `locus_backends.json`, `program_logins.json` |
 
 A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
+
+**One secret, one key for each role.** Everything is signed under a key made from the home's one secret for the role that is asked (`prima::locus::worker::Root`, `locus_homes.json`). The header of each request over HTTP names the home first, and a body names an athanor as the home knows it: the role puts the home before it. A Locus that does not know the home, or cannot say, is an unavailable one, and is asked again.
 
 **The stream.** Opus speaks TLS to nobody: `ports::LocusDial`, which `cyfrd` implements ([cyfr-host.md](cyfr-host.md) §4.10), makes the connection and hands over its bytes and the 32 bytes TLS exports for it alone. `locus::keep` says hello under the home's runtime key and those bytes, and `locus::stream` carries the stream on:
 

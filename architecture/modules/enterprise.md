@@ -6,14 +6,14 @@
 
 ## 1. Purpose and non-goals
 
-Enterprise is the multi-home hosting daemon: `cyfr-hostd`, the single long-lived process on a hosting node. One machine hosts many homes, and each home has the same isolation footprint it would on a private server: one `cyfrd` process, one `cyfr-teller` process, and one dedicated directory tree on disk, beside a Locus that knows it by a credential of its own. Each home has a Locus to itself; one that a node's homes share is *(Not built yet)*.
+Enterprise is the multi-home hosting daemon: `cyfr-hostd`, the single long-lived process on a hosting node. One machine hosts many homes, and each home has the same isolation footprint it would on a private server: one `cyfrd` process, one `cyfr-teller` process, and one dedicated directory tree on disk, in the node's one Locus by a credential of its own.
 
 **Owns**
 
 - Routing from hostname to a home's socket, plus TLS termination for those hostnames.
 - Each home's lifecycle: waking on demand, draining when idle, and restarting after a fault.
 - Each home's host isolation boundary: directories, two dedicated UIDs, cgroups, and sockets.
-- Starting each home's `cyfr-teller` on demand, and its Locus beside it, with the credential the home and that Locus know each other by.
+- Starting each home's `cyfr-teller` on demand, and giving and taking the credential the home and the node's Locus know each other by.
 - The operator commands for creating, managing, and removing hosted homes.
 - The relay between a home and the hosting group's object storage, and the operator's key to that storage.
 - Moving a home from one node of the hosting group to another, and which nodes this one trusts.
@@ -49,9 +49,11 @@ enterprise/
   internal/control/    the description it writes and the status lines it reads
   internal/operator/   the operator's commands: of homes, of nodes and of transfers
   internal/homesock/   a socket one user is answered at, and the frames on it
+  internal/locusdir/   the folder the node's Locus and the homes find each other in
   internal/replica/    object storage: S3, its probe, the relay to each home, the claim
   internal/transfer/   a home's way from one node to another, and what the two say to each other
   internal/place/  internal/witness/   *(Not built yet)*
+  locus.compose.yml    how an operator runs the node's Locus
 ```
 
 **Allowed dependencies:** Go's standard library, `golang.org/x/sys`, `golang.org/x/crypto/acme`, and one pure-Go SQLite driver.
@@ -64,8 +66,8 @@ enterprise/
 
 **Deployment mode:**
 
-- **Default:** `cyfr-hostd` runs as a host service installed from the image by `cyfr up --enterprise`, with access to the machine's container engine.
-- **Override:** Run `cyfr-hostd` inside the `cyfr-enterprise` container with the container engine's socket mounted, and its root at the same path as on the machine: the engine mounts each home's `locus/` from there.
+- **Default:** `cyfr-hostd` runs as a host service installed from the image. It has no access to the machine's container engine: the operator runs the node's Locus, from the compose files the image has (§4.6).
+- **Override:** Run `cyfr-hostd` inside the `cyfr-enterprise` container, on the machine's own network, with its root and the Locus folder mounted.
 - In either mode, `cyfr-hostd` retains only the capabilities needed to bind its ports, change a child's UID, own home directories, and manage cgroups, and it never runs home code inside its own process.
 
 ## 3. Public contracts and owned state
@@ -76,7 +78,7 @@ enterprise/
 
 | Table | Columns | Holds |
 |---|---|---|
-| `homes` | `id`, `host` (unique), `state`, `uid_cyfrd`, `uid_teller`, `folder`, `next_wake`, `activation`, `node_id`, `reported`, `leased`, `island`, `declared`, `replicated`, `witness_generation`, `witness_authority_rev` | One row per home on this node; `reported` holds an operator-only fault hold across restarts; `leased` is how long a lease the home did not give back may stand, `island` the network of its Locus, `declared` a restore its next opening runs, and `replicated` a home kept in object storage as well (§4.8); the last two columns store the external witness counters *(Not built yet)*. |
+| `homes` | `id`, `host` (unique), `state`, `uid_cyfrd`, `uid_teller`, `folder`, `next_wake`, `activation`, `node_id`, `reported`, `leased`, `declared`, `replicated`, `witness_generation`, `witness_authority_rev` | One row per home on this node; `reported` holds an operator-only fault hold across restarts; `leased` is how long a lease the home did not give back may stand, `declared` a restore its next opening runs, and `replicated` a home kept in object storage as well (§4.8); the last two columns store the external witness counters *(Not built yet)*. |
 | `nodes` | `id`, `public_key`, `address`, `kvm`, `capacity_bytes`, `available_bytes`, `cpu_capacity`, `active_vms`, `reserved_bytes`, `hibernated_vms`, `hibernated_bytes`, `kept_disks`, `disk_free_bytes`, `state` (`ready`, `draining`, `offline`), `report_epoch`, `reported_at` | One row per node of the hosting group that this node's operator trusts. `public_key` is the 32-byte Ed25519 key pinned by `node trust`, and `id` is worked out of it. The rest is what the node last reported of its own capacity, as totals, none below zero. A report that arrives after a later one is passed over, and so is one of the same moment that says something else. A report makes no row and changes no key. No node reports yet *(Not built yet)*. |
 | `transfers` | `id`, `home_id`, `host`, `from_node`, `to_node`, `state` (`preparing`, `draining`, `shipped`, `handed_off`, `claimed`, `routed`, `done`, `abandoned`), `predecessor_generation`, `claimed_generation`, `kid`, `without_programs`, `started_at` | One row per home transfer, on each of its two nodes (§4.8); a unique index holds each home to one that is neither `done` nor `abandoned`, and neither of those is ever left. A row is never deleted. `kid` names the import key the keyring is sealed to, and `without_programs` is the operator's word that retained program directories stay behind. Where a home's state and its transfer's change together, one transaction writes both. An unfinished transfer resumes from its recorded step after a restart. |
 
@@ -95,11 +97,6 @@ Each home gets an isolated directory tree whose permissions separate `cyfrd` fro
                                http.sock (hostd's listener, handed to cyfrd),
                                teller.sock (the teller's), replica.sock (hostd's, 0600, given to
                                uid_cyfrd), witness.sock (hostd's, *(Not built yet)*)
-    locus/                     root, 0711: what the home and its Locus know each other by, the
-                               one folder of the home's that its keeper is given
-        homes/<home_id>.json   0700/0400: the home's secret, written whole or not at all
-        identity/              0700: the keeper's own seed
-        public/locus.json      0755/0444: the keys the home takes for its Locus's
 ```
 
 Each home receives two dedicated UIDs used by nothing else on the node and a separate cgroup for each of its two processes (constraining memory, process count, and CPU weight).
@@ -110,7 +107,7 @@ The process-control protocol is defined in [cyfr-host.md](cyfr-host.md) (§3.2 t
 
 | Descriptor | Content |
 |---|---|
-| 3 | The home description as a single JSON document read once: home ID, directory path, hostname, Teller socket path, the address of its Locus with the file of its identities and the secret the two share, resource limits, for a home kept in object storage the relay's socket and this node's id, and the witness endpoint *(Not built yet)*. Never passed via environment variables or CLI arguments. |
+| 3 | The home description as a single JSON document read once: home ID, directory path, hostname, Teller socket path, where its Locus has its runs, its builds and its programs, with the file that says who that is and the secret the two share, resource limits, for a home kept in object storage the relay's socket and this node's id, and the witness endpoint *(Not built yet)*. Never passed via environment variables or CLI arguments. |
 | 4 | The `HomeSocket` listener (`http.sock`), bound by `cyfr-hostd` before spawn so requests arriving during wake queue in the socket backlog. |
 | 5 | The status pipe, carrying one JSON object per line from home to `cyfr-hostd` only: `ready` (with activation), `busy`, `idle` (with next wake), and `exit` (with next wake and highest generation). |
 
@@ -140,13 +137,13 @@ These subcommands expose host-level home management directly and through `cyfr`.
 
 | Command | Action | Guard |
 |---|---|---|
-| `cyfr-hostd home create --address https://<name>` | Allocates UIDs and directories, makes the home's Locus credential, network and volumes where homes have a Locus, inserts the row as `closed`, and prints the home ID and a setup link. | Hostname is unused; node has capacity. |
+| `cyfr-hostd home create --address https://<name>` | Allocates UIDs and directories, inserts the row as `closed`, and prints the home ID and a setup link. | Hostname is unused; node has capacity. |
 | `cyfr-hostd home setup-link <id>` | Prints a fresh setup link and invalidates the previous one. | State is not `barred`, `moving`, `standby`, or `removed`. |
 | `cyfr-hostd home open <id>` | Wakes the home. | State is not `barred`, `moving`, `standby`, or `removed`. |
 | `cyfr-hostd home close <id>` | Drains the home; the next request or due wake reopens it. | — |
 | `cyfr-hostd home replicate <id>` | Keeps the home in the group's object storage as well from now on (§4.8). Closes it once, opens it claimed, and answers when a whole copy is there. If it neither opens nor was claimed, it is as it was. | `serve` was started with `--replica-bucket`; a `cyfr-hostd` serves the homes. |
 | `cyfr-hostd home transfer <id> --to <node> [--without-programs]` | Has the home go to another node (§4.8), and prints the transfer's id once it is written down. It goes on by itself from there. | The home is kept in object storage, this node owns it, and nothing holds it; the node is trusted; the home's programs keep nothing here, or `--without-programs` says that it may be deleted; a `cyfr-hostd` serves the homes. |
-| `cyfr-hostd home remove <id>` | Deletes what object storage has of the home where this node owns it, its Locus volume (including retained program directories), its directories, and finally its database row. | State is `closed`; no active lease stands; the home is in no transfer. |
+| `cyfr-hostd home remove <id>` | Deletes what object storage has of the home where this node owns it, what its programs keep in the node's Locus, its directories, and finally its database row. | State is `closed`; no active lease stands; the home is in no transfer. |
 | `cyfr-hostd home list` | Lists each home's ID, hostname, state, disk usage, and next wake time. | — |
 | `cyfr-hostd transfer list` | Lists each transfer, those that are over too: its state, and what it waits for or why it was given up. | — |
 | `cyfr-hostd transfer abandon <id>` | Has the home stay, `closed`, and the other node delete what it made for it. | Typed on the source, before the home was handed off; a `cyfr-hostd` serves the homes. |
@@ -231,20 +228,29 @@ Each node runs in one of two TLS modes:
 
 In `terminate` mode, decrypted request bytes transit `cyfr-hostd`'s memory: keeping `cyfr-hostd` content-free is therefore an invariant enforced by its code, and a typed secret is sealed to Teller by Prism's trusted host before it leaves the device ([prism.md](prism.md) §4.7). TLS SNI splicing *(Not built yet)* belongs to the Locus egress guard, not `cyfr-hostd`.
 
-### 4.6 Each home's Locus
+### 4.6 The node's Locus
 
-A node started with `--locus` gives each home a keeper and its egress guard, on a network of eight addresses that nobody else is on. The two containers run while the home is open, started and ended beside it, and the home waits for neither.
+A node has one Locus: a keeper and its egress guard, which every home of the node runs its reagents, builds, and programs in. It is no part of `cyfr-hostd`. The operator runs it, from a CYFR's own `docker-compose.yml` with `locus.compose.yml` laid over it (`/usr/local/share/cyfr/locus` in the image), so what confines it is written down once. `cyfr-hostd serve --locus HOST` names where the homes dial it, and `--locus-dir FOLDER` (`<root>/locus` by default) the one folder in which the two sides find each other:
 
-- **The home dials.** `cyfrd` keeps one TLS 1.3 stream to its guard's address and takes nobody there for its Locus whose key `locus/public/locus.json` does not name. The machine listens for no Locus, and the guard keeps every run from the machine's own address.
-- **The credential decides.** The keeper knows the home by `locus/homes/<home_id>.json`, which it alone is given, by a bind mount. No secret is in a container's configuration.
-- A network that is gone, as on an engine that was made anew, is made again as the Locus is started.
-- A home without a running Locus still opens normally and refuses runs, builds, and programs.
+```
+<locus-dir>/                   root, 0711
+    homes/<home_id>.json       0700/0400: what the Locus knows an open home by. cyfr-hostd alone writes it
+    public/locus.json          0755/0444: who the Locus is. The Locus alone writes it
+    identity/                  0700: the Locus's own seed
+    kept/<home_id>/            what the home's programs keep: their people's disks, records, and packs
+```
 
-#### A shared Locus and workload placement *(Not built yet)*
+- **One credential an opening.** `cyfr-hostd` draws a home's secret as the home opens, writes it whole or not at all, and tells the home in its description. It takes the file away once the home has closed, before the next opening. The Locus then ends whatever it has of that home within 5 seconds, a sleeping VM among it, and nothing of any other home's ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). A `cyfr-hostd` that starts takes away what an earlier one left.
+- **Everything is by `(home, person)`.** Runs, builds, program sessions, disks, UIDs, packs, and VMs belong to one person of one home. A home names an athanor as it knows it, and the credential says whose it is, so no home can name another's.
+- **One writer for each file.** The Locus says who it is in `public/locus.json` and names itself alone. Nothing else writes that file.
+- **What is kept is sure only after the end.** A snapshot, a transfer's look at what is kept, and a removal each wait until the Locus can have nothing of the home any more: 5 seconds after the credential went.
+- **The home dials.** The machine listens for no Locus, and the guard keeps every run from the address the homes dial from.
+- A home whose Locus is not there, or does not know it, opens normally and refuses runs, builds, and programs.
+- A home's own share of the Locus's memory and processors is *(Not built yet)*: every home draws on the one pool, whose admission bounds each piece of work ([locus.md](locus.md) §1).
 
-Hosted homes share a node-level Locus service rather than running one keeper and egress guard per home. Each home keeps the credential it has and dials the shared Locus over the same stream; one home cannot forge or inspect another home's attempts ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7).
+#### Workload placement *(Not built yet)*
 
-- **Routing and placement:** Today a home's description names one Locus ([opus.md](opus.md) §2). `opus::locus` is to choose one by `(athanor, kind of work)` instead: on a hosting node from what `internal/place/` says of the hoster's KVM pool, and for an athanor whose person brings a Locus of their own, that one, over a pinned or Tailscale transport.
+- **Routing and placement:** Today a home's description names one Locus ([opus.md](opus.md) §2). `opus::locus` is to choose one by `(athanor, kind of work)` instead: on a hosting node from what `internal/place/` says of the hoster's KVM pool, and for an athanor whose person brings a Locus of their own, that one, over a pinned or Tailscale transport. A home that may be in several takes its identities from a file that names each, which `cyfr-hostd` is to write.
 - **VM density and scaling:** Per-person workloads run on Firecracker microVMs placed across the KVM pool, combining VM hibernation and the keeper's `virtio-balloon` memory reclamation (built, on every Locus with KVM) with capacity-based KVM pool scaling so idle workloads consume minimal host RAM.
 - **Egress protection:** Outbound TLS SNI splicing lives in `locus-guard`, keeping traffic inspection and egress enforcement inside the Locus boundary rather than `cyfr-hostd`.
 
@@ -252,7 +258,7 @@ Hosted homes share a node-level Locus service rather than running one keeper and
 
 Backup, restore, and update remain host-level `cyfr` commands. Each stops the stack cleanly: `cyfr-hostd` drains every home, waits for every process to exit, and stops.
 
-- A snapshot captures each home's complete `home/` and `teller/` directories along with the retained program directories from its Locus volume. The snapshot is as sensitive as the homes it contains. It has no Locus credential: a home that is put back is given another as it opens.
+- A snapshot captures each home's complete `home/` and `teller/` directories along with its retained program directories, `kept/<home_id>/` in the Locus folder. The snapshot is as sensitive as the homes it contains. It has no Locus credential: a home is given another at every opening.
 - `cyfr restore` places the restore barrier on the machine before the first snapshot part lands, as pinned by `contracts/vectors/restore_barrier.json`. A barred `cyfrd` exits `78`, and `cyfr-hostd` holds every home `barred` until its restore is declared (`cyfrd admin restore-declare`).
 
 ### 4.8 Replication, transfer, standby hubs, and rollback witness
@@ -294,13 +300,13 @@ Teller's seal does not say who sealed it ([teller.md](teller.md) §4.8). The sig
 2. *Drain.* The source closes the home and looks at the claim: it says `open: false` only if everything was acknowledged, and it has to name a whole copy. If either is missing, or a restore of the home is declared, the home is opened once more, sends what is missing, and is closed again. Then the home becomes `moving` and the transfer `draining` in one transaction. Until then the source serves the home.
 3. *Ship.* `cyfr-teller export` seals `keyring.json`, `floor`, and `policy.json` to the target's import key, and the source relays the sealed bytes. The predecessor generation is the greater of the home's and the exported floor's; a floor below the home's is refused here, while the transfer can still be abandoned.
 4. *Hand off, then claim.* The source's last act is one conditional write of the claim that sets `offered_to`. The very claim it replaces may not be of an earlier opening than the predecessor's: the target's Teller would refuse such a home for good. A bucket that was put back is found out here, while the transfer can still be abandoned. A claim or an offer that names the target from an earlier stay of the home there is not taken for this one: it is of no later opening than the predecessor's, and neither node goes on by it. The target reads `handed_off`, finds the claim says so too, and runs `cyfr-teller import`, whose generation may not be below the predecessor's. Then it starts the home, whose `cyfrd` claims it before it opens its file, and at a generation past the predecessor's.
-5. *Route.* The home is `moving` on the target until it answers there. The target says `routed` and is done, whether or not the source is there to read it. The source deletes its directories, Locus volume, and row, and then the messages. It leaves the home's objects alone, and deletes nothing while the claim still names it.
+5. *Route.* The home is `moving` on the target until it answers there. The target says `routed` and is done, whether or not the source is there to read it. The source deletes its directories, what its programs kept, and its row, and then the messages. It leaves the home's objects alone, and deletes nothing while the claim still names it.
 
 Each Teller command runs as the home's Teller does: under `uid_teller` in its cgroup, with no new privileges and an empty environment. Neither `cyfr-hostd` opens `teller/`, and the sealed bytes are in no log and not in `hostd.db`.
 
 **Pointing the hostname** at the target is the operator's to do, in DNS or the proxy. The source answers `503` with `Retry-After` while the home is moving and `421` once it is gone.
 
-**What a home's programs keep stays behind.** Retained program directories are on the source's Locus volume and in no object storage. A home that has any is refused without `--without-programs`, and so is one whose volume cannot be looked at. It is looked at again once the home has closed and its Locus has ended, since a keeper may write until then: if something was kept since, the transfer is given up and the home stays.
+**What a home's programs keep stays behind.** Retained program directories are in the source's Locus and in no object storage. A home that has any is refused without `--without-programs`, and so is one whose folder there cannot be looked at. It is looked at again once the home has closed and the Locus has nothing of it any more, since a program may write until then: if something was kept since, the transfer is given up and the home stays.
 
 - **Interrupted transfers.** Each node resumes every unfinished transfer from its row when it starts, and may repeat any step. At most one node can open the home in any state:
 
@@ -341,8 +347,8 @@ The following isolation and fail-closed invariants hold across every hosting nod
 | No bucket that would let two nodes have one home | The start fails unless the storage refuses writes whose condition is not met. |
 | Only a trusted node's word moves a home | Each message between nodes is signed for one node, one transfer, and one kind, and read by the key an operator pinned. Whoever has the bucket's key can delay a transfer or make it fail, and can neither send a home nor receive its keyring. |
 | No home reaches what nodes say | Messages are outside `homes/`, the only prefix a relay has. |
-| Per-home Locus credentials | Scoped to one home, never logged, never stored in `hostd.db`, and never placed in another home's description or in a container's configuration. |
-| Homes share nothing | Each home has dedicated processes, memory, UIDs, directories, and sockets, shared with no other home. |
+| Per-home Locus credentials | Drawn for one opening of one home and taken away as it closes; never logged, never stored in `hostd.db`, and never placed in another home's description or in a container's configuration. |
+| Homes share nothing here | Each home has dedicated processes, memory, UIDs, directories, and sockets, shared with no other home. In the node's Locus each of its people has a UID, a disk, and a VM that no other home's has. |
 
 Visibility boundary exposed by `cyfr-hostd` to a node operator:
 
@@ -379,7 +385,7 @@ Sibling modules build and test against frozen wire fixtures and fakes without bl
 | `cyfrd` | `host_control.json` and a fake host | `cyfr-hostd` |
 | `cyfr-hostd` | Fake home and fake Teller | `cyfrd`, `cyfr-teller` |
 | Teller | Its CLI flags and exit codes | `cyfr-hostd` |
-| Opus | The description's `locus` field (identical hosted and self-hosted) | `cyfr-hostd`'s Locus provisioning |
+| Opus | The description's `locus` field (identical hosted and self-hosted) | `cyfr-hostd`'s Locus folder |
 | The `cyfr` CLI (`apps/codex`) | Operator command names, flags, and printed CLI golden output | A running node |
 
 **Frozen contracts:** `host_control.json` pins the description fields, descriptor numbers, status lines, and exit codes; `replica_wire.json` pins the relay's frames, keys, answers, and claims; CLI golden fixtures pin the operator commands.

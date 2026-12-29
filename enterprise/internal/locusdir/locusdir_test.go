@@ -176,7 +176,7 @@ func TestAHomeThatIsNoneOfTheNodesIsKnownNoMore(t *testing.T) {
 
 func TestWhatKeepsAHomeHereIsWhatItsProgramsKept(t *testing.T) {
 	for path, want := range map[string]bool{
-		"": false,
+		"":                   false,
 		records + "/0a.json": true, packs + "/0a/pack": true, "0a.img": true, "0a/work/note": true,
 	} {
 		l, _ := of(t)

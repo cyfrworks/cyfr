@@ -77,7 +77,7 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `listeners` | Any combination of `loopback`, `proxy`, `tunnel` (requiring 64-lowercase-hex `secret` whenever present), and `home`, each with its address or descriptor and served hostnames |
 | `trusted_proxies` | Trusted upstream proxy addresses (for `proxy` listeners only) |
 | `teller` | Path to Teller's socket (Teller's directory is never named here because `cyfrd` has no use for it) |
-| `locus` | The runtime's address and service, the file that names whom the home takes for its Locus, the secret the two know each other by, and optionally the builds and backends roles' addresses and keys; or absent (a home without Locus still opens, and refuses runs, builds, and programs) |
+| `locus` | The runtime's address and service, the file that names whom the home takes for its Locus, the one secret the two know each other by, and optionally where its builds and backends roles are; or absent (a home without Locus still opens, and refuses runs, builds, and programs) |
 | `directory`, `directory_roots`, `account_poll_ms`, `account_freshness_ms` | Account directory address, optional pinned PEM root certificates for it, and optional shorten-only poll/freshness bounds (`2–300 s`, `10–86,400 s`, `freshness >= 3 × poll`, `hosted: false`) |
 | `prism`, `seed` | Built Prism static asset directory and shipped seed entries directory |
 | `telegram_api`, `discord_api`, `discord_gateway`, `whatsapp_api`, `chat_socket_roots`, `status_fd` | Optional chat API/Gateway base URL overrides, optional PEM root certificates for the dedicated chat-socket TLS client alone (`hosted: false`), and optional status pipe descriptor number (default `5` when hosted) |
@@ -306,7 +306,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 Every change to `cyfrd` must maintain six security invariants:
 
 1. `cyfrd` runs as the home's user with zero capabilities, `no_new_privs`, a read-only root filesystem, and only `home/` and `run/` writable.
-2. Description secrets (Locus role keys, machine S3 credentials) are wrapped in `Secret<T>` as they are parsed. The description file is mode `0400`, or delivered via an inherited pipe descriptor read once to EOF (keeping `#![forbid(unsafe_code)]`; the supervisor closes its write end immediately after writing).
+2. Description secrets (the Locus secret, machine S3 credentials) are wrapped in `Secret<T>` as they are parsed. The description file is mode `0400`, or delivered via an inherited pipe descriptor read once to EOF (keeping `#![forbid(unsafe_code)]`; the supervisor closes its write end immediately after writing).
 3. No environment variable, CLI argument, header, or request alters the description. The restore bar is the sole environment variable read, and it can only refuse startup.
 4. The OS process list shows only a path or file descriptor number and nothing else.
 5. `cyfrd admin` runs locally as the home's user; it is unreachable through the API, and its socket answers that UID alone.

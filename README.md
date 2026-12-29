@@ -325,9 +325,12 @@ It comes in the image `ghcr.io/cyfrworks/cyfr-enterprise`, with the programs of 
 | `--root` | Where everything is kept. `/var/lib/cyfr-hostd` |
 | `--mode` | `behind-proxy`: your proxy on the same machine has the certificates, and forwards to `127.0.0.1:4001` with the `Host` it got. `terminate`: `cyfr-hostd` ends HTTPS itself, on port 443, with a certificate it gets for each name or with yours |
 | `--prism /usr/share/cyfr/prism`, `--seed /usr/share/cyfr/seed` | What each CYFR serves and begins with, from the image. Without them it serves no screen and begins with nothing |
-| `--locus <image>` | Gives each CYFR a Locus of its own from this image. Without it none runs reagents or programs |
+| `--locus <host>` | Where the machine's one Locus is, which every CYFR on it runs its reagents, builds and programs in. Without it none runs any |
+| `--locus-dir <folder>` | The folder that Locus and the CYFRs share. `locus` in `--root` |
 | `--replica-bucket`, `--replica-region`, `--replica-credentials` | An S3 bucket to keep a CYFR in as well, once `home replicate` says which. The last is a file only root reads, with a line `AWS_ACCESS_KEY_ID=...` and a line `AWS_SECRET_ACCESS_KEY=...`. For an S3 storage that is not AWS, add `--replica-endpoint https://...` |
 | `--most-open`, `--quiet`, `--home-memory` | How many are open at once (100), how long one is idle before it is closed (10 minutes), and the memory of each in MiB (2048) |
+
+**The machine's Locus.** `cyfr-hostd` does not run it: you do, with Docker Compose, from the files that the image has in `/usr/local/share/cyfr/locus`. Start `cyfr-hostd serve --locus 172.16.241.3` first, which makes the folder, then start the Locus as the head of `locus.compose.yml` there says. One Locus serves every CYFR of the machine, each by a credential that is made as it opens and taken away as it closes. What one CYFR runs, builds and keeps there no other can see, change or end. They share its memory and its processors.
 
 The commands, on the same machine as root:
 
