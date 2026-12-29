@@ -187,7 +187,7 @@ func (g starting) start() (*net.UnixListener, *server, int) {
 		log.Error("refusing to start: %v", err)
 		return nil, nil, ExitConfig
 	}
-	s := newServer(log, netns, rng, kernelRoutes{set: &rulesOf{log: log, at: p, st: st, lock: lock, bound: applyTimeout}})
+	s := newServer(log, netns, rng, kernelRoutes{st: st, set: &rulesOf{log: log, at: p, st: st, lock: lock, bound: applyTimeout}})
 	s.upstream = upstream
 	// A guard whose kernel cannot hold a machine's route to whole IPv4
 	// packets serves every other route, and says so in its hello. Its line
@@ -259,13 +259,19 @@ type route struct {
 	// opens carries (CONNMARK) and every reply into it must: a number is
 	// never given twice in a guard's life, so a connection of a withdrawn
 	// route whose address a later route took passes nothing into it.
-	mark      uint32
-	reach     string
-	addresses []string
-	netns     *os.File
-	udp       *os.File
-	tcp       *os.File
-	names     *names
+	mark  uint32
+	reach string
+	// hosts are a reach of hosts' (control.go).
+	hosts []Host
+	netns *os.File
+	udp   *os.File
+	tcp   *os.File
+	names *names
+	// splice passes the connections sent to the route's listener, on
+	// listenPort of its guard's end: a route of reach hosts has one, and a
+	// machine's under every reach (listens).
+	splice     *splice
+	listenPort int
 	// port and private are a role's: the port forwarded into its space,
 	// which no other route holds while this one stands.
 	port    int
@@ -283,7 +289,8 @@ type route struct {
 	// route may hold.
 	sockets [2]uint64
 	// conn is the connection that made it; answered the names its names
-	// answered, read as they stopped; failedAt when its withdrawal first
+	// answered, and passed and refused the connections its listener passed
+	// and refused, read as they stopped; failedAt when its withdrawal first
 	// failed, zero while none has; gone once its withdrawal is complete,
 	// after which no step acts on it again. A route is its own: its mark
 	// is its identity, never given twice, and a step names the route,
@@ -291,15 +298,20 @@ type route struct {
 	// one is gone.
 	conn     uint64
 	answered uint64
+	passed   uint64
+	refused  uint64
 	failedAt time.Time
 	gone     bool
 }
 
+// listens is whether r has a listener of its own.
+func (r *route) listens() bool { return r.reach == ReachHosts || r.machine }
+
 // routeMaker makes and removes the parts of a route: kernelRoutes in
 // production.
 type routeMaker interface {
-	// pair makes the veth pair, both ends' addresses and links and the
-	// space's default route.
+	// pair makes the veth pair, both ends' addresses and links, the space's
+	// default route and, where the route has one, its listener.
 	pair(r *route) error
 	// rules installs the route's rules.
 	rules(r *route) error
@@ -308,7 +320,7 @@ type routeMaker interface {
 	// unrules removes the route's rules.
 	unrules(r *route) error
 	// change replaces a machine's route's reach, old's, with next's: next
-	// is old with another reach and addresses.
+	// is old with another reach and hosts.
 	change(old, next *route) error
 }
 
@@ -319,10 +331,30 @@ type ruleSet interface {
 	change(old, next *route) error
 }
 
-// kernelRoutes makes routes in the kernel, the rules through set.
-type kernelRoutes struct{ set ruleSet }
+// kernelRoutes makes routes in the kernel, the rules through set, which are
+// made of the static rules st.
+type kernelRoutes struct {
+	set ruleSet
+	st  static
+}
 
 func (k kernelRoutes) pair(r *route) error {
+	if err := k.links(r); err != nil {
+		return err
+	}
+	if !r.listens() {
+		return nil
+	}
+	s, err := spliceRoute(r, hostSetOf(r, k.st))
+	if err != nil {
+		return fmt.Errorf("listening on %s: %w", outerName(r.slot), err)
+	}
+	r.splice, r.listenPort = s, s.port()
+	return nil
+}
+
+// links makes r's pair, its addresses and its routes.
+func (k kernelRoutes) links(r *route) error {
 	names := spaceNames
 	if r.machine {
 		names = MachineNames
@@ -385,7 +417,15 @@ func (k kernelRoutes) unpair(r *route) error {
 
 func (k kernelRoutes) unrules(r *route) error { return k.set.withdraw(r) }
 
-func (k kernelRoutes) change(old, next *route) error { return k.set.change(old, next) }
+// change holds the route's connections to next's hosts once its rules send
+// no other there: what next does not allow has ended when it answers.
+func (k kernelRoutes) change(old, next *route) error {
+	if err := k.set.change(old, next); err != nil {
+		return err
+	}
+	next.splice.allow(hostSetOf(next, k.st))
+	return nil
+}
 
 // server answers every connection's requests one at a time: mu is held
 // across each request's changes, whichever connection asked.
@@ -553,7 +593,7 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 			return refuse("only a machine's route changes its reach")
 		}
 		next := *r
-		next.reach, next.addresses = req.Reach, req.Addresses
+		next.reach, next.hosts = req.Reach, req.Hosts
 		if err := s.maker.change(r, &next); err != nil {
 			if !errors.Is(err, errRouteBroken) {
 				s.log.Error("control: connection %d: the reach of spawn %s's route stays as it was: %v", id, req.SpawnID, err)
@@ -572,7 +612,7 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 			return Message{Type: TypeRefused, SpawnID: req.SpawnID, Withdrawn: true,
 				Reason: "the guard could not change the route's reach, " + how + ": " + err.Error()}
 		}
-		r.reach, r.addresses = next.reach, next.addresses
+		r.reach, r.hosts = next.reach, next.hosts
 		return Message{Type: TypeChanged, SpawnID: req.SpawnID}
 	default:
 		// The lookup and every step of the withdrawal are taken under the
@@ -628,7 +668,7 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 	s.marks++
 	gateway, inner := slotAddresses(s.rng, slot)
 	r := &route{spawnID: req.SpawnID, slot: slot, gateway: gateway, inner: inner, mark: s.marks, conn: id,
-		reach: req.Reach, addresses: req.Addresses, port: port, private: private, netns: files[0], udp: files[1], tcp: files[2], sockets: sockets}
+		reach: req.Reach, hosts: req.Hosts, port: port, private: private, netns: files[0], udp: files[1], tcp: files[2], sockets: sockets}
 	if req.MachineUID != nil {
 		r.machine, r.uid, r.nl = true, *req.MachineUID, files[3]
 	}
@@ -674,7 +714,7 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 }
 
 // withdraw takes a route down, the pair first so nothing passes, then its
-// names and its rules, and frees its slot only once all of it is gone. A
+// listener with every connection it passed, its names and its rules, and frees its slot only once all of it is gone. A
 // route not wholly withdrawn keeps its slot, and so its address, and is
 // tried again (retryLoop) until it is gone or withdrawBound has passed.
 func (s *server) withdraw(r *route) error {
@@ -691,6 +731,9 @@ func (s *server) withdrawLocked(r *route) error {
 	}
 	if r.names != nil {
 		r.answered = r.names.answered.Load()
+	}
+	if r.splice != nil {
+		r.passed, r.refused = r.splice.passed.Load(), r.splice.refused.Load()
 	}
 	if err := s.undo(r); err != nil {
 		if r.failedAt.IsZero() {
@@ -710,7 +753,11 @@ func (s *server) withdrawLocked(r *route) error {
 		delete(s.ports, r.port)
 	}
 	s.taken[r.slot] = false
-	s.log.Info("control: route %s of spawn %s withdrawn; it answered %d names", outerName(r.slot), r.spawnID, r.answered)
+	what := fmt.Sprintf("it answered %d names", r.answered)
+	if r.listens() {
+		what += fmt.Sprintf(", passed %d connections by name and refused %d", r.passed, r.refused)
+	}
+	s.log.Info("control: route %s of spawn %s withdrawn; %s", outerName(r.slot), r.spawnID, what)
 	return nil
 }
 
@@ -749,6 +796,10 @@ func (s *server) retryPending() {
 // removed once: a route tried again removes only what is left of it.
 func (s *server) undo(r *route) error {
 	err := s.maker.unpair(r)
+	if r.splice != nil {
+		r.splice.stop()
+		r.splice = nil
+	}
 	if r.names != nil {
 		r.names.stop()
 		r.names = nil

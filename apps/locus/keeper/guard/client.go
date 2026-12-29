@@ -92,33 +92,17 @@ func NewClient(path, netns string, lost func(conn uint64)) *Client {
 }
 
 // Admit asks the guard for a space's route: its reach (ReachIsland, or
-// ReachHosts with exactly addrs), its network namespace and its two name
+// ReachHosts with exactly hosts), its network namespace and its two name
 // sockets. It answers the connection the route was made over once the guard
 // says admitted, and an error for a refusal, for an answer that is not one,
 // and for a connection that ended before the answer; in the last two the
 // connection's end has been handled (lost) before Admit returns.
-func (c *Client) Admit(spawnID, reach string, addrs []netip.Addr, netns, udp, tcp *os.File) (Route, error) {
-	m := Message{Type: TypeAdmit, SpawnID: spawnID, Reach: reach}
-	if err := withAddresses(&m, addrs); err != nil {
+func (c *Client) Admit(spawnID, reach string, hosts []Host, netns, udp, tcp *os.File) (Route, error) {
+	if err := checkReach(Message{Reach: reach, Hosts: hosts}); err != nil {
 		return Route{}, err
 	}
-	r, _, err := c.admit(m, netns, udp, tcp)
+	r, _, err := c.admit(Message{Type: TypeAdmit, SpawnID: spawnID, Reach: reach, Hosts: hosts}, netns, udp, tcp)
 	return r, err
-}
-
-// withAddresses sets a hosts reach's addresses on m, in their one form.
-func withAddresses(m *Message, addrs []netip.Addr) error {
-	if m.Reach != ReachHosts {
-		return nil
-	}
-	if len(addrs) == 0 || len(addrs) > MaxAddresses {
-		return fmt.Errorf("a reach of hosts names 1..%d addresses", MaxAddresses)
-	}
-	m.Addresses = make([]string, len(addrs))
-	for i, a := range addrs {
-		m.Addresses[i] = a.Unmap().WithZone("").String()
-	}
-	return nil
 }
 
 // Machine is an admitted machine's route: its connection, and the guest's
@@ -131,12 +115,12 @@ type Machine struct {
 // AdmitMachine asks the guard for a person's VM's route (control.go): the
 // VMM's uid, which will own its tap, the reach of the person's live
 // sessions together (ReachNone, ReachIsland, or ReachHosts with exactly
-// addrs), and the VMM's space's namespace, two name sockets, bound to
+// hosts), and the VMM's space's namespace, two name sockets, bound to
 // MachineNames:53, and route netlink socket. It answers as Admit does,
 // with the guest's two addresses.
-func (c *Client) AdmitMachine(spawnID string, uid int, reach string, addrs []netip.Addr, netns, udp, tcp, nl *os.File) (Machine, error) {
-	m := Message{Type: TypeAdmit, SpawnID: spawnID, Reach: reach, MachineUID: &uid}
-	if err := withAddresses(&m, addrs); err != nil {
+func (c *Client) AdmitMachine(spawnID string, uid int, reach string, hosts []Host, netns, udp, tcp, nl *os.File) (Machine, error) {
+	m := Message{Type: TypeAdmit, SpawnID: spawnID, Reach: reach, Hosts: hosts, MachineUID: &uid}
+	if err := checkReach(m); err != nil {
 		return Machine{}, err
 	}
 	number, reply, err := c.request(m, unix.UnixRights(int(netns.Fd()), int(udp.Fd()), int(tcp.Fd()), int(nl.Fd())))
@@ -163,9 +147,9 @@ var ErrRouteWithdrawn = errors.New("the guard withdrew the route")
 // ErrRouteWithdrawn, and a route whose connection has ended is not asked
 // for, ErrConnectionGone: either way the route is gone. On any other error
 // the old reach stands.
-func (c *Client) Change(spawnID string, r Route, reach string, addrs []netip.Addr) error {
-	m := Message{Type: TypeChange, SpawnID: spawnID, Reach: reach}
-	if err := withAddresses(&m, addrs); err != nil {
+func (c *Client) Change(spawnID string, r Route, reach string, hosts []Host) error {
+	m := Message{Type: TypeChange, SpawnID: spawnID, Reach: reach, Hosts: hosts}
+	if err := checkReach(m); err != nil {
 		return err
 	}
 	return c.onRoute(m, r)

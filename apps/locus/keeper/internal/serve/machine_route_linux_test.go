@@ -6,7 +6,7 @@ package serve
 import (
 	"errors"
 	"fmt"
-	"net/netip"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,7 +24,7 @@ import (
 // exactly the person's live sessions' union, or a narrowing is owed.
 
 // routeOf is what m's route allows now and its live sessions' union.
-func routeOf(k *vmKeeper, m *machine) (allows, union []netip.Addr) {
+func routeOf(k *vmKeeper, m *machine) (allows, union []guard.Host) {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
 	var live []*spawn
@@ -32,7 +32,7 @@ func routeOf(k *vmKeeper, m *machine) (allows, union []netip.Addr) {
 		live = append(live, sp)
 	}
 	_, union = unionOf(live)
-	return append([]netip.Addr(nil), m.addrs...), union
+	return slices.Clone(m.hosts), union
 }
 
 // spawnIn is the spawn of kept home home.
@@ -73,11 +73,11 @@ func TestTwoReleasesInterleavedLeaveNoReleasedSessionsHosts(t *testing.T) {
 	narrowing := !m.narrowing.IsZero()
 	k.s.mu.Unlock()
 	got, want := routeOf(k, m)
-	if !slices.Equal(got, want) || narrowing {
+	if !reflect.DeepEqual(got, want) || narrowing {
 		t.Errorf("the VM's route allows %v with one live session, whose union is %v (narrowing %t)", got, want, narrowing)
 	}
 	k.s.retryNarrowing()
-	if got, _ = routeOf(k, m); !slices.Equal(got, want) {
+	if got, _ = routeOf(k, m); !reflect.DeepEqual(got, want) {
 		t.Errorf("after a sweep the route allows %v", got)
 	}
 }
@@ -111,7 +111,7 @@ func TestConcurrentReleasesLeaveNoReleasedSessionsHosts(t *testing.T) {
 		}
 		close(start)
 		wg.Wait()
-		if got, want := routeOf(k, m); !slices.Equal(got, want) {
+		if got, want := routeOf(k, m); !reflect.DeepEqual(got, want) {
 			bad++
 			t.Logf("run %d: the route allows %v, its live session's union is %v", i, got, want)
 		}
@@ -133,7 +133,7 @@ type gatedGuard struct {
 	held, release chan struct{}
 }
 
-func (g *gatedGuard) Change(spawnID string, r guard.Route, reach string, addrs []netip.Addr) error {
+func (g *gatedGuard) Change(spawnID string, r guard.Route, reach string, hosts []guard.Host) error {
 	g.gate.Lock()
 	first := !g.gated
 	g.gated = true
@@ -142,7 +142,7 @@ func (g *gatedGuard) Change(spawnID string, r guard.Route, reach string, addrs [
 		close(g.held)
 		<-g.release
 	}
-	return g.fakeRouteGuard.Change(spawnID, r, reach, addrs)
+	return g.fakeRouteGuard.Change(spawnID, r, reach, hosts)
 }
 
 func gate(k *vmKeeper) *gatedGuard {
@@ -200,7 +200,7 @@ func TestAReleaseAsAnotherStartsLeavesTheRouteToTheLiveSession(t *testing.T) {
 		if strings.Contains(last, "203.0.113.7") && !narrowing {
 			wider++
 		}
-		if got, want := routeOf(k, m); !slices.Equal(got, want) && !narrowing {
+		if got, want := routeOf(k, m); !reflect.DeepEqual(got, want) && !narrowing {
 			t.Fatalf("try %d: the route allows %v, its live session's union is %v", i, got, want)
 		}
 	}

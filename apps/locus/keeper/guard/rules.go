@@ -43,8 +43,24 @@ package guard
 //  5. every other private address (privateV4: loopback, RFC 1918, CGNAT,
 //     the reserved and multicast ranges) is refused (CYFR_GUARD_PRIVATE);
 //  6. a route of reach `island` or `role` passes everything else, the
-//     public Internet; a route of reach `hosts` passes the addresses its
-//     keeper admitted for it and refuses every other.
+//     public Internet; a route of reach `hosts` refuses everything else.
+//
+// A route of reach `hosts` reaches its hosts through the guard itself, which
+// holds each connection to the host it asks for by name (splice_linux.go): a
+// connection to TCP port 443 of an address its keeper admitted for one of its
+// hosts is sent, before the route's chain would judge it, to the route's own
+// listener on the guard's end of its pair (DNAT, by CYFR_GUARD_TLS and the
+// route's chain CYFR_GUARD_T<slot> in the nat table), and the filter takes
+// from the route, into this namespace, only what was sent there so
+// (CYFR_GUARD_SPLICED). An address rules 3 to 5 judge is never one of them:
+// it is judged by the route's chain as any other. So no packet of such a
+// route leaves for a public address but the guard's own, on a connection
+// whose name the guard has read: any other port, UDP and an address of no
+// host's are refused by rule 6, and what is not TLS is reset by the guard. A
+// machine's route has its listener and its chain in the nat table under every
+// reach, the chain empty under any but `hosts`, so a change of its reach
+// leaves the connections it still allows. One that was passed unread, under
+// a reach of `island`, is reset once the reach is `hosts`.
 //
 // A route of reach `role` that is `private` (the role whose container sat
 // on a network of its own) is judged instead, after rules 1 and 2:
@@ -67,7 +83,8 @@ package guard
 // address inherits nothing of it. IPv6 has no route: a space holds no
 // IPv6 address and sends none, and what IPv6 arrives from a route, which
 // only a machine's guest can write, is dropped before routing, unanswered.
-// Any packet a space sends to this namespace itself is refused. A refusal
+// Any packet a space sends to this namespace itself is refused, but for a
+// connection sent to its route's listener. A refusal
 // answers the sender at once with an administratively-prohibited ICMP,
 // which it sees as EHOSTUNREACH, never a timeout: the namespace's ICMP
 // rate limit is off, so every refusal is answered. A machine's route drops
@@ -96,8 +113,11 @@ package guard
 // connection passes, and a new one is refused the metadata, the control
 // plane and the island's subnets, and every private address but the
 // namespace's loopback and the private hosts. What it sends into a space
-// is refused, the ICMP that answers a space's refused packet and a
-// connection forwarded to a role apart.
+// is refused, the ICMP that answers a space's refused packet, the reset of a
+// connection its route no longer passes and the answers of its route's
+// listener, both on a connection carrying that route's mark, and a connection
+// forwarded to a role apart. The guard's connections to the
+// hosts of a route are its own processes', and held to the same.
 //
 // The rules reach the kernel through iptables, as one command for each
 // static rule and one iptables-restore --noflush for each route's change;
@@ -127,6 +147,12 @@ const (
 	chainRoute   = "CYFR_GUARD_R"
 	chainPass    = "CYFR_GUARD_P"
 	chainRoles   = "CYFR_GUARD_ROLES"
+	// chainTLS (nat) holds each listening route's jump to its chainListen,
+	// which sends its hosts' addresses to its listener, and chainSpliced
+	// what the filter then takes of it.
+	chainTLS     = "CYFR_GUARD_TLS"
+	chainListen  = "CYFR_GUARD_T"
+	chainSpliced = "CYFR_GUARD_SPLICED"
 )
 
 const (
@@ -182,6 +208,33 @@ type static struct {
 	// CIDR, both families.
 	rng     string
 	targets []string
+	// own are the control plane's addresses, the namespace's subnets and its
+	// local addresses, which no connection is spliced to.
+	own []string
+}
+
+// splices is whether a connection to addr, an address of a host of a route
+// of reach hosts, is the guard's to splice: a public IPv4 address, none of
+// those the route's chain refuses every space or passes as a private host's.
+func (st static) splices(addr string) bool {
+	return family(addr) == 4 && len(within([]string{addr}, slices.Concat(metadataV4, privateV4, st.own, st.targets))) == 0
+}
+
+// spliced are the addresses r's connections are spliced to, each once, in
+// the order its hosts name them.
+func (st static) spliced(r *route) []string {
+	var out []string
+	if r.reach != ReachHosts {
+		return nil
+	}
+	for _, h := range r.hosts {
+		for _, a := range h.Addresses {
+			if st.splices(a) && !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
 }
 
 // staticRules are the rules the guard installs on isl, in their order, or
@@ -228,13 +281,17 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	v4("-N", chainPrivate)
 	v4("-N", chainOut)
 	v4("-N", chainIn)
+	v4("-N", chainSpliced)
 
 	// The namespace's own processes: OUTPUT.
 	v4("-A", "OUTPUT", "-j", chainOwn)
 	v6("-A", "OUTPUT", "-j", chainOwn)
-	// Into a space, nothing but the ICMP that answers its refused packets
-	// (a connection forwarded to a role is seen here on the loopback).
+	// Into a space, nothing but the ICMP that answers its refused packets,
+	// the reset that ends a connection its route no longer passes and the
+	// answers of its route's listener (a connection forwarded to a role is
+	// seen here on the loopback).
 	v4("-A", chainOwn, "-o", "sp+", "-p", "icmp", "-m", "conntrack", "--ctstate", "RELATED", "-j", "ACCEPT")
+	v4("-A", chainOwn, "-o", "sp+", "-p", "tcp", "-m", "conntrack", "--ctstate", "RELATED,DNAT", "--ctdir", "REPLY", "-j", chainIn)
 	v4("-A", chainOwn, "-o", "sp+", "-j", "REJECT", "--reject-with", reject4)
 	v6("-A", chainOwn, "-o", "sp+", "-j", "REJECT", "--reject-with", reject6)
 	v4("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
@@ -305,6 +362,8 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	// A role's reply to this namespace's own process: its route's chain
 	// judges it.
 	v4("-A", "INPUT", "-i", "sp+", "-p", "tcp", "-m", "conntrack", "--ctstate", "DNAT", "--ctdir", "REPLY", "-j", chainOut)
+	// A space's connection sent to its route's listener.
+	v4("-A", "INPUT", "-i", "sp+", "-p", "tcp", "-m", "conntrack", "--ctstate", "DNAT", "--ctdir", "ORIGINAL", "-j", chainSpliced)
 	v4("-A", "INPUT", "-i", "sp+", "-j", "REJECT", "--reject-with", reject4)
 	v6("-A", "FORWARD", "-i", "sp+", "-j", "REJECT", "--reject-with", reject6)
 	v6("-A", "FORWARD", "-o", "sp+", "-j", "REJECT", "--reject-with", reject6)
@@ -315,8 +374,10 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 		v4("-t", "nat", "-A", "PREROUTING", "-d", address+"/32", "!", "-i", "sp+", "-p", "tcp", "-j", chainRoles)
 		v4("-t", "nat", "-A", "OUTPUT", "-d", address+"/32", "-p", "tcp", "-j", chainRoles)
 	}
+	v4("-t", "nat", "-N", chainTLS)
+	v4("-t", "nat", "-A", "PREROUTING", "-i", "sp+", "-p", "tcp", "--dport", strconv.Itoa(tlsPort), "-j", chainTLS)
 	v4("-t", "nat", "-A", "POSTROUTING", "-s", rng, "!", "-o", "sp+", "-j", "MASQUERADE")
-	return static{rules: rules, rng: rng, targets: isl.targets}, nil
+	return static{rules: rules, rng: rng, targets: isl.targets, own: slices.Concat(planes, isl.subnets, isl.local)}, nil
 }
 
 // controlPlanes are the addresses CYFR_GUARD_CONTROL_PLANE's value names, or
@@ -599,8 +660,8 @@ func sortedOnce(list []string) []string {
 }
 
 // routeRules are the iptables-restore lines that install r's route: its
-// two chains, the jumps to them and a role's forwarding, with what it
-// takes of the static rules st.
+// two chains, the jumps to them, what is sent to its listener and a role's
+// forwarding, with what it takes of the static rules st.
 func routeRules(r *route, st static) string {
 	slot := strconv.Itoa(r.slot)
 	iface := outerName(r.slot)
@@ -628,6 +689,11 @@ func routeRules(r *route, st static) string {
 	if port != "" {
 		line("-A %s -o %s -p tcp --dport %s -m conntrack --ctstate DNAT --ctdir ORIGINAL -m connmark --mark %s -j ACCEPT", chainIn, iface, port, mark)
 	}
+	// What was sent to the route's listener, which takes the route's mark as
+	// a connection that passes does. Written in the order iptables lists it.
+	if r.listens() {
+		line("-A %s -s %s/32 -d %s/32 -i %s -p tcp -m tcp --dport %d -j %s", chainSpliced, inner, r.gateway, iface, r.listenPort, pc)
+	}
 	line("COMMIT")
 	// A machine's guest can write any source on its tap: a packet from the
 	// route with any but its own is dropped before routing and the
@@ -642,6 +708,25 @@ func routeRules(r *route, st static) string {
 		line("-A %s -p tcp --dport %s -m comment --comment %s -j CONNMARK --set-mark %s", chainRoles, port, iface, mark)
 		line("-A %s -p tcp --dport %s -m comment --comment %s -j DNAT --to-destination %s:%s", chainRoles, port, iface, inner, port)
 		line("COMMIT")
+	}
+	if r.listens() {
+		line("*nat")
+		b.WriteString(listenChain(r, st))
+		line("-A %s -s %s/32 -i %s -j %s", chainTLS, inner, iface, chainListen+slot)
+		line("COMMIT")
+	}
+	return b.String()
+}
+
+// listenChain is the lines that make r's chain in the nat table, which sends
+// each address its connections are spliced to to its listener: declaring it
+// flushes it.
+func listenChain(r *route, st static) string {
+	lc := chainListen + strconv.Itoa(r.slot)
+	var b strings.Builder
+	fmt.Fprintf(&b, ":%s - [0:0]\n", lc)
+	for _, a := range st.spliced(r) {
+		fmt.Fprintf(&b, "-A %s -d %s/32 -p tcp -j DNAT --to-destination %s:%d\n", lc, a, r.gateway, r.listenPort)
 	}
 	return b.String()
 }
@@ -678,10 +763,10 @@ func routeChain(r *route, st static) string {
 		}
 		line("-A %s -j %s", rc, chainPrivate)
 		if r.reach == ReachHosts {
-			for _, a := range r.addresses {
-				if family(a) == 4 {
-					line("-A %s -d %s/32 -j %s", rc, a, pc)
-				}
+			// What a machine's route passed unread under another reach ends
+			// now, and its program is told so.
+			if r.machine {
+				line("-A %s -p tcp -m conntrack --ctstate ESTABLISHED -j REJECT --reject-with tcp-reset", rc)
 			}
 			line("-A %s -j REJECT --reject-with %s", rc, reject4)
 		} else {
@@ -691,21 +776,24 @@ func routeChain(r *route, st static) string {
 	return b.String()
 }
 
-// changeRules are the iptables-restore lines that replace r's route chain
-// with its reach's in one commit: declaring the chain flushes it, so the
-// chain holds the old lines or the new ones and never neither.
+// changeRules are the iptables-restore lines that replace a machine's route
+// chain and the one that sends to its listener with its reach's. Each is one
+// commit, its table's: declaring a chain flushes it, so a chain holds the old
+// lines or the new ones and never neither.
 func changeRules(r *route, st static) string {
-	return "*filter\n:" + chainRoute + strconv.Itoa(r.slot) + " - [0:0]\n" + routeChain(r, st) + "COMMIT\n"
+	return "*nat\n" + listenChain(r, st) + "COMMIT\n*filter\n:" + chainRoute + strconv.Itoa(r.slot) + " - [0:0]\n" + routeChain(r, st) + "COMMIT\n"
 }
 
 // installed is what the kernel lists of the route chains and jumps: each
 // table's or chain's `iptables -S` text.
 type installed struct {
-	// r and p are the route's own chains, each "" where it is absent.
-	r, p string
-	// out, in and roles are the chains every route's jumps are in, and raw
-	// the raw table's PREROUTING, which holds a machine's source's line.
-	out, in, roles, raw string
+	// r, p and listen are the route's own chains, each "" where it is
+	// absent, as listen is of a route with no listener.
+	r, p, listen string
+	// out, in, spliced, roles and tls are the chains every route's jumps are
+	// in, and raw the raw table's PREROUTING, which holds a machine's
+	// source's line.
+	out, in, spliced, roles, tls, raw string
 }
 
 // sourceLine is a machine's route's line in the raw table, which drops
@@ -721,8 +809,14 @@ func sourceLine(iface, inner string) string {
 // their route's interface the first group.
 var sourceLines = regexp.MustCompile(`^-A PREROUTING ! -s [0-9.]+/32 -i (sp[0-9]+) -j DROP$`)
 
+// natLine is whether l, a line of a jump chain, is of the nat table.
+func natLine(l string) bool {
+	return strings.HasPrefix(l, "-A "+chainRoles+" ") || strings.HasPrefix(l, "-A "+chainTLS+" ")
+}
+
 // routeLines are the lines of the jump chains that are iface's: its jump
-// out, its replies and a role's forwarding, in that order, and a machine's
+// out, its replies, what is sent to its listener, a role's forwarding and
+// the jump that sends to its listener, in that order, and a machine's
 // raw-table line.
 func routeLines(iface string, k installed) []string {
 	var lines []string
@@ -736,7 +830,10 @@ func routeLines(iface string, k installed) []string {
 	all := func(string) bool { return true }
 	pick(k.out, "-A "+chainOut+" -i "+iface+" ", all)
 	pick(k.in, "-A "+chainIn+" -o "+iface+" ", all)
+	from := func(l string) bool { return strings.Contains(l, " -i "+iface+" ") }
+	pick(k.spliced, "-A "+chainSpliced+" ", from)
 	pick(k.roles, "-A "+chainRoles+" ", func(l string) bool { return strings.Contains(l, " --comment "+iface+" -j ") })
+	pick(k.tls, "-A "+chainTLS+" ", from)
 	pick(k.raw, "-A PREROUTING ", func(l string) bool {
 		m := sourceLines.FindStringSubmatch(l)
 		return m != nil && m[1] == iface
@@ -745,12 +842,15 @@ func routeLines(iface string, k installed) []string {
 }
 
 // routeText is what the kernel holds of the route whose guard's end is
-// iface: its two chains, the jumps to them and a role's forwarding, as
-// iptables lists them. It is the route's record.
+// iface: its chains, the jumps to them, what its listener takes and a role's
+// forwarding, as iptables lists them. It is the route's record.
 func routeText(iface string, k installed) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimRight(k.r, "\n") + "\n")
 	b.WriteString(strings.TrimRight(k.p, "\n") + "\n")
+	if k.listen != "" {
+		b.WriteString(strings.TrimRight(k.listen, "\n") + "\n")
+	}
 	for _, l := range routeLines(iface, k) {
 		b.WriteString(l + "\n")
 	}
@@ -759,7 +859,7 @@ func routeText(iface string, k installed) string {
 
 // removal is the iptables-restore lines that remove every chain and jump
 // of the route whose guard's end is iface and a role's forwarding, the
-// forwarding first; a chain k does not hold is not named.
+// nat table's first; a chain k does not hold is not named.
 func removal(iface string, k installed) string {
 	slot := strings.TrimPrefix(iface, "sp")
 	var b strings.Builder
@@ -777,13 +877,16 @@ func removal(iface string, k installed) string {
 	}
 	b.WriteString("*nat\n")
 	for _, l := range lines {
-		if strings.HasPrefix(l, "-A "+chainRoles+" ") {
+		if natLine(l) {
 			b.WriteString("-D " + l[3:] + "\n")
 		}
 	}
+	if k.listen != "" {
+		b.WriteString("-F " + chainListen + slot + "\n-X " + chainListen + slot + "\n")
+	}
 	b.WriteString("COMMIT\n*filter\n")
 	for _, l := range lines {
-		if !strings.HasPrefix(l, "-A "+chainRoles+" ") && !raw(l) {
+		if !natLine(l) && !raw(l) {
 			b.WriteString("-D " + l[3:] + "\n")
 		}
 	}
@@ -802,11 +905,15 @@ func removal(iface string, k installed) string {
 	return b.String()
 }
 
+// routeChains are the names of the chains each route has of its own, less
+// its slot.
+const routeChains = chainRoute + `|` + chainPass + `|` + chainListen
+
 var (
 	// digestDropped are the lines of a save the digest leaves out: its
 	// comments, the routes' chains and the rules of the chains every
 	// route's jumps are in.
-	digestDropped = regexp.MustCompile(`^(#|:(` + chainRoute + `|` + chainPass + `)[0-9]+ |-A (` + chainRoute + `|` + chainPass + `)[0-9]+ |-A (` + chainOut + `|` + chainIn + `|` + chainRoles + `) |-A PREROUTING ! -s [0-9.]+/32 -i sp[0-9]+ -j DROP$)`)
+	digestDropped = regexp.MustCompile(`^(#|:(` + routeChains + `)[0-9]+ |-A (` + routeChains + `)[0-9]+ |-A (` + chainOut + `|` + chainIn + `|` + chainSpliced + `|` + chainRoles + `|` + chainTLS + `) |-A PREROUTING ! -s [0-9.]+/32 -i sp[0-9]+ -j DROP$)`)
 	// counters are the packet and byte counters a save prints beside a
 	// built-in chain's policy.
 	counters = regexp.MustCompile(` \[[0-9]+:[0-9]+\]$`)
@@ -842,24 +949,23 @@ func digest(v4, v6, nat string) string {
 }
 
 var (
-	listedChain = regexp.MustCompile(`^-N (` + chainRoute + `|` + chainPass + `)([0-9]+)$`)
+	listedChain = regexp.MustCompile(`^-N (` + routeChains + `)([0-9]+)$`)
 	listedJump  = []*regexp.Regexp{
 		regexp.MustCompile(`^-A ` + chainOut + ` -i (sp[0-9]+) `),
 		regexp.MustCompile(`^-A ` + chainIn + ` -o (sp[0-9]+) `),
 		regexp.MustCompile(`^-A ` + chainRoles + ` .* --comment (sp[0-9]+) -j `),
+		regexp.MustCompile(`^-A (?:` + chainSpliced + `|` + chainTLS + `) .*-i (sp[0-9]+) `),
 	}
 )
 
 // routesListed are the routes the kernel holds a chain of, by guard's end,
 // and those it holds a jump or a role's forwarding of, from the filter
-// table's `iptables -S` and the roles' chain's, each sorted, each once.
-func routesListed(filter, roles string) (chains, jumps []string) {
-	for _, l := range strings.Split(filter, "\n") {
+// table's `iptables -S` and the nat table's, each sorted, each once.
+func routesListed(filter, nat string) (chains, jumps []string) {
+	for _, l := range strings.Split(filter+"\n"+nat, "\n") {
 		if m := listedChain.FindStringSubmatch(l); m != nil {
 			chains = append(chains, "sp"+m[2])
 		}
-	}
-	for _, l := range strings.Split(filter+"\n"+roles, "\n") {
 		for _, re := range listedJump {
 			if m := re.FindStringSubmatch(l); m != nil {
 				jumps = append(jumps, m[1])

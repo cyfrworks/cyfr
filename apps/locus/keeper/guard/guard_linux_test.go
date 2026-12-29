@@ -40,7 +40,9 @@ func standInTools(t *testing.T) {
 "-w 5 -S") echo '-P INPUT ACCEPT' ;;
 "-w 5 -S CYFR_GUARD_ROUTES") echo '-N CYFR_GUARD_ROUTES' ;;
 "-w 5 -S CYFR_GUARD_REPLIES") echo '-N CYFR_GUARD_REPLIES' ;;
+"-w 5 -S CYFR_GUARD_SPLICED") echo '-N CYFR_GUARD_SPLICED' ;;
 "-w 5 -t nat -S CYFR_GUARD_ROLES") echo '-N CYFR_GUARD_ROLES' ;;
+"-w 5 -t nat -S CYFR_GUARD_TLS") echo '-N CYFR_GUARD_TLS' ;;
 "-w 5 -S CYFR_GUARD_R"[0-9]*|"-w 5 -S CYFR_GUARD_P"[0-9]*) echo "-N $4" ;;
 esac`,
 		"ip6tables":        "",
@@ -439,7 +441,7 @@ func TestARouteChangeWaitsForTheLockOnlyWithinItsBound(t *testing.T) {
 		}
 	})
 	admit := func(id string) []byte {
-		return []byte(fmt.Sprintf(`{"v":4,"type":"admit","spawn_id":%q,"reach":"island"}`, id))
+		return []byte(fmt.Sprintf(`{"v":5,"type":"admit","spawn_id":%q,"reach":"island"}`, id))
 	}
 	for _, id := range []string{"00000000000000000000000000000001", "00000000000000000000000000000002"} {
 		began := time.Now()
@@ -561,11 +563,12 @@ func TestALockWaitEndsOnlyWithItsContext(t *testing.T) {
 	}
 }
 
-// A machine's change sends its new route chain alone, one commit, and
-// records it. One the kernel refused leaves the old chain and its record;
-// one taken but not recorded puts the old chain back; and one that cannot
-// put it back either is errRouteBroken, the route in no known state.
-func TestAMachinesChangeIsOneCommitOrTheOldChainStands(t *testing.T) {
+// A machine's change sends its two new chains alone, each its table's one
+// commit, and records them. One the kernel refused, which may have taken the
+// first table's, and one taken but not recorded put the old chains back and
+// leave the old record; and one that cannot put them back either is
+// errRouteBroken, the route in no known state.
+func TestAMachinesChangeIsWholeOrTheOldChainsStand(t *testing.T) {
 	standInTools(t)
 	tools := t.TempDir()
 	sent := filepath.Join(tools, "sent")
@@ -604,7 +607,7 @@ func TestAMachinesChangeIsOneCommitOrTheOldChainStands(t *testing.T) {
 	old := aRoute(ReachNone)
 	old.machine, old.uid = true, 30201
 	next := *old
-	next.reach, next.addresses = ReachHosts, []string{"1.2.3.4"}
+	next.reach, next.hosts = ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4"}}}
 
 	if err := k.change(old, &next); err != nil {
 		t.Fatalf("the change: %v", err)
@@ -620,8 +623,8 @@ func TestAMachinesChangeIsOneCommitOrTheOldChainStands(t *testing.T) {
 	if err := k.change(&next, old); err == nil || errors.Is(err, errRouteBroken) {
 		t.Fatalf("a change the kernel refused answered %v", err)
 	}
-	if !exists(sent+".1") || exists(sent+".2") {
-		t.Fatal("a change the kernel refused was followed by another restore")
+	if read(2) != changeRules(&next, st) || exists(sent+".3") {
+		t.Fatalf("a change the kernel refused did not put the old chains back once:\n%s", read(2))
 	}
 
 	// A record that cannot be written: the old chain goes back.
@@ -635,13 +638,13 @@ func TestAMachinesChangeIsOneCommitOrTheOldChainStands(t *testing.T) {
 	if err := k.change(&next, old); err == nil || errors.Is(err, errRouteBroken) {
 		t.Fatalf("a change not recorded answered %v", err)
 	}
-	if read(2) != changeRules(old, st) || read(3) != changeRules(&next, st) {
-		t.Fatalf("a change not recorded did not put the old chain back:\n%s\nthen\n%s", read(2), read(3))
+	if read(3) != changeRules(old, st) || read(4) != changeRules(&next, st) {
+		t.Fatalf("a change not recorded did not put the old chains back:\n%s\nthen\n%s", read(3), read(4))
 	}
 	if got, err := os.ReadFile(p.routes()); err != nil || len(got) != 0 {
 		t.Fatalf("a change not recorded touched the record: %q %v", got, err)
 	}
-	refuse("5")
+	refuse("6")
 	if err := k.change(&next, old); !errors.Is(err, errRouteBroken) {
 		t.Fatalf("a change neither recorded nor put back answered %v", err)
 	}
@@ -661,16 +664,16 @@ func TestAMachinesChangeIsOneCommitOrTheOldChainStands(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	slow("6")
+	slow("7")
 	k.bound = 300 * time.Millisecond
 	err = k.change(old, &next)
 	if err == nil || errors.Is(err, errRouteBroken) || !strings.Contains(err.Error(), "its old reach is put back") {
 		t.Fatalf("a change past its bound answered %v", err)
 	}
-	if read(7) != changeRules(old, st) {
-		t.Fatalf("a change past its bound put back:\n%s", read(7))
+	if read(8) != changeRules(old, st) {
+		t.Fatalf("a change past its bound put back:\n%s", read(8))
 	}
-	slow("8", "9")
+	slow("9", "10")
 	if err := k.change(old, &next); !errors.Is(err, errRouteBroken) {
 		t.Fatalf("a change past its bound whose put-back outlived its own answered %v", err)
 	}
