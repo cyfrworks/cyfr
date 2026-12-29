@@ -72,7 +72,7 @@ func TestUpRefusesAnIncoherentEnvBeforeAnythingStarts(t *testing.T) {
 // with, read from the services' logs through the engine, rather than a bare
 // failed start; a log that holds no refusal leaves the start's own failure.
 func TestUpSurfacesTheBootRefusal(t *testing.T) {
-	const refused = "cyfrd: the description: locus: host_api and host_bind name two addresses"
+	const refused = "cyfrd: the description: locus: address is no host and port"
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("up.exit", "1")
 	s.answer("logs.out", "starting\ncyfrd: an earlier start's refusal\nstarting\n"+refused+"\n")

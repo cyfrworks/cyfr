@@ -8,9 +8,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
 	"errors"
@@ -94,35 +92,15 @@ const (
 	backendsKeyVar = "CYFR_LOCUS_BACKENDS_KEY"
 	workerRootVar  = "CYFR_LOCUS_RUNTIME_ROOT"
 	serviceIDVar   = "LOCUS_RUNTIME_SERVICE_ID"
-	serviceKeyVar  = "LOCUS_RUNTIME_KEY"
 	buildsKeyVar   = "CYFR_LOCUS_BUILDS_KEY"
-
-	// The runtime role's id when .env names none: docker-compose.yml's
-	// default for both LOCUS_RUNTIME_SERVICE_ID and the entry of CYFR_LOCUS_RUNTIME_WORKERS.
-	defaultServiceID = "wrk_locus"
 )
 
 // serviceIDPattern is the service id grammar the runtime role accepts.
 var serviceIDPattern = regexp.MustCompile(`^wrk_[A-Za-z0-9_-]{1,64}$`)
 
-// decodeHexKey is a key as text spells it: exactly 64 hexadecimal digits,
-// in either case, for 32 bytes.
-func decodeHexKey(text string) ([]byte, bool) {
-	if len(text) != 64 {
-		return nil, false
-	}
-	b, err := hex.DecodeString(text)
-	return b, err == nil
-}
-
-// workerKey is the key of the worker service `serviceID`
-// (contracts/vectors/worker_auth.json, keys.worker_hex): HMAC-SHA256 keyed by the root over its label and the service
-// id, one per line.
-func workerKey(root []byte, serviceID string) []byte {
-	mac := hmac.New(sha256.New, root)
-	mac.Write([]byte("cyfr-locus/v1/runtime\n" + serviceID))
-	return mac.Sum(nil)
-}
+// hexKey is a key as text spells it: exactly 64 hexadecimal digits, in either
+// case, for 32 bytes.
+var hexKey = regexp.MustCompile(`^[0-9A-Fa-f]{64}$`)
 
 // envChange names a setting cyfr up wrote into .env. It never carries
 // the value.
@@ -159,39 +137,19 @@ func (k *envKeys) mint(key string, generate func() (string, error)) error {
 	return nil
 }
 
-// runtimePair adds the runtime root and the runtime role's key: both where
-// .env has neither, the key derived from the root where it has the root
-// alone. A malformed root or service id, and a service key that does not
-// derive from the root beside it, are refused.
-func (k *envKeys) runtimePair(values map[string]string) error {
-	serviceID := values[serviceIDVar]
-	if serviceID == "" {
-		serviceID = defaultServiceID
-	} else if !serviceIDPattern.MatchString(serviceID) {
-		return refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so no key can be derived for it: fix the id (and the matching entry of CYFR_LOCUS_RUNTIME_WORKERS) and run cyfr up again.", serviceIDVar, serviceID)
+// runtime adds the root by which CYFR and Locus's runtime know each other
+// where .env has none, and refuses a malformed one, and a service id that is
+// none.
+func (k *envKeys) runtime(values map[string]string) error {
+	if id := values[serviceIDVar]; id != "" && !serviceIDPattern.MatchString(id) {
+		return refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so Locus's runtime role would not start by it: fix the id and run cyfr up again.", serviceIDVar, id)
 	}
-	rootText, serviceKeyText := values[workerRootVar], values[serviceKeyVar]
-	root, rootOK := decodeHexKey(rootText)
-	switch {
-	case rootText != "" && !rootOK:
-		return refuseEnv("%s in .env is not 64 hexadecimal digits, so no service key can be derived from it: replace it with `openssl rand -hex 32` and remove %s, or remove both, and run cyfr up again.", workerRootVar, serviceKeyVar)
-	case rootText == "" && serviceKeyText != "":
-		return refuseEnv("%s is set in .env but %s, the root it is derived from, is not: set %s to the root that key was derived from, or remove %s so cyfr up mints both.", serviceKeyVar, workerRootVar, workerRootVar, serviceKeyVar)
-	case rootText == "":
-		minted, err := generateHexKey()
-		if err != nil {
-			return fmt.Errorf("generate %s: %w", workerRootVar, err)
-		}
-		k.set(workerRootVar, minted)
-		root, _ = decodeHexKey(minted)
-		fallthrough
-	case serviceKeyText == "":
-		k.set(serviceKeyVar, hex.EncodeToString(workerKey(root, serviceID)))
-	default:
-		key, keyOK := decodeHexKey(serviceKeyText)
-		if !keyOK || !hmac.Equal(key, workerKey(root, serviceID)) {
-			return refuseEnv("%s in .env is not the key %s derives for %s %s, so cyfr and Locus's runtime role could not authenticate each other: remove %s and run cyfr up again to derive it, or set %s to the root it was derived from.", serviceKeyVar, workerRootVar, serviceIDVar, serviceID, serviceKeyVar, workerRootVar)
-		}
+	root := values[workerRootVar]
+	if root == "" {
+		return k.mint(workerRootVar, generateHexKey)
+	}
+	if !hexKey.MatchString(root) {
+		return refuseEnv("%s in .env is not 64 hexadecimal digits, so CYFR and its Locus could not know each other by it: replace it with `openssl rand -hex 32`, or remove it, and run cyfr up again.", workerRootVar)
 	}
 	return nil
 }

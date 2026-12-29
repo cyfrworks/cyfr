@@ -253,6 +253,58 @@ func removeAfter(t *testing.T, dir, name string) {
 	})
 }
 
+// In a real container, as cyfrd's own user, the description of another
+// release's home is read and given back to the byte, and nothing is made for a
+// Locus that reads no file of its homes.
+func TestRealAnotherReleasesHomeIsToldWhatItWas(t *testing.T) {
+	requireCompose(t)
+	requireDocker(t)
+	compose := standIn(givenEnv)
+	dials := "      - ./data/locus/public:" + identitiesFolder + ":ro\n"
+	if strings.Count(compose, dials) != 1 {
+		t.Fatalf("the stand-in gives cyfrd nothing at %s", identitiesFolder)
+	}
+	dir, name := boxProject(t, strings.Replace(compose, dials, "", 1), standInEnv)
+	e, err := Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := e.docker.(*systemDocker)
+	sys.watchdog, sys.environ = []string{exeOrSkip(t), "-access.watchdog"}, func() []string { return childEnv() }
+	unlock, err := e.Lock("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	root := func(script string) string {
+		t.Helper()
+		out, err := exec.Command("docker", "run", "--rm", "--name", name+"-root", "--network", "none", "--mount", "type=bind,source="+dir+",target=/home-of-a-test", "busybox:latest", "sh", "-ec", "cd /home-of-a-test\n"+script).Output()
+		if err != nil {
+			t.Fatalf("%s: %v", script, err)
+		}
+		return string(out)
+	}
+	if _, err := e.PlaceHome(bg); err == nil || !strings.Contains(err.Error(), "docker-compose.yml is another release's") {
+		t.Fatalf("a home that was told nothing answered %v", err)
+	}
+	root(`install -d -m 0711 data && install -d -m 0700 -o 10001 -g 10001 data/home
+printf '{"version":1,"locus":{"worker":"http://locus:4200"}}' >data/home/home.json
+chown 10001:10001 data/home/home.json && chmod 0400 data/home/home.json`)
+	if _, err := e.PlaceHome(bg); err != nil {
+		t.Fatal(err)
+	}
+	first := root("cat data/home/home.json; ls data")
+	if !strings.Contains(first, `"home_id":"`+testInstance+`"`) || !strings.Contains(first, `,"locus":{"worker":"http://locus:4200"}}`) || strings.Contains(first, "locus\n") {
+		t.Errorf("it is told, beside what data/ has:\n%s", first)
+	}
+	if _, err := e.PlaceHome(bg); err != nil {
+		t.Fatal(err)
+	}
+	if again := root("cat data/home/home.json; ls data"); again != first {
+		t.Errorf("told again it is\n%s\nand was\n%s", again, first)
+	}
+}
+
 // proxiedEnv is .env.example's .env reached through the person's own proxy at
 // cyfr.example.com, of which hops are trusted.
 func proxiedEnv(t *testing.T, hops int) []byte {

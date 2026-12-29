@@ -2037,6 +2037,47 @@ func TestUpdateRecoveryWhoseStartFailsSaysTheBuildsStayStopped(t *testing.T) {
 	}
 }
 
+// Wherever an update fails before its switch is done, the one start that
+// follows is of the old stack as it stood: its docker-compose.yml, by which its
+// home is told what its own release's cyfr told it
+// (TestAnotherReleasesHomeIsToldWhatItWas), and its .env, a setting the new
+// release retires with it.
+func TestTheOldStackStartsAgainUnderItsOwnFiles(t *testing.T) {
+	signalled := func(at string) func(t *testing.T, s *updateScenario) context.Context {
+		return func(t *testing.T, s *updateScenario) context.Context {
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+			t.Cleanup(stop)
+			s.signalDuring(ctx, at)
+			return ctx
+		}
+	}
+	failing := func(fail func(s *updateScenario)) func(t *testing.T, s *updateScenario) context.Context {
+		return func(t *testing.T, s *updateScenario) context.Context { fail(s); return context.Background() }
+	}
+	for name, breaks := range map[string]func(t *testing.T, s *updateScenario) context.Context{
+		"the stop":     signalled("stop-cyfrd"),
+		"the roster":   signalled("eval"),
+		"the snapshot": signalled("link-volume"),
+		"the record of the stop": failing(func(s *updateScenario) {
+			s.engine.releaseErr = errors.New("access: remove journal.json: input/output error")
+		}),
+		"the scaffold": failing(func(s *updateScenario) { s.scaffoldFail = "wit/cyfr/added.wit" }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.examples = map[string]string{"0.8.0": "LOCUS_RETIRED=\n", "0.9.0": "LOCUS_ADDED=\n"}
+			s.edit(".env", scenarioEnv+"LOCUS_RETIRED=secret-value\n")
+			before := readStackFiles(s.project)
+			if out, err := s.run(breaks(t, s)); err == nil || !strings.Contains(err.Error(), "The old stack was started again") {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			if len(s.engine.under) != 1 || s.engine.under[0] != before {
+				t.Errorf("%d starts, under %+v, want one under %+v", len(s.engine.under), s.engine.under, before)
+			}
+		})
+	}
+}
+
 // Once the switch begins it is never cut short: a signal during the start
 // lets the start finish, so the stack is not left half-switched, and the
 // update reports the interrupt beside its outcome.

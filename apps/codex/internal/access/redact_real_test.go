@@ -7,6 +7,7 @@ package access
 
 import (
 	"crypto/rand"
+	"encoding/base32"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -58,8 +59,8 @@ func TestRealComposeDiagnosticNamesNoFileAnEnvValueNames(t *testing.T) {
 	requireCompose(t)
 	const secret = "review-secret-as-env-filename"
 	e := realProject(t, t.TempDir(), map[string]string{
-		".env":        standInEnv + "LOCUS_RUNTIME_KEY=" + secret + "\n",
-		"compose.yml": standIn("    env_file:\n      - .env\n      - ${LOCUS_RUNTIME_KEY}\n"),
+		".env":        standInEnv + "CYFR_LOCUS_BUILDS_KEY=" + secret + "\n",
+		"compose.yml": standIn("    env_file:\n      - .env\n      - ${CYFR_LOCUS_BUILDS_KEY}\n"),
 		secret:        "BROKEN! sentinel =value\n",
 	})
 	err := e.CheckStack(bg)
@@ -107,8 +108,8 @@ func TestRealComposeConversionDiagnosticCarriesNoEnvValue(t *testing.T) {
 	requireCompose(t)
 	const secret = "review-secret-that-must-stay-private"
 	e := realProject(t, t.TempDir(), map[string]string{
-		".env":        standInEnv + "LOCUS_RUNTIME_KEY=" + secret + "\n",
-		"compose.yml": standIn(givenEnv + "    deploy:\n      resources:\n        limits:\n          cpus: ${LOCUS_RUNTIME_KEY}\n"),
+		".env":        standInEnv + "CYFR_LOCUS_BUILDS_KEY=" + secret + "\n",
+		"compose.yml": standIn(givenEnv + "    deploy:\n      resources:\n        limits:\n          cpus: ${CYFR_LOCUS_BUILDS_KEY}\n"),
 	})
 	err := e.CheckStack(bg)
 	if err == nil {
@@ -277,11 +278,23 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		secrets[key] = value
 		tokens = append(tokens, tok)
 	}
+	// A start reads the form of these two before it writes them.
+	formed := map[string]func([]byte) string{
+		InstanceVar: func(b []byte) string { return strings.ToLower(base32.StdEncoding.EncodeToString(b[:10])) },
+		runtimeVar:  hex.EncodeToString,
+	}
 	for _, m := range regexp.MustCompile(`(?m)^#?\s*([A-Z][A-Z0-9_]*)=`).FindAllStringSubmatch(string(shippedEnv(t)), -1) {
-		if !head[m[1]] {
-			tok := token()
-			plant(m[1], "sec-"+tok, tok)
+		if head[m[1]] {
+			continue
 		}
+		if form := formed[m[1]]; form != nil {
+			b := make([]byte, 32)
+			rand.Read(b)
+			plant(m[1], form(b), form(b))
+			continue
+		}
+		tok := token()
+		plant(m[1], "sec-"+tok, tok)
 	}
 	if len(secrets) < leastPlanted {
 		t.Fatalf(".env.example names only %v", secrets)
