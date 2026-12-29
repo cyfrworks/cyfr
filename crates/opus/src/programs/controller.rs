@@ -251,10 +251,9 @@ impl Opus {
         let mut under_way: BTreeMap<String, BoxFuture<'_, ()>> = BTreeMap::new();
         while !self.held.is_over() {
             for (boot, owners) in self.leases() {
-                if !under_way.contains_key(&boot) {
-                    let renews = self.renews_leases(boot.clone(), owners);
-                    under_way.insert(boot, Box::pin(renews));
-                }
+                let renews = under_way.entry(boot);
+                renews
+                    .or_insert_with_key(|boot| Box::pin(self.renews_leases(boot.clone(), owners)));
             }
             let answered = poll_fn(|cx| {
                 under_way.retain(|_, renews| renews.as_mut().poll(cx).is_pending());
