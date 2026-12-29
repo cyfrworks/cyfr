@@ -127,6 +127,9 @@ func (d *driver) open(c *client, s starting) (opened, error) {
 		return t, startFailed(c, err, brainwire.WhyUnreadable, "OpenAI Codex's account")
 	}
 	t.account, t.signedIn = accountOf(raw, refused != nil)
+	if len(d.c.Keys()) > 0 {
+		t.account, t.signedIn = brainwire.Account{Standing: brainwire.KeySet}, true
+	}
 	if len(s.roots) > 0 {
 		_, refused, err := c.answer(func(id string) []byte { return extraRootsLine(id, s.roots) })
 		if refused != nil {
@@ -153,9 +156,9 @@ func (d *driver) open(c *client, s starting) (opened, error) {
 	}
 	refused, err = c.read(func(id string) []byte {
 		if s.session != "" {
-			return threadResume(id, s.session, s.system, server, s.config, s.policy)
+			return threadResume(id, s.session, s.system, server, s.config, s.policy, d.c.Keys())
 		}
-		return threadStart(id, s.system, server, s.config, s.policy)
+		return threadStart(id, s.system, server, s.config, s.policy, d.c.Keys())
 	}, &answer)
 	if err != nil {
 		return t, startFailed(c, err, brainwire.WhyUnreadable, "OpenAI Codex's thread")

@@ -27,6 +27,7 @@ operations:
         way: { $ref: "#/$defs/Way" }
         command: { $ref: "#/$defs/Command" }
         environment: { $ref: "#/$defs/Environment" }
+        keys: { $ref: "#/$defs/Keys" }
         folder: { $ref: "#/$defs/Folder" }
         hosts: { $ref: "#/$defs/Hosts" }
     answers:
@@ -39,6 +40,7 @@ operations:
         way: Used as
         command: Command
         environment: Environment
+        keys: Provider keys
         folder: Folder
         hosts: May reach
 
@@ -66,6 +68,7 @@ operations:
         seen: { $ref: "#/$defs/Revision" }
         command: { $ref: "#/$defs/Command" }
         environment: { $ref: "#/$defs/Environment" }
+        keys: { $ref: "#/$defs/Keys" }
         folder: { $ref: "#/$defs/Folder" }
         hosts: { $ref: "#/$defs/Hosts" }
     answers:
@@ -78,6 +81,7 @@ operations:
         seen: Changed from
         command: Command
         environment: Environment
+        keys: Provider keys
         folder: Folder
         hosts: May reach
 
@@ -257,6 +261,27 @@ $defs:
             additionalProperties: false
             required: [credential]
             properties: { credential: { $ref: "#/$defs/Shown" } }
+  # The keys it asks its providers with. CYFR attaches each to what the program
+  # asks that one provider, and the program is shown none of them: a credential
+  # that may never be shown to code is one to give here. For a program your Aqua
+  # thinks with alone.
+  Keys:
+    type: array
+    maxItems: 3
+    items: { $ref: "#/$defs/Key" }
+  # Another is another way to ask, and to attach a key.
+  Provider: { type: string, enum: [anthropic, openai, xai] }
+  Key:
+    type: object
+    additionalProperties: false
+    required: [provider, url, entry]
+    properties:
+      provider: { $ref: "#/$defs/Provider" }
+      # The provider's base address, as the program itself would be told it. The
+      # key goes there and below it, where the credential may go too.
+      url: { type: string, minLength: 9, maxLength: 200 }
+      # A key or an account of your vault.
+      entry: { $ref: "#/$defs/EntryId" }
   Shown:
     type: object
     additionalProperties: false
@@ -280,7 +305,7 @@ $defs:
   Program:
     type: object
     additionalProperties: false
-    required: [program, way, revision, command, folder, environment, hosts, sessions, ended]
+    required: [program, way, revision, command, folder, environment, keys, hosts, sessions, ended]
     properties:
       program: { $ref: "#/$defs/Name" }
       way: { $ref: "#/$defs/Way" }
@@ -292,6 +317,11 @@ $defs:
         type: array
         maxItems: 14
         items: { type: string, minLength: 1, maxLength: 64 }
+      # The providers it has a key for.
+      keys:
+        type: array
+        maxItems: 3
+        items: { $ref: "#/$defs/Provider" }
       hosts: { $ref: "#/$defs/Hosts" }
       # Each that goes on, the last opened first.
       sessions:

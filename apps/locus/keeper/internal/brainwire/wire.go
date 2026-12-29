@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 20, a driver's side, for
+// Package brainwire is the brain wire, version 21, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // contracts/vectors/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -11,14 +11,16 @@
 // harness's process, the loop that serves the wire (serve.go), the
 // terminal on which a driver runs its harness, what a program that waits
 // for its next work leaves running and begins by itself (rest.go), the program's version,
-// floor, install and update (program.go), how it stands (status.go), and
-// its sign-in (signin.go).
+// floor, install and update (program.go), how it stands (status.go), its
+// sign-in (signin.go), and the providers' keys it has no more of than a way to
+// ask with them (keys.go).
 package brainwire
 
 import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,10 +29,12 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
 )
 
 const (
-	Version      = 20
+	Version      = 21
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -42,6 +46,16 @@ const (
 	// MaxOptions bounds a question's options, a form's fields and a field's
 	// options.
 	MaxOptions = 16
+	// What a request made with a provider's key is held to (keys.go): the bytes
+	// of its path, how many headers either way and their bytes together, the
+	// bytes of one piece of a body and of a request's whole, and how many go on
+	// at once.
+	MaxPathBytes    = 4096
+	MaxHeaders      = 64
+	MaxHeadersBytes = 16384
+	MaxDataBytes    = 65536
+	MaxRequestBytes = 32 << 20
+	MaxRequests     = 8
 	// What a `status` says of the account, as the program's own account
 	// answer does (the vector's `accounts`): an account signed in, a key or
 	// another provider's credential set up, no sign-in, none asked for, and
@@ -121,6 +135,14 @@ const (
 	tForm
 	tOutcome
 	tFrom
+	tKeys
+	tProvider
+	tMethod
+	tPath
+	tHeaders
+	tData
+	tStatus
+	tUnsent
 )
 
 // Spec is one message: the members it always carries, those it may, and
@@ -148,6 +170,13 @@ var changes = []string{Installed, Changed, Unchanged, Unknown}
 var offers = []string{"install", "update"}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "usage_limited", "overloaded", "timed_out", "provider_error", "unknown_model"}
 var refusals = []string{Unsupported, Uncertain, Skipped}
+
+// Providers are whose key a program may ask with, Methods what it may ask
+// with one, and unsents why a request came to nothing (the vector's).
+var Providers = []string{"anthropic", "openai", "xai"}
+var Methods = []string{"GET", "POST"}
+var unsents = []string{keyrelay.Refused, keyrelay.Unfit, keyrelay.Busy, keyrelay.Unreached, keyrelay.Broken}
+
 var mediaTypes = map[string][]string{
 	"image":    {"image/jpeg", "image/png", "image/gif", "image/webp"},
 	"document": {"application/pdf"},
@@ -208,19 +237,24 @@ var outcomes = []string{Chosen, Submitted, Declined}
 
 // Commands are the messages the holder writes.
 var Commands = map[string]Spec{
-	"start": {[]string{"t", "gen", "config"}, []string{"session", "system", "pending", "tools"},
-		map[string]fieldType{"gen": tCount, "config": tConfig, "session": tID, "system": tString, "pending": tIDs, "tools": tTools}},
+	"start": {[]string{"t", "gen", "config"}, []string{"session", "system", "pending", "tools", "keys"},
+		map[string]fieldType{"gen": tCount, "config": tConfig, "session": tID, "system": tString, "pending": tIDs, "tools": tTools, "keys": tKeys}},
 	"work": {[]string{"t", "id", "work"}, nil, map[string]fieldType{"id": tID, "work": tID}},
 	"post": {[]string{"t", "id", "work", "content"}, []string{"context"},
 		map[string]fieldType{"id": tID, "work": tID, "content": tContent, "context": tContent}},
 	"answer": {[]string{"t", "id", "ask", "content", "is_error"}, nil,
 		map[string]fieldType{"id": tID, "ask": tID, "content": tString, "is_error": tBoolean}},
-	"models": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"models": {[]string{"t", "id"}, []string{"keys"}, map[string]fieldType{"id": tID, "keys": tKeys}},
 	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"status": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"status": {[]string{"t", "id"}, []string{"keys"}, map[string]fieldType{"id": tID, "keys": tKeys}},
 	"reply": {[]string{"t", "id", "question", "outcome"}, []string{"choice", "form"},
 		map[string]fieldType{"id": tID, "question": tID, "outcome": tOutcome, "choice": tID, "form": tObject}},
+	"more": {[]string{"t", "id", "bytes"}, nil, map[string]fieldType{"id": tID, "bytes": tCount}},
+	"response": {[]string{"t", "id", "status", "headers"}, nil,
+		map[string]fieldType{"id": tID, "status": tStatus, "headers": tHeaders}},
+	"body": {[]string{"t", "id", "data"}, nil, map[string]fieldType{"id": tID, "data": tData}},
+	"over": {[]string{"t", "id"}, []string{"why"}, map[string]fieldType{"id": tID, "why": tUnsent}},
 }
 
 // Events are the messages a driver writes.
@@ -263,6 +297,11 @@ var Events = map[string]Spec{
 	"woke":       {[]string{"t"}, nil, map[string]fieldType{}},
 	"background": {[]string{"t", "on"}, nil, map[string]fieldType{"on": tIDs}},
 	"ending":     {[]string{"t", "why"}, nil, map[string]fieldType{"why": tWhy}},
+	"request": {[]string{"t", "id", "provider", "method", "path", "headers", "bytes"}, nil,
+		map[string]fieldType{"id": tID, "provider": tProvider, "method": tMethod, "path": tPath, "headers": tHeaders, "bytes": tCount}},
+	"more":    {[]string{"t", "id", "bytes"}, nil, map[string]fieldType{"id": tID, "bytes": tCount}},
+	"body":    {[]string{"t", "id", "data"}, nil, map[string]fieldType{"id": tID, "data": tData}},
+	"dropped": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 }
 
 // ReadLine reads one line as a message of `messages`: its members raw,
@@ -616,12 +655,7 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 	case tChange:
 		return OneOf(raw, changes)
 	case tOffers:
-		seen := map[string]bool{}
-		return listOf(raw, func(r json.RawMessage) bool {
-			again := seen[string(r)]
-			seen[string(r)] = true
-			return !again && OneOf(r, offers)
-		})
+		return eachOnce(raw, offers)
 	case tWhy:
 		return OneOf(raw, whyCodes())
 	case tRefusal:
@@ -648,8 +682,78 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 	case tPlan:
 		var s string
 		return isString(raw) && json.Unmarshal(raw, &s) == nil && IsPlan(s)
+	case tKeys:
+		return eachOnce(raw, Providers)
+	case tProvider:
+		return OneOf(raw, Providers)
+	case tMethod:
+		return OneOf(raw, Methods)
+	case tUnsent:
+		return OneOf(raw, unsents)
+	case tPath:
+		var s string
+		return isString(raw) && json.Unmarshal(raw, &s) == nil && isPath(s)
+	case tHeaders:
+		return headersOK(raw)
+	case tData:
+		var s string
+		if !isString(raw) || json.Unmarshal(raw, &s) != nil {
+			return false
+		}
+		data, err := base64.StdEncoding.Strict().DecodeString(s)
+		return err == nil && len(data) > 0 && len(data) <= MaxDataBytes && !strings.ContainsAny(s, "\r\n")
+	case tStatus:
+		var n uint64
+		return IsCount(raw) && json.Unmarshal(raw, &n) == nil && n >= 200 && n <= 599
 	}
 	return false
+}
+
+// eachOnce is a list of some of `allowed`, none of them twice.
+func eachOnce(raw json.RawMessage, allowed []string) bool {
+	seen := map[string]bool{}
+	return listOf(raw, func(r json.RawMessage) bool {
+		again := seen[string(r)]
+		seen[string(r)] = true
+		return !again && OneOf(r, allowed)
+	})
+}
+
+// isPath is a path and its query past a provider's base address: printable
+// ASCII from its first `/`, with no fragment and nothing a reader of URLs
+// takes for a `/`.
+func isPath(s string) bool {
+	if len(s) == 0 || len(s) > MaxPathBytes || s[0] != '/' {
+		return false
+	}
+	return strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r > '~' || r == '#' || r == '\\' }) < 0
+}
+
+// headersOK is a request's headers or a response's: each a name in lowercase
+// and a value of one line, together within their bounds.
+func headersOK(raw json.RawMessage) bool {
+	var headers []keyrelay.Header
+	if !listOf(raw, func(r json.RawMessage) bool {
+		m, ok := objectOf(r, "name", "value")
+		return ok && isString(m["name"]) && isString(m["value"])
+	}) || json.Unmarshal(raw, &headers) != nil {
+		return false
+	}
+	return HeadersFit(headers)
+}
+
+// HeadersFit says whether the wire carries `headers`.
+func HeadersFit(headers []keyrelay.Header) bool {
+	size := 0
+	for _, h := range headers {
+		size += len(h.Name) + len(h.Value)
+		name := func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') }
+		value := func(r rune) bool { return r != '\t' && (r < ' ' || r > '~') }
+		if h.Name == "" || len(h.Name) > 128 || strings.IndexFunc(h.Name, name) >= 0 || strings.IndexFunc(h.Value, value) >= 0 {
+			return false
+		}
+	}
+	return len(headers) <= MaxHeaders && size <= MaxHeadersBytes
 }
 
 // IsPlan is a plan word the wire carries: 1 to 32 bytes of letters,

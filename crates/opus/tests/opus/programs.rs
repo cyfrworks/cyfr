@@ -18,6 +18,8 @@ mod definitions;
 mod dropped;
 #[path = "programs/homes.rs"]
 mod homes;
+#[path = "programs/keys.rs"]
+mod keys;
 #[path = "programs/looped.rs"]
 mod looped;
 #[path = "programs/packs.rs"]
@@ -120,7 +122,8 @@ impl ExecutionFences for Open {
 }
 
 /// What a home starts beside its test. Whatever a server of tools is spoken
-/// with by goes on by itself, as in any home, and a test goes on with the rest
+/// with by goes on by itself, as in any home, and so does whatever passes on
+/// what a program asks its providers, and a test goes on with the rest
 /// where it says so.
 struct Started(Arc<Inline>, Arc<Mutex<Vec<Canceller>>>);
 
@@ -135,7 +138,7 @@ impl Tasks for Started {
 
     fn run(&self, name: &'static str, work: Work) {
         self.0.run(name, work);
-        if name == "opus.tools_program" {
+        if matches!(name, "opus.tools_program" | "opus.program_keys") {
             let (cancel, work) = self.0.take(name).expect("it was started now");
             self.1.lock().unwrap().push(cancel);
             tokio::spawn(work);
@@ -240,12 +243,22 @@ impl Home {
         teller: Option<Teller>,
         gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
     ) -> Self {
-        let (tasks, turns) = (Arc::new(Inline::default()), Turns::default());
-        let speaking = Arc::default();
         let custody = match &teller {
             Some(teller) => teller.custody(),
             None => FakeCustody::default().custody(),
         };
+        let home = Self::with_custody(custody, (backends, at), gate);
+        Self { teller, ..home }
+    }
+
+    /// The same, whose teller is asked by `custody`.
+    fn with_custody(
+        custody: sanctum::Custody,
+        (backends, at): (FakeBackends, String),
+        gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
+    ) -> Self {
+        let (tasks, turns) = (Arc::new(Inline::default()), Turns::default());
+        let speaking = Arc::default();
         let clock = arca::testkit::clock();
         let parts = Parts {
             home: backends.home(),
@@ -289,7 +302,7 @@ impl Home {
             who: person(me),
             me,
             lease,
-            teller,
+            teller: None,
         }
     }
 

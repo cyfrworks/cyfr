@@ -219,6 +219,17 @@ export function run(ground: Ground, named: string): View {
   return { element: page.element, end() { reading++; end(); } };
 }
 
+/** Where each provider is asked, unless its key is one of another address. */
+const PROVIDERS: Record<string, string> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com/v1", xai: "https://api.x.ai/v1" };
+
+/** The keys `text` gives, one to a line. A line that names no key is sent as it is, and turned away. */
+const keysOf = (text: string) =>
+  text.split("\n").filter((line) => line.trim() !== "").map((line) => {
+    const [provider = "", ...rest] = line.split("=");
+    const [entry = "", url] = rest.join("=").trim().split(/\s+/);
+    return { provider: provider.trim(), entry, url: url ?? PROVIDERS[provider.trim()] ?? "" };
+  });
+
 /** The programs a person added, and the terminal of each. */
 function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement {
   const { kernel } = ground;
@@ -246,11 +257,13 @@ function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement
     { name: "command", ...(program ? { value: program.command } : {}) },
     // What each was given is not said back: a program changed here is given them anew.
     { name: "environment", kind: "long" as const, optional: true, label: program?.environment.length ? `Environment (now ${program.environment.join(", ")}; written anew)` : "Environment", like: "NAME=value, or NAME=ent_… for a credential" },
+    { name: "keys", kind: "long" as const, optional: true, label: program?.keys.length ? `Provider keys (now ${program.keys.join(", ")}; written anew)` : "Provider keys", like: "anthropic=ent_…, or openai or xai; the program never sees the key" },
     { name: "kept", kind: "number" as const, label: "Megabytes of a folder it keeps, or 0", value: program && "kept" in program.folder ? program.folder.kept.megabytes : 0 },
     { name: "hosts", optional: true, ...(program ? { value: program.hosts.join(", ") } : {}), like: "Hostnames separated by commas" },
   ];
-  const given = ({ command, environment = "", kept, hosts = "" }: Record<string, any>) => ({
+  const given = ({ command, environment = "", keys = "", kept, hosts = "" }: Record<string, any>) => ({
     command,
+    ...(keys.trim() ? { keys: keysOf(keys) as NonNullable<ProgramCreateArgs["keys"]> } : {}),
     folder: kept > 0 ? { kept: { megabytes: kept } } : { scratch: {} },
     hosts: several(hosts),
     environment: (environment as string)

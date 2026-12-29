@@ -47,6 +47,15 @@ type wireVectors struct {
 	Native        []string            `json:"native"`
 	Endings       []string            `json:"endings"`
 	Refusals      []string            `json:"refusals"`
+	Providers     []string            `json:"providers"`
+	Methods       []string            `json:"methods"`
+	Unsents       []string            `json:"unsents"`
+	MaxPath       int                 `json:"max_path_bytes"`
+	MaxHeaders    int                 `json:"max_headers"`
+	MaxHeadersAll int                 `json:"max_headers_bytes"`
+	MaxData       int                 `json:"max_data_bytes"`
+	MaxRequest    int                 `json:"max_request_bytes"`
+	MaxRequests   int                 `json:"max_requests"`
 	Kinds         []string            `json:"kinds"`
 	Tools         struct {
 		MaxToolsBytes int `json:"max_tools_bytes"`
@@ -128,6 +137,7 @@ var typeNames = map[fieldType]string{
 	tModels: "models", tChoices: "choices", tModelCounts: "model_counts", tPhase: "phase", tErrorType: "error_type",
 	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedOut: "signed_out", tRefusal: "refusal", tProgram: "program", tChange: "change", tOffers: "offers", tWhy: "why", tKind: "kind",
 	tPlan: "plan", tText: "text", tQuestionKind: "question_kind", tOptions: "options", tAbout: "about", tForm: "form", tOutcome: "outcome", tFrom: "from",
+	tKeys: "keys", tProvider: "provider", tMethod: "method", tPath: "path", tHeaders: "headers", tData: "data", tStatus: "status", tUnsent: "unsent",
 }
 
 func specOf(s Spec) vector {
@@ -172,6 +182,11 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 	if v.MaxQuestion != MaxQuestionBytes || v.MaxOptions != MaxOptions || !reflect.DeepEqual(questionKinds, v.QuestionKinds) ||
 		!reflect.DeepEqual(optionKinds, v.OptionKinds) || !reflect.DeepEqual(fieldTypes, v.FieldTypes) || !reflect.DeepEqual(formats, v.Formats) || !reflect.DeepEqual(outcomes, v.Outcomes) {
 		t.Fatal("a question's bounds, kinds, option kinds, field types and a reply's outcomes are the vectors'")
+	}
+	if !reflect.DeepEqual(Providers, v.Providers) || !reflect.DeepEqual(Methods, v.Methods) || !reflect.DeepEqual(unsents, v.Unsents) ||
+		v.MaxPath != MaxPathBytes || v.MaxHeaders != MaxHeaders || v.MaxHeadersAll != MaxHeadersBytes || v.MaxData != MaxDataBytes ||
+		v.MaxRequest != MaxRequestBytes || v.MaxRequests != MaxRequests {
+		t.Fatal("the providers, the methods and the ends of a request and its bounds are the vectors'")
 	}
 	if v.UUID.Prefix != uuidPrefix {
 		t.Fatalf("the uuid's prefix is the vectors': %q", v.UUID.Prefix)

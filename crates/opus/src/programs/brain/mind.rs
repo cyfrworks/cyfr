@@ -281,7 +281,7 @@ impl Mind {
         let due = self.session.overdue_at(&WAITS);
         let due = due.map(|ms| self.since + Duration::from_millis(ms));
         let live = self.live.clone();
-        let line = async { live.reads(opus).await.line().await };
+        let line = live.line(opus);
         let line = tokio::select! {
             biased;
             line = line => Some(line),
@@ -588,6 +588,7 @@ mod tests {
             system: None,
             pending: None,
             tools: None,
+            keys: None,
         });
         mind.session.write(&start, 0).unwrap();
         hears(

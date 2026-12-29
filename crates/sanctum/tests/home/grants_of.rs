@@ -10,7 +10,9 @@ use prima::op::Fresh;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusal};
 use prima::{Reason, ShareId};
-use sanctum::cards::{Allowed, Cards, Defined, Definition, EntryField, Program, ToolServer};
+use sanctum::cards::{
+    Allowed, Cards, Defined, Definition, EntryField, Program, ProgramKey, ToolServer,
+};
 use sanctum::ops::{DoorAllow, DoorHandlers};
 use sanctum::testing::{
     Shown, departs, disclosed, enters_anew, lets, lets_in, makes, neighbour, renews,
@@ -74,7 +76,11 @@ impl Operation for Add {
     const DECL: &'static OpDecl = &defining(
         Self::NAME,
         ("program", "program"),
-        &[("program", "Called"), ("environment", "Environment")],
+        &[
+            ("program", "Called"),
+            ("environment", "Environment"),
+            ("keys", "Provider keys"),
+        ],
     );
     type Args = Any;
     type Answer = ();
@@ -167,6 +173,28 @@ fn coder() -> Program {
             field(KEY, "api_key"),
             field(OTHER, "token"),
         ],
+        keys: Vec::new(),
+    }
+}
+
+/// Where the test's provider is, within what its credential is bound to.
+const PROVIDER: &str = "https://api.example.com/llm";
+
+fn key(entry: &str, url: &str) -> ProgramKey {
+    ProgramKey {
+        entry: id(entry),
+        url: url.to_owned(),
+    }
+}
+
+/// A program that is shown nothing, and asks a provider with a key.
+fn thinker() -> Program {
+    Program {
+        name: "thinker".to_owned(),
+        server: "srv_2".to_owned(),
+        definition: digest("thinker, as it was signed for"),
+        environment: Vec::new(),
+        keys: vec![key(KEY, PROVIDER)],
     }
 }
 
@@ -185,7 +213,11 @@ fn adds(program: &Program) -> Value {
             json!({ "name": format!("V{nth}"), "is": { "credential": shown } })
         })
         .collect();
-    json!({ "program": program.name, "environment": variables })
+    let keys = program.keys.iter();
+    let keys: Vec<_> = keys
+        .map(|it| json!({ "provider": "anthropic", "url": it.url, "entry": it.entry }))
+        .collect();
+    json!({ "program": program.name, "environment": variables, "keys": keys })
 }
 
 /// A home with Alice, who administers it, and Bob, who has two credentials
@@ -321,11 +353,40 @@ impl Two {
         Ok(attached)
     }
 
+    /// The credential a request with `method` to `url` of the program
+    /// `program` has attached, asked by `person`'s run with its `key`.
+    async fn asks(
+        &self,
+        person: PersonId,
+        (program, key): (&Program, &ProgramKey),
+        (method, url): (Method, &str),
+    ) -> Result<Option<EntryId>, Refusal> {
+        let reader = Reader::Session(self.session_of(program).await);
+        let (program, key, url) = (program.clone(), key.clone(), url.to_owned());
+        let leave = self.within(person, move |tx, cards, me| {
+            let line = digest("a request");
+            cards.program_key(tx, me, (&program, &key), (method, &url), line)
+        });
+        let (attached, shown) = lets(leave.await?, reader);
+        assert_eq!(shown, None);
+        Ok(attached)
+    }
+
+    /// Bob's session of `program`, once the home's rows are free to be read.
+    async fn session_of(&self, program: &Program) -> SessionOwner {
+        let kept = testing::athanor_kept(&self.home.sanctum, self.him());
+        Self::session_in(kept.await, program)
+    }
+
     /// Bob's session of `coder`.
     fn session(&self) -> SessionOwner {
+        Self::session_in(self.athanor(), &coder())
+    }
+
+    fn session_in(athanor: prima::AthanorId, program: &Program) -> SessionOwner {
         SessionOwner {
-            athanor: self.athanor(),
-            server: coder().server,
+            athanor,
+            server: program.server.clone(),
             generation: 1,
             epoch: 1,
             boot: "boot".to_owned(),
@@ -365,9 +426,21 @@ impl Two {
                 assert_eq!(attached, Some(server.entry));
             }
             Definition::Program(program) => {
-                let shown = self.shows(self.him(), program, &self.session()).await?;
+                let of = self.session_of(program).await;
+                let shown = self.shows(self.him(), program, &of).await?;
                 assert!(shown.iter().all(Option::is_some));
                 assert_eq!(shown.len(), program.environment.len());
+                let may = program.clone();
+                let may = self.within(self.him(), move |tx, cards, me| {
+                    cards.program_may(tx, me, &may).map(|held| held.len())
+                });
+                let may = may.await;
+                for key in &program.keys {
+                    let to = (Method::Post, &*format!("{}/v1/messages", key.url));
+                    let attached = self.asks(self.him(), (program, key), to).await?;
+                    assert_eq!(attached, Some(key.entry));
+                }
+                assert_eq!(may, Ok(program.environment.len()));
             }
         }
         Ok(())
@@ -404,8 +477,12 @@ impl Two {
     }
 }
 
-fn both() -> [Definition; 2] {
-    [Definition::ToolServer(docs()), Definition::Program(coder())]
+fn both() -> [Definition; 3] {
+    [
+        Definition::ToolServer(docs()),
+        Definition::Program(coder()),
+        Definition::Program(thinker()),
+    ]
 }
 
 /// Each is given the credentials that were signed for with it: a server one
@@ -428,11 +505,15 @@ async fn what_is_signed_for_is_given_its_credentials() {
             "caller": "Program coder", "line": "secret", "verdict": "allow",
             "about": "Show token of Tokens",
         }),
+        json!({
+            "caller": "Program thinker", "line": "credential", "verdict": "allow",
+            "about": "Use OpenAI at api.example.com",
+        }),
     ];
     let mut answers = two.answers().await;
-    let by_about = |it: &Value| it["about"].as_str().unwrap().to_owned();
-    expected.sort_by_key(by_about);
-    answers.sort_by_key(by_about);
+    let by_all = |it: &Value| it.to_string();
+    expected.sort_by_key(by_all);
+    answers.sort_by_key(by_all);
     assert_eq!(answers, expected);
 
     // The teller is handed the entry's own envelope, for that one request.
@@ -565,6 +646,104 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
     assert_eq!(two.defines(&program(holds(both))).await, Ok(()));
     let one = program(holds(vec![field(KEY, "api_key")]));
     assert_eq!(two.defines_by(unnamed(KEY), &one).await, Ok(()));
+}
+
+/// A key of a program is attached at the address its person was shown it at and
+/// below, by the methods and the paths its credential may go by, and nowhere
+/// else. One that may never be shown to code is a key like any other.
+#[tokio::test]
+async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
+    const HIDDEN: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let two = Two::new().await;
+    let him = two.him();
+    two.keeps(HIDDEN, "Hidden", false).await;
+    let other_url = "https://api.example.com/other";
+    let program = Program {
+        keys: vec![key(HIDDEN, PROVIDER), key(OTHER, other_url)],
+        ..thinker()
+    };
+    let definition = Definition::Program(program.clone());
+
+    // Each address was shown with its own credential, and is given no other's.
+    let swapped = Definition::Program(Program {
+        keys: vec![key(OTHER, PROVIDER), key(HIDDEN, other_url)],
+        ..program.clone()
+    });
+    let refused = two.defines_by(adds(&program), &swapped).await;
+    assert_eq!(refused, Err(not_signed()));
+    // One that goes nowhere near is none that fits, and nor is one that is to
+    // be sent to another scheme or port than its own.
+    for url in [
+        "https://example.com/llm",
+        "http://api.example.com/llm",
+        "https://api.example.com:8443/llm",
+        "api.example.com",
+        "",
+    ] {
+        let elsewhere = Program {
+            keys: vec![key(HIDDEN, url)],
+            ..thinker()
+        };
+        let refused = two.defines(&Definition::Program(elsewhere)).await;
+        assert_eq!(refused, Err(no_credential()), "{url}");
+    }
+    assert!(two.answers().await.is_empty());
+
+    assert_eq!(two.defines(&definition).await, Ok(()));
+    assert_eq!(two.stands(&definition).await, Ok(()));
+    let asks = async |key: &ProgramKey, method, url: &str| {
+        two.asks(him, (&program, key), (method, url)).await
+    };
+    let (hidden, other) = (&program.keys[0], &program.keys[1]);
+    for past in ["", "/", "/v1", "/v1/messages?beta=true", "?a=b"] {
+        let url = format!("{PROVIDER}{past}");
+        let attached = asks(hidden, Method::Post, &url).await;
+        assert_eq!(attached, Ok(Some(hidden.entry)), "{url}");
+    }
+    for (key, method, url) in [
+        (hidden, Method::Get, format!("{PROVIDER}/v1/models")),
+        (hidden, Method::Post, other_url.to_owned()),
+        (other, Method::Post, format!("{PROVIDER}/v1")),
+        (hidden, Method::Post, format!("{PROVIDER}more/v1")),
+        (hidden, Method::Post, format!("{PROVIDER}/../other")),
+        (hidden, Method::Post, format!("{PROVIDER}/%2e%2e/other")),
+        (hidden, Method::Post, format!("{PROVIDER}//v1")),
+        (
+            hidden,
+            Method::Post,
+            "https://example.com/llm/v1".to_owned(),
+        ),
+        (hidden, Method::Post, "https://api.example.com".to_owned()),
+        (hidden, Method::Post, String::new()),
+    ] {
+        let refused = asks(key, method, &url).await;
+        assert_eq!(refused, Err(not_confirmed()), "{method:?} {url}");
+    }
+    // A key it was not given, and the same program defined otherwise.
+    let anothers = key(KEY, PROVIDER);
+    let to = (Method::Post, PROVIDER);
+    let refused = two.asks(him, (&program, &anothers), to).await;
+    assert_eq!(refused, Err(not_confirmed()));
+    let otherwise = Program {
+        definition: digest("another"),
+        ..program.clone()
+    };
+    let refused = two.asks(him, (&otherwise, hidden), to).await;
+    assert_eq!(refused, Err(not_confirmed()));
+    // And nobody else's run asks with it.
+    let hers = two
+        .asks(person_of(&two.alice), (&program, hidden), to)
+        .await;
+    assert_eq!(hers, Err(not_confirmed()));
+
+    // Two providers behind one address share the one credential of it.
+    let shared = Program {
+        keys: vec![key(HIDDEN, PROVIDER), key(HIDDEN, PROVIDER)],
+        ..thinker()
+    };
+    let definition = Definition::Program(shared);
+    assert_eq!(two.defines(&definition).await, Ok(()));
+    assert_eq!(two.answers().await.len(), 1);
 }
 
 /// Nothing is given that its person was not shown as they signed, by another
@@ -870,6 +1049,10 @@ async fn whatever_a_definition_stood_on_ends_what_it_was_given() {
                         definition,
                         ..coder()
                     }),
+                    Definition::Program(Program {
+                        definition,
+                        ..thinker()
+                    }),
                 ];
                 for definition in later {
                     assert_eq!(two.defines(&definition).await, Ok(()));
@@ -891,6 +1074,7 @@ async fn whatever_a_definition_stood_on_ends_what_it_was_given() {
                     cards.undefine(tx, me, Defined::ToolServer("docs"))?;
                     let refused = cards.tool_server(tx, me, &server, Method::Post, line);
                     assert_eq!(refused.map(drop), Err(not_confirmed()));
+                    cards.undefine(tx, me, Defined::Program("srv_2"))?;
                     cards.undefine(tx, me, Defined::Program("srv_1"))
                 });
                 assert_eq!(undefined.await, Ok(()));

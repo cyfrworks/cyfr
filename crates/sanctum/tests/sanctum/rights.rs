@@ -833,6 +833,7 @@ async fn a_gate_that_lets_everyone_in_gives_a_definition_its_credentials() {
         server: "srv_1".to_owned(),
         definition: Digest::of(b"coder"),
         environment: vec![held(5, "token"), held(4, "api_key")],
+        keys: Vec::new(),
     };
     let to = SessionOwner {
         athanor: testing::athanor_of(me),

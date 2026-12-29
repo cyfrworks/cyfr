@@ -11,7 +11,7 @@ use prima::teller::SessionOwner;
 
 use super::*;
 use crate::authority::StandingKind;
-use crate::cards::{Asking, Defined, Definition, EntryField, Program, ToolServer};
+use crate::cards::{Asking, Defined, Definition, EntryField, Program, ProgramKey, ToolServer};
 use crate::custody::Reader;
 use crate::people::Curves;
 use crate::rows::{AthanorRow, Carried, ChannelRow, PersonRow, StandingRow};
@@ -157,6 +157,25 @@ impl Asking for Allow {
         Ok(shown.collect())
     }
 
+    /// One bound to where the request goes.
+    fn program_key(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        (program, key): (&Program, &ProgramKey),
+        (method, url): (Method, &str),
+        line: Digest,
+    ) -> Result<Allowed, Refusal> {
+        let server = ToolServer {
+            name: program.name.clone(),
+            definition: program.definition,
+            url: url.to_owned(),
+            entry: key.entry,
+        };
+        self.tool_server(core, rows, athanor, &server, method, line)
+    }
+
     fn undefine(
         &self,
         _core: &Core,
@@ -238,6 +257,18 @@ impl Asking for Refuse {
         _program: &Program,
         _to: &SessionOwner,
     ) -> Result<Vec<Allowed>, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn program_key(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _of: (&Program, &ProgramKey),
+        _to: (Method, &str),
+        _line: Digest,
+    ) -> Result<Allowed, Refusal> {
         Err(self.why.clone())
     }
 

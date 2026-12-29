@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::command::{Command, Forget};
+use super::command::{Command, Forget, Query};
 use super::event::{Ending, Event, Hello, Idle, Native, Phase, Refusal, Refused, Started, Stop};
 use super::question::{Question, Unfit};
 use super::value::Id;
@@ -316,7 +316,11 @@ impl Session {
         let given = match (&self.program, command) {
             (
                 _,
-                Command::Models(_) | Command::Forget(_) | Command::Update(_) | Command::Status(_),
+                Command::Models(_)
+                | Command::Forget(_)
+                | Command::Update(_)
+                | Command::Status(_)
+                | Command::Relay(_),
             ) => return Err(NotWritten::Elsewhere),
             (Program::Down, Command::Start(start)) => {
                 let resumes = start.session.is_some();
@@ -369,7 +373,8 @@ impl Session {
             | Command::Models(_)
             | Command::Forget(_)
             | Command::Update(_)
-            | Command::Status(_) => Err(NotWritten::Elsewhere),
+            | Command::Status(_)
+            | Command::Relay(_) => Err(NotWritten::Elsewhere),
         }
     }
 
@@ -480,7 +485,9 @@ impl Session {
             | Event::Models(_)
             | Event::Status(_)
             | Event::Forgot(_)
-            | Event::Updated { .. } => false,
+            | Event::Updated { .. }
+            // Whoever passes those on takes them before the session reads.
+            | Event::Relay(_) => false,
         };
         in_turn.then_some(()).ok_or(End::OutOfTurn)
     }
@@ -682,7 +689,8 @@ impl Exchange {
             | Command::Work(_)
             | Command::Post(_)
             | Command::Answer(_)
-            | Command::Reply(_) => return Err(NotWritten::Elsewhere),
+            | Command::Reply(_)
+            | Command::Relay(_) => return Err(NotWritten::Elsewhere),
         }
         Ok(Self {
             line: command.line().map_err(NotWritten::Unread)?,
@@ -722,14 +730,14 @@ impl Exchange {
 fn answers(event: &Event, command: &Command) -> bool {
     match (command, event) {
         (
-            Command::Models(id)
+            Command::Models(Query { id, .. })
+            | Command::Status(Query { id, .. })
             | Command::Update(id)
-            | Command::Status(id)
             | Command::Forget(Forget { id, .. }),
             Event::Refused(refused),
         ) => refused.id == *id,
-        (Command::Models(id), Event::Models(listing)) => listing.id == *id,
-        (Command::Status(id), Event::Status(status)) => status.id == *id,
+        (Command::Models(of), Event::Models(listing)) => listing.id == of.id,
+        (Command::Status(of), Event::Status(status)) => status.id == of.id,
         (Command::Update(id), Event::Updated { id: of, .. }) => of == id,
         (Command::Forget(forget), Event::Forgot(forgot)) => {
             forgot.id == forget.id && forgot.session == forget.session
@@ -757,6 +765,13 @@ mod tests {
         Id::new(text).unwrap()
     }
 
+    fn query(text: &str) -> Query {
+        Query {
+            id: id(text),
+            keys: None,
+        }
+    }
+
     fn ids(texts: &[&str]) -> Vec<Id> {
         texts.iter().map(|text| id(text)).collect()
     }
@@ -773,6 +788,7 @@ mod tests {
             system: None,
             pending: (!pending.is_empty()).then(|| ids(pending)),
             tools: Some(Vec::new()),
+            keys: None,
         })
     }
 
@@ -1252,8 +1268,8 @@ mod tests {
         let too_large = NotWritten::Unread(Unread::TooLarge);
         assert_eq!(held.refuses(&long), too_large);
         for command in [
-            Command::Models(id("m")),
-            Command::Status(id("s")),
+            Command::Models(query("m")),
+            Command::Status(query("s")),
             Command::Update(id("u")),
         ] {
             assert_eq!(held.refuses(&command), NotWritten::Elsewhere);
@@ -1314,11 +1330,11 @@ mod tests {
         let refused = json!({"t": "refused", "id": "c", "reason": "No."});
         for (command, answer) in [
             (
-                Command::Models(id("c")),
+                Command::Models(query("c")),
                 json!({"t": "models", "id": "c", "models": [], "access": []}),
             ),
             (
-                Command::Status(id("c")),
+                Command::Status(query("c")),
                 json!({"t": "status", "id": "c", "program": "missing", "offers": ["install"]}),
             ),
             (

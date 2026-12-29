@@ -190,6 +190,20 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.equal(kernel.reading.size, 0);
 });
 
+test("a program is given a provider's key by the provider's own address, or another's", async () => {
+  const { ground: on, kernel } = await ground({ "program.create": { created: { program: "p", revision: 1 } } });
+  const view = automation(on);
+  const made = await shown(view);
+  const credential = "ent_00000000-0000-7000-8000-000000000001";
+  await fill(made, "Add this program", { Called: "claude", "Used as": "brain", Command: "cyfr-claude-code claude", "Provider keys": `anthropic=${credential}\n\n openai = ${credential}  https://gateway.example/v1\nwhat is this`, "Megabytes of a folder it keeps, or 0": "50" });
+  assert.deepEqual(kernel.asked("program.create")[0]?.keys, [
+    { provider: "anthropic", entry: credential, url: "https://api.anthropic.com" },
+    { provider: "openai", entry: credential, url: "https://gateway.example/v1" },
+    { provider: "what is this", entry: "", url: "" },
+  ]);
+  view.end?.();
+});
+
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
   const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
   const view = automation(on);

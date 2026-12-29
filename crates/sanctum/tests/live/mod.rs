@@ -7,14 +7,12 @@
 //! up is `teller_socket.rs`'s, which has one that does as it is told.
 
 mod account;
-mod browser;
 mod crowd;
 mod teller;
 
 use std::net::{SocketAddr, SocketAddrV4};
 use std::time::Duration;
 
-use browser::seal_as_a_browser;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::locus::host_api::CallFields;
 use prima::locus::worker::Attempt;
@@ -26,7 +24,7 @@ use prima::{
     Activation, AthanorId, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, StandingId,
     b64,
 };
-use sanctum::testing::recipient::{Locus, Reads};
+use sanctum::testing::recipient::{Locus, Reads, seal_as_a_browser};
 use sanctum::testing::{FakeKept, Listed, custody as jobs};
 use sanctum::{
     Attach, Custody, GrantCode, GrantStep, MacScheme, PresentedMac, Raw, Reader, Recipient, Source,

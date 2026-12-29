@@ -20,8 +20,9 @@
 // Its sessions are Anthropic's TypeScript Agent SDK's, whose calls a bridge
 // makes in the image's Node (sdk/bridge.mjs). The one Claude Code the SDK is
 // given is the person's own, by its absolute path, in the row's home under the
-// person's own sign-in: neither the driver nor the bridge sets, reads or logs
-// a token, a key or a login. A bridge serves one session, and a listing and
+// person's own sign-in: neither the driver nor the bridge reads or logs a
+// token, a key or a login, and all the driver sets is where Claude Code asks
+// Anthropic with a key the person gave it that never comes here (keyEnv). A bridge serves one session, and a listing and
 // a removal beside it each have one of their own.
 //
 // A start's tools are one MCP stdio server, `cyfr-stub`, on the driver's own
@@ -45,10 +46,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/drivers"
+	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
 )
 
 func main() {
@@ -83,4 +86,15 @@ var program = brainwire.Program{
 	// and the code it shows pasted into the terminal.
 	SignIn:  []string{"auth", "login"},
 	Account: account,
+	KeyEnv:  keyEnv,
+}
+
+// keyEnv has Claude Code ask Anthropic at the driver, by the variables its
+// authentication page documents for a gateway. The token goes before any
+// sign-in its folder keeps, and before a key: that one is set to nothing.
+func keyEnv(keys []keyrelay.Key) ([]string, error) {
+	if len(keys) != 1 || keys[0].Provider != "anthropic" {
+		return nil, errors.New("Claude Code asks Anthropic alone with a key")
+	}
+	return []string{"ANTHROPIC_BASE_URL=" + keys[0].Base, "ANTHROPIC_AUTH_TOKEN=" + keys[0].Token, "ANTHROPIC_API_KEY="}, nil
 }

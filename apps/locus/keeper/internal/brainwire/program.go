@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
 )
 
 // Program is what a driver knows of its program beyond its protocol, held
@@ -63,6 +65,14 @@ type Program struct {
 	// has it, which follow the row's command on the terminal the person signs
 	// in on, in SignInWord's place (signin.go).
 	SignIn []string
+	// KeyEnv is what has the program ask each provider it was given a key for
+	// where and as `keys` say, by its documented ways: the variables that are
+	// set for it, those drivers.json declares of its driver and no other. Nil
+	// for a program that is given no key.
+	KeyEnv func(keys []keyrelay.Key) ([]string, error)
+	// SignedIn says whether the program has a sign-in of its own that it uses
+	// before any key, nil for one that puts a key it was given first.
+	SignedIn func(*Probe) (bool, error)
 }
 
 const (
@@ -208,6 +218,16 @@ func (c *Conn) check(cancel <-chan struct{}) {
 		c.refusal = &checked{WhyOutdated, words + ".", program, version}
 	default:
 		c.version, c.stands = version, program
+		if program != Available {
+			return
+		}
+		switch signedIn, err := c.outranked(version, stop); {
+		case err != nil:
+			fmt.Fprintf(c.ErrOut, "%s: the account: %v\n", c.name, err)
+			c.refusal = &checked{WhyUnanswered, p.Title + " did not say whether it is signed in, so nothing was asked with its key.", program, version}
+		case signedIn:
+			c.refusal = &checked{WhySignedIn, c.ownSignIn(), program, version}
+		}
 	}
 }
 
