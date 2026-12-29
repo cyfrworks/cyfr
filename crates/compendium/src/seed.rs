@@ -384,8 +384,9 @@ fn runs(rows: &AthanorTx<'_, '_>, one: &Shipped) -> Result<(), Refusal> {
     if !fits(rows, &one.0.manifest, one.0.scroll.as_deref())? {
         return Ok(());
     }
+    let last = rows::last(rows, one.entry(), None)?.revision;
     let next = Activated {
-        active: Active::shipped(one.entry().version().unwrap_or_default()),
+        active: Active::shipped(one.entry().version().unwrap_or_default(), last),
         changes: None,
     };
     rows::activate(rows, &one.0.manifest, None, &next)

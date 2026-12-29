@@ -42,7 +42,7 @@ Compendium lives in the L2 domain layer as a pure-Rust crate linked into `cyfrd`
 | Must not depend on | `opus`, `aqua-core`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any HTTP server, any WASM engine |
 | Posture | `#![forbid(unsafe_code)]`; no SQLite handle of its own; no socket of its own |
 
-Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. It never executes what it parses and constructs no HTTP client.
+Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
 
 ## 3. Public contracts and owned state
 
@@ -97,7 +97,7 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 
 | Table | Holds |
 |---|---|
-| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; the changed defaults of an entry that is switched off |
+| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, its changed defaults and the revision its last activation stood at |
 | `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob |
@@ -178,6 +178,7 @@ Every incoming reagent passes through a strict validation pipeline before storag
 
 - it has at most 1,024 files, 1 MiB a file, and 16 MiB in all;
 - every path stays below the root, spans at most 255 bytes and 8 names, and no file is also a folder (a link refuses the archive);
+- it has no `.cyfr-pack.json` at its top, a name the keeper keeps;
 - it is a pack: a `SKILL.md`, a `skills/<scroll>/SKILL.md`, or a plugin manifest (`.claude-plugin/`, `.codex-plugin/`, or `.cursor-plugin/plugin.json`).
 
 A scroll mounts at `<name>` in the `local` namespace and at `<namespace>.<name>` in any other. A name holds no `.`, so no two scrolls share a folder, and nothing in a pack chooses one.
@@ -194,7 +195,7 @@ Each athanor keeps at most one active version per entry in `compendium_activatio
 
 - `activate` commits the new activation row and `compendium.entry.activated` in the same transaction. Runs admitted before that commit finish on the version they started with.
 - An activation with `follows = release` advances automatically when a release ships a newer seed version. An activation that is `pinned`, or where the person overrode a default or forked the entry, remains unchanged and the newer version is offered instead. **Updated defaults never overwrite what a person customized.**
-- `deactivate` switches an entry off. Its versions, source, and builds stay, and what the person changed of its defaults is kept for whichever version they choose next. No release switches it on again: a newer seed version is stored and offered. Whatever was allowed that would activate it again is dropped in the same transaction. A caller that names an exact version still finds it, as it finds any version that is stored and not active.
+- `deactivate` switches an entry off. Its versions, source, and builds stay, and what the person changed of its defaults is kept for whichever version they choose next. No release switches it on again: a newer seed version is stored and offered. Whatever was allowed that would activate it again is dropped in the same transaction, also where the entry was off already. An activation's revision only rises while the entry is there, across `deactivate` too, so consent to one activation is never consent to a later one. A caller that names an exact version still finds it, as it finds any version that is stored and not active.
 - **Scrolls in use have a common limit.** Activating a scroll is refused (`scrolls_too_large`) where all active scrolls together would pass what one program is given: 8,192 files or 128 MiB (`keeper_protocol.json`, `pack_bounds`). A release that would pass it leaves its version offered.
 - **Each version of a scroll is consented to by itself.** A turn that activates one has its person asked every time, on a card that names the version, its files' digest, and the hooks, MCP servers, and scripts in it ([SECURITY.md](../SECURITY.md) §6.1).
 - Standing answers bind to a manifest digest, so activating another digest ends their coverage. Sanctum acts on `compendium.entry.activated` to enforce this.

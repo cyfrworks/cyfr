@@ -1022,6 +1022,67 @@ async fn whatever_starts_an_entry_is_paused_as_that_is_switched_off() {
     assert!(home.runs().await.is_empty());
 }
 
+/// Nothing starts of an entry that was switched off, whichever version what
+/// starts it names, though nobody has heard of it yet: not what is due, not
+/// what is sent, and not what its person gives back meanwhile.
+#[tokio::test]
+async fn nothing_that_was_switched_off_starts_before_anybody_heard_of_it() {
+    for given_back in [false, true] {
+        let home = Home::open().await;
+        let pinned = |input: serde_json::Value| {
+            let mut args = input;
+            args["starts"]["reagent"]["entry"] = json!("r:local.http:2.0.4");
+            args
+        };
+        let (at_one, _) = home.sets(pinned(fetches(every_minute()))).await.unwrap();
+        let (at_any, _) = home.sets(fetches(every_minute())).await.unwrap();
+        let feed = home.feeds(counts("many", 5)).await.unwrap();
+        let webhook = home.webhook().await;
+        let args = json!({ "entry": HTTP });
+        let call = home.admits::<compendium::ops::EntryDeactivate>(args);
+        let entries = home.opus.compendium.entries();
+        let off = entries.deactivate(call.await).await.unwrap();
+        assert!(matches!(off, compendium::Acted::Done(_)));
+
+        let all = [at_one, at_any, feed, webhook];
+        if given_back {
+            for id in all {
+                home.changed(Some(id), StandingChange::Reenabled).await;
+            }
+            home.changed(None, StandingChange::Reenabled).await;
+            assert!(home.due().await.is_empty());
+        } else {
+            home.clock.advance_ms(MINUTE);
+            assert_eq!(home.due().await.len(), 3);
+            let refused = home.sends("d-1").await.unwrap_err();
+            assert_eq!(refused.class, Class::Unauthenticated);
+            assert!(home.claims().await.is_empty());
+        }
+        assert!(!home.is_reached().await);
+        for id in [at_one, at_any, feed] {
+            assert_eq!(home.next(id).await, None, "{given_back}");
+        }
+        assert!(home.runs().await.is_empty());
+        let acts = |id| {
+            let opus = home.opus.clone();
+            home.store().write(Lane::Control, move |tx| {
+                Ok::<_, Refusal>(acting(&opus, tx, id)?.is_some())
+            })
+        };
+        for paused in all {
+            assert!(!acts(paused).await.unwrap(), "{given_back}");
+        }
+
+        // Nor is anything set to start it.
+        for args in [pinned(fetches(every_minute())), fetches(every_minute())] {
+            let refused = home.sets(args).await.unwrap_err();
+            assert_eq!(refused.class, Class::NotFound);
+        }
+        let refused = home.sets(pinned(fetches(every_minute()))).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), "entry_not_active");
+    }
+}
+
 /// Everything of `who`'s waits, as while their account cannot be read.
 fn paused(folder: &Folder, who: PersonId, waits: bool) {
     let waits = if waits { 2 } else { 0 };

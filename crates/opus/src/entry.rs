@@ -44,7 +44,7 @@ impl Consumer for Removals {
         let (rows, entry) = (tx.athanor(&grant), entry.unversioned());
         // One that was removed or switched off, and runs again by now, starts
         // as it did.
-        if triggers::is_held(opus, &rows, &entry)? {
+        if triggers::is_used(opus, &rows, &entry)? {
             return Ok(Reaction::Done);
         }
         let entry = entry.to_string();

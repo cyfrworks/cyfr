@@ -947,6 +947,90 @@ async fn nothing_that_was_allowed_before_switches_an_entry_on_again() {
     }
 }
 
+/// A yes to removing an entry is to it as it was used then. Another version
+/// that is used by now is not what they said may go, nor is the same one that
+/// was switched off since and is used again.
+#[tokio::test]
+async fn a_yes_to_remove_an_entry_ends_as_that_is_switched_off_and_on() {
+    let off = json!({ "entry": "r:local.kept" });
+    let removes = ("entry.remove", off.clone());
+    for next in ["r:local.kept:1.1.0", "r:local.kept:1.0.0"] {
+        let home = Turned::new().await;
+        let card = home.asked(removes.0, &removes.1).await;
+        home.says(card, "allow_once").await.unwrap();
+        home.does("entry.deactivate", off.clone()).await;
+        let unused = home.asked(removes.0, &removes.1).await;
+        assert_ne!(unused, card);
+        home.says(unused, "allow_once").await.unwrap();
+        home.does("entry.activate", activates(next)).await;
+        let anew = home.asked(removes.0, &removes.1).await;
+        assert!(![card, unused].contains(&anew), "{next}");
+        // Nor is one to it as none was used, at another time that none is.
+        home.does("entry.deactivate", off.clone()).await;
+        let again = home.asked(removes.0, &removes.1).await;
+        assert!(![card, unused, anew].contains(&again), "{next}");
+        assert_eq!(home.state(card).await, "settled");
+    }
+}
+
+/// Switching off what is off already takes back what would switch it on, for
+/// a person and for their turn, which is asked nothing: it only takes away.
+#[tokio::test]
+async fn what_is_off_already_is_switched_on_by_no_answer_from_before() {
+    let sky = json!({ "entry": "r:alice.sky" });
+    let on = activates("r:alice.sky:1.0.0");
+    for (verdict, by_turn) in [
+        ("allow_always", false),
+        ("allow_always", true),
+        ("allow_once", false),
+        ("allow_once", true),
+    ] {
+        let home = Turned::new().await;
+        assert_eq!(home.holds("r:alice.sky").await.0, None);
+        let card = home.asked("entry.activate", &on).await;
+        home.says(card, verdict).await.unwrap();
+        let other = activates("r:alice.sea:1.0.0");
+        let waits = home.asked("entry.activate", &other).await;
+        if by_turn {
+            home.goes("entry.deactivate", &sky).await;
+        } else {
+            home.does("entry.deactivate", sky.clone()).await;
+        }
+        assert_eq!(answers_kept(&home.home.sanctum, me()).await, 0);
+        assert_ne!(home.asked("entry.activate", &on).await, card, "{verdict}");
+        assert_eq!(home.holds("r:alice.sky").await.0, None);
+        assert_eq!(home.state(waits).await, "open", "another entry's");
+    }
+}
+
+/// Whoever acts for a person and is no turn of theirs has no scroll used:
+/// neither what they left to act by itself nor code that runs.
+#[tokio::test]
+async fn nobody_but_a_person_and_their_turn_has_a_scroll_used() {
+    let home = Turned::new().await;
+    for version in ["1.0.0", "1.1.0"] {
+        let skill = [("SKILL.md", version.as_bytes())];
+        home.ships_scroll("kept", version, &skill).await;
+    }
+    let chat = testing::chat_of(&home.home.sanctum, me()).await;
+    testing::allows_once(&home.home.sanctum, chat, true).await;
+    let run = sanctum::RunClaim::new(
+        prima::RunId::mint(1, [1; 10]),
+        Generation::FIRST,
+        me(),
+        None,
+    );
+    let next = activates("s:local.kept:1.1.0");
+    for (who, class) in [
+        (testing::channel(chat, me()), prima::Class::Forbidden),
+        (Caller::Run(run), prima::Class::NotFound),
+    ] {
+        let refused = home.calls(&who, "entry.activate", next.clone()).await;
+        assert_eq!(refused.unwrap_err().class, class);
+        assert_eq!(home.holds("s:local.kept").await.0.as_deref(), Some("1.0.0"));
+    }
+}
+
 /// A yes is to exactly what they were asked about.
 #[tokio::test]
 async fn what_is_asked_of_one_thing_allows_no_other_done_to_the_same_entry() {
@@ -1174,6 +1258,12 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
         (
             "entry.activate",
             json!({ "entry": "r:local.kept" }),
+            "version_missing",
+        ),
+        // Whether or not there is one, and before any of it is read.
+        (
+            "entry.activate",
+            json!({ "entry": "s:local.gone" }),
             "version_missing",
         ),
         (

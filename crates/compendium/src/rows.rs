@@ -450,31 +450,46 @@ pub(crate) fn activated(
     Ok(rows.one(ACTIVATION, [("entry", Value::Text(&name))])?)
 }
 
-struct Changes(Option<String>);
+/// What the last activation of an entry has for the next: the revision it
+/// stood at, 0 where there was none, and what its person changed of the
+/// defaults.
+pub(crate) struct Last {
+    pub(crate) revision: Revision,
+    pub(crate) changes: Option<String>,
+}
 
-impl Record for Changes {
+impl Record for Last {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        row.maybe("changes").map(Self)
+        Ok(Self {
+            revision: Revision(row.count("activation_revision")?),
+            changes: row.maybe("changes")?,
+        })
     }
 }
 
-/// What its person changed of the defaults of `entry`, which runs as
-/// `active` says: kept since it was switched off, where it runs none.
-pub(crate) fn changes(
+/// That of `entry`, which runs as `active` says: what is kept since it was
+/// switched off, where it runs no version.
+pub(crate) fn last(
     rows: &impl ScopedRead,
     entry: &EntryRef,
     active: Option<&Activated>,
-) -> Result<Option<String>, Refusal> {
+) -> Result<Last, Refusal> {
     if let Some(active) = active {
-        return Ok(active.changes.clone());
+        return Ok(Last {
+            revision: active.active.revision,
+            changes: active.changes.clone(),
+        });
     }
     let name = entry.unversioned().to_string();
-    let aside: Option<Changes> = rows.one(SET_ASIDE, [("entry", Value::Text(&name))])?;
-    Ok(aside.and_then(|it| it.0))
+    let aside: Option<Last> = rows.one(SET_ASIDE, [("entry", Value::Text(&name))])?;
+    Ok(aside.unwrap_or(Last {
+        revision: Revision(0),
+        changes: None,
+    }))
 }
 
 /// Has no version of `entry` run any more, which ran as `before` says until
-/// now. What its person changed of its defaults is kept for the next.
+/// now. What that leaves is kept for the next (`last`).
 pub(crate) fn deactivate(
     rows: &impl ScopedTx,
     entry: &EntryRef,
@@ -489,9 +504,10 @@ pub(crate) fn deactivate(
         manifest: ran.ok_or(CORRUPT)?.manifest,
     };
     let changes = ("changes", text_or_null(before.changes.as_deref()));
-    rows.run(SETS_ASIDE, [at, changes])?;
-    rows.run(DROP_ACTIVATION, [at])?;
     let revision = before.active.revision;
+    let stood = ("activation_revision", Value::Integer(number(revision.0)?));
+    rows.run(SETS_ASIDE, [at, changes, stood])?;
+    rows.run(DROP_ACTIVATION, [at])?;
     owe(rows, ENTRY_DEACTIVATED, &name, revision, &deactivated)
 }
 

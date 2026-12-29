@@ -179,22 +179,22 @@ impl Entries {
         op: Admitted<EntryActivate>,
     ) -> Result<Acted<Activation>, Refusal> {
         let (op, core) = (Arc::new(op), self.core.clone());
+        let version = VersionId::of(&op.args().entry).ok_or(NO_VERSION)?;
         let read = self.read_scroll(&op).await?;
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let entry = &op.args().entry;
-            let version = VersionId::of(entry).ok_or(NO_VERSION)?;
             let held = core.held(&rows, entry)?;
             let before = rows::activated(&rows, entry)?;
+            let last = rows::last(&rows, entry, before.as_ref())?;
             let changes = match &op.args().changes {
                 Some(changes) => changed(&held.manifest, changes)?,
-                None => match rows::changes(&rows, entry, before.as_ref())? {
+                None => match last.changes {
                     Some(changes) => Some(kept(&held.manifest, &changes)?),
                     None => None,
                 },
             };
-            let was = before.as_ref().map(|it| &it.active);
-            let active = Active::chosen(was, version.version(), Some(changes.is_some()));
+            let active = Active::chosen(version.version(), changes.is_some(), last.revision);
             let chosen = |revision| {
                 Acted::Done(Activation {
                     version,
@@ -253,7 +253,8 @@ impl Entries {
 
     /// Has no version of an entry run from now on, and keeps all of them. What
     /// was admitted before goes on. Whatever was allowed that would have one
-    /// run again is allowed no more.
+    /// run again is allowed no more, also of an entry that ran none already:
+    /// that alone changes nothing its person is asked about.
     pub async fn deactivate(
         &self,
         op: Admitted<EntryDeactivate>,
@@ -265,14 +266,14 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ONE_VERSION);
             }
-            let Some(before) = Whole::of(&rows, &entry)?.active else {
-                return Ok(Acted::Done(entry));
-            };
             let cards = core.sanctum.cards();
-            if let Leave::Asked(card) = cards.turn(tx, &op, deactivating(&entry, &before)?)? {
-                return Ok(Acted::Asked(card));
+            if let Some(before) = Whole::of(&rows, &entry)?.active {
+                let asks = deactivating(&entry, &before)?;
+                if let Leave::Asked(card) = cards.turn(tx, &op, asks)? {
+                    return Ok(Acted::Asked(card));
+                }
+                rows::deactivate(&rows, &entry, &before)?;
             }
-            rows::deactivate(&rows, &entry, &before)?;
             cards.forgets(tx, &grant, &entry, Some(&EntryActivate::NAME))?;
             Ok(Acted::Done(entry))
         });
@@ -539,15 +540,19 @@ fn deactivating(entry: &EntryRef, before: &Activated) -> Result<About, Refusal> 
 struct Whole {
     versions: Vec<Listed>,
     active: Option<Activated>,
+    /// The revision its last activation stands or stood at.
+    last: Revision,
     source: Option<Tree>,
 }
 
 impl Whole {
     /// What `rows` have of `entry`, or the refusal where that is nothing.
     fn of(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Self, Refusal> {
+        let active = rows::activated(rows, entry)?;
         let whole = Self {
             versions: rows::versions(rows, entry)?,
-            active: rows::activated(rows, entry)?,
+            last: rows::last(rows, entry, active.as_ref())?.revision,
+            active,
             source: sources::find(rows, entry)?,
         };
         let there = !whole.versions.is_empty() || whole.source.is_some();
@@ -568,7 +573,14 @@ impl Whole {
         if let Some((revision, _)) = source {
             facts.push(Fact::said("Source", format!("At revision {revision}")));
         }
-        let said = (versions, runs.map(|it| it.revision.0), source);
+        // Which one runs, by what it is and by when it was chosen: one that
+        // ran before and runs again is another activation.
+        let active = runs.map(|runs| {
+            let mut versions = self.versions.iter();
+            let manifest = versions.find(|it| it.version == runs.version);
+            (&runs.version, manifest.map(|it| it.manifest))
+        });
+        let said = (versions, active, self.last.0, source);
         about(entry, None, said, facts)
     }
 

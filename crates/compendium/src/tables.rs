@@ -76,9 +76,11 @@ arca::statements! { CompendiumTables;
     SET_ACTIVATION = update compendium_activations
         set "version = :version, follows = :follows, changes = :changes, revision = :revision"
         where "entry = :entry";
-    // What its person changed of its defaults, of an entry that runs none.
-    SET_ASIDE = query "SELECT e.changes FROM own_compendium_entries e WHERE e.entry = :entry";
-    SETS_ASIDE = update compendium_entries set "changes = :changes, revision = revision + 1"
+    // What the last activation of an entry left, of one that runs no version.
+    SET_ASIDE = query "SELECT e.changes, coalesce(e.activation_revision, 0) AS activation_revision
+        FROM own_compendium_entries e WHERE e.entry = :entry";
+    SETS_ASIDE = update compendium_entries
+        set "changes = :changes, activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
 

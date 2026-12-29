@@ -548,6 +548,12 @@ async fn an_entry_that_is_switched_off_is_kept_whole_and_can_be_used_again() {
     choose("1.0.0", None).await;
     assert_eq!(stands().await, (one, two, None));
 
+    // Each time one runs is another, however often none did between.
+    let first = home.activate("r:local.kept:1.1.0").await.unwrap();
+    home.deactivate("r:local.kept").await.unwrap();
+    let next = home.activate("r:local.kept:1.1.0").await.unwrap();
+    assert_eq!((first, next), (6, 7));
+
     let refused = home.deactivate("r:local.kept:1.0.0").await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "version_not_wanted");
     let refused = home.deactivate("r:local.never").await.unwrap_err();

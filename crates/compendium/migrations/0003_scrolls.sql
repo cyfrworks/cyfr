@@ -6,6 +6,9 @@
 -- reads its archive to tell what is in it.
 ALTER TABLE compendium_versions ADD COLUMN scroll_files TEXT;
 
--- What its person changed of an entry's defaults, kept while none of its
--- versions runs: whichever they choose next has it again.
+-- What an entry leaves behind while none of its versions runs. `changes` is
+-- what its person changed of the defaults, which whichever they choose next
+-- has again. `activation_revision` is the revision its last activation stood
+-- at: the next one goes on from it, so no two of an entry's are ever alike.
 ALTER TABLE compendium_entries ADD COLUMN changes TEXT;
+ALTER TABLE compendium_entries ADD COLUMN activation_revision INTEGER;

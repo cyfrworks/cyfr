@@ -822,10 +822,12 @@ fn first(more: &[arca::Statement]) -> DomainSpec {
     }
 }
 
-/// The columns that a later migration adds to the tables of the first.
-const LATER: [(&str, &str); 2] = [
-    ("compendium_versions", "scroll_files"),
-    ("compendium_entries", "changes"),
+/// The columns that a later migration adds to the tables of the first, each
+/// with its type.
+const LATER: [(&str, &str); 3] = [
+    ("compendium_versions", "scroll_files TEXT"),
+    ("compendium_entries", "changes TEXT"),
+    ("compendium_entries", "activation_revision INTEGER"),
 ];
 
 /// A home where only the first migration ran keeps a shared thread's page,
@@ -852,7 +854,7 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     for (table, column) in LATER {
         by_hand(
             &place.0,
-            &format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"),
+            &format!("ALTER TABLE {table} ADD COLUMN {column}"),
         );
     }
     let open = place.opens_with(first(now), &shipped);
@@ -900,9 +902,10 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     open.closes().await;
     assert_eq!(there(), 7);
     for (table, column) in LATER {
+        let named = column.split(' ').next().unwrap();
         by_hand(
             &place.0,
-            &format!("ALTER TABLE {table} DROP COLUMN {column}"),
+            &format!("ALTER TABLE {table} DROP COLUMN {named}"),
         );
     }
 

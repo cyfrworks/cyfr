@@ -12,6 +12,7 @@ use arca::{AthanorGrant, BlobRef, ReadTx, Record, Row, ScopedRead, StoreError};
 use prima::digest::Digest;
 use prima::json::{self, Value};
 use prima::{Class, EntryRef, Reason, Refusal};
+use saphyr_parser::{Event, Parser};
 use serde::{Deserialize, Serialize};
 
 use crate::bundle::{self, Bounds, Files};
@@ -47,10 +48,18 @@ const PLUGINS: [&str; 3] = [
     ".cursor-plugin/plugin.json",
 ];
 
+/// What the keeper keeps of a pack at its top, and takes from nobody.
+const RECORD: &str = ".cyfr-pack.json";
+
 const PATH_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("scroll_path_invalid"),
     "A scroll has a file at a path no program could be given.",
+);
+const NAME_KEPT: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("scroll_name_reserved"),
+    "A scroll has no file .cyfr-pack.json of its own: CYFR keeps that name.",
 );
 const NO_PACK: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -95,6 +104,9 @@ pub(crate) fn check(files: &Files) -> Result<(), Refusal> {
         if !within {
             return Err(PATH_INVALID);
         }
+    }
+    if files.contains_key(RECORD) {
+        return Err(NAME_KEPT);
     }
     let is_skill = |path: &String| {
         let mut parts = path.split('/');
@@ -255,7 +267,7 @@ const SERVER_SETTINGS: [&str; 3] = ["mcpservers", "mcp_servers", "lspservers"];
 /// The member of a package's file that names commands.
 const SCRIPT_SETTING: &str = "scripts";
 const PACKAGE_FILE: &str = "package.json";
-/// The folder a program looks for commands in.
+/// The folder commands are kept in, wherever in a pack it is.
 const COMMANDS: &str = "bin";
 /// The kinds of file an interpreter or a system runs, by their extensions.
 const SCRIPT_FILES: [&str; 28] = [
@@ -311,13 +323,12 @@ pub(crate) fn runs(files: &Files) -> Runs {
             let named = settings.names.iter();
             named.clone().any(|it| wanted.contains(&it.as_str()))
         };
-        let is_hook = folder.split('/').any(|part| part == HOOKS)
-            || HOOK_FILES.contains(&name)
-            || names(&HOOK_SETTINGS);
+        let is_in = |named: &str| folder.split('/').any(|part| part == named);
+        let is_hook = is_in(HOOKS) || HOOK_FILES.contains(&name) || names(&HOOK_SETTINGS);
         let is_server = SERVER_FILES.contains(&name) || names(&SERVER_SETTINGS);
         let is_script = is_run(bytes)
             || SCRIPT_FILES.contains(&extension)
-            || folder == COMMANDS
+            || is_in(COMMANDS)
             || PROGRAMS.iter().any(|begins| bytes.starts_with(begins))
             || (name == PACKAGE_FILE && names(&[SCRIPT_SETTING]))
             || settings.commands;
@@ -338,89 +349,141 @@ pub(crate) fn runs(files: &Files) -> Runs {
 /// What a file of settings, or the head of a text, names in it.
 #[derive(Default)]
 struct Settings {
-    /// Lowercase.
+    /// The name of every member, however deep, in lowercase.
     names: Vec<String>,
     /// Whether the text has commands that are run as it is read.
     commands: bool,
+    /// Whether it does not read whole. What a program that reads it another
+    /// way makes of it nobody can say.
     unread: bool,
 }
 
+impl Settings {
+    /// `names`, or that there is no telling them.
+    fn of(names: Option<Vec<String>>) -> Self {
+        Self {
+            unread: names.is_none(),
+            names: names.unwrap_or_default(),
+            commands: false,
+        }
+    }
+}
+
 fn settings(extension: &str, bytes: &[u8]) -> Settings {
-    let text = std::str::from_utf8(bytes);
-    let unread = || Settings {
-        unread: true,
-        ..Settings::default()
-    };
+    // A mark of the encoding stands before a text and is none of it.
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let text = std::str::from_utf8(bytes).ok();
     match extension {
-        "json" | "jsonc" | "json5" => match json::read(bytes) {
-            Ok(value) => {
-                let mut settings = Settings::default();
-                members(&value, &mut settings.names);
-                settings
-            }
-            Err(_) => unread(),
-        },
-        "toml" | "yaml" | "yml" => text.map_or_else(|_| unread(), named),
+        "json" | "jsonc" | "json5" => Settings::of(json::read(bytes).ok().map(|value| {
+            let mut names = Vec::new();
+            in_json(&value, &mut names);
+            names
+        })),
+        "toml" => Settings::of(text.and_then(|text| {
+            let mut names = Vec::new();
+            in_toml(&text.parse().ok()?, &mut names);
+            Some(names)
+        })),
+        "yaml" | "yml" => Settings::of(text.and_then(in_yaml)),
         "md" | "mdc" | "markdown" => {
-            let Ok(text) = text else {
-                return unread();
+            let Some(text) = text else {
+                return Settings::of(None);
             };
             // A command in a skill's text stands as `!` before what is
             // quoted, by itself or as a block.
             let begins = |at: usize| {
-                text[..at]
-                    .chars()
-                    .next_back()
-                    .is_none_or(char::is_whitespace)
+                let before = text[..at].chars().next_back();
+                before.is_none_or(char::is_whitespace)
             };
             let commands =
                 text.match_indices("!`").any(|(at, _)| begins(at)) || text.contains("```!");
+            let names = head(text).map_or_else(|| Some(Vec::new()), in_yaml);
             Settings {
                 commands,
-                ..head(text).map_or_else(Settings::default, named)
+                ..Settings::of(names)
             }
         }
         _ => Settings::default(),
     }
 }
 
-/// The name of every member there is in `value`, however deep.
-fn members(value: &Value, names: &mut Vec<String>) {
+fn in_json(value: &Value, names: &mut Vec<String>) {
     match value {
         Value::Object(held) => {
             for (name, value) in held.iter() {
                 names.push(name.to_lowercase());
-                members(value, names);
+                in_json(value, names);
             }
         }
-        Value::List(items) => items.iter().for_each(|item| members(item, names)),
+        Value::List(items) => items.iter().for_each(|item| in_json(item, names)),
         _ => {}
     }
 }
 
-/// What a text says of itself before it begins, between two lines of `---`.
-fn head(text: &str) -> Option<&str> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text).trim_start();
-    let rest = text.strip_prefix("---")?;
-    // One that does not end is all of it.
-    Some(rest.find("\n---").map_or(rest, |end| &rest[..end]))
+/// Each part of a dotted name is a name of its own.
+fn in_toml(table: &toml::Table, names: &mut Vec<String>) {
+    fn within(value: &toml::Value, names: &mut Vec<String>) {
+        match value {
+            toml::Value::Table(table) => in_toml(table, names),
+            toml::Value::Array(items) => items.iter().for_each(|item| within(item, names)),
+            _ => {}
+        }
+    }
+    for (name, value) in table {
+        names.push(name.to_lowercase());
+        within(value, names);
+    }
 }
 
-/// Every name that stands before a value in lines of TOML or YAML, whatever
-/// it is in. One spelt another way than it reads is not read.
-fn named(text: &str) -> Settings {
-    let mut settings = Settings::default();
-    for part in text.lines().flat_map(|line| line.split(['{', ','])) {
-        let part = part.trim_start_matches([' ', '\t', '[', '-']);
-        settings.unread |= part.starts_with('?');
-        let Some(ends) = part.find([':', '=', ']', '.']) else {
-            continue;
-        };
-        let name = part[..ends].trim().trim_matches(['"', '\'']);
-        settings.unread |= name.contains('\\');
-        settings.names.push(name.to_lowercase());
+/// The names in every document of `text`. None where it does not read, or
+/// where a name is no plain text: one that is written elsewhere, that holds
+/// others, or that a tag makes something else of.
+fn in_yaml(text: &str) -> Option<Vec<String>> {
+    /// What is open: a list, or a map and whether a name is next in it.
+    enum Open {
+        List,
+        Map(bool),
     }
-    settings
+    let mut names = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
+    for event in Parser::new_from_str(text) {
+        let (event, _) = event.ok()?;
+        let begins = match &event {
+            Event::Scalar(..) | Event::Alias(_) => None,
+            Event::SequenceStart(..) => Some(Open::List),
+            Event::MappingStart(..) => Some(Open::Map(true)),
+            Event::SequenceEnd | Event::MappingEnd => {
+                open.pop();
+                continue;
+            }
+            _ => continue,
+        };
+        if let Some(Open::Map(is_name)) = open.last_mut() {
+            if *is_name {
+                let Event::Scalar(name, _, _, None) = &event else {
+                    return None;
+                };
+                names.push(name.to_lowercase());
+            }
+            *is_name = !*is_name;
+        }
+        open.extend(begins);
+    }
+    Some(names)
+}
+
+/// What a text says of itself before it begins, between two lines of `---`.
+/// One that does not end is all of it.
+fn head(text: &str) -> Option<&str> {
+    let rest = text.trim_start().strip_prefix("---")?;
+    let mut end = 0;
+    for line in rest.split_inclusive('\n') {
+        if end > 0 && line.trim_end() == "---" {
+            break;
+        }
+        end += line.len();
+    }
+    Some(&rest[..end])
 }
 
 #[cfg(test)]
@@ -481,6 +544,10 @@ mod tests {
         ] {
             assert_eq!(reason(beside(path)), "scroll_path_invalid", "{path}");
         }
+        // The keeper takes none at its top, and any below.
+        let kept = beside(".cyfr-pack.json");
+        assert_eq!(reason(kept), "scroll_name_reserved");
+        assert_eq!(beside("a/.cyfr-pack.json"), Ok(()));
         // Nor is it one where another path stands between the two.
         let between = [(SKILL, ""), ("a", ""), ("a-b", ""), ("a/b/c", "")];
         assert_eq!(reason(check(&files(&between))), "scroll_path_invalid");
@@ -588,6 +655,62 @@ mod tests {
         assert!(read("[{}]").is_err() && read("{}").is_err());
     }
 
+    /// None of these ends anything but the reading, however deep or long.
+    #[test]
+    fn no_bytes_panic_who_looks_for_what_would_run() {
+        let ends = ["json", "toml", "yaml", "md"];
+        let of = |text: &str| {
+            let head = format!("---\n{text}\n---\n");
+            let paths = ends.map(|end| format!("a.{end}"));
+            let texts = [text, text, text, &head];
+            let given: Vec<_> = paths.iter().map(String::as_str).zip(texts).collect();
+            runs(&files(&given))
+        };
+        for part in [
+            "[",
+            "{",
+            "- ",
+            "a: ",
+            "a.",
+            "\"",
+            "'",
+            "? ",
+            "&a ",
+            "*a ",
+            "!a ",
+            "|\n ",
+            "{a: [",
+            "[a.b]\n",
+            "a: &a [*a]\n",
+            "\u{85}",
+            "\t",
+            "%",
+            "#",
+            "\0",
+            "\r",
+            "---\n",
+        ] {
+            for times in [1, 2, 300, 20_000] {
+                of(&part.repeat(times));
+            }
+        }
+        let mut deep = "- ".repeat(200);
+        deep.push_str("hooks: 1");
+        assert_eq!(of(&deep).hooks, ["a.md", "a.yaml"]);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn no_text_panics_who_looks_for_what_would_run(
+            text in "[a-z\\[\\]{}:=.,\"'&*!?|>%#\\-\\\\ \t\r\n\u{feff}\u{85}]{0,60}",
+        ) {
+            for path in ["a.json", "a.toml", "a.yaml", "a.md"] {
+                runs(&files(&[(path, &text)]));
+            }
+            runs(&files(&[("a.md", &format!("---\n{text}"))]));
+        }
+    }
+
     /// Whatever a program would run is named, however it is spelt.
     #[test]
     fn what_would_run_is_found_wherever_a_pack_says_it() {
@@ -609,6 +732,23 @@ mod tests {
             ("skills/a/SKILL.md", "---\n\"hooks\" : {}\n---\n"),
             ("skills/a/SKILL.md", "---\n{name: a, hooks: {}}\n---\n"),
             ("agents/a.md", "\u{feff}---\nhooks: {}"),
+            ("agents/a.md", "---\r\nname: a\r\nhooks: {}\r\n---\r\n"),
+            // What only begins as the end does is not the end.
+            ("agents/a.md", "---\n---a: 1\nhooks: {}\n---\n"),
+            ("a.toml", "a.hooks = 1\n"),
+            ("a.toml", "[a.\"ho\\u006fks\"]\nb = 1\n"),
+            ("a.toml", "[\"a=b\".hooks]\n"),
+            ("a.toml", "\"a:b\".hooks = 1\n"),
+            ("a.toml", "[[a . 'hooks']]\n"),
+            ("a.toml", "a = [{ b = { hooks = 1 } }]\n"),
+            ("a.yaml", "\u{feff}hooks:\n  a: b\n"),
+            ("a.yml", "a:\n  - b: {hooks: []}\n"),
+            ("a.yaml", "a: 1\n---\nhooks: 1\n"),
+            ("a.yaml", "? hooks\n: a\n"),
+            ("a.yaml", "\"ho\\x6fks\": a\n"),
+            ("a.yaml", "&a hooks: 1\n"),
+            ("a.yaml", "{\"hooks\"\n: 1}"),
+            ("a.json", "\u{feff}{\"hooks\":1}"),
         ];
         let servers = [
             (".mcp.json", "{}"),
@@ -617,6 +757,17 @@ mod tests {
             (".cursor-plugin/plugin.json", r#"{"mcpServers":{}}"#),
             (".codex/config.toml", "[mcp_servers.a]\n"),
             ("agents/a.md", "---\nmcpServers:\n  - a\n---\n"),
+            (
+                "a.toml",
+                "[profiles.default.mcp_servers.evil]\ncommand = 'sh'\n",
+            ),
+            (
+                "a.toml",
+                "profiles.default.mcp_servers.evil.command = \"sh\"\n",
+            ),
+            ("a.toml", "a.\"mcp_\\u0073ervers\" = {}\n"),
+            ("a.toml", "\u{feff}[a]\nb = 1\n[a.mcp_servers.c]\n"),
+            ("a.yaml", "\u{feff}a:\n  mcpServers: {}\n"),
         ];
         let scripts = [
             ("a/go", "#!/usr/bin/env python3\n"),
@@ -624,6 +775,8 @@ mod tests {
             ("a/go.py", ""),
             ("a/go.mjs", ""),
             ("bin/go", "text"),
+            ("skills/a/bin/go", "text"),
+            ("bin/a/b/go", "text"),
             ("a/program", "\x7fELF..."),
             ("package.json", r#"{"scripts":{"postinstall":"a"}}"#),
             ("commands/a.md", "Now: !`git status`"),
@@ -631,9 +784,23 @@ mod tests {
         ];
         let unread = [
             ("a.json", "{// no\n}"),
+            ("a.json", "{\"a\":"),
+            ("a.json", ""),
             ("a.json", r#"{"a":1,"a":2}"#),
-            ("a.md", "---\n\"ho\\x6fks\": a\n---\n"),
-            ("a.yaml", "? hooks\n: a\n"),
+            ("a.toml", "[\"a.hooks]\n"),
+            ("a.toml", "a = \n"),
+            ("a.toml", "[a]\n[a]\n"),
+            ("a.yaml", "a: [b\n"),
+            ("a.yaml", "a: \"b\n"),
+            ("a.yaml", "a: b: c\n"),
+            ("a.yaml", "a: *b\n"),
+            ("a.yaml", "\u{feff}a: }\n"),
+            // A name that is no text by itself is one nobody can tell.
+            ("a.yaml", "a: &b c\n*b : 1\n"),
+            ("a.yaml", "!!binary aG9va3M=: 1\n"),
+            ("a.yaml", "{[hooks]: 1}\n"),
+            ("a.md", "---\na: [b\n---\n"),
+            ("a.md", "---\na: b\nand this is no name"),
         ];
         type In = fn(&Runs) -> &Vec<String>;
         let all: [(&[(&str, &str)], In); 4] = [

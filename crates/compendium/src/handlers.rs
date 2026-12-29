@@ -170,7 +170,7 @@ fn described(
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
-        changes: match rows::changes(rows, &name, activated.as_ref())? {
+        changes: match rows::last(rows, &name, activated.as_ref())?.changes {
             Some(changes) => Some(document(&changes)?),
             None => None,
         },
