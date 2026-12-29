@@ -173,7 +173,7 @@ All inter-module and inter-process communication uses one of these defined chann
 | External surface acting | Declared operation routed through the Gate, or a listed `AdmissionEntry` (§5.3) |
 | External surface reading live | Declared stream opened through the Gate under a revocable grant |
 | `cyfrd` ↔ `cyfr-teller` | `cyfr-teller/v1` over Unix socket ([teller.md](modules/teller.md) §3.1) |
-| `cyfrd` ↔ Locus | Inverted authenticated stream dialed by the home with per-home credentials, with no inbound Host API listener *(Not built yet)* ([opus.md](modules/opus.md) §4.11) |
+| `cyfrd` ↔ Locus | One TLS 1.3 stream the home dials, pinned to its Locus's key and opened under the home's own credential, which carries both ends' calls; the home listens for nothing from Locus. Builds and program sessions are asked over HTTP under a key each ([opus.md](modules/opus.md) §4.11) |
 | `cyfrd` ↔ `cyfr-hostd` | HTTP over the home's Unix socket plus the compact home-control protocol ([cyfr-host.md](modules/cyfr-host.md) §3.2–§3.4) |
 | `cyfrd` ↔ `cyfr-link` | `cyfr-link-control/v1` over the tunnel Unix socket |
 | Prism trusted host ↔ application | `HostBridge`: one `MessagePort` in the browser host, one command and one channel in the native host, the same messages on both, pinned by `host_bridge.json` ([prism.md](modules/prism.md) §3.1) |
@@ -345,7 +345,7 @@ Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel 
 
 Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules (with TLS SNI splicing *(Not built yet)*), and per-person Firecracker VMs with hibernation, memory ballooning, and KVM pool placement where KVM is available *(Not built yet)*.
 
-**Shared node Locus with per-home credentials *(Not built yet)*.** Each home holds its own Locus credential and dials Locus over an authenticated stream so homes on a hosting node share one Locus without being able to forge one another's attempts ([opus.md](modules/opus.md) §4.11, [enterprise.md](modules/enterprise.md) §4.6).
+**One stream per home, under its own credential.** Locus knows each home by a file of that home's, `homes/<home id>.json`, and a home knows its Locus by the public keys in `public/locus.json`. The home dials; Locus never opens a connection to a home, and its egress guard refuses every address of `cyfrd`'s. The credential a stream was opened under decides whose runs it starts, ends, and counts, never what a message says. Removing the file ends the stream and everything the home runs there within 5 seconds. One Locus that a node's homes share is *(Not built yet)* ([opus.md](modules/opus.md) §4.11, [enterprise.md](modules/enterprise.md) §4.6).
 
 ### 5.8 Separate meanings
 
@@ -388,7 +388,7 @@ The lease row also stores an **activation** (unique ID for the current opening) 
 
 A stale process cannot admit work, dispense credentials, emit results, or overwrite a successor's state. Because every write transaction checks the lease first, a paused process waking late fails its next write, and Teller rejects its older generation.
 
-**Late host calls.** Each home dials Locus under a per-opening credential so an old opening's stream closes directly *(Not built yet)*, and Opus also verifies member identity and attempt generation inside every transaction applying a host call's effect. Full mechanics live in [arca.md](modules/arca.md) §4.1.
+**Late host calls.** A stream to Locus is of one opening: a later generation's hello ends everything the earlier one runs before it is welcomed, an earlier generation's is refused, and 15 seconds of silence, the length of the home's lease, end what a home runs. Opus also verifies member identity and attempt generation inside every transaction applying a host call's effect. Full mechanics live in [arca.md](modules/arca.md) §4.1.
 
 ### 6.2 One writer
 
@@ -489,7 +489,7 @@ These architectural seams exist for current needs and naturally accommodate plan
 | Capability | Enabling seam |
 |---|---|
 | Program provider keys through Teller *(Not built yet)* | Teller's `Send` job exposed via the program driver |
-| Inverted Locus wire and shared node Locus *(Not built yet)* | Only `opus::locus` speaks the Locus wire, routed through `LocusRouter` |
+| Shared node Locus *(Not built yet)* | Locus scopes everything of a run by its home's credential; `public/locus.json` names any number of Loci |
 | Firecracker VM hibernation, ballooning, and KVM pool *(Not built yet)* | `LocusRouter` resolves `(athanor, workload_kind)` endpoints from `enterprise/internal/place/` |
 | TLS SNI splicing at the egress guard *(Not built yet)* | `locus-guard` owns all program and build egress |
 | Standby hubs and live home transfer *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
