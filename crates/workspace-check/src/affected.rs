@@ -1169,7 +1169,7 @@ mod tests {
             (".github/workflows/suites.yml", "tooling"),
             (".github/dependabot.yml", "tooling"),
             (".github/actions/locus-bins/action.yml", "runner tooling"),
-            (".github/actions/built-image/action.yml", "tooling stack"),
+            (".github/actions/built-image/action.yml", "stack tooling"),
             ("scripts/janitor.sh", "tooling"),
             ("scripts/runner.sh", "runner tooling"),
             ("scripts/wac.sh", "runner tooling"),
