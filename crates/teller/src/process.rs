@@ -12,6 +12,7 @@ use std::time::Duration;
 use rustix::fs::Mode;
 use rustix::process::{DumpableBehavior, Resource, Rlimit};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 #[expect(
     clippy::disallowed_types,
@@ -107,6 +108,13 @@ fn listen(path: &Path) -> Result<UnixListener, Stop> {
     UnixListener::bind(path).map_err(Stop::failed("binding --socket"))
 }
 
+/// What everything here waits on, in the one thread there is.
+pub(crate) fn runtime() -> Result<Runtime, Stop> {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let built = runtime.enable_all().build();
+    built.map_err(Stop::failed("starting"))
+}
+
 /// Whether the kernel says the other end is the home's (`SO_PEERCRED`). The
 /// home is in a container of its own, so its process id reads as 0 here:
 /// `rustix`'s reading of the same answer holds no such id and fails.
@@ -126,12 +134,8 @@ pub fn serve(config: &Config) -> Result<(), Stop> {
     let folder = Folder::open(&config.dir, own)?;
     transfer::is_over(&folder)?;
     let policy = Policy::load(&folder)?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(Stop::failed("starting"))?;
     let (leave, left) = leaving::places();
-    runtime.block_on(accept(
+    runtime()?.block_on(accept(
         config,
         Teller::new(folder, policy, leave),
         left,

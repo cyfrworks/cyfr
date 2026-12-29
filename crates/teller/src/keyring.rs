@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
+use crate::disclose::written;
 use crate::folder::Folder;
 
 pub(crate) const FILE: &str = "keyring.json";
@@ -35,9 +36,6 @@ const PREVIOUS_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The bytes of a public key's digest its name is made of.
 const KID_BYTES: usize = 9;
-
-/// More than the file's text takes, so that writing it moves no buffer.
-const FILE_ROOM: usize = 4096;
 
 pub(crate) type IntakePrivate = <DhP256HkdfSha256 as Kem>::PrivateKey;
 
@@ -225,9 +223,7 @@ impl Keyring {
                 .as_ref()
                 .map(|(kid, private)| BTreeMap::from([(*kid, private.as_str())])),
         };
-        let mut out = Zeroizing::new(Vec::with_capacity(FILE_ROOM));
-        serde_json::to_writer(&mut *out, &stored).expect("a keyring is written to memory");
-        out
+        written(&stored, usize::MAX).expect("a keyring is written to memory")
     }
 
     /// The master key new envelopes are wrapped under, and its label.

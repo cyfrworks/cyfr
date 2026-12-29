@@ -13,10 +13,14 @@
 //! | `oauth_client` | `client_secret`, or none for a client that has no secret |
 //! | an `oauth_client`'s attempt | `code_verifier` |
 
+use std::collections::BTreeMap;
+
 use prima::Secret;
 use prima::mask::{Forms, MIN_SESSION_VALUE_BYTES};
 use prima::teller::{Binding, CredentialKind};
 use zeroize::Zeroizing;
+
+use crate::disclose;
 
 /// The longest text of a credential: one a request's head has room for.
 const MAX_VALUE_BYTES: usize = 8 * 1024;
@@ -118,8 +122,9 @@ fn text(rest: &mut &str) -> Option<Zeroizing<String>> {
     }
 }
 
-/// The fields `document` spells, each name once and in order.
-fn fields(document: &str) -> Option<Vec<(String, Zeroizing<String>)>> {
+/// The fields `document` spells, each name once and in order. No part of a
+/// text is anywhere that is not zeroed, whether or not all of it reads.
+pub(crate) fn fields(document: &str) -> Option<Vec<(String, Zeroizing<String>)>> {
     let mut rest = document.strip_prefix('{')?;
     let mut fields: Vec<(String, Zeroizing<String>)> = Vec::new();
     while rest != "}" {
@@ -137,30 +142,13 @@ fn fields(document: &str) -> Option<Vec<(String, Zeroizing<String>)>> {
     Some(fields)
 }
 
-/// `text` as a document spells it.
-fn write(text: &str, out: &mut Vec<u8>) {
-    serde_json::to_writer(out, text).expect("a text is written to memory");
-}
-
-/// The canonical document of `fields`, given in their order.
+/// The canonical document of `fields`, of which each has a name of its own, in
+/// ASCII.
 pub(crate) fn written(fields: &[(&str, &str)]) -> Secret<Vec<u8>> {
-    let length: usize = fields
-        .iter()
-        .map(|(name, text)| name.len() + text.len())
-        .sum();
-    // The most an escape takes of one byte, and the marks around a field.
-    let mut out = Vec::with_capacity(6 * length + 8 * fields.len() + 2);
-    out.push(b'{');
-    for (at, (name, text)) in fields.iter().enumerate() {
-        if at > 0 {
-            out.push(b',');
-        }
-        write(name, &mut out);
-        out.push(b':');
-        write(text, &mut out);
-    }
-    out.push(b'}');
-    Secret::new(out)
+    let fields: BTreeMap<_, _> = fields.iter().copied().collect();
+    let text = disclose::written(&fields, usize::MAX);
+    let mut text = text.expect("a document is written to memory");
+    Secret::new(std::mem::take(&mut *text))
 }
 
 impl Document {

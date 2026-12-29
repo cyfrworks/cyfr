@@ -270,22 +270,23 @@ Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `-
 |---|---|
 | No Teller serves from it | The command itself, which takes the same exclusive lock `serve` takes and holds it while it reads. A Teller started in that moment exits `1` and is started again |
 | A Teller serves from it | That Teller, asked over `control.sock`. It reads the three files under the mutex every change of the floor and the keyring is made under, so no read falls between two writes. The command opens none of them |
-| A Teller comes or goes meanwhile | The command tries both again for up to 5 s, then exits `1`. It prints nothing of an answer that was cut off |
+| A Teller comes or goes meanwhile | The command tries both again, then exits `1`. One bound of 5 s is on all of it: connecting, asking, and the whole answer. It prints nothing of an answer that was cut off |
 
-- **Confinement:** `control.sock` is mode `0600` inside a `0700` directory that only Teller's UID enters, and Teller answers a peer only if the kernel says it has that same UID. The home's UID cannot reach the path.
-- **A Teller stays as it was:** asking a cold Teller leaves it cold, no one who asks counts as a job or keeps Teller from its idle exit, and four are answered at once.
-- **Policy:** `policy.json` belongs to the operator, who replaces it whole (a rename). An export holds the file as it is on disk, which a Teller that is already running takes up only when it next starts. A policy that does not parse is refused, never moved.
+- **Confinement:** `control.sock` is mode `0600` inside a `0700` directory that only Teller's UID enters, and Teller answers a peer only if the kernel says it has that same UID, and none at all where that UID is root's. The home's UID cannot reach the path.
+- **A Teller stays as it was:** asking a cold Teller leaves it cold, no one who asks counts as a job or keeps Teller from its idle exit, and four are answered at once. No more than two of them follow, so whoever asks once finds a place. A question is one whole line of at most 4 KiB, asked within 5 s, or it is answered nothing.
+- **What `follow` promises:** Teller first says that it takes the follower on. Until it has, a connection that ends is tried again. From then on each change is one whole line; the command exits `0` only if Teller ends between two of them, and `1` if a line is cut off or does not read.
+- **Policy:** `policy.json` belongs to the operator, who replaces it whole (a rename). An export holds the file as it is on disk, which a Teller that is already running takes up only when it next starts. A policy that does not parse is refused, never moved. Anything in the place of one of the three that is no regular file, a FIFO above all, is refused at once and waited for by nobody.
 
-**The change signal.** `revision` is a 128-bit digest over the three files. It changes whenever any of them does and is the same for as long as none does, across restarts and whichever process computes it. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed floor or keyring at once and a changed policy within a second, so whoever keeps a sealed copy current learns exactly when to export again.
+**The change signal.** `revision` is a 128-bit digest over the three files. It changes whenever any of them does and is the same for as long as none does, across restarts and whichever process computes it. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed floor or keyring at once and a changed policy within a second. The policy it watches is the one it last printed, and files that do not read are looked at again each second until they do. Whoever keeps a sealed copy current learns when to export again.
 
-**The bundle.** `export` seals the exact text of `floor`, `keyring.json`, and `policy.json` (if there is one), up to 2 MiB together, to the import key:
+**The bundle.** `export` seals the exact text of `floor`, `keyring.json`, and `policy.json` (if there is one), each up to the 1 MiB Teller reads of a file and up to 2 MiB together, to the import key:
 
 | Part | Value |
 |---|---|
 | Suite | The suite of §4.3 |
 | `info` | `cyfr-teller/v1/transfer` followed by the `kid` |
 | Associated data | The canonical JSON of `{v, home, transfer, kid, generation}`, which the bundle also carries in the clear |
-| Plaintext | JSON with one member for each file, by its name, holding its text unchanged |
+| Plaintext | The canonical JSON (RFC 8785) of one object with a member for each file, by its name, holding its text unchanged. Any other spelling is refused. It is read by the reader of a credential, so each text is only ever in memory that is zeroed |
 
 `export` seals only files a Teller would start on, for the home it was asked about, and changes nothing. The storage claim alone decides which machine owns a home ([Arca](arca.md) §4.10), so an abandoned move goes on where it was.
 
@@ -294,7 +295,7 @@ Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `-
 **The new directory.**
 
 - `import-key` needs a directory that holds nothing. It writes `import.json` whole or not at all, prints the same key when it is run again for the same transfer, and refuses another transfer while one is pending.
-- `import` opens the bundle and checks all three files before it writes any. It then writes `floor`, `policy.json`, and `keyring.json` in that order, each atomically, and deletes `import.json` last.
+- `import` opens the bundle and checks all three files, their lengths included, before it writes any: a Teller starts on whatever it lets in. What it is handed is at most 3 MiB, as an import key handed to `export` is at most 1 KiB, and anything longer is refused rather than cut. It then writes `floor`, `policy.json`, and `keyring.json` in that order, each atomically, and deletes `import.json` last.
 - While `import.json` exists, `serve` refuses to start. A Teller that started there would mint new keys for a home that already has some, or serve before the keyring arrived.
 - An `import` cut off at any point is run again with the same bundle, or a later one of the same transfer, and completes. A bundle older than the floor already written is refused.
 - Once it completes, the first Teller to start enforces the moved floor from its first job.

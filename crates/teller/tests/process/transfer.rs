@@ -311,12 +311,99 @@ async fn each_change_of_a_tellers_files_is_told() {
         let fourth = follower.told().await;
         assert_eq!((third.0, &fourth), (2, &second));
         assert!(third != second && second != first);
+        // One that is there and is no file is waited for by nobody: whoever asks
+        // is refused, its home is served, and nothing is told of it.
+        std::fs::write(&policy, "{}").unwrap();
+        assert_eq!(follower.told().await, third);
+        let fifo = here.path().join("fifo");
+        let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+        let kind = rustix::fs::FileType::Fifo;
+        rustix::fs::mknodat(rustix::fs::CWD, &fifo, kind, mode, 0).unwrap();
+        std::fs::rename(&fifo, &policy).unwrap();
+        let mut asks = asked(&here, &format!("custody --home {HOME}"));
+        let began = Instant::now();
+        let output = blocking(move || asks.output().unwrap()).await;
+        refused(&output, "custody_unreadable: ");
+        asks_again(&socket).await;
+        assert!(began.elapsed() < Duration::from_secs(4));
+        // It is looked at again while it does not read, and gone is a change
+        // from the last that did.
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        std::fs::remove_file(&policy).unwrap();
+        assert_eq!(follower.told().await, second);
         follower
     })
     .await;
     // The teller is gone, and whoever followed it is told no more.
     let ended = follower.0.wait_for_exit(Duration::from_secs(10));
     assert_eq!(ended.code(), Some(0));
+}
+
+async fn asks_again(socket: &Path) {
+    let answer = asks(socket, greeting(Some(2))).await;
+    assert!(matches!(answer, Answer::Hello { .. }), "{answer:?}");
+}
+
+/// However many would follow a teller, whoever asks it once is answered.
+#[tokio::test]
+async fn those_who_follow_keep_nobody_from_asking() {
+    let _alone = SIGNALS.lock().await;
+    let (here, there, run) = (Scratch::new(), Scratch::new(), Scratch::new());
+    let socket = run.path().join("teller.sock");
+    let key = import_key(&there);
+    let here = std::sync::Arc::new(here);
+    served(&here, &socket, async {
+        asks(&socket, greeting(Some(1))).await;
+        let mut following: Vec<_> = (0..2).map(|_| Follower::of(&here)).collect();
+        for follower in &mut following {
+            assert_eq!(follower.told().await.0, 1);
+        }
+        following.extend((0..4).map(|_| Follower::of(&here)));
+        for _ in 0..8 {
+            let (here, key, began) = (here.clone(), key.clone(), Instant::now());
+            blocking(move || export(&here, &key)).await;
+            assert!(began.elapsed() < Duration::from_secs(4));
+        }
+    })
+    .await;
+}
+
+/// What is handed in is read whole or refused, and never cut to what fits.
+#[tokio::test]
+async fn what_is_handed_in_is_taken_whole_or_refused() {
+    let _alone = SIGNALS.lock().await;
+    let (here, there, run) = (Scratch::new(), Scratch::new(), Scratch::new());
+    here.hold_the_vectors_keyring();
+    let floor = format!("{{\"home\":\"{HOME}\",\"generation\":3}}");
+    std::fs::write(here.path().join("floor"), floor).unwrap();
+    // As long as a policy is.
+    let policy = "{}".to_owned() + &" ".repeat(1024 * 1024 - 2);
+    std::fs::write(here.path().join("policy.json"), &policy).unwrap();
+    let args = |name: &str| format!("{name} {}", of("move-1"));
+    let padded = |text: &[u8], length: usize| {
+        let mut text = text.to_vec();
+        text.resize(length, b' ');
+        text
+    };
+    let key = import_key(&there);
+    let longer = runs(&here, &args("export"), &padded(&key, 1_025));
+    refused(&longer, "recipient_refused: ");
+    let [_, bundle] = export(&here, &padded(&key, 1_024));
+    let (bundle, most) = (bundle.to_string().into_bytes(), 3 * 1024 * 1024);
+    let longer = runs(&there, &args("import"), &padded(&bundle, most + 1));
+    refused(&longer, "bundle_unopened: ");
+    assert!(file(&there, "import.json").is_some());
+    let whole = runs(&there, &args("import"), &padded(&bundle, most));
+    let [imported] = printed(&whole, ["IMPORTED"]);
+    assert_eq!(imported["generation"], 3);
+    assert_eq!(file(&there, "policy.json"), Some(policy));
+    // The longest there is, a teller serves from.
+    let socket = run.path().join("teller.sock");
+    served(&there, &socket, async {
+        let answer = asks(&socket, greeting(Some(4))).await;
+        assert!(matches!(answer, Answer::Hello { .. }), "{answer:?}");
+    })
+    .await;
 }
 
 /// A key that is due to be replaced is, as its home greets the teller, and

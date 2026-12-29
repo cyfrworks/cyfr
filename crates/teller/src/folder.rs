@@ -18,12 +18,14 @@ use zeroize::Zeroizing;
 use crate::{Refused, Stop};
 
 /// More than any file here holds.
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 /// The one mode the folder has.
 const MODE: u32 = 0o700;
 
+/// What is no file or folder is opened too, and is waited for by nobody.
 const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NONBLOCK)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
@@ -81,14 +83,19 @@ impl Folder {
         }
     }
 
-    /// What `name` holds, or none when there is no such file.
+    /// What `name` holds, or none when there is nothing of that name. What is
+    /// no file is refused.
     pub(crate) fn read(&self, name: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         let file = match rustix::fs::openat(&self.0, name, READ, Mode::empty()) {
             Ok(file) => File::from(file),
             Err(Errno::NOENT) => return Ok(None),
             Err(why) => return Err(why.into()),
         };
-        let length = file.metadata()?.len();
+        let about = file.metadata()?;
+        if !about.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let length = about.len();
         if length > MAX_FILE_BYTES {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
@@ -159,6 +166,24 @@ mod tests {
         ));
         drop(held);
         scratch.folder();
+    }
+
+    /// Nobody writes to it, and nobody waits until somebody does.
+    #[test]
+    fn what_is_no_file_is_refused_at_once() {
+        use rustix::fs::{CWD, FileType, mknodat};
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let at = |name: &str| scratch.path().join(name);
+        mknodat(CWD, at("policy.json"), FileType::Fifo, Mode::RUSR, 0).unwrap();
+        std::fs::create_dir(at("floor")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", at("import.json")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(at("keyring.json")).unwrap();
+        let began = std::time::Instant::now();
+        for name in ["policy.json", "floor", "import.json", "keyring.json"] {
+            assert!(folder.read(name).is_err(), "{name}");
+        }
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

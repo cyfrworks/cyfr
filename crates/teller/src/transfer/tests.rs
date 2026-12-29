@@ -9,8 +9,10 @@ use prima::b64;
 use prima::teller::{Binding, Sealed};
 use prima::testkit::{integer, own_vectors, text};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use super::*;
+use crate::folder::MAX_FILE_BYTES;
 use crate::hybrid::tests::{Drawn, pair, suite};
 use crate::hybrid::{self, Use};
 use crate::keyring::Keyring;
@@ -395,52 +397,129 @@ fn only_what_a_teller_starts_on_is_exported() {
     }
 }
 
-/// The files are cut off nowhere: what is over the limit is refused, on
-/// whichever side it is met.
+/// `plain` as anybody seals it to the vectors' key for `MOVE`.
+fn sealed_by_anybody(plain: &str) -> Vec<u8> {
+    let vectors = vectors();
+    let case = &vectors.cases("cases")[0];
+    let to = &vectors.section("import_key")["key"];
+    let point = b64::decode_url(text(&to["public_key"])).unwrap();
+    let (info, aad) = (Use::Transfer.info(text(&to["kid"])), text(&case["aad"]));
+    let mut draws = hybrid::draws();
+    let made = hybrid::seal(&mut draws, &point, &info, aad.as_bytes(), plain.as_bytes());
+    let (enc, ciphertext) = made.unwrap();
+    let mut bundle = case["bundle"].clone();
+    bundle["enc"] = json!(b64::encode_url(&enc));
+    bundle["ciphertext"] = json!(b64::encode_url(&ciphertext));
+    bytes(&bundle)
+}
+
+/// The files are cut off nowhere: what is over a limit, of one file or of all
+/// of them, is refused on whichever side it is met. What is let in, a teller
+/// starts on.
 #[test]
 fn no_more_is_sealed_or_opened_than_the_limit() {
     let vectors = vectors();
     let limits = vectors.section("limits");
     assert_eq!(integer(&limits["plaintext_bytes"]), 2 * 1024 * 1024);
     let limit = usize::try_from(integer(&limits["plaintext_bytes"])).unwrap();
-    let files = &vectors.cases("cases")[1]["files"];
-    let key = &vectors.section("import_key")["key"];
-    let to: IntakeKey = serde_json::from_value(key.clone()).unwrap();
-    let point = b64::decode_url(&to.public_key).unwrap();
-    // White space is a policy's too, and one byte of a text's.
-    let of = |spaces: usize| {
-        let mut files = files.clone();
-        files["policy.json"] = json!(format!("{{}}{}", " ".repeat(spaces)));
+    let one = usize::try_from(MAX_FILE_BYTES).unwrap();
+    let to = vectors.section("import_key")["key"].clone();
+    let to: IntakeKey = serde_json::from_value(to).unwrap();
+    // White space is every file's too, and one byte of a text's.
+    let mut given = vectors.cases("cases")[1]["files"].clone();
+    given["policy.json"] = json!("{}");
+    let of = |lengths: &[(&str, usize)]| {
+        let mut files = given.clone();
+        for (name, length) in lengths {
+            let file = text(&files[name]);
+            files[name] = json!(file.to_owned() + &" ".repeat(length - file.len()));
+        }
         files
     };
-    let plain = |files: &Value| {
-        let (floor, keyring) = (&files["floor"], &files["keyring.json"]);
-        let policy = &files["policy.json"];
-        format!(r#"{{"floor":{floor},"keyring.json":{keyring},"policy.json":{policy}}}"#)
+    let plain = |files: &Value| prima::jcs::canonical(&prima::json::read(&bytes(files)).unwrap());
+    let plain = |files: &Value| plain(files).unwrap();
+    let custody = |files: &Value| {
+        let files = files.as_object().unwrap().iter();
+        let kept = |file: &Value| Zeroizing::new(text(file).as_bytes().to_vec());
+        Custody::of(
+            home(),
+            files.map(|(name, it)| (name.clone(), kept(it))).collect(),
+        )
     };
-    let empty = plain(&of(0)).len();
-    for (over, sealed) in [(0, "done"), (1, "custody_too_large")] {
-        let files = of(limit - empty + over);
+    let takes = |files: &Value| {
+        let (_scratch, folder) = waiting();
+        let done = why(import(
+            &folder,
+            (home(), MOVE),
+            &sealed_by_anybody(&plain(files)),
+        ));
+        if done == "done" {
+            is_over(&folder).unwrap();
+            assert_eq!(
+                Floor::load(&folder).unwrap().probe(home()),
+                Ok(Some(opening(41)))
+            );
+            assert!(Keyring::load(&folder, false).is_ok());
+            policy::Policy::load(&folder).unwrap();
+        }
+        done
+    };
+
+    // A policy as long as one is, and a keyring that fills the rest.
+    let policy = ("policy.json", one);
+    let rest = limit - plain(&of(&[policy])).len() + text(&given["keyring.json"]).len();
+    assert!(rest < one);
+    for (over, sealed, opened) in [
+        (0, "done", "done"),
+        (1, "custody_too_large", "bundle_unopened"),
+    ] {
+        let files = of(&[policy, ("keyring.json", rest + over)]);
         assert_eq!(plain(&files).len(), limit + over);
-        let kept = |name: &str| Zeroizing::new(text(&files[name]).as_bytes().to_vec());
-        let policy = Some(kept("policy.json"));
-        let custody = Custody::of(home(), kept("floor"), kept("keyring.json"), policy).unwrap();
+        let custody = custody(&files).ok().unwrap();
         let made = Bundle::seal(&custody, (home(), MOVE), &to);
         assert_eq!(why(made.map_err(Stop::from)), sealed);
+        assert_eq!(takes(&files), opened, "{over} over");
+    }
+    // None is longer than a teller reads, though all of them would fit.
+    for name in ["floor", "keyring.json", "policy.json"] {
+        let (most, over) = (of(&[(name, one)]), of(&[(name, one + 1)]));
+        assert_eq!(takes(&most), "done", "{name}");
+        assert_eq!(takes(&over), "bundle_unopened", "{name}");
+        assert_eq!(custody(&over).err(), Some(Why::UNREADABLE), "{name}");
+    }
 
-        // One that somebody else sealed all the same.
-        let mut bundle = vectors.cases("cases")[0]["bundle"].clone();
-        let aad = text(&vectors.cases("cases")[0]["aad"]).as_bytes();
-        let info = Use::Transfer.info(&to.kid);
-        let plain = plain(&files);
-        let made = hybrid::seal(&mut hybrid::draws(), &point, &info, aad, plain.as_bytes());
-        let (enc, ciphertext) = made.unwrap();
-        bundle["enc"] = json!(b64::encode_url(&enc));
-        bundle["ciphertext"] = json!(b64::encode_url(&ciphertext));
+    // Nor is a bundle, with whatever is around it.
+    let mut whole = sealed_by_anybody(&plain(&given));
+    whole.resize(bundle::MAX_BYTES, b' ');
+    let (_scratch, folder) = waiting();
+    let longer = [&whole[..], b" "].concat();
+    let done = import(&folder, (home(), MOVE), &longer);
+    assert_eq!(why(done), "bundle_unopened");
+    assert_eq!(why(import(&folder, (home(), MOVE), &whole)), "done");
+}
+
+/// The files are spelt in one way, as it is read without a copy of a key.
+#[test]
+fn files_that_are_spelt_another_way_are_not_opened() {
+    let vectors = vectors();
+    let good = text(&vectors.cases("cases")[1]["plaintext"]).to_owned();
+    let rest = good.strip_prefix('{').unwrap();
+    for (plain, done) in [
+        (good.clone(), "done"),
+        (format!("{{ {rest}"), "bundle_unopened"),
+        (format!("{good} "), "bundle_unopened"),
+        (good.replacen("floor", "f\\u006coor", 1), "bundle_unopened"),
+        (
+            good.replacen(rest, &format!("{rest}{rest}"), 1),
+            "bundle_unopened",
+        ),
+        (good[..good.len() - 2].to_owned(), "bundle_unopened"),
+        ("[]".to_owned(), "bundle_unopened"),
+        ("{}".to_owned(), "bundle_unopened"),
+    ] {
         let (_scratch, folder) = waiting();
-        let opened = import(&folder, (home(), MOVE), &bytes(&bundle));
-        let expected = if over == 0 { "done" } else { "bundle_unopened" };
-        assert_eq!(why(opened), expected, "{over} over");
+        let came = import(&folder, (home(), MOVE), &sealed_by_anybody(&plain));
+        assert_eq!(why(came), done, "{plain:.40}");
     }
 }
 
@@ -535,6 +614,13 @@ fn it_is_asked_for_a_move_whole_or_not_at_all() {
             "--transfer",
         ),
         ("imports", whole, "imports"),
+        // What it is asked is looked at before what it is told.
+        ("imports", "", "imports"),
+        (
+            "imports",
+            "--home-uid UID --dir DIR --home abcdefghijklmnop",
+            "imports",
+        ),
     ] {
         assert_eq!(run(name, args), wrong, "{name} {args}");
     }

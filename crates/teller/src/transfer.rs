@@ -19,17 +19,17 @@
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use prima::teller::IntakeKey;
 use prima::{Generation, HomeId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use zeroize::Zeroizing;
+use tokio::time::{Instant, sleep};
 
 use crate::control::{self, Asked};
 use crate::custody::Custody;
+use crate::disclose::written;
 use crate::floor::{self, Floor};
 use crate::folder::Folder;
 use crate::keyring::{self, Intake};
@@ -41,6 +41,9 @@ pub(crate) mod bundle;
 /// The key a folder waits for its files with. While it is there, no teller
 /// serves from the folder.
 const PENDING: &str = "import.json";
+
+/// What this program is asked for a move.
+const NAMES: [&str; 5] = ["import-key", "export", "import", "custody", "follow"];
 
 /// Whose files are moved, and which move it is.
 pub(crate) type Move<'a> = (HomeId, &'a str);
@@ -133,8 +136,7 @@ fn import_key(folder: &Folder, of: Move<'_>) -> Result<IntakeKey, Stop> {
         transfer: of.1,
         key: key_of,
     };
-    let mut text = Zeroizing::new(Vec::with_capacity(512));
-    serde_json::to_writer(&mut *text, &stored).map_err(Stop::failed("making a key"))?;
+    let text = written(&stored, usize::MAX).expect("a key is written to memory");
     let kept = folder.replace(PENDING, &text, 0o400);
     kept.map_err(Stop::failed("writing import.json"))?;
     Ok(key.public())
@@ -145,29 +147,29 @@ fn import_key(folder: &Folder, of: Move<'_>) -> Result<IntakeKey, Stop> {
 /// off anywhere, it is done again whole.
 fn import(folder: &Folder, of: Move<'_>, bundle: &[u8]) -> Result<Generation, Stop> {
     let Some(key) = pending(folder, of, Why::NO_IMPORT_KEY)? else {
-        let is_there = has(folder, keyring::FILE)?;
-        return Err(if is_there {
-            Why::KEYRING_EXISTS
-        } else {
-            Why::NO_IMPORT_KEY
-        }
-        .into());
+        let why = match has(folder, keyring::FILE)? {
+            true => Why::KEYRING_EXISTS,
+            false => Why::NO_IMPORT_KEY,
+        };
+        return Err(why.into());
     };
     let custody = Bundle::open(bundle, &key, of)?;
     let floor = Floor::load(folder).map_err(|_| Why::UNREADABLE)?;
     if floor.probe(of.0).map_err(|_| Why::OTHER_HOME)? > Some(custody.generation) {
         return Err(Why::BUNDLE_OLDER.into());
     }
-    let writes = || {
-        folder.replace(floor::FILE, &custody.floor, 0o600)?;
-        match &custody.policy {
-            Some(policy) => folder.replace(policy::FILE, policy, 0o600)?,
-            None => folder.remove(policy::FILE)?,
-        }
-        folder.replace(keyring::FILE, &custody.keyring, 0o400)?;
-        folder.remove(PENDING)
+    let writes = |(name, mode): (&str, u32)| match custody.files.get(name) {
+        Some(text) => folder.replace(name, text, mode),
+        None => folder.remove(name),
     };
-    writes().map_err(Stop::failed("writing --dir"))?;
+    let order = [
+        (floor::FILE, 0o600),
+        (policy::FILE, 0o600),
+        (keyring::FILE, 0o400),
+    ];
+    let written = order.into_iter().try_for_each(writes);
+    let written = written.and_then(|()| folder.remove(PENDING));
+    written.map_err(Stop::failed("writing --dir"))?;
     Ok(custody.generation)
 }
 
@@ -197,8 +199,8 @@ fn say(line: &str) -> Result<(), Stop> {
 
 /// Says what the folder's holder has to say of it: this process, or else the
 /// teller that is there. One that comes or goes meanwhile is asked again.
-fn asks(dir: &Path, own: u32, asked: &Asked) -> Result<(), Stop> {
-    let until = Instant::now() + Duration::from_secs(5);
+async fn asks(dir: &Path, own: u32, asked: &Asked) -> Result<(), Stop> {
+    let until = Instant::now() + control::WITHIN;
     loop {
         let (folder, held) = Folder::reach(dir, own)?;
         if held {
@@ -206,33 +208,36 @@ fn asks(dir: &Path, own: u32, asked: &Asked) -> Result<(), Stop> {
             let said = said(&Custody::read(&folder, asked.home)?, asked)?;
             return said.iter().try_for_each(|line| say(line));
         }
-        if control::ask(&folder, asked, say)? {
+        if control::ask(&folder, asked, until, say).await? {
             return Ok(());
         }
-        if Instant::now() > until {
+        if Instant::now() >= until {
             let why = "the teller that holds --dir does not answer";
             return Err(Stop::Failed(why.to_owned()));
         }
-        sleep(Duration::from_millis(50));
+        sleep(Duration::from_millis(50)).await;
     }
 }
 
-/// All of standard input, or its beginning where that is longer than `most`.
-fn handed(most: usize) -> Result<Vec<u8>, Stop> {
+/// All of standard input. Longer than `most`, it is refused as `other`.
+fn handed(most: usize, other: Why) -> Result<Vec<u8>, Stop> {
     let mut text = Vec::new();
     let read = std::io::stdin()
         .take(most as u64 + 1)
         .read_to_end(&mut text);
     read.map_err(Stop::failed("reading standard input"))?;
-    Ok(text)
+    Ok((text.len() <= most).then_some(text).ok_or(other)?)
 }
 
 /// Does what `name` asks, with the arguments after it.
 pub fn run(name: &str, args: Vec<String>) -> Result<(), Stop> {
+    let wrong = |name: &str| Refused::Argument(name.to_owned());
+    if !NAMES.contains(&name) {
+        return Err(wrong(name).into());
+    }
     process::harden()?;
     let [uid, dir, home, transfer] =
         options(["--home-uid", "--dir", "--home", "--transfer"], args)?;
-    let wrong = |name: &str| Refused::Argument(name.to_owned());
     let uid = uid.and_then(|uid| uid.parse().ok());
     let own = process::own_user(uid.ok_or_else(|| wrong("--home-uid"))?)?;
     let dir = PathBuf::from(dir.ok_or_else(|| wrong("--dir"))?);
@@ -250,22 +255,23 @@ pub fn run(name: &str, args: Vec<String>) -> Result<(), Stop> {
             return say(&line("IMPORT_KEY", &key));
         }
         "import" => {
-            let bundle = handed(bundle::MAX_BYTES)?;
+            let bundle = handed(bundle::MAX_BYTES, Why::BUNDLE_UNOPENED)?;
             let generation = import(&Folder::open(&dir, own)?, (home, &transfer), &bundle)?;
             return say(&line("IMPORTED", &json!({ "generation": generation })));
         }
-        "export" => Some(serde_json::from_slice(&handed(1024)?).map_err(|_| Why::NO_RECIPIENT)?),
-        "custody" | "follow" => None,
-        _ => return Err(wrong(name).into()),
+        "export" => {
+            let key = handed(1024, Why::NO_RECIPIENT)?;
+            Some(serde_json::from_slice(&key).map_err(|_| Why::NO_RECIPIENT)?)
+        }
+        _ => None,
     };
-    let follow = name == "follow";
     let asked = Asked {
         home,
         transfer,
         to,
-        follow,
+        follow: name == "follow",
     };
-    asks(&dir, own, &asked)
+    process::runtime()?.block_on(asks(&dir, own, &asked))
 }
 
 #[cfg(test)]

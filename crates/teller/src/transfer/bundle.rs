@@ -5,16 +5,14 @@
 //! says of itself in the clear is what it is sealed for: whoever carries it
 //! reads whose it is and of which opening, and changes neither.
 
-use std::borrow::Cow;
-
 use prima::teller::IntakeKey;
-use prima::{Generation, HomeId, b64, jcs, json};
+use prima::{Generation, HomeId, Secret, b64, jcs, json};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::{Move, Why};
 use crate::custody::Custody;
-use crate::disclose::written;
+use crate::document;
 use crate::hybrid::{self, Use, draws};
 use crate::keyring::Intake;
 
@@ -39,27 +37,15 @@ pub(crate) struct Bundle {
     ciphertext: String,
 }
 
-/// What is sealed: each file's text as it is, under the file's name.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Files<'a> {
-    floor: Cow<'a, str>,
-    #[serde(rename = "keyring.json")]
-    keyring: Cow<'a, str>,
-    #[serde(rename = "policy.json", skip_serializing_if = "Option::is_none")]
-    policy: Option<Cow<'a, str>>,
-}
-
-/// The files as they are sealed.
-fn plaintext(custody: &Custody) -> Result<Zeroizing<Vec<u8>>, Why> {
-    let text = |bytes| std::str::from_utf8(bytes).map_err(|_| Why::UNREADABLE);
-    let policy = custody.policy.as_ref().map(|it| text(it)).transpose()?;
-    let files = Files {
-        floor: text(&custody.floor)?.into(),
-        keyring: text(&custody.keyring)?.into(),
-        policy: policy.map(Cow::from),
-    };
-    written(&files, MAX_PLAINTEXT_BYTES).map_err(|_| Why::TOO_LARGE)
+/// What is sealed: each file's text as it is, under the file's name, spelt as
+/// a credential is.
+fn plaintext(custody: &Custody) -> Result<Secret<Vec<u8>>, Why> {
+    let files = custody.files.iter();
+    let files = files.map(|(name, text)| Ok((name.as_str(), std::str::from_utf8(text)?)));
+    let files = files.collect::<Result<Vec<_>, std::str::Utf8Error>>();
+    let plaintext = document::written(&files.map_err(|_| Why::UNREADABLE)?);
+    let fits = plaintext.expose_secret().len() <= MAX_PLAINTEXT_BYTES;
+    fits.then_some(plaintext).ok_or(Why::TOO_LARGE)
 }
 
 impl Bundle {
@@ -91,7 +77,8 @@ impl Bundle {
         };
         let (info, aad) = (Use::Transfer.info(&to.kid), bundle.aad()?);
         let plaintext = plaintext(custody)?;
-        let sealed = hybrid::seal(&mut draws(), &point, &info, aad.as_bytes(), &plaintext);
+        let plaintext = plaintext.expose_secret();
+        let sealed = hybrid::seal(&mut draws(), &point, &info, aad.as_bytes(), plaintext);
         let (enc, ciphertext) = sealed.ok_or(Why::NO_RECIPIENT)?;
         (bundle.enc, bundle.ciphertext) = (b64::encode_url(&enc), b64::encode_url(&ciphertext));
         Ok(bundle)
@@ -100,7 +87,9 @@ impl Bundle {
     /// The files the bundle `text` holds, if it is of this move, was sealed to
     /// `key` and each is what a teller starts on.
     pub(crate) fn open(text: &[u8], key: &Intake, of: Move<'_>) -> Result<Custody, Why> {
-        let bundle: Self = serde_json::from_slice(text).map_err(|_| Why::BUNDLE_UNOPENED)?;
+        let text = Some(text).filter(|text| text.len() <= MAX_BYTES);
+        let bundle = text.and_then(|text| serde_json::from_slice::<Self>(text).ok());
+        let bundle = bundle.ok_or(Why::BUNDLE_UNOPENED)?;
         if bundle.home != of.0 {
             return Err(Why::OTHER_HOME);
         }
@@ -121,10 +110,11 @@ impl Bundle {
         if opened.len() > MAX_PLAINTEXT_BYTES {
             return None;
         }
-        let files: Files<'_> = serde_json::from_slice(opened).ok()?;
-        let kept = |text: Cow<'_, str>| Zeroizing::new(text.into_owned().into_bytes());
-        let (floor, keyring, policy) = (files.floor, files.keyring, files.policy.map(kept));
-        let custody = Custody::of(self.home, kept(floor), kept(keyring), policy).ok()?;
+        let files = document::fields(std::str::from_utf8(opened).ok()?)?.into_iter();
+        // The same bytes, moved: no copy of them is made.
+        let bytes = |mut text: Zeroizing<String>| std::mem::take(&mut *text).into_bytes();
+        let files = files.map(|(name, text)| (name, Zeroizing::new(bytes(text))));
+        let custody = Custody::of(self.home, files.collect()).ok()?;
         (custody.generation == self.generation).then_some(custody)
     }
 }
@@ -136,7 +126,7 @@ mod tests {
     impl Bundle {
         /// What this bundle is bound to, and `custody` as it is sealed.
         pub(crate) fn bound_and_sealed(&self, custody: &Custody) -> (String, String) {
-            let plain = plaintext(custody).unwrap().to_vec();
+            let plain = plaintext(custody).unwrap().expose_secret().clone();
             (self.aad().unwrap(), String::from_utf8(plain).unwrap())
         }
     }

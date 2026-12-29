@@ -18,6 +18,7 @@ use tokio::net::UnixStream;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::time::{Instant, timeout};
 
+use crate::control::MAX_FOLLOWING;
 use crate::custody::Custody;
 use crate::document::Document;
 use crate::envelope::NotResealed;
@@ -60,6 +61,7 @@ pub(crate) struct Teller {
     pub(crate) policy: Policy,
     warm: Mutex<Option<Warm>>,
     sessions: Semaphore,
+    pub(crate) followers: Semaphore,
     /// The last opening greeted, for the masks and sockets of those before
     /// it.
     pub(crate) served: watch::Sender<Option<Generation>>,
@@ -140,6 +142,7 @@ impl Teller {
             policy,
             warm: Mutex::new(None),
             sessions: Semaphore::new(MAX_SESSIONS),
+            followers: Semaphore::new(MAX_FOLLOWING),
             served: watch::Sender::new(None),
             refreshes: Refreshes::default(),
             leave,
@@ -543,7 +546,7 @@ mod tests {
             let keyring: serde_json::Value = serde_json::from_slice(keyring).unwrap();
             keyring["since"].as_u64().unwrap()
         };
-        let began = since(&teller.custody(home()).unwrap().keyring);
+        let began = since(&teller.custody(home()).unwrap().files[keyring::FILE]);
         let is_over = AtomicBool::new(false);
         let seen = std::thread::scope(|scope| {
             let reads = || {
@@ -551,7 +554,11 @@ mod tests {
                 while !is_over.load(Ordering::SeqCst) {
                     let custody = teller.custody(home()).unwrap();
                     let step = custody.generation.get() - 1;
-                    assert_eq!(since(&custody.keyring), began + step * STEP, "{step}");
+                    assert_eq!(
+                        since(&custody.files[keyring::FILE]),
+                        began + step * STEP,
+                        "{step}"
+                    );
                     seen.insert((step, custody.revision()));
                 }
                 seen
