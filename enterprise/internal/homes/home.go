@@ -158,6 +158,8 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 			refused = &Refused{errBarred.Error(), later}
 		case state == store.Moving:
 			refused = &Refused{"the home is moving to another node, and is not opened here", later}
+		case state == store.Standby:
+			refused = &Refused{"the home is another node's, which this one stands by for, and is not opened here", later}
 		case now != nil && now.gone:
 			refused = errUnwritten
 		case state == store.Open:
