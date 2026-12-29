@@ -4,7 +4,8 @@
 #
 # Regression cases for scripts/ci/seed-guard.sh, scripts/build-seed-guest.sh's
 # stamp check, scripts/ci/retry.sh, scripts/ci/world-checks.sh,
-# scripts/ci/vocabulary.sh (against a worktree of the checkout's HEAD),
+# scripts/ci/codeql-languages.sh, scripts/ci/vocabulary.sh (against a
+# worktree of the checkout's HEAD),
 # scripts/ci/main-run.py and scripts/ci/reds.py (each against a stand-in gh),
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
@@ -449,6 +450,53 @@ rm -f "$scratch/output"
 GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT="$scratch/output" bash "$world_checks" x > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 64 ] && [ ! -e "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
+
+# --- the languages CodeQL analyzes ---
+
+codeql_languages="$root/scripts/ci/codeql-languages.sh"
+codeql_run() { env "$@" bash "$codeql_languages" > "$scratch/out" 2> "$scratch/err"; code=$?; }
+# told: the languages it printed, each with how its database is made.
+told() {
+  python3 -I -c 'import json, sys
+said = open(sys.argv[1]).read()
+assert said.startswith("languages=") and said.count("\n") == 1, said
+print(*(f"{it['"'"'language'"'"']}:{it['"'"'build-mode'"'"']}" for it in json.loads(said[len("languages="):])))' "$scratch/out"
+}
+every='actions:none go:autobuild javascript-typescript:none python:none rust:none'
+while IFS='|' read -r path want; do
+  label="codeql-languages: a pull request that changes $path has '$want' analyzed"
+  merge_repo "$path"
+  codeql_run GITHUB_EVENT_NAME=pull_request
+  if [ "$code" -eq 0 ] && [ "$(told)" = "$want" ]; then pass "$label"; else fail "$label"; fi
+done <<'CASES'
+.github/workflows/ci.yml|actions:none
+enterprise/main.go|go:autobuild
+apps/codex/go.mod|go:autobuild
+go.sum|go:autobuild
+web/app/page.tsx|javascript-typescript:none
+tests/proof.mjs|javascript-typescript:none
+web/kernel/index.html|javascript-typescript:none
+web/package-lock.json|javascript-typescript:none
+scripts/x.py|python:none
+crates/a/src/lib.rs|rust:none
+crates/a/Cargo.toml|rust:none
+Cargo.lock|rust:none
+rust-toolchain.toml|rust:none
+docs/go.md|
+scripts/x.sh|
+CASES
+label="codeql-languages: everywhere but on a pull request every language is analyzed"
+merge_repo docs/x.md
+missing=
+for event in push schedule workflow_dispatch; do
+  codeql_run "GITHUB_EVENT_NAME=$event"
+  [ "$code" -eq 0 ] && [ "$(told)" = "$every" ] || missing=$event
+done
+if [ -z "$missing" ]; then pass "$label"; else fail "$label"; fi
+label="codeql-languages: a change that cannot be read is an error, and not one of no language"
+new_repo && printf 'x\n' > base.txt && commit base
+codeql_run GITHUB_EVENT_NAME=pull_request
+if [ "$code" -ne 0 ] && [ ! -s "$scratch/out" ] && has_err 'could not be read'; then pass "$label"; else fail "$label"; fi
 
 # --- what several machines share: a person's machine ---
 
