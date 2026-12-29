@@ -14,8 +14,9 @@
 #               `cyfr-hostd` as root, which says which cyfr-hostd it is: of
 #               this tree's release where the image is made here.
 #   whole       every file of the ordinary image is in it as it was, and exactly
-#               these beside them: cyfr-hostd, FAIR_SOURCE.md, and what a home's
-#               Locus is confined with, each but the program the checkout's. So
+#               these beside them: cyfr-hostd, FAIR_SOURCE.md, and what the
+#               machine's Locus is started by, each but the program the
+#               checkout's. So
 #               are LICENSE and both licence texts. cyfr-hostd says that it is
 #               made of the hosting module, and no file of the ordinary image
 #               does.
@@ -127,8 +128,10 @@ HOSTD = "usr/local/bin/cyfr-hostd"
 # What hosting adds of the checkout's, and where that has it.
 ADDED = {
     "usr/share/doc/cyfr/FAIR_SOURCE.md": "FAIR_SOURCE.md",
-    "usr/local/share/cyfr/locus/guard.json": "apps/locus/keeper/seccomp/container.json",
-    "usr/local/share/cyfr/locus/keeper.json": "apps/locus/keeper/seccomp/keeper.json",
+    "usr/local/share/cyfr/locus/docker-compose.yml": "docker-compose.yml",
+    "usr/local/share/cyfr/locus/locus.compose.yml": "enterprise/locus.compose.yml",
+    "usr/local/share/cyfr/locus/apps/locus/keeper/seccomp/container.json": "apps/locus/keeper/seccomp/container.json",
+    "usr/local/share/cyfr/locus/apps/locus/keeper/seccomp/keeper.json": "apps/locus/keeper/seccomp/keeper.json",
     "usr/local/share/cyfr/locus/apparmor-profile": "apps/codex/internal/apparmor/name",
 }
 NOTICES = {f"usr/share/doc/cyfr/{name.rsplit('/')[-1]}": name

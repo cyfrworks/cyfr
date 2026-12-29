@@ -357,18 +357,16 @@ func TestAHomeSendsAllItHasBeforeItGoes(t *testing.T) {
 	}
 }
 
-// islands say that the home's programs keep something here, or not.
-type islands struct {
-	homes.Islands
+// locus says that the home's programs keep something here, or not.
+type locus struct {
+	homes.Locus
 	keeps func() (bool, error)
 }
 
-func (i islands) Make(context.Context, store.Home) error                { return nil }
-func (i islands) Unmake(context.Context, store.Home) error              { return nil }
-func (i islands) Endpoint(store.Home) *control.Locus                    { return nil }
-func (i islands) Begin(store.Home)                                      {}
-func (i islands) End(store.Home)                                        {}
-func (i islands) Keeps(context.Context, store.Home, bool) (bool, error) { return i.keeps() }
+func (l locus) Admit(store.Home) *control.Locus                       { return nil }
+func (l locus) Dismiss(store.Home)                                    {}
+func (l locus) Forget(context.Context, store.Home) error              { return nil }
+func (l locus) Keeps(context.Context, store.Home, bool) (bool, error) { return l.keeps() }
 
 // What the home's programs keep stays behind only by its operator's word, also
 // where it is there only once the transfer has begun.
@@ -377,7 +375,7 @@ func TestWhatProgramsKeepIsNotLeftBehindUnasked(t *testing.T) {
 	bucket := replicatest.New(t)
 	keeps, fails := false, error(nil)
 	a := at(t, bucket, hosttest.Root(t, ""), func(_ *homes.Config, h *homes.Host) {
-		h.Islands = islands{keeps: func() (bool, error) { return keeps, fails }}
+		h.Locus = locus{keeps: func() (bool, error) { return keeps, fails }}
 	})
 	b := at(t, bucket, hosttest.Root(t, ""), nil)
 	trusts(t, a, b)

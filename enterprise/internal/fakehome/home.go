@@ -75,8 +75,9 @@ type Answer struct {
 	Groups         []int
 	// Status is its /proc/self/status, by name.
 	Status map[string]string
-	// Locus is where it was told that its runs are.
-	Locus string
+	// Locus, Builds and Backends are where it was told that its runs, its builds and
+	// its programs are.
+	Locus, Builds, Backends string
 	// Teller is its teller, where that is asked for and it answers.
 	Teller *Teller
 
@@ -606,7 +607,7 @@ func (h *home) answer(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(Answer{
 		Home: h.told.HomeID, PID: os.Getpid(), Activation: h.activation, Generation: h.generation,
-		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: status(), Locus: h.told.Locus, Teller: beside,
+		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: status(), Locus: h.told.Locus, Builds: h.told.Builds, Backends: h.told.Backends, Teller: beside,
 		Method: r.Method, Host: r.Host, URI: r.RequestURI, Header: r.Header, Body: string(body),
 	})
 }

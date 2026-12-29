@@ -5,7 +5,6 @@ package homes
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -688,49 +687,6 @@ func TestALeaseIsNoShorterEachTimeItIsWrittenDown(t *testing.T) {
 		}
 		last, now = next, now.Add(-time.Minute) // Of a clock that is set back.
 	}
-}
-
-// Each home has an island that no other has, from before there is anything of
-// it until all of it is gone, and those that were made without get theirs.
-func TestEachHomeHasAnIslandOfItsOwn(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		has := func(b bench, id string) sql.Null[int64] { return b.node.all[id].row.Island }
-		one := store.Home{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 50_002, Island: sql.Null[int64]{V: 1, Valid: true}}
-		two := store.Home{ID: "two", Host: "two.example", State: store.Closed, UIDCyfrd: 50_066}
-		six := store.Home{ID: "six", Host: "six.example", State: store.Removed, UIDCyfrd: 50_130}
-		old := store.Home{ID: "old", Host: "old.example", State: store.Closed}
-		b := changed(t, []store.Home{one, two, old, six}, func(c *Config, _ bench) { c.Islands = 4 }, lives)
-		b.did("row two on island 0", "row old on island 2")
-		if has(b, "one").V != 1 || has(b, "two") != (sql.Null[int64]{V: 0, Valid: true}) || has(b, "six").Valid {
-			t.Errorf("they are on %v, %v and %v", has(b, "one"), has(b, "two"), has(b, "six"))
-		}
-		id, err := b.node.Create(t.Context(), "new.example")
-		if err != nil || has(b, id) != (sql.Null[int64]{V: 3, Valid: true}) {
-			t.Errorf("a new one is on %v, %v", has(b, id), err)
-		}
-		b.take()
-		if _, err := b.node.Create(t.Context(), "more.example"); err == nil || !strings.Contains(err.Error(), "none is left") {
-			t.Errorf("one more than there is room for: %v", err)
-		}
-		b.did()
-		if err := b.node.Remove(t.Context(), "one"); err != nil {
-			t.Error(err)
-		}
-		if id, err = b.node.Create(t.Context(), "more.example"); err != nil || has(b, id).V != 1 {
-			t.Errorf("the next is on %v, %v", has(b, id), err)
-		}
-		// A node that gives none leaves them theirs, and one with too little room
-		// opens its homes without.
-		if b = with(t, []store.Home{one, two}, lives); !has(b, "one").Valid || has(b, "two").Valid {
-			t.Errorf("they are on %v and %v", has(b, "one"), has(b, "two"))
-		}
-		two.Island = sql.Null[int64]{V: 0, Valid: true}
-		third := store.Home{ID: "ten", Host: "ten.example", State: store.Closed}
-		b = changed(t, []store.Home{one, two, third}, func(c *Config, _ bench) { c.Islands = 2 }, lives)
-		if has(b, "ten").Valid || !strings.Contains(b.log.String(), "home=ten") {
-			t.Errorf("it is on %v, and it wrote down %s", has(b, "ten"), b.log)
-		}
-	})
 }
 
 func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {

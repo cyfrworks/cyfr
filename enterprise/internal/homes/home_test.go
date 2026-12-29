@@ -79,10 +79,6 @@ func (r *rows) lease() int64 {
 	return r.leased
 }
 
-func (r *rows) Settle(id string, island int64) error {
-	return r.write(fmt.Sprintf("row %s on island %d", id, island))
-}
-
 func (r *rows) Due(_ string, at sql.Null[int64]) error {
 	if !at.Valid {
 		return r.write("row not due")

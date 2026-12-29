@@ -58,10 +58,6 @@ type Home struct {
 	// Leased is how long, in Unix milliseconds, a lease of the home's may
 	// stand that it did not give back, or 0.
 	Leased int64
-	// Island is the number of the network that the home's Locus is on, which no
-	// other home's is, if it has one or ever had: what there is of a Locus is
-	// found by that.
-	Island sql.Null[int64]
 	// Declared is a home whose restore is declared, and that has not opened
 	// since: its next opening is the one that runs the restore.
 	Declared bool
@@ -70,7 +66,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 4
+const layout = 5
 
 // node_id and witness_authority_rev are written by nothing yet: they are of
 // a node that is one of several, and of the rollback witness. A home is in one
@@ -88,7 +84,6 @@ CREATE TABLE homes (
 	activation TEXT NOT NULL DEFAULT '',
 	reported INTEGER NOT NULL DEFAULT 0 CHECK (reported IN (0, 1)),
 	leased INTEGER NOT NULL DEFAULT 0,
-	island INTEGER UNIQUE,
 	declared INTEGER NOT NULL DEFAULT 0 CHECK (declared IN (0, 1)),
 	replicated INTEGER NOT NULL DEFAULT 0 CHECK (replicated IN (0, 1)),
 	node_id TEXT,
@@ -132,10 +127,10 @@ CREATE TABLE transfers (
 	started_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX one_transfer ON transfers (home_id) WHERE state NOT IN ('done', 'abandoned');
-PRAGMA user_version = 4;`
+PRAGMA user_version = 5;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
-var ErrTaken = errors.New("another home has its id, its name, its folder, one of its users or its island")
+var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
 
 // ErrLocked is of a file that another process has open.
 var ErrLocked = errors.New("another cyfr-hostd has it open, or a command of one: it is locked")
@@ -299,7 +294,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -308,7 +303,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island, &h.Declared, &h.Replicated); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Declared, &h.Replicated); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -336,7 +331,7 @@ func add(tx *sql.Tx, h Home) error {
 	var taken bool
 	// The users too, whichever of another home's one of them is.
 	err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?1 OR host = ?2 OR folder = ?3
-		OR uid_cyfrd IN (?4, ?5) OR uid_teller IN (?4, ?5) OR island = ?6)`, h.ID, h.Host, h.Folder, h.UIDCyfrd, h.UIDTeller, h.Island).Scan(&taken)
+		OR uid_cyfrd IN (?4, ?5) OR uid_teller IN (?4, ?5))`, h.ID, h.Host, h.Folder, h.UIDCyfrd, h.UIDTeller).Scan(&taken)
 	if err != nil {
 		return err
 	}
@@ -346,8 +341,8 @@ func add(tx *sql.Tx, h Home) error {
 	if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island, h.Declared, h.Replicated)
+	_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Declared, h.Replicated)
 	return err
 }
 
@@ -398,11 +393,6 @@ func (s *Store) Delete(id string) error {
 // Due writes down when something of a home's own is due, if anything is.
 func (s *Store) Due(id string, at sql.Null[int64]) error {
 	return s.change(id, "next_wake = ?", at)
-}
-
-// Settle writes down which island a home that had none has from now on.
-func (s *Store) Settle(id string, island int64) error {
-	return s.change(id, "island = ?", island)
 }
 
 // Replicate writes down whether a home is kept in the group's object storage
