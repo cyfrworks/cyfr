@@ -14,7 +14,8 @@
 //!
 //! The binary read is the one `CYFR_TEST_RUNNER_BINARY` names when it names
 //! one, or else the one this test build built (`CARGO_BIN_EXE_cyfr-runner`),
-//! whose profile and features are the tests'. suites.yml's runner job also
+//! whose profile and features are the tests', and which `scripts/runner.sh` has
+//! abort at a panic as the one that ships does. suites.yml's runner job also
 //! names the release binary its architecture's runner-build job built
 //! (`scripts/runner.sh pair`), built as the Locus image builds the one it
 //! ships: so the list holds for both, on amd64 and arm64.

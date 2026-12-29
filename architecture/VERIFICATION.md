@@ -157,7 +157,7 @@ Fast static checks bundled in `workspace-check` (alongside `contracts-gen`) enfo
 
 | Check | Fails when |
 |---|---|
-| Dependency graph | Any Cargo edge violates [ARCHITECTURE.md](ARCHITECTURE.md) §2.2, references a *never shipped* crate, or duplicates an exclusive crate dependency; or the crates `cyfr-runner` is built from hold two versions of one crate that is not on the check's list |
+| Dependency graph | Any Cargo edge violates [ARCHITECTURE.md](ARCHITECTURE.md) §2.2, references a *never shipped* crate, or duplicates an exclusive crate dependency; a command that names no package would build `cyfr-runner` or leave out another crate; or the crates `cyfr-runner` is built from hold two versions of one crate that is not on the check's list |
 | Prism workspace | `apps/prism/` has any edge into the home's workspace but `prism-host` → `prima`; its lint table or `rust-version` differs from the home workspace's; its `Cargo.lock` is not committed or a build of it runs without `--locked`; or its `deny.toml` admits a source other than crates.io, a git source, a license outside the home workspace's list, or an open advisory ([prism.md](modules/prism.md) §2) |
 | Unsafe code | Any control-plane crate, `canvas`, or `prism-host` omits `#![forbid(unsafe_code)]`; or `cyfr-runner`, which denies it, holds any but the one block that adopts the descriptors its keeper handed it |
 | SQL statements | `arca::testkit::check::<D>()` fails for any domain `D` |
@@ -215,7 +215,7 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 
 | Changed area | Additional suites triggered |
 |---|---|
-| `prima`, `contracts/`, `wit/` | All vector readers (Rust, Go, TypeScript); Locus runner and keeper suites; the `apps/prism/` workspace's tests |
+| `prima`, `contracts/`, `wit/` | All vector readers (Rust, Go, TypeScript); Locus runner and keeper suites, and its runtime image's for `prima` and `wit/`; the `apps/prism/` workspace's tests |
 | `arca` | Statement checks across all domains; crash suites |
 | `sanctum` | Full authority plane; `card-proof`; approval, identity, share, and pairing proofs |
 | `teller` | Secret canary; two-user `teller-proof`; short fuzz run |

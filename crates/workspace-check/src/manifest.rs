@@ -256,7 +256,7 @@ pub fn parsed(path: &str, text: &str) -> Result<Table, String> {
     text.parse().map_err(|why| format!("{path}: {why}"))
 }
 
-fn strings(value: Option<&Value>) -> Vec<String> {
+pub fn strings(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
         .into_iter()

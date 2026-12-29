@@ -35,6 +35,29 @@ members = [
     "crates/teller",
     "crates/workspace-check",
 ]
+# What a command that names no package is of: all but the runner, which
+# `workspace-check deps` holds this list to.
+default-members = [
+    "contracts/gen",
+    "crates/aqua",
+    "crates/aqua-core",
+    "crates/aqua-memory",
+    "crates/arca",
+    "crates/bridges/discord",
+    "crates/bridges/slack",
+    "crates/bridges/telegram",
+    "crates/bridges/whatsapp",
+    "crates/canvas",
+    "crates/compendium",
+    "crates/cyfr-fixture",
+    "crates/cyfrd",
+    "crates/emissary",
+    "crates/opus",
+    "crates/prima",
+    "crates/sanctum",
+    "crates/teller",
+    "crates/workspace-check",
+]
 exclude = ["apps", "seed", "tests"]
 
 [workspace.package]
@@ -119,14 +142,18 @@ debug = "line-tables-only"
 debug = false
 
 # A panic ends its task and not the process (cyfrd's Scope catches it), but in
-# the teller and the runner, which each end at one before it unwinds; and the
-# symbols are a file beside the binary.
+# the teller, which ends at one before it unwinds; and the symbols are a file
+# beside the binary.
 [profile.release]
 debug = "line-tables-only"
 panic = "unwind"
 split-debuginfo = "packed"
 
-# The runner says where it panicked and walks no stack, so its lines are no part
-# of it.
-[profile.release.package.cyfr-runner]
+# The runner's, which is built by itself (scripts/runner.sh): it says where it
+# panicked and ends there, so nothing of it unwinds and it has no lines to walk.
+[profile.runner-release]
+inherits = "release"
+debug = false
+panic = "abort"
+split-debuginfo = "off"
 strip = "debuginfo"

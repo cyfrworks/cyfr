@@ -54,6 +54,9 @@ begin 'the runner is checked by rows of its own, for what is its own and for wha
 runner='runner-lint runner-tests'
 [ "$(planned apps/locus/runner/src/host.rs)" = "$every $runner" ] || fail "its source: $(cat "$S/out")"
 [ "$(planned crates/prima/src/seal.rs)" = "format $every clippy tests $runner prism $native account harness" ] || fail "Prima: $(cat "$S/out")"
+for of in crates/prima/Cargo.toml Cargo.toml Cargo.lock wit/host.wit; do
+  [[ " $(planned "$of") " == *" $runner "* ]] || fail "$of: $(cat "$S/out")"
+done
 [ "$(planned apps/locus/keeper/internal/runtime/environment_test.go)" = "$every" ] || fail "the keeper: $(cat "$S/out")"
 
 begin 'a part of its own is tested by its own row, and what a merge or a home is run with by the scripts tests'

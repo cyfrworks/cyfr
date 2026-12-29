@@ -140,8 +140,8 @@ RUN for manifest in contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/
 COPY wit/ wit/
 COPY crates/prima/ crates/prima/
 COPY apps/locus/runner/ apps/locus/runner/
-RUN cargo build --locked --release -p cyfr-runner \
-    && install -D -m 0755 target/release/cyfr-runner /out/cyfr-runner
+RUN cargo build --locked --profile runner-release -p cyfr-runner \
+    && install -D -m 0755 target/runner-release/cyfr-runner /out/cyfr-runner
 
 # ---- The process helper, cyfr-locus, cyfr-stub, cyfr-browser and the
 # brain drivers cyfr-claude-code, cyfr-codex and cyfr-acp: static Go binaries, pinned

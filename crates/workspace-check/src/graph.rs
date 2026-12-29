@@ -42,6 +42,7 @@ const ALL_OF_CYFRD: &[&str] = &[
 
 /// What runs a reagent, in a process of its own and in none of a home's.
 pub const RUNNER: &str = "cyfr-runner";
+const RUNNER_FOLDER: &str = "apps/locus/runner";
 
 /// The last row, which seeds a home for the proofs. The workspace may be
 /// without it, and without no other.
@@ -62,7 +63,7 @@ const TABLE: &[Row] = &[
     row(BRIDGE, BRIDGES, &["prima"]),
     row("cyfrd", "crates/cyfrd", ALL_OF_CYFRD),
     row("teller", "crates/teller", &["prima"]),
-    row(RUNNER, "apps/locus/runner", &["prima"]),
+    row(RUNNER, RUNNER_FOLDER, &["prima"]),
     row("contracts-gen", "contracts/gen", &[]),
     row("workspace-check", "crates/workspace-check", &[]),
     row(FIXTURE, "crates/cyfr-fixture", ALL_OF_CYFRD),
@@ -421,6 +422,22 @@ fn has_feature(member: &Member, dependency: &Dependency, feature: &str) -> bool 
         })
 }
 
+/// Where what a command that names no package is of is not every member but the
+/// runner, which such a command would build beside the others.
+pub fn by_default(workspace: &Workspace) -> Vec<String> {
+    let root = workspace.manifest.get("workspace");
+    let listed = |list: &str| manifest::strings(root.and_then(|root| root.get(list)));
+    let mut expected = listed("members");
+    expected.retain(|folder| *folder != RUNNER_FOLDER);
+    if listed("default-members") == expected {
+        return Vec::new();
+    }
+    vec![format!(
+        "Cargo.toml's `default-members` is not its `members` but for {RUNNER_FOLDER}, \
+         which is built by itself"
+    )]
+}
+
 /// What the runner is built of at two versions and may have at one, and what
 /// `TWICE` lists that it has at one.
 pub fn runner_versions(workspace: &Workspace) -> Result<Vec<String>, String> {
@@ -712,6 +729,40 @@ mod tests {
         let plain =
             "[build-dependencies]\nserde_json = { version = '1', features = ['raw_value'] }";
         assert!(has("opus", plain).is_empty());
+    }
+
+    #[test]
+    fn a_command_that_names_no_package_is_of_every_member_but_the_runner() {
+        let of = |more: &str| {
+            let scratch = Scratch::new("default-members");
+            for (folder, name) in [
+                ("apps/locus/runner", RUNNER),
+                ("crates/arca", "arca"),
+                ("crates/prima", "prima"),
+            ] {
+                let manifest = format!("[package]\nname = '{name}'\n");
+                scratch.write(&format!("{folder}/Cargo.toml"), &manifest);
+            }
+            let members =
+                "[workspace]\nmembers = ['apps/locus/runner', 'crates/arca', 'crates/prima']\n";
+            scratch.write("Cargo.toml", &format!("{members}{more}"));
+            by_default(&Workspace::read(&scratch.0).unwrap())
+        };
+        assert!(of("default-members = ['crates/arca', 'crates/prima']\n").is_empty());
+        for other in [
+            "",
+            "default-members = ['crates/arca']\n",
+            "default-members = ['apps/locus/runner', 'crates/arca', 'crates/prima']\n",
+        ] {
+            assert_eq!(
+                of(other),
+                [
+                    "Cargo.toml's `default-members` is not its `members` but for \
+                  apps/locus/runner, which is built by itself"
+                ],
+                "{other}"
+            );
+        }
     }
 
     #[test]

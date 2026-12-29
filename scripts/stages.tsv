@@ -57,8 +57,8 @@ handoff	vocabulary	-	300	always	scripts/ci/vocabulary.sh
 handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"
 handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-targets -- -D warnings
 handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
-handoff	runner-lint	runner	1200	apps/locus/runner/*,crates/prima/src/*,Cargo.lock	scripts/runner.sh lint
-handoff	runner-tests	runner	1200	apps/locus/runner/*,crates/prima/src/*,Cargo.lock	scripts/runner.sh test
+handoff	runner-lint	runner	1200	apps/locus/runner/*,crates/prima/*,Cargo.toml,Cargo.lock,wit/*	scripts/runner.sh lint
+handoff	runner-tests	runner	1200	apps/locus/runner/*,crates/prima/*,Cargo.toml,Cargo.lock,wit/*	scripts/runner.sh test
 handoff	prism	node	600	prism-kernel,prism-app	scripts/prism.sh
 handoff	native-format	-	120	prism-native	cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 handoff	native-clippy	native	1200	prism-native	cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings

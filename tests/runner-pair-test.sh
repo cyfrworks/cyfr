@@ -16,7 +16,7 @@ S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-runner-pair-test.XXXXXX
 S=$(cd "$S" && pwd -P)
 trap 'rm -rf "$S"' EXIT
 
-release="$S/release"
+release="$S/runner-release"
 mkdir -p "$release"
 
 case_name=

@@ -110,6 +110,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "Cargo.lock",
             "Cargo.toml",
             "apps/locus/",
+            "crates/prima/",
             "rust-toolchain.toml",
             "scripts/check-test-wasm.sh",
             "scripts/locus-bins.sh",
@@ -504,8 +505,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "rust-toolchain.toml",
             "apps/codex/internal/apparmor/",
             "apps/locus/",
-            // The codecs its runner is built of.
-            "crates/prima/src/locus/",
+            // What its runner is built of.
+            "crates/prima/",
+            "wit/",
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "contracts/vectors/authority_wire.json",
@@ -805,8 +807,6 @@ mod tests {
     }
 
     const WIRED: &str = "account codex harness keeper prism-kernel prism-native runner";
-    const WIRED_AND_STACK: &str =
-        "account codex harness keeper prism-kernel prism-native runner stack";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum workspace-check";
 
     #[test]
@@ -841,6 +841,7 @@ mod tests {
         assert_eq!(its_own[..2], ["", ""]);
         for path in [
             "apps/locus/runner/src/main.rs",
+            "crates/prima/Cargo.toml",
             "crates/prima/src/seal.rs",
             "crates/prima/src/locus/worker.rs",
             "Cargo.toml",
@@ -852,9 +853,18 @@ mod tests {
             assert!(suites.split(' ').any(|it| it == "runner"), "{path}");
             assert!(!format!("{changed} {packages}").contains("cyfr-runner"));
         }
-        // Its image too, whose build has the lockfile and the codecs.
-        for path in ["Cargo.lock", "crates/prima/src/locus/worker.rs"] {
-            assert!(of(&[path])[2].contains("locus"), "{path}");
+        // Its image too, whose build has the lockfile and the whole of Prima.
+        for path in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "crates/prima/Cargo.toml",
+            "crates/prima/src/net.rs",
+            "crates/prima/src/seal.rs",
+            "crates/prima/src/locus/worker.rs",
+            "wit/host.wit",
+        ] {
+            let [_, _, suites] = of(&[path]);
+            assert!(suites.split(' ').any(|it| it == "locus"), "{path}");
         }
     }
 
@@ -974,8 +984,14 @@ mod tests {
                 "scripts/ci/apparmor-profile.sh",
                 "backends builder compose keeper link locus tooling update",
             ),
-            ("wit/host.wit", WIRED_AND_STACK),
-            ("crates/prima/src/json.rs", WIRED),
+            (
+                "wit/host.wit",
+                "account codex harness keeper locus prism-kernel prism-native runner stack",
+            ),
+            (
+                "crates/prima/src/json.rs",
+                "account codex harness keeper locus prism-kernel prism-native runner",
+            ),
             // An operation's own files are no wire.
             ("contracts/generated/conformance/message.json", ""),
             ("crates/primary/src/lib.rs", ""),
@@ -1113,7 +1129,7 @@ mod tests {
             ),
             (
                 "crates/prima/src/teller.rs",
-                "account codex harness keeper prism-kernel prism-native runner stack teller",
+                "account codex harness keeper locus prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/cyfrd/src/listen.rs",

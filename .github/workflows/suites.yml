@@ -282,7 +282,7 @@ jobs:
       # The archive keeps the binaries' modes, which an artifact does not.
       - name: Set the binaries in an archive
         run: |
-          tar -cf "$RUNNER_TEMP/locus-bins.tar" _build/runner/release/cyfr-runner _build/runner/release/cyfr-runner.stamp \
+          tar -cf "$RUNNER_TEMP/locus-bins.tar" _build/runner/runner-release/cyfr-runner _build/runner/runner-release/cyfr-runner.stamp \
             _build/locus-bins/cyfr-locus-test _build/locus-bins/cyfr-locus-test.stamp
 
       - name: Set the archive out for the jobs that run them

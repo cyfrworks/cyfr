@@ -37,7 +37,10 @@
 # number's text, and Cargo gives a dependency every feature that the packages it
 # builds together ask for. It builds into _build/runner unless CARGO_TARGET_DIR
 # names another folder, so that what is built with that feature is apart from
-# target/ too. The crate's tests read the vector files under contracts/vectors.
+# target/ too. The release binary is of the workspace's profile runner-release,
+# under which a panic aborts and nothing unwinds. The tests' runner is built to
+# abort too, so that what they read of it, its imports among it, is so of the one
+# that ships. The crate's tests read the vector files under contracts/vectors.
 # suites.yml's job locus-bins runs build; its job runner runs what check does, on
 # two machines; and its job runner-release runs shipped on the pair locus-bins
 # built, and tests/runner-pair-test.sh, which holds pair's refusals.
@@ -51,7 +54,7 @@ usage() { echo "usage: $0 check|lint|test|single|build|shipped|stamp|pair" >&2; 
 [ "$#" -eq 1 ] || usage
 root=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$root/_build/runner}
-release=$CARGO_TARGET_DIR/release
+release=$CARGO_TARGET_DIR/runner-release
 
 stamp() {
   command -v sha256sum >/dev/null || { echo "runner: no sha256sum on PATH (coreutils)" >&2; return 69; }
@@ -83,7 +86,7 @@ has_lints() {
   done
 }
 has_taskset() { command -v taskset >/dev/null || { echo "runner: no taskset on PATH (util-linux)" >&2; exit 69; }; }
-tests() { cargo test --locked -p cyfr-runner "$@"; }
+tests() { cargo test --locked --config 'profile.dev.panic="abort"' -p cyfr-runner "$@"; }
 lint() { cargo fmt -p cyfr-runner --check && cargo clippy --locked -p cyfr-runner --all-targets -- -D warnings; }
 single() { CYFR_TEST_RUNNER_CPUS=1 tests --test runner -- --test-threads=1 posts::; }
 
@@ -100,7 +103,7 @@ case "$1" in
   single) has_taskset; single ;;
   build)
     built=$(stamp) || exit
-    cargo build --locked --release -p cyfr-runner || exit
+    cargo build --locked --profile runner-release -p cyfr-runner || exit
     printf '%s\n' "$built" > "$release/cyfr-runner.stamp" || exit
     echo "$release/cyfr-runner"
     ;;

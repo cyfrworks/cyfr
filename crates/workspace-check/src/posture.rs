@@ -24,7 +24,8 @@ const FIXTURE: &str = "cyfr-fixture";
 /// Nothing safe takes an inherited socket where it runs: `pidfd_getfd`, by which
 /// `cyfrd` does, is refused by the seccomp profile of the runner's container.
 /// The crate's own lints deny unsafe code in all it is built from and tested by,
-/// so each that stands says why, and its library forbids it.
+/// so each that stands says why, and its library and its build script forbid it.
+/// The root is one file: it takes in no other, which could allow itself some.
 const ADOPTS: (&str, &str) = (graph::RUNNER, "src/main.rs");
 
 /// A line for each crate that does not say what it must.
@@ -61,6 +62,12 @@ pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
                     member.folder
                 ));
             }
+            if let Some(path) = build_script(&workspace.root, member)? {
+                let (_, file) = source(&workspace.root, &path)?;
+                if !file.attrs.iter().any(forbids_unsafe) {
+                    broken.push(format!("{path} does not say #![forbid(unsafe_code)]"));
+                }
+            }
         } else if !inherits_lints(member) {
             broken.push(format!(
                 "{}/Cargo.toml does not say `[lints] workspace = true`",
@@ -68,13 +75,13 @@ pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
             ));
         }
         for path in roots(&workspace.root, member)? {
-            let text = std::fs::read_to_string(workspace.root.join(&path))
-                .map_err(|why| format!("{path}: {why}"))?;
-            let file = syn::parse_file(&text).map_err(|why| format!("{path}: {why}"))?;
+            let (text, file) = source(&workspace.root, &path)?;
             if adopts.as_ref() == Some(&path) {
-                let said = unsafes(&text).map_err(|why| format!("{path}: {why}"))?;
-                if said != 1 {
-                    broken.push(format!("{path} says `unsafe` {said} times, and may once"));
+                for (word, may) in [("unsafe", 1), ("mod", 0), ("include", 0)] {
+                    let said = says(&text, word).map_err(|why| format!("{path}: {why}"))?;
+                    if said != may {
+                        broken.push(format!("{path} says `{word}` {said} times, and may {may}"));
+                    }
                 }
             } else if !file.attrs.iter().any(forbids_unsafe) {
                 broken.push(format!("{path} does not say #![forbid(unsafe_code)]"));
@@ -108,18 +115,27 @@ fn lint_level(holder: &toml::Table) -> Option<&str> {
     lint.get("level").unwrap_or(lint).as_str()
 }
 
-/// How many times `text`, a file's source, says `unsafe`: once for each block,
-/// function, implementation and trait of it.
-fn unsafes(text: &str) -> Result<usize, String> {
-    fn within(tokens: TokenStream) -> usize {
+/// The text of the file at `path`, and what it reads as.
+fn source(root: &Path, path: &str) -> Result<(String, syn::File), String> {
+    let text = std::fs::read_to_string(root.join(path)).map_err(|why| format!("{path}: {why}"))?;
+    let file = syn::parse_file(&text).map_err(|why| format!("{path}: {why}"))?;
+    Ok((text, file))
+}
+
+/// How many times `text`, a file's source, says `word` in its code, in a macro's
+/// too: `unsafe` once for each block, function, implementation and trait, and
+/// `mod` once for each module, wherever it is.
+fn says(text: &str, word: &str) -> Result<usize, String> {
+    fn within(tokens: TokenStream, word: &str) -> usize {
         let each = tokens.into_iter().map(|token| match token {
-            TokenTree::Ident(word) => usize::from(word == "unsafe"),
-            TokenTree::Group(group) => within(group.stream()),
+            TokenTree::Ident(said) => usize::from(said == word),
+            TokenTree::Group(group) => within(group.stream(), word),
             TokenTree::Punct(_) | TokenTree::Literal(_) => 0,
         });
         each.sum()
     }
-    text.parse().map(within).map_err(|why| why.to_string())
+    let tokens = text.parse().map_err(|why| format!("{why}"))?;
+    Ok(within(tokens, word))
 }
 
 pub fn inherits_lints(member: &Member) -> bool {
@@ -406,11 +422,11 @@ mod tests {
         let main = "crates/arca/src/main.rs says `unsafe`";
         assert_eq!(
             of("twice", LINTS, FORBIDS, &ADOPTS.repeat(2)),
-            [format!("{main} 2 times, and may once")]
+            [format!("{main} 2 times, and may 1")]
         );
         assert_eq!(
             of("none", LINTS, FORBIDS, "fn main() {}"),
-            [format!("{main} 0 times, and may once")]
+            [format!("{main} 0 times, and may 1")]
         );
         assert_eq!(
             of("library", LINTS, "", ADOPTS),
@@ -424,6 +440,40 @@ mod tests {
             ("elsewhere", "[lints.clippy]\nunsafe_code = 'deny'\n"),
         ] {
             assert_eq!(of(name, instead, FORBIDS, ADOPTS), lints);
+        }
+        // Another file it takes in could allow itself some.
+        for (word, takes) in [
+            ("mod", "mod helper;\n"),
+            ("mod", "fn f() { #[path = \"helper.rs\"] mod helper; }\n"),
+            ("mod", "mod helper { fn f() {} }\n"),
+            ("include", "include!(\"helper.rs\");\n"),
+        ] {
+            assert_eq!(
+                of("takes-in", LINTS, FORBIDS, &format!("{takes}{ADOPTS}")),
+                [format!(
+                    "crates/arca/src/main.rs says `{word}` 1 times, and may 0"
+                )],
+                "{takes}"
+            );
+        }
+        // So could a build script, which `deny` alone does not stop.
+        let built = |name: &str, more: &str, script: (&str, &str)| {
+            let files = [("src/lib.rs", FORBIDS), ("src/main.rs", ADOPTS), script];
+            self::of(name, ROOT, &format!("{RUNNER}{more}{LINTS}"), &files)
+        };
+        let script = "fn main() {}\n";
+        let forbids = format!("{FORBIDS}{script}");
+        for (name, more, path) in [
+            ("script", "", "build.rs"),
+            ("script-named", "build = 'other.rs'\n", "other.rs"),
+        ] {
+            assert_eq!(
+                built(name, more, (path, script)),
+                [format!(
+                    "crates/arca/{path} does not say #![forbid(unsafe_code)]"
+                )]
+            );
+            assert!(built(name, more, (path, &forbids)).is_empty(), "{path}");
         }
         // It is the runner's alone.
         let teller = "[package]\nname = 'teller'\n[lints]\nworkspace = true\n";
