@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::bundle::{self, Bounds, Files};
 use crate::component;
 use crate::manifest::{MANIFEST, Manifest, is_page_path};
+use crate::scroll::{self, ScrollFile};
 
 /// The kinds of file a tincture's version holds, by their extensions. A
 /// manifest adds nothing to them.
@@ -45,13 +46,15 @@ const NOT_ITS_KIND: Refusal = Refusal::new(
 pub(crate) enum Content {
     Reagent { component: Vec<u8>, wit: Files },
     Tincture(Files),
+    Scroll(Files),
 }
 
 /// A version that was checked.
 #[derive(Clone)]
 pub(crate) struct Version {
     pub(crate) manifest: Manifest,
-    /// A reagent's component, or a tincture's files as one bundle.
+    /// A reagent's component, or a tincture's or a scroll's files as one
+    /// bundle.
     pub(crate) artifact: Vec<u8>,
     pub(crate) digest: Digest,
     /// A reagent's WIT, by path, and its functions document.
@@ -60,14 +63,16 @@ pub(crate) struct Version {
     /// of the version as what it does.
     pub(crate) wit_digest: Option<Digest>,
     pub(crate) functions: Option<Value>,
+    /// A scroll's files, as its row has them.
+    pub(crate) scroll: Option<Vec<ScrollFile>>,
 }
 
 impl Version {
     pub(crate) fn of(manifest: Manifest, content: Content) -> Result<Self, Refusal> {
-        let (artifact, wit, functions) = match (manifest.entry.kind, content) {
+        let (artifact, wit, functions, scroll) = match (manifest.entry.kind, content) {
             (EntryKind::Reagent, Content::Reagent { component, wit }) => {
                 let functions = component::read(&component, &wit)?;
-                (component, Some(wit), Some(functions))
+                (component, Some(wit), Some(functions), None)
             }
             (EntryKind::Tincture, Content::Tincture(files)) => {
                 let files = page_files(files);
@@ -76,7 +81,13 @@ impl Version {
                 if !page.is_some_and(|page| files.contains_key(page)) {
                     return Err(NO_PAGE);
                 }
-                (bundle::write(&files), None, None)
+                (bundle::write(&files), None, None, None)
+            }
+            (EntryKind::Scroll, Content::Scroll(mut files)) => {
+                files.remove(MANIFEST);
+                scroll::check(&files)?;
+                let listed = scroll::listed(&files);
+                (bundle::write(&files), None, None, Some(listed))
             }
             _ => return Err(NOT_ITS_KIND),
         };
@@ -87,6 +98,7 @@ impl Version {
             wit_digest: wit.as_ref().map(wit_digest),
             wit,
             functions,
+            scroll,
         })
     }
 }
@@ -278,6 +290,31 @@ mod tests {
             Version::of(manifest, reagent).map(drop).unwrap_err(),
             NOT_ITS_KIND
         );
+    }
+
+    #[test]
+    fn a_scroll_holds_every_file_of_its_pack_but_its_manifest() {
+        let entry = EntryRef::parse("s:local.a:1.0.0").unwrap();
+        let text = br#"{"name":"a","publisher":"local","version":"1.0.0","scroll":{}}"#;
+        let manifest = Manifest::read(&entry, text).unwrap();
+        let files = |paths: &[&str]| -> Files {
+            let file = |path: &&str| ((*path).to_owned(), b"#!x".to_vec());
+            paths.iter().map(file).collect()
+        };
+        let paths = ["SKILL.md", ".env", "a/cyfr-manifest.json", "a/b.xyz"];
+        let of = |files| Version::of(manifest.clone(), Content::Scroll(files));
+        let version = of(files(&[&paths[..], &[MANIFEST]].concat())).unwrap();
+        let kept = bundle::read(&version.artifact, scroll::SCROLL_BOUNDS).unwrap();
+        assert_eq!(kept, files(&paths));
+        assert_eq!(version.scroll.as_deref(), Some(&*scroll::listed(&kept)));
+        assert_eq!(version.digest, Digest::of(&version.artifact));
+        // The same files are the same bytes, whoever wrote their archive.
+        assert_eq!(of(kept).unwrap().artifact, version.artifact);
+        let refused = of(files(&["a.md"])).map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), "scroll_empty");
+        // No other's files are one's.
+        let others = Version::of(manifest.clone(), Content::Tincture(files(&paths)));
+        assert_eq!(others.map(drop).unwrap_err(), NOT_ITS_KIND);
     }
 
     #[test]

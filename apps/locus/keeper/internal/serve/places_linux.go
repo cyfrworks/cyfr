@@ -220,6 +220,10 @@ func (s *server) admit(ev admission.Events) {
 		ref := e.Ref.(placeRef)
 		limits := s.limits(e.Kind)
 		ref.c.queue(protocol.NewPlaced(ref.id, limits.MemoryBytes))
+		if e.Machine != nil {
+			// A quiet VM is given its memory back while the start is on its way.
+			e.Machine.Ref.(machineRef).m.wake()
+		}
 	}
 	for _, r := range ev.Refused {
 		if vm, ok := r.Entry.Ref.(machineRef); ok {
@@ -331,6 +335,9 @@ func (s *server) handleRest(c *client, req *protocol.Request) {
 func (s *server) placeRests(c *client, req *protocol.Request) {
 	if p := c.places[req.Place]; p != nil && p.spawn != nil && req.Rests != nil {
 		s.admit(s.ledger.Rest(p.entry, *req.Rests, now()))
+		if p.machine != nil {
+			p.machine.wake()
+		}
 	}
 }
 
@@ -503,25 +510,27 @@ func (s *server) read() (wait func()) {
 	for sp := range s.unremoved {
 		due = append(due, sp)
 	}
-	var machines []*machine
+	type vmRead struct {
+		machine *machine
+		sample  admission.Sample
+		at      time.Time
+	}
+	var machines []vmRead
 	for _, m := range s.vms {
-		if m.vm != nil && !m.ending {
-			machines = append(machines, m)
+		if m.vm != nil && !m.ending && m.reading.CompareAndSwap(false, true) {
+			machines = append(machines, vmRead{machine: m, sample: s.ledger.Sample(m.entry), at: clock()})
 		}
 	}
 	s.mu.Unlock()
 	var reads sync.WaitGroup
 	// A person's VM is read by its VMM's group: the host's one charge for
 	// it, whose counter is its charge less its sessions' readings.
-	for _, m := range machines {
-		if !m.reading.CompareAndSwap(false, true) {
-			continue
-		}
+	for _, read := range machines {
+		m := read.machine
 		reads.Add(1)
 		go func() {
 			defer reads.Done()
 			defer m.reading.Store(false)
-			at := clock()
 			got, err := m.vm.Used()
 			if err != nil {
 				return
@@ -529,7 +538,7 @@ func (s *server) read() (wait func()) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if !m.ending {
-				s.ledger.Read(m.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
+				s.ledger.ReadSample(m.entry, read.sample, got.Bytes, got.Lesser, got.CPUUsec, read.at)
 				s.heldChanged()
 			}
 		}()

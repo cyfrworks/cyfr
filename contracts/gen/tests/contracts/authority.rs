@@ -481,6 +481,7 @@ fn a_turns_person_is_asked_as_each_operation_says() {
             "build.compile",
             "canvas.apply",
             "entry.activate",
+            "entry.deactivate",
             "entry.fork",
             "entry.pull",
             "feed.set",
@@ -547,8 +548,8 @@ fn the_cards_stream_speaks_of_the_cards_the_tables_answer() {
 /// whoever makes the guarded call, an ask and a secret's line by a run
 /// alone, and what is signed for and a restore's checklist by Sanctum itself.
 /// Each line is asked on the card of its own kind, but for what of it is
-/// allowed once at a time: what storage deletes, and what an operation says
-/// of itself.
+/// allowed once at a time: what storage deletes, what an operation says of
+/// itself, and having a version of a scroll used.
 #[test]
 fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
     let tables = tables();
@@ -566,12 +567,16 @@ fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
         assert_eq!(words(&of["raised_by"]), by, "{card}");
     }
     let never = json!([]);
+    let of_a_scroll = json!({
+        "declared": "turn_approval",
+        "entries": [{ "operation": "entry.activate", "kind": "s" }],
+    });
     let asked_on = [
         ("aloud", "line", &never),
         ("ask", "ask", &never),
         ("credential", "line", &never),
         ("http", "line", &never),
-        ("operation", "line", &json!("turn_approval")),
+        ("operation", "line", &of_a_scroll),
         ("secret", "line_secret", &never),
         ("storage", "line", &json!(["delete"])),
         ("tool", "line", &never),

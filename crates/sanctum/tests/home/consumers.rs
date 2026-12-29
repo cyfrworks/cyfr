@@ -11,8 +11,9 @@ use prima::teller::SessionOwner;
 use prima::{Generation, Revision};
 use sanctum::testing::{archive, athanor_kept, entry_changed, sealed, shown_to, work_ended};
 use sanctum::{
-    ENTRY_ACTIVATED, ENTRY_REMOVED, EntryActivated, EntryRemoved, PROGRAM_SESSION_ENDED,
-    ProgramSessionEnded, ProgramVersion, RUN_ENDED, Reader, RunEnded, TURN_ENDED, TurnEnded,
+    ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED, EntryActivated, EntryDeactivated,
+    EntryRemoved, PROGRAM_SESSION_ENDED, ProgramSessionEnded, ProgramVersion, RUN_ENDED, Reader,
+    RunEnded, TURN_ENDED, TurnEnded,
 };
 use serde::Serialize;
 
@@ -36,6 +37,7 @@ impl Statements for Others {
 
 const OTHERS: DomainSpec = DomainSpec::of::<Others>().emitting(&[
     ENTRY_ACTIVATED,
+    ENTRY_DEACTIVATED,
     ENTRY_REMOVED,
     RUN_ENDED,
     PROGRAM_SESSION_ENDED,
@@ -119,9 +121,17 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
     let home = &home;
     let me = home.alice().await;
     let (mut number, mut nth) = (0, 0);
-    // The version there is is replaced, and the next one is removed.
-    for (removed, now) in [(false, manifest()), (true, next)] {
-        let other = Digest::of(format!("{other}, {now}").as_bytes());
+    // The version there is is replaced, and the next one is switched off, and
+    // then removed.
+    for (how, now) in [
+        ("replaced", manifest()),
+        ("switched off", next),
+        ("removed", next),
+    ] {
+        if how == "removed" {
+            *active.0.lock().unwrap() = Some(next);
+        }
+        let other = Digest::of(format!("{other}, {how}").as_bytes());
         // The old code and another entry's each have an answer for good, a
         // card that waits and one that was left.
         let (mut of_old, mut of_other) = (BTreeSet::new(), BTreeSet::new());
@@ -165,7 +175,14 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
         assert!(allowed(home, of_code(&me, number, "always.example", now)).await);
 
         nth += 1;
-        if removed {
+        if how == "switched off" {
+            *active.0.lock().unwrap() = None;
+            let off = EntryDeactivated {
+                entry: entry.unversioned(),
+                manifest: now,
+            };
+            owed(home, &me, nth, ENTRY_DEACTIVATED, &off).await;
+        } else if how == "removed" {
             *active.0.lock().unwrap() = None;
             let gone = EntryRemoved {
                 entry: entry.unversioned(),
@@ -177,7 +194,7 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
             owed(home, &me, nth, ENTRY_ACTIVATED, &replaced).await;
         }
         heard(home).await;
-        assert_eq!(waiting(home, &me).await, of_other, "removed: {removed}");
+        assert_eq!(waiting(home, &me).await, of_other, "{how}");
         // It asks anew, and nobody else does.
         number += 2;
         let anew = of_code(&me, number - 1, "always.example", now);

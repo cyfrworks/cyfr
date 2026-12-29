@@ -31,6 +31,7 @@ pub mod ports;
 mod purge;
 mod registry;
 mod rows;
+mod scroll;
 mod seed;
 mod shape;
 mod sources;
@@ -55,11 +56,12 @@ pub use builds::{
 };
 pub use entries::{Activation, Entries, EntryView, Forked, Runnable};
 pub use events::{
-    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED, EntryActivated,
-    EntryRemoved,
+    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,
+    EntryActivated, EntryDeactivated, EntryRemoved,
 };
 pub use manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Storage};
 pub use registry::{Published, Pulled, Registries, Unpublished};
+pub use scroll::{ActiveScroll, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
 pub use version::{Embedded, Origin, Provenance, VersionId};
@@ -67,7 +69,12 @@ pub use version::{Embedded, Origin, Provenance, VersionId};
 /// Compendium's tables, the records its commits owe and its own consumers,
 /// for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CompendiumTables>()
-    .emitting(&[ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED])
+    .emitting(&[
+        ENTRY_ACTIVATED,
+        ENTRY_DEACTIVATED,
+        ENTRY_REMOVED,
+        BUILD_ENDED,
+    ])
     .consuming(&[
         <seed::Fill as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,

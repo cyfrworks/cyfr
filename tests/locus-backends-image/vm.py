@@ -127,6 +127,13 @@ which hold nothing of the container's /probe mount.
   ceiling. With another person's program holding 1 GiB, one that wants
   more than the rest is ended within the half minute and the other's is
   not touched; once that person's VM is at rest it gives way instead.
+- The memory a quiet VM gives back, by its VMM's own word: a program that
+  waits holds 256 MiB; once 15 s have passed, what is plugged beside the
+  boot's goes and the balloon fills, the guest asking for none of it again,
+  and the VMM's group is read to hold at least 32 MiB less. Their lease is
+  renewed every 5 s all the while, which wakes nothing. A message then finds
+  the balloon empty and the 4 GiB there before the program answers it, the
+  program and what it holds the same, and the kernel has ended nothing.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -1369,6 +1376,97 @@ def memory_follows_need(image):
         stack.down()
 
 
+# The least that a quiet VM's charge falls by, of the hundred or so MiB its guest's caches and freed pages held.
+GIVEN_BACK_LEAST = 32 * MIB
+
+
+def balloon_of(stack, api):
+    """The VMM's balloon and what is plugged beside its guest's boot, from its own API: what the balloon is asked to hold
+    and holds, and what is plugged, in MiB, then the guest's own word of its memory."""
+    said = [json.loads(read_output(stack.observe(f"curl -sS --max-time 5 --unix-socket {api} http://localhost{path}"),
+                                   f"the VMM's {path}")) for path in ("/balloon/statistics", "/hotplug/memory")]
+    return said[0]["target_mib"], said[0]["actual_mib"], said[1]["plugged_size_mib"], said[0]
+
+
+def quiet_vm_gives_back(image):
+    """A VM whose program waits gives memory back to the host after 15 s, and has it all again before the program's next
+    message reaches it."""
+    stack = wall_stack("quiet", image)
+    a = owner_of("vm-quiet")
+    try:
+        up_wall(stack, GROW_WORK)
+        c = synced(stack, [(a, [vm_probe()])])
+        a_boot = boot_id(c, a)
+        uid = disk_record(stack, a)["uid"]
+        _pid, api = vmm_process(stack)
+        expect(hog(c, a, 256 * MIB, "k") == 256 * MIB, "a program holds 256 MiB")
+        target, _held, plugged, word = balloon_of(stack, api)
+        expect(target == 0 and plugged > 0 and word["available_memory"] > 0,
+               "a VM at work has an empty balloon, and its guest says what its memory holds", [target, plugged, word])
+        charged_at_reading(stack, uid, "the VM to be charged its reading")
+        before = vmm_memory(stack, uid)[1]
+
+        session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
+        waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+        started = time.monotonic()
+        expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+
+        renewals = []
+
+        def renew():
+            """Renews the person's lease, which the service answers with their programs' own entry, at this epoch, running:
+            one it no longer runs it answers 200 too, among its unknown."""
+            entry = c.running(a, lease_ms=60_000)
+            expect({k: entry[k] for k in ("athanor", "server", "e")} == {k: a[k] for k in ("athanor", "server", "e")},
+                   "the renewed programs are the person's", entry)
+
+        def look():
+            """What balloon_of finds, the person's lease renewed every 5 s meanwhile, as their CYFR renews it: more often
+            than the 15 s a VM is to be left alone for, so were a renewal work to it, it would never be quiet."""
+            if not renewals or time.monotonic() - renewals[-1] >= 5:
+                renew()
+                renewals.append(time.monotonic())
+            return balloon_of(stack, api)
+
+        def full():
+            """What look finds once the balloon has held all it was asked for, the same, for 10 s, two renewals within."""
+            since, first = time.monotonic(), look()
+            while first[0] > 0 and first[2] < plugged and first[1] >= first[0]:
+                if time.monotonic() - since >= 10:
+                    return first
+                time.sleep(1)  # sleep-ok: a balloon grows by a step in a few seconds; one that did not in ten is full
+                if look()[:3] != first[:3]:
+                    break
+            return None
+
+        eventually(lambda: look()[1] > 0, "the balloon of a quiet VM to fill, its person's lease renewed", timeout_s=40)
+        first = time.monotonic() - started
+        expect(first >= 15, "nothing is taken of a VM before it has been at rest for 15 s", first)
+        target, held, left, word = eventually(full, "the balloon to hold all it is asked for", timeout_s=120)
+        full_after = time.monotonic() - started
+        renew()
+        after = vmm_memory(stack, uid)[1]
+        expect(after <= before - GIVEN_BACK_LEAST, "the host has memory of the VM back, by its group's reading",
+               [before // MIB, after // MIB])
+        expect(word.get("oom_kill") == 0 and word["available_memory"] > 256 * MIB,
+               "the guest has memory to go on with, and its kernel ended nothing", word)
+
+        started = time.monotonic()
+        expect(hog(c, a, 0, "k") == 256 * MIB, "the program answers its next message, holding what it held")
+        took = time.monotonic() - started
+        target, back, plugged_again, word = balloon_of(stack, api)
+        seen = int(sh(c, a, "awk '/^MemTotal:/ {print $2}' /proc/meminfo")["stdout"]) // 1024
+        expect(target == 0 and back == 0 and plugged_again >= plugged and seen > 3900 and word.get("oom_kill") == 0,
+               "its VM has everything back", [target, back, plugged_again, seen, word])
+        expect(boot_id(c, a) == a_boot, "the VM is the same")
+        print(f"a VM charged {before // MIB} MiB, its program waiting, began to give memory back after {first:.1f} s "
+              f"and after {full_after:.1f} s had {plugged - left} MiB unplugged, {held} MiB in its balloon and was "
+              f"charged {after // MIB} MiB, its lease renewed {len(renewals)} times; its next message was answered in "
+              f"{took * 1000:.0f} ms", flush=True)
+    finally:
+        stack.down()
+
+
 # The pool of two_write_at_once, little more than two people's machines hold, and what each writes there: more than
 # the pool, and longer to a disk than a kernel's counts of what is unwritten stay old.
 WRITE_WORK = 1024 * MIB
@@ -2029,7 +2127,7 @@ def measurements(image):
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
-         cache_given_back, memory_follows_need, two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
+         cache_given_back, memory_follows_need, quiet_vm_gives_back, two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
          keeper_lost, keeper_stopped, measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}
 # The cases of CASES the default run leaves out, which a step of their own runs by name: suites.yml's job

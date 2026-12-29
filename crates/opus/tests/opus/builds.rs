@@ -73,6 +73,7 @@ fn order(kind: EntryKind) -> BuildOrder {
         toolchain: match kind {
             EntryKind::Reagent => "rust".to_owned(),
             EntryKind::Tincture => "javascript".to_owned(),
+            EntryKind::Scroll => "static".to_owned(),
         },
         sources: Digest::of(b"sources"),
         files: files(&[("Cargo.toml", CARGO.as_bytes()), ("src/lib.rs", b"")]),
@@ -169,6 +170,27 @@ async fn a_large_tincture_comes_as_it_was_made() {
         .into_iter()
         .map(|it| (it.path, it.bytes));
     assert!(came.collect::<Files>() == made);
+}
+
+/// Nothing builds a scroll, whatever an order for one says it is built with,
+/// and the role hears of none.
+#[tokio::test]
+async fn an_order_for_a_scroll_never_reaches_the_role() {
+    let role = BuildsRole::start().await;
+    let builds = role.client(home());
+    role.replies(Reply::built(made()));
+    for toolchain in ["static", "rust", "javascript"] {
+        let asked = BuildOrder {
+            toolchain: toolchain.to_owned(),
+            ..order(EntryKind::Scroll)
+        };
+        let refused = builds.run(asked).await.map(drop);
+        assert_eq!(refused, Err(BuildRefusal::Unavailable), "{toolchain}");
+    }
+    // The first it hears of is the next, which has its one answer.
+    let built = builds.run(order(EntryKind::Reagent)).await;
+    assert!(built.is_ok());
+    assert_eq!(role.ordered().await.unwrap().kind, EntryKind::Reagent);
 }
 
 #[tokio::test]

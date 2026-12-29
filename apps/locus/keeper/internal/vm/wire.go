@@ -166,6 +166,27 @@ const (
 	GroupSlackBytes = 64 << 20
 )
 
+// What a guest keeps of its memory from its programs, by which its first
+// process holds them (cmd/cyfr-guest's memory) and the host's keeper knows how
+// much a guest at rest can do without.
+const (
+	// GuestReserveBytes is kept outside the programs' group: the kernel's
+	// own and the first process's.
+	GuestReserveBytes = 64 << 20
+	// GuestAlarmBytes is how far beyond what they hold its programs may take
+	// more before they are slowed.
+	GuestAlarmBytes = 192 << 20
+)
+
+// GuestPlugged is what programs may take of total, all the memory a guest has:
+// near its last free page the kernel slows everyone, so they are stopped well
+// before.
+func GuestPlugged(total uint64) uint64 { return total - min(total, 2*GuestReserveBytes+total/32) }
+
+// GuestFree is what is to be free of total for the guest's programs to go on
+// unslowed: with less, what they hold and GuestAlarmBytes pass GuestPlugged.
+func GuestFree(total uint64) uint64 { return total - GuestPlugged(total) + GuestAlarmBytes }
+
 // BootMiB is what a guest that may have ceiling MiB boots with.
 func BootMiB(ceiling int) int {
 	boot := max(bootLeastMiB, ceiling/8)

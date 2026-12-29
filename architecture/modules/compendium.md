@@ -6,7 +6,7 @@
 
 ## 1. Purpose and non-goals
 
-Compendium owns entries: what a reagent is, which versions an athanor holds, which version is active there, and how each version was produced.
+Compendium owns entries: what a reagent, a tincture, or a scroll is, which versions an athanor holds, which version is active there, and how each version was produced.
 
 **Owns**
 
@@ -25,6 +25,7 @@ Compendium owns entries: what a reagent is, which versions an athanor holds, whi
 - **Credentials.** Registry tokens are attached by [Teller](teller.md), reached through `sanctum::Custody`.
 - **Locus wire protocols.** The builds wire belongs to Opus, behind the `BuildRunner` port.
 - **What a thread shows.** That is a document of [Canvas](canvas.md), drawn by [Prism](prism.md). A tincture is an entry that is a page, and CYFR runs none.
+- **What a program loads.** A scroll is a pack of files a program reads. Compendium says which ones a person uses; [Opus](opus.md) hands files to a program.
 
 ## 2. Layer, language, binary, and dependency rules
 
@@ -41,7 +42,7 @@ Compendium lives in the L2 domain layer as a pure-Rust crate linked into `cyfrd`
 | Must not depend on | `opus`, `aqua-core`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any HTTP server, any WASM engine |
 | Posture | `#![forbid(unsafe_code)]`; no SQLite handle of its own; no socket of its own |
 
-Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. It never executes what it parses and constructs no HTTP client.
+Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
 
 ## 3. Public contracts and owned state
 
@@ -56,7 +57,7 @@ impl Entries {
     pub fn inspect(&self, tx: &AthanorTx, r: &EntryRef) -> Result<EntryView, Refusal>;
     pub async fn pull(&self, op: Admitted<EntryPull>) -> Result<VersionId, Refusal>;
     pub async fn activate(&self, op: Admitted<EntryActivate>) -> Result<Activation, Refusal>;
-    // search, publish, remove, fork: the same two shapes
+    // search, publish, deactivate, remove, fork: the same two shapes
 
     pub fn runnable(&self, tx: &AthanorTx, r: &EntryRef) -> Result<Runnable, Refusal>;      // for Opus
 }
@@ -66,16 +67,17 @@ pub struct Sources;  // editable trees a build order reads
 pub struct Seed;     // seed loading and release follow
 ```
 
-Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml`. All four set `cli: true`.
+Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, deactivate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml`. All four set `cli: true`.
 
 ### 3.2 Ports
 
-Compendium integrates with Sanctum, Opus, and Arca through three ports:
+Compendium integrates with Sanctum, Opus, and Arca through three ports and one reader:
 
 | Port | Direction | Purpose |
 |---|---|---|
 | `sanctum::EntryFacts` | Compendium implements | Supplies facts the Gate and `sanctum::cards` need: a caller's manifest digest, and whether a reference resolves in an athanor |
 | `compendium::BuildRunner` | Compendium declares, Opus implements | Runs a single build order on Locus's builds role and returns its artifact or refusal |
+| `compendium::ports::Scrolls` | Compendium offers, stateless | `active(&ReadTx<'x>, &AthanorGrant<'x>)` lists the scrolls a person uses: each entry at its version, the folder it mounts at, its archive's `BlobRef`, and each file's path, size, digest, and whether it is executable. It reads rows and no blob, and names no type of Opus |
 | `arca::ConsumerSpec` | Compendium implements | Declares Compendium's two outbox consumers (`compendium.fill` and `compendium.purge`) and their cursors |
 
 `BuildRunner` returns boxed futures so `cyfrd` can inject it as an object-safe `Arc<dyn BuildRunner>`:
@@ -95,8 +97,8 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 
 | Table | Holds |
 |---|---|
-| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision |
-| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; provenance. Immutable after insert |
+| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, its changed defaults and the revision its last activation stood at |
+| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob |
 | `compendium_sources` | An editable source tree: files as blobs, revision, and the version it was forked from |
@@ -115,6 +117,7 @@ The canonical event list lives in [arca.md](arca.md) §4.4: a record goes into t
 | Outbox record Compendium emits | Consumers |
 |---|---|
 | `compendium.entry.activated` | `sanctum.entry` withdraws open cards and drops standing answers granted under another digest |
+| `compendium.entry.deactivated` | `sanctum.entry` performs the same cleanup for the digest that was active; `opus.entry` suspends schedules, webhooks, and feeds that run the entry |
 | `compendium.entry.removed` | `sanctum.entry` performs the same cleanup for every digest of the entry; `opus.entry` suspends schedules, webhooks, and feeds that run it |
 | `compendium.build.ended` | `aqua.work` delivers the build outcome to the waiting turn |
 
@@ -131,7 +134,7 @@ Compendium runs two outbox consumers:
 
 ### 4.1 References
 
-An entry reference has the form `kind:namespace.name[:version]`. The kind is one letter: `r`, a reagent, or `t`, a tincture. Any other letter, `s` among them, a long form, and a kindless reference are refused. Without a version, a reference resolves to the athanor's active version. Prima owns the grammar, and `entry_refs.json` holds its Rust implementation to a verdict on every case.
+An entry reference has the form `kind:namespace.name[:version]`. The kind is one letter: `r`, a reagent, `t`, a tincture, or `s`, a scroll. Any other letter, a long form, and a kindless reference are refused. Without a version, a reference resolves to the athanor's active version. Prima owns the grammar, and `entry_refs.json` holds its Rust implementation to a verdict on every case.
 
 ### 4.2 The manifest
 
@@ -148,6 +151,8 @@ An entry reference has the form `kind:namespace.name[:version]`. The kind is one
 | `asks` | Action names a reagent may raise through `ask` |
 | `dependencies.static` | Exact references a reagent may `invoke` |
 | `defaults` | Values a person may override; overrides survive every release |
+
+A tincture's manifest also has `tincture`, its page. **A scroll's has an empty `scroll: {}`, which declares the kind**, and may otherwise have only `description`, `tags`, and `category`: `caps`, `needs`, `asks`, `dependencies`, `examples`, `defaults`, and `tincture` are refused, since a scroll has no authority to declare. It cannot say where it mounts.
 
 Unknown members are refused. Any limit exceeding the platform ceiling is refused at validation and never clamped. A manifest declares what a run may attempt to reach, but grants no authority on its own.
 
@@ -169,17 +174,30 @@ Every incoming reagent passes through a strict validation pipeline before storag
 - **Feature check.** A component using any refused WebAssembly feature is rejected before storage; the list and verdicts are defined in `reagent_features.json`.
 - **Import check.** Every import must belong to `cyfr:host@1.0.0` (as declared in `wit/host.wit`) or the WASI 0.2 packages linked by `cyfr-runner` (excluding `wasi:sockets`). Any other import rejects the version so an unlinkable or networked reagent never reaches Locus.
 
+**Storing a scroll.** A scroll's artifact is every file of its pack but the manifest, in one deterministic tar (sorted paths, mode `0644`, no times or owners), so the same files always have the same digest. It is refused unless:
+
+- it has at most 1,024 files, 1 MiB a file, and 16 MiB in all;
+- every path stays below the root, spans at most 255 bytes and 8 names, and no file is also a folder (a link refuses the archive);
+- it has no `.cyfr-pack.json` at its top, a name the keeper keeps;
+- it is a pack: a `SKILL.md`, a `skills/<scroll>/SKILL.md`, or a plugin manifest (`.claude-plugin/`, `.codex-plugin/`, or `.cursor-plugin/plugin.json`).
+
+A scroll mounts at `<name>` in the `local` namespace and at `<namespace>.<name>` in any other. A name holds no `.`, so no two scrolls share a folder, and nothing in a pack chooses one.
+
 ### 4.5 Activation
 
 Each athanor keeps at most one active version per entry in `compendium_activations`:
 
 ```
  none ──activate──► active(v, follows) ──activate(v2)──► active(v2, pinned)
-                         └──remove──► none
+                         ├──deactivate──► none, every version kept
+                         └──remove──────► none, nothing kept
 ```
 
 - `activate` commits the new activation row and `compendium.entry.activated` in the same transaction. Runs admitted before that commit finish on the version they started with.
 - An activation with `follows = release` advances automatically when a release ships a newer seed version. An activation that is `pinned`, or where the person overrode a default or forked the entry, remains unchanged and the newer version is offered instead. **Updated defaults never overwrite what a person customized.**
+- `deactivate` switches an entry off. Its versions, source, and builds stay, and what the person changed of its defaults is kept for whichever version they choose next. No release switches it on again: a newer seed version is stored and offered. Whatever was allowed that would activate it again is dropped in the same transaction, also where the entry was off already. An activation's revision only rises while the entry is there, across `deactivate` too, so consent to one activation is never consent to a later one. A caller that names an exact version still finds it, as it finds any version that is stored and not active.
+- **Scrolls in use have a common limit.** Activating a scroll is refused (`scrolls_too_large`) where all active scrolls together would pass what one program is given: 8,192 files or 128 MiB (`keeper_protocol.json`, `pack_bounds`). A release that would pass it leaves its version offered.
+- **Each version of a scroll is consented to by itself.** A turn that activates one has its person asked every time, on a card that names the version, its files' digest, and the hooks, MCP servers, and scripts in it ([SECURITY.md](../SECURITY.md) §6.1).
 - Standing answers bind to a manifest digest, so activating another digest ends their coverage. Sanctum acts on `compendium.entry.activated` to enforce this.
 - **A shared entry is never copied.** Its audience runs it as its owner, inside the owner's athanor, using the owner's standing answers: the call arrives with an `AthanorTx` opened by Sanctum for that share.
 
@@ -190,6 +208,7 @@ Every version records its origin: `seed`, `built` (build order, source revision,
 ### 4.7 The registry
 
 - **Pull.** Compendium resolves the tag to a digest, fetches by digest, verifies the signature bundle against the identity required by the namespace policy, and validates the artifact per §4.4. Nothing is stored before every check passes.
+- **A kind has its own content layer.** `registry_wire.json` pins one media type for each: a scroll is one `application/vnd.cyfr.scroll.v1.tar+gzip` layer, and an image that carries a functions or WIT layer beside it is refused.
 - **Push.** Only a version built or forked by this athanor may be pushed, signed as required by policy. Publishing makes the version public, and the operation states this explicitly before proceeding.
 - **Credentials.** A registry token is a stored credential bound to the registry's address and attached by Teller through `sanctum::Custody::send`. `compendium_registries` stores no tokens.
 - **Namespace policy.** `local` never leaves a home and is never pulled. Dotted namespaces (`stripe.com`) are verified by the registry.
@@ -200,6 +219,8 @@ A build order is `(source revision, toolchain)` within one athanor. Compendium v
 
 - The artifact digest matches what the builds role reported, and embedded libraries are named by reference and digest within the bounds of `locus_builds.json`.
 - The artifact passes §4.4 validation like any other untrusted bytes; locally built artifacts receive no implicit trust.
+
+A scroll, and a tincture that names no build tool, have the toolchain `static`: the source is the artifact, checked and stored in-process, and no order reaches Locus. A source holds at most 512 files and 1 MiB. A larger scroll can be pulled and activated, and cannot be forked or edited here (`scroll_too_large_to_change`).
 
 If the process crashes between the `BuildRunner::run` call and the commit, the order stays `running`; on the next startup, Compendium reruns it and closes the row. Build execution is replay-safe.
 
@@ -233,7 +254,7 @@ Compendium's test pyramid spans pure rule checks, in-memory crate tests, catalog
 | Rules | Reference grammar, manifest validation, activation transitions, and seed follow (pure) | under 1 s | `cargo test -p compendium --lib` |
 | Crate | Facade on `arca::testkit` with `FakeBuilds`, `sanctum::testing`, and a fake registry | under 10 s | `cargo test -p compendium` |
 | Conformance | Catalog examples for its four families across every caller | under 60 s | `cargo test -p compendium --test conformance` |
-| Vectors | `entry_refs.json`, `json_form.json`, `reagent_features.json`, `locus_builds.json` | in the rules run | same |
+| Vectors | `entry_refs.json`, `json_form.json`, `reagent_features.json`, `locus_builds.json`, `registry_wire.json`, `keeper_protocol.json` (`pack_bounds`) | in the rules run | same |
 | Real stack | `tests/builder-image` and `tests/registry-stand-in` | CI | Fortress |
 
 CI lane: `kernel-fortress.yml`; `seed/` itself runs in `fast-product.yml` with the seed guard.

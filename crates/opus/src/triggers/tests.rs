@@ -27,7 +27,7 @@ use serde_json::value::to_raw_value;
 use super::*;
 use crate::ops::{
     FeedDelete, FeedSet, FeedSetAnswer, ScheduleDelete, ScheduleList, ScheduleListAnswer,
-    ScheduleSet, ScheduleSetAnswer,
+    ScheduleSet, ScheduleSetAnswer, WebhookCreate,
 };
 use crate::runs::{RunState, RunView};
 use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SLUG};
@@ -968,6 +968,153 @@ async fn whatever_starts_an_entry_is_paused_as_that_is_removed() {
     }
     assert!(acts(noting).await.unwrap());
     assert!(home.runs().await.is_empty());
+}
+
+/// What starts an entry that was switched off is paused as what starts one
+/// that was removed is, and is given back by its person alone.
+#[tokio::test]
+async fn whatever_starts_an_entry_is_paused_as_that_is_switched_off() {
+    let home = Home::open().await;
+    let (fetching, _) = home.sets(fetches(every_minute())).await.unwrap();
+    let mut at_one = fetches(every_minute());
+    at_one["starts"]["reagent"]["entry"] = json!("r:local.http:2.0.4");
+    let (at_one, _) = home.sets(at_one).await.unwrap();
+    let feed = home.feeds(counts("many", 5)).await.unwrap();
+    home.webhook().await;
+    let note = json!({ "title": "Say it", "when": every_minute(), "starts": noting() });
+    let (noting, _) = home.sets(note).await.unwrap();
+    let entries = home.opus.compendium.entries();
+    let switches_off = async || {
+        let args = json!({ "entry": HTTP });
+        let call = home.admits::<compendium::ops::EntryDeactivate>(args);
+        let off = entries.deactivate(call.await).await.unwrap();
+        assert!(matches!(off, compendium::Acted::Done(_)));
+    };
+    let activates = async || {
+        let args = json!({ "entry": "r:local.http:2.0.4" });
+        let call = home.admits::<compendium::ops::EntryActivate>(args);
+        let on = entries.activate(call.await).await.unwrap();
+        assert!(matches!(on, compendium::Acted::Done(_)));
+    };
+    let hears = || home.delivers(crate::entry::Removals(home.opus.clone()));
+
+    // One that is used again before anybody heard starts what it did.
+    switches_off().await;
+    activates().await;
+    assert_eq!(hears().await, 1);
+    assert!(home.next(fetching).await.is_some());
+    assert!(home.is_reached().await);
+
+    switches_off().await;
+    assert_eq!(hears().await, 1);
+    for paused in [fetching, at_one, feed] {
+        assert_eq!(home.next(paused).await, None);
+    }
+    assert!(!home.is_reached().await);
+    assert!(home.next(noting).await.is_some());
+    home.clock.advance_ms(MINUTE);
+    let due = home.due().await;
+    assert!(due.iter().all(|waits| waits.standing == noting));
+    // Used again, it starts nothing by itself.
+    activates().await;
+    assert_eq!(hears().await, 0);
+    assert_eq!(home.next(fetching).await, None);
+    assert!(home.runs().await.is_empty());
+}
+
+/// Nothing starts of an entry that was switched off, whichever version what
+/// starts it names, though nobody has heard of it yet: not what is due, not
+/// what is sent, and not what its person gives back meanwhile.
+#[tokio::test]
+async fn nothing_that_was_switched_off_starts_before_anybody_heard_of_it() {
+    for given_back in [false, true] {
+        let home = Home::open().await;
+        let pinned = |input: serde_json::Value| {
+            let mut args = input;
+            args["starts"]["reagent"]["entry"] = json!("r:local.http:2.0.4");
+            args
+        };
+        let (at_one, _) = home.sets(pinned(fetches(every_minute()))).await.unwrap();
+        let (at_any, _) = home.sets(fetches(every_minute())).await.unwrap();
+        let feed = home.feeds(counts("many", 5)).await.unwrap();
+        let webhook = home.webhook().await;
+        let args = json!({ "entry": HTTP });
+        let call = home.admits::<compendium::ops::EntryDeactivate>(args);
+        let entries = home.opus.compendium.entries();
+        let off = entries.deactivate(call.await).await.unwrap();
+        assert!(matches!(off, compendium::Acted::Done(_)));
+
+        let all = [at_one, at_any, feed, webhook];
+        if given_back {
+            for id in all {
+                home.changed(Some(id), StandingChange::Reenabled).await;
+            }
+            home.changed(None, StandingChange::Reenabled).await;
+            assert!(home.due().await.is_empty());
+        } else {
+            home.clock.advance_ms(MINUTE);
+            assert_eq!(home.due().await.len(), 3);
+            let refused = home.sends("d-1").await.unwrap_err();
+            assert_eq!(refused.class, Class::Unauthenticated);
+            assert!(home.claims().await.is_empty());
+        }
+        assert!(!home.is_reached().await);
+        for id in [at_one, at_any, feed] {
+            assert_eq!(home.next(id).await, None, "{given_back}");
+        }
+        assert!(home.runs().await.is_empty());
+        let acts = |id| {
+            let opus = home.opus.clone();
+            home.store().write(Lane::Control, move |tx| {
+                Ok::<_, Refusal>(acting(&opus, tx, id)?.is_some())
+            })
+        };
+        for paused in all {
+            assert!(!acts(paused).await.unwrap(), "{given_back}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_trigger_distinguishes_an_inactive_reagent_from_a_missing_one() {
+    let home = Home::open().await;
+    let entries = home.opus.compendium.entries();
+    let call = home.admits::<compendium::ops::EntryDeactivate>(json!({ "entry": HTTP }));
+    assert!(matches!(
+        entries.deactivate(call.await).await.unwrap(),
+        compendium::Acted::Done(_)
+    ));
+
+    for (entry, reason) in [
+        (HTTP, "entry_not_active"),
+        ("r:local.http:2.0.4", "entry_not_active"),
+        ("r:local.http:999.0.0", "entry_not_found"),
+        ("r:local.gone", "entry_not_found"),
+        ("r:local.gone:1.0.0", "entry_not_found"),
+    ] {
+        let mut schedule = fetches(every_minute());
+        schedule["starts"]["reagent"]["entry"] = json!(entry);
+        let webhook = json!({
+            "title": "Fetch",
+            "sent": { "header": "X-Signature", "delivery": "X-Id" },
+            "signed_with": prima::EntryId::mint(1, [1; 10]),
+            "starts": schedule["starts"],
+        });
+        let mut feed = counts("many", 5);
+        feed["entry"] = json!(entry);
+        let create = home.admits::<WebhookCreate>(webhook).await;
+        for (trigger, refusal) in [
+            ("schedule", home.sets(schedule).await.unwrap_err()),
+            (
+                "webhook",
+                home.opus.webhooks().create(create).await.unwrap_err(),
+            ),
+            ("feed", home.feeds(feed).await.unwrap_err()),
+        ] {
+            assert_eq!(refusal.class, Class::NotFound, "{trigger}: {entry}");
+            assert_eq!(refusal.reason.as_str(), reason, "{trigger}: {entry}");
+        }
+    }
 }
 
 /// Everything of `who`'s waits, as while their account cannot be read.

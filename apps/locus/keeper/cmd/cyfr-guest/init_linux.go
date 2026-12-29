@@ -29,7 +29,7 @@ const keeperGroup = "/sys/fs/cgroup/locus"
 // guestReserve is the guest's memory kept outside the keeper's group: what
 // the kernel counts as the guest's but neither the keeper nor a space may
 // take, so no space's growth ends the agent, whose end is the machine's.
-const guestReserve = 64 << 20
+const guestReserve = vm.GuestReserveBytes
 
 // keeperStop bounds the keeper's own end, every role and space retired,
 // once the host ends the machine; past it the keeper's group is killed.

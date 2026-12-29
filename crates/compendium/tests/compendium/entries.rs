@@ -117,6 +117,14 @@ async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
         ["t:local.weather-lookup"]
     );
     assert_eq!(search(&home, None, Some(Kind::Reagent)).await, reagents);
+    assert!(search(&home, None, Some(Kind::Scroll)).await.is_empty());
+    let named = entry("s:local.pack:1.0.0");
+    let root = crate::seed::scroll("pack", "1.0.0", &[("SKILL.md", b"a")]);
+    let pack = Shipped::read(&root, &named).unwrap();
+    assert_eq!(home.fill(athanor_of(me()), &[pack]).await, Ok(1));
+    let scrolls = search(&home, None, Some(Kind::Scroll)).await;
+    assert_eq!(scrolls, ["s:local.pack"]);
+    assert_eq!(search(&home, None, Some(Kind::Reagent)).await, reagents);
     assert!(
         search(&home, Some("weather"), Some(Kind::Reagent))
             .await
@@ -462,6 +470,102 @@ async fn a_removed_entry_is_gone_whole_and_can_come_back() {
     assert_eq!(home.fill(athanor_of(me()), &[shipped]).await, Ok(1));
     assert_eq!(home.heard().await.len(), 1);
     assert!(inspect(&home, "r:local.http:2.0.4").await.is_ok());
+}
+
+/// None of its versions runs, all of them are there, and what they changed of
+/// its defaults is theirs again with whichever they choose next.
+#[tokio::test]
+async fn an_entry_that_is_switched_off_is_kept_whole_and_can_be_used_again() {
+    let home = Home::new();
+    let defaults = r#","defaults":{"days":3}"#;
+    holds(&home, "kept", "1.0.0", defaults).await;
+    holds(&home, "kept", "1.1.0", defaults).await;
+    let choose = async |version: &str, changes: Option<&str>| {
+        let args = EntryActivateArgs {
+            entry: entry(&format!("r:local.kept:{version}")),
+            changes: changes.map(|text| Document::parse(text).unwrap()),
+        };
+        let call = home.admit::<EntryActivate>(args).await;
+        let chosen = EntryHandlers::activate(&*home.compendium, call).await;
+        drop(chosen.unwrap());
+    };
+    choose("1.0.0", Some(r#"{"days":5}"#)).await;
+    let source = [("a.txt", "a")];
+    home.write("r:local.kept", 0, &source).await.unwrap();
+    let stands = async || {
+        let EntryInspectAnswer::Entry {
+            active,
+            changes,
+            follows,
+            offered,
+            source,
+            versions,
+            ..
+        } = inspect(&home, "r:local.kept").await.unwrap()
+        else {
+            panic!("an entry")
+        };
+        assert_eq!(follows.is_some(), active.is_some());
+        assert_eq!((versions.len(), source.unwrap().revision), (2, 1));
+        let changes = changes.map(|it| prima::json::write(it.value()));
+        (active, offered, changes)
+    };
+    let (one, two) = (Some("1.0.0".to_owned()), Some("1.1.0".to_owned()));
+    let changed = Some(r#"{"days":5}"#.to_owned());
+    assert_eq!(stands().await, (one.clone(), two.clone(), changed.clone()));
+    let manifest = home.read(athanor_of(me()), |compendium, rows| {
+        let view = compendium.entries().inspect(rows, &entry("r:local.kept"))?;
+        Ok(view.manifest.to_string())
+    });
+    let manifest = manifest.await.unwrap();
+    home.heard().await;
+
+    home.deactivate("r:local.kept").await.unwrap();
+    assert_eq!(stands().await, (None, None, changed.clone()));
+    let off = json!({ "entry": "r:local.kept", "manifest": manifest });
+    let heard = [("compendium.entry.deactivated".to_owned(), off)];
+    assert_eq!(home.heard().await, heard);
+    // Whoever runs whichever is active finds none, and one that is named is
+    // there as any that is held.
+    let runs = home.read(athanor_of(me()), |compendium, rows| {
+        let entries = compendium.entries();
+        let of = |named| entries.runnable(rows, &entry(named)).is_ok();
+        Ok((of("r:local.kept"), of("r:local.kept:1.0.0")))
+    });
+    assert_eq!(runs.await, Ok((false, true)));
+    // The same again changes nothing, and is owed to nobody.
+    home.deactivate("r:local.kept").await.unwrap();
+    assert!(home.heard().await.is_empty());
+    assert_eq!(search(&home, None, None).await, ["r:local.kept"]);
+
+    choose("1.1.0", None).await;
+    assert_eq!(stands().await, (two.clone(), None, changed));
+    // Taken back while it is off, it is so from then on.
+    home.deactivate("r:local.kept").await.unwrap();
+    choose("1.1.0", Some("{}")).await;
+    assert_eq!(stands().await, (two.clone(), None, None));
+    home.deactivate("r:local.kept").await.unwrap();
+    choose("1.0.0", None).await;
+    assert_eq!(stands().await, (one, two, None));
+
+    // Each time one runs is another, however often none did between.
+    let first = home.activate("r:local.kept:1.1.0").await.unwrap();
+    home.deactivate("r:local.kept").await.unwrap();
+    let next = home.activate("r:local.kept:1.1.0").await.unwrap();
+    assert_eq!((first, next), (6, 7));
+
+    let refused = home.deactivate("r:local.kept:1.0.0").await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "version_not_wanted");
+    let refused = home.deactivate("r:local.never").await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "entry_not_found");
+    // Somebody else's is told as one that never was.
+    let args = compendium::ops::EntryDeactivateArgs {
+        entry: entry("r:local.kept"),
+    };
+    let other = person(people().seated[1]);
+    let call = home.admit_as::<compendium::ops::EntryDeactivate>(&other, args);
+    let theirs = EntryHandlers::deactivate(&*home.compendium, call.await).await;
+    assert_eq!(theirs.err(), Some(refused));
 }
 
 #[tokio::test]

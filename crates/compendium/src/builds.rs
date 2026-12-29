@@ -39,6 +39,7 @@ use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ops::BuildCompile;
 use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
+use crate::scroll;
 use crate::sources::{self, Sources, TREE_BOUNDS, Tree};
 use crate::tables::{
     ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
@@ -66,7 +67,8 @@ const KEPT: usize = 5;
 /// the builds service knows them by.
 const RUST: &str = "rust";
 const JAVASCRIPT: &str = "javascript";
-/// A tincture that nothing makes: its source is the files it holds.
+/// A scroll, or a tincture that nothing makes: its source is the files it
+/// holds, and no builder is asked.
 const STATIC: &str = "static";
 
 /// A reagent build's component, its lockfile and its WIT's folder.
@@ -278,10 +280,16 @@ fn plan(entry: &EntryRef, files: &Files) -> Result<Plan, Refusal> {
     if manifest.entry.unversioned() != *entry {
         return Err(NOT_ITS_SOURCE);
     }
-    let toolchain = match &manifest.page {
-        None => RUST,
-        Some(page) if page.tool.is_some() => JAVASCRIPT,
-        Some(_) => STATIC,
+    let toolchain = match (entry.kind, &manifest.page) {
+        (EntryKind::Reagent, _) => RUST,
+        (EntryKind::Tincture, Some(page)) if page.tool.is_some() => JAVASCRIPT,
+        (EntryKind::Tincture, _) => STATIC,
+        (EntryKind::Scroll, _) => {
+            let mut files = files.clone();
+            files.remove(MANIFEST);
+            scroll::check(&files)?;
+            STATIC
+        }
     };
     Ok(Plan {
         manifest,
@@ -984,7 +992,10 @@ async fn made(core: &Core, begun: &Begun) -> Result<Came, Refusal> {
     let entry = &row.view.entry;
     let planned = plan(&entry.unversioned(), &files)?;
     if planned.toolchain == STATIC {
-        let content = Content::Tincture(files);
+        let content = match entry.kind {
+            EntryKind::Scroll => Content::Scroll(files),
+            _ => Content::Tincture(files),
+        };
         let version = Version::of(planned.manifest, content)?;
         return Ok(Came::Version(Box::new(version), None, String::new()));
     }
@@ -1066,6 +1077,8 @@ fn content(
             WIT_BOUNDS.hold(&wit)?;
             Ok(Content::Reagent { component, wit })
         }
+        // No builder is asked for one.
+        EntryKind::Scroll => Err(OUTPUT_INVALID),
     }
 }
 
@@ -1176,9 +1189,11 @@ mod tests {
             ("r", "", RUST),
             ("t", page, STATIC),
             ("t", built, JAVASCRIPT),
+            ("s", r#","scroll":{}"#, STATIC),
         ] {
             let named = entry(&format!("{kind}:local.a"));
-            let planned = plan(&named, &tree(&[(MANIFEST, &manifest(more))])).unwrap();
+            let files = tree(&[(MANIFEST, &manifest(more)), ("SKILL.md", "")]);
+            let planned = plan(&named, &files).unwrap();
             assert_eq!(planned.toolchain, toolchain);
             assert_eq!(planned.entry().version(), Some("1.0.0"));
         }

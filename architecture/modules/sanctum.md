@@ -124,7 +124,7 @@ pub struct Reactions;     // enter(tx, record): what a consumer may touch; purge
 pub struct Vault;         // put, narrow, revoke; answers envelopes to Custody alone
 pub struct Shares;        // create, audience, caps, revoke; enter(tx, person, share) -> SharedUse<'x>
 pub struct Flow;          // clear(tx, said) -> Clearance<'x>: may this be said here, now? (§4.11)
-pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw
+pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw; forgets
 pub struct Custody;       // send, disclose, mask, verify, exchange, socket (seal is crate-private): the teller's one client
 
 impl Standings {
@@ -221,7 +221,7 @@ For the complete list of outbox records and subscribers across the home, see [Ar
 
 | Consumer | Subscribes to | Reaction |
 |---|---|---|
-| `sanctum.entry` | `compendium.entry.activated`, `compendium.entry.removed` | Withdraws open cards and drops standing answers bound to a digest that is no longer active |
+| `sanctum.entry` | `compendium.entry.activated`, `compendium.entry.deactivated`, `compendium.entry.removed` | Withdraws open cards and drops standing answers bound to a digest that is no longer active |
 | `sanctum.run` | `opus.run.ended`, `opus.session.ended`, `aqua.turn.ended` | Withdraws open cards owned by the ended run, session, or turn; drops envelope revisions no active attempt references |
 | `sanctum.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Runs last. It waits until every other purge consumer of the record has passed it: `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` for an athanor, and the last four for a shared thread, where Compendium keeps nothing. Only then does it delete Sanctum's own rows and remove the athanor or shared thread. A consumer that parked the record has not passed it, and holds the barrier ([Arca](arca.md) §4.4) |
 | `sanctum.witness` *(Not built yet)* | `sanctum.authority.reduced` | Records the authority reduction outside the database and advances once acknowledged ([Arca](arca.md) §4.9) |
@@ -420,7 +420,7 @@ Every card follows one lifecycle state machine:
 | `FreshConfirmation` | cancel; sign | cancel | cancel |
 | `RestoreChecklist` | dismiss (each suspended item is re-enabled by its own operation) | none (every channel is suspended) | none (every key is suspended) |
 
-**`once_only` is a restriction on a `Line`, not a kind.** A turn's call to an operation whose `turn_approval` is `once_only` raises a `Line` that carries it ([Contracts](contracts.md) §3.2). Such a line is never answered *allow always* on any surface and leaves no standing answer; only Prism may allow it, once; and a chat channel may only deny it, whether or not its person enabled *allow once* there.
+**`once_only` is a restriction on a `Line`, not a kind.** A turn's call to an operation whose `turn_approval` is `once_only` raises a `Line` that carries it ([Contracts](contracts.md) §3.2). Such a line is never answered *allow always* on any surface and leaves no standing answer; only Prism may allow it, once; and a chat channel may only deny it, whether or not its person enabled *allow once* there. `entry.activate` is restricted the same way where the entry is a scroll, and is a line like any other for a reagent or a tincture: `contracts/authority.json` names the operation and the entry kind (`once_only.entries`), and a line that names no entry is held to the stricter rule ([Security](../SECURITY.md) §6.1).
 
 The browser host (the kernel document) and the native host (`prism-host`) are one surface with one row of verdicts: a session and a device certificate answer alike. Whenever a chat channel or API key cannot settle a card, Sanctum provides a link to a surface where the person can. Surfaces render cards and relay verdicts; a surface displaying a disallowed button gains nothing but a refusal. Sanctum holds this ceiling whatever a client sends.
 
