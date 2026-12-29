@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,24 +19,19 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
-// homedSleepKeeper is a sleepKeeper whose one home has its file in a folder:
-// the person's VMs of its programs role are of no home that is named.
+// mine and theirs are the people of two homes, who have the same id there.
+const (
+	mine   = aHome + "/ath_a"
+	theirs = otherHome + "/ath_a"
+)
+
+// homedSleepKeeper is a sleepKeeper that runs for the home of mine, which has its
+// file in the folder it answers.
 func homedSleepKeeper(t *testing.T) (*sleepKeeper, locushomes.Folder) {
 	t.Helper()
 	k := newSleepKeeper(t, encrypted)
-	folder := locushomes.Folder(t.TempDir())
-	if err := os.Mkdir(filepath.Join(string(folder), "homes"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	id, err := folder.Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
+	folder := runsForHomes(t, k.s, k.c.role)
 	knows(t, folder, aHome, "a")
-	k.s.mu.Lock()
-	k.s.cfg.Locus, k.s.locus, k.s.roles = folder, id, []*role{k.c.role}
-	k.c.role.client = k.c
-	k.s.mu.Unlock()
 	return k, folder
 }
 
@@ -60,11 +54,11 @@ var unknowns = map[string]func(t *testing.T, folder locushomes.Folder){
 // disk's record has a checkpoint to resume.
 func (k *sleepKeeper) forgotten(t *testing.T, count int) {
 	t.Helper()
-	vmEventually(t, "the VM's release", func() bool { return k.machineOfAthanor("ath_a") == nil })
+	vmEventually(t, "the VM's release", func() bool { return k.machineOfAthanor(mine) == nil })
 	if files := k.onVolume(t); len(files) != 0 {
 		t.Errorf("the volume holds %q", files)
 	}
-	if _, resumable := k.record(t, "ath_a"); resumable {
+	if _, resumable := k.record(t, mine); resumable {
 		t.Error("its disk's record says that its checkpoint may be resumed")
 	}
 	if n := len(k.guest.booted()); n != count {
@@ -77,9 +71,12 @@ func (k *sleepKeeper) forgotten(t *testing.T, count int) {
 func (k *sleepKeeper) boots(t *testing.T) (booted func() (goOn func())) {
 	t.Helper()
 	boot, starts, held := k.s.bootVM, make(chan struct{}), make(chan struct{})
+	var next sync.Once
 	k.s.bootVM = func(b vmBoot) (guestVM, error) {
-		close(starts)
-		<-held
+		next.Do(func() {
+			close(starts)
+			<-held
+		})
 		return boot(b)
 	}
 	return func() func() {
@@ -99,10 +96,10 @@ func TestAVMAsleepEndsWithItsHomesSecret(t *testing.T) {
 	for how, change := range unknowns {
 		t.Run(how, func(t *testing.T) {
 			k, folder := homedSleepKeeper(t)
-			k.waits(t, "ath_a")
-			k.sleeps(t, "ath_a")
+			k.waits(t, mine)
+			k.sleeps(t, mine)
 			k.s.endUnknown()
-			if !k.asleep("ath_a") {
+			if !k.asleep(mine) {
 				t.Fatal("it sleeps no more though its home is known")
 			}
 			change(t, folder)
@@ -120,13 +117,13 @@ func TestASessionUnderAnotherSecretJoinsNoVMOfTheLast(t *testing.T) {
 	for _, asleep := range []bool{true, false} {
 		t.Run(map[bool]string{true: "asleep", false: "running"}[asleep], func(t *testing.T) {
 			k, folder := homedSleepKeeper(t)
-			k.waits(t, "ath_a")
+			k.waits(t, mine)
 			if asleep {
-				k.sleeps(t, "ath_a")
+				k.sleeps(t, mine)
 			}
 			knows(t, folder, aHome, "b")
-			last := k.machineOfAthanor("ath_a")
-			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-new", Kind: "program", Athanor: "ath_a", Subject: "mcp_n"})
+			last := k.machineOfAthanor(mine)
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-new", Kind: "program", Athanor: mine, Subject: "mcp_n"})
 			vmEventually(t, "the last VM's release", func() bool {
 				select {
 				case <-last.done:
@@ -143,11 +140,11 @@ func TestASessionUnderAnotherSecretJoinsNoVMOfTheLast(t *testing.T) {
 			k.s.handleSpawn(k.c, k.spawnReq("new", "p-new", "vlt_ath_a1", nil))
 			k.expect(t, "spawned")
 			vms := k.guest.booted()
-			if len(vms) != 2 || vms[1].boot.Resume != "" || k.machineOfAthanor("ath_a") == last {
+			if len(vms) != 2 || vms[1].boot.Resume != "" || k.machineOfAthanor(mine) == last {
 				t.Fatalf("%d VMMs were started, and the session's is the last one's", len(vms))
 			}
 			k.s.endUnknown()
-			if m := k.machineOfAthanor("ath_a"); m == nil || k.ending(m) {
+			if m := k.machineOfAthanor(mine); m == nil || k.ending(m) {
 				t.Error("the VM of the secret that is known ends")
 			}
 		})
@@ -158,14 +155,14 @@ func TestASessionUnderAnotherSecretJoinsNoVMOfTheLast(t *testing.T) {
 // of the next: there is none of its own to wait for.
 func TestAPlaceNothingWasStartedInHoldsUpNoVMOfTheNextSecret(t *testing.T) {
 	k, folder := homedSleepKeeper(t)
-	k.disk(t, "ath_a", "vlt_a1")
-	k.formatted(t, "ath_a", 'a')
-	k.place(t, "p-held", "ath_a")
-	last := k.machineOfAthanor("ath_a")
+	k.disk(t, mine, "vlt_a1")
+	k.formatted(t, mine, 'a')
+	k.place(t, "p-held", mine)
+	last := k.machineOfAthanor(mine)
 	knows(t, folder, aHome, "b")
 	began := time.Now()
-	k.session(t, "1", "ath_a", "vlt_a1", nil)
-	if k.machineOfAthanor("ath_a") == last || time.Since(began) > 5*time.Second {
+	k.session(t, "1", mine, "vlt_a1", nil)
+	if k.machineOfAthanor(mine) == last || time.Since(began) > 5*time.Second {
 		t.Errorf("it started after %s", time.Since(began))
 	}
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: "p-held"})
@@ -175,7 +172,7 @@ func TestAPlaceNothingWasStartedInHoldsUpNoVMOfTheNextSecret(t *testing.T) {
 		t.Error("the VM that never booted is not let go")
 	}
 	k.s.endUnknown()
-	if m := k.machineOfAthanor("ath_a"); m == nil || k.ending(m) {
+	if m := k.machineOfAthanor(mine); m == nil || k.ending(m) {
 		t.Error("the VM of the secret that is known ends")
 	}
 }
@@ -186,7 +183,7 @@ func TestAVMThatIsSavedEndsWithItsHomesSecret(t *testing.T) {
 	for how, change := range unknowns {
 		t.Run(how, func(t *testing.T) {
 			k, folder := homedSleepKeeper(t)
-			f, _ := k.waits(t, "ath_a")
+			f, _ := k.waits(t, mine)
 			writes, killed := make(chan struct{}), make(chan bool, 1)
 			f.set(func(f *fakeVM) {
 				f.on = func(what string) error {
@@ -224,8 +221,8 @@ func TestAVMThatWakesEndsWithItsHomesSecret(t *testing.T) {
 	for how, change := range unknowns {
 		t.Run(how, func(t *testing.T) {
 			k, folder := homedSleepKeeper(t)
-			_, conn := k.waits(t, "ath_a")
-			k.sleeps(t, "ath_a")
+			_, conn := k.waits(t, mine)
+			k.sleeps(t, mine)
 			booted := k.boots(t)
 			if _, err := conn.Write([]byte("work\n")); err != nil {
 				t.Fatal(err)
@@ -249,8 +246,8 @@ func TestAVMThatRunsEndsInOrderWithItsHomesSecret(t *testing.T) {
 	for how, change := range unknowns {
 		t.Run(how, func(t *testing.T) {
 			k, folder := homedSleepKeeper(t)
-			f, _ := k.waits(t, "ath_a")
-			k.place(t, "p-held", "ath_a")
+			f, _ := k.waits(t, mine)
+			k.place(t, "p-held", mine)
 			var graces []any
 			k.guest.mu.Lock()
 			k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
@@ -289,9 +286,9 @@ func TestAVMThatRunsEndsInOrderWithItsHomesSecret(t *testing.T) {
 // operation of a home that is not known has none.
 func TestNoVMIsMadeForAHomeThatIsKnownNoMore(t *testing.T) {
 	k, folder := homedSleepKeeper(t)
-	k.disk(t, "ath_a", "vlt_ath_a1")
-	k.formatted(t, "ath_a", 'a')
-	k.place(t, "p-1", "ath_a")
+	k.disk(t, mine, "vlt_ath_a1")
+	k.formatted(t, mine, 'a')
+	k.place(t, "p-1", mine)
 	booted := k.boots(t)
 	go k.s.handleSpawn(k.c, k.spawnReq("1", "p-1", "vlt_ath_a1", nil))
 	goOn := booted()
@@ -305,7 +302,7 @@ func TestNoVMIsMadeForAHomeThatIsKnownNoMore(t *testing.T) {
 	if err := os.Remove(homeFile(folder, aHome)); err != nil {
 		t.Fatal(err)
 	}
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r", "ath_a", "vlt_ath_a1"); m["code"] != protocol.CodeUnknownHome {
+	if m := k.homeOp(t, protocol.TypeHomeReset, "r", mine, "vlt_ath_a1"); m["code"] != protocol.CodeUnknownHome {
 		t.Errorf("the reset answered %v", m)
 	}
 	if n := len(k.guest.booted()); n != 1 {
@@ -323,13 +320,13 @@ func TestAPlaceIsGoodForAsLongAsItsHomeIsKnown(t *testing.T) {
 				k, folder := homedSleepKeeper(t)
 				vms := 0
 				if vm == "unbooted" {
-					k.disk(t, "ath_a", "vlt_ath_a1")
-					k.formatted(t, "ath_a", 'a')
+					k.disk(t, mine, "vlt_ath_a1")
+					k.formatted(t, mine, 'a')
 				} else {
 					vms = 1
-					k.waits(t, "ath_a")
+					k.waits(t, mine)
 				}
-				k.place(t, "p-new", "ath_a")
+				k.place(t, "p-new", mine)
 				change(t, folder)
 				k.s.handleSpawn(k.c, k.spawnReq("new", "p-new", "vlt_ath_a1", nil))
 				if m := k.errorOf(t, "new"); m["code"] != protocol.CodeUnknownHome {
@@ -345,13 +342,13 @@ func TestAPlaceIsGoodForAsLongAsItsHomeIsKnown(t *testing.T) {
 	}
 }
 
-// slept is ath_a's VM with a session in it, asleep where that is asked, and the
+// slept is mine's VM with a session in it, asleep where that is asked, and the
 // session's streams.
 func (k *sleepKeeper) slept(t *testing.T, asleep bool) net.Conn {
 	t.Helper()
-	_, conn := k.waits(t, "ath_a")
+	_, conn := k.waits(t, mine)
 	if asleep {
-		k.sleeps(t, "ath_a")
+		k.sleeps(t, mine)
 	}
 	return conn
 }
@@ -402,9 +399,9 @@ func (k *sleepKeeper) onStep(step string, do func()) (done <-chan struct{}) {
 // what it has on the volume.
 func TestAVMWhoseEndBeganAsItWokeIsNotResumed(t *testing.T) {
 	k, folder := homedSleepKeeper(t)
-	f, conn := k.waits(t, "ath_a")
-	k.sleeps(t, "ath_a")
-	last := k.machineOfAthanor("ath_a")
+	f, conn := k.waits(t, mine)
+	k.sleeps(t, mine)
+	last := k.machineOfAthanor(mine)
 	ran := k.onStep("wakes", func() {
 		knows(t, folder, aHome, "b")
 		// Its end asks its last VMM what that left, and stands there.
@@ -480,7 +477,7 @@ func TestAVMThatGoesToSleepDoesNotGoOnOnceItsHomeIsUnknown(t *testing.T) {
 		for how, change := range unknowns {
 			t.Run(at+", "+how, func(t *testing.T) {
 				k, folder := homedSleepKeeper(t)
-				f, _ := k.waits(t, "ath_a")
+				f, _ := k.waits(t, mine)
 				var once sync.Once
 				f.set(func(f *fakeVM) {
 					f.killGate = make(chan struct{})
@@ -524,7 +521,7 @@ func TestAGuestThatStallsEndsInTime(t *testing.T) {
 		t.Errorf("a guest may take until %s", within)
 	}
 	k, folder := homedSleepKeeper(t)
-	f, _ := k.waits(t, "ath_a")
+	f, _ := k.waits(t, mine)
 	f.set(func(f *fakeVM) { f.silent = true })
 	k.guest.mu.Lock()
 	k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) { return nil, req["type"] == protocol.TypeRelease }
@@ -549,9 +546,9 @@ func TestAStartUnderWayAsItsHomeBecomesUnknownIsRefusedOnce(t *testing.T) {
 	for how, change := range unknowns {
 		t.Run(how, func(t *testing.T) {
 			k, folder := homedSleepKeeper(t)
-			k.disk(t, "ath_a", "vlt_ath_a1")
-			k.formatted(t, "ath_a", 'a')
-			k.place(t, "p-1", "ath_a")
+			k.disk(t, mine, "vlt_ath_a1")
+			k.formatted(t, mine, 'a')
+			k.place(t, "p-1", mine)
 			// The VM's own end is held, so that nothing but its place refuses it.
 			held, once := make(chan struct{}), sync.Once{}
 			k.guest.mu.Lock()
@@ -596,12 +593,12 @@ func TestAStartUnderWayAsItsHomeBecomesUnknownIsRefusedOnce(t *testing.T) {
 }
 
 // A start in a VM whose end has begun is refused as it is held, though its place
-// is good: one of several homes it may be of is known still.
+// is good: whatever ended the VM, its home is known still.
 func TestAStartInAVMThatEndsIsRefused(t *testing.T) {
 	k, _ := homedSleepKeeper(t)
-	k.waits(t, "ath_a")
-	k.place(t, "p-1", "ath_a")
-	m := k.machineOfAthanor("ath_a")
+	k.waits(t, mine)
+	k.place(t, "p-1", mine)
+	m := k.machineOfAthanor(mine)
 	if got, _ := k.s.claimPlace(k.c, &protocol.Request{Place: "p-1"}); got != claimed {
 		t.Fatal("its place is not claimed")
 	}
@@ -624,9 +621,9 @@ func TestNoFolderIsMeasuredInAVMOfAHomeThatIsKnownNoMore(t *testing.T) {
 				k, folder := homedSleepKeeper(t)
 				vms := 0
 				if vm == "unbooted" {
-					k.disk(t, "ath_a", "vlt_ath_a1")
-					k.formatted(t, "ath_a", 'a')
-					k.place(t, "p-1", "ath_a")
+					k.disk(t, mine, "vlt_ath_a1")
+					k.formatted(t, mine, 'a')
+					k.place(t, "p-1", mine)
 				} else {
 					vms = 1
 					k.slept(t, vm == "asleep")
@@ -636,7 +633,7 @@ func TestNoFolderIsMeasuredInAVMOfAHomeThatIsKnownNoMore(t *testing.T) {
 				if how == "taken away" {
 					want = protocol.CodeUnknownHome
 				}
-				k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: "m", Home: "vlt_ath_a1", Athanor: "ath_a"})
+				k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: "m", Home: "vlt_ath_a1", Athanor: mine})
 				if m := k.errorOf(t, "m"); m["code"] != want {
 					t.Errorf("the measure answered %v", m)
 				}

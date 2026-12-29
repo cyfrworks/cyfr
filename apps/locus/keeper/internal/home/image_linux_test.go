@@ -297,8 +297,8 @@ func TestAnImageOfNoUIDIsRefused(t *testing.T) {
 // LoadDisks takes a record of an image, removes what a dead making left,
 // and still refuses a form it does not know.
 func TestTheRecordsTakeAnImageAndRemoveADeadMakingsTemporary(t *testing.T) {
-	k := recordsOfMine(t, 2)
-	if _, err := k.LoadDisks(); err != nil {
+	k := keptOfMine(t, 2)
+	if _, _, err := k.LoadDisks(); err != nil {
 		t.Fatal(err)
 	}
 	d := Disk{Athanor: "ath_1", Form: FormImage, UID: os.Getuid(), Homes: []string{"vlt_a"}}
@@ -312,7 +312,7 @@ func TestTheRecordsTakeAnImageAndRemoveADeadMakingsTemporary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	disks, err := k.LoadDisks()
+	disks, _, err := k.LoadDisks()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestTheRecordsTakeAnImageAndRemoveADeadMakingsTemporary(t *testing.T) {
 	if err := os.WriteFile(k.recordPath(Person(d.Athanor)), data, RecordMode); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.LoadDisks(); err == nil || !strings.Contains(err.Error(), `has form "volume"`) {
+	if _, _, err := k.LoadDisks(); err == nil || !strings.Contains(err.Error(), `has form "volume"`) {
 		t.Fatalf("a record of an unknown form answered %v", err)
 	}
 }

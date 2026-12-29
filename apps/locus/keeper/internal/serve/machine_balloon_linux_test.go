@@ -45,14 +45,14 @@ func (f *fakeVM) set(change func(f *fakeVM)) {
 // forgotten, and the role's end of the session's streams.
 func (k *vmKeeper) resting(t *testing.T, athanor string) (*fakeVM, net.Conn) {
 	t.Helper()
-	k.disk(t, athanor, "vlt_"+athanor+"1")
-	_, conn := k.session(t, "s-"+athanor, athanor, "vlt_"+athanor+"1", nil)
+	k.disk(t, athanor, folderOf(athanor))
+	_, conn := k.session(t, "s-"+nameOf(athanor), athanor, folderOf(athanor), nil)
 	t.Cleanup(func() { _ = conn.Close() })
 	vms := k.guest.booted()
 	f := vms[len(vms)-1]
 	f.set(func(f *fakeVM) { f.says = quietSays })
 	k.settled(t, 900*mib)
-	k.rests("p-s-"+athanor, true)
+	k.rests("p-s-"+nameOf(athanor), true)
 	f.set(func(f *fakeVM) { f.did = nil })
 	return f, conn
 }

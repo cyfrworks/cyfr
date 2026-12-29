@@ -7,6 +7,7 @@ package serve
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -268,19 +269,27 @@ func (k *keeper) measure(t *testing.T, place string) map[string]any {
 	return m
 }
 
-// measuredAtLeast reads every spawn's group, as the reader does each second,
-// and measures the place until it answers at least least bytes: the kernel
-// folds memory.stat's counts in batches.
+// measuredAtLeast is measuredWithin of no most.
 func (k *keeper) measuredAtLeast(t *testing.T, place string, least float64) map[string]any {
+	t.Helper()
+	return k.measuredWithin(t, place, least, math.Inf(1))
+}
+
+// measuredWithin reads every spawn's group, as the reader does each second,
+// and measures the place until it answers at least least bytes and under most:
+// the kernel folds memory.stat's counts in batches, what was let go as what was
+// taken, so a group whose processes have just begun may read some MiB either way
+// for up to two seconds.
+func (k *keeper) measuredWithin(t *testing.T, place string, least, most float64) map[string]any {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		k.s.read()()
 		m := k.measure(t, place)
-		if bytes, ok := m["bytes"].(float64); ok && m["type"] == protocol.TypeMeasured && bytes >= least {
+		if bytes, ok := m["bytes"].(float64); ok && m["type"] == protocol.TypeMeasured && bytes >= least && bytes < most {
 			return m
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("measuring %s answered %v, never %.0f bytes", place, m, least)
+			t.Fatalf("measuring %s answered %v, never within %.0f and %.0f bytes", place, m, least, most)
 		}
 	}
 }
@@ -327,13 +336,9 @@ func TestTwoSpawnsOfOneUIDAreMeasuredApartWithTheirTmpfs(t *testing.T) {
 		rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "ready") })
 	}
 
-	used := map[string]float64{}
-	for place, least := range map[string]float64{"48": 1, "49": 24 * mib} {
-		used[place] = k.measuredAtLeast(t, place, least)["bytes"].(float64)
-	}
-	if used["48"] >= 16*mib || used["49"] < 24*mib || used["49"] >= 40*mib {
-		t.Fatalf("the idle spawn uses %.0f bytes and the one that wrote 24 MiB of tmpfs %.0f", used["48"], used["49"])
-	}
+	// The idle one has none of what the other wrote, which has that once.
+	k.measuredWithin(t, "48", 1, 16*mib)
+	k.measuredWithin(t, "49", 24*mib, 40*mib)
 
 	k.release(t, idle)
 	k.release(t, writer)

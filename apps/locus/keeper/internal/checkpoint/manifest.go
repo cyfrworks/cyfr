@@ -23,7 +23,8 @@ type Manifest struct {
 	// Sequence the checkpoint's own among its disk's, never given twice.
 	Keeper   string `json:"keeper"`
 	Sequence uint64 `json:"sequence"`
-	// Athanor is the person's, and Homes the kept homes their disk recorded.
+	// Athanor is the person's, their home's id before their own
+	// (locushomes.In), and Homes the kept homes their disk recorded.
 	Athanor string   `json:"athanor"`
 	Homes   []string `json:"homes"`
 	// Incarnation is the disk's own identity (home.Disk.Incarnation), and

@@ -48,8 +48,8 @@ func TestParseArgs(t *testing.T) {
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("config %+v", cfg)
 	}
-	if cfg.Roles[1].KeyEnv() != "LOCUS_BUILDS_KEY" || cfg.Roles[1].User() != "locus-builds" {
-		t.Fatalf("role builds: key %s, user %s", cfg.Roles[1].KeyEnv(), cfg.Roles[1].User())
+	if cfg.Roles[1].User() != "locus-builds" {
+		t.Fatalf("role builds: user %s", cfg.Roles[1].User())
 	}
 
 	one, err := ParseArgs(strings.Fields("--role a:100:4000:p --pool p:200-299:relay --home-root /h --guard /g -- run --flag"))
@@ -241,7 +241,7 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 		"HOSTNAME=locus", "CYFR_LOG_FORMAT=json",
 		"RUSTUP_HOME=/usr/local/rustup", "CARGO_HOME=/usr/local/cargo",
 		"LOCUS_RUNTIME_SERVICE_ID=wrk_a", "LOCUS_RUNTIME_PORT=4200", "LOCUS_RUNTIME_CPU_LIMIT=4",
-		"LOCUS_BUILDS_KEY=bk", "LOCUS_BUILDS_CPU_LIMIT=2", "LOCUS_RUNTIMES_KEY=x", "LOCUS_LOG_LEVEL=info",
+		"LOCUS_BUILDS_PORT=4100", "LOCUS_BUILDS_CPU_LIMIT=2", "LOCUS_RUNTIMES_PORT=1", "LOCUS_LOG_LEVEL=info",
 		"LOCUS_CORE_RESERVE_BYTES=2415919104", "LOCUS_SERVICE_BYTES=838860800",
 		"KEEPER_CHANNEL=socket:[1]", "KEEPER_RUN_DIR=/elsewhere",
 	}
@@ -336,28 +336,23 @@ func TestRunnerProcessorsAreAWholeNumberUpToTheCeiling(t *testing.T) {
 	}
 }
 
-// A role starts with its own key, not empty, and the one that serves homes
-// where the folder they have their files in is there, whatever keys are set.
-func TestARoleStartsByItsOwnKeyOrWhereItsHomesAre(t *testing.T) {
-	var cfg Config
-	for environ, want := range map[string]bool{
-		"LOCUS_BUILDS_KEY=k": true, "LOCUS_BUILDS_KEY=": false, "LOCUS_RUNTIME_KEY=k": false, "LOCUS_BUILDS_KEYS=k": false,
-	} {
-		if got := cfg.Starts([]string{environ}, RoleSpec{Name: "builds"}); got != want {
-			t.Errorf("builds starts with %q: %t", environ, got)
-		}
+// Every role starts where the homes' folder is there and none before, whatever
+// the environment holds, and every one of a keeper that is given none.
+func TestTheRolesStartWhereTheHomesFolderIs(t *testing.T) {
+	if !(Config{}).Starts() {
+		t.Error("the roles of a keeper that runs for no home do not start")
 	}
 	dir := t.TempDir()
-	cfg.Locus = locushomes.Folder(dir)
-	runtime := RoleSpec{Name: "runtime", Homes: true}
-	if cfg.Starts([]string{"LOCUS_RUNTIME_KEY=k"}, runtime) {
-		t.Error("the runtime starts by a key, with no homes' folder")
+	cfg := Config{Locus: locushomes.Folder(dir)}
+	t.Setenv("LOCUS_BUILDS_KEY", "k")
+	if cfg.Starts() {
+		t.Error("the roles start with no homes' folder")
 	}
 	if err := os.Mkdir(filepath.Join(dir, "homes"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Starts(nil, runtime) {
-		t.Error("the runtime does not start where its homes' folder is")
+	if !cfg.Starts() {
+		t.Error("the roles do not start where the homes' folder is")
 	}
 }
 
@@ -499,7 +494,7 @@ func TestResolveAccountsRefusesAKeptRangeSharingAnIdentity(t *testing.T) {
 }
 
 func TestCheckEnvironRefusesEveryUndeclaredKeeperVariableByName(t *testing.T) {
-	accepted := []string{"PATH=/usr/bin", "CYFR_LOG_FORMAT=json", "LOCUS_BUILDS_KEY=secret", "KEEPERS=1", "KEEPER_CHANNEL=socket:[1]", "KEEPER_RUN_DIR=/run/locus/x"}
+	accepted := []string{"PATH=/usr/bin", "CYFR_LOG_FORMAT=json", "LOCUS_BUILDS_PORT=4100", "KEEPERS=1", "KEEPER_CHANNEL=socket:[1]", "KEEPER_RUN_DIR=/run/locus/x"}
 	if err := CheckEnviron(accepted); err != nil {
 		t.Fatalf("refused %q: %v", accepted, err)
 	}

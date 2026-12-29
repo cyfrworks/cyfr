@@ -48,9 +48,10 @@ type Spec struct {
 	HomeRoot string `json:"home_root"`
 	Home     string `json:"home"`
 	// Kept says Home is a kept home, made by its uid before the spawn and
-	// kept after it: a home on a person's disk under HomeRoot, the
-	// kept-homes root, which the stage uses as it is, and Work is that
-	// disk's work folder, which the space sees at home.WorkPath.
+	// kept after it: a home on a person's disk under HomeRoot, their own home's
+	// kept root (home.Kept.Of), which the stage uses as it is, and Work is that
+	// disk's work folder, which the space sees at home.WorkPath. The space sees
+	// Home as if HomeRoot were KeptRoot (SeenHome).
 	Kept bool   `json:"kept"`
 	Work string `json:"work,omitempty"`
 	// Shared is the folder of the person's temporary files, on their disk,
@@ -90,7 +91,8 @@ type Spec struct {
 	// outside a bound.
 	Cgroup string `json:"cgroup"`
 	// Packs is the pack generation (package packview) the space binds read
-	// only at scrolls.Path, "" for none: <kept root>/.packs/<a>/<d>.
+	// only at scrolls.Path, "" for none: .packs/<a>/<d> of its person's home's
+	// kept root.
 	Packs string `json:"packs,omitempty"`
 	// Machine names the image's programs' device a person's machine boots
 	// from (package vm), "" for every other space. A machine's space holds
@@ -103,9 +105,9 @@ type Spec struct {
 	// sockets are bound at pool.MachineNames, and its Disk.
 	Machine string `json:"machine,omitempty"`
 	// Disk is a person's VM's one writable drive, its disk image
-	// (home.FormImage) directly under the kept root, which its machine's
-	// space is given read and write at its path: the one file of the kept
-	// root it holds.
+	// (home.FormImage) directly in their home's kept root, which its machine's
+	// space is given read and write at its path: the one file of the keeper's
+	// kept root it holds.
 	Disk string `json:"disk,omitempty"`
 	// Save and Resume are folders of its machine's checkpoints (package
 	// checkpoint), its uid's own and named for it: what its VMM writes one
@@ -117,8 +119,8 @@ type Spec struct {
 	SaveAt   string `json:"save_at,omitempty"`
 	Resume   string `json:"resume,omitempty"`
 	ResumeAt string `json:"resume_at,omitempty"`
-	// KeptRoot is the keeper's kept-homes root, "" for a keeper that keeps
-	// none: every space is given it covered, as an empty folder of its own,
+	// KeptRoot is the keeper's whole kept-homes root, every home's folder with
+	// it, "" for a keeper that keeps none: every space is given it covered, as an empty folder of its own,
 	// wherever the container's directories would otherwise bind it, so no
 	// space sees a disk, a record or a home but its own (buildFiles).
 	KeptRoot string `json:"kept_root,omitempty"`
@@ -134,15 +136,20 @@ var generationName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // sharedName is the name of a folder of temporary files: 16 random bytes.
 var sharedName = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// validPacks reports whether p names a pack generation: a clean absolute
-// path ending in .packs/<64 hex>/<64 hex>.
-func validPacks(p string) bool {
-	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+// validPacks reports whether the spec's Packs is a pack generation: the clean
+// absolute path .packs/<64 hex>/<64 hex> of a kept root of the keeper's, and for
+// a kept spawn of its own disk's person, in the kept root that disk is in.
+func (s Spec) validPacks() bool {
+	person := filepath.Dir(s.Packs)
+	root := filepath.Dir(filepath.Dir(person))
+	if filepath.Join(root, home.PacksDir, filepath.Base(person), filepath.Base(s.Packs)) != s.Packs ||
+		!generationName.MatchString(filepath.Base(s.Packs)) || !generationName.MatchString(filepath.Base(person)) {
 		return false
 	}
-	person := filepath.Dir(p)
-	return generationName.MatchString(filepath.Base(p)) && generationName.MatchString(filepath.Base(person)) &&
-		filepath.Base(filepath.Dir(person)) == ".packs"
+	if s.Kept {
+		return root == s.HomeRoot && filepath.Base(person) == filepath.Base(filepath.Dir(s.Work))
+	}
+	return home.Kept{Root: s.KeptRoot}.Holds(root)
 }
 
 // keptOut are the root's entries a space is never given from its
@@ -179,11 +186,12 @@ func (s Spec) Validate() error {
 	if s.KeptRoot != "" && (!filepath.IsAbs(s.KeptRoot) || filepath.Clean(s.KeptRoot) != s.KeptRoot || s.KeptRoot == "/") {
 		return fmt.Errorf("kept root %q is not a clean absolute path other than /", s.KeptRoot)
 	}
-	if s.Kept && s.KeptRoot != s.HomeRoot {
-		return fmt.Errorf("a kept spawn's kept root %q is not its home root %q", s.KeptRoot, s.HomeRoot)
+	kept := home.Kept{Root: s.KeptRoot}
+	if s.Kept && (s.KeptRoot == "" || !kept.Holds(s.HomeRoot)) {
+		return fmt.Errorf("a kept spawn's home root %q is not the kept root %q or a home's folder in it", s.HomeRoot, s.KeptRoot)
 	}
-	if s.Packs != "" && !validPacks(s.Packs) {
-		return fmt.Errorf("packs %q is not a pack generation", s.Packs)
+	if s.Packs != "" && !s.validPacks() {
+		return fmt.Errorf("packs %q is not a pack generation of its person's", s.Packs)
 	}
 	if s.Machine != "" {
 		if !filepath.IsAbs(s.Machine) || filepath.Clean(s.Machine) != s.Machine || !strings.HasSuffix(s.Machine, ".sqfs") {
@@ -203,9 +211,9 @@ func (s Spec) Validate() error {
 		switch {
 		case s.Machine == "" || s.Reach != pool.ReachRouted:
 			return errors.New("only a person's machine, a routed one, is given a disk")
-		case s.KeptRoot == "" || filepath.Clean(s.Disk) != s.Disk || filepath.Dir(s.Disk) != s.KeptRoot ||
+		case s.KeptRoot == "" || filepath.Clean(s.Disk) != s.Disk || !kept.Holds(filepath.Dir(s.Disk)) ||
 			!strings.HasSuffix(s.Disk, home.ImageSuffix) || !generationName.MatchString(name):
-			return fmt.Errorf("disk %q is not an image directly under the kept root %q", s.Disk, s.KeptRoot)
+			return fmt.Errorf("disk %q is not an image directly in the kept root %q or a home's folder in it", s.Disk, s.KeptRoot)
 		}
 	}
 	for _, one := range [][2]string{{s.Save, s.SaveAt}, {s.Resume, s.ResumeAt}} {
@@ -294,6 +302,17 @@ func (s Spec) validateRole() error {
 	return nil
 }
 
+// SeenHome is where the space sees Home. A kept one is on its person's disk
+// directly under the kept root there, <kept root>/<a>/programs/<id>, whichever
+// home's folder the host has the disk in: what a program wrote down of where it
+// lives names no home, and stays true wherever that is.
+func (s Spec) SeenHome() string {
+	if !s.Kept {
+		return s.Home
+	}
+	return filepath.Join(s.KeptRoot, strings.TrimPrefix(s.Home, s.HomeRoot))
+}
+
 // SearchPath is the spawn's PATH. A kept program's is CyfrBin, then its
 // home's .local/bin, then the work folder's, where what the person installs
 // goes for every program of theirs, then Path; a role's is its own
@@ -303,7 +322,7 @@ func (s Spec) SearchPath() string {
 		return s.Env["PATH"]
 	}
 	if s.Kept {
-		return CyfrBin + ":" + filepath.Join(s.Home, ".local", "bin") + ":" + filepath.Join(home.WorkPath, ".local", "bin") + ":" + Path
+		return CyfrBin + ":" + filepath.Join(s.SeenHome(), ".local", "bin") + ":" + filepath.Join(home.WorkPath, ".local", "bin") + ":" + Path
 	}
 	return Path
 }
@@ -318,7 +337,7 @@ func (s Spec) Environ() []string {
 	var env []string
 	if s.Role == "" {
 		env = []string{
-			"HOME=" + s.Home,
+			"HOME=" + s.SeenHome(),
 			"LOGNAME=" + s.User,
 			"PATH=" + s.SearchPath(),
 			"TMPDIR=/tmp",

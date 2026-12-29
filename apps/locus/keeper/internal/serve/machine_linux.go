@@ -34,6 +34,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/proc"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
@@ -193,9 +194,9 @@ type machineRef struct{ m *machine }
 // its own locks guard.
 type machine struct {
 	athanor string
-	// known is what the homes its athanor may be of were known by here as it was
-	// made (machineFor), nil where homes have no files here.
-	known map[string]macenvelope.Key
+	// known is what its athanor's home was known by here as it was made
+	// (machineFor), the zero Key where the keeper runs for no home.
+	known macenvelope.Key
 	// id names its route at the guard, its spawn id there: each boot's own.
 	id string
 	// entry is its own place in the ledger (admission.NewMachine), admitted
@@ -301,10 +302,10 @@ type machine struct {
 
 // machineFor is the VM a session place of athanor's names, made for it
 // under the ceiling most (machineCeiling) where the person has none
-// standing, or only one that ends. known is what the homes athanor may be of
-// are known by now (admits): a VM that is of none of them as they are known
-// ends, and is given to nobody (endUnknownMachine). s.mu is held.
-func (s *server) machineFor(r *role, athanor string, most *uint64, known map[string]macenvelope.Key) *machine {
+// standing, or only one that ends. known is what athanor's home is known by now
+// (admits): a VM that was made for it as it is known no more ends, and is given
+// to nobody (endUnknownMachine). s.mu is held.
+func (s *server) machineFor(r *role, athanor string, most *uint64, known macenvelope.Key) *machine {
 	if s.vms == nil {
 		s.vms = map[string]*machine{}
 	}
@@ -1110,7 +1111,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 	s.mu.Lock()
 	sp.guestPlace = place
 	s.mu.Unlock()
-	drop := func() { _ = l.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: place}) }
+	drop := func() { _ = l.send(protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: place}) }
 	if req.HomeMode == protocol.HomeKept {
 		answer, err = l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: randomHex(16), Home: req.Home,
 			Athanor: at.athanor}, l.guestWait)
@@ -1152,7 +1153,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		Attach: &protocol.Attach{Path: vm.GuestAttachPath, Token: token}, HomeMode: req.HomeMode, Home: req.Home,
 		HomeMaxBytes: req.HomeMaxBytes, Shared: req.Shared, Pty: req.Pty, Hosts: req.Hosts, Packs: packs}
 	wait := l.expectSpawn(spawnReq.ID, sp)
-	if err := l.ctl.Send(spawnReq); err != nil {
+	if err := l.send(spawnReq); err != nil {
 		l.unexpect(spawnReq.ID)
 		return s.guestLost(l, sp, "sending its spawn", err)
 	}
@@ -1220,8 +1221,9 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 // measure before a capped session's spawn does. The home is made in the
 // guest first, as a session's start makes it, so a home never yet started
 // there measures as empty. With no session of the person's placed, no VM
-// is booted for it here, and it is refused unavailable; one of theirs that is
-// of no home as it is known now ends (endIfUnknown), and measures nothing.
+// is booted for it here, and it is refused unavailable; one of theirs that was
+// made for their home as it is known no more ends (endIfUnknown), and measures
+// nothing.
 func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
 	known, is := s.admits(at.athanor)
 	s.mu.Lock()
@@ -1299,7 +1301,7 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 		s.send(c, protocol.NewError(req.ID, "", code))
 		return
 	}
-	if !s.endHomeSessions(req.Home) {
+	if !s.endHomeSessions(at) {
 		s.log.Warn("%s %s: a session of kept home %s outlived its end", req.Type, req.ID, req.Home)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
 		return
@@ -1346,7 +1348,7 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 func (s *server) holdMachine(r *role, at keptAt, req *protocol.Request) (*machine, string) {
 	known, is := s.admits(at.athanor)
 	if !is {
-		s.log.Warn("%s %s refused: no home that its person's VM could be of is known here", req.Type, req.ID)
+		s.log.Warn("%s %s refused: its person's home is not known here", req.Type, req.ID)
 		return nil, protocol.CodeUnknownHome
 	}
 	s.mu.Lock()
@@ -1776,7 +1778,7 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 		return
 	}
 	at := clock()
-	answer, err := l.asked(protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: randomHex(16), Place: place, Rests: &rests}, readEvery*3, l.ctl.Offer)
+	answer, err := l.asked(protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: randomHex(16), Place: place, Rests: &rests}, readEvery*3, l.offer)
 	if err != nil || answer.Type != "measured" {
 		return
 	}
@@ -1863,14 +1865,33 @@ func parseAnswer(line []byte) (guestAnswer, error) {
 	return a, nil
 }
 
+// send writes req to the guest's keeper, as the guest is asked it (ofItsPerson),
+// and offer only where the VM does not rest (vm.Control.Offer). Nothing else
+// writes to it.
+func (l *guestLink) send(req protocol.Request) error  { return l.ctl.Send(ofItsPerson(req)) }
+func (l *guestLink) offer(req protocol.Request) error { return l.ctl.Offer(ofItsPerson(req)) }
+
+// ofItsPerson is req as a person's VM is asked it: in one there is one person, of
+// one home, and its keeper, which runs for no home, knows them as their home does.
+// So a disk's records name nobody's home, whichever keeper wrote them.
+func ofItsPerson(req protocol.Request) protocol.Request {
+	_, req.Athanor = locushomes.Of(req.Athanor)
+	if req.Packs != nil {
+		packs := *req.Packs
+		_, packs.Athanor = locushomes.Of(packs.Athanor)
+		req.Packs = &packs
+	}
+	return req
+}
+
 // ask sends req and waits within d for the answer naming its id.
 func (l *guestLink) ask(req protocol.Request, d time.Duration) (guestAnswer, error) {
-	return l.asked(req, d, l.ctl.Send)
+	return l.asked(req, d, l.send)
 }
 
 // asked is ask by send: what is asked of a VM only where it does not rest is
 // offered to it (vm.Control.Offer).
-func (l *guestLink) asked(req protocol.Request, d time.Duration, send func(any) error) (guestAnswer, error) {
+func (l *guestLink) asked(req protocol.Request, d time.Duration, send func(protocol.Request) error) (guestAnswer, error) {
 	ch := make(chan []byte, 1)
 	l.mu.Lock()
 	l.waiters[req.ID] = ch
@@ -1890,7 +1911,7 @@ func (l *guestLink) tell(req protocol.Request, failed func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.told = append(l.told, func() {
-		if l.ctl.Send(req) != nil {
+		if l.send(req) != nil {
 			failed()
 		}
 	})

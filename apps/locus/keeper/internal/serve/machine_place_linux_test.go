@@ -112,7 +112,7 @@ func TestAScratchSessionRunsInItsPersonsVMOnADiskMadeForIt(t *testing.T) {
 	if d == nil || d.Form != home.FormImage || len(d.Homes) != 0 || d.UID != os.Getuid() {
 		t.Fatalf("the person's disk is %+v: want an image of their uid holding no home", d)
 	}
-	if _, err := os.Stat(filepath.Join(k.kept.Root, home.DisksDir, home.Person("ath_a")+".json")); err != nil {
+	if _, err := os.Stat(recordAt(k.kept, "ath_a")); err != nil {
 		t.Fatalf("the person's disk's record: %v", err)
 	}
 	if err := home.CheckImage(k.kept.ImagePath("ath_a"), d.UID); err != nil {
@@ -198,7 +198,7 @@ func TestAScratchOnlyPersonsDiskGoesWithItsVM(t *testing.T) {
 	k.guest.booted()[0].Kill()
 	k.expect(t, "released")
 	vmEventually(t, "the never-kept disk's retirement", func() bool { return diskOf(k, "ath_a") == nil })
-	for _, p := range []string{k.kept.ImagePath("ath_a"), filepath.Join(k.kept.Root, home.DisksDir, home.Person("ath_a")+".json")} {
+	for _, p := range []string{k.kept.ImagePath("ath_a"), recordAt(k.kept, "ath_a")} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("%s is still there after the never-kept disk's retirement: %v", p, err)
 		}

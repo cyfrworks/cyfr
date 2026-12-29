@@ -44,6 +44,8 @@ func TestTheRuntimeServesTheHomesTheKeeperKnowsUntilTheirFilesAreGone(t *testing
 	}
 	ck.s.mu.Lock()
 	ck.s.cfg.Locus, ck.s.locus, ck.c.role.spec.Homes = folder, id, true
+	// A home's key is made for the role by its name.
+	ck.c.role.spec.Name = locusroles.Runtime.Name
 	ck.s.mu.Unlock()
 	log := &runtimeLog{}
 	ctx, cancel := context.WithCancel(context.Background())

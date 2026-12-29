@@ -35,6 +35,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/retire"
 	"github.com/cyfr/locus/keeper/internal/vm"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"golang.org/x/sys/unix"
 )
 
@@ -899,7 +900,7 @@ func newVMKeeper(t *testing.T) *vmKeeper {
 	s := &server{cfg: Config{Kept: kept}, log: logx.NewWriter(testLog(), "cyfr-locus", false),
 		ledger: admission.New(testWork, false), keptOps: map[int]*sync.Mutex{}, waiters: map[int]*child{},
 		spawns: map[string]*spawn{}, unremoved: map[*spawn]*removal{}, guard: fg, wall: true, imageDisks: true,
-		bootVM: g.boot, rest: testWork, packs: packview.New(filepath.Join(kept.Root, packview.DirName)),
+		bootVM: g.boot, rest: testWork, packs: packview.New(*kept),
 		retiring: retiringPaths,
 		exit:     func(code int) { t.Errorf("the keeper ended %d", code) }}
 	reaping(t, s)
@@ -1045,6 +1046,15 @@ func (k *vmKeeper) disk(t *testing.T, athanor string, homes ...string) {
 		t.Fatal(err)
 	}
 }
+
+// folderOf is the kept home of athanor's tests' sessions, by the id their home
+// knows it by, and nameOf a part of an id that is no other athanor's.
+func folderOf(athanor string) string {
+	_, local := locushomes.Of(athanor)
+	return "vlt_" + local + "1"
+}
+
+func nameOf(athanor string) string { return strings.ReplaceAll(athanor, "/", "-") }
 
 // next reads the keeper's next line on the role's channel, within 20 s.
 func (k *vmKeeper) next(t *testing.T) map[string]any {

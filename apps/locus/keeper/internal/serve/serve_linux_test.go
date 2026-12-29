@@ -883,17 +883,17 @@ func mainLogs(t *testing.T, args string) (int, string) {
 	return code, string(logged)
 }
 
-// A keeper none of whose roles starts would run nothing, and one given a role's
-// bound it cannot read would hold it to none: each refuses its boot by the
-// variables' names, never their values, before it looks at its privileges.
-func TestServeRefusesNoKeyAndAnUnreadableBoundByName(t *testing.T) {
+// A keeper whose homes have no folder yet would run nothing, whatever its
+// environment holds, and one given a role's bound it cannot read would hold it to
+// none: each refuses its boot by the folder's or the variables' names, never
+// their values, before it looks at its privileges.
+func TestServeRefusesNoHomesFolderAndAnUnreadableBoundByName(t *testing.T) {
 	const args = "--role runtime:10011:4200:runner:private --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --homes runtime:/nowhere/locus --guard /run/g -- /usr/local/bin/cyfr-guest relay"
-	t.Setenv("LOCUS_BUILDS_KEY", "")
-	code, logged := mainLogs(t, args)
-	if code != ExitConfig || !strings.Contains(logged, "no role has what starts it (the homes in /nowhere/locus, LOCUS_BUILDS_KEY)") {
-		t.Fatalf("no role to start: exit %d, logged %q", code, logged)
-	}
 	t.Setenv("LOCUS_BUILDS_KEY", "secret-key")
+	code, logged := mainLogs(t, args)
+	if code != ExitConfig || !strings.Contains(logged, "homes have no folder for their files in /nowhere/locus") || strings.Contains(logged, "secret-key") {
+		t.Fatalf("no homes' folder: exit %d, logged %q", code, logged)
+	}
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "four")
 	code, logged = mainLogs(t, args)
 	if code != ExitConfig || !strings.Contains(logged, "role runtime: LOCUS_RUNTIME_CPU_LIMIT is not a number of processors") || strings.Contains(logged, "four") || strings.Contains(logged, "secret-key") {
@@ -913,7 +913,6 @@ func TestServeRefusesNoKeyAndAnUnreadableBoundByName(t *testing.T) {
 // floor are not its to read.
 func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --homes runtime:/nowhere/locus --guard /run/g -- /usr/local/bin/cyfr-guest relay"
-	t.Setenv("LOCUS_BUILDS_KEY", "")
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "4")
 	code, logged := mainLogs(t, args)
@@ -930,7 +929,7 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	// A bound of 2.5 leaves its runners 1.5, its service taking one: 2
 	// processors a runner are refused there, as they were not while the
 	// service took half of one. At 1.5 the work is 0.75, and 1 is taken:
-	// the boot goes on to the next check, that some role starts.
+	// the boot goes on to the next check, that the homes have their folder.
 	if runtime.NumCPU() >= 2 {
 		t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "2.5")
 		t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "2")
@@ -942,15 +941,15 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	}
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "1.5")
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "1")
-	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role has what starts it") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "homes have no folder for their files") || strings.Contains(logged, "RUNNER_PROCESSORS") {
 		t.Fatalf("1 processor a runner at a bound of 1.5: exit %d, logged %q", code, logged)
 	}
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
-	// Read past every role, the boot stops where none starts, the next
-	// check, and not at the builds role's variable.
+	// Read past every role, the boot stops at the next check, that the homes
+	// have their folder, and not at the builds role's variable.
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "")
 	t.Setenv("LOCUS_BUILDS_RUNNER_PROCESSORS", "four")
-	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role has what starts it") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "homes have no folder for their files") || strings.Contains(logged, "RUNNER_PROCESSORS") {
 		t.Fatalf("the builds role's own variable: exit %d, logged %q", code, logged)
 	}
 }

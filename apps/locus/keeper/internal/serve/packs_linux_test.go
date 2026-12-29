@@ -118,9 +118,9 @@ func TestThePacksRequestsOfTheKeptRole(t *testing.T) {
 	me := os.Getuid()
 	kept := &home.Kept{Root: t.TempDir(), First: me, Last: me}
 	s, c, replies := channelServer(t, kept)
-	store := packview.New(filepath.Join(kept.Root, packview.DirName))
+	store := packview.New(*kept)
 	s.packs = store
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, packview.DirName), 0o700); chmodTree(kept.Root) })
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, home.PacksDir), 0o700); chmodTree(kept.Root) })
 	handle := func(req *protocol.Request) map[string]any {
 		t.Helper()
 		s.handle(c, req)
@@ -180,10 +180,10 @@ func TestThePacksRequestsOfTheKeptRole(t *testing.T) {
 	// A kept root that cannot take the packs' folder: the hold finds
 	// nothing, and the put is refused unavailable, saying why in the log.
 	blocked := t.TempDir()
-	if err := os.WriteFile(filepath.Join(blocked, packview.DirName), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(blocked, home.PacksDir), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.packs = packview.New(filepath.Join(blocked, packview.DirName))
+	s.packs = packview.New(home.Kept{Root: blocked})
 	if r := hold("lt_6"); r["type"] != protocol.TypePacks || r["state"] != protocol.PacksMissing {
 		t.Fatalf("a hold where no packs' folder can be: %v", r)
 	}
@@ -223,7 +223,7 @@ func chmodTree(root string) {
 // cleanup rule).
 func TestASpaceSeesItsPersonsPacksReadOnly(t *testing.T) {
 	k := keptKeeper(t)
-	store := packview.New(filepath.Join(k.s.cfg.Kept.Root, packview.DirName))
+	store := packview.New(*k.s.cfg.Kept)
 	k.s.packs = store
 	uid := testKeptFirst
 	k.share(testAthanor, "vlt_packs")
@@ -320,7 +320,7 @@ func TestAClaimedPlaceKeepsItsPacksAthanor(t *testing.T) {
 	me := os.Getuid()
 	kept := &home.Kept{Root: t.TempDir(), First: me, Last: me}
 	s, c, replies := channelServer(t, kept)
-	s.packs = packview.New(filepath.Join(kept.Root, packview.DirName))
+	s.packs = packview.New(*kept)
 	handle := func(line string) map[string]any {
 		t.Helper()
 		s.handle(c, parsed(t, line))
@@ -373,7 +373,7 @@ func TestAClaimedPlaceKeepsItsPacksAthanor(t *testing.T) {
 // the group lets it go.
 func TestAGenerationGoesWithItsPlacesFinalRelease(t *testing.T) {
 	k := keptKeeper(t)
-	store := packview.New(filepath.Join(k.s.cfg.Kept.Root, packview.DirName))
+	store := packview.New(*k.s.cfg.Kept)
 	k.s.packs = store
 	uid := testKeptFirst
 	k.share(testAthanor, "vlt_final")
@@ -390,7 +390,7 @@ func TestAGenerationGoesWithItsPlacesFinalRelease(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gen, "p", "a"), []byte("a\n"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{store.Dir(), filepath.Dir(gen)} {
+	for _, d := range []string{filepath.Dir(filepath.Dir(gen)), filepath.Dir(gen)} {
 		_ = os.Chmod(d, 0o711)
 	}
 	k.s.handle(k.c, parsed(t, `{"v":15,"type":"place","id":"k1","kind":"program","athanor":"`+testAthanor+`"}`))
@@ -455,9 +455,9 @@ func TestARemovalTakesThePersonsPacksWithOrWithoutADisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, c, replies := channelServer(t, kept)
-	store := packview.New(filepath.Join(kept.Root, packview.DirName))
+	store := packview.New(*kept)
 	s.packs = store
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, packview.DirName), 0o700); chmodTree(kept.Root) })
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, home.PacksDir), 0o700); chmodTree(kept.Root) })
 	handle := func(req *protocol.Request) map[string]any {
 		t.Helper()
 		s.handle(c, req)

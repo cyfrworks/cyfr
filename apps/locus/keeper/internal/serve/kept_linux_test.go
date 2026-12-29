@@ -406,10 +406,10 @@ func TestAHomeNeverMadeLeavesNoLock(t *testing.T) {
 			}
 		}
 	}
-	held := s.lockHome("vlt_both")
+	held := s.lockHome("ath_1", "vlt_both")
 	waited := make(chan struct{})
 	go func() {
-		s.lockHome("vlt_both")()
+		s.lockHome("ath_1", "vlt_both")()
 		close(waited)
 	}()
 	for deadline := time.Now().Add(10 * time.Second); ; {

@@ -145,7 +145,7 @@ func (s *server) finishRemoval(what, athanor string) (string, string) {
 func (s *server) removeMarked(what string, d home.Disk) (string, string) {
 	s.stepped("marked")
 	for _, id := range d.Homes {
-		s.lockHome(id)()
+		s.lockHome(d.Athanor, id)()
 	}
 	if !s.endPersonsWork(d.Athanor, time.Now().Add(machineCloseWait)) {
 		s.log.Warn("%s: %s is not removed yet: the person's work has not ended within %s; it is removed once it has", what, describeDisk(d), machineCloseWait)

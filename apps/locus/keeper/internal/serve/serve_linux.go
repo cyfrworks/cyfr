@@ -116,7 +116,6 @@ func Main(args []string) int {
 	}
 	environ := os.Environ()
 	cpus := make([]uint64, len(cfg.Roles))
-	var starts []int
 	reserve, share, err := PoolMemory(environ)
 	if err != nil {
 		log.Error("refusing to start: %v", err)
@@ -138,18 +137,9 @@ func Main(args []string) int {
 				return ExitConfig
 			}
 		}
-		if cfg.Starts(environ, r) {
-			starts = append(starts, i)
-		}
 	}
-	if len(starts) == 0 {
-		wants := make([]string, len(cfg.Roles))
-		for i, r := range cfg.Roles {
-			if wants[i] = r.KeyEnv(); r.Homes {
-				wants[i] = "the homes in " + string(cfg.Locus)
-			}
-		}
-		log.Error("refusing to start: no role has what starts it (%s), so none would run", strings.Join(wants, ", "))
+	if !cfg.Starts() {
+		log.Error("refusing to start: homes have no folder for their files in %s, so no role would run", cfg.Locus)
 		return ExitConfig
 	}
 
@@ -208,12 +198,26 @@ func Main(args []string) int {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
 	}
-	// The packs' folder is made by its first put: nothing of it decides
+	if cfg.Kept != nil && cfg.Locus != "" {
+		homes, err := cfg.Locus.Homes()
+		moved := 0
+		if err == nil {
+			moved, err = cfg.Kept.GiveOneHome(homes)
+		}
+		if err != nil {
+			log.Error("refusing to start: %v", err)
+			return ExitConfig
+		}
+		if moved > 0 {
+			log.Info("%d entries of the kept-homes root are in the folder of the home %s, the one that is known here", moved, homes[0])
+		}
+	}
+	// A home's packs' folder is made by its first put: nothing of it decides
 	// whether the keeper starts. What an earlier keeper left half put is
 	// removed now, and a folder that cannot be swept is only said.
 	var packs *packview.Store
 	if cfg.Kept != nil {
-		packs = packview.New(filepath.Join(cfg.Kept.Root, packview.DirName))
+		packs = packview.New(*cfg.Kept)
 		if err := packs.Sweep(); err != nil {
 			log.Warn("the packs' folder holds what an earlier keeper left, and it was not removed: %v", err)
 		}
@@ -270,7 +274,7 @@ func Main(args []string) int {
 			return ExitConfig
 		}
 	}
-	if cfg.Locus != "" && cfg.Locus.Serves() {
+	if cfg.Locus != "" {
 		// Who this Locus is, which its homes read before they dial.
 		if s.locus, err = cfg.Locus.Identity(); err != nil {
 			log.Error("refusing to start: who this Locus is, in %s: %v", cfg.Locus, err)
@@ -305,19 +309,17 @@ func Main(args []string) int {
 		log.Error("refusing to start: the pool's groups: %v", err)
 		return ExitConfig
 	}
-	var roleCPUs []uint64
-	for _, i := range starts {
-		spec, _ := poolOf(cfg.Pools, cfg.Roles[i].Pool)
+	for i, r := range cfg.Roles {
+		spec, _ := poolOf(cfg.Pools, r.Pool)
 		s.roles = append(s.roles, &role{
-			spec:     cfg.Roles[i],
+			spec:     r,
 			pool:     spec,
 			account:  roleAccounts[i],
-			runDir:   filepath.Join(s.runRoot, cfg.Roles[i].Name),
-			homeRoot: filepath.Join(cfg.HomeRoot, cfg.Roles[i].Name),
+			runDir:   filepath.Join(s.runRoot, r.Name),
+			homeRoot: filepath.Join(cfg.HomeRoot, r.Name),
 		})
-		roleCPUs = append(roleCPUs, cpus[i])
 	}
-	sizes, err := makePool(log, tree, s.roles, roleCPUs, runner, memory, "/proc/meminfo", cfg.Memory, reserve, share)
+	sizes, err := makePool(log, tree, s.roles, cpus, runner, memory, "/proc/meminfo", cfg.Memory, reserve, share)
 	if err != nil {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
@@ -696,8 +698,8 @@ func (c *child) reaped() bool {
 	}
 }
 
-// keptRoot is the kept-homes root every space is given covered
-// (stage.Spec.KeptRoot), "" for a keeper that keeps none.
+// keptRoot is the whole kept-homes root, every home's folder with it, which every
+// space is given covered (stage.Spec.KeptRoot), "" for a keeper that keeps none.
 func (s *server) keptRoot() string {
 	if s.cfg.Kept == nil {
 		return ""
@@ -881,8 +883,8 @@ type server struct {
 	cfg  Config
 	log  *logx.Logger
 	self string
-	// locus is who this Locus is to its homes, where a role serves any, and
-	// homes what their files last said.
+	// locus is who this Locus is to the homes it runs for, where there are any,
+	// and homes what their files last said.
 	locus    locushomes.Identity
 	homes    homesRead
 	accounts map[int]Account
@@ -891,8 +893,7 @@ type server struct {
 	roots residue.Roots
 	// guard makes each routed space's route (--guard).
 	guard routeGuard
-	// roles are the roles the keeper runs, one for each key it was given,
-	// and runRoot holds their run folders.
+	// roles are the roles the keeper runs, and runRoot holds their run folders.
 	roles   []*role
 	runRoot string
 
@@ -966,9 +967,12 @@ type server struct {
 	// until the disk's record holds it, so no other draw takes it; keptDraw
 	// makes a draw's reading and its draw one step (drawKept). disks is
 	// every disk's record by its athanor, and homeDisk whose disk holds each
-	// home (loadDisks, putDisk). homeOps holds each kept home's lock, by its
-	// id, and diskOps each disk's, by its athanor, while a request holds or
-	// waits for it (lockHome, lockDisk).
+	// kept home (loadDisks, putDisk). homeOps holds each kept home's lock, and
+	// diskOps each disk's, by its athanor, while a request holds or waits for
+	// it (lockHome, lockDisk). A kept home is known in both by whose home it is
+	// of before its id (keptID), which is that home's own. refusedHomes are the
+	// homes whose folder was not as the keeper makes it at its start, each with
+	// why: none of their disks is known, and none is recorded (putDisk).
 	keptLive        map[int]int
 	keptEnding      map[int]int // a kept uid's released spawns still ending in order (retireKept)
 	keptOps         map[int]*sync.Mutex
@@ -978,6 +982,7 @@ type server struct {
 	keptDraw        sync.Mutex
 	disks           map[string]*home.Disk
 	homeDisk        map[string]string
+	refusedHomes    map[string]error
 	keptWithheld    map[int]bool // a uid whose disk's record did not read back after a failed write (putDisk)
 	diskOps         map[string]*homeLock
 	// removals holds each person's disk's removal, by its athanor, so one
@@ -996,8 +1001,8 @@ type server struct {
 	// fail it.
 	writeDisk func(home.Disk) error
 	homeOps   map[string]*homeLock
-	// packs is every person's packs (package packview) under the kept
-	// homes' root; nil for a keeper that keeps no homes.
+	// packs is every person's packs (package packview), each home's under its
+	// own kept root; nil for a keeper that keeps no homes.
 	packs *packview.Store
 	// imageDisks says a disk made now takes the image form, a person's VM's
 	// drive (home.FormImage).
@@ -1449,6 +1454,10 @@ func (s *server) write(c *client, reply any) {
 }
 
 func (s *server) handle(c *client, req *protocol.Request) {
+	if s.ofUnknown(req) {
+		s.unadmitted(c, req)
+		return
+	}
 	switch req.Type {
 	case protocol.TypePlace:
 		s.handlePlace(c, req)
@@ -1485,11 +1494,12 @@ func (s *server) handle(c *client, req *protocol.Request) {
 	}
 }
 
-// handleHomes answers the role that serves homes who this Locus is, and what
-// a home is known by, from the home's file as it is now, read beside the
-// role's channel. Any other role has no homes.
+// handleHomes answers a role what a home is known by there, a key made for that
+// role alone from the home's file as it is now, read beside the role's channel,
+// and the role homes make their streams to who this Locus is too. A keeper that
+// runs for no home knows neither.
 func (s *server) handleHomes(c *client, req *protocol.Request) {
-	if !c.role.spec.Homes {
+	if !s.servesHomes() || req.Type == protocol.TypeIdentity && !c.role.spec.Homes {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
@@ -1927,7 +1937,8 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	homeRoot := r.homeRoot
 	if sp.kept {
 		groupName = cgroup.SpawnName(sp.id)
-		homeRoot = s.cfg.Kept.Root
+		// Its person's home's own kept root (home.Kept.Of).
+		homeRoot = filepath.Dir(sp.disk)
 	}
 	group, err := r.groups.Create(groupName, sp.limits.MemoryBytes, sp.limits.Processors*cgroup.CPUPeriod)
 	if err != nil {

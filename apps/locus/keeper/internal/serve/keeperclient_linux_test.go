@@ -847,7 +847,7 @@ func TestASpawnOfMuchMarkupIsAnsweredByTheKeeper(t *testing.T) {
 func keptClientKeeper(t *testing.T) *clientKeeper {
 	t.Helper()
 	ck := clientKeeperOf(t, keptKeeper(t))
-	ck.s.packs = packview.New(filepath.Join(ck.s.cfg.Kept.Root, packview.DirName))
+	ck.s.packs = packview.New(*ck.s.cfg.Kept)
 	return ck
 }
 

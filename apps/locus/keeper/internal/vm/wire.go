@@ -96,9 +96,6 @@ const (
 	// space is routed by the guest's guard as every role's is; with no
 	// network card in the guest the route leads nowhere.
 	GuestRoleSpec = GuestRole + ":10013:4101:" + GuestPool
-	// GuestRoleKey is the role's key variable, which the keeper starts the
-	// role for. The relay reads no key: the init gives it one of its own.
-	GuestRoleKey = "LOCUS_BACKENDS_KEY"
 	// GuestPool is the role's one pool, which the host names in each
 	// spawn. It is a relay pool, so a space in it has no route at all: the
 	// routed sessions of a person are the host's guard's of their machine.

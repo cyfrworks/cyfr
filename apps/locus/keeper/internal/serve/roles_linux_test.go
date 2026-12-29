@@ -259,7 +259,7 @@ func newRolesKeeper(t *testing.T, cpus map[string]uint64) *rolesKeeper {
 		}
 		k.s.roles = append(k.s.roles, r)
 		rk.roles[name] = &roleUnderTest{r: r}
-		t.Setenv(rs.KeyEnv(), "key-of-"+name)
+		t.Setenv("LOCUS_"+strings.ToUpper(name)+"_ITS", "of-"+name)
 		t.Setenv("LOCUS_"+strings.ToUpper(name)+"_CPU_LIMIT", "1")
 	}
 	if err := makeRunDirs(k.s.runRoot, k.s.roles); err != nil {
@@ -504,7 +504,7 @@ func TestARoleRunsInItsOwnSpace(t *testing.T) {
 		}
 	}
 	// Each was routed by the guard as a role at its port, the runtime's
-	// private, and its environment's key is its own.
+	// private.
 	var admitted []routeCall
 	for _, call := range rk.guard.taken() {
 		if call.reach == guard.ReachRole {

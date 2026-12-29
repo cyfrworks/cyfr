@@ -65,9 +65,9 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 		pool.Spec{Name: runtime.RunnerPool, First: 39011, Last: 39012, Reach: reach}, nil)
 }
 
-// newGoRole is a keeper whose one role is rs, a self role, its spawns'
-// pool spec, its environment env and the role's key, or, for one that serves
-// homes, the keeper's Locus a folder of the test's.
+// newGoRole is a keeper whose one role is rs, a self role, its spawns' pool
+// spec and its environment env, which runs for the homes that have their files in
+// a folder of the test's.
 func newGoRole(t *testing.T, rs RoleSpec, spec pool.Spec, env map[string]string) *runtimeRole {
 	t.Helper()
 	k := newKeeper(t)
@@ -113,13 +113,9 @@ func newGoRole(t *testing.T, rs RoleSpec, spec pool.Spec, env map[string]string)
 	if err := makeRunDirs(k.s.runRoot, k.s.roles); err != nil {
 		t.Fatal(err)
 	}
-	if rs.Homes {
-		k.s.cfg.Locus = locushomes.Folder(t.TempDir())
-		if k.s.locus, err = k.s.cfg.Locus.Identity(); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		t.Setenv(rs.KeyEnv(), strings.Repeat("ab", 32))
+	k.s.cfg.Locus = locushomes.Folder(t.TempDir())
+	if k.s.locus, err = k.s.cfg.Locus.Identity(); err != nil {
+		t.Fatal(err)
 	}
 	for name, value := range env {
 		t.Setenv(name, value)

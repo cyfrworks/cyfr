@@ -25,6 +25,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
@@ -39,7 +40,7 @@ import (
 // signed afresh.
 type everyNonce struct{}
 
-func (everyNonce) Fresh(string, int64) bool { return true }
+func (everyNonce) Fresh(string, string, int64) bool { return true }
 
 // recordingKeeper is the role's keeper, the places and spawns it was
 // asked for kept.
@@ -71,8 +72,8 @@ func (k *recordingKeeper) asked() ([]protocol.Request, []protocol.Request) {
 }
 
 // buildsServiceOn is the builds service on the keeper ck, its handler
-// wrapped as wrap says, on a loopback listener of the test's: its address,
-// its request key and the keeper it asks. node and npm stand on the
+// wrapped as wrap says, on a loopback listener of the test's: its address, the
+// key aHome's requests are signed with and the keeper it asks. node and npm stand on the
 // service's PATH as stubs, for the toolchain's check alone, which runs no
 // child: the keeper's reaper takes every child of this process.
 func buildsServiceOn(t *testing.T, ck *clientKeeper, wrap func(http.Handler) http.Handler) (string, macenvelope.Key, *recordingKeeper) {
@@ -84,11 +85,10 @@ func buildsServiceOn(t *testing.T, ck *clientKeeper, wrap func(http.Handler) htt
 		}
 	}
 	t.Setenv("PATH", stubs+":"+os.Getenv("PATH"))
-	root, _ := macenvelope.DecodeRoot(strings.Repeat("ab", 32))
-	key := builderprotocol.RequestKey(root)
+	key := aHomesRole(t, ck, locusroles.Builds.Name)
 	k := &recordingKeeper{Keeper: builds.Keepers(ck.client)}
 	svc := builds.NewService(builds.ServiceOptions{
-		Key: key, TimeoutMs: 120_000, Cap: 2, Keeper: k, Log: &runtimeLog{},
+		Keys: homekeys.New(k, ""), TimeoutMs: 120_000, Cap: 2, Keeper: k, Log: &runtimeLog{},
 		Count:  count.New(int64(locusroles.Builds.Memory.Answering)),
 		Nonces: everyNonce{},
 	})
@@ -106,7 +106,7 @@ func buildsServiceOn(t *testing.T, ck *clientKeeper, wrap func(http.Handler) htt
 	return ln.Addr().String(), key, k
 }
 
-// tinctureBuild posts a tincture build of athanor's, its sources files,
+// tinctureBuild posts a tincture build of aHome's athanor's, its sources files,
 // and answers its status and every line of its answer, read to its end.
 func tinctureBuild(t *testing.T, addr string, key macenvelope.Key, athanor string, files ...string) (int, []string) {
 	t.Helper()
@@ -117,8 +117,8 @@ func tinctureBuild(t *testing.T, addr string, key macenvelope.Key, athanor strin
 	body, _ := json.Marshal(map[string]any{"version": builderprotocol.Version, "athanor_id": athanor, "language": "javascript",
 		"target_type": "tincture", "resolve": false, "deadline": time.Now().Add(time.Minute).UnixMilli(), "sources": sources})
 	e := macenvelope.Envelope{Prefix: builderprotocol.Label, Kind: "request",
-		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
-	header, err := e.Header(key, macenvelope.Message{"ts": uint64(time.Now().UnixMilli()), "nonce": fmt.Sprintf("n_%d", time.Now().UnixNano())}, body)
+		Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
+	header, err := e.Header(key, macenvelope.Message{"home": aHome, "ts": uint64(time.Now().UnixMilli()), "nonce": fmt.Sprintf("n_%d", time.Now().UnixNano())}, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func tinctureBuild(t *testing.T, addr string, key macenvelope.Key, athanor strin
 
 var tincture = []string{"package.json", `{"name":"t"}`, "package-lock.json", "{}"}
 
-// A build's place is made for its athanor before the build is prepared,
+// A build's place is made for its athanor, of its home, before the build is prepared,
 // named by its spawn in the build pool, and freed once the build is gone;
 // one whose sources make no build has its place made and dropped, nothing
 // spawned (plan 17.5).
@@ -153,7 +153,7 @@ func TestABuildsPlaceIsMadeBeforeItIsPreparedNamedByItsSpawnAndFreed(t *testing.
 		t.Fatalf("the build was answered %d %q", status, lines)
 	}
 	places, spawns := k.asked()
-	if len(places) != 1 || places[0].Athanor != "ath_root" || places[0].Kind != protocol.KindBuild ||
+	if len(places) != 1 || places[0].Athanor != aHome+"/ath_root" || places[0].Kind != protocol.KindBuild ||
 		len(spawns) != 1 || spawns[0].Place != places[0].ID || spawns[0].Pool != builds.Pool {
 		t.Fatalf("placed %+v, spawned %+v", places, spawns)
 	}

@@ -16,16 +16,6 @@ import (
 	"testing"
 )
 
-// recordsOfMine is a kept root of the test's own uid whose records are
-// read as the keeper's: the test stands in for uid 0.
-func recordsOfMine(t *testing.T, size int) Kept {
-	t.Helper()
-	saved := keeperUID
-	keeperUID = uint32(os.Getuid())
-	t.Cleanup(func() { keeperUID = saved })
-	return keptOfMine(t, size)
-}
-
 // A person's disk is named by the SHA-256 of their athanor's id, its homes
 // under programs/ and its work folder beside them; a home is valid only on
 // a disk directly under the root, with that disk's work folder.
@@ -61,15 +51,15 @@ func TestADisksPathsAreItsAthanors(t *testing.T) {
 
 // A record is written whole and read back as written; its homes are kept
 // in byte order, a home added once; the records' folder is the keeper's
-// own, made at the first read, and what a write left half done is removed.
+// own, made with the first record, and what a write left half done is removed.
 func TestADisksRecordIsWrittenWholeAndReadBack(t *testing.T) {
-	k := recordsOfMine(t, 4)
-	disks, err := k.LoadDisks()
+	k := keptOfMine(t, 4)
+	disks, _, err := k.LoadDisks()
 	if err != nil || len(disks) != 0 {
 		t.Fatalf("an empty root: %v %v", disks, err)
 	}
-	if info, err := os.Lstat(filepath.Join(k.Root, DisksDir)); err != nil || info.Mode() != DisksDirMode {
-		t.Fatalf("the records' folder: %v %v", info, err)
+	if left, err := os.ReadDir(k.Root); err != nil || len(left) != 0 {
+		t.Fatalf("the reading of an empty root left %v in it, %v", left, err)
 	}
 	d := Disk{Athanor: "family@example/a", Form: FormDirectory, UID: k.First + 1, Homes: []string{}}
 	d = d.With("vlt_b").With("vlt_a").With("vlt_b")
@@ -79,6 +69,9 @@ func TestADisksRecordIsWrittenWholeAndReadBack(t *testing.T) {
 	if err := k.WriteDisk(d); err != nil {
 		t.Fatal(err)
 	}
+	if info, err := os.Lstat(filepath.Join(k.Root, DisksDir)); err != nil || info.Mode() != DisksDirMode {
+		t.Fatalf("the records' folder: %v %v", info, err)
+	}
 	if err := k.WriteDisk(Disk{Athanor: "ath_2", Form: FormDirectory, UID: k.First}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +79,7 @@ func TestADisksRecordIsWrittenWholeAndReadBack(t *testing.T) {
 	if err := os.WriteFile(half, []byte("{"), RecordMode); err != nil {
 		t.Fatal(err)
 	}
-	disks, err = k.LoadDisks()
+	disks, _, err = k.LoadDisks()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +93,7 @@ func TestADisksRecordIsWrittenWholeAndReadBack(t *testing.T) {
 	if err := k.WriteDisk(d.Without("vlt_a")); err != nil {
 		t.Fatal(err)
 	}
-	if disks, err = k.LoadDisks(); err != nil || !reflect.DeepEqual(disks["family@example/a"].Homes, []string{"vlt_b"}) {
+	if disks, _, err = k.LoadDisks(); err != nil || !reflect.DeepEqual(disks["family@example/a"].Homes, []string{"vlt_b"}) {
 		t.Fatalf("after a removal: %+v %v", disks, err)
 	}
 	// A disk retired whole leaves no record, and its removal twice is none.
@@ -109,7 +102,7 @@ func TestADisksRecordIsWrittenWholeAndReadBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if disks, err = k.LoadDisks(); err != nil || disks["family@example/a"] != nil || disks["ath_2"] == nil {
+	if disks, _, err = k.LoadDisks(); err != nil || disks["family@example/a"] != nil || disks["ath_2"] == nil {
 		t.Fatalf("after a disk's removal: %+v %v", disks, err)
 	}
 }
@@ -179,8 +172,8 @@ func TestARecordTheKeeperCannotTrustIsRefused(t *testing.T) {
 	}
 	for name, spoil := range cases {
 		t.Run(name, func(t *testing.T) {
-			k := recordsOfMine(t, 4)
-			if _, err := k.LoadDisks(); err != nil {
+			k := keptOfMine(t, 4)
+			if _, _, err := k.LoadDisks(); err != nil {
 				t.Fatal(err)
 			}
 			if err := k.WriteDisk(Disk{Athanor: "ath_1", Form: FormDirectory, UID: k.First, Homes: []string{"vlt_a"}}); err != nil {
@@ -189,7 +182,7 @@ func TestARecordTheKeeperCannotTrustIsRefused(t *testing.T) {
 			if err := spoil(k, filepath.Join(k.Root, DisksDir)); err != nil {
 				t.Fatal(err)
 			}
-			disks, err := k.LoadDisks()
+			disks, _, err := k.LoadDisks()
 			if err == nil {
 				t.Fatalf("read %+v", disks)
 			}
@@ -200,14 +193,14 @@ func TestARecordTheKeeperCannotTrustIsRefused(t *testing.T) {
 		})
 	}
 	// A records' folder that is not the keeper's own is refused too.
-	k := recordsOfMine(t, 1)
+	k := keptOfMine(t, 1)
 	if err := os.Mkdir(filepath.Join(k.Root, DisksDir), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(filepath.Join(k.Root, DisksDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.LoadDisks(); !errors.Is(err, ErrBadRecord) {
+	if _, _, err := k.LoadDisks(); !errors.Is(err, ErrBadRecord) {
 		t.Fatalf("a records' folder of mode 0755: %v", err)
 	}
 }
@@ -217,8 +210,8 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // A disk's incarnation, its last checkpoint's sequence and that it may be
 // resumed read back as written, through every change of its homes.
 func TestADisksCheckpointIsItsRecords(t *testing.T) {
-	k := recordsOfMine(t, 4)
-	if _, err := k.LoadDisks(); err != nil {
+	k := keptOfMine(t, 4)
+	if _, _, err := k.LoadDisks(); err != nil {
 		t.Fatal(err)
 	}
 	d := Disk{Athanor: "ath_1", Form: FormImage, UID: k.First, Homes: []string{}, Incarnation: strings.Repeat("0a", 16), Checkpoint: 7, Resumable: true}
@@ -236,8 +229,8 @@ func TestADisksCheckpointIsItsRecords(t *testing.T) {
 // its record says so as it reads back, and the first home it holds clears
 // the mark for good; a record without the member reads as kept.
 func TestANeverKeptDisksMarkIsItsRecordsAndGoesWithItsFirstHome(t *testing.T) {
-	k := recordsOfMine(t, 4)
-	if _, err := k.LoadDisks(); err != nil {
+	k := keptOfMine(t, 4)
+	if _, _, err := k.LoadDisks(); err != nil {
 		t.Fatal(err)
 	}
 	d := Disk{Athanor: "ath_1", Form: FormImage, UID: k.First, Homes: []string{}, Unkept: true}
@@ -269,15 +262,15 @@ func TestANeverKeptDisksMarkIsItsRecordsAndGoesWithItsFirstHome(t *testing.T) {
 // change of its homes keeps it, and a record without it is not being
 // removed.
 func TestADisksRemovalMarkIsItsRecordsAndOutlivesItsChanges(t *testing.T) {
-	k := recordsOfMine(t, 4)
-	if _, err := k.LoadDisks(); err != nil {
+	k := keptOfMine(t, 4)
+	if _, _, err := k.LoadDisks(); err != nil {
 		t.Fatal(err)
 	}
 	d := Disk{Athanor: "ath_1", Form: FormDirectory, UID: k.First, Homes: []string{"vlt_a", "vlt_b"}, Removing: true}
 	if err := k.WriteDisk(d.Without("vlt_a")); err != nil {
 		t.Fatal(err)
 	}
-	disks, err := k.LoadDisks()
+	disks, _, err := k.LoadDisks()
 	if err != nil || !disks["ath_1"].Removing || !slices.Equal(disks["ath_1"].Homes, []string{"vlt_b"}) {
 		t.Fatalf("a marked disk read back as %+v, %v", disks["ath_1"], err)
 	}
@@ -304,8 +297,8 @@ func TestADisksRemovalMarkIsItsRecordsAndOutlivesItsChanges(t *testing.T) {
 // or the never-kept mark is refused before it is written, and read as no
 // record the keeper writes.
 func TestARecordOfNoDiskIsOnlyEverAMark(t *testing.T) {
-	k := recordsOfMine(t, 4)
-	if _, err := k.LoadDisks(); err != nil {
+	k := keptOfMine(t, 4)
+	if _, _, err := k.LoadDisks(); err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range []string{"ath_1", "ath_2"} {
@@ -316,7 +309,7 @@ func TestARecordOfNoDiskIsOnlyEverAMark(t *testing.T) {
 	if err := k.WriteDisk(Disk{Athanor: "ath_3", Form: FormImage, UID: k.First, Homes: []string{}}); err != nil {
 		t.Fatal(err)
 	}
-	disks, err := k.LoadDisks()
+	disks, _, err := k.LoadDisks()
 	if err != nil || len(disks) != 3 {
 		t.Fatalf("records of no disk beside a disk read as %v, %v", disks, err)
 	}

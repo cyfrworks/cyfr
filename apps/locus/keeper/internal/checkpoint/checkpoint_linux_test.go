@@ -21,6 +21,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/mounttest"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // block is one of a host's block devices, as the probe reads them: its
@@ -463,6 +464,51 @@ func TestASequenceIsPublishedOnceAndItsFilesGo(t *testing.T) {
 	}
 	if err := s.Room(1 << 62); err == nil {
 		t.Fatal("a volume has room for more than there is")
+	}
+}
+
+// Two homes' people of one athanor id and one sequence have a checkpoint each:
+// neither verifies as the other's, and what goes of the one leaves the other's to
+// be resumed.
+func TestTwoHomesPeopleOfOneIDHaveACheckpointEach(t *testing.T) {
+	s, _ := taken(t, t.TempDir())
+	ctx, uid := context.Background(), os.Getuid()
+	type kept struct {
+		folder, image string
+		m             Manifest
+	}
+	var all []kept
+	for _, home := range []string{"abcdefghijklmnop", "qrstuvwxyz234567"} {
+		folder, image, m := made(t, s)
+		m.Athanor = locushomes.In(home, "ath_a")
+		if _, err := s.Publish(ctx, m, folder, image, uid); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, kept{folder, image, m})
+	}
+	one, other := all[0], all[1]
+	// The two hold the same but for whose they are, which their manifests say.
+	at := func(m Manifest) string { return s.manifestDir(home.Person(m.Athanor), m.Sequence) }
+	aside := at(one.m) + "-aside"
+	for _, move := range [][2]string{{at(one.m), aside}, {at(other.m), at(one.m)}} {
+		if err := os.Rename(move[0], move[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Verify(ctx, one.m, one.folder, one.image, uid); err == nil || !strings.Contains(err.Error(), "athanor") {
+		t.Errorf("the other's manifest, in the one's place, verifies as %v", err)
+	}
+	if err := os.Rename(at(one.m), at(other.m)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(aside, at(one.m)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Forget(one.m.Athanor, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Verify(ctx, other.m, other.folder, other.image, uid); err != nil {
+		t.Errorf("once the one's is forgotten the other's does not verify: %v", err)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +40,7 @@ func (k Kept) EnsureImage(athanor string, uid int, start proc.Start) error {
 		return fmt.Errorf("the disk's uid %d is not a uid", uid)
 	}
 	path := k.ImagePath(athanor)
+	dir := filepath.Dir(path)
 	if st, err := os.Lstat(path); err == nil {
 		if !st.Mode().IsRegular() {
 			return fmt.Errorf("%s is not a regular file", path)
@@ -49,7 +51,7 @@ func (k Kept) EnsureImage(athanor string, uid int, start proc.Start) error {
 	}
 	var tmp string
 	err := AsFileIDs(uid, uid, func() error {
-		f, err := os.CreateTemp(k.Root, "."+Person(athanor)+ImageSuffix+".*")
+		f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
 		if err != nil {
 			return err
 		}
@@ -76,7 +78,7 @@ func (k Kept) EnsureImage(athanor string, uid int, start proc.Start) error {
 		err = os.Rename(tmp, path)
 	}
 	if err == nil {
-		err = syncDir(k.Root)
+		err = syncDir(dir)
 	}
 	if err != nil {
 		if tmp != "" {
@@ -188,18 +190,6 @@ func syncFile(path string) error {
 	return err
 }
 
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	err = unix.Fsync(int(f.Fd()))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
-}
-
 // RemoveImage removes athanor's image, as its uid, which owns it in the
 // kept root's sticky folder; an image already gone is no error. The folder
 // is synced, so a keeper killed after it finds the image gone and the
@@ -209,10 +199,5 @@ func (k Kept) RemoveImage(athanor string, uid int) error {
 	if err := AsFileIDs(uid, uid, func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	f, err := os.Open(k.Root)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return syncDir(filepath.Dir(path))
 }
