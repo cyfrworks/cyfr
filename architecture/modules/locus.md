@@ -50,7 +50,7 @@ A saved VM's memory holds whatever its programs held, their keys among it. The V
 <volume>/manifests/<person>-<n>/    0700, the keeper's: manifest.json, manifest.mac (0600)
 ```
 
-The keeper holds no capability over files, so what the VMM writes is the VMM's uid's. The VMM's space is given its own folder of `machines/` and nothing else of the volume. The keeper trusts nothing of what a VMM left there: it follows no link, waits for no pipe, reads no file past the size it may be, and removes whatever stands there.
+The keeper holds no capability over files, so what the VMM writes is the VMM's uid's. The VMM's space is given its own folder of `machines/` and nothing else of the volume. The keeper trusts nothing of what a VMM left there: it follows no link, waits for no pipe, reads no file past the size it may be, and removes whatever stands there but what is mounted, which it neither changes nor empties.
 
 ## 4. What a checkpoint is bound to
 

@@ -259,8 +259,9 @@ type machine struct {
 	// which end in the guest as it wakes.
 	checkpoint *checkpointed
 	owed       []*spawn
-	// owes says that a session released is owed so: while it sleeps, and as it
-	// wakes until its programs are about to go on.
+	// owes says that a session released is owed so: from when its VMM is ended
+	// for its sleep, while it sleeps, and as it wakes until its programs are
+	// about to go on.
 	owes bool
 	// handing stands while its VMM is ended for its sleep or another is
 	// started for its waking: until it closes no end of vm is the machine's.
@@ -902,11 +903,8 @@ func (s *server) leaveMachine(sp *spawn, left removal) {
 	}
 	s.mu.Lock()
 	s.leave(sp, true, left)
-	unused := m.checkpoint != nil && m.handing == nil && len(m.sessions) == 0
 	s.mu.Unlock()
-	if unused {
-		s.endMachine(m, "every session of it was released while it slept")
-	}
+	s.endUnused(m)
 	s.finishMachine(m)
 }
 

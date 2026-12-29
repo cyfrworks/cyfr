@@ -64,8 +64,8 @@ func Open(root, keeper string, host Host) (*Store, error) {
 	_, _ = rand.Read(s.key[:])
 	// The volume's own folder is passed through by every machine's uid, and
 	// named by none.
-	for name, mode := range map[string]fs.FileMode{".": fs.ModeDir | 0o711, machinesDir: home.RootMode, manifestsDir: fs.ModeDir | 0o700} {
-		dir := filepath.Join(root, name)
+	modes := map[string]fs.FileMode{root: fs.ModeDir | 0o711, filepath.Join(root, machinesDir): home.RootMode, filepath.Join(root, manifestsDir): fs.ModeDir | 0o700}
+	for dir, mode := range modes {
 		if err := os.Mkdir(dir, mode.Perm()); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
@@ -76,17 +76,20 @@ func Open(root, keeper string, host Host) (*Store, error) {
 		if st, ok := info.Sys().(*syscall.Stat_t); !ok || !info.IsDir() || int(st.Uid) != os.Getuid() {
 			return nil, fmt.Errorf("%s is not the keeper's folder", dir)
 		}
+	}
+	// Nothing there is changed before all of it is known to be the volume's.
+	if err := s.Check(); err != nil {
+		return nil, err
+	}
+	for dir, mode := range modes {
 		if err := os.Chmod(dir, mode); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.Check(); err != nil {
-		return nil, err
-	}
 	return s, s.clear()
 }
 
-// clear removes everything in the store.
+// clear removes everything in the store, and nothing that is mounted in it.
 func (s *Store) clear() error {
 	left, err := os.ReadDir(filepath.Join(s.root, manifestsDir))
 	if err != nil {
@@ -94,7 +97,7 @@ func (s *Store) clear() error {
 	}
 	var errs []error
 	for _, e := range left {
-		errs = append(errs, os.RemoveAll(filepath.Join(s.root, manifestsDir, e.Name())))
+		errs = append(errs, s.removeManifest(filepath.Join(s.root, manifestsDir, e.Name())))
 	}
 	if left, err = os.ReadDir(filepath.Join(s.root, machinesDir)); err != nil {
 		return err
@@ -113,15 +116,20 @@ func (s *Store) Check(folders ...string) error {
 	if err := s.host.Encrypted(s.root); err != nil {
 		return err
 	}
+	return s.onVolume(append([]string{filepath.Join(s.root, machinesDir), filepath.Join(s.root, manifestsDir)}, folders...)...)
+}
+
+// onVolume answers nil where each of folders is on the volume's own device.
+func (s *Store) onVolume(folders ...string) error {
 	volume, err := s.host.Device(s.root)
 	if err != nil {
-		return fmt.Errorf("%s: %w: %v", s.root, ErrNotEncrypted, err)
+		return fmt.Errorf("%s: %w: %w", s.root, ErrNotEncrypted, err)
 	}
-	for _, dir := range append([]string{filepath.Join(s.root, machinesDir), filepath.Join(s.root, manifestsDir)}, folders...) {
+	for _, dir := range folders {
 		on, err := s.host.Device(dir)
 		switch {
 		case err != nil:
-			return fmt.Errorf("%s: %w: %v", dir, ErrNotEncrypted, err)
+			return fmt.Errorf("%s: %w: %w", dir, ErrNotEncrypted, err)
 		case on != volume:
 			return fmt.Errorf("%s: %w: it is on device %d:%d, not the volume's %d:%d", dir, ErrNotEncrypted,
 				unix.Major(on), unix.Minor(on), unix.Major(volume), unix.Minor(volume))
@@ -158,7 +166,8 @@ func (s *Store) Folder(uid int) (string, error) {
 		return "", err
 	}
 	if err := s.Check(dir); err != nil {
-		return "", errors.Join(err, s.Remove(dir))
+		// Only as the empty folder it was made.
+		return "", errors.Join(err, home.AsFileIDs(uid, uid, func() error { return os.Remove(dir) }))
 	}
 	return dir, nil
 }
@@ -169,7 +178,8 @@ func State(folder string) string  { return filepath.Join(folder, stateFile) }
 
 // Remove removes a VMM's folder and what is in it, as whoever owns it, whatever
 // a VMM made of it: no link is followed, and a folder closed to its own uid is
-// opened. One already gone is no error.
+// opened. What is mounted there, or below it, stays and is an error. One already
+// gone is no error.
 func (s *Store) Remove(folder string) error {
 	if filepath.Dir(folder) != filepath.Join(s.root, machinesDir) {
 		return fmt.Errorf("%s is no folder of the store", folder)
@@ -185,12 +195,20 @@ func (s *Store) Remove(folder string) error {
 	if !ok {
 		return fmt.Errorf("%s: no ownership information", folder)
 	}
+	if info.IsDir() {
+		if err := s.onVolume(folder); err != nil {
+			return err
+		}
+	}
 	return home.AsFileIDs(int(st.Uid), int(st.Gid), func() error { return residue.RemovePath(folder, int(st.Uid)) })
 }
 
 // Empty removes a folder's two files, whose VMM has mapped what it needs of
 // them: no other can be given them.
 func (s *Store) Empty(folder string, uid int) error {
+	if err := s.onVolume(folder); err != nil {
+		return err
+	}
 	return home.AsFileIDs(uid, uid, func() error {
 		for _, path := range []string{Memory(folder), State(folder)} {
 			if err := residue.RemovePath(path, uid); err != nil {
@@ -310,11 +328,11 @@ func (s *Store) Publish(ctx context.Context, m Manifest, folder, image string, u
 // code is checked before anything of it is read, and every digest before
 // anything is given to a VMM.
 func (s *Store) Verify(ctx context.Context, now Manifest, folder, image string, uid int) (Manifest, error) {
-	if err := s.Check(folder); err != nil {
+	dir := s.manifestDir(home.Person(now.Athanor), now.Sequence)
+	if err := s.Check(folder, dir); err != nil {
 		return Manifest{}, err
 	}
 	now.Keeper = s.keeper
-	dir := s.manifestDir(home.Person(now.Athanor), now.Sequence)
 	data, err := readBounded(filepath.Join(dir, manifestFile), maxManifestBytes)
 	if err != nil {
 		return Manifest{}, err
@@ -347,10 +365,28 @@ func (s *Store) Verify(ctx context.Context, now Manifest, folder, image string, 
 // Forget removes the manifest of athanor's checkpoint of sequence; one already
 // gone is no error.
 func (s *Store) Forget(athanor string, sequence uint64) error {
-	if err := os.RemoveAll(s.manifestDir(home.Person(athanor), sequence)); err != nil {
+	if err := s.removeManifest(s.manifestDir(home.Person(athanor), sequence)); err != nil {
 		return err
 	}
 	return syncDir(filepath.Join(s.root, manifestsDir))
+}
+
+// removeManifest removes the entry at path of the manifests, as Remove does one
+// of the machines.
+func (s *Store) removeManifest(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		if err := s.onVolume(path); err != nil {
+			return err
+		}
+	}
+	return residue.RemovePath(path, os.Getuid())
 }
 
 func writeSynced(path string, body []byte) error {
@@ -373,7 +409,13 @@ func syncDir(dir string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 
+// readBounded reads the file at path, of at most most bytes and on its folder's
+// own device.
 func readBounded(path string, most int64) ([]byte, error) {
+	var in, of unix.Stat_t
+	if err := unix.Lstat(filepath.Dir(path), &in); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Dir(path), err)
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -381,6 +423,9 @@ func readBounded(path string, most int64) ([]byte, error) {
 	defer f.Close()
 	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is no regular file (%v)", path, err)
+	}
+	if err := unix.Fstat(int(f.Fd()), &of); err != nil || of.Dev != in.Dev {
+		return nil, fmt.Errorf("%s is on another device than its folder (%v)", path, err)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, most+1))
 	if err == nil && int64(len(data)) > most {

@@ -127,6 +127,8 @@ type rester struct {
 	// does, paused that its processors were stopped, and written that its state
 	// was asked to be written, which ends its connections.
 	asked, held, paused, written bool
+	// discarded says that what was written of it was removed (discard).
+	discarded bool
 	// bytes is what the VM takes to run again.
 	bytes uint64
 }
@@ -267,6 +269,7 @@ func (r *rester) sleep() *memoryLine {
 		return r.line
 	}
 	s.log.Info("a person's VM sleeps: it and its %d sessions are on the checkpoint volume, written in %s, and nothing of it runs", len(r.manifest.Sessions), time.Since(began).Round(time.Millisecond))
+	s.endUnused(m)
 	if !r.awaitWork() {
 		return nil
 	}
@@ -478,6 +481,9 @@ func (r *rester) end() bool {
 	}
 	handed := make(chan struct{})
 	m.handing = handed
+	// From here it sleeps or ends, and never goes on as it was: a session
+	// released is owed its release, and wakes nothing.
+	m.owes = true
 	s.mu.Unlock()
 	r.line.close()
 	g.Reap()
@@ -488,14 +494,17 @@ func (r *rester) end() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer close(handed)
-	m.handing = nil
+	defer func() { m.handing = nil }()
 	if left != nil || m.route != nil || m.ending || m.lost {
+		// Before the VM's end goes on, which may release it.
+		s.mu.Unlock()
+		r.discard()
+		s.mu.Lock()
 		return false
 	}
 	kept := r.checkpointed
 	m.vm, m.checkpoint = &sleeper{guestVM: g, ended: make(chan struct{})}, &kept
 	m.turn++
-	m.owes = true
 	s.admit(s.ledger.Slept(m.entry, r.bytes, now()))
 	return true
 }
@@ -830,8 +839,19 @@ func (l *guestLink) awaitReleased(spawn string, deadline time.Time) error {
 	}
 }
 
+// endUnused ends m where it sleeps and every session of it was released, before
+// its VMM was gone or since: there is nothing in it to come back to.
+func (s *server) endUnused(m *machine) {
+	s.mu.Lock()
+	unused := m.checkpoint != nil && m.handing == nil && len(m.sessions) == 0
+	s.mu.Unlock()
+	if unused {
+		s.endMachine(m, "every session of it was released while it slept")
+	}
+}
+
 // releaseGuest has sp's guest release it, by req, and answers true where its VM
-// sleeps or is about to go on: sp has ended then, none of its programs running,
+// sleeps, is on its way to, or is about to go on: sp has ended then, none of its programs running,
 // and is released in the guest before any program there goes on.
 func (s *server) releaseGuest(l *guestLink, sp *spawn, req protocol.Request) bool {
 	m := sp.machine
@@ -851,7 +871,7 @@ func (s *server) releaseGuest(l *guestLink, sp *spawn, req protocol.Request) boo
 			sp.gone(nil)
 			return true
 		}
-		// On its way to sleep it goes on as it was.
+		// Not yet past going on as it was, it does.
 		s.ledger.Stir(m.entry, now())
 		s.mu.Unlock()
 		err := l.ctl.Offer(req)
@@ -921,9 +941,14 @@ func (s *server) changeDisk(athanor string, change func(d *home.Disk) error) (ho
 	return d, s.putDisk(d)
 }
 
-// discard removes what was written of a VM that was not put to sleep after all.
+// discard removes, once, what was written of a VM that was not put to sleep
+// after all.
 func (r *rester) discard() {
 	s, m := r.s, r.m
+	if r.discarded {
+		return
+	}
+	r.discarded = true
 	if r.manifest.Sequence > 0 {
 		s.dropManifest(m.athanor, r.manifest.Sequence)
 	}

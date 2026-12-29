@@ -20,7 +20,10 @@ import (
 // process's permissions, which are the uid's own. The parent directory is
 // reached one component at a time without following a symbolic link, the
 // entry must be owned by uid, and each directory is made readable,
-// writable and searchable by its owner before it is emptied. An entry that
+// writable and searchable by its owner before it is emptied. What is mounted
+// there is no part of it: neither path nor a directory below it that is a mount
+// or on another device is touched, and it is an entry that cannot be removed. An
+// entry that
 // cannot be removed does not keep the others: they go, and the error names
 // the first that could not. A path that no longer exists is already removed.
 func RemovePath(path string, uid int) error {
@@ -46,7 +49,14 @@ func RemovePath(path string, uid int) error {
 	if int(st.Uid) != uid {
 		return fmt.Errorf("%s is owned by uid %d, not %d", path, st.Uid, uid)
 	}
-	r := removal{mark: ".moved-" + rand.Text() + "-"}
+	var above unix.Stat_t
+	if err := unix.Fstat(parent, &above); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Dir(path), err)
+	}
+	r := removal{mark: ".moved-" + rand.Text() + "-", dev: uint64(above.Dev)}
+	if r.mounted(parent, name, &st) {
+		return fmt.Errorf("remove %q: %w", path, errMounted)
+	}
 	if first := r.entry(parent, name, uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR, 0); first != nil {
 		return fmt.Errorf("%s %q: %w", first.Op, filepath.Join(filepath.Dir(path), first.Path), first.Err)
 	}
@@ -98,12 +108,25 @@ const levels = 16
 // namesAtOnce is how many of a directory's names a removal holds.
 const namesAtOnce = 1024
 
+// errMounted is a directory that is a mount, or on another device than what is
+// removed.
+var errMounted = errors.New("something is mounted there")
+
 // removal is that of one directory. A directory deeper in it than levels is
 // moved up into it, named by mark and its number, and removed from there.
 type removal struct {
+	// dev is the device what is removed is on.
+	dev   uint64
 	top   int
 	mark  string
 	moved int
+}
+
+// mounted reports whether the entry name of the directory open as dirfd, of st,
+// is a directory of another mount. A file is unlinked by its name alone, which
+// the kernel refuses for one that is mounted.
+func (r *removal) mounted(dirfd int, name string, st *unix.Stat_t) bool {
+	return uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR && (uint64(st.Dev) != r.dev || mountRoot(dirfd, name))
 }
 
 // entry removes the entry name of the directory open as dirfd, level
@@ -165,9 +188,12 @@ func (r *removal) contents(dirfd, level int) (first *fs.PathError) {
 		for _, name := range names {
 			var st unix.Stat_t
 			err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
-			if err == nil {
+			switch {
+			case err == nil && r.mounted(dirfd, name, &st):
+				keep(&fs.PathError{Op: "remove", Path: name, Err: errMounted})
+			case err == nil:
 				keep(r.entry(dirfd, name, uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR, level+1))
-			} else if !errors.Is(err, unix.ENOENT) {
+			case !errors.Is(err, unix.ENOENT):
 				keep(&fs.PathError{Op: "stat", Path: name, Err: err})
 			}
 		}

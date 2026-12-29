@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1156,4 +1157,96 @@ func TestTheKeepersEndFindsAVMOnItsWayToSleep(t *testing.T) {
 	if strings.Contains(k.log.String(), "a person's VM sleeps") || len(k.onVolume(t)) != 0 {
 		t.Fatalf("it slept, or the volume holds %q:\n%s", k.onVolume(t), k.log)
 	}
+}
+
+// asItsVMMEnds has do run once athanor's VMM f was ended for its sleep and its
+// route is being withdrawn, before the VM sleeps.
+func (k *sleepKeeper) asItsVMMEnds(t *testing.T, f *fakeVM, do func()) {
+	t.Helper()
+	var once sync.Once
+	k.guard.mu.Lock()
+	k.guard.beforeClear = func(string) {
+		once.Do(func() {
+			if !f.ended() {
+				t.Error("its VMM still runs, so the case proves nothing")
+			}
+			do()
+		})
+	}
+	k.guard.mu.Unlock()
+}
+
+// A session released as its VM's VMM is being ended is released as one of a VM
+// asleep is: it ends at once, no VMM is started for it, and it is gone from the
+// guest before the next work's programs go on.
+func TestASessionReleasedAsItsVMsVMMEndsWakesNothing(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	f, conn := k.waits(t, "ath_a")
+	id2, _ := k.session(t, "2", "ath_a", "vlt_ath_a1", nil)
+	k.settled(t, 900*mib)
+	k.rests("p-2", true)
+	k.asItsVMMEnds(t, f, func() {
+		k.release(t, id2)
+		vmEventually(t, "the release to have left the VM", func() bool {
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			return len(k.s.vms["ath_a"].sessions) == 1
+		})
+	})
+	k.sleeps(t, "ath_a")
+	if m := k.expect(t, "exited"); m["spawn_id"] != id2 || m["signal"] != "SIGKILL" {
+		t.Fatalf("exited was %v", m)
+	}
+	k.expect(t, "released")
+	for range 5 {
+		k.s.admitTick()
+		time.Sleep(20 * time.Millisecond) // sleep-ok: nothing tells that it does not wake
+	}
+	if !k.asleep("ath_a") || len(k.guest.booted()) != 1 {
+		t.Fatalf("a release woke it: %d VMMs were started", len(k.guest.booted()))
+	}
+	before := make(chan []string, 1)
+	k.guest.mu.Lock()
+	k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] == protocol.TypeRelease {
+			before <- f.steps()
+		}
+		return nil, false
+	}
+	k.guest.mu.Unlock()
+	k.reaches(t, conn, "work")
+	if steps := <-before; slices.Contains(steps, "rest go again") {
+		t.Fatalf("its programs went on first: %q", steps)
+	}
+	if n := len(k.guest.booted()); n != 2 {
+		t.Fatalf("%d VMMs were started", n)
+	}
+}
+
+// Where that was its last session, the VM ends: it does not sleep with no one in
+// it to come back to.
+func TestTheLastSessionReleasedAsItsVMsVMMEndsEndsTheVM(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	f, _ := k.waits(t, "ath_a")
+	var id string
+	k.s.mu.Lock()
+	for _, sp := range k.s.vms["ath_a"].sessions {
+		id = sp.id
+	}
+	k.s.mu.Unlock()
+	k.asItsVMMEnds(t, f, func() {
+		k.release(t, id)
+		vmEventually(t, "the release to have left the VM", func() bool {
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			return k.s.ledger.Sessions(k.s.vms["ath_a"].entry) == 0
+		})
+	})
+	moveClock(t, admission.SleepAfter)
+	k.s.admitTick()
+	vmEventually(t, "the VM's release", func() bool { return k.machineOfAthanor("ath_a") == nil })
+	if n := len(k.guest.booted()); n != 1 || len(k.onVolume(t)) != 0 || k.usedNow() != 0 {
+		t.Fatalf("%d VMMs were started, the volume holds %q and the pool %d", n, k.onVolume(t), k.usedNow())
+	}
+	k.said(t, "every session of it was released while it slept")
 }

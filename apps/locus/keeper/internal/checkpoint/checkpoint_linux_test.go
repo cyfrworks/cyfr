@@ -653,3 +653,106 @@ func TestAPipeInAFilesPlaceIsRefusedAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// A store neither changes nor empties what is mounted in its volume: at one of
+// its own folders it is not opened, and at an entry of one the entry stays, whole,
+// and is said.
+func TestAStoreLeavesWhatIsMountedInItsVolume(t *testing.T) {
+	for _, at := range []string{machinesDir, manifestsDir, machinesDir + "/1000-x", manifestsDir + "/p-1"} {
+		root := t.TempDir()
+		s, _ := taken(t, root)
+		dir := filepath.Join(root, at)
+		if err := os.MkdirAll(filepath.Join(dir, "below"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(dir, "below", "sentinel")
+		if err := os.WriteFile(sentinel, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h := s.host
+		h.Device = func(path string) (uint64, error) {
+			if path == dir || strings.HasPrefix(path, dir+"/") {
+				return unix.Mkdev(8, 1), nil
+			}
+			return unix.Mkdev(252, 3), nil
+		}
+		if _, err := Open(root, "boot-2", h); !errors.Is(err, ErrNotEncrypted) || !strings.Contains(err.Error(), at) {
+			t.Errorf("%s: %v", at, err)
+		}
+		if _, err := os.Stat(sentinel); err != nil {
+			t.Errorf("%s: what is mounted was emptied: %v", at, err)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o750 {
+			t.Errorf("%s: what is mounted was changed: %v, %v", at, info.Mode(), err)
+		}
+	}
+}
+
+// A manifest is read from the volume alone: its own folder on another device, or
+// gone, verifies nothing, and what is there is not removed as a checkpoint's.
+func TestAManifestOnAnotherDeviceVerifiesNothing(t *testing.T) {
+	s, _ := taken(t, t.TempDir())
+	folder, image, m := made(t, s)
+	ctx, uid := context.Background(), os.Getuid()
+	m, err := s.Publish(ctx, m, folder, image, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := s.manifestDir(home.Person(m.Athanor), m.Sequence)
+	device := s.host.Device
+	s.host.Device = func(path string) (uint64, error) {
+		if path == dir {
+			return unix.Mkdev(8, 1), nil
+		}
+		return device(path)
+	}
+	if _, err := s.Verify(ctx, m, folder, image, uid); !errors.Is(err, ErrNotEncrypted) || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("on another device: %v", err)
+	}
+	if err := s.Forget(m.Athanor, m.Sequence); !errors.Is(err, ErrNotEncrypted) {
+		t.Fatalf("forgotten there: %v", err)
+	}
+	s.host.Device = device
+	if _, err := s.Verify(ctx, m, folder, image, uid); err != nil {
+		t.Fatalf("back on the volume: %v", err)
+	}
+	if err := s.Forget(m.Athanor, m.Sequence); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Verify(ctx, m, folder, image, uid); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("gone: %v", err)
+	}
+}
+
+// growing is a file that something is written to far past its end as soon as its
+// size was read.
+type growing struct {
+	*os.File
+	at   int64
+	once sync.Once
+}
+
+func (g *growing) Stat() (os.FileInfo, error) {
+	info, err := g.File.Stat()
+	g.once.Do(func() { _, _ = g.WriteAt([]byte("x"), g.at) })
+	return info, err
+}
+
+// A file that grows once its size was read, its next bytes past that size, has no
+// digest, and nothing is asked of the keeper past what it holds.
+func TestAFileThatGrowsPastItsSizeHasNoDigest(t *testing.T) {
+	for name, c := range map[string]struct{ size, at int64 }{
+		"a hole, far past it":           {chunkBytes / 2, 9 * chunkBytes},
+		"a hole, in its last chunk":     {100, chunkBytes / 2},
+		"nothing, at its first":         {0, 0},
+		"a hole of whole chunks, at it": {2 * chunkBytes, 2 * chunkBytes},
+	} {
+		g := &growing{File: fileOf(t, c.size, nil), at: c.at}
+		if got, err := digestOf(context.Background(), g, 1<<40, false); err == nil {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}

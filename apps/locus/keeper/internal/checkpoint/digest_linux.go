@@ -99,6 +99,10 @@ func digestOf(ctx context.Context, f file, most int64, trim bool) (string, error
 			if err != nil {
 				return fmt.Errorf("the extents of %s: %w", f.Name(), err)
 			}
+			// Past the size it had is no chunk of it: it has grown since.
+			if data < at || data >= size {
+				return fmt.Errorf("%s was %d bytes and has something at %d", f.Name(), size, data)
+			}
 			i := data / chunkBytes
 			select {
 			case next <- i:
