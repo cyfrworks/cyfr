@@ -87,6 +87,22 @@ pub(crate) fn is_offered(patterns: Option<&[String]>, tool: &str) -> bool {
     })
 }
 
+/// Whether every tool that a server with the patterns that there `were` may
+/// offer is one that `patterns` name too.
+pub(crate) fn are_offered(patterns: Option<&[String]>, were: Option<&[String]>) -> bool {
+    let Some(patterns) = patterns else {
+        return true;
+    };
+    // Without any it was every one there is.
+    let every = ["*".to_owned()];
+    let were = were.unwrap_or(&every);
+    let beginnings = || patterns.iter().filter_map(|it| it.strip_suffix('*'));
+    were.iter().all(|was| match was.strip_suffix('*') {
+        Some(was) => beginnings().any(|beginning| was.starts_with(beginning)),
+        None => is_offered(Some(patterns), was),
+    })
+}
+
 /// A character nobody sees where it stands: it controls something, turns
 /// what is around it about, or hides in it.
 fn is_unseen(c: char) -> bool {
@@ -447,6 +463,34 @@ mod tests {
         }
         assert!(is_offered(Some(&patterns(&["*"])), "anything"));
         assert!(is_offered(None, "anything"));
+    }
+
+    #[test]
+    fn patterns_offer_what_others_did_where_each_of_those_is_in_one_of_them() {
+        let patterns = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+        for (were, are, all) in [
+            (&["get"][..], &["get", "put"][..], true),
+            (&["get", "put"], &["get"], false),
+            (&["get", "getter"], &["get*"], true),
+            (&["get.*"], &["get*"], true),
+            (&["get*"], &["get.*"], false),
+            // One name is no beginning, though it is written as one starts.
+            (&["get*"], &["get"], false),
+            (&["get*", "put"], &["*"], true),
+            (&["*"], &["get*"], false),
+        ] {
+            let (were, are) = (patterns(were), patterns(are));
+            assert_eq!(
+                are_offered(Some(&are), Some(&were)),
+                all,
+                "{were:?} {are:?}"
+            );
+        }
+        let some = patterns(&["get"]);
+        assert!(are_offered(None, Some(&some)) && are_offered(None, None));
+        // All there are is more than any that are named.
+        assert!(!are_offered(Some(&some), None));
+        assert!(are_offered(Some(&patterns(&["*"])), None));
     }
 
     #[test]

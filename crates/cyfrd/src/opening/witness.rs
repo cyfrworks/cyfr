@@ -44,6 +44,13 @@ const REFUSED: Refusal = Refusal::new(
     "The rollback witness is another home's.",
 );
 
+/// A number is past what JSON spells exactly, and is told to nobody.
+const UNWRITABLE: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("witness_unwritable"),
+    "How far the home has come cannot be written down.",
+);
+
 /// What is asked of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asks {
@@ -52,7 +59,7 @@ enum Asks {
 }
 
 impl Asks {
-    fn written(self, home: HomeId) -> Vec<u8> {
+    fn written(self, home: HomeId) -> Result<Vec<u8>, Refusal> {
         let (op, mark) = match self {
             Self::Read => ("read", None),
             Self::Report(mark) => ("report", Some(mark)),
@@ -66,9 +73,8 @@ impl Asks {
             said.push(("generation".to_owned(), mark.generation.get().into()));
             said.push(("authority_rev".to_owned(), mark.authority_rev.into()));
         }
-        // A number past what JSON spells exactly is told to nobody.
         let text = jcs::canonical(&Value::Object(said.into_iter().collect()));
-        framed(text.unwrap_or_default().as_bytes())
+        Ok(framed(text.map_err(|_| UNWRITABLE)?.as_bytes()))
     }
 }
 
@@ -121,9 +127,9 @@ struct Host {
 }
 
 impl Host {
-    async fn exchange(&self, asks: Asks) -> io::Result<Vec<u8>> {
+    async fn exchange(&self, asked: &[u8]) -> io::Result<Vec<u8>> {
         let mut stream = UnixStream::connect(&self.at).await?;
-        stream.write_all(&asks.written(self.home)).await?;
+        stream.write_all(asked).await?;
         let length = stream.read_u32().await? as usize;
         if length > MAX_BYTES {
             return Err(ErrorKind::InvalidData.into());
@@ -136,7 +142,8 @@ impl Host {
     /// The answer. What came too late, or is none, is as if nothing had come:
     /// it may be kept all the same, and is told again.
     async fn asks(&self, asks: Asks) -> Result<Answer, Refusal> {
-        let answered = timeout(ANSWERS_WITHIN + WAITS_MORE, self.exchange(asks));
+        let asked = asks.written(self.home)?;
+        let answered = timeout(ANSWERS_WITHIN + WAITS_MORE, self.exchange(&asked));
         let text = answered.await.map_err(|_| UNREACHED)?;
         let answer = text.ok().and_then(|text| Answer::read(&text));
         match (asks, answer) {

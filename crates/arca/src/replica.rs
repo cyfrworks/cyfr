@@ -510,13 +510,11 @@ fn claims_once(
                 return Err(OpenError::RestoreDeclared);
             }
         }
-        if pulls {
-            // Nothing here is written over with less than was served.
-            has_opened(record.generation)?;
-            pull::pull(place, terms, &bucket, record)?;
-        }
-        let file = open::seen(&path, open::site(&path), names, terms, |_| Ok(()))?;
-        if file.as_ref().is_none_or(|file| file.marker.is_none()) {
+        // Of what the storage has, before it is put here, and of what is here.
+        let fits = |file: Option<&open::Found>| {
+            if file.is_some_and(|file| file.marker.is_some()) {
+                return Ok(());
+            }
             // The storage may have been put back itself, and then says too
             // little, and so may the file. One that has all that was ever
             // acknowledged and no more is what another node would have too: of
@@ -524,17 +522,23 @@ fn claims_once(
             // It is an old one all the same where it is of before authority was
             // taken away: nobody has that back for want of what was lost.
             has_opened(record.generation)?;
-            let lease = file.as_ref().map(|file| &file.lease);
+            let lease = file.map(|file| &file.lease);
             let is_at = |at: Place| reached(lease) == Some((at.generation.get(), at.fence));
-            let mut mark = file.as_ref().and_then(open::Found::mark);
+            let mut mark = file.and_then(open::Found::mark);
             if record.at.is_some_and(is_at) {
                 mark = mark.map(|mark| Mark {
                     generation: record.generation,
                     ..mark
                 });
             }
-            reaches(mark)?;
+            reaches(mark)
+        };
+        if pulls {
+            // Nothing is asked for that is less than was served.
+            has_opened(record.generation)?;
+            pull::pull(place, terms, names, (&bucket, record), fits)?;
         }
+        let file = open::seen(&path, open::site(&path), names, terms, fits)?;
         match &file {
             Some(file) => goes_on = self::goes_on(&path, file, record)?,
             None if record.at.is_some() => return Err(OpenError::Behind),

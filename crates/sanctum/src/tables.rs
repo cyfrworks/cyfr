@@ -2177,6 +2177,12 @@ impl RowsMut<'_, '_> {
 
     /// Keeps `row` as how the home is set up.
     pub(crate) fn put_settings(&self, row: &SettingsRow) -> Kept<()> {
+        // A home that nobody set anything in caps nothing.
+        let nothing = || SettingsRow {
+            settings: "{}".to_owned(),
+            revision: 0,
+        };
+        self.replaces(Some(self.settings()?.unwrap_or_else(nothing)), row)?;
         let mut binds = vec![
             ("settings", text(&row.settings)),
             ("revision", number(row.revision)),
@@ -2299,6 +2305,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_card(&self, row: &CardRow) -> Kept<()> {
+        self.replaces(self.card(row.id)?, row)?;
         let names = [
             "card_id", "entry", "revision", "state", "verdict", "deadline", "seq",
         ];

@@ -65,6 +65,17 @@ impl Floor {
         Ok(Self(Some(served)))
     }
 
+    /// Its text without how often authority was taken away. None of one that
+    /// says nothing of that, whose own text is that.
+    pub(crate) fn of_openings(&self) -> Option<Vec<u8>> {
+        let served = self.0.filter(|served| served.authority_rev > 0)?;
+        let served = Served {
+            authority_rev: 0,
+            ..served
+        };
+        serde_json::to_vec(&served).ok()
+    }
+
     pub(crate) fn never_served(&self) -> bool {
         self.0.is_none()
     }

@@ -325,9 +325,14 @@ async fn notes(mut notices: watch::Receiver<Option<Notice>>, token: Token) -> Ex
             }
         }
         match *notices.borrow_and_update() {
-            Some(Notice::Unwitnessed { .. }) => eprintln!(
-                "cyfrd: the home's rollback witness does not answer: what is taken away until it \
-                 does would be back in a file of before"
+            Some(Notice::Unwitnessed { refused, .. }) => eprintln!(
+                "cyfrd: the home's rollback witness {}: what is taken away meanwhile would be \
+                 back in a file of before",
+                if refused {
+                    "refuses this home"
+                } else {
+                    "does not answer"
+                }
             ),
             None => eprintln!("cyfrd: the home's rollback witness has all that was taken away"),
         }

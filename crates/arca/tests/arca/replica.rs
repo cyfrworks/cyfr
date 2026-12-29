@@ -1174,6 +1174,27 @@ async fn neither_the_storage_nor_the_file_may_be_older_than_what_was_served() {
         ));
         unchanged(&claim);
     }
+    assert!(!elsewhere.join("home.db").exists());
+    // Nor is it put in the place of one that has more than it, where this node
+    // is to have another's: what is here stays, to the byte.
+    file.is_put_back(&folder);
+    let mut offered = record(&storage).as_object().unwrap().clone();
+    offered.insert("offered_to".to_owned(), "node-a".into());
+    offered.insert("owner".to_owned(), "node-b".into());
+    let offered = json::write(&Json::Object(offered));
+    storage.put("claim", offered.as_bytes());
+    let all = || ["home.db", "home.db-wal"].map(|name| std::fs::read(folder.join(name)).ok());
+    let had = all();
+    assert!(had[0].is_some());
+    let refused = claimed(&folder, Some(told)).err();
+    assert!(
+        matches!(refused, Some(OpenError::RolledBack { floor, .. }) if floor == told),
+        "{refused:?}"
+    );
+    assert!(all() == had, "the file that was here is another");
+    unchanged(offered.as_bytes());
+    storage.put("claim", &claim);
+    old.is_put_back(&folder);
     for folder in [&folder, &elsewhere] {
         let next = claimed(folder, floor).unwrap();
         assert_eq!(there(&next.store).await, [1]);

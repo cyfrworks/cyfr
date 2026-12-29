@@ -118,11 +118,11 @@ impl View {
         told
     }
 
-    /// Since when the home's rollback witness has not answered. None while it
-    /// has all that was taken away.
+    /// Since when the home's rollback witness has not taken what it was told.
+    /// None while it has all that was taken away.
     fn unwitnessed_since(&self) -> Option<String> {
         let notice = *self.notices.get()?.borrow();
-        let Notice::Unwitnessed { since } = notice?;
+        let Notice::Unwitnessed { since, .. } = notice?;
         Some(opus::utc(since.0))
     }
 

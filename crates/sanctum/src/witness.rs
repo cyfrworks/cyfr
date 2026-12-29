@@ -19,7 +19,7 @@ use arca::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, Reaction, StoreError, WallTime, WriteTx,
 };
 use prima::task::{BoxFuture, Exit, Token};
-use prima::{Mark, Refusal};
+use prima::{Class, Mark, Reason, Refusal};
 use tokio::sync::watch;
 use tokio::time::sleep;
 
@@ -36,6 +36,7 @@ pub trait Witness: Send + Sync {
 
     /// Has it keep `mark`, where that is past what it has: the greater of each
     /// number. It answers what it has once that is on its disk, and not before.
+    /// One that is another home's refuses as `Class::NotOwner`.
     fn keeps(&self, mark: Mark) -> BoxFuture<'_, Result<Mark, Refusal>>;
 }
 
@@ -43,10 +44,21 @@ pub trait Witness: Send + Sync {
 /// it, for as long as it is so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
-    /// The witness has not answered since then: what was taken away since is
-    /// taken away, and would be back in a file of before it.
-    Unwitnessed { since: WallTime },
+    /// The witness has not taken what it was told since then: what was taken
+    /// away since is taken away, and would be back in a file of before it.
+    Unwitnessed {
+        since: WallTime,
+        /// Whether it answers, and refuses this home. Else it does not answer.
+        refused: bool,
+    },
 }
+
+/// It answered and did not say that it has what it was told.
+const UNSAID: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("witness_unread"),
+    "The home's rollback witness does not answer.",
+);
 
 /// How long after a witness did not answer it is asked again.
 const ASK_AGAIN: Duration = Duration::from_secs(1);
@@ -70,26 +82,30 @@ impl Witnessing {
     }
 
     fn has(&self, mark: Mark) -> bool {
-        let kept = self.by.kept();
-        kept.is_some_and(|kept| kept.authority_rev >= mark.authority_rev)
+        self.by.kept().is_some_and(|kept| kept.covers(mark))
     }
 
-    /// Tells it how far the home is, and says whether it has that.
-    async fn told(&self, mark: Mark) -> bool {
-        let answered = self.by.keeps(mark).await;
-        answered.is_ok_and(|kept| kept.covers(mark)) && self.has(mark)
+    /// Tells it how far the home is. It has that then, or did not say so.
+    async fn tells(&self, mark: Mark) -> Result<(), Refusal> {
+        self.by.keeps(mark).await?;
+        self.has(mark).then_some(()).ok_or(UNSAID)
     }
 
     fn answers(&self) {
         self.silent.send_if_modified(|it| it.take().is_some());
     }
 
-    /// It is silent since `now`, if it was not before.
-    fn is_silent(&self, now: WallTime) {
+    /// It did not take what it was told, by `why`, since `now` if it did
+    /// before.
+    fn fails(&self, now: WallTime, why: &Refusal) {
+        let refused = why.class == Class::NotOwner;
         self.silent.send_if_modified(|it| {
-            let is_new = it.is_none();
-            it.get_or_insert(Notice::Unwitnessed { since: now });
-            is_new
+            let since = match it {
+                Some(Notice::Unwitnessed { since, .. }) => *since,
+                None => now,
+            };
+            let is = Some(Notice::Unwitnessed { since, refused });
+            std::mem::replace(it, is) != is
         });
     }
 }
@@ -151,12 +167,16 @@ impl Reductions {
         let Ok(mark) = store.mark().await else {
             return Next::Later;
         };
-        if witnessing.told(mark).await {
-            witnessing.answers();
-            return Next::Again;
+        match witnessing.tells(mark).await {
+            Ok(()) => {
+                witnessing.answers();
+                Next::Again
+            }
+            Err(why) => {
+                witnessing.fails(store.now(), &why);
+                Next::Later
+            }
         }
-        witnessing.is_silent(store.now());
-        Next::Later
     }
 }
 
@@ -180,5 +200,35 @@ impl Consumer for Reductions {
         } else {
             Reaction::More
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::Generation;
+
+    use super::*;
+    use crate::testing::FakeWitness;
+
+    /// What a witness has of one opening is not what it was told of the next,
+    /// however much was taken away by then.
+    #[tokio::test]
+    async fn it_has_what_it_was_told_where_neither_number_is_less() {
+        let mark = |generation, authority_rev| Mark {
+            generation: Generation::new(generation).unwrap(),
+            authority_rev,
+        };
+        let witnessing = Witnessing::by(Arc::new(FakeWitness::having(mark(2, 5))));
+        for (told, has) in [
+            (mark(2, 5), true),
+            (mark(1, 5), true),
+            (mark(2, 6), false),
+            (mark(3, 5), false),
+            (mark(3, 1), false),
+        ] {
+            assert_eq!(witnessing.has(told), has, "{told:?}");
+        }
+        assert_eq!(witnessing.tells(mark(3, 1)).await, Ok(()));
+        assert!(witnessing.has(mark(3, 5)));
     }
 }

@@ -557,7 +557,7 @@ fn a_bundle_of_files_no_teller_has_is_not_opened() {
 }
 
 #[test]
-fn a_revision_is_another_for_any_change_and_for_nothing_else() {
+fn a_revision_is_another_for_any_change_but_of_what_was_taken_away() {
     let vectors = vectors();
     let files = &vectors.cases("cases")[0]["files"];
     let of = |files: &Value| {
@@ -580,6 +580,21 @@ fn a_revision_is_another_for_any_change_and_for_nothing_else() {
     changed(&|it| {
         it.as_object_mut().unwrap().remove("policy.json");
     });
+    // How often authority was taken away is none of what they are to be copied
+    // for, and the opening it was taken away in is.
+    let served = |generation: u64, reduced: u64| {
+        let mut files = files.clone();
+        let taken = match reduced {
+            0 => String::new(),
+            _ => format!(r#","authority_rev":{reduced}"#),
+        };
+        let floor = format!(r#"{{"home":"abcdefghijklmnop","generation":{generation}{taken}}}"#);
+        files["floor"] = json!(floor);
+        of(&files)
+    };
+    assert_eq!(served(43, 1), served(43, 0));
+    assert_eq!(served(43, 7), served(43, 0));
+    assert_ne!(served(44, 7), served(43, 7));
 }
 
 /// Only a key's own name is one to seal to, and only a point of the curve.

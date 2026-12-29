@@ -105,7 +105,10 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     // so.
     assert_eq!(told["unwitnessed_since"], Value::Null);
     let since = opening.store.now();
-    notes.send_replace(Some(Notice::Unwitnessed { since }));
+    notes.send_replace(Some(Notice::Unwitnessed {
+        since,
+        refused: false,
+    }));
     let told: Value = serde_json::from_str(&asked(&at, b"dump\n").await).unwrap();
     assert_eq!(told["unwitnessed_since"], "2026-09-13T13:14:09.602Z");
     // Nothing else is anything it is asked, and it goes on.

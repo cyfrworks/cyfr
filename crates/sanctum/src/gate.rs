@@ -1536,6 +1536,14 @@ impl<O: Operation> Admitted<O> {
         entered
     }
 
+    /// Says, in the transaction that does it, that what the call does takes
+    /// authority away, where its declaration does not: its owner alone sees it,
+    /// by what it finds in its own rows. It changes nothing of how the call is
+    /// admitted, and is counted once with whatever else the transaction takes.
+    pub fn takes_away(&self, tx: &WriteTx<'_>) -> Result<(), Refusal> {
+        Ok(self.core.rows_mut(tx).reduces()?)
+    }
+
     /// The lane the call's change is written in. The Gate decided of its
     /// declaration and its arguments, before it was admitted, whether it
     /// only takes authority away (`room::only_takes_away`): one that does

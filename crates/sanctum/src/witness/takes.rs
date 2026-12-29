@@ -9,15 +9,23 @@
 //! path that takes something away cannot go uncounted for not being an
 //! operation. A change that gives in one respect and takes in another takes.
 
+use crate::ops::settings::Caps;
+use crate::ops::system::Verdict;
 use crate::rows::{
-    AthanorRow, AthanorState, Carried, ChannelRow, DeviceRow, DeviceState, Door, DoorRow, EntryRow,
-    EntryState, LinkPeerRow, PersonRow, SessionRow, SetupRow, ShareRow, SharedThreadRow,
-    StandingRow, StandingState, ThreadState,
+    AthanorRow, AthanorState, CardRow, CardState, Carried, ChannelRow, DeviceRow, DeviceState,
+    Door, DoorRow, EntryRow, EntryState, LinkPeerRow, PersonRow, SessionRow, SettingsRow, SetupRow,
+    ShareRow, SharedThreadRow, StandingRow, StandingState, ThreadState,
 };
 
 pub(crate) trait Takes {
     /// Whether this row takes authority away in the place of `was`.
     fn takes_from(&self, was: &Self) -> bool;
+}
+
+/// Whether `cap` lets anybody have less than the cap there `was`. None is no
+/// cap.
+fn is_less<N: PartialOrd>(cap: Option<N>, was: Option<N>) -> bool {
+    cap.is_some_and(|cap| was.is_none_or(|was| cap < was))
 }
 
 impl Takes for PersonRow {
@@ -95,13 +103,35 @@ impl Takes for EntryRow {
 
 impl Takes for ShareRow {
     fn takes_from(&self, was: &Self) -> bool {
-        let is_less = |cap: Option<u64>, was: Option<u64>| {
-            cap.is_some_and(|cap| was.is_none_or(|was| cap < was))
-        };
         was.live && !self.live
             || self.audience != was.audience
             || is_less(self.cap_each, was.cap_each)
             || is_less(self.cap_all, was.cap_all)
+    }
+}
+
+impl Takes for CardRow {
+    /// What it allowed once is somebody's who could have done it: it is used by
+    /// being done, and is over where its time is cut short.
+    fn takes_from(&self, was: &Self) -> bool {
+        let allows = |row: &Self| {
+            let once = matches!(row.verdict, Some(Verdict::AllowOnce | Verdict::Sign));
+            once && row.state == CardState::Settled
+        };
+        allows(was) && (!allows(self) || self.deadline < was.deadline)
+    }
+}
+
+impl Takes for SettingsRow {
+    fn takes_from(&self, was: &Self) -> bool {
+        let caps = |row: &Self| serde_json::from_str::<Caps>(&row.settings);
+        let (Ok(now), Ok(was)) = (caps(self), caps(was)) else {
+            return true;
+        };
+        is_less(now.athanor_bytes, was.athanor_bytes)
+            || is_less(now.pairs_per_person, was.pairs_per_person)
+            || is_less(now.seats_per_thread, was.seats_per_thread)
+            || is_less(now.shared_threads_made, was.shared_threads_made)
     }
 }
 
@@ -142,7 +172,7 @@ mod tests {
 
     use super::*;
     use crate::authority::{self, StandingKind};
-    use crate::rows::{Audience, Paused, Subject};
+    use crate::rows::{Audience, CardKind, Paused, Subject};
 
     fn person(n: u8) -> PersonId {
         PersonId::mint(1, [n; 10])
@@ -383,6 +413,77 @@ mod tests {
                 ("capped lower", |it| it.cap_all = Some(4), true, false),
             ],
         );
+    }
+
+    #[test]
+    fn what_was_allowed_once_is_taken_by_its_use_and_by_the_end_of_its_time() {
+        let card = |verdict| CardRow {
+            id: prima::CardId::mint(1, [1; 10]),
+            athanor: ATHANOR(),
+            kind: CardKind::Line,
+            asker: "turn".to_owned(),
+            number: None,
+            digest: Digest::of(b"card"),
+            manifest: None,
+            line: None,
+            entry: None,
+            shown: "{}".to_owned(),
+            thread: None,
+            audience_rev: None,
+            revision: 1,
+            state: CardState::Settled,
+            verdict: Some(verdict),
+            deadline: Some(9),
+            seq: 1,
+        };
+        for verdict in [Verdict::AllowOnce, Verdict::Sign] {
+            held(
+                &card(verdict),
+                &[
+                    ("used", |it| it.state = CardState::Spent, true, false),
+                    ("cut short", |it| it.deadline = Some(0), true, false),
+                    ("shown again", |it| it.seq = 2, false, false),
+                ],
+            );
+        }
+        // Neither of these allows anything by itself.
+        for verdict in [Verdict::Deny, Verdict::AllowAlways] {
+            let ends: fn(&mut CardRow) = |it| it.deadline = Some(0);
+            held(&card(verdict), &[("cut short", ends, false, false)]);
+        }
+        let waits = CardRow {
+            state: CardState::Open,
+            verdict: None,
+            ..card(Verdict::Deny)
+        };
+        let ends: fn(&mut CardRow) = |it| it.state = CardState::Expired;
+        held(&waits, &[("its time is up", ends, false, false)]);
+    }
+
+    #[test]
+    fn a_cap_that_is_lower_or_new_takes_and_one_that_is_gone_gives() {
+        let row = |settings: &str| SettingsRow {
+            settings: settings.to_owned(),
+            revision: 1,
+        };
+        for cap in [
+            "athanor_bytes",
+            "pairs_per_person",
+            "seats_per_thread",
+            "shared_threads_made",
+        ] {
+            let of = |most: u64| row(&format!(r#"{{"{cap}":{most}}}"#));
+            let none = row("{}");
+            for (was, now, takes) in [
+                (&none, &of(5), true),
+                (&of(5), &of(4), true),
+                (&of(5), &of(5), false),
+                (&of(5), &of(6), false),
+                (&of(5), &none, false),
+            ] {
+                assert_eq!(now.takes_from(was), takes, "{was:?} to {now:?}");
+            }
+        }
     }
 
     #[test]

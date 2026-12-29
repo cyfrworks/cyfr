@@ -84,7 +84,7 @@ fn a_question_and_an_answer_are_as_the_vector_has_them() {
     for case in vectors.cases("asks") {
         let (why, bytes) = (text(&case["why"]), text(&case["bytes"]));
         let asks = asks_of(&case["ask"]);
-        assert_eq!(encode_hex(&asks.written(home())), bytes, "{why}");
+        assert_eq!(encode_hex(&asks.written(home()).unwrap()), bytes, "{why}");
         assert_eq!(asked(&unframed(bytes)), Some((home(), asks)), "{why}");
     }
     for case in vectors.cases("asks_refused") {
@@ -240,6 +240,21 @@ async fn a_witness_that_does_not_answer_as_one_is_silent() {
     // What it has, it is not told again.
     assert_eq!(keeper.keeps(mark).await, Ok(mark));
     assert_eq!(witness.asked.load(Ordering::SeqCst), last + 1);
+}
+
+/// What cannot be written as it is is told to nobody: nobody is connected to.
+#[tokio::test]
+async fn a_number_that_json_does_not_spell_is_told_to_nobody() {
+    let witness = scripted(|_| None);
+    let keeper = host(&witness.at);
+    let most = prima::json::MAX_SAFE_INTEGER;
+    let told = |authority_rev| Mark {
+        authority_rev,
+        ..Mark::of(Generation::FIRST)
+    };
+    assert_eq!(keeper.keeps(told(most + 1)).await, Err(UNWRITABLE));
+    assert_eq!(witness.asked.load(Ordering::SeqCst), 0);
+    assert!(Asks::Report(told(most)).written(home()).is_ok());
 }
 
 /// One that takes a question and says nothing is waited for so long and no

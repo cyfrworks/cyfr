@@ -79,6 +79,25 @@ async fn whatever_takes_authority_away_is_counted_though_no_operation_asked_for_
     drop(me);
 }
 
+/// A key that its account took away signs nobody in any more: that is counted
+/// as the home reads it, though nothing the key had opened is there to end.
+#[tokio::test]
+async fn a_key_that_its_account_took_away_is_counted_though_nothing_ends_with_it() {
+    let home = home();
+    let me = home.alice().await;
+    let person = me.person().unwrap();
+    home.clock.advance_ms(15 * 24 * 60 * MINUTE_MS);
+    assert!(home.probe(&me, raw(json!({}))).await.is_err());
+    testing::reading_arrives(&home.sanctum, person, &alice().log).await;
+    let counted = home.counts().await;
+    let without = alice().without_its_passkey();
+    testing::reading_arrives(&home.sanctum, person, &without).await;
+    assert_eq!(home.counts().await, counted.map(|it| it + 1));
+    // Read again, it takes nothing more.
+    testing::reading_arrives(&home.sanctum, person, &without).await;
+    assert_eq!(home.counts().await, counted.map(|it| it + 1));
+}
+
 /// The witness has each reduction before its record is passed. One answer
 /// passes all that were owed by then, and one that it has already is passed
 /// without asking.
@@ -130,7 +149,7 @@ async fn what_is_taken_away_waits_for_no_witness_and_is_told_once_it_answers() {
     let home = witnessed(&witness);
     let sanctum = &home.sanctum;
     let mut notices = sanctum.notices();
-    witness.is_silent(true);
+    witness.is_silent();
     let since = home.clock.now();
     for number in 1..=3 {
         let (somebody, _) = lodger(sanctum, number, false).await;
@@ -143,12 +162,28 @@ async fn what_is_taken_away_waits_for_no_witness_and_is_told_once_it_answers() {
         }
         home.clock.advance_ms(MINUTE_MS);
         let is = *notices.borrow_and_update();
-        assert_eq!(is, Some(Notice::Unwitnessed { since }), "{number}");
+        assert_eq!(
+            is,
+            Some(Notice::Unwitnessed {
+                since,
+                refused: false
+            }),
+            "{number}"
+        );
     }
     assert_eq!(sanctum.store().parked().await, Ok(Vec::new()));
     assert!(!notices.has_changed().unwrap());
 
-    witness.is_silent(false);
+    // Nor is it another silence where it answers, and will not have it.
+    witness.refuses();
+    assert!(!tells(sanctum).await);
+    let refused = Notice::Unwitnessed {
+        since,
+        refused: true,
+    };
+    assert_eq!(*notices.borrow_and_update(), Some(refused));
+
+    witness.answers();
     assert!(tells(sanctum).await);
     assert!(notices.has_changed().unwrap());
     assert_eq!(*notices.borrow(), None);

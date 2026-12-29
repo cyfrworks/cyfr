@@ -226,7 +226,7 @@ For the complete list of outbox records and subscribers across the home, see [Ar
 | `sanctum.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Runs last. It waits until every other purge consumer of the record has passed it: `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` for an athanor, and the last four for a shared thread, where Compendium keeps nothing. Only then does it delete Sanctum's own rows and remove the athanor or shared thread. A consumer that parked the record has not passed it, and holds the barrier ([Arca](arca.md) §4.4) |
 | `sanctum.witness` | `sanctum.authority.reduced` | Tells the home's witness how far the home has come and passes the record once the witness has it (§4.15) |
 
-All other Sanctum mutations emit signals rather than durable outbox records—including changes to athanors, shared threads, shares, vault entries, raised cards, and notices—because no domain owes an asynchronous reaction to them. Dependent state that must terminate atomically with its cause is removed in the same transaction: when an entry is removed, its owner calls into Sanctum to end its shares before committing.
+All other Sanctum mutations emit signals rather than durable outbox records—including changes to athanors, shared threads, shares, vault entries, and raised cards—because no domain owes an asynchronous reaction to them. Dependent state that must terminate atomically with its cause is removed in the same transaction: when an entry is removed, its owner calls into Sanctum to end its shares before committing.
 
 ## 4. Core mechanics and invariants
 
@@ -533,14 +533,15 @@ Sanctum handles concurrent revocations, races, and outages according to the foll
 
 ### 4.15 Counting what is taken away
 
-Every commit that takes authority away counts itself once and emits `sanctum.authority.reduced` in the same transaction (`RowsMut::reduces`), so that no older file can bring it back once the witness was told ([Arca](arca.md) §4.8–§4.9). Two rules say which commits those are, and neither relies on whoever writes a handler:
+Every commit that takes authority away counts itself once and emits `sanctum.authority.reduced` in the same transaction (`RowsMut::reduces`), so that no older file can bring it back once the witness was told ([Arca](arca.md) §4.8–§4.9). Three rules say which commits those are, and the first two rely on nobody who writes a handler:
 
 - **By operation.** `Core::enter` counts every transaction that a call enters whose arguments and declaration only take authority away (`room::only_takes_away`). An owner writes only in a transaction it entered so, whichever crate it is in: `run.stop` and `entry.deactivate` are counted as `door.deny` is.
-- **By row.** Each change of Sanctum's own rows is compared with the row it replaces (`witness/takes.rs`): a person let in, an administrator, a session, a device, a standing, a chat's *allow once*, a credential's destination, a share, a seat, a door rule, an invitation, a setup token, a link installation, a standing answer. So what no operation asked for is counted too: an account that its directory closed, a key that is gone from it, a code that was used, an answer to code that is no longer active. A card is counted where it is denied or canceled.
+- **By row.** Each change of Sanctum's own rows is compared with the row it replaces (`witness/takes.rs`): a person let in, an administrator, a session, a device, a standing, a chat's *allow once*, a credential's destination, a share, a seat, a door rule, an invitation, a setup token, a link installation, a standing answer, a card that allows something once, a cap of the home's settings. So what no operation asked for is counted too: an account that its directory closed, a key that is gone from it, a code that was used, an answer to code that is no longer active. A key that an account no longer lists is counted as the home reads that, though nothing the key had opened is left to end. A card is counted where it is denied or canceled, and where what it allowed once is used or its time is cut short: an older file would allow it once more.
+- **By owner.** What an operation takes from an owner's own rows is seen by that owner alone, where the declaration does not say it. It says so in its transaction (`Admitted::takes_away`), which changes nothing of how the call is admitted: Compendium for an entry that is removed while it is on, and Opus for a program with another command, fewer hosts, or less of a kept folder, and for a tool server at another address or with fewer tools.
 
-What ends at its own time (a session, a code, a card) is no reduction: an older file has the same time in it. Nor is the use of what was allowed once.
+What ends at its own time (a session, a code, a card) is no reduction: an older file has the same time in it.
 
-`sanctum.witness` tells the `Witness` port that `cyfrd` supplies, and passes a record once the witness has it. While the witness does not answer, `Sanctum::notices` says since when. Nothing waits for it.
+`sanctum.witness` tells the `Witness` port that `cyfrd` supplies, and passes a record once the witness has it. While the witness does not take it, `Sanctum::notices` says since when, and whether it does not answer or refuses this home. Nothing waits for it.
 
 ## 5. Security rules
 

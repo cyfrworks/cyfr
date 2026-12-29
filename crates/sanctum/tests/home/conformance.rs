@@ -1598,8 +1598,9 @@ async fn every_operation_is_done_once_by_its_key_and_by_its_signature() {
 }
 
 /// While storage is depleted a home reads, and does what its declaration
-/// says only takes authority away, which is counted for its witness. It asks nobody to sign for anything else,
-/// and does nothing else that was signed for before.
+/// says only takes authority away, which is counted for its witness. It asks
+/// nobody to sign for anything else, and does nothing else that was signed for
+/// before.
 #[tokio::test]
 async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
     let (home, signer) = (a_home(), Signer(alice()));
@@ -1675,8 +1676,15 @@ async fn what_an_operation_takes_by_its_arguments_is_counted_and_what_it_gives_i
             json!({ "entry": things.entry, "destination": to }),
         )
     };
+    let caps = |revision: u64, caps: Value| {
+        let args = json!({ "revision": revision, "caps": caps });
+        ("settings.update", args)
+    };
     let mut counted = home.counts().await;
     for ((name, args), takes) in [
+        (caps(0, json!({ "pairs_per_person": 9 })), true),
+        (caps(1, json!({ "pairs_per_person": 10 })), false),
+        (caps(2, json!({ "pairs_per_person": 8 })), true),
         (chat(json!({ "allow_once": true })), false),
         (chat(json!({ "allow_once": false })), true),
         (chat(json!({ "allow_once": false })), false),
@@ -2646,10 +2654,11 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
                 let answered = ["settle", "use"].contains(on);
                 assert_eq!(did, answered && to.is_some(), "{what}");
                 // It is settled here by the answer that a depleted home takes
-                // always, which allows nothing (`settlements`).
-                let denied = *on == "settle" && did;
+                // always, which allows nothing (`settlements`). What was
+                // allowed once is over by being used.
+                let takes = ["settle", "use"].contains(on) && did;
                 let now = home.counts().await;
-                assert_eq!(now, counted.map(|it| it + u64::from(denied)), "{what}");
+                assert_eq!(now, counted.map(|it| it + u64::from(takes)), "{what}");
                 moved.extend(to.map(|to| (*state, *on, to)));
             }
         }

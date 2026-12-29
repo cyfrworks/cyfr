@@ -294,7 +294,7 @@ class Proof:
 def hello(generation=None):
     job = {"job": "hello", "v": "cyfr-teller/v1", "home": BASE["home"]}
     if generation is not None:
-        job["opening"] = {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "generation": generation}
+        job["opening"] = {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "generation": generation, "authority_rev": 0}
     return {"job": job}
 
 

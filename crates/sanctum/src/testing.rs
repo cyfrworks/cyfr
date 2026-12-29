@@ -8,7 +8,7 @@
 //! and a home is who decided.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::testkit::{Clock, clock, opening_with_domains};
@@ -1413,13 +1413,19 @@ impl DirectoryTransport for Nothing {
     }
 }
 
-/// A witness that keeps what it is told in memory, and says nothing while a
-/// test has it be silent.
+const NOT_ITS_OWN: Refusal = Refusal::new(
+    Class::NotOwner,
+    Reason::new("witness_refused"),
+    "The witness is another home's.",
+);
+
+/// A witness that keeps what it is told in memory, and says nothing or that
+/// this home is none of its own while a test has it do so.
 #[derive(Default)]
 pub struct FakeWitness {
     kept: Mutex<Option<Mark>>,
     told: Mutex<Vec<Mark>>,
-    silent: AtomicBool,
+    fails: Mutex<Option<Refusal>>,
 }
 
 impl FakeWitness {
@@ -1431,8 +1437,16 @@ impl FakeWitness {
         }
     }
 
-    pub fn is_silent(&self, silent: bool) {
-        self.silent.store(silent, Ordering::SeqCst);
+    pub fn is_silent(&self) {
+        *self.fails.lock().unwrap() = Some(ABSENT);
+    }
+
+    pub fn refuses(&self) {
+        *self.fails.lock().unwrap() = Some(NOT_ITS_OWN);
+    }
+
+    pub fn answers(&self) {
+        *self.fails.lock().unwrap() = None;
     }
 
     /// Everything it was told, whether or not it answered.
@@ -1448,8 +1462,8 @@ impl Witness for FakeWitness {
 
     fn keeps(&self, mark: Mark) -> BoxFuture<'_, Result<Mark, Refusal>> {
         self.told.lock().unwrap().push(mark);
-        let answer = if self.silent.load(Ordering::SeqCst) {
-            Err(ABSENT)
+        let answer = if let Some(why) = self.fails.lock().unwrap().clone() {
+            Err(why)
         } else {
             let mut kept = self.kept.lock().unwrap();
             let has = kept.map_or(mark, |kept| kept.furthest(mark));
