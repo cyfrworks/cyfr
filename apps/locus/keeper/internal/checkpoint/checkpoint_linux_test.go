@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package checkpoint
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/home"
+)
+
+// machine is a host's mounts and block devices, as the probe reads them. Each
+// of blocks is a device's number, its device-mapper uuid and the numbers of
+// what it stands on.
+type block struct {
+	uuid   string
+	slaves []string
+}
+
+func host(t *testing.T, table string, dev uint64, blocks map[string]block) Host {
+	t.Helper()
+	dir := t.TempDir()
+	for number, b := range blocks {
+		at := filepath.Join(dir, "blocks", number)
+		if err := os.MkdirAll(filepath.Join(at, "slaves"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if b.uuid != "" {
+			if err := os.Mkdir(filepath.Join(at, "dm"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(at, "dm", "uuid"), []byte(b.uuid+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, s := range b.slaves {
+			if err := os.Symlink(filepath.Join(dir, "blocks", s), filepath.Join(at, "slaves", "d"+s)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mounts := filepath.Join(dir, "mountinfo")
+	if err := os.WriteFile(mounts, []byte(table), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Host{Mounts: mounts, Blocks: filepath.Join(dir, "blocks"), Device: func(string) (uint64, error) { return dev, nil }}
+}
+
+// A folder is taken where the volume mounted there is a dm-crypt device or
+// stands on such alone, and nowhere else: a uuid cryptsetup gives a device that
+// encrypts nothing, one encrypted disk of two, or a folder that is not the
+// volume it is under, are each refused.
+func TestOnlyAVolumeTheKernelEncryptsIsTaken(t *testing.T) {
+	const root = "20 1 0:30 / / rw - overlay overlay rw\n"
+	line := func(number, point, kind string) string {
+		return "31 20 " + number + " / " + point + " rw,relatime shared:1 - " + kind + " /dev/x rw\n"
+	}
+	at := unix.Mkdev(252, 3)
+	for _, c := range []struct {
+		name   string
+		table  string
+		dev    uint64
+		blocks map[string]block
+		want   string // what the refusal says, "" for taken
+	}{
+		{"LUKS", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0a1b-ck", slaves: []string{"8:1"}}, "8:1": {}}, ""},
+		{"a plain mapping with a key of this boot", root + line("252:3", "/ck", "xfs"), at, map[string]block{"252:3": {uuid: "CRYPT-PLAIN-ck"}}, ""},
+		{"a logical volume on LUKS", root + line("252:3", "/ck", "ext4"), at,
+			map[string]block{"252:3": {uuid: "LVM-abc", slaves: []string{"252:1"}}, "252:1": {uuid: "CRYPT-LUKS2-0a1b-pv"}}, ""},
+		{"a point with a space in it", root + line("252:3", `/my\040ck`, "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-LUKS1-0-x"}}, "is mounted there"},
+		{"a disk", root + line("8:1", "/ck", "ext4"), unix.Mkdev(8, 1), map[string]block{"8:1": {}}, "no device-mapper device"},
+		{"a logical volume", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "LVM-abc", slaves: []string{"259:3"}}, "259:3": {}}, "not encrypted"},
+		{"a logical volume of two, one encrypted", root + line("252:3", "/ck", "ext4"), at,
+			map[string]block{"252:3": {uuid: "LVM-abc", slaves: []string{"252:1", "8:1"}}, "252:1": {uuid: "CRYPT-LUKS2-0-pv"}, "8:1": {}}, "not encrypted"},
+		{"dm-verity", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-VERITY-0a-ck"}}, "CRYPT-VERITY"},
+		{"dm-integrity", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-INTEGRITY-ck"}}, "CRYPT-INTEGRITY"},
+		{"a name that only holds the word", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "X-CRYPT-LUKS2-0"}}, "not encrypted"},
+		{"the container's own files", root, unix.Mkdev(0, 30), nil, "on no block device"},
+		{"a tmpfs", root + line("0:44", "/ck", "tmpfs"), unix.Mkdev(0, 44), nil, "on no block device"},
+		{"a btrfs, whose number is its own", root + line("0:45", "/ck", "btrfs"), unix.Mkdev(0, 45), nil, "on no block device"},
+		{"a volume not mounted, its point on the root", root, at, map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-x"}}, "is mounted there"},
+		{"another mount over the volume", root + line("252:3", "/ck", "ext4") + line("8:1", "/ck", "ext4"), at,
+			map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-x"}}, "is mounted there"},
+		{"a volume beside it of a longer name", root + line("252:3", "/ckpt", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-x"}}, "is mounted there"},
+		{"a device sysfs does not know", root + line("252:3", "/ck", "ext4"), at, nil, "not encrypted"},
+		{"a table that does not read", "nonsense\n", at, nil, "the mount table"},
+	} {
+		err := host(t, c.table, c.dev, c.blocks).Encrypted("/ck")
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (!errors.Is(err, ErrNotEncrypted) || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: %v, want a refusal that says %q", c.name, err, c.want)
+		}
+	}
+	loop := map[string]block{"252:3": {uuid: "LVM-a", slaves: []string{"252:3"}}}
+	if err := host(t, root+line("252:3", "/ck", "ext4"), at, loop).Encrypted("/ck"); !errors.Is(err, ErrNotEncrypted) {
+		t.Errorf("devices that stand on each other: %v", err)
+	}
+}
+
+// This machine's own folders are read as they are: a test's is on no volume
+// known to be encrypted, or the machine's disk is.
+func TestTheMachinesOwnMountsRead(t *testing.T) {
+	if err := System.Encrypted(t.TempDir()); err != nil && !errors.Is(err, ErrNotEncrypted) {
+		t.Fatal(err)
+	}
+	if err := System.Encrypted("/proc"); !errors.Is(err, ErrNotEncrypted) {
+		t.Fatalf("/proc: %v", err)
+	}
+}
+
+func fileOf(t *testing.T, size int64, at map[int64]string) *os.File {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	for off, s := range at {
+		if _, err := f.WriteAt([]byte(s), off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+func sum(t *testing.T, f *os.File, trim bool) string {
+	t.Helper()
+	d, err := Digest(context.Background(), f, trim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// A digest is of what a file reads as: the same for a hole and for zeros
+// written there, another for a byte moved, changed or added, or for one more
+// byte of size; and trimming changes nothing of it, while the volume has the
+// zeros back.
+func TestADigestIsOfWhatAFileReadsAs(t *testing.T) {
+	const size = 9*chunkBytes + 17
+	base := map[int64]string{0: "a", 3*chunkBytes + 5: "b", size - 1: "c"}
+	want := sum(t, fileOf(t, size, base), false)
+	zeros := fileOf(t, size, base)
+	if _, err := zeros.WriteAt(make([]byte, 2*chunkBytes), 5*chunkBytes); err != nil {
+		t.Fatal(err)
+	}
+	if got := sum(t, zeros, false); got != want {
+		t.Fatal("zeros written digest otherwise than a hole")
+	}
+	blocks := func(f *os.File) int64 {
+		var st unix.Stat_t
+		if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st.Blocks
+	}
+	_ = zeros.Sync()
+	before := blocks(zeros)
+	if got := sum(t, zeros, true); got != want {
+		t.Fatal("trimmed, the file digests otherwise")
+	}
+	_ = zeros.Sync()
+	if after := blocks(zeros); before-after < chunkBytes/512 {
+		t.Fatalf("trimmed of 2 MiB of zeros the file has %d blocks, of %d", after, before)
+	}
+	if got := sum(t, zeros, false); got != want {
+		t.Fatal("once trimmed, the file digests otherwise")
+	}
+	for name, other := range map[string]*os.File{
+		"a byte moved a chunk on": fileOf(t, size, map[int64]string{0: "a", 4*chunkBytes + 5: "b", size - 1: "c"}),
+		"a byte moved in a chunk": fileOf(t, size, map[int64]string{0: "a", 3*chunkBytes + 6: "b", size - 1: "c"}),
+		"another byte":            fileOf(t, size, map[int64]string{0: "a", 3*chunkBytes + 5: "B", size - 1: "c"}),
+		"a byte less":             fileOf(t, size, map[int64]string{0: "a", 3*chunkBytes + 5: "b"}),
+		"a longer file":           fileOf(t, size+1, base),
+	} {
+		if sum(t, other, false) == want {
+			t.Errorf("%s digests the same", name)
+		}
+	}
+	if sum(t, fileOf(t, 0, nil), false) == sum(t, fileOf(t, 1, nil), false) {
+		t.Error("an empty file digests as one of a zero")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Digest(ctx, zeros, false); !errors.Is(err, context.Canceled) {
+		t.Errorf("past its context's end: %v", err)
+	}
+}
+
+// taken is a store on a folder of the test's, its volume said to be encrypted
+// while plain is false.
+func taken(t *testing.T, root string) (*Store, *bool) {
+	t.Helper()
+	plain := new(bool)
+	h := host(t, "31 20 252:3 / "+root+" rw - ext4 /dev/x rw\n", unix.Mkdev(252, 3), map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-ck"}})
+	device := h.Device
+	h.Device = func(path string) (uint64, error) {
+		if *plain {
+			return 0, nil
+		}
+		return device(path)
+	}
+	s, err := Open(root, "boot-1", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, plain
+}
+
+// made is a VMM's folder of s with its two files, and its disk.
+func made(t *testing.T, s *Store) (folder, image string, m Manifest) {
+	t.Helper()
+	folder, err := s.Folder(os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, size := range map[string]int64{Memory(folder): 3 * chunkBytes, State(folder): 100} {
+		body := make([]byte, size)
+		body[50] = 7
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	image = filepath.Join(t.TempDir(), "disk.img")
+	if err := os.WriteFile(image, []byte("a disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return folder, image, Manifest{Sequence: 3, Athanor: "ath_a", Homes: []string{"vlt_1"}, Incarnation: strings.Repeat("a", 32), GuestBoot: "g",
+		Machine: Machine{Image: "i", Host: "h", VCPUs: 2, MemoryMiB: 4096, BootMiB: 1536}, Sessions: []Session{{Guest: "s1", Packs: "p"}}}
+}
+
+// A checkpoint is written nowhere but on an encrypted volume, one that stopped
+// being so since the start included.
+func TestNothingIsWrittenOffAnEncryptedVolume(t *testing.T) {
+	root := t.TempDir()
+	h := System
+	h.Device = func(string) (uint64, error) { return 0, nil }
+	if _, err := Open(root, "boot", h); !errors.Is(err, ErrNotEncrypted) {
+		t.Fatalf("opened off one: %v", err)
+	}
+	if left, _ := os.ReadDir(root); len(left) != 0 {
+		t.Fatalf("a refused store left %v", left)
+	}
+	s, plain := taken(t, t.TempDir())
+	folder, image, m := made(t, s)
+	*plain = true
+	if _, err := s.Folder(os.Getuid()); !errors.Is(err, ErrNotEncrypted) {
+		t.Fatalf("a folder was made off one: %v", err)
+	}
+	if _, err := s.Publish(context.Background(), m, folder, image, os.Getuid()); !errors.Is(err, ErrNotEncrypted) {
+		t.Fatalf("a checkpoint was written off one: %v", err)
+	}
+	if _, err := s.Verify(context.Background(), m, folder, image, os.Getuid()); !errors.Is(err, ErrNotEncrypted) {
+		t.Fatalf("a checkpoint was read off one: %v", err)
+	}
+}
+
+// A checkpoint verifies while every file, the disk, and everything its manifest
+// says of the machine are what they were, and no longer once any one is not.
+func TestACheckpointVerifiesAsItWasPublished(t *testing.T) {
+	uid := os.Getuid()
+	flip := func(path string, at int64) func(t *testing.T) {
+		return func(t *testing.T) {
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			b := make([]byte, 1)
+			_, _ = f.ReadAt(b, at)
+			b[0] ^= 1
+			if _, err := f.WriteAt(b, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		spoil func(s *Store, folder, image string, now *Manifest) func(t *testing.T)
+		want  error
+		says  string
+	}{
+		{"nothing", func(*Store, string, string, *Manifest) func(*testing.T) { return func(*testing.T) {} }, nil, ""},
+		{"a byte of its memory", func(_ *Store, folder, _ string, _ *Manifest) func(*testing.T) {
+			return flip(Memory(folder), 2*chunkBytes)
+		}, ErrMismatch, "memory"},
+		{"a byte of its vmstate", func(_ *Store, folder, _ string, _ *Manifest) func(*testing.T) { return flip(State(folder), 99) }, ErrMismatch, "vmstate"},
+		{"a byte of its disk", func(_ *Store, _, image string, _ *Manifest) func(*testing.T) { return flip(image, 0) }, ErrMismatch, "disk"},
+		{"a byte of its manifest", func(s *Store, _, _ string, m *Manifest) func(*testing.T) {
+			return flip(filepath.Join(s.manifestDir(home.Person(m.Athanor), 3), manifestFile), 30)
+		}, ErrTampered, ""},
+		{"a byte of its code", func(s *Store, _, _ string, m *Manifest) func(*testing.T) {
+			return flip(filepath.Join(s.manifestDir(home.Person(m.Athanor), 3), codeFile), 3)
+		}, ErrTampered, ""},
+		{"another disk", func(_ *Store, _, _ string, now *Manifest) func(*testing.T) {
+			now.Incarnation = strings.Repeat("b", 32)
+			return func(*testing.T) {}
+		}, ErrMismatch, "disk_incarnation"},
+		{"a session gone since", func(_ *Store, _, _ string, now *Manifest) func(*testing.T) {
+			now.Sessions = nil
+			return func(*testing.T) {}
+		}, ErrMismatch, "sessions"},
+		{"another generation of its packs", func(_ *Store, _, _ string, now *Manifest) func(*testing.T) {
+			now.Sessions = []Session{{Guest: "s1", Packs: "q"}}
+			return func(*testing.T) {}
+		}, ErrMismatch, "sessions"},
+		{"another image", func(_ *Store, _, _ string, now *Manifest) func(*testing.T) {
+			now.Machine.Image = "j"
+			return func(*testing.T) {}
+		}, ErrMismatch, "machine"},
+		{"a home more", func(_ *Store, _, _ string, now *Manifest) func(*testing.T) {
+			now.Homes = append(now.Homes, "vlt_2")
+			return func(*testing.T) {}
+		}, ErrMismatch, "homes"},
+		{"a later sequence", func(_ *Store, _, _ string, now *Manifest) func(*testing.T) {
+			now.Sequence = 4
+			return func(*testing.T) {}
+		}, os.ErrNotExist, ""},
+		{"a start of the keeper later", func(s *Store, _, _ string, _ *Manifest) func(*testing.T) {
+			s.keeper = "boot-2"
+			return func(*testing.T) {}
+		}, ErrMismatch, "keeper"},
+		{"its memory a link", func(_ *Store, folder, _ string, _ *Manifest) func(*testing.T) {
+			return func(t *testing.T) {
+				if err := errors.Join(os.Rename(Memory(folder), folder+"/m"), os.Symlink(folder+"/m", Memory(folder))); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, unix.ELOOP, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _ := taken(t, t.TempDir())
+			folder, image, m := made(t, s)
+			wrote, err := s.Publish(context.Background(), m, folder, image, uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := m
+			now.Homes = slices.Clone(m.Homes)
+			c.spoil(s, folder, image, &now)(t)
+			got, err := s.Verify(context.Background(), now, folder, image, uid)
+			if c.want == nil {
+				if err != nil || got.Memory != wrote.Memory || got.Disk == "" || got.State == "" {
+					t.Fatalf("%+v, %v", got, err)
+				}
+				return
+			}
+			if !errors.Is(err, c.want) || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("verified as %v, want %v, saying %q", err, c.want, c.says)
+			}
+		})
+	}
+}
+
+// What one start of the keeper wrote is nothing to the next: its key is gone,
+// and its files are removed before anything else.
+func TestAnotherStartFindsNothingToResume(t *testing.T) {
+	root := t.TempDir()
+	s, _ := taken(t, root)
+	folder, image, m := made(t, s)
+	if _, err := s.Publish(context.Background(), m, folder, image, os.Getuid()); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(s.manifestDir(home.Person("ath_a"), 3), manifestFile))
+	code, _ := os.ReadFile(filepath.Join(s.manifestDir(home.Person("ath_a"), 3), codeFile))
+	next, _ := taken(t, root)
+	if _, err := os.Lstat(folder); !os.IsNotExist(err) {
+		t.Fatalf("the folder is there: %v", err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(root, manifestsDir)); len(left) != 0 {
+		t.Fatalf("manifests are left: %v", left)
+	}
+	if _, err := open(next.key[:], data, code); !errors.Is(err, ErrTampered) {
+		t.Fatalf("the last start's manifest reads: %v", err)
+	}
+	if bytes.Equal(s.key[:], next.key[:]) {
+		t.Fatal("two starts have one key")
+	}
+}
+
+// A sequence is published once, and nothing half written is left of a refused
+// one; the files a VMM has mapped are gone from their folder.
+func TestASequenceIsPublishedOnceAndItsFilesGo(t *testing.T) {
+	s, _ := taken(t, t.TempDir())
+	folder, image, m := made(t, s)
+	ctx, uid := context.Background(), os.Getuid()
+	if _, err := s.Publish(ctx, m, folder, image, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Publish(ctx, m, folder, image, uid); err == nil {
+		t.Fatal("one sequence was published twice")
+	}
+	if left, _ := os.ReadDir(filepath.Join(s.root, manifestsDir)); len(left) != 1 {
+		t.Fatalf("the manifests are %v", left)
+	}
+	if err := s.Empty(folder, uid); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(folder); len(left) != 0 {
+		t.Fatalf("the folder holds %v", left)
+	}
+	if _, err := s.Verify(ctx, m, folder, image, uid); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("emptied, it verifies as %v", err)
+	}
+	for range 2 {
+		if err := errors.Join(s.Forget("ath_a", 3), s.Remove(folder)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Remove(s.root); err == nil {
+		t.Fatal("the store removed what is no folder of its own")
+	}
+	if err := s.Room(1 << 62); err == nil {
+		t.Fatal("a volume has room for more than there is")
+	}
+}
