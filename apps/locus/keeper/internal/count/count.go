@@ -8,21 +8,30 @@
 package count
 
 import (
+	"cmp"
+	"container/list"
 	"context"
-	"slices"
+	"maps"
 	"sync"
 )
 
 // Count is one such bound: every byte the role's service holds of its kind is
 // asked for here before it is there, and given back once it is gone.
 //
-// An ask is granted in arrival order while the count has room: an ask waits
-// while any ask before it waits, so a small ask never overtakes a large one
-// that came first. An ask of a home (AskOf) is granted only while that home's
-// grants, with it, stay within a home's share of the bound. One that waits for
-// that alone holds up the asks of its own home behind it and no other: a home
-// at its share takes neither the room beside it nor anyone's turn. An ask of
-// no home (Ask) has the bound alone.
+// The asks of one home (AskOf), or of none (Ask), are granted in the order they
+// came: a small one never overtakes a large one that came first. A home's grants
+// together stay within a home's share of the bound, so its first ask waits while
+// they would pass it, and holds up its own behind it and nobody else's: a home at
+// its share takes neither the room beside it nor anyone's turn. An ask of no home
+// has the bound alone.
+//
+// Of the homes whose first ask is within their share, the one that has had least
+// has the next turn (nextLocked); the asks of no home are one home's in this. If the
+// count has no room yet for the ask whose turn it is, every other waits behind it.
+// More than one share together may pass the bound, so homes that hold theirs may
+// keep another waiting: for the next that is given back, and never for what they
+// have waiting beside, though each holds nothing at the moment that it gives back
+// what it had.
 //
 // An ask may leave room (AskLeaving): it is granted only while the count keeps
 // that much free beside it, and it waits in a queue of its own, served only
@@ -43,9 +52,12 @@ type Count struct {
 
 	mu      sync.Mutex
 	held    int64
-	homes   map[string]int64 // what each home's grants hold, a home's that hold something
-	queue   []*countAsk      // the plain asks
-	leaving []*countAsk      // the asks that leave room
+	homes   map[string]int64      // what each home's grants hold, a home's that hold something
+	plain   map[string]*list.List // the plain asks that wait: of each home, and by "" of none, in the order they came
+	leaving *list.List            // the asks that leave room, in theirs
+	came    uint64                // how many asks have waited, for each one's place among them all
+	had     map[string]int64      // what each home has had, for as long as any plain ask waits
+	turn    int64                 // what the home had had whose turn was last
 }
 
 // Grant is room the count gave; Return gives it back.
@@ -61,6 +73,10 @@ type countAsk struct {
 	bytes   int64
 	leave   int64
 	granted chan *Grant // buffered 1: the grant, once given
+
+	nth uint64        // its place among all that came
+	in  *list.List    // where it waits, nil once it waits no more
+	at  *list.Element // its place there
 }
 
 // New is a count of bound bytes, all of which one home's grants may hold.
@@ -69,7 +85,7 @@ func New(bound int64) *Count { return Shared(bound, bound) }
 // Shared is a count of bound bytes, of which one home's grants together hold at
 // most share.
 func Shared(bound, share int64) *Count {
-	return &Count{bound: bound, share: share, homes: map[string]int64{}}
+	return &Count{bound: bound, share: share, homes: map[string]int64{}, plain: map[string]*list.List{}, leaving: list.New()}
 }
 
 // Share is the most one home's grants hold together, and so the most one ask of
@@ -113,11 +129,7 @@ func (c *Count) ask(ctx context.Context, a *countAsk) (*Grant, bool) {
 	}
 	a.granted = make(chan *Grant, 1)
 	c.mu.Lock()
-	if a.leave == 0 {
-		c.queue = append(c.queue, a)
-	} else {
-		c.leaving = append(c.leaving, a)
-	}
+	c.waitLocked(a)
 	c.pumpLocked()
 	select {
 	case g := <-a.granted:
@@ -147,61 +159,92 @@ func (c *Count) ask(ctx context.Context, a *countAsk) (*Grant, bool) {
 	return nil, false
 }
 
-// dropLocked takes a waiting ask out of its queue, and answers whether it
+// waitLocked has a wait behind those it comes after.
+func (c *Count) waitLocked(a *countAsk) {
+	c.came++
+	a.nth, a.in = c.came, c.leaving
+	if a.leave == 0 {
+		if len(c.plain) == 0 {
+			c.had, c.turn = maps.Clone(c.homes), 0
+		}
+		if a.in = c.plain[a.home]; a.in == nil {
+			a.in = list.New()
+			c.plain[a.home] = a.in
+		}
+	}
+	a.at = a.in.PushBack(a)
+}
+
+// leftLocked has a wait no more.
+func (c *Count) leftLocked(a *countAsk) {
+	if a.in.Remove(a.at); a.in != c.leaving && a.in.Len() == 0 {
+		delete(c.plain, a.home)
+	}
+	a.in, a.at = nil, nil
+}
+
+// dropLocked has a wait no more that is not to be granted, and answers whether it
 // still waited.
 func (c *Count) dropLocked(a *countAsk) bool {
-	for _, queue := range []*[]*countAsk{&c.queue, &c.leaving} {
-		if i := slices.Index(*queue, a); i >= 0 {
-			*queue = slices.Delete(*queue, i, i+1)
-			c.pumpLocked()
-			return true
-		}
+	if a.in == nil {
+		return false
 	}
-	return false
-}
-
-// pumpLocked grants the plain asks what fits, and, where none of them waits for
-// the count's own room, those that leave room.
-func (c *Count) pumpLocked() {
-	if c.grantLocked(&c.queue) {
-		c.grantLocked(&c.leaving)
-	}
-}
-
-// grantLocked grants queue's asks in order while the count has room for each
-// with what it leaves, passing over one whose home has no room of its share
-// for it, with every ask of that home behind it. It answers whether no ask left
-// waits for the count's room.
-func (c *Count) grantLocked(queue *[]*countAsk) bool {
-	var full map[string]bool // the homes an ask before waits for their share
-	waits := (*queue)[:0]
-	for i, a := range *queue {
-		if a.home != "" && (full[a.home] || c.homes[a.home]+a.bytes > c.share) {
-			if full == nil {
-				full = map[string]bool{}
-			}
-			full[a.home] = true
-			waits = append(waits, a)
-			continue
-		}
-		if c.held+a.bytes+a.leave > c.bound {
-			c.leftLocked(queue, append(waits, (*queue)[i:]...))
-			return false
-		}
-		c.held += a.bytes
-		if a.home != "" {
-			c.homes[a.home] += a.bytes
-		}
-		a.granted <- &Grant{c: c, home: a.home, bytes: a.bytes}
-	}
-	c.leftLocked(queue, waits)
+	c.leftLocked(a)
+	c.pumpLocked()
 	return true
 }
 
-// leftLocked has queue hold waits, which stands at its own beginning, alone.
-func (c *Count) leftLocked(queue *[]*countAsk, waits []*countAsk) {
-	clear((*queue)[len(waits):])
-	*queue = waits
+// pumpLocked grants the plain asks, each in its turn, while the count has room for
+// the next, and, where none of them waits for that room, those that leave some.
+func (c *Count) pumpLocked() {
+	for a := c.nextLocked(); a != nil; a = c.nextLocked() {
+		if !c.grantLocked(a) {
+			return
+		}
+	}
+	for c.leaving.Len() > 0 && c.grantLocked(c.leaving.Front().Value.(*countAsk)) {
+	}
+}
+
+// nextLocked is the plain ask whose turn it is, nil where each home's first waits
+// for its share alone, or none waits. It is that of the home that has had least:
+// what it held when the first of the asks that wait began to, and all it was granted
+// since. One that asked for less than the others meanwhile has had no less than the
+// home whose turn was last, or it could take every turn until it had caught up. But
+// among equals it goes first, and then the one whose ask came first.
+func (c *Count) nextLocked() *countAsk {
+	var next *countAsk
+	for home, asks := range c.plain {
+		a := asks.Front().Value.(*countAsk)
+		if home != "" && c.homes[home]+a.bytes > c.share {
+			continue
+		}
+		if next == nil || cmp.Or(cmp.Compare(c.hadBy(home), c.hadBy(next.home)), cmp.Compare(c.had[home], c.had[next.home]), cmp.Compare(a.nth, next.nth)) < 0 {
+			next = a
+		}
+	}
+	return next
+}
+
+// hadBy is what home is taken to have had.
+func (c *Count) hadBy(home string) int64 { return max(c.had[home], c.turn) }
+
+// grantLocked grants a, if the count has room for it with what it leaves.
+func (c *Count) grantLocked(a *countAsk) bool {
+	if c.held+a.bytes+a.leave > c.bound {
+		return false
+	}
+	if a.leave == 0 {
+		c.turn = c.hadBy(a.home)
+		c.had[a.home] = c.turn + a.bytes
+	}
+	c.leftLocked(a)
+	c.held += a.bytes
+	if a.home != "" {
+		c.homes[a.home] += a.bytes
+	}
+	a.granted <- &Grant{c: c, home: a.home, bytes: a.bytes}
+	return true
 }
 
 // Return gives the grant's room back, once; a nil grant has none.

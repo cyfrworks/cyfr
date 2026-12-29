@@ -288,9 +288,8 @@ func TestWhatARequestLeavesRunningHasItsRoom(t *testing.T) {
 	bodies := r.svc.o.Bodies
 	leaves := func(what, typ string, members map[string]any, runs func() bool) {
 		t.Helper()
-		if bodies.Held() != 0 {
-			t.Fatalf("before %s %d are held", what, bodies.Held())
-		}
+		// An answer is taken before the handler that wrote it gives its room back.
+		eventually(t, "the room of what came before "+what, func() bool { return bodies.Held() == 0 })
 		members["type"] = typ
 		header, body := r.c.Signed(t, o, members)
 		conn, err := net.Dial("tcp4", r.addr)

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -332,6 +334,49 @@ func TestAHomeIsTakenOverAfterASetupLinkWasMade(t *testing.T) {
 	b.stands(bucket, home, SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Error(err)
+	}
+}
+
+// Each node has a Locus of its own. A home that is taken over is known to that of the
+// node it is on, by a credential of the opening there, for as long as it is open.
+func TestAHomeThatIsTakenOverIsKnownToItsNodesLocus(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	knows := func(s *side) bool {
+		_, err := os.Lstat(filepath.Join(s.root, "locus", "homes", home+".json"))
+		return err == nil
+	}
+	for one, at := range map[*side]string{a: "first.example", b: "second.example"} {
+		one.stops()
+		locus := &locusdir.Locus{At: at, Folder: filepath.Join(one.root, "locus"), Log: slog.New(slog.NewJSONHandler(one.log, nil))}
+		if err := locus.Make(); err != nil {
+			t.Fatal(err)
+		}
+		one.host.Locus = locus
+		one.starts()
+	}
+	if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+		t.Fatal(err)
+	}
+	keeps(t, a, b, home)
+	was := a.is()
+	if was.Locus != "first.example:4200" || !knows(a) || knows(b) {
+		t.Errorf("at the first it is told of %q; the first's Locus knows it: %t, the second's: %t", was.Locus, knows(a), knows(b))
+	}
+	hearsOf(t, a, b, home, was.Generation)
+	a.stops()
+	if knows(a) || knows(b) {
+		t.Errorf("closed, the first's Locus knows it: %t, the second's: %t", knows(a), knows(b))
+	}
+	b.stands(bucket, home, SilentFor)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if is := b.is(); is.Locus != "second.example:4200" || is.Builds != "second.example:4100" || !knows(b) || knows(a) {
+		t.Errorf("taken over it is told of %q; the second's Locus knows it: %t, the first's: %t", is.Locus, knows(b), knows(a))
+	}
+	if err := b.Node.Close(t.Context(), home); err != nil || knows(b) {
+		t.Errorf("it has closed, %v, and its Locus knows it: %t", err, knows(b))
 	}
 }
 

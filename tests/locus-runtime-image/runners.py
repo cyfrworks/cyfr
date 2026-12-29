@@ -769,7 +769,7 @@ def test_home_out_of_reach(stack):
         for who, pid in (("the runtime role's namespace", role), ("the container's own namespace", None)):
             for port in (4000, 9):
                 met, said = dial(stack, pid, f"{home}:{port}")
-                expect(met == "unreachable", f"from {who} a connect to the home at {home}:{port} is refused at once ({met})", said)
+                expect(met == "unreachable", f"from {who} a connect to the home, at port {port}, is refused at once ({met})", said)
         sent = beside(stack, role, "node", "-e", DATAGRAM, home)
         expect(sent.returncode == 0, "a datagram to the home is sent from the runtime role's namespace", sent.stderr)
         time.sleep(0.5)
@@ -998,8 +998,7 @@ def test_shipped_model_attached_request(stack, plane):
                 rendered = rule["template"].replace("{value}", value)
                 expect(len(received) == 1 and received[0]["method"] == method and received[0]["path"] == path
                        and (rule["name"].lower(), rendered) in received[0]["headers"],
-                       f"{what}: the provider received the request with the value attached by the manifest's rule "
-                       f"({rule['name']})",
+                       f"{what}: the provider received the request with the value attached by the manifest's rule",
                        [{**r, "headers": [(k, v.replace(value, "<value>")) for k, v in r["headers"]]} for r in received])
 
                 # model:chat's results in their JSON form: `models` the listing,

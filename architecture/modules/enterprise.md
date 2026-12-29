@@ -262,7 +262,7 @@ A node has one Locus: a keeper and its egress guard, which every home of the nod
 - **What is kept is sure only after the end.** A snapshot, a transfer's look at what is kept, and a removal each wait until the Locus can have nothing of the home any more: 5 seconds after the credential went, by a clock that nobody sets where the same `cyfr-hostd` took it away.
 - **The home dials.** The machine listens for no Locus, and the guard keeps every run from the address the homes dial from.
 - A home whose Locus is not there, or does not know it, opens normally and refuses runs, builds, and programs.
-- A home's own share of the Locus's memory and processors is *(Not built yet)*: every home draws on the one pool, whose admission bounds each piece of work ([locus.md](locus.md) §1).
+- A home's own share of the Locus's memory and processors is *(Not built yet)*: every home draws on the one pool, whose admission bounds each piece of work. Until then one home can hold every build slot, and two or three together can have the others wait, each time for a bounded while, for room for a request or an answer ([locus.md](locus.md) §1).
 
 #### Workload placement *(Not built yet)*
 

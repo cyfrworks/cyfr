@@ -127,44 +127,54 @@ func (cs *counters) at(key counterKey, now time.Time) *counter {
 	return c
 }
 
-// room lets one counter go for one of key, and answers whether one could. It is
-// one of the home that has the most, among equals key's own: the oldest of a past
-// day that holds no bytes or, where that home is another than key's, the oldest of
-// any day that holds none. So what a home's many athanors were counted for is lost
-// to that home alone, and of its own it loses nothing of today. The oldest is by
-// its last change, then by its role and rev, each unique.
+// room lets one counter go for one of key, and answers whether one could. One that
+// holds bytes never goes. Of the others one of key's own home may, where it is of a
+// past day, and any of a home that has more counters than that one. The first to go
+// is one of the home that has the most (leaves.before). So what a home's many
+// athanors were counted for is lost to that home alone, of its own it loses nothing
+// of today, and a home whose counters all hold bytes keeps nobody from the room
+// that another can make.
 func (cs *counters) room(key counterKey) bool {
 	own := key.home()
-	most := own
-	for home, has := range cs.homes {
-		if has > cs.homes[most] || has == cs.homes[most] && most != own && home < most {
-			most = home
-		}
-	}
-	var past, today *counter
-	var pastKey, todayKey counterKey
+	var first leaves
 	for k, c := range cs.held {
-		switch {
-		case c.Bytes > 0 || k.home() != most:
-		case c.Day < key.day:
-			if past == nil || older(c, past) {
-				past, pastKey = c, k
-			}
-		case most != own:
-			if today == nil || older(c, today) {
-				today, todayKey = c, k
-			}
+		it := leaves{key: k, counter: c, home: k.home(), past: c.Day < key.day}
+		it.has = cs.homes[it.home]
+		if c.Bytes > 0 || it.home == own && !it.past || it.home != own && it.has <= cs.homes[own] {
+			continue
+		}
+		if first.counter == nil || it.before(first) {
+			first = it
 		}
 	}
-	switch {
-	case past != nil:
-		cs.drop(pastKey)
-	case today != nil:
-		cs.drop(todayKey)
-	default:
+	if first.counter == nil {
 		return false
 	}
+	cs.drop(first.key)
 	return true
+}
+
+// leaves is a counter that may go: its key, its home, how many that home has, and
+// whether it is of a past day.
+type leaves struct {
+	key counterKey
+	*counter
+	home string
+	has  int
+	past bool
+}
+
+// before is whether l goes before o: the home's that has more, by its id among
+// equals; of one home's the one of a past day; and of those the oldest by its last
+// change, then by its role and rev, each unique.
+func (l leaves) before(o leaves) bool {
+	if n := cmp.Or(cmp.Compare(o.has, l.has), cmp.Compare(l.home, o.home)); n != 0 {
+		return n < 0
+	}
+	if l.past != o.past {
+		return l.past
+	}
+	return older(l.counter, o.counter)
 }
 
 // drop lets the counter of key go.

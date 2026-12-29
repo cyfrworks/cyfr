@@ -5,6 +5,7 @@ package admission
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -342,6 +343,46 @@ func TestAHomeThatFillsTheCountersCostsNoOtherItsOwn(t *testing.T) {
 	}
 	if len(l.counters.homes) != 1 {
 		t.Errorf("homes %v", l.counters.homes)
+	}
+}
+
+// A home whose counters all hold bytes has none to give, however many they are:
+// room is made by one that has, whether it has fewer than that home or as many and
+// comes after it by its id.
+func TestAHomeWhoseCountersAllHoldBytesKeepsNobodyFromRoom(t *testing.T) {
+	const busy, idle, comes = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
+	for _, c := range []struct{ busy, idle int }{{5, 3}, {4, 4}} {
+		l := New(4096*mib, false)
+		l.counters.max = c.busy + c.idle
+		uses := func(home string, n int, at time.Time) *Entry {
+			e := session(fmt.Sprintf("%s/ath_%02d", home, n), "s")
+			admitted(t, l.Place(e, at), e)
+			l.Read(e, 1*mib, false, 0, at)
+			return e
+		}
+		for n := range c.busy {
+			uses(busy, n, t0.Add(time.Duration(n)*time.Second))
+		}
+		for n := range c.idle {
+			at := t0.Add(time.Minute + time.Duration(n)*time.Second)
+			l.Drop(uses(idle, n, at), at.Add(time.Millisecond))
+		}
+		uses(comes, 0, t0.Add(time.Hour))
+		if want := map[string]int{busy: c.busy, idle: c.idle - 1, comes: 1}; !maps.Equal(l.counters.homes, want) || l.Uncounted() != 0 {
+			t.Fatalf("beside %d that hold bytes and %d that hold none: %v are counted and %d uses are not, want %v",
+				c.busy, c.idle, l.counters.homes, l.Uncounted(), want)
+		}
+		// The idle one's oldest went.
+		for k := range l.counters.held {
+			if k.athanor == idle+"/ath_00" {
+				t.Errorf("%s is counted still", k.athanor)
+			}
+		}
+		// The busy one's own next is counted by nobody: it has the most, and none to give.
+		uses(busy, 90, t0.Add(2*time.Hour))
+		if l.Uncounted() != 1 || l.counters.homes[busy] != c.busy {
+			t.Errorf("the busy one's own next: %d uncounted, %v", l.Uncounted(), l.counters.homes)
+		}
 	}
 }
 

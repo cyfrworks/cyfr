@@ -27,7 +27,7 @@ One Locus runs for any number of homes. Everything it holds is one home's, and m
 - **What a program sees** does not name its home: its folder is at `<kept root>/<person>/programs/<id>` in its space.
 - **A kept root of one home.** Where disks stand directly in the kept root, they are of the one home that is known here. The keeper moves them into its folder as it starts, and refuses to start where more than one home, or none, could have them.
 - **Counters are one table for all homes.** At its most, the home that has the most counters makes room for another's. A home with many athanors loses its own oldest and costs no other home its count.
-- **Room is shared.** Homes draw on one pool. The ledger (`internal/admission`) bounds each runner, build, and person, and no home's share as a whole *(Not built yet)*.
+- **Room is shared.** Homes draw on one pool. The ledger (`internal/admission`) bounds each runner, build, and person, and no home's share as a whole *(Not built yet)*. So one home can hold every build slot. Two or three homes that take their whole shares of the builds or programs role's room together leave none over: another home then waits for the next that is given back, which is within 15 seconds, and has the next turn however many asks of theirs wait beside (`internal/count`).
 
 ## 2. A person's VM
 

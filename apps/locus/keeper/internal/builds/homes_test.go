@@ -195,9 +195,11 @@ func TestABuildEndsWithItsHomeAloneAndAnothersRunsOn(t *testing.T) {
 // too: here its file goes while its place is made.
 func TestABuildWhoseHomeGoesAsItBeginsEnds(t *testing.T) {
 	a, _, _ := twoHomes(t)
+	begun := make(chan struct{})
 	a.k.set(func() {
 		a.k.place = func(_ context.Context, _ protocol.Request) (Placed, error) {
 			a.k.set(func() { delete(a.k.homes, a.home) })
+			close(begun)
 			return Placed{MemoryBytes: 1 << 30}, nil
 		}
 	})
@@ -211,21 +213,33 @@ func TestABuildWhoseHomeGoesAsItBeginsEnds(t *testing.T) {
 		}
 		done <- err
 	}()
+	// It may have come as far as its spawn, whose answer breaks off all the same:
+	// before the spawn is made or after, since nobody waits for the one with the
+	// other. The build is over once it holds its sources no more.
 	select {
-	case sp := <-a.k.spawns: // it may have come so far
-		waitFor(t, "the release", func() bool { return len(sp.releasedWith()) > 0 })
-		sp.events <- released()
-		if err := <-done; err == nil {
-			t.Fatal("its answer ended whole")
+	case <-begun:
+	case <-time.After(bounded):
+		t.Fatal("no place was made")
+	}
+	waitFor(t, "the end of the build", func() bool {
+		select {
+		case sp := <-a.k.spawns:
+			waitFor(t, "the release", func() bool { return len(sp.releasedWith()) > 0 })
+			sp.events <- released()
+		default:
 		}
+		return a.s.o.Bodies.Held() == 0
+	})
+	select {
 	case err := <-done:
 		if err == nil {
 			t.Fatal("its answer ended whole")
 		}
+	case <-time.After(bounded):
+		t.Fatal("its answer did not end")
 	}
-	a.slotsHeld(0)
-	if held := a.s.o.Count.Held(); held != 0 {
-		t.Fatalf("the count holds %d", held)
+	if taken, held := a.s.slots.taken(), a.s.o.Count.Held(); taken != 0 || held != 0 {
+		t.Fatalf("%d slots are taken and the count holds %d once it is over", taken, held)
 	}
 }
 

@@ -23,10 +23,10 @@ func TestAnAskIsGrantedInArrivalOrderWhileTheCountHasRoom(t *testing.T) {
 	}
 	large := make(chan *Grant)
 	go func() { g, _ := c.Ask(context.Background(), 60); large <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == 1 })
+	waitFor(t, func() bool { return waits(c) == 1 })
 	small := make(chan *Grant)
 	go func() { g, _ := c.Ask(context.Background(), 10); small <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == 2 })
+	waitFor(t, func() bool { return waits(c) == 2 })
 	select {
 	case <-small:
 		t.Fatal("an ask that fits was granted ahead of one that came first")
@@ -85,7 +85,7 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	held, _ := c.Ask(context.Background(), 50)
 	leaving := make(chan *Grant)
 	go func() { g, _ := c.AskLeaving(context.Background(), 30, 30); leaving <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.leaving) == 1 })
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.leaving.Len() == 1 })
 	// A plain ask that fits is granted ahead of it.
 	ctx, cancel := context.WithTimeout(context.Background(), bounded)
 	defer cancel()
@@ -103,10 +103,10 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	// fits.
 	big := make(chan *Grant)
 	go func() { g, _ := c.Ask(context.Background(), 60); big <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == 1 })
+	waitFor(t, func() bool { return waits(c) == 1 })
 	small := make(chan *Grant)
 	go func() { g, _ := c.AskLeaving(context.Background(), 1, 1); small <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.leaving) == 2 })
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.leaving.Len() == 2 })
 	held.Return()
 	g60 := granted(t, big)
 	select {
@@ -130,16 +130,24 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	}
 }
 
+// waits is how many plain asks wait, of every home and of none.
+func waits(c *Count) (n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, asks := range c.plain {
+		n += asks.Len()
+	}
+	return n
+}
+
 // waiting is an ask that waits on a goroutine of its own, in the queue once this
 // answers: its grant comes on the channel.
 func waiting(t *testing.T, c *Count, home string, bytes int64) <-chan *Grant {
 	t.Helper()
-	c.mu.Lock()
-	before := len(c.queue)
-	c.mu.Unlock()
+	before := waits(c)
 	grants := make(chan *Grant, 1)
 	go func() { g, _ := c.AskOf(context.Background(), home, bytes); grants <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == before+1 })
+	waitFor(t, func() bool { return waits(c) == before+1 })
 	return grants
 }
 
@@ -190,8 +198,88 @@ func TestAHomeAtItsShareHoldsUpNobodyElse(t *testing.T) {
 	}
 }
 
-// Once its home has room of its share an ask waits for the count's room in the
-// order it came, and holds up whoever came after it, whose ever they are.
+// Homes that hold their shares and have as much waiting again, many times over,
+// keep a home that has had nothing waiting for what is given back next, and for
+// nothing that they have waiting.
+func TestAHomeThatHasHadLeastHasTheNextTurn(t *testing.T) {
+	c := Shared(100, 40)
+	held := map[string]*Grant{}
+	for home, bytes := range map[string]int64{"a": 40, "b": 40, "c": 20} {
+		held[home], _ = c.AskOf(context.Background(), home, bytes)
+	}
+	type ask struct {
+		home   string
+		grants <-chan *Grant
+	}
+	var backlog []ask
+	for range 50 {
+		for _, home := range []string{"a", "b", "c"} {
+			backlog = append(backlog, ask{home, waiting(t, c, home, 20)})
+		}
+	}
+	victim, next := waiting(t, c, "victim", 30), waiting(t, c, "victim", 5)
+	// What is given back first is too little for it, and is nobody else's meanwhile.
+	held["c"].Return()
+	if waits(c) != len(backlog)+2 {
+		t.Fatal("an ask was granted ahead of one of a home that has had nothing")
+	}
+	held["a"].Return()
+	first := granted(t, victim)
+	its := granted(t, next)
+	first.Return()
+	its.Return()
+	held["b"].Return()
+	// All that waited is granted in the end.
+	for _, it := range backlog {
+		granted(t, it.grants).Return()
+	}
+	if c.Held() != 0 || len(c.homes) != 0 || len(c.plain) != 0 {
+		t.Fatalf("every grant given back leaves %d, of %v, with %d homes waiting", c.Held(), c.homes, len(c.plain))
+	}
+}
+
+// Two homes that hold all there is, and ask for a whole share again before they give
+// theirs back, hold nothing at the moment that they do. Another, which holds a
+// little all the while, is served by the next that is given back, each time it asks.
+func TestHomesThatTakeTheirSharesAgainKeepNobodyWaitingLonger(t *testing.T) {
+	const share = 1000
+	c := Shared(2*share, share)
+	poll, _ := c.AskOf(context.Background(), "victim", 1)
+	last, _ := c.AskOf(context.Background(), "victim", 1)
+	taken, again := map[string]*Grant{}, map[string]<-chan *Grant{}
+	for _, home := range []string{"a", "b"} {
+		taken[home], _ = c.AskOf(context.Background(), home, share-1)
+	}
+	for _, home := range []string{"a", "b"} {
+		again[home] = waiting(t, c, home, share-1)
+	}
+	for round := range 20 {
+		if c.Held() != 2*share {
+			t.Fatalf("round %d begins with %d held", round, c.Held())
+		}
+		home := []string{"a", "b"}[round%2]
+		its := waiting(t, c, "victim", 1)
+		more := waiting(t, c, home, share-1) // beside what it has waiting already
+		taken[home].Return()
+		next := granted(t, its)
+		last.Return()
+		last = next
+		// What is left is the home's again: it is lost to nobody.
+		taken[home], again[home] = granted(t, again[home]), more
+	}
+	poll.Return()
+	last.Return()
+	for home, g := range taken {
+		g.Return()
+		granted(t, again[home]).Return()
+	}
+	if c.Held() != 0 || waits(c) != 0 {
+		t.Fatalf("every grant given back leaves %d, and %d wait", c.Held(), waits(c))
+	}
+}
+
+// Of homes that have had as much the first that came has the turn. Where the count
+// has no room for its ask yet, it holds up whoever comes after.
 func TestAnAskThatWaitsForTheCountsRoomKeepsItsTurnWhoeverIsBehind(t *testing.T) {
 	c := Shared(100, 60)
 	held, _ := c.AskOf(context.Background(), "a", 60)
@@ -236,7 +324,7 @@ func TestAHomesShareIsGivenBackOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	left := make(chan bool, 1)
 	go func() { _, ok := c.AskOf(ctx, "a", 35); left <- ok }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == 1 })
+	waitFor(t, func() bool { return waits(c) == 1 })
 	next := waiting(t, c, "a", 30)
 	cancel()
 	if <-left {
