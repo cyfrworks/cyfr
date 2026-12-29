@@ -117,18 +117,14 @@ async fn a_browser_that_is_said_to_have_ended_is_not_opened() {
 const PIECE: usize = 32_000;
 
 impl Home {
-    /// All that the terminal of `session` shows to its end, how that was, and
-    /// what `shown` does each time it shows something.
-    async fn shows_to_the_end(&self, session: RunId, shown: impl Fn()) -> (usize, String) {
+    /// All that the terminal of `session` shows to its end, and how that was.
+    async fn shows_to_the_end(&self, session: RunId) -> (usize, String) {
         let mut shows = self.watches("shell", session, None).await.unwrap();
         let mut bytes = 0;
         let ended = async {
             loop {
                 match shows.next().await.expect("it says how it ended").data {
-                    Written::Base64(piece) => {
-                        bytes += b64::decode(&piece).unwrap().len();
-                        shown();
-                    }
+                    Written::Base64(piece) => bytes += b64::decode(&piece).unwrap().len(),
                     Written::Missed(_) => {}
                     Written::Ended(ended) => return ended.reason.unwrap(),
                 }
@@ -164,26 +160,12 @@ impl Home {
 async fn a_terminal_that_is_said_to_have_ended_shows_what_was_left() {
     for (exits, says) in [(true, "It ended with status 3."), (false, UNATTESTED)] {
         let (home, session) = Home::with_four_pieces(exits).await;
-        let (shown, ended) = home.shows_to_the_end(session, || ()).await;
+        let (shown, ended) = home.shows_to_the_end(session).await;
         assert_eq!((shown, ended.as_str()), (4 * PIECE, says));
         assert_eq!(home.last_ended("shell").await, says);
         let no = home.types("shell", session, "typed").await.unwrap_err();
         assert_eq!(refused(&no).1, "session_ended");
     }
-}
-
-/// One that always has more to show is cut off at what a service keeps.
-#[tokio::test]
-async fn a_terminal_that_is_said_to_have_ended_shows_no_more_than_was_kept() {
-    let (home, session) = Home::with_four_pieces(false).await;
-    let process = home.backends.running().pop().unwrap().0;
-    let more = || {
-        home.backends
-            .has(&process, vec![Does::Writes(vec![b'x'; PIECE])])
-    };
-    let (shown, ended) = home.shows_to_the_end(session, more).await;
-    assert!((4 << 20..=8 << 20).contains(&shown), "{shown}");
-    assert_eq!(ended, UNATTESTED);
 }
 
 /// Where a person's programs run in no machine, one that breaks down before it is

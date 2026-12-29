@@ -51,14 +51,36 @@ pub(super) enum Next {
     Over(Over),
 }
 
+/// What came of a process that is said to have ended before it was asked for: how
+/// much, and how often nothing did.
+#[derive(Default)]
+struct Left {
+    bytes: usize,
+    nothing: u32,
+}
+
+impl Left {
+    /// Refuses a `reading` that is of no such process. One has its end to tell, or
+    /// some of what the service kept of it, of which there is so much at the most.
+    fn takes(&mut self, reading: &Reading<Vec<u8>>) -> Result<(), Option<Over>> {
+        let bytes: usize = reading.entries.iter().map(|it| it.of.len()).sum();
+        self.bytes += bytes;
+        if self.bytes > MAX_BUFFER_BYTES {
+            return Err(Some(Over::UNATTESTED));
+        }
+        if bytes > 0 || reading.ended.is_some() {
+            return Ok(());
+        }
+        self.nothing += 1;
+        Err((self.nothing >= NOTHING_LEFT).then_some(Over::UNATTESTED))
+    }
+}
+
 /// What is on its way from the service, and how far it was read there.
 #[derive(Default)]
 struct Came {
     after: u64,
-    /// How much came of a process that is said to have ended, and how often
-    /// nothing did.
-    left: usize,
-    nothing: u32,
+    left: Left,
     next: VecDeque<Next>,
 }
 
@@ -139,7 +161,7 @@ impl Pulls {
                 let reading = backends.output(of, &named, after, wait).await;
                 let reading = reading.map_err(undone)?;
                 if has_ended {
-                    self.is_what_was_left(&reading)?;
+                    lock(&self.came).left.takes(&reading)?;
                 }
                 self.comes(after, reading, |bytes| bytes);
             }
@@ -153,23 +175,6 @@ impl Pulls {
             }
         }
         Ok(())
-    }
-
-    /// Refuses a `reading` that is of no process which had ended before it was
-    /// asked for. Such a one has its end to tell, or some of what the service kept
-    /// of it, of which there is so much at the most.
-    fn is_what_was_left(&self, reading: &Reading<Vec<u8>>) -> Result<(), Option<Over>> {
-        let bytes: usize = reading.entries.iter().map(|it| it.of.len()).sum();
-        let mut came = lock(&self.came);
-        came.left += bytes;
-        if came.left > MAX_BUFFER_BYTES {
-            return Err(Some(Over::UNATTESTED));
-        }
-        if bytes > 0 || reading.ended.is_some() {
-            return Ok(());
-        }
-        came.nothing += 1;
-        Err((came.nothing >= NOTHING_LEFT).then_some(Over::UNATTESTED))
     }
 
     fn comes<T>(&self, after: u64, reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
@@ -456,6 +461,7 @@ impl Tail {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::locus::backends::answer::Entry;
     use crate::places::Place;
 
     /// A mask that says nothing, at its place.
@@ -473,6 +479,39 @@ pub(super) mod tests {
             masked: Some(Source::new(Quiet(place))),
             ..Written::of(opus, live)
         }
+    }
+
+    /// A process that ended has no more left than a service keeps, and has either
+    /// that or its end to tell, but for the few times that there is no room to.
+    #[test]
+    fn what_was_left_of_a_process_comes_to_an_end() {
+        let reading = |bytes: usize, has_ended: bool| Reading {
+            entries: (bytes > 0)
+                .then(|| Entry {
+                    seq: 1,
+                    of: vec![b'x'; bytes],
+                })
+                .into_iter()
+                .collect(),
+            dropped: 0,
+            ended: has_ended.then_some(Ended {
+                exit_code: Some(0),
+                ended_by: None,
+            }),
+        };
+        let no = Err(Some(Over::UNATTESTED));
+        let mut left = Left::default();
+        assert_eq!(left.takes(&reading(MAX_BUFFER_BYTES - 1, false)), Ok(()));
+        assert_eq!(left.takes(&reading(1, false)), Ok(()));
+        assert_eq!(left.takes(&reading(0, true)), Ok(()));
+        assert_eq!(left.takes(&reading(1, true)), no);
+        let mut left = Left::default();
+        for _ in 1..NOTHING_LEFT {
+            assert_eq!(left.takes(&reading(0, false)), Err(None));
+            // However little comes between them, they are counted.
+            assert_eq!(left.takes(&reading(1, false)), Ok(()));
+        }
+        assert_eq!(left.takes(&reading(0, false)), no);
     }
 
     fn wrote(tail: &Tail, bytes: usize) {
