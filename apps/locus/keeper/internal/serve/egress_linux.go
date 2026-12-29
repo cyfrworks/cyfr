@@ -307,6 +307,7 @@ func (s *server) guardLost(conn uint64) {
 	machines := s.machineRoutes(conn)
 	for _, m := range machines {
 		m.ending = true
+		m.wake()
 	}
 	// No role starts again from here, nor any spawn: the end is marked in
 	// the critical section every start's last check takes (owns).

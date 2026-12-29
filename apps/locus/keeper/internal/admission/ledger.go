@@ -58,12 +58,19 @@ type Entry struct {
 	// shown is how much of the loan a whole reading has accounted for.
 	// refillFloor carries the prior measurement and the part of the loan
 	// shown gone into the wake.
-	measured, shown                 uint64
+	measured, shown uint64
+	// sleeps says a VM may be put to sleep where its room is needed
+	// (Sleeps), and asleep that it is (Slept): it holds nothing, and lent is
+	// all it takes again to run.
+	// wakeful says that it was not put to sleep when it was to be, and is not
+	// tried again before work has come to it (Comes).
+	sleeps, asleep, wakeful         bool
 	refill, refillBase, refillFloor uint64
 	refillAt                        time.Time
 	// epoch tracks changes to the loan and its return. wake
 	// distinguishes the return of memory from changes to the loan alone.
-	epoch, wake uint64
+	// slept counts its sleeps: each VMM's group reads from nothing.
+	epoch, wake, slept uint64
 	// base is, for a session in a VM, the VM's reading at the session's
 	// admission, or the lowest whole one since: while its allowance's time
 	// runs, the VM is charged at least that and the allowances of its
@@ -143,9 +150,13 @@ func (e *Entry) class() Class { return Kinds[e.Kind] }
 // VM's own beside it for a session whose VM is not yet admitted, the start
 // that boots it, or what a VM gave back while it was quiet, which it takes
 // again before the session runs (owed); a VM placed alone, booted for a
-// folder's reset or retirement, its own alone.
+// folder's reset or retirement, its own alone; and one asleep, that is to
+// wake, all it takes to run.
 func (e *Entry) startNeed() uint64 {
 	if e.vm {
+		if e.asleep {
+			return e.lent
+		}
 		return MachineBytes
 	}
 	need := Allowance(e.class())
@@ -529,7 +540,11 @@ func (l *Ledger) admit(e *Entry, now time.Time) {
 			l.admitted = append(l.admitted, m)
 		}
 		e.base = m.measures(now)
-		l.Stir(m, now)
+		l.Comes(m, now)
+		if m.asleep {
+			// Its start waited for all the VM takes to run, with its own.
+			l.reserve(m, now)
+		}
 	}
 	if e.vm {
 		e.room = e.startNeed()
@@ -676,7 +691,7 @@ func (l *Ledger) Rest(e *Entry, rests bool, now time.Time) Events {
 			m.rested(now)
 		}
 	} else if e.Machine != nil {
-		l.Stir(e.Machine, now)
+		l.Comes(e.Machine, now)
 	}
 	return l.step(now, false)
 }
@@ -685,7 +700,7 @@ func (l *Ledger) Rest(e *Entry, rests bool, now time.Time) Events {
 // yet: until its LetGo it is not at rest.
 func (l *Ledger) Hold(m *Entry, now time.Time) {
 	m.holds++
-	l.Stir(m, now)
+	l.Comes(m, now)
 }
 
 // LetGo lets go of a hold of the VM m: one then at rest is at rest from
@@ -745,22 +760,38 @@ func (l *Ledger) Phase(m *Entry, now time.Time) Phase {
 	return Active
 }
 
+// Comes says that work of a person's comes to the VM m at now: it is stirred,
+// and one that was not put to sleep before may be tried again.
+func (l *Ledger) Comes(m *Entry, now time.Time) {
+	m.wakeful = false
+	l.Stir(m, now)
+}
+
 // Stir says work comes to the VM m at now, one at rest too: it is quiet no
 // more until it has everything back (Restored), and what it gave back is
 // reserved for it again before anything is sent there. It is running work, whose room it had before, so it waits for
 // none; a start that is still to be admitted waits for it with its own
-// (startNeed).
+// (startNeed). A VM asleep has given its room up: it waits for it anew (Wake).
 func (l *Ledger) Stir(m *Entry, now time.Time) {
 	if m.taken && !m.wakes {
 		m.epoch++
 		m.wake++
 	}
 	m.stirredAt, m.wakes = now, m.taken
-	if m.lent > 0 && m.refill == 0 {
-		m.refill, m.refillBase, m.refillAt = m.lent, m.measures(now), now
-		m.refillFloor = max(m.measured, m.refillBase+m.shown)
-		m.measured = m.refillFloor
+	if !m.asleep {
+		l.reserve(m, now)
 	}
+}
+
+// reserve holds for the VM m what it was asked to give back, where nothing
+// holds it yet.
+func (l *Ledger) reserve(m *Entry, now time.Time) {
+	if m.lent == 0 || m.refill > 0 {
+		return
+	}
+	m.refill, m.refillBase, m.refillAt = m.lent, m.measures(now), now
+	m.refillFloor = max(m.measured, m.refillBase+m.shown)
+	m.measured = m.refillFloor
 }
 
 // Lend says something of the quiet VM m is taken from under it, and that
@@ -789,11 +820,92 @@ func (l *Ledger) Restored(m *Entry, now time.Time) {
 	m.stirredAt, m.taken, m.wakes, m.lent = now, false, false, 0
 }
 
-// LongestQuiet is the quiet VMs at now, the longest at rest first.
+// SleepAfter is how long a VM that may sleep is quiet before it does.
+const SleepAfter = 3 * time.Minute
+
+// Sleeps says whether the VM m may be put to sleep: one that may is asked to
+// give way itself, its programs asleep with it, where one that may not has each
+// of them asked to end.
+func (l *Ledger) Sleeps(m *Entry, may bool) { m.sleeps = may }
+
+// NotSlept says that the VM m was to be put to sleep and was not, with no work
+// come to it: it is as one that may not until some does (Comes), whatever else
+// stirs it, so its sessions are asked to end where its room is needed.
+func (l *Ledger) NotSlept(m *Entry) { m.wakeful = true }
+
+// maySleep says that the VM m is asked to give way with its sessions in it.
+func (m *Entry) maySleep() bool { return m.sleeps && !m.wakeful }
+
+// Called says that work came to the VM m, or waits for it, since something was
+// taken of it (Lend).
+func (l *Ledger) Called(m *Entry) bool { return m.wakes || !l.Rests(m) }
+
+// MaySleep says that the VM m is to be put to sleep at now: it may be, it is at
+// rest, a session waits in it and none is ending, and nothing came to it for
+// SleepAfter or it was asked to give way.
+func (l *Ledger) MaySleep(m *Entry, now time.Time) bool {
+	if !m.maySleep() || m.asleep || m.ending || l.Called(m) || l.sessionsIn(m) == 0 ||
+		slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.Machine == m && e.ending }) {
+		return false
+	}
+	since := m.assignedAt
+	if m.stirredAt.After(since) {
+		since = m.stirredAt
+	}
+	return m.asked || now.Sub(since) >= SleepAfter
+}
+
+// Slept says that the VM m runs nowhere from now: its VMM is gone, and with it
+// all it was charged, which other work has from here on. bytes is what it takes
+// to run again. Its sessions stay in it, and hold nothing meanwhile.
+func (l *Ledger) Slept(m *Entry, bytes uint64, now time.Time) Events {
+	for _, e := range l.admitted {
+		if e.Machine == m {
+			e.base, e.reading = 0, 0
+			l.counters.withdraw(e, now)
+		}
+	}
+	l.counters.ran(m, sub(m.cpuSeen, m.cpuSessions+m.cpuOwn), now)
+	l.counters.withdraw(m, now)
+	m.cpuSeen, m.cpuSessions, m.cpuOwn = 0, 0, 0
+	m.reading, m.lesser, m.readAt, m.last, m.measured, m.shown = 0, false, now, 0, 0, bytes
+	m.roomAt, m.asks, m.asked, m.askedAt = time.Time{}, 0, false, time.Time{}
+	m.asleep, m.taken, m.lent, m.refill = true, true, bytes, 0
+	m.slept++
+	return l.step(now, false)
+}
+
+// Wakes says that work came to the VM m, asleep, and it is to wake.
+func (l *Ledger) Wakes(m *Entry) bool { return m.asleep && m.wakes }
+
+// Wake asks at now for all the VM m, asleep, takes to run, behind every start
+// that waits already: it is among the admitted once it has it, or among the
+// refused, as a start is. One that has it, with a start of its own admitted
+// since, is admitted at once.
+func (l *Ledger) Wake(m *Entry, now time.Time) Events {
+	if !m.asleep || slices.Contains(l.waiting, m) {
+		return Events{}
+	}
+	m.placedAt = now
+	if m.refill == 0 && !l.everFits(m) {
+		m.wakes = false
+		return Events{Refused: []Refusal{{Entry: m, Held: l.held(m, l.inFloor(), now)}}}
+	}
+	l.waiting = append(l.waiting, m)
+	return l.step(now, false)
+}
+
+// Woke says that the VM m runs again from now, on what was held for it, which
+// is held for AllowanceFor from here and until it has everything back.
+func (l *Ledger) Woke(m *Entry, now time.Time) {
+	m.asleep, m.readAt, m.refillAt = false, time.Time{}, now
+}
+
+// LongestQuiet is the quiet VMs that run at now, the longest at rest first.
 func (l *Ledger) LongestQuiet(now time.Time) []*Entry {
 	var quiet []*Entry
 	for _, m := range l.admitted {
-		if m.vm && l.Phase(m, now) == Quiet {
+		if m.vm && !m.asleep && l.Phase(m, now) == Quiet {
 			quiet = append(quiet, m)
 		}
 	}
@@ -811,7 +923,7 @@ func (l *Ledger) Pressed(now time.Time) bool {
 func (l *Ledger) Spawned(e *Entry, now time.Time) { e.spawnedAt = now }
 
 // Sample records the VM's balloon state when a group read begins.
-type Sample struct{ epoch, wake, lent uint64 }
+type Sample struct{ epoch, wake, lent, slept uint64 }
 
 // Sample is taken under the ledger's lock before reading a VM's group.
 func (l *Ledger) Sample(e *Entry) Sample {
@@ -820,7 +932,7 @@ func (l *Ledger) Sample(e *Entry) Sample {
 		// A read begun during deflation can already include the memory.
 		lent = 0
 	}
-	return Sample{epoch: e.epoch, wake: e.wake, lent: lent}
+	return Sample{epoch: e.epoch, wake: e.wake, lent: lent, slept: e.slept}
 }
 
 // Read records a reading made under the ledger's lock.
@@ -844,6 +956,9 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 // at the VM's Drop, the rest of its VMM's last. So a person's counters of
 // a VM together hold its VMM's processor time, none of it twice.
 func (l *Ledger) ReadSample(e *Entry, sample Sample, bytes uint64, lesser bool, cpu uint64, now time.Time) {
+	if e.asleep || e.Machine != nil && e.Machine.asleep || sample.slept != e.slept {
+		return // begun before it slept, of a group that is gone
+	}
 	var gap time.Duration
 	if !e.readAt.IsZero() {
 		if since := now.Sub(e.readAt); since > 0 && since <= ReadingGap {
@@ -983,6 +1098,7 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 		in := l.inFloor()
 		switch {
 		case l.fillsFloor(e, in) && l.work >= FloorBytes:
+		case e.vm && e.asleep && e.refill > 0:
 		case blocked || !l.fitsWork(e, in, now):
 			blocked = true
 			kept = append(kept, e)
@@ -991,7 +1107,11 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 			kept = append(kept, e)
 			continue
 		}
-		l.admit(e, now)
+		if e.vm && e.asleep {
+			l.reserve(e, now)
+		} else {
+			l.admit(e, now)
+		}
 		ev.Admitted = append(ev.Admitted, e)
 	}
 	l.waiting = kept
@@ -1007,6 +1127,9 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 	waiting := l.waiting[:0]
 	for _, e := range l.waiting {
 		if now.Sub(e.placedAt) >= RoomWait {
+			if e.asleep {
+				e.wakes = false // it sleeps on
+			}
 			ev.Refused = append(ev.Refused, Refusal{Entry: e, Held: l.held(e, in, now)})
 			continue
 		}
@@ -1069,11 +1192,11 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 // idle is the work at rest that is not yet ending, longest at rest first. A
 // VM at rest is one piece of it, its waiting sessions with it: its end frees
 // what it holds at once, where a VM that goes on shows what a session left
-// only seconds later.
+// only seconds later. One asleep holds nothing, nor does what waits in it.
 func (l *Ledger) idle(in map[*Entry]bool) []*Entry {
 	var idle []*Entry
 	for _, e := range l.admitted {
-		if !e.ending && !in[e] && l.Rests(e) && (e.Machine == nil || !l.Rests(e.Machine)) {
+		if !e.ending && !in[e] && !e.asleep && l.Rests(e) && (e.Machine == nil || !e.Machine.asleep && !l.Rests(e.Machine)) {
 			idle = append(idle, e)
 		}
 	}
@@ -1083,7 +1206,8 @@ func (l *Ledger) idle(in map[*Entry]bool) []*Entry {
 
 // ask asks of idle, in its order, enough to cover short, and answers those
 // not asked before. A VM is asked only once no session is left in it: until
-// then its sessions are, each of which its role ends only if it still waits.
+// then its sessions are, each of which its role ends only if it still waits;
+// one that may sleep is asked with them in it.
 // Work that has not gone GiveWayFor after it was first asked covers nothing
 // more, so the next is asked in its place.
 func (l *Ledger) ask(idle []*Entry, short uint64, now time.Time) []*Entry {
@@ -1093,7 +1217,7 @@ func (l *Ledger) ask(idle []*Entry, short uint64, now time.Time) []*Entry {
 			break
 		}
 		of := []*Entry{e}
-		if e.vm && l.sessionsIn(e) > 0 {
+		if e.vm && !e.maySleep() && l.sessionsIn(e) > 0 {
 			of = slices.DeleteFunc(slices.Clone(l.admitted), func(o *Entry) bool { return o.Machine != e || o.ending })
 		}
 		for _, o := range append(of, e) {

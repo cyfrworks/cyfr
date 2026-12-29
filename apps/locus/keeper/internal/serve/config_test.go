@@ -112,7 +112,7 @@ func TestParseRoleRefusals(t *testing.T) {
 		"a:100:4000", "a:100:4000:p:private:kept:x", "A:100:4000:p", "a_b:100:4000:p", "log:100:4000:p", "1a:100:4000:p",
 		"a:0:4000:p", "a:-1:4000:p", "a:4294967295:4000:p", "a:x:4000:p", "a:100:0:p", "a:100:65536:p", "a:100:04000:p",
 		"a:100:4000:", "a:100:4000:p:kept:private", "a:100:4000:p:private:private", "a:100:4000:p:kept:kept", "a:100:4000:p:shared",
-		"keeper:100:4000:p", "rest:100:4000:p", "core:100:4000:p", "service:100:4000:p", "a:100:4000:p:floor:kept", "a:100:4000:p:floor:floor", "a:100:4000:p:floor:private",
+		"keeper:100:4000:p", "rest:100:4000:p", "core:100:4000:p", "service:100:4000:p", "checkpoint:100:4000:p", "a:100:4000:p:floor:kept", "a:100:4000:p:floor:floor", "a:100:4000:p:floor:private",
 		"a:100:4000:p:private:kept:floor:x", "a:100:4000:p:kept:floor", "a:100:4000:p:private:kept:floor",
 	} {
 		if r, err := ParseRole(value); err == nil {
@@ -410,6 +410,31 @@ func TestPoolMemoryReadsTwoCountsOfBytes(t *testing.T) {
 			if _, _, err := PoolMemory([]string{name + "=" + bad}); err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), strconv.Quote(bad)) {
 				t.Errorf("%s=%q: %v", name, bad, err)
 			}
+		}
+	}
+}
+
+// The checkpoint volume's folder is an absolute path in its one form that no
+// space is given a part of, absent or empty none; anything else refuses the boot
+// by the variable's name.
+func TestCheckpointDirIsAFolderNoSpaceSees(t *testing.T) {
+	for value, want := range map[string]string{"": "", "/var/lib/cyfr-checkpoints": "/var/lib/cyfr-checkpoints", "/mnt/ck": "/mnt/ck"} {
+		if got, err := CheckpointDir([]string{"PATH=/x", CheckpointEnv + "=" + value}); err != nil || got != want {
+			t.Errorf("%q: %q, %v", value, got, err)
+		}
+	}
+	if got, err := CheckpointDir([]string{"PATH=/x"}); got != "" || err != nil {
+		t.Errorf("absent: %q, %v", got, err)
+	}
+	for _, bad := range []string{"checkpoints", "/", "/var/lib/../ck", "/var/ck/", "/opt/ck", "/usr/ck", "on"} {
+		if _, err := CheckpointDir([]string{CheckpointEnv + "=" + bad}); err == nil || !strings.Contains(err.Error(), CheckpointEnv) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	// It is the keeper's alone.
+	for _, name := range []string{"backends", "runtime", "builds"} {
+		if env := RoleEnviron([]string{CheckpointEnv + "=/var/ck"}, RoleSpec{Name: name}, "/run/x", "/run/y"); env[CheckpointEnv] != "" {
+			t.Errorf("role %s is told of it", name)
 		}
 	}
 }

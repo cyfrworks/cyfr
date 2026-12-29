@@ -30,6 +30,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/residue"
+	"github.com/cyfr/locus/keeper/internal/stage"
 	"github.com/cyfr/locus/keeper/internal/vm"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
@@ -65,6 +66,9 @@ type Config struct {
 	// is given it: its machine grows to that memory, which is the one
 	// person's, so any session of theirs may hold all its pool.
 	Memory uint64
+	// Checkpoints is the encrypted volume a person's VM left alone is saved on
+	// (package checkpoint), "" for none.
+	Checkpoints string
 }
 
 // RoleSpec is one --role: a process the keeper starts when its key is set,
@@ -100,8 +104,9 @@ func (r RoleSpec) User() string { return "locus-" + r.Name }
 
 // ParseRole parses `<name>:<uid>:<port>:<pool>[:private][:kept|:floor]`.
 // The name is a role's (cgroup.ValidRoleName) and none of `log`, whose
-// variables are every role's, `core` and `service`, whose would be the
-// pool's LOCUS_CORE_RESERVE_BYTES and LOCUS_SERVICE_BYTES; the uid is not
+// variables are every role's, `core`, `service` and `checkpoint`, whose would be
+// the keeper's LOCUS_CORE_RESERVE_BYTES, LOCUS_SERVICE_BYTES and
+// LOCUS_CHECKPOINT_DIR; the uid is not
 // root's and the port is 1..65535.
 func ParseRole(value string) (RoleSpec, error) {
 	fields := strings.Split(value, ":")
@@ -112,8 +117,8 @@ func ParseRole(value string) (RoleSpec, error) {
 		return bad("four to seven fields")
 	}
 	r := RoleSpec{Name: fields[0], Pool: fields[3]}
-	if !cgroup.ValidRoleName(r.Name) || r.Name == "log" || r.Name == "core" || r.Name == "service" {
-		return bad("its name is a lowercase letter, then lowercase letters and digits, and not log, core, service, keeper or rest")
+	if !cgroup.ValidRoleName(r.Name) || r.Name == "log" || r.Name == "core" || r.Name == "service" || r.Name == "checkpoint" {
+		return bad("its name is a lowercase letter, then lowercase letters and digits, and not log, core, service, checkpoint, keeper or rest")
 	}
 	uid, err := parseID(fields[1])
 	if err != nil || uid == 0 {
@@ -712,6 +717,27 @@ func PoolMemory(environ []string) (reserve, share uint64, err error) {
 		}
 	}
 	return reserve, share, nil
+}
+
+// CheckpointEnv names the folder the operator mounted an encrypted volume at,
+// where a person's VM left alone is saved: the keeper's alone, as its two
+// numbers are.
+const CheckpointEnv = "LOCUS_CHECKPOINT_DIR"
+
+// CheckpointDir reads it from environ: an absolute path in its one form, in a
+// folder of the container that no space is given a part of (stage.Covered);
+// absent or empty is none.
+func CheckpointDir(environ []string) (string, error) {
+	dir := ""
+	for _, kv := range environ {
+		if name, value, _ := strings.Cut(kv, "="); name == CheckpointEnv {
+			dir = value
+		}
+	}
+	if dir != "" && (filepath.Clean(dir) != dir || !stage.Covered(dir)) {
+		return "", fmt.Errorf("%s is not the path of a folder no space sees, such as /var/lib/cyfr/checkpoints", CheckpointEnv)
+	}
+	return dir, nil
 }
 
 // PoolAccounts is the set of pooled uids and gids.

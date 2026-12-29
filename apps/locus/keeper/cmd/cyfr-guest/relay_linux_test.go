@@ -101,7 +101,7 @@ func TestAClosedSpawnHalfEndsTheHostsConnection(t *testing.T) {
 	spawn, spawnInside := socketPair(t)
 	done := make(chan struct{})
 	go func() {
-		join(&vsockConn{fd: fds[1]}, spawnInside)
+		(&streams{}).carry("tok", &vsockConn{fd: fds[1]}, spawnInside)
 		close(done)
 	}()
 	if _, err := spawn.Write([]byte("the last output")); err != nil {

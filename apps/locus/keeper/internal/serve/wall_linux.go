@@ -147,6 +147,7 @@ func (s *server) giveWall() {
 		return
 	}
 	s.log.Info("each person's work runs in a separate small computer on this machine: a VM of their own, booted at their first session")
+	s.openCheckpoints()
 	s.retireDirectories()
 	// No VM runs at the start: every disk that has never held a kept home
 	// goes, one a keeper killed while retiring it left among them

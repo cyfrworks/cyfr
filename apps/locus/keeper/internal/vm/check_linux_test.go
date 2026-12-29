@@ -60,7 +60,7 @@ func control(t *testing.T, lines ...string) *Control {
 			}
 		}
 	}()
-	return &Control{conn: host, lines: protocol.NewLineReader(host)}
+	return &Control{conn: NewConn(host), lines: protocol.NewLineReader(host)}
 }
 
 func TestExpectSkipsOtherTypesAndIDs(t *testing.T) {
@@ -97,7 +97,7 @@ func TestExpectTakesTheExitOfItsOwnSpawnAlone(t *testing.T) {
 func TestALineTheGuestDoesNotTakeWholeEndsTheConnection(t *testing.T) {
 	host, guest := net.Pipe()
 	t.Cleanup(func() { _ = host.Close(); _ = guest.Close() })
-	c := &Control{conn: cut{host}, lines: protocol.NewLineReader(host)}
+	c := &Control{conn: NewConn(cut{host}), lines: protocol.NewLineReader(host)}
 	read := make(chan []byte, 1)
 	go func() {
 		all, _ := io.ReadAll(guest)
@@ -142,7 +142,7 @@ func TestExpectHoldsOneDeadlineHoweverManyLinesCome(t *testing.T) {
 			}
 		}
 	}()
-	c := &Control{conn: host, lines: protocol.NewLineReader(host)}
+	c := &Control{conn: NewConn(host), lines: protocol.NewLineReader(host)}
 	answered := make(chan error, 1)
 	began := time.Now()
 	go func() {

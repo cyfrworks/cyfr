@@ -5,6 +5,7 @@ package home
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -104,6 +105,49 @@ func CheckImage(path string, uid int) error {
 		return fmt.Errorf("%s: %w", path, ErrNotImage)
 	}
 	return nil
+}
+
+// The ext4 superblock's place in an image, and the magic number and the uuid's
+// places in it (Documentation/filesystems/ext4/super.rst).
+const (
+	superblockAt = 1024
+	magicAt      = 0x38
+	uuidAt       = 0x68
+)
+
+// ErrNoIncarnation is an image whose filesystem has no uuid to be known by.
+var ErrNoIncarnation = errors.New("the image's filesystem has no uuid")
+
+// ImageIncarnation is the uuid of the filesystem of the image at path, uid's,
+// in hex. Its bytes are read and nothing of it is mounted: what they say is the
+// guest's own to have written, and is only ever held to what was recorded.
+func ImageIncarnation(path string, uid int) (string, error) {
+	var block [uuidAt + 16]byte
+	err := AsFileIDs(uid, uid, func() error {
+		// What stands there may be a pipe, whose open would wait.
+		f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return ErrNotImage
+		}
+		_, err = f.ReadAt(block[:], superblockAt)
+		return err
+	})
+	if err != nil {
+		return "", fmt.Errorf("the incarnation of %s: %w", path, err)
+	}
+	uuid := block[uuidAt:]
+	if block[magicAt] != 0x53 || block[magicAt+1] != 0xef || bytes.Equal(uuid, make([]byte, 16)) {
+		return "", fmt.Errorf("%s: %w", path, ErrNoIncarnation)
+	}
+	return hex.EncodeToString(uuid), nil
 }
 
 // makeFilesystem runs mke2fs, started by start, as uid on the file at path,
