@@ -313,6 +313,11 @@ func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) 
 			a.VM.ID = "vm"
 			return WriteOpen(a)
 		}, ReadError{Kind: "invalid_field", Name: "vm.vm_id"}},
+		{"a VM of a process that ended first", func() ([]byte, error) {
+			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
+			a.Status = "ended"
+			return WriteOpen(a)
+		}, ReadError{Kind: "invalid_field", Name: "vm"}},
 		{"a VM past what JSON counts", func() ([]byte, error) {
 			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
 			a.VM.Checkpoint = 1 << 53

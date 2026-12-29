@@ -368,7 +368,11 @@ The session goes on only if all of this holds:
 
 Anything else ends the session, as `unattested`, and is told to its person. The next session begins its program anew, with whatever the disk has. An answer that does not come ends nothing: the session waits, is given nothing, and is asked for again. A lease that is renewed wakes no VM, and a home that hears its service again asks what each VM is (`status`) until it is told, so a session whose VM is another is over at once. No such answer spares a session being found again: its VM may sleep after it.
 
-A session that begins takes the disk as it is said to be then, except that no session begins with the disk of `opus_disks` at an earlier checkpoint than is written there. A node whose disks were put back from an older copy therefore runs nothing for the athanors whose VMs slept since that copy, and nothing here lifts that. A program outside of a VM is said nothing of and never sleeps. That is no answer for an athanor that has a place on a node, or whose programs were said to run in a VM at that start of the service: a session of which nothing is said is `unattested` then. One whose process had ended first is given nothing, and is read to its end. A session outlives neither its keeper and its service nor the opening of its home.
+A session that begins takes the disk as it is said to be then, except that no session begins with the disk of `opus_disks` at an earlier checkpoint than is written there. A node whose disks were put back from an older copy therefore runs nothing for the athanors whose VMs slept since that copy, and nothing here lifts that. A program outside of a VM is said nothing of and never sleeps. That is no answer for an athanor that has a place on a node, or whose programs were said to run in a VM at that start of the service: a session of which nothing is said is `unattested` then.
+
+A process may have ended before anything was said of its VM (`ended`). Of a brain, a server of tools, or a browser nothing is heard then: its session is over before it is spoken with, as `unattested`, or as the program's own end where its athanor's programs are not known to run in a VM. A terminal is given nothing, and shows what was left, which is asked for without waiting and is at most the 8 MiB a service keeps. If it has more, or five times neither more nor its end, it is `unattested` too.
+
+A session outlives neither its keeper and its service nor the opening of its home.
 
 ## 5. Security rules
 

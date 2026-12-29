@@ -115,7 +115,7 @@ async fn a_brain_whose_machine_is_another_is_begun_anew() {
         ("nothing is said of it", false, |home| {
             home.backends.hides_vms(false);
         }),
-        ("it is said to have ended", true, |home| {
+        ("it is said to have ended", false, |home| {
             home.backends.hides_vms(true);
         }),
         ("somebody else says so", false, |home| {
@@ -133,13 +133,7 @@ async fn a_brain_whose_machine_is_another_is_begun_anew() {
         let process = home.backends.running().remove(0).0;
         let told = home.backends.told(&process);
         change(&home);
-        if why == "it is said to have ended" {
-            // Whatever begins there is given nothing either.
-            let turn = home.turn(2, 1);
-            let refused = home.thinks(&turn, going_on("session-1", &[])).await;
-            assert_eq!(refused.err().unwrap().reason.as_str(), "session_ended");
-            assert_eq!(brain.heard("start").len(), 1, "{why}");
-        } else if begins {
+        if begins {
             home.does_a_turn(2).await;
             assert_eq!(brain.heard("start").len(), 2, "{why}");
         } else {

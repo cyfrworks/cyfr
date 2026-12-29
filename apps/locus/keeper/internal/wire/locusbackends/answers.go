@@ -421,6 +421,9 @@ func WriteOpen(a OpenAnswer) ([]byte, error) {
 	c.wantOneOf(a.Status, sessionStatuses, "status")
 	c.sessionID(a.Session)
 	m := map[string]any{"status": a.Status, "session": a.Session, "resumed": a.Resumed}
+	if a.Status == "ended" && a.VM != nil {
+		c.fail("invalid_field", "vm") // it had ended before anything was said of one
+	}
 	c.vm(m, a.VM, "")
 	return c.write(m, "session", MaxSessionBytes)
 }

@@ -46,6 +46,8 @@ pub const MAX_HEALTH_BYTES: usize = 4096;
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 /// The most bytes of one input to a terminal, and of one chunk from it.
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024;
+/// What the service keeps of what one process wrote.
+pub const MAX_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 /// The most rows, and the most columns, of a terminal.
 pub const MAX_PTY_SIZE: u64 = 1_000;
 /// The longest a reader waits for something to read.

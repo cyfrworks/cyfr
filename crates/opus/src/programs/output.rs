@@ -25,12 +25,16 @@ use crate::core::session::Over;
 use crate::locus::backends::answer::{Ended, Reading};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::Mode;
-use crate::locus::backends::{Code, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
+use crate::locus::backends::{Code, MAX_BUFFER_BYTES, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
 use crate::places::{SESSION_WAITS, Use};
 
 /// How long the service is asked again that says nothing, and how often.
 const RETRIES: u32 = 60;
 const RETRY_EVERY: Duration = Duration::from_secs(1);
+/// How often a process that is said to have ended may have neither its end nor
+/// anything more to show. A service that has no room for an answer just now says so
+/// too, and is asked again.
+const NOTHING_LEFT: u32 = 5;
 /// How often in a row a mask is begun anew that came to nothing.
 const MASKS: u32 = 3;
 /// The most bytes of one piece of what a terminal shows, as `program.output`
@@ -51,6 +55,10 @@ pub(super) enum Next {
 #[derive(Default)]
 struct Came {
     after: u64,
+    /// How much came of a process that is said to have ended, and how often
+    /// nothing did.
+    left: usize,
+    nothing: u32,
     next: VecDeque<Next>,
 }
 
@@ -122,11 +130,18 @@ impl Pulls {
         let backends = locus.backends().map_err(|_| None)?;
         let asked = self.live.asked().ok_or(None)?;
         let of = &asked.owner.of;
-        let wait = MAX_RECV_WAIT_MS;
+        // One that is said to have ended writes nothing more: what there is of it
+        // is there now.
+        let has_ended = self.opus.held.resumes.has_ended(self.live.id);
+        let wait = if has_ended { 0 } else { MAX_RECV_WAIT_MS };
         match super::rows::mode(self.live.way) {
             Mode::Terminal => {
                 let reading = backends.output(of, &named, after, wait).await;
-                self.comes(after, reading.map_err(undone)?, |bytes| bytes);
+                let reading = reading.map_err(undone)?;
+                if has_ended {
+                    self.is_what_was_left(&reading)?;
+                }
+                self.comes(after, reading, |bytes| bytes);
             }
             Mode::Run => {
                 let reading = backends.recv(of, &named, after, wait).await;
@@ -138,6 +153,23 @@ impl Pulls {
             }
         }
         Ok(())
+    }
+
+    /// Refuses a `reading` that is of no process which had ended before it was
+    /// asked for. Such a one has its end to tell, or some of what the service kept
+    /// of it, of which there is so much at the most.
+    fn is_what_was_left(&self, reading: &Reading<Vec<u8>>) -> Result<(), Option<Over>> {
+        let bytes: usize = reading.entries.iter().map(|it| it.of.len()).sum();
+        let mut came = lock(&self.came);
+        came.left += bytes;
+        if came.left > MAX_BUFFER_BYTES {
+            return Err(Some(Over::UNATTESTED));
+        }
+        if bytes > 0 || reading.ended.is_some() {
+            return Ok(());
+        }
+        came.nothing += 1;
+        Err((came.nothing >= NOTHING_LEFT).then_some(Over::UNATTESTED))
     }
 
     fn comes<T>(&self, after: u64, reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {

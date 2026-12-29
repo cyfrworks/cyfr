@@ -8,11 +8,11 @@ use std::collections::VecDeque;
 
 use prima::mask::Forms;
 
+pub(crate) use crate::locus::backends::MAX_BUFFER_BYTES;
 use crate::locus::backends::answer::Entry;
 use crate::locus::backends::message::Mode;
 use crate::locus::backends::{MAX_CHUNK_BYTES, MAX_LINE_BYTES};
 
-pub(crate) const MAX_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_BUFFER_LINES: usize = 65_536;
 /// What a line or a chunk is charged beside its bytes.
 pub(crate) const LINE_CHARGE_BYTES: usize = 32;

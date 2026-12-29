@@ -45,6 +45,7 @@ use crate::locus::backends::client::{Asked as Answer, Backends, Controller, Undo
 use crate::locus::backends::message::{Open, Size};
 use crate::locus::backends::{Code, MAX_STATUS_OWNERS, OwnerVersion};
 use crate::locus::random;
+use crate::ops::program::Way;
 use crate::tables::OpusTables;
 
 /// What was last heard of what a session runs in.
@@ -54,7 +55,7 @@ enum Last {
     In { vm: Vm, is_unsure: bool },
     /// None, which never sleeps.
     InNone,
-    /// Nothing, since its process had ended by then.
+    /// Nothing, since its process had ended by then. Only a terminal's is read on.
     Ended,
 }
 
@@ -92,7 +93,7 @@ impl Resumes {
         )
     }
 
-    fn has_ended(&self, id: RunId) -> bool {
+    pub(super) fn has_ended(&self, id: RunId) -> bool {
         matches!(lock(&self.all).get(&id), Some(Last::Ended))
     }
 
@@ -102,10 +103,12 @@ impl Resumes {
         }
     }
 
-    /// The machine of the session `id` is as `now` says. It is as unsure as it was
-    /// whether its process is found there.
+    /// The machine of the session `id` is as `now` says, unless something later was
+    /// heard of it. It is as unsure as it was whether its process is found there.
     fn hears(&self, id: RunId, now: Vm) {
-        if let Some(Last::In { vm, .. }) = lock(&self.all).get_mut(&id) {
+        if let Some(Last::In { vm, .. }) = lock(&self.all).get_mut(&id)
+            && now.checkpoint > vm.checkpoint
+        {
             *vm = now;
         }
     }
@@ -233,11 +236,19 @@ impl Opus {
         let resumes = &self.held.resumes;
         let said = match opened.vm {
             Some(said) => said,
-            None if opened.is_over => {
+            // What a command printed before it ended is there to be shown at its
+            // terminal, and is asked for no longer than it can be there.
+            None if opened.is_over && live.way == Way::Terminal => {
                 resumes.is(live.id, Last::Ended);
                 return Ok(());
             }
             None if self.is_in_one(of) => return Err(self.is_unattested(live).await),
+            // Nothing is heard of what was to be spoken with either: whatever it
+            // says after its end is nobody's word.
+            None if opened.is_over => {
+                self.ends(live, Over::exited(None)).await;
+                return Err(over(live.over()));
+            }
             None => {
                 resumes.is(live.id, Last::InNone);
                 return Ok(());
@@ -476,6 +487,9 @@ mod tests {
         resumes.doubts(id);
         resumes.hears(id, vm('a', 2, '1'));
         assert!(resumes.is_unsure(id));
+        assert_eq!(resumes.vm(id), Some(vm('a', 2, '1')));
+        // One that comes late takes nothing back.
+        resumes.hears(id, vm('a', 1, '1'));
         assert_eq!(resumes.vm(id), Some(vm('a', 2, '1')));
         resumes.is(id, last(false));
         assert!(!resumes.is_unsure(id));

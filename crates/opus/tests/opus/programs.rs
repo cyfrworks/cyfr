@@ -16,6 +16,8 @@ mod crash;
 mod definitions;
 #[path = "programs/dropped.rs"]
 mod dropped;
+#[path = "programs/ended.rs"]
+mod ended;
 #[path = "programs/homes.rs"]
 mod homes;
 #[path = "programs/keys.rs"]

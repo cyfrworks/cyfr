@@ -493,11 +493,16 @@ impl Answer for Opened {
             "ended" => Some(true),
             _ => None,
         })?;
+        let vm = Attested::may(fields)?;
+        // Of one that ended first nothing was said.
+        if is_over && vm.is_some() {
+            return Err(Unread::new(Why::InvalidField, "vm"));
+        }
         Ok(Self {
             session: fields.field("session", session_name)?,
             resumed: fields.field("resumed", Value::as_bool)?,
             is_over,
-            vm: Attested::may(fields)?,
+            vm,
         })
     }
 }

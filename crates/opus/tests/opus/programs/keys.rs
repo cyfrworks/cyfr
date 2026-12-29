@@ -103,7 +103,7 @@ pub(super) struct Keyed {
 impl Keyed {
     /// A home whose person keeps the key, which may never be shown to code,
     /// and signed for a program that asks with it.
-    async fn new(
+    pub(super) async fn new(
         to: Destination,
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> Self {
@@ -209,6 +209,11 @@ impl Keyed {
         let _ = custody.answers_with(Ok(answers(200)), vec![body.to_vec()]);
     }
 
+    /// Whether the teller was asked for anything.
+    pub(super) fn has_asked(&self) -> bool {
+        !self.custody.asked().is_empty()
+    }
+
     /// Why the first request to end came to nothing, or none where its answer
     /// was whole.
     pub(super) async fn why(&self) -> Option<String> {
@@ -217,7 +222,7 @@ impl Keyed {
     }
 }
 
-fn anywhere() -> Destination {
+pub(super) fn anywhere() -> Destination {
     Destination {
         methods: vec![Method::Get, Method::Post],
         ..destination()
