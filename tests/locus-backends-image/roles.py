@@ -145,15 +145,11 @@ class RolesStack(Stack):
     published."""
 
     def __init__(self, project, image, plane):
-        super().__init__(project, image)
+        super().__init__(project, image, homes={plane.home: plane.root.hex()})
         self.plane = plane
         self.builds_key = secrets.token_hex(32)
-        self.folder = None
 
     def up(self):
-        if self.folder is None:
-            self.folder = imagesuite.LocusFolder(self.image, self.project)
-            self.folder.knows(self.plane.home, self.plane.root.hex())
         super().up()
         public = eventually(self.folder.public, "Locus to say who it is", timeout_s=60)
         self.plane.join(self.port("runtime").removeprefix("http://"), public)
@@ -164,12 +160,6 @@ class RolesStack(Stack):
             "CYFR_LOCUS_BUILDS_KEY": self.builds_key,
             **extra,
         })
-
-    def compose(self, *args, check=True, env=None):
-        files = [self.base_compose, os.path.join(HERE, "compose.backends.yml"),
-                 os.path.join(HERE, "compose.roles.yml")]
-        return run("docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
-                   *[arg for file in files for arg in ("-f", file)], *args, env=env or self.env(), check=check)
 
     def port(self, role):
         return "http://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]

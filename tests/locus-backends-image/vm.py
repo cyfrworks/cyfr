@@ -148,6 +148,11 @@ which hold nothing of the container's /probe mount.
   is resumed: the session ends, and the next boots the disk, whole. On a
   volume that is no dm-crypt device nothing is written, and the program ends
   for the other's start as with none.
+- The end of a home's credential: within 5 seconds of its file saying
+  another secret, or being gone, a VM that sleeps under it is ended and
+  nothing of it is on the volume, none started for that, and one that runs
+  has ended with its programs. Under the secret the home has now the person's
+  next session boots the disk, which is whole, what was written last on it.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -204,6 +209,7 @@ but replay and measurements, which a job of its own names, the guest checks
 first; with CASEs those alone, in order.
 """
 
+import datetime
 import hashlib
 import json
 import os
@@ -503,9 +509,9 @@ def vm_probe(name="probe", **program):
             "env": {"PROBE_SOURCE": PROBE_SOURCE}, "home": "kept", **program}
 
 
-def wall_stack(name, image, checkpoints=None):
+def wall_stack(name, image, checkpoints=None, homes=None):
     """A stack of its own that gives the wall: given the two devices, as `cyfr` writes them where the machine has them."""
-    return Stack(f"locus-backends-vm-{name}", image, devices=True, checkpoints=checkpoints)
+    return Stack(f"locus-backends-vm-{name}", image, devices=True, checkpoints=checkpoints, homes=homes)
 
 
 def up_wall(stack, work=WORK):
@@ -1656,6 +1662,81 @@ def sleeps_for_anothers_room(image):
         volume.remove()
 
 
+# The one home a service knows, whose person's work names it nowhere: a session's id says no home.
+HOME = "abcdefghijklmnop"
+
+
+def released(stack):
+    """When the keeper said each release of a VM, in seconds since the epoch, as Docker wrote it down."""
+    logs = read_output(stack.compose("logs", "--no-color", "--no-log-prefix", "--timestamps", SERVICE, check=False),
+                       "the backends service's log")
+    # Docker writes nanoseconds, of which a datetime reads microseconds.
+    return [datetime.datetime.fromisoformat(line.split(" ", 1)[0][:26] + "+00:00").timestamp()
+            for line in logs.splitlines() if RELEASED_SAID in line]
+
+
+def ends_with_its_homes_secret(image):
+    """Once the one home's file says another secret, or is gone, no VM made under the last is left within 5 seconds: one
+    that sleeps is not resumed and leaves nothing on the volume, and one that runs leaves its person's disk whole."""
+    volume = checkpoints.Volume()
+    stack = wall_stack("secret", image, checkpoints=volume.name, homes={HOME: secrets.token_hex(32)})
+    a, b = owner_of("vm-secret-a"), owner_of("vm-secret-b")
+    waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+    try:
+        # Beside the runtime, which has its floor of the pool.
+        up_wall(stack, TIGHT_WORK + imagesuite.FLOOR_BYTES)
+        c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+
+        def two(key):
+            """a's VM asleep and b's, which has its room, running: a's session and the two VMs' boots."""
+            a_boot = boot_id(c, a, key)
+            uid = disk_record(stack, a)["uid"]
+            charged_at_reading(stack, uid, "the VM to be charged its reading")
+            session = c.mcp(a, "probe", key=key, home_id=row_of(a)).session
+            expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+            b_boot = boot_id(c, b, key)
+            expect(list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and len(saved_files(stack)) == 4
+                   and disk_record(stack, a).get("resumable") is True, "one VM sleeps and the other runs",
+                   [vmms(stack), saved_files(stack)])
+            return session, a_boot, b_boot
+
+        def over(session, change, what):
+            """Every VM gone within 5 seconds of `change`, by the machine's own clock, and nothing left to resume: from when
+            the folder of the homes' files last changed until the keeper said the last of the VMs released."""
+            said = len(released(stack))
+            change()
+            eventually(lambda: len(released(stack)) == said + 2, f"both VMs to be over once {what}", timeout_s=30)
+            changed = answer_of(stack.observe(f"stat -c %.Y {imagesuite.LocusFolder.PATH}/homes"), "when the homes' files changed")
+            took = released(stack)[-1] - float(changed)
+            expect(0 < took <= 5, f"they are over within 5 s of when {what}", took)
+            expect(not vmms(stack) and not saved_files(stack), "no VMM is left, nor anything on the volume",
+                   [vmms(stack), saved_files(stack)])
+            expect(not disk_record(stack, a).get("resumable") and AWAKE_SAID not in stack.logs(), "the one asleep was not resumed",
+                   stack.logs()[-2000:])
+            expect(ended(c, a, session), "its session is over")
+            return took
+
+        session, a_boot, b_boot = two("k")
+        # Not synced: it is on the disk only where the VM was asked to end.
+        expect(sh(c, b, "echo last > last")["status"] == 0, "the running VM's program writes a file")
+        rotated = over(session, lambda: stack.folder.knows(HOME, secrets.token_hex(32)), "the home's file says another secret")
+        # One after the other: the pool holds one VM at work.
+        a_new = boot_id(c, a, "k2")
+        closed(c, a, "k2")
+        b_new = boot_id(c, b, "k2")
+        expect(not {a_boot, b_boot} & {a_new, b_new}, "the next sessions boot VMs of their own", [a_boot, b_boot, a_new, b_new])
+        expect(sh(c, b, "cat last", "k2")["stdout"].splitlines() == ["last"], "the disk of the one that ran is whole")
+        closed(c, b, "k2")
+
+        session, _, _ = two("k3")
+        gone = over(session, lambda: stack.folder.forgets(HOME), "the home's file is gone")
+        print(f"a VM asleep and one that ran were over {rotated:.2f} s after their home's file said another secret, and "
+              f"{gone:.2f} s after it was gone", flush=True)
+    finally:
+        stack.down()
+        volume.remove()
+
+
 def unencrypted_saves_nothing(image):
     """Given a volume the kernel does not encrypt, the keeper says so and writes nothing there: a VM left alone runs on."""
     plain = f"{PROJECT_PREFIX}checkpoints-plain-{secrets.token_hex(4)}"
@@ -2340,7 +2421,8 @@ def measurements(image):
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
-         cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room, unencrypted_saves_nothing,
+         cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room,
+         ends_with_its_homes_secret, unencrypted_saves_nothing,
          two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
          keeper_lost, keeper_stopped, measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}

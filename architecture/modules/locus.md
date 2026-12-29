@@ -118,4 +118,5 @@ A session that ends with its VM exits by `SIGKILL` with no memory cause. The rea
 | The ledger's reservations | `internal/admission/sleep_test.go` |
 | A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
 | The same for another's room, and a tampered checkpoint refused | `tests/locus-backends-image/vm.py sleeps_for_anothers_room` |
+| A real VM asleep and one that runs, over within 5 seconds of the credential's end, the disk whole | `tests/locus-backends-image/vm.py ends_with_its_homes_secret` |
 | A volume that is not encrypted | `tests/locus-backends-image/vm.py unencrypted_saves_nothing` |

@@ -1005,8 +1005,13 @@ LIVE = """live() { s=$(sed 's/.*) //;s/ .*//' "$1/stat" 2>/dev/null); [ "$s" != 
 
 
 class Stack(imagesuite.Stack):
-    def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False, checkpoints=None):
+    def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False, checkpoints=None,
+                 homes=None):
         super().__init__(project)
+        # The homes the service knows from its first `up` on, each by its secret (compose.roles.yml): their files are in
+        # `folder`, which a suite changes as it goes. None for a service that has no homes' folder and starts no runtime.
+        self.homes = homes
+        self.folder = None
         # The Docker volume the service is given for the VMs it saves
         # (compose.checkpoints.yml), none for a service that saves none.
         self.checkpoints = checkpoints
@@ -1061,6 +1066,8 @@ class Stack(imagesuite.Stack):
             files.append(os.path.join(HERE, "compose.names.yml"))
         if self.checkpoints:
             files.append(os.path.join(HERE, "compose.checkpoints.yml"))
+        if self.homes:
+            files.append(os.path.join(HERE, "compose.roles.yml"))
         return run(
             "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
             *[arg for file in files for arg in ("-f", file)], *args,
@@ -1077,6 +1084,10 @@ class Stack(imagesuite.Stack):
         """
         self.pool = pool or f"{POOL_FIRST}-{POOL_LAST}"
         self.pool_settings = imagesuite.work_settings(self.image, work_bytes) if work_bytes else {}
+        if self.homes and self.folder is None:
+            self.folder = imagesuite.LocusFolder(self.image, self.project)
+            for home, secret in self.homes.items():
+                self.folder.knows(home, secret)
         self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
                      *(["name-listener"] if self.names else []))
         self.container = self.compose("ps", "--quiet", SERVICE).stdout.strip()
