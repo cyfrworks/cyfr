@@ -22,7 +22,10 @@ type Description struct {
 	Seed      string    `json:"seed,omitempty"`
 	Locus     *Locus    `json:"locus,omitempty"`
 	Replica   *Replica  `json:"replica,omitempty"`
-	Limits    *Limits   `json:"limits,omitempty"`
+	// Witness is the socket that the home is told at how far it had come, and says
+	// that it has come further (contracts/vectors/witness_wire.json).
+	Witness string  `json:"witness"`
+	Limits  *Limits `json:"limits,omitempty"`
 }
 
 // Listeners are the ways into a home, of which a hosted one has one.
@@ -73,10 +76,11 @@ func (Secret) String() string   { return "[secret]" }
 func (Secret) GoString() string { return "[secret]" }
 
 // Hosted is the least a hosted home is told: who it is, the one name it has,
-// its folder, its teller's socket and the account directory's address.
-func Hosted(id, host, folder, teller, directory string) Description {
+// its folder, its teller's and its witness's sockets and the account directory's
+// address.
+func Hosted(id, host, folder, teller, witness, directory string) Description {
 	return Description{
-		Version: Version, HomeID: id, Folder: folder, Teller: teller, Directory: directory,
+		Version: Version, HomeID: id, Folder: folder, Teller: teller, Witness: witness, Directory: directory,
 		Listeners: Listeners{Home: Listener{FD: ListenerFD, Hosts: [1]string{host}}},
 		StatusFD:  StatusFD,
 	}

@@ -13,6 +13,7 @@
 //	/work, /rest[?next_wake=MS]  it is at work until it rests, and is due then
 //	/hold?ms=N                   after a while
 //	/end?why=WHY                 nothing: it ends as the contract has WHY
+//	/reduce                      once something was taken away, and its witness has that
 //	/shout                       nothing, and to its output its caller's body
 //	/teller                      what its teller says of itself too
 //	an upgrade                   what it is sent, and a tally after its end
@@ -35,6 +36,7 @@
 //	child    it leaves a process of its group that holds its status pipe
 //	heir     it leaves one of no group of its own, which is in `heir`
 //	uncopied it is kept in object storage as well, and no copy of it comes there
+//	unshipped  nor does it come there what was taken away since it opened
 package fakehome
 
 import (
@@ -63,6 +65,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
 // Answer is what the fake home says it is, and what it was sent.
@@ -71,7 +74,9 @@ type Answer struct {
 	PID        int
 	Activation string
 	Generation int64
-	UID, GID   int
+	// Authority is how often something was taken away in it.
+	Authority int64
+	UID, GID  int
 	// Session and Group are its session's number and its process group's.
 	Session, Group int
 	Groups         []int
@@ -108,13 +113,19 @@ type home struct {
 	activation string
 	generation int64
 	server     http.Server
+	// known is how far its witness had it as it began, last the last opening there
+	// was, and claim how it is claimed in object storage, if it is.
+	known store.Mark
+	last  int64
+	claim *claimed
 
-	mu     sync.Mutex
-	open   int  // connections
-	works  bool // by itself
-	idle   bool // is what it said last
-	silent bool // it says nothing any more
-	due    *int64
+	mu        sync.Mutex
+	authority int64
+	open      int  // connections
+	works     bool // by itself
+	idle      bool // is what it said last
+	silent    bool // it says nothing any more
+	due       *int64
 }
 
 // Main is the fake home, or its teller, where this process was started as
@@ -196,16 +207,20 @@ func (h *home) run() (why string, err error) {
 	if _, err := asks(h.told.Teller, 0, tellerWithin); err != nil {
 		return "teller_absent", err
 	}
+	if h.known, err = h.witnessed(nil); err != nil {
+		return unwitnessed(err), err
+	}
 	held, err := locks(h.told.Folder)
 	if err != nil {
 		return "held", err
 	}
 	defer held.Close()
-	var claim *claimed
 	if h.told.Replica != nil {
-		if claim, why, err = h.claims(); err != nil {
+		if h.claim, why, err = h.claims(); err != nil {
 			return why, err
 		}
+	} else if err := h.comes(nil); err != nil {
+		return "rolled_back", err
 	}
 	switch h.fault {
 	case "end-claimed":
@@ -218,7 +233,7 @@ func (h *home) run() (why string, err error) {
 			return "supervisor_gone", nil
 		}
 	}
-	if err := h.opens(claim); err != nil {
+	if err := h.opens(); err != nil {
 		return "corrupt", err
 	}
 	if _, err := asks(h.told.Teller, h.generation, tellerWithin); err != nil {
@@ -227,6 +242,10 @@ func (h *home) run() (why string, err error) {
 	// A restore that was declared is run by this opening.
 	if err := os.Remove(filepath.Join(h.told.Folder, declaredFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "corrupt", err
+	}
+	// Before anybody is let in.
+	if _, err := h.witnessed(&store.Mark{Generation: h.generation, AuthorityRev: h.authority}); err != nil {
+		return unwitnessed(err), err
 	}
 	given := os.NewFile(uintptr(h.told.ListenerFD), "listener")
 	listener, err := net.FileListener(given)
@@ -253,8 +272,8 @@ func (h *home) run() (why string, err error) {
 		signal.Ignore(unix.SIGTERM)
 	}
 	// It is at work until a copy of it is there.
-	if claim != nil && h.fault != "uncopied" {
-		due, err := claim.copies()
+	if h.claim != nil && h.fault != "uncopied" {
+		due, err := h.claim.copies(h.authority)
 		if err != nil {
 			return "unshipped", err
 		}
@@ -273,8 +292,8 @@ func (h *home) run() (why string, err error) {
 	within, done := context.WithTimeout(context.Background(), drainWithin)
 	defer done()
 	_ = h.server.Shutdown(within)
-	if claim != nil {
-		if err := claim.writes(func(claim *replica.Claim) { claim.Open = false }); err != nil {
+	if h.claim != nil {
+		if err := h.claim.writes(func(claim *replica.Claim) { claim.Open = false }); err != nil {
 			return "unshipped", err
 		}
 	}
@@ -394,6 +413,9 @@ func (h *home) reads(pipe *os.File) error {
 	if !h.told.Opens {
 		return errors.New("its blobs are where no home of this release has them")
 	}
+	if h.told.Witness == "" {
+		return errors.New("it is told of no witness, which every home of a hosting node has")
+	}
 	return ownFolder(h.told.Folder)
 }
 
@@ -449,17 +471,13 @@ func letIn(uid, home int) bool { return uid == 0 || uid == home }
 
 // opens begins the home's next generation, one more than its last, or the one it
 // is claimed for.
-func (h *home) opens(claim *claimed) error {
-	path := filepath.Join(h.told.Folder, "generation")
-	var err error
-	if h.generation, err = counts(path); err != nil {
-		return err
+func (h *home) opens() error {
+	if h.generation = h.last + 1; h.claim != nil {
+		h.generation = h.claim.claim.Generation
 	}
-	if claim != nil {
-		h.generation = claim.claim.Generation
-		if err := os.WriteFile(path, []byte(strconv.FormatInt(h.generation, 10)), 0o600); err != nil {
-			return err
-		}
+	if err := errors.Join(writesNumber(filepath.Join(h.told.Folder, generationFile), h.generation),
+		writesNumber(filepath.Join(h.told.Folder, authorityFile), h.authority)); err != nil {
+		return err
 	}
 	random, err := os.ReadFile("/proc/sys/kernel/random/uuid")
 	if err != nil {
@@ -584,6 +602,10 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.due = &due
 			}
 		})
+	case r.URL.Path == "/reduce":
+		if err := h.reduces(); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		}
 	case r.URL.Path == "/shout":
 		text, _ := io.ReadAll(r.Body)
 		_, _ = os.Stdout.Write(text)
@@ -617,9 +639,12 @@ func (h *home) answer(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/teller" {
 		beside, _ = asks(h.told.Teller, h.generation, tellerWithin)
 	}
+	h.mu.Lock()
+	authority := h.authority
+	h.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(Answer{
-		Home: h.told.HomeID, PID: os.Getpid(), Activation: h.activation, Generation: h.generation,
+		Home: h.told.HomeID, PID: os.Getpid(), Activation: h.activation, Generation: h.generation, Authority: authority,
 		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: status(), Locus: h.told.Locus, Builds: h.told.Builds, Backends: h.told.Backends, Teller: beside,
 		Method: r.Method, Host: r.Host, URI: r.RequestURI, Header: r.Header, Body: string(body),
 	})

@@ -4,6 +4,7 @@
 package standby
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -364,7 +365,14 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 		return err
 	}
 	e.Log.Warn("a home is taken over from the node that has it", "standby", row.ID, "home", row.Home, "primary", row.Primary)
-	return e.opens(ctx, t, row, version)
+	e.shuts(t, "")
+	if err := e.opens(ctx, t, row, version); err != nil {
+		if e.ctx.Err() == nil {
+			e.shuts(t, letters.Printed(err.Error()))
+		}
+		return err
+	}
+	return nil
 }
 
 // Listed is a standby as its operator is told of it.
@@ -388,7 +396,7 @@ func (e *Standbys) List() ([]Listed, error) {
 	for i, one := range all {
 		// By the state that was read, which may be another by now.
 		if t := e.under[one.ID]; t != nil {
-			all[i].Stood, all[i].Why = t.watch.stood(), t.why
+			all[i].Stood, all[i].Why = t.watch.stood(), cmp.Or(t.why, t.shut)
 		} else if one.State.Finished() {
 			all[i].Why = e.lately[one.ID]
 		}

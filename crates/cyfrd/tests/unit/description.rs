@@ -237,6 +237,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         "trusted_proxies",
         "version",
         "whatsapp_api",
+        "witness",
     ];
     assert!(told_of.into_iter().eq(members));
 

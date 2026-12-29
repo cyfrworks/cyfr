@@ -29,6 +29,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	witnesses "github.com/cyfrworks/cyfr/enterprise/internal/witness"
 )
 
 // These tests are of nodes as they are, each with a hosting root, its hostd.db,
@@ -81,8 +82,10 @@ type side struct {
 	key  *identity.Key
 	host homes.Host
 	rows *store.Store
-	log  *hosttest.Log
-	time *clock
+	// witness is its rollback witness, each time that it starts another.
+	witness *witnesses.Witness
+	log     *hosttest.Log
+	time    *clock
 	// change is how it is another than the usual, each time it starts.
 	change func(*homes.Config, *Config)
 	// wraps has something be done as its homes are asked, or is nil.
@@ -128,11 +131,13 @@ func (s *side) starts() {
 	if err != nil {
 		s.Fatal(err)
 	}
+	s.witness = &witnesses.Witness{Rows: rows, Log: log}
+	s.host.Witness = s.witness
 	config := homes.Config{
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
 	}
-	stands := Config{Key: s.key, Rows: rows, Group: s.host.Group.(*replica.Group), Log: log, Looks: 10 * time.Millisecond, Now: s.time.now}
+	stands := Config{Key: s.key, Rows: rows, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Looks: 10 * time.Millisecond, Now: s.time.now}
 	if s.change != nil {
 		s.change(&config, &stands)
 	}

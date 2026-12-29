@@ -35,6 +35,16 @@ const (
 	Removed  State = "removed"
 )
 
+// Mark is how far a home has come, which neither number of ever goes down: how
+// often it was opened, and how many of its commits took authority away. It says
+// neither what was done nor whose it was.
+type Mark struct{ Generation, AuthorityRev int64 }
+
+// Covers is whether the mark is as far as the other in both.
+func (m Mark) Covers(other Mark) bool {
+	return m.Generation >= other.Generation && m.AuthorityRev >= other.AuthorityRev
+}
+
 // Home is one row.
 type Home struct {
 	ID string
@@ -51,8 +61,8 @@ type Home struct {
 	NextWake sql.Null[int64]
 	// Activation is the id of the home's last opening, empty before one.
 	Activation string
-	// Generation is the highest the home is known to have held.
-	Generation int64
+	// Mark is the furthest that the home is known to have come.
+	Mark
 	// Reported is a home that ended in a way its operator has to see to, and
 	// that nobody else opens.
 	Reported bool
@@ -70,13 +80,12 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 5
+const layout = 6
 
-// node_id and witness_authority_rev are written by nothing yet: they are of
-// a node that is one of several, and of the rollback witness. A home is in one
-// transfer at a time and has one node stand by for it, which one_transfer and
-// one_standby hold whoever writes the rows. A node
-// has a row once its operator trusts it, and by nothing it says itself.
+// node_id is written by nothing yet: it is of a node that is one of several. A
+// home is in one transfer at a time and has one node stand by for it, which
+// one_transfer and one_standby hold whoever writes the rows. A node has a row once
+// its operator trusts it, and by nothing it says itself.
 const schema = `
 CREATE TABLE homes (
 	id TEXT PRIMARY KEY CHECK (length(id) = 16),
@@ -92,8 +101,8 @@ CREATE TABLE homes (
 	declared INTEGER NOT NULL DEFAULT 0 CHECK (declared IN (0, 1)),
 	replicated INTEGER NOT NULL DEFAULT 0 CHECK (replicated IN (0, 1)),
 	node_id TEXT,
-	witness_generation INTEGER NOT NULL DEFAULT 0,
-	witness_authority_rev INTEGER NOT NULL DEFAULT 0
+	witness_generation INTEGER NOT NULL DEFAULT 0 CHECK (witness_generation >= 0),
+	witness_authority_rev INTEGER NOT NULL DEFAULT 0 CHECK (witness_authority_rev >= 0)
 ) STRICT;
 CREATE TABLE users (
 	one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -146,11 +155,12 @@ CREATE TABLE standbys (
 	now_revision TEXT NOT NULL DEFAULT '',
 	covers_generation INTEGER NOT NULL DEFAULT 0,
 	seq INTEGER NOT NULL DEFAULT 0,
+	witness_seq INTEGER NOT NULL DEFAULT 0 CHECK (witness_seq >= 0),
 	pinned_version TEXT NOT NULL DEFAULT '' CHECK ((state = 'taking') = (pinned_version <> '')),
 	started_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX one_standby ON standbys (home_id) WHERE state NOT IN ('taken', 'cleared');
-PRAGMA user_version = 5;`
+PRAGMA user_version = 6;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
@@ -317,7 +327,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated,
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, replicated,
 		coalesce((SELECT standby_node FROM standbys WHERE home_id = homes.id AND standbys.state IN ('naming', 'named')), '')
 		FROM homes ORDER BY rowid`)
 	if err != nil {
@@ -327,7 +337,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Declared, &h.Replicated, &h.Standby); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.AuthorityRev, &h.Reported, &h.Leased, &h.Declared, &h.Replicated, &h.Standby); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -335,9 +345,26 @@ func (s *Store) Homes() ([]Home, error) {
 	return homes, rows.Err()
 }
 
-// Generation is the highest a home is known to have held.
-func (s *Store) Generation(id string) (generation int64, err error) {
-	return generation, s.db.QueryRow("SELECT witness_generation FROM homes WHERE id = ?", id).Scan(&generation)
+// Witnessed is the furthest that a home is known to have come.
+func (s *Store) Witnessed(id string) (is Mark, err error) {
+	return is, s.db.QueryRow("SELECT witness_generation, witness_authority_rev FROM homes WHERE id = ?", id).Scan(&is.Generation, &is.AuthorityRev)
+}
+
+// Witness writes down how far a home has come, and is the furthest that is known
+// then: of each number the greater of the one that is told and the one there was,
+// both of which are on the disk once this is answered.
+func (s *Store) Witness(id string, told Mark) (is Mark, err error) {
+	err = s.write(func(tx *sql.Tx) error {
+		return tx.QueryRow(`UPDATE homes SET witness_generation = max(witness_generation, ?), witness_authority_rev = max(witness_authority_rev, ?)
+			WHERE id = ? RETURNING witness_generation, witness_authority_rev`, told.Generation, told.AuthorityRev, id).Scan(&is.Generation, &is.AuthorityRev)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = fmt.Errorf("there is no home %s", id)
+	}
+	if err != nil {
+		return Mark{}, err
+	}
+	return is, nil
 }
 
 // LastUser is the first of the two users that were given last, whatever has
@@ -365,8 +392,8 @@ func add(tx *sql.Tx, h Home) error {
 	if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Declared, h.Replicated)
+	_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, replicated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.AuthorityRev, h.Reported, h.Leased, h.Declared, h.Replicated)
 	return err
 }
 

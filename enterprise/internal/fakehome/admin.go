@@ -70,11 +70,14 @@ func (h *home) admin() (why string, err error) {
 		return "denied", errors.New("a restore of this home is declared, and takes away what is made before the home has opened once")
 	}
 	// What is made in a home that is kept in object storage as well is of a home
-	// that is claimed, once its teller has said whether it is old. A restore is
+	// that is claimed, once its teller and its witness have said whether it is old. A restore is
 	// declared of its files as they are here.
 	if h.told.Replica != nil && os.Args[2] != "restore-declare" {
 		if _, err := asks(h.told.Teller, 0, tellerWithin); err != nil {
 			return "teller_absent", err
+		}
+		if h.known, err = h.witnessed(nil); err != nil {
+			return unwitnessed(err), err
 		}
 		claim, why, err := h.claims()
 		if err != nil {

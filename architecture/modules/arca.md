@@ -459,7 +459,7 @@ The witness depends on how the home is described:
 
 | Description | Witness |
 |---|---|
-| With `witness` | Whoever hosts the home, over `run/witness.sock`; `witness_wire.json` pins the wire. `cyfr-hostd`'s end of it, backed by its own database, is *(Not built yet)* ([enterprise.md](enterprise.md) §4.8), and it describes no home so |
+| With `witness` | Whoever hosts the home, over `run/witness.sock`; `witness_wire.json` pins the wire. `cyfr-hostd` keeps both numbers in its own database, describes every home so, and has them go ahead of a home to another node ([enterprise.md](enterprise.md) §4.8) |
 | Without | Teller's folder via `hello`. There is no off-host store to detect both folders being restored simultaneously, and the table above states that limit explicitly |
 
 ### 4.10 The claim and the log
@@ -534,7 +534,7 @@ Writing the claim never gives an unshipped commit more time, and an acknowledgme
 
 - Whoever has the home next lacks what was not acknowledged: about a second normally, at most 15 seconds. Until its first copy is whole a home cannot be had from the storage at all.
 - Whoever can read the storage reads the home's database and blobs. Vault secrets stay sealed, because their keys are Teller's.
-- A node whose disk was cloned within one opening has that node's identity and lease, and only the rollback witness will tell the two apart *(Not built yet)*.
+- A node whose disk was cloned has that node's identity, lease, and rollback witness. Only the claim tells the two apart: once one of them has written it, the other's next write of it fails.
 
 Transfer payloads and what a node must hold before accepting or taking over are specified in [enterprise.md](enterprise.md) §4.8.
 

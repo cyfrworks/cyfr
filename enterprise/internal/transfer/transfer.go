@@ -74,17 +74,24 @@ type Rows interface {
 	AddTransfer(store.Transfer) error
 	MoveTransfer(store.Transfer) error
 	Shift(t store.Transfer, from, to store.State) error
-	Generation(home string) (int64, error)
 	Trusted(node string) (ed25519.PublicKey, error)
+}
+
+// Witness is this node's rollback witness: how far each home has come, and that
+// one has come so far.
+type Witness interface {
+	Kept(home string) (store.Mark, error)
+	Keep(home string, told store.Mark) (store.Mark, error)
 }
 
 // Config is what a node's transfers are of.
 type Config struct {
-	Key   *identity.Key
-	Homes Homes
-	Rows  Rows
-	Group *replica.Group
-	Log   *slog.Logger
+	Key     *identity.Key
+	Homes   Homes
+	Rows    Rows
+	Witness Witness
+	Group   *replica.Group
+	Log     *slog.Logger
 	// Listens and Looks are how often it looks for a new transfer and at one that
 	// is under way, or nothing for the usual.
 	Listens, Looks time.Duration
@@ -298,6 +305,9 @@ func (e *Transfers) tells(ctx context.Context, t *under, kind string, body said)
 // errOther is of a key that is not the one that is written down of a transfer.
 var errOther = errors.New("the other node names another key than it did before")
 
+// errTwo is of a home that the node it leaves says two things of.
+var errTwo = errors.New("the other node says two things of how far the home had come")
+
 // sends is the next step of a transfer on the node that the home leaves.
 func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) error {
 	next := row
@@ -352,16 +362,16 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if err != nil {
 			return err
 		}
-		held, err := e.Rows.Generation(row.Home)
+		held, err := e.Witness.Kept(row.Home)
 		if err != nil {
 			return err
 		}
-		if sealed.Generation < held {
+		if sealed.Generation < held.Generation {
 			// The other node would find that out once there is no way back.
-			return fmt.Errorf("what the home's teller keeps is of opening %d, and the home was open by %d since: it was put back", sealed.Generation, held)
+			return fmt.Errorf("what the home's teller keeps is of opening %d, and the home was open by %d since: it was put back", sealed.Generation, held.Generation)
 		}
-		next.Predecessor = max(held, sealed.Generation)
-		if err := e.says(ctx, row, bundle, said{KID: row.KID, Bundle: sealed.Bundle, Generation: next.Predecessor}); err != nil {
+		next.Predecessor = sealed.Generation
+		if err := e.says(ctx, row, bundle, said{KID: row.KID, Bundle: sealed.Bundle, Generation: next.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
 			return err
 		}
 		next.State = store.TransferShipped
@@ -374,7 +384,13 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		next.State = store.TransferHandedOff
 		return e.is(t, next, e.Rows.MoveTransfer)
 	case store.TransferHandedOff:
-		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor}); err != nil {
+		// The home is closed since what its teller keeps was sent, and its witness has
+		// what it had then.
+		held, err := e.Witness.Kept(row.Home)
+		if err != nil {
+			return err
+		}
+		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
 			return err
 		}
 		has, err := e.hears(ctx, row, claimed)
@@ -519,7 +535,9 @@ func (e *Transfers) claim(ctx context.Context, row store.Transfer, least int64) 
 }
 
 // imports has the teller of the home have what came sealed, once the home's
-// claim says too that it was handed over.
+// claim says too that it was handed over, and this node's witness how far the home
+// had come by the other's. Both are here before the home may be opened: one that
+// comes with older files than the other node had is not.
 func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, handed *said) error {
 	sealed, err := e.hears(ctx, row, bundle)
 	if err != nil {
@@ -528,8 +546,11 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	if sealed == nil {
 		return errors.New("the home was handed over, and what its teller keeps is not there")
 	}
-	if sealed.KID != row.KID || handed.KID != row.KID || sealed.Generation != handed.Generation {
+	if sealed.KID != row.KID || handed.KID != row.KID {
 		return errOther
+	}
+	if sealed.mark() != handed.mark() {
+		return errTwo
 	}
 	if _, err := e.claim(ctx, row, handed.Generation); err != nil {
 		return err
@@ -540,6 +561,9 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	}
 	if generation < handed.Generation {
 		return fmt.Errorf("the teller's files are of opening %d, and the last one of the other node was %d", generation, handed.Generation)
+	}
+	if _, err := e.Witness.Keep(row.Home, handed.mark()); err != nil {
+		return fmt.Errorf("how far the home had come is not written down here: %w", err)
 	}
 	next := row
 	next.State, next.Predecessor = store.TransferHandedOff, handed.Generation
@@ -892,14 +916,14 @@ func (e *Transfers) over(id string) error {
 func (e *Transfers) keeps(ctx context.Context, row store.Transfer) error {
 	// Before anything was sent the row has no predecessor yet, and the home's own
 	// says how far it was.
-	held, err := e.Rows.Generation(row.Home)
+	held, err := e.Witness.Kept(row.Home)
 	if err != nil {
 		return err
 	}
 	ctx, done := context.WithTimeout(ctx, keepsWithin)
 	defer done()
 	for {
-		err := e.Group.Keep(ctx, row.Home, row.To, max(held, row.Predecessor))
+		err := e.Group.Keep(ctx, row.Home, row.To, max(held.Generation, row.Predecessor))
 		if err == nil || errors.Is(err, replica.ErrHanded) || errors.Is(err, replica.ErrElsewhere) || errors.Is(err, replica.ErrPutBack) {
 			return err
 		}
