@@ -22,6 +22,7 @@ One Locus runs for any number of homes. Everything it holds is one home's, and m
 
 - **How long a home is known.** `internal/homekeys` is one role's knowledge of its homes. A role asks the keeper after a home when a request names it, and again every 4 seconds while the home has anything there. The keeper looks at each file every 2 seconds itself. Whichever sees first that a file is gone or another ends that home's part, with no grace, and leaves every other home's as it is.
 - **The programs role holds a home apart.** Each home has its own table of owners, sessions, generations, and nonces there, so one home's opening, reconcile, or release says nothing of another's.
+- **Unread output is one bound for all homes.** Past it, the home whose sessions hold most together loses its oldest lines. A home that floods its own sessions drops nothing of a home that holds less.
 - **What a program sees** does not name its home: its folder is at `<kept root>/<person>/programs/<id>` in its space.
 - **A kept root of one home.** Where disks stand directly in the kept root, they are of the one home that is known here. The keeper moves them into its folder as it starts, and refuses to start where more than one home, or none, could have them.
 - **Room is shared.** Homes draw on one pool. The ledger (`internal/admission`) bounds each runner, build, and person, and no home's share as a whole *(Not built yet)*.
