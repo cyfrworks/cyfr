@@ -670,7 +670,7 @@ func TestARemovalLeavesThePersonsNextDisk(t *testing.T) {
 	if m, _ := k.removal(t, "r", mine); m["state"] != protocol.DiskRemoved {
 		t.Errorf("the removal answered %v", m)
 	}
-	if is := disk(); next.UID == 0 || is.Removing || is.UID != next.UID || recordOf(k.kept, mine) == nil || gone(k.kept.ImagePath(mine)) {
+	if is := disk(); next.Athanor != mine || is.Removing || is.UID != next.UID || recordOf(k.kept, mine) == nil || gone(k.kept.ImagePath(mine)) {
 		t.Errorf("the person's next disk is %+v, its record %s, its image gone: %t", is, recordOf(k.kept, mine), gone(k.kept.ImagePath(mine)))
 	}
 }
