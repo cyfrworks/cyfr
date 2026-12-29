@@ -15,6 +15,7 @@
   "SearchSuggestEnabled": false,
   "NetworkPredictionOptions": 2,
   "DnsOverHttpsMode": "off",
+  "EncryptedClientHelloEnabled": false,
   "SafeBrowsingProtectionLevel": 0,
   "SpellcheckLanguageBlocklist": ["en-US"]
 }

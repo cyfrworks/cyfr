@@ -137,7 +137,7 @@ func TestTheKeeperSendsTheVectors(t *testing.T) {
 	calls := []call{
 		func() error { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); return err },
 		func() error {
-			_, err := c.Admit(testSpawn, ReachHosts, []netip.Addr{netip.MustParseAddr("1.2.3.4"), netip.MustParseAddr("2606:4700::1111")}, netns, udp, tcp)
+			_, err := c.Admit(testSpawn, ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4", "2606:4700::1111"}}, {"cdn.example.com", []string{"1.2.3.4"}}}, netns, udp, tcp)
 			return err
 		},
 		func() error { _, err := c.AdmitRole(testSpawn, 4200, true, netns, udp, tcp); return err },
@@ -150,10 +150,10 @@ func TestTheKeeperSendsTheVectors(t *testing.T) {
 			return machine(c.AdmitMachine(testSpawn, 30201, ReachIsland, nil, netns, udp, tcp, netlinkSocket(t)))
 		},
 		func() error {
-			return machine(c.AdmitMachine(testSpawn, 30456, ReachHosts, []netip.Addr{netip.MustParseAddr("1.2.3.4")}, netns, udp, tcp, netlinkSocket(t)))
+			return machine(c.AdmitMachine(testSpawn, 30456, ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4"}}}, netns, udp, tcp, netlinkSocket(t)))
 		},
 		func() error {
-			return c.Change(testSpawn, Route{Conn: 1}, ReachHosts, []netip.Addr{netip.MustParseAddr("1.2.3.4"), netip.MustParseAddr("2606:4700::1111")})
+			return c.Change(testSpawn, Route{Conn: 1}, ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4", "2606:4700::1111"}}})
 		},
 		func() error { return c.Change(testSpawn, Route{Conn: 1}, ReachIsland, nil) },
 		func() error { return c.Change(testSpawn, Route{Conn: 1}, ReachNone, nil) },
