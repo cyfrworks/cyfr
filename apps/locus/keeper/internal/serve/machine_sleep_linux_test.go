@@ -897,10 +897,19 @@ func TestAVMThatCannotBeSavedGivesItsRoomByItsProgram(t *testing.T) {
 	}
 	k.s.mu.Unlock()
 	k.release(t, id)
-	k.expect(t, "released")
-	k.s.admitTick()
-	if m := k.expect(t, "placed"); m["id"] != "p-b" {
-		t.Fatalf("placed was %v", m)
+	// The VM's end, which makes the room, and the session's word come in either
+	// order.
+	for released, placed := false, false; !released || !placed; {
+		switch m := k.next(t); m["type"] {
+		case "released":
+			released = true
+		case "placed":
+			if placed = m["id"] == "p-b"; !placed {
+				t.Fatalf("placed was %v", m)
+			}
+		case "error", "no_memory":
+			t.Fatalf("the keeper refused: %v", m)
+		}
 	}
 }
 
