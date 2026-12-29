@@ -130,7 +130,7 @@ func takes(args []string) *taken {
 	flags.TextVar(&o.locus.Net, "locus-net", netip.MustParsePrefix("10.212.0.0/16"), "the private `network` that each home's Locus has eight addresses of")
 	flags.IntVar(&o.locus.Processors, "locus-processors", 4, "how `many` processors one home's Locus may keep busy")
 	t.work = flags.Int64("locus-memory", 4096, "how much memory one home's Locus may have, in `MiB`")
-	flags.StringVar(&o.locus.Engine.Socket, "engine", "/var/run/docker.sock", "the `socket` of the container engine that runs each Locus")
+	flags.StringVar(&o.locus.Engine.Socket, "engine", "/var/run/docker.sock", "the `socket` of the container engine that runs each Locus, and gives it a folder of its home's: --root is at the same path for both")
 	flags.StringVar(&o.bucket.Bucket, "replica-bucket", "", "the S3 `bucket` that the group's nodes keep homes in, those that `cyfr-hostd home replicate` names (default: none is)")
 	flags.StringVar(&o.bucket.Region, "replica-region", "", "the `region` of that bucket")
 	flags.StringVar(&o.credentials, "replica-credentials", "", "the `file` of the key to it, which is root's alone: a line AWS_ACCESS_KEY_ID=... and one AWS_SECRET_ACCESS_KEY=... No home is given it")

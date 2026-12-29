@@ -218,6 +218,7 @@ type config struct {
 		Profiles    []string      `yaml:"profiles"`
 		Ports       []publication `yaml:"ports"`
 		NetworkMode string        `yaml:"network_mode"`
+		Volumes     []mount       `yaml:"volumes"`
 		Networks    map[string]struct {
 			IPv4Address string `yaml:"ipv4_address"`
 		} `yaml:"networks"`
@@ -235,6 +236,11 @@ type networks map[string]struct {
 			Gateway string `yaml:"gateway"`
 		} `yaml:"config"`
 	} `yaml:"ipam"`
+}
+
+// mount is what one volume of a flattened service is in its container.
+type mount struct {
+	Target string `yaml:"target"`
 }
 
 // publication is one published port of a flattened service, as compose

@@ -22,13 +22,12 @@ const (
 	flushWait = time.Second
 )
 
-// Forwarder is the forwarder of every runner's operator events: each handle
-// hands it each event its runner sent (Forward, which never waits), and it
-// posts them to CYFR in batches of at most hostapi.MaxReportEvents, signed
-// with the service's dispatch key (report_events), where the control plane
-// emits them.
+// Forwarder is the forwarder of the operator events of one opening's runners:
+// each handle hands it each event its runner sent (Forward, which never
+// waits), and it reports them to the home in batches of at most
+// hostapi.MaxReportEvents (report_events), which emits them.
 //
-// One queue holds every runner's events in the order they arrived, on the
+// One queue holds the runners' events in the order they arrived, on the
 // forwarder's own goroutine. A batch goes once that many are queued, or
 // flushWait after the first of them arrived, so one event from a runner
 // that then idles reaches CYFR within flushWait and its call; one batch is
@@ -36,15 +35,14 @@ const (
 // forwarder never waits on CYFR. A batch whose answer was lost is never
 // sent again: it may have arrived, and an event counted twice misleads
 // more than one missed; nor is one CYFR refused, and either is logged once.
-// A batch known not to have been emitted, one that reached no connection or
-// one the member that answered refused unavailable, since it does not hold
-// the control plane, goes back to the head of the queue and is sent again
+// A batch known not to have been emitted, one that reached no stream or one
+// the home refused unavailable, since it takes none now, goes back to the head of the queue and is sent again
 // flushWait after its answer. The queue holds at most maxHeldEvents while
-// CYFR cannot be reached, the oldest dropped first: a member that never
-// takes a batch is said once as the first batch is kept and once as the
+// CYFR cannot be reached, the oldest dropped first: a home that never takes
+// a batch is said once as the first batch is kept and once as the
 // queue first drops for room, never a batch, and the batch sent at last
 // says how many were dropped. Nothing an event carries is logged. The
-// forwarder ends with its context, and its batch in flight with it.
+// forwarder ends with its opening, and its batch in flight with it.
 type Forwarder struct {
 	box *mailbox[forwardMsg]
 }

@@ -38,6 +38,7 @@ use tokio::task::AbortHandle;
 
 use super::backends::FakeBackends;
 use super::builds::BuildsRole;
+use super::runtime::Runtime;
 use super::worker::{Reply, Runner, SERVICE, Started, Worker, report, root};
 use crate::testkit::Hosts;
 use crate::{LocusEndpoint, Opus};
@@ -53,7 +54,7 @@ struct Given {
 }
 
 struct Whole {
-    worker: String,
+    runtime: Runtime,
     backends: FakeBackends,
     builds: BuildsRole,
     hosts: Hosts,
@@ -95,9 +96,9 @@ impl FakeLocus {
         reason = "a test starts work of its own, under no home's scope"
     )]
     pub async fn finding(hosts: Hosts) -> Self {
-        let mut worker = Worker::serve().await;
+        let mut worker = Worker::serve();
         let whole = Arc::new(Whole {
-            worker: worker.url.clone(),
+            runtime: worker.runtime.clone(),
             backends: FakeBackends::serve().await,
             builds: BuildsRole::start().await,
             hosts,
@@ -142,10 +143,8 @@ impl FakeLocus {
     /// (`FakeLocus::opus`).
     pub fn endpoint(&self) -> LocusEndpoint {
         LocusEndpoint {
-            worker: self.0.worker.clone(),
+            dial: Arc::new(self.0.runtime.clone()),
             service: SERVICE.to_owned(),
-            // They call back in this process, and never over the network.
-            host_api: "http://127.0.0.1:1".to_owned(),
             root: root(),
             builds: Some(self.0.builds.endpoint()),
             backends: Some(self.0.backends.endpoint()),

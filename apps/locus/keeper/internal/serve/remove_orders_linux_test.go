@@ -130,7 +130,7 @@ func TestAPutsLaterPartAfterThePacksCloseIsRefused(t *testing.T) {
 		t.Fatalf("the put under way's first part: %v", r)
 	}
 	var final map[string]any
-	s.removalStep = func(step string) {
+	s.onStep = func(step string) {
 		if step == "ended" {
 			final = part(testAthanor, "lt_2", setDigest("under way"), 1, true, under[512:])
 		}
@@ -174,7 +174,7 @@ func TestADroppedPlaceLeavesAStartInFlightCounted(t *testing.T) {
 		<-resolve
 		return []netip.Addr{netip.MustParseAddr("203.0.113.7")}, nil
 	}
-	k.s.removalStep = func(step string) {
+	k.s.onStep = func(step string) {
 		if step == "standing" {
 			release()
 		}

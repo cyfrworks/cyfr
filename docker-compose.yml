@@ -26,6 +26,10 @@
 #   data/run      the machine's, 1770 and the home's group: each program makes
 #                 its own socket in it and takes no other's away
 # The home's group is the teller's own group too, only for that last folder.
+# Beside them is what the home and its Locus know each other by, root's:
+#   data/locus    homes/, 0700, a file for each home its Locus runs for;
+#                 identity/, 0700, by which that Locus is who it is; and
+#                 public/, how the home knows it
 #
 # Without `cyfr`, scripts/prepare-home.sh makes such folders in a checkout, for
 # the try-out home and the tests: Caddy is then the way in, and
@@ -67,8 +71,10 @@ services:
       - ./data/run:/run/cyfr
       - edge-socket:/run/cyfr-edge
       - link-socket:/run/cyfr-link
-    # What its Locus calls back is bound to its address on their network
-    # (data/home/home.json), so that no other network has it.
+      # How it knows its Locus, read each time it dials.
+      - ./data/locus/public:/run/cyfr-locus:ro
+    # It dials its Locus, and listens for none of it. Both its addresses are
+    # fixed so that Locus's guard can name them.
     networks:
       default:
         ipv4_address: ${CYFR_NET:-172.16.241}.130
@@ -136,13 +142,12 @@ services:
       net.ipv4.icmp_ratelimit: "0"
     tmpfs:
       - /run/cyfr-guard:mode=0755,size=1m
-    # What no role may reach is CYFR at the one address; what the runtime
-    # alone may is CYFR at the other, where its runners call it back.
+    # No role reaches CYFR, at its address on either network: what one has to
+    # say goes over the stream CYFR dialled.
     environment:
-      - CYFR_GUARD_CONTROL_PLANE=${CYFR_NET:-172.16.241}.130
+      - CYFR_GUARD_CONTROL_PLANE=${CYFR_NET:-172.16.241}.130,${CYFR_NET:-172.16.241}.2
       - CYFR_PRIVATE_EGRESS_TARGETS=${CYFR_PRIVATE_EGRESS_TARGETS:-locus}
       - CYFR_GUARD_CONTROL=/run/cyfr-guard-control/guard.sock
-      - CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300
     volumes:
       - guard-control:/run/cyfr-guard-control
     networks:
@@ -163,9 +168,10 @@ services:
         limits:
           memory: 256M
 
-  # Each role whose key is set starts, under a user of its own and in a space
-  # of its own; one whose key is empty is off. No role has anything of the
-  # home's but its own key. What each option is for is in the comments of
+  # The runtime starts, for the homes data/locus/homes has a file of, and each
+  # other role whose key is set, under a user of its own and in a space of its
+  # own; one whose key is empty is off. No role has anything of the home's but
+  # its own key. What each option is for is in the comments of
   # the image's own Dockerfile.locus and of apps/locus.
   locus:
     profiles: ["locus"]
@@ -194,11 +200,9 @@ services:
       - path: .env.locus
         required: false
     environment:
-      - LOCUS_RUNTIME_KEY=${LOCUS_RUNTIME_KEY:-}
       - LOCUS_BUILDS_KEY=${CYFR_LOCUS_BUILDS_KEY:-}
       - LOCUS_BACKENDS_KEY=${CYFR_LOCUS_BACKENDS_KEY:-}
       - LOCUS_RUNTIME_SERVICE_ID=${LOCUS_RUNTIME_SERVICE_ID:-wrk_locus}
-      - LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300
       - LOCUS_RUNTIME_BIND=0.0.0.0
       - LOCUS_RUNTIME_PORT=4200
       - LOCUS_CORE_RESERVE_BYTES=${LOCUS_CORE_RESERVE_BYTES:-2415919104}
@@ -219,7 +223,9 @@ services:
       - /run/locus/builds:uid=10012,gid=10012,mode=0700,size=16m
       - /run/locus/backends:uid=10013,gid=10013,mode=0700,size=16m
     # The folders programs keep are the one thing of it that a snapshot has.
+    # The keeper alone reads data/locus, and writes there who it is.
     volumes:
+      - ./data/locus:/srv/locus
       - homes:/var/lib/locus/kept
       - guard-control:/run/cyfr-guard-control:ro
       - guest:/var/lib/locus/guest
@@ -347,10 +353,10 @@ services:
 # program on this machine says in X-Forwarded-For is where its tries are counted,
 # and /api/health/metrics, which only a loopback listener has, is not served.
 #
-# The home's two addresses are fixed: its Locus calls it back at one, which
-# the guard lets the runtime reach, and is kept from the other, where this
-# machine alone reaches it, from the gateway. CYFR_NET is the network both are
-# of, which a second stack on one machine has another of.
+# The home's two addresses are fixed: it dials its Locus from one, and this
+# machine alone reaches it at the other, from the gateway. Locus is kept from
+# both. CYFR_NET is the network both are of, which a second stack on one
+# machine has another of.
 networks:
   # The home's own way out, and this machine's way in.
   default:

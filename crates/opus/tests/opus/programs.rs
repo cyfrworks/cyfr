@@ -65,7 +65,7 @@ use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use self::teller::Teller;
-use crate::support::{SERVICE, root, signed_in, signs};
+use crate::support::{Runtime, SERVICE, root, signed_in, signs};
 
 /// How the last session opened of `program` stands, as it is listed.
 fn stands(program: &Value) -> (String, Option<String>) {
@@ -165,9 +165,8 @@ struct Home {
 
 fn endpoint(backends: BackendsEndpoint) -> LocusEndpoint {
     LocusEndpoint {
-        worker: "http://127.0.0.1:1".to_owned(),
+        dial: Arc::new(Runtime::nowhere()),
         service: SERVICE.to_owned(),
-        host_api: "http://127.0.0.1:1".to_owned(),
         root: root(),
         builds: None,
         backends: Some(backends),

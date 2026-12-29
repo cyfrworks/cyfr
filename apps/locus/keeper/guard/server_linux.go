@@ -52,17 +52,14 @@ const (
 //
 // Environment:
 //
-//	CYFR_GUARD_CONTROL_PLANE     cyfr's fixed address on the default network
+//	CYFR_GUARD_CONTROL_PLANE     cyfr's fixed address on each network it is on,
+//	                             comma-separated: no space and nothing of
+//	                             this namespace opens a connection to any
 //	CYFR_PRIVATE_EGRESS_TARGETS  the private hosts, addresses or CIDRs the
 //	                             deployment's own outbound calls may reach,
 //	                             comma-separated (.env.example)
 //	CYFR_GUARD_CONTROL           the control's socket, on a volume the
 //	                             island's service mounts read-only
-//	CYFR_GUARD_HOST_API          optional: core's host API as
-//	                             <IPv4 address>:<port>, the address on one
-//	                             of the island's subnets, which a private
-//	                             role reaches; a value of any other form
-//	                             refuses the guard's start
 //	CYFR_GUARD_RESOLVER          optional: the resolver the routes' names
 //	                             are asked of, <IPv4 address>:<port>,
 //	                             Docker's 127.0.0.11:53 when unset; a

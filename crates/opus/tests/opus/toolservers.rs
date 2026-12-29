@@ -45,12 +45,10 @@ use sanctum::{
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
-use crate::support::{SERVICE, public, root, signed_in, signs};
+use crate::support::{Runtime, SERVICE, public, root, signed_in, signs};
 
 const HOST: &str = "tools.example";
 const URL: &str = "https://tools.example/mcp";
-/// Where no service is.
-const NOWHERE: &str = "http://127.0.0.1:1";
 
 /// The attempts Opus holds open, its own askings among them, and those a
 /// test does.
@@ -164,14 +162,14 @@ impl Home {
         Self::live_at(None).await
     }
 
-    /// The same, whose worker service is at `worker`.
-    async fn live_at(worker: Option<&str>) -> (Self, Caller) {
+    /// The same, on the Locus whose runtime is `runtime`.
+    async fn live_at(runtime: Option<&Runtime>) -> (Self, Caller) {
         let gate = |parts| LiveGate.sanctum(parts);
         // What the teller is asked of is what the home's rows keep.
         // Where accounts are renewed is found once a test lets it be.
         let hosts = hosts().at(accounts::PROVIDER, public());
         let hosts = hosts.holding(accounts::PROVIDER);
-        let mut home = Self::of(worker, hosts, listed(&[]), FakeCustody::unkept, gate);
+        let mut home = Self::of(runtime, hosts, listed(&[]), FakeCustody::unkept, gate);
         let (browser, me, _) = signed_in(&home.sanctum).await;
         home.me = me;
         let key = entry(1, true, only(HOST, None));
@@ -180,7 +178,7 @@ impl Home {
     }
 
     fn of(
-        worker: Option<&str>,
+        runtime: Option<&Runtime>,
         hosts: Hosts,
         egress: EgressPolicy,
         client: impl FnOnce(&FakeCustody) -> Custody,
@@ -208,10 +206,9 @@ impl Home {
             Arc::new(NoQuota),
             Vec::new(),
         ));
-        let endpoint = worker.map(|worker| LocusEndpoint {
-            worker: worker.to_owned(),
+        let endpoint = runtime.map(|runtime| LocusEndpoint {
+            dial: Arc::new(runtime.clone()),
             service: SERVICE.to_owned(),
-            host_api: NOWHERE.to_owned(),
             root: root(),
             builds: None,
             backends: None,

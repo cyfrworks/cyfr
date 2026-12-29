@@ -312,8 +312,8 @@ async fn an_amount_past_the_wire_s_numbers_is_the_most_they_say() {
 #[tokio::test]
 async fn whoever_signs_in_is_counted_from_then_on() {
     let hosts = opus::testkit::Hosts::default();
-    let nowhere = "http://127.0.0.1:1";
-    let opened = support::Home::open_live(nowhere, nowhere, hosts, Default::default());
+    let nowhere = support::Runtime::nowhere();
+    let opened = support::Home::open_live(&nowhere, hosts, Default::default());
     let (home, me) = opened.await;
     let this = home.sanctum.store().home();
     let today = home.clock.now().0 / (24 * 60 * 60 * 1_000);
@@ -345,8 +345,8 @@ async fn whoever_signs_in_is_counted_from_then_on() {
 #[tokio::test]
 async fn an_administrator_is_told_of_each_person_and_nobody_else_is() {
     let hosts = opus::testkit::Hosts::default();
-    let nowhere = "http://127.0.0.1:1";
-    let opened = support::Home::open_live(nowhere, nowhere, hosts, Default::default());
+    let nowhere = support::Runtime::nowhere();
+    let opened = support::Home::open_live(&nowhere, hosts, Default::default());
     let (home, admin) = opened.await;
     let sanctum = &home.sanctum;
     lets_in(sanctum, &bob()).await;

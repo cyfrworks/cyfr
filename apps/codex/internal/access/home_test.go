@@ -43,10 +43,11 @@ func shippedEnv(t testing.TB) []byte {
 var baseStack = []string{"cyfrd", "locus", "locus-guard", "teller"}
 
 // placed is what a fake Docker keeps of what CYFR is started with: the
-// description and the policy last written, and whether a database is there.
+// description and the policy last written, what Locus knows which home by, and
+// whether a database is there.
 type placed struct {
-	Description, Policy string
-	Booted              bool
+	Description, Policy, Known, KnownAs string
+	Booted                              bool
 }
 
 // runs answers the container that writes what CYFR is started with, and the one
@@ -55,14 +56,25 @@ func (f *fakeDocker) runs(c *fakeCall) (fakeAnswer, bool) {
 	if slices.Contains(c.Args, "setup-link") {
 		return fakeAnswer{Stdout: "http://localhost/setup#" + strings.Repeat("5e", 32) + "\n"}, true
 	}
-	if len(c.Args) < 3 || c.Args[len(c.Args)-1] != placeScript {
+	if slices.Contains(c.Args, "cat") {
+		if f.st.Description == "" {
+			return fail(1, "cat: %s: No such file or directory", c.Args[len(c.Args)-1]), true
+		}
+		return fakeAnswer{Stdout: f.st.Description}, true
+	}
+	at := slices.Index(c.Args, placeScript)
+	if at < 0 {
 		return fakeAnswer{}, false
 	}
+	files := []*string{&f.st.Description, &f.st.Policy}
+	if given := c.Args[at+1:]; len(given) == 2 {
+		files, f.st.KnownAs = append(files, &f.st.Known), given[1]
+	}
 	lines := strings.Split(c.Stdin, "\n")
-	if len(lines) != 3 {
+	if len(lines) != len(files)+1 {
 		return fail(1, "read: %d lines", len(lines)), true
 	}
-	for i, into := range []*string{&f.st.Description, &f.st.Policy} {
+	for i, into := range files {
 		data, err := base64.StdEncoding.DecodeString(lines[i])
 		if err != nil {
 			return fail(1, "base64: invalid input"), true

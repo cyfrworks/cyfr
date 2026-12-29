@@ -232,6 +232,6 @@ func TestInterpolationReadsTheKelvinSignAsComposeDoes(t *testing.T) {
 
 // writtenKeys are the names the engine and the CLI write to .env beside the
 // head's: every setting there is, and those of Locus's own a first run mints.
-var writtenKeys = slices.DeleteFunc(append(slices.Clone(settings), "LOCUS_RUNTIME_KEY", serviceIDVar), func(name string) bool {
+var writtenKeys = slices.DeleteFunc(append(slices.Clone(settings), serviceIDVar), func(name string) bool {
 	return slices.Contains(headKeys(), name)
 })

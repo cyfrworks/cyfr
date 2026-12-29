@@ -81,13 +81,11 @@ POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 PORT = ROLE["port"]
 ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
 # The stand-in for CYFR the overlay starts, by CYFR's name and at its fixed
-# address on the locus network, where it answers as the host API too (at
-# HOST_API_PORT, as docker-compose.yml's CYFR_GUARD_HOST_API names it to the
-# guard), and at CYFR's fixed endpoint address.
+# address on the locus network, and at CYFR's fixed endpoint address: the two
+# docker-compose.yml's CYFR_GUARD_CONTROL_PLANE names to the guard.
 STAND_IN = "cyfr-stand-in"
 BUILDS_SUBNET = RELEASE["subnet"]
-HOST_API_ADDRESS = RELEASE["host_api_address"]
-HOST_API_PORT = RELEASE["host_api_port"]
+HOME_ADDRESS = RELEASE["home_address"]
 # The builds role's process, cyfr-locus's own `role builds`: its user and
 # uid, its run folder and its spawns' homes' root.
 ROLE_UID = ROLE["uid"]
@@ -197,8 +195,7 @@ class Stack(imagesuite.Stack):
             "GUARD_TOOLS_DIR": self.guard_tools_dir,
             "NAME_LISTENER_DIR": os.path.join(ROOT, "tests", "locus-backends-image"),
             "ENDPOINT_ADDRESS": ENDPOINT_ADDRESS,
-            "HOST_API_ADDRESS": HOST_API_ADDRESS,
-            "HOST_API_PORT": str(HOST_API_PORT),
+            "HOME_ADDRESS": HOME_ADDRESS,
             "CYFR_LOCUS_BUILDS_KEY": self.key,
             "BUILD_POOL": self.pool,
             "LOCUS_BUILDS_TIMEOUT_MS": str(self.timeout_ms or ""),

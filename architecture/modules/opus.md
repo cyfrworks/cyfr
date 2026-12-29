@@ -43,11 +43,11 @@ Module visibility enforces three internal rings:
 
 ```
 opus::core     pure: state machines, budgets, schedule times. No I/O, no clock
-opus::locus    the wires: worker, host API, builds, backends, brain, browser framing. No table
+opus::locus    the wires: the home's stream, host calls, builds, backends, brain, browser framing. No table
 opus::{runs, host, builds, schedules, webhooks, feeds, toolservers, programs, files, usage}   drivers: commit, then act
 ```
 
-`opus::locus` is `pub(crate)`. Inside it, every call routes through a single trait, `LocusRouter`, which resolves the endpoint and per-home credential for `(athanor, workload_kind)`—supporting a node-shared Locus *(Not built yet)*, a hoster's KVM cluster *(Not built yet)*, or a user-supplied endpoint over a pinned or Tailscale transport without modifying any other crate.
+`opus::locus` is `pub(crate)`, and a home has one Locus. `LocusEndpoint` is where that is and what the two know each other by, from the home's description: what dials its runtime (`ports::LocusDial`, which `cyfrd` implements), the runtime's id and the home's secret, and the addresses and keys of the builds and the programs role. `LocusClient` holds it with the stream there is now, and every call to a Locus goes through it. A Locus chosen by athanor and kind of work, on a hoster's KVM pool or of a person's own, is *(Not built yet)*.
 
 ## 3. Public contracts and owned state
 
@@ -184,9 +184,9 @@ Holds are accounted against the root run, so child runs spend from their root ru
 
 ### 4.4 Host calls
 
-Every import in `wit/host.wit` arrives as a host API call on an open attempt:
+Every import in `wit/host.wit` arrives as a host call on an open attempt, over the home's stream to its Locus (§4.11):
 
-| Import | Host API calls | Opus decides | Card when uncovered |
+| Import | Host calls (`host_api.json`) | Opus decides | Card when uncovered |
 |---|---|---|---|
 | `http.send` | `egress_pin`, `take_rate` | Manifest egress, rate limit, and private-address policy; resolves and pins address | `Line`: address |
 | `http.send` with `connection` | `attached_fetch` | Same as above, then `Custody::send` | `Line`: credential at its address |
@@ -261,15 +261,24 @@ The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
 ### 4.11 Locus wires
 
-`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. For the runtime role, `opus::locus` dials Locus over a single authenticated stream per home with per-home credentials *(Not built yet)*, eliminating any inbound Host API listener and letting a hosting node's homes share one Locus ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7):
+`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. The home dials its Locus's runtime and keeps one authenticated stream to it; nothing of Locus ever connects to a home ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7):
 
 | Role | Connection | Vectors |
 |---|---|---|
-| Runtime | Outbound per-home authenticated stream *(Not built yet)* | `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
+| Runtime | The home's stream, `cyfr-locus/5` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client | `locus_builds.json` |
 | Backends | Client | `locus_backends.json`, `program_logins.json` |
 
 A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
+
+**The stream.** Opus speaks TLS to nobody: `ports::LocusDial`, which `cyfrd` implements ([cyfr-host.md](cyfr-host.md) §4.10), makes the connection and hands over its bytes and the 32 bytes TLS exports for it alone. `locus::keep` says hello under the home's runtime key and those bytes, and `locus::stream` carries the stream on:
+
+- **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited` and `report_events`. Each is an exchange of its own, and an answer reaches only who asked. What one sends goes out in turn with the others.
+- **Nothing here outgrows its credit.** Either end holds at most 4 MiB that nobody has read. Each of the exchanges that may be open (512 of either end's) has 2 KiB of that to itself, so one that nobody reads holds up no other however many stand still; one that is read on is lent more, up to 256 KiB, out of what is left. Credit is given back as bytes are read. No more is answered at once than may be open, a frame is heard whole within 10 seconds, and an end that takes nothing of what it is sent for 15 seconds, or for which 1 MiB of answers and questions waits, loses the stream.
+- **Silence and return.** The home pings every 5 s, gives up a stream it hears nothing on for 10 s, and dials again after 100 ms to 5 s with jitter. A start or a kill waits for a dial that is under way, and is refused at once where the last one failed.
+- **What is lost with it.** Every open exchange. A start whose answer is lost ends its run as uncertain; one that was never sent, as unavailable. A runner that waits for no answer, or whose stream is over, has its call let go of (`Call::gone`).
+- **What a returning Locus no longer has.** Its welcome names the attempts it holds. An attempt that a runner had before, and whose runner has none among them, ends at once as `runner_exited` with all that runner had, rather than at the end of its lease. Where no Locus takes the home for 15 s, all of them end so: by then a Locus has ended whatever it ran for a home it does not hear.
+- **No answer is an answer.** A call that may have acted and cannot say so cancels its exchange, and its runner tells its guest that nobody knows.
 
 ### 4.12 Builds
 
@@ -328,7 +337,7 @@ A generator is a reagent that turns a script and its named parameters into files
 - **No plaintext secrets.** No type in Opus contains `Secret<T>`; stored events are masked before persistence.
 - **Bounds are types.** No operator capacity setting can relax a security bound.
 - **Nothing lands unaccepted.** No operation initiated by one person writes a file into another person's athanor; acceptance writes only into the accepting person's own tree.
-- **Mutual authentication.** Every worker request is signed and every host call is verified before its body is read.
+- **Mutual authentication.** The home takes only a Locus its identities name, Locus only a home whose hello verifies on that connection, and every host call is verified under its attempt's keys before its body is read.
 
 ## 6. Testing and speed budget
 
@@ -338,6 +347,7 @@ Opus separates pure state-machine verification, wire-vector checks, in-memory dr
 |---|---|---|---|
 | Rules | `opus::core`: transitions, park and resume, `close`, budgets, `read_scopes`, egress rules, `next_fire`, retry classes, what a picture's header says, and offer/receipt machines (pure) | under 1 s | `cargo test -p opus --lib core` |
 | Wires | Every vector file in §4.11, verified byte-for-byte | under 5 s | `cargo test -p opus --lib locus` |
+| Stream | Every byte of any exchanges at once reaches its own; credit, a stalled exchange, a cancel, a lost and a silent stream, and a Locus that comes back with less | under 5 s | `cargo test -p opus stream` |
 | Crate | Drivers on `arca::testkit`, `compendium::testkit::Shelf`, `FakeLocus`, and `sanctum::testing` | under 10 s | `cargo test -p opus` |
 | Conformance | Catalog examples across every caller | under 60 s | `cargo test -p opus --test conformance` |
 | Crash | Kill between commit and effect at every step | fortress | [VERIFICATION.md](../VERIFICATION.md) |
@@ -350,7 +360,7 @@ CI lane: `kernel-fortress.yml`. Only the real-stack suites launch containers.
 Published so downstream modules can build in parallel:
 
 - **Facade types** from §3.1, `Files::at` and `FileAt` among them, frozen.
-- **`opus::testkit::FakeLocus`.** An in-process Locus double replaying the vector files: accepts signed `start` calls, executes scripted guest host calls, closes with any outcome in `host_api.json`, and scripts program sessions and brain turns. Aqua and Emissary test against it without containers.
+- **`opus::testkit::FakeLocus`.** An in-process Locus double replaying the vector files: takes the home's hello at the other end of its stream, accepts `start` calls, executes scripted guest host calls, closes with any outcome in `host_api.json`, and scripts program sessions and brain turns. Aqua and Emissary test against it without containers.
 - **`opus::testkit::Scripted`.** A scripted `Runs` double.
 - **`BuildRunner`**, verified against `FakeLocus`'s builds role; Compendium tests against its `FakeBuilds`, allowing either crate to land first.
 - **Custody, cards, standings, and seats** come directly from `sanctum::testing`; Opus writes no duplicate test doubles for them.

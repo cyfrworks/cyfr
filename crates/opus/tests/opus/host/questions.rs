@@ -184,9 +184,9 @@ pub(super) async fn deaf() -> (
     sanctum::Caller,
     impl Future<Output = ()> + Send,
 ) {
-    let worker = Worker::serve().await;
+    let worker = Worker::serve();
     let hosts = Hosts::default();
-    let (home, browser) = Home::open_live(&worker.url, NOWHERE, hosts, listed(&[])).await;
+    let (home, browser) = Home::open_live(&worker.runtime, hosts, listed(&[])).await;
     holds_asker(&home).await;
     home.opus.start();
     let (ends, told) = home.tasks.take("opus.card").expect("Opus hears of cards");

@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Package locushomes is the files a Locus has with the homes it runs for,
+// in the one folder it is given (Folder): a file for each home, which
+// whoever makes the home writes; the seed the Locus draws once, for itself;
+// and the file the homes know it by. contracts/vectors/locus_homes.json
+// holds it to them. The keeper alone reads a home's file and the seed.
+package locushomes
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
+)
+
+const (
+	// version is each file's version.
+	version = 1
+	// maxHomeBytes is the most a home's file spans, and MaxPublicBytes the
+	// most the public one does.
+	maxHomeBytes   = 4096
+	MaxPublicBytes = 64 * 1024
+	// maxLoci is how many Loci the public file may name.
+	maxLoci = 64
+
+	runtimeLabel = "cyfr-locus/v1/runtime"
+	tlsLabel     = "cyfr-locus/v1/identity/tls"
+	idLabel      = "cyfr-locus/v1/identity/id"
+)
+
+var (
+	// ErrUnknownHome is a home that has no file here.
+	ErrUnknownHome = errors.New("unknown_home")
+	// ErrUnread is a file that is not as its kind is.
+	ErrUnread = errors.New("the file does not read")
+)
+
+// ReadHome is the secret a home's file gives, the root every key of the
+// home's here comes from. A file that names a bound of its own is not read:
+// a home is bounded by its container alone.
+func ReadHome(text []byte) (macenvelope.Key, error) {
+	o, ok := readCanonical(text)
+	if !ok || len(o) != 4 || !isVersion(o["v"]) {
+		return macenvelope.Key{}, ErrUnread
+	}
+	for _, bound := range []string{"memory_bytes", "processors"} {
+		if value, has := o[bound]; !has || value != nil {
+			return macenvelope.Key{}, ErrUnread
+		}
+	}
+	secret, _ := o["secret"].(string)
+	root, ok := readHex(secret)
+	if !ok {
+		return macenvelope.Key{}, ErrUnread
+	}
+	return root, nil
+}
+
+// readCanonical is the object text is in its canonical form, which names no
+// member twice.
+func readCanonical(text []byte) (map[string]any, bool) {
+	o, err := wirejson.Object(text)
+	if err != nil {
+		return nil, false
+	}
+	again, err := wirejson.Canonical(o)
+	return o, err == nil && bytes.Equal(again, text)
+}
+
+func isVersion(v any) bool {
+	n, ok := wirejson.Uint(v, version)
+	return ok && n == version
+}
+
+var lowerHex = regexp.MustCompile(`\A[0-9a-f]{64}\z`)
+
+// readHex is the key 64 lowercase hexadecimal digits write.
+func readHex(text string) (macenvelope.Key, bool) {
+	if !lowerHex.MatchString(text) {
+		return macenvelope.Key{}, false
+	}
+	return macenvelope.DecodeRoot(text)
+}
+
+// WorkerKey is the key of the home whose secret is root for the service it
+// is served by (contracts/vectors/worker_auth.json's worker key), the zero
+// Key for an id no service has.
+func WorkerKey(root macenvelope.Key, service string) macenvelope.Key {
+	key, err := macenvelope.DeriveFields(root, runtimeLabel,
+		[]macenvelope.Field{{Name: "service", Type: macenvelope.String}}, macenvelope.Message{"service": service})
+	if err != nil {
+		return macenvelope.Key{}
+	}
+	return key
+}
+
+// Identity is who a Locus is to its homes: its name, and the seed of the
+// key its TLS certificate is of.
+type Identity struct {
+	Name string
+	seed [ed25519.SeedSize]byte
+}
+
+// NewIdentity is the identity whose TLS key's seed is seed, as the keeper
+// gives its role one.
+func NewIdentity(name string, seed [ed25519.SeedSize]byte) Identity {
+	return Identity{Name: name, seed: seed}
+}
+
+// identityOf is what a Locus makes of the seed it drew.
+func identityOf(seed macenvelope.Key) Identity {
+	id := Identity{Name: "loc_" + string(macenvelope.Derive(seed, idLabel).AppendHex(nil)[:32])}
+	key := macenvelope.Derive(seed, tlsLabel).AppendHex(nil)
+	_, _ = hex.Decode(id.seed[:], key)
+	clear(key)
+	return id
+}
+
+// Seed is the seed of its TLS key.
+func (i Identity) Seed() [ed25519.SeedSize]byte { return i.seed }
+
+// Key is its TLS key.
+func (i Identity) Key() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(i.seed[:]) }
+
+// String is its name: no format shows the seed.
+func (i Identity) String() string { return i.Name }
+
+// Format is String under every verb.
+func (i Identity) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, i.Name) }
+
+var locusName = regexp.MustCompile(`\Aloc_[a-z0-9_-]{1,64}\z`)
+
+// WritePublic is the file that says who loci are, by their names.
+func WritePublic(loci map[string]ed25519.PublicKey) ([]byte, error) {
+	named := map[string]any{}
+	for name, key := range loci {
+		named[name] = map[string]any{"tls_key": macenvelope.EncodeURL(key)}
+	}
+	return wirejson.Canonical(map[string]any{"v": version, "loci": named})
+}
+
+// ReadPublic is the Loci the file names, each with its key.
+func ReadPublic(text []byte) (map[string]ed25519.PublicKey, error) {
+	o, ok := readCanonical(text)
+	loci, isObject := o["loci"].(map[string]any)
+	if !ok || len(o) != 2 || !isVersion(o["v"]) || !isObject || len(loci) < 1 || len(loci) > maxLoci {
+		return nil, ErrUnread
+	}
+	out := map[string]ed25519.PublicKey{}
+	for name, value := range loci {
+		its, _ := value.(map[string]any)
+		text, isText := its["tls_key"].(string)
+		key, ok := macenvelope.DecodeURL(text)
+		if !locusName.MatchString(name) || len(its) != 1 || !isText || !ok || len(key) != ed25519.PublicKeySize {
+			return nil, ErrUnread
+		}
+		out[name] = key
+	}
+	// The same Loci are written one way: another spelling is not the file's.
+	if again, err := WritePublic(out); err != nil || !bytes.Equal(again, text) {
+		return nil, ErrUnread
+	}
+	return out, nil
+}
+
+// Folder is the folder a Locus has with its homes.
+type Folder string
+
+func (f Folder) homes() string    { return filepath.Join(string(f), "homes") }
+func (f Folder) identity() string { return filepath.Join(string(f), "identity") }
+
+// Public is where the homes read who their Locus is.
+func (f Folder) Public() string { return filepath.Join(string(f), "public", "locus.json") }
+
+// Serves is whether the folder is one homes have their files in, which is
+// what starts the role that serves them.
+func (f Folder) Serves() bool {
+	info, err := os.Stat(f.homes())
+	return err == nil && info.IsDir()
+}
+
+// Home is the secret of home, or ErrUnknownHome for one without a file.
+func (f Folder) Home(home string) (macenvelope.Key, error) {
+	if !locusstream.HomeID(home) {
+		return macenvelope.Key{}, ErrUnknownHome
+	}
+	text, err := readFile(filepath.Join(f.homes(), home+".json"), maxHomeBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return macenvelope.Key{}, ErrUnknownHome
+	}
+	if err != nil {
+		return macenvelope.Key{}, err
+	}
+	defer clear(text)
+	return ReadHome(text)
+}
+
+// Homes are the homes that have a file here, whether or not it reads.
+func (f Folder) Homes() ([]string, error) {
+	entries, err := os.ReadDir(f.homes())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var homes []string
+	for _, entry := range entries {
+		if home, is := strings.CutSuffix(entry.Name(), ".json"); is && locusstream.HomeID(home) {
+			homes = append(homes, home)
+		}
+	}
+	return homes, nil
+}
+
+// readFile is the bytes of a file that is this process's user's alone, of which
+// there are max at the most. What path names is opened as itself, and only
+// looked at until it is known for one: a link there is not followed, and
+// nothing that is no regular file is waited for.
+func readFile(path string, max int64) ([]byte, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) {
+		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	of, _ := info.Sys().(*syscall.Stat_t)
+	switch {
+	case !info.Mode().IsRegular():
+		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
+	case of == nil || int(of.Uid) != os.Geteuid():
+		return nil, fmt.Errorf("it is another user's: %w", ErrUnread)
+	case info.Mode().Perm()&0o077 != 0:
+		return nil, fmt.Errorf("others than its owner may open it (%04o): %w", info.Mode().Perm(), ErrUnread)
+	}
+	text, err := io.ReadAll(io.LimitReader(file, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(text)) > max {
+		return nil, ErrUnread
+	}
+	return text, nil
+}
+
+// Identity is who the Locus of this folder is. The first time it is asked
+// for, its seed is drawn and kept in the folder, and every time the file its
+// homes know it by is written anew. A seed that is there and does not read
+// is not drawn again: the homes know the Locus by it.
+func (f Folder) Identity() (Identity, error) {
+	if err := os.Mkdir(f.identity(), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return Identity{}, fmt.Errorf("the identity's folder: %w", err)
+	}
+	path := filepath.Join(f.identity(), "seed")
+	text, err := readFile(path, 64)
+	if errors.Is(err, fs.ErrNotExist) {
+		drawn := make([]byte, 32)
+		if _, err := rand.Read(drawn); err != nil {
+			return Identity{}, err
+		}
+		text = hex.AppendEncode(nil, drawn)
+		clear(drawn)
+		err = WriteFile(path, text, 0o400)
+	}
+	if err != nil {
+		return Identity{}, fmt.Errorf("the identity's seed: %w", err)
+	}
+	seed, ok := readHex(string(text))
+	clear(text)
+	if !ok {
+		return Identity{}, fmt.Errorf("the identity's seed: %w", ErrUnread)
+	}
+	id := identityOf(seed)
+	public, err := WritePublic(map[string]ed25519.PublicKey{id.Name: id.Key().Public().(ed25519.PublicKey)})
+	if err != nil {
+		return Identity{}, err
+	}
+	if err := os.Mkdir(filepath.Dir(f.Public()), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return Identity{}, fmt.Errorf("the public folder: %w", err)
+	}
+	if err := WriteFile(f.Public(), public, 0o444); err != nil {
+		return Identity{}, fmt.Errorf("the public file: %w", err)
+	}
+	return id, nil
+}
+
+// WriteFile writes text whole or not at all, whatever is at path until then:
+// beside it, synced, renamed over it, and its folder synced.
+func WriteFile(path string, text []byte, mode fs.FileMode) (err error) {
+	dir := filepath.Dir(path)
+	file, err := os.CreateTemp(dir, ".new-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = file.Close()
+			_ = os.Remove(file.Name())
+		}
+	}()
+	if _, err = file.Write(text); err != nil {
+		return err
+	}
+	if err = file.Chmod(mode); err != nil {
+		return err
+	}
+	if err = file.Sync(); err != nil {
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(file.Name(), path); err != nil {
+		return err
+	}
+	folder, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return folder.Sync()
+}

@@ -624,6 +624,7 @@ type fakeService struct {
 	Profiles      []string          `yaml:"profiles,omitempty"`
 	Environment   map[string]string `yaml:"environment,omitempty"`
 	Ports         []fakePort        `yaml:"ports,omitempty"`
+	Volumes       []mount           `yaml:"volumes,omitempty"`
 	Networks      map[string]any    `yaml:"networks,omitempty"`
 	Labels        map[string]any    `yaml:"labels,omitempty"`
 }
@@ -783,6 +784,13 @@ func (f *fakeDocker) load(files, profiles []string, env []string, stdin string) 
 				svc.Build = v
 			}
 			svc.Ports = mergePorts(svc.Ports, fakePorts(raw["ports"], lookup))
+			volumes, _ := raw["volumes"].([]any)
+			for _, v := range volumes {
+				// In the short syntax, from:to or from:to:how.
+				if parts := strings.Split(fmt.Sprint(v), ":"); len(parts) > 1 {
+					svc.Volumes = append(svc.Volumes, mount{Target: parts[1]})
+				}
+			}
 			if v, ok := raw["networks"].(map[string]any); ok {
 				svc.Networks, _ = resolvedAll(v, lookup).(map[string]any)
 			}

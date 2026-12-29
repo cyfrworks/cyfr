@@ -36,6 +36,7 @@ import (
 
 const (
 	runtimeService = "wrk_4f3c2a1e9d8b7c6a"
+	runtimeHome    = "abcdefghijklmnop"
 	runtimeBoot    = "boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d"
 )
 
@@ -249,7 +250,7 @@ func runtimePool(t *testing.T, ck *clientKeeper, script string) (*runtime.Pool, 
 	p, err := runtime.StartPool(ctx, runtime.PoolOptions{
 		ServiceID: runtimeService, Boot: runtimeBoot, Keeper: keeper,
 		Command: []string{"/bin/sh", "-c", script}, Owner: heard.put,
-		Relay:         runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
+		Relay:         runtime.RelayOptions{Count: count.New(16 << 20)},
 		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: log,
 	})
 	if err != nil {
@@ -261,6 +262,7 @@ func runtimePool(t *testing.T, ck *clientKeeper, script string) (*runtime.Pool, 
 // take is the runner a take for athanor's execution is given.
 func take(t *testing.T, p *runtime.Pool, heard *told[runtime.PoolEvent], athanor, execution string) *runtime.Handle {
 	t.Helper()
+	athanor = runtimeHome + "/" + athanor
 	p.Take(runtime.Take{Athanor: athanor, ExecutionID: execution, Deadline: time.Now().Add(30 * time.Second), Label: execution})
 	e := heard.until(t, "the take of "+execution, func(e runtime.PoolEvent) bool { return e.Kind == runtime.PoolTaken && e.Label == execution })
 	if e.Err != nil {
@@ -281,7 +283,7 @@ func counts(t *testing.T, p *runtime.Pool, want map[string]uint64) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		got := p.Status().Runners
+		got := p.Status(runtimeHome).Runners
 		if fmt.Sprint(got) == fmt.Sprint(want) {
 			return
 		}
@@ -321,7 +323,7 @@ func TestAPoolRunnerThatFindsNoRoomWaitsAndIsRefusedNoMemoryWithWhatHolds(t *tes
 		t.Fatalf("the start's runner ended %+v (%+v)", g, g.Refusal)
 	}
 	ck.waitPlace(t, b.ID(), false, false)
-	if st := p.Status(); st.Runners["busy"] != 1 || st.Runners["tainted"] != 0 || st.Refusal != nil {
+	if st := p.Status(runtimeHome); st.Runners["busy"] != 1 || st.Runners["tainted"] != 0 || st.Refusal != nil {
 		t.Fatalf("the pool's status is %+v", st)
 	}
 }
@@ -341,15 +343,17 @@ func TestTheKeepersAskThatAKeptRunnerGiveWayReleasesItAndThePlaceWaitingIsAdmitt
 	work := admission.FloorBytes + admission.Allowance(admission.Session)
 	ck := runtimeKeeper(t, work)
 	host := runtimetest.Start(t)
+	host.Home = runtimeHome
 	attempt := host.Attempt(runtimetest.AttemptOptions{Service: runtimeService, Boot: runtimeBoot, AthanorID: "ath_a"})
 	p, heard, _ := runtimePool(t, ck, keptRunner(attempt.Assignment.ExecutionID))
+	o := runtime.NewOpening(t.Context(), host.Home, host.Of(), host.Key(runtimeService).Worker(), nil)
 	floor := ck.floorPlace(t)
 	a := take(t, p, heard, "ath_a", attempt.Assignment.ExecutionID)
 	if a.ID() != floor {
 		t.Fatalf("the take got %s, not the floor's %s", a.ID(), floor)
 	}
 	if err := a.Assign(runtime.Work{Assignment: attempt.Assignment, Input: attempt.Input, Keys: attempt.Keys,
-		HostURL: host.URL, Deadline: time.Now().Add(30 * time.Second)}); err != nil {
+		Opening: o, Deadline: time.Now().Add(30 * time.Second)}); err != nil {
 		t.Fatalf("the assign answered %v", err)
 	}
 	heard.until(t, "the completion", func(e runtime.PoolEvent) bool { return e.Kind == runtime.PoolComplete && e.Runner == a })
@@ -357,7 +361,7 @@ func TestTheKeepersAskThatAKeptRunnerGiveWayReleasesItAndThePlaceWaitingIsAdmitt
 	ck.s.mu.Lock()
 	whose := ck.c.places[a.ID()].whose
 	ck.s.mu.Unlock()
-	if whose.Kind != protocol.KindWarm || whose.Athanor != "ath_a" {
+	if whose.Kind != protocol.KindWarm || whose.Athanor != host.ID("ath_a") {
 		t.Fatalf("the kept runner's place is %+v", whose)
 	}
 
@@ -441,7 +445,7 @@ func TestEveryEndOfAHandleOnTheKeepersOwnServer(t *testing.T) {
 			id := "runner_" + randomHex(8)
 			h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 				Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", c.script}, Owner: heard.put,
-				Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
+				Relay: runtime.RelayOptions{Count: count.New(16 << 20)},
 				Log:   &runtimeLog{}, WatchdogGrace: 5 * time.Second})
 			heard.until(t, "the attach", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReady })
 			if c.end != nil {
@@ -482,7 +486,7 @@ func TestEveryEndOfAHandleOnTheKeepersOwnServer(t *testing.T) {
 		id := "runner_" + randomHex(8)
 		h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 			Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", holdRunner}, Owner: owner,
-			Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
+			Relay: runtime.RelayOptions{Count: count.New(16 << 20)},
 			Log:   &runtimeLog{}, WatchdogGrace: 5 * time.Second})
 		heard.until(t, "the failure", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerFailed })
 		heard.until(t, "the release", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReleased })
@@ -495,7 +499,7 @@ func TestEveryEndOfAHandleOnTheKeepersOwnServer(t *testing.T) {
 		id := "runner_" + randomHex(8)
 		h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 			Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", holdRunner}, Owner: heard.put,
-			Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
+			Relay: runtime.RelayOptions{Count: count.New(16 << 20)},
 			Log:   &runtimeLog{}, WatchdogGrace: 5 * time.Second})
 		heard.until(t, "the attach", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReady })
 		ck.client.Close()
@@ -536,7 +540,7 @@ func TestARunnerWhoseRelayEndsWhileItWritesOnItIsReleasedOnTheKeeper(t *testing.
 	script := onWord + `printf x >&4; while :; do printf yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy >&4 || exit 0; done`
 	h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 		Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", script}, Owner: heard.put,
-		Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
+		Relay: runtime.RelayOptions{Count: count.New(16 << 20)},
 		Log:   &slowRelayEnd{}, WatchdogGrace: 5 * time.Second})
 	heard.until(t, "the attach", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReady })
 	word(h)

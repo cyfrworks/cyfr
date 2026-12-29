@@ -44,8 +44,8 @@ fn get(arguments: Value, declared: Option<&str>) -> RawCall {
 impl Home {
     /// One whose `github` offers `get`, its person's browser, and which
     /// declaration of it there is.
-    async fn with_get(worker: &str) -> (Self, Caller, String) {
-        let (home, who) = Self::live_at(Some(worker)).await;
+    async fn with_get(runtime: &Runtime) -> (Self, Caller, String) {
+        let (home, who) = Self::live_at(Some(runtime)).await;
         home.connects_as(&who, "github").await;
         let declared = home.says_it_has(&who, tool("get")).await;
         (home, who, declared)
@@ -199,7 +199,7 @@ impl Home {
 /// turn, and the same again is asked again.
 #[tokio::test]
 async fn a_turn_has_its_person_asked_before_each_use() {
-    let (home, who, declared) = Home::with_get(NOWHERE).await;
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let steps = [1, 2, 3, 4].map(|n| Generation::new(n).unwrap());
     let call = || get(json!({ "repo": "cyfr\u{202e}" }), Some(&declared));
     let step = turn(&home, 1, steps[0]);
@@ -238,7 +238,7 @@ async fn a_turn_has_its_person_asked_before_each_use() {
 /// and says how much there is past them.
 #[tokio::test]
 async fn a_card_says_how_much_of_a_long_call_it_does_not_show() {
-    let (home, who, declared) = Home::with_get(NOWHERE).await;
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let step = turn(&home, 1, Generation::FIRST);
     let call = get(json!({ "text": "é".repeat(3_000) }), Some(&declared));
     let card = home.is_asked(&step, call).await;
@@ -256,7 +256,7 @@ async fn a_card_says_how_much_of_a_long_call_it_does_not_show() {
 /// it is called with and in whichever turn. Declared anew it is another.
 #[tokio::test]
 async fn what_was_allowed_for_good_is_one_declaration_of_a_tool() {
-    let (home, who, declared) = Home::with_get(NOWHERE).await;
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let step = turn(&home, 1, Generation::FIRST);
     let card = home
         .is_asked(&step, get(json!({ "a": 1 }), Some(&declared)))
@@ -287,7 +287,7 @@ async fn what_was_allowed_for_good_is_one_declaration_of_a_tool() {
 
 #[tokio::test]
 async fn what_was_refused_is_not_done_and_not_asked_again() {
-    let (home, who, declared) = Home::with_get(NOWHERE).await;
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let step = turn(&home, 1, Generation::FIRST);
     let call = || get(json!({}), Some(&declared));
     let card = home.is_asked(&step, call()).await;
@@ -304,7 +304,7 @@ async fn what_was_refused_is_not_done_and_not_asked_again() {
 /// read another, is refused, and nobody is asked about it.
 #[tokio::test]
 async fn a_turn_says_which_declaration_of_a_tool_it_means() {
-    let (home, who, declared) = Home::with_get(NOWHERE).await;
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let step = turn(&home, 1, Generation::FIRST);
     let unsaid = (Class::InvalidArgument, "tool_declared_unsaid".to_owned());
     assert_eq!(home.is_refused(&step, get(json!({}), None)).await, unsaid);
@@ -335,7 +335,7 @@ async fn a_turn_says_which_declaration_of_a_tool_it_means() {
 /// is not used up by it.
 #[tokio::test]
 async fn a_use_there_is_no_room_for_leaves_its_yes_as_it_is() {
-    let (home, who, declared) = Home::with_get(NOWHERE).await;
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let step = turn(&home, 1, Generation::FIRST);
     let call = || get(json!({}), Some(&declared));
     let card = home.is_asked(&step, call()).await;
@@ -357,7 +357,7 @@ async fn a_use_there_is_no_room_for_leaves_its_yes_as_it_is() {
 #[tokio::test]
 async fn a_use_that_waits_for_a_place_goes_out_by_what_stands_then() {
     const PLACES: usize = 3;
-    let (mut home, who, declared) = Home::with_get(NOWHERE).await;
+    let (mut home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     home.opus = Arc::new(with_places(&home.opus, PLACES, PLACES));
     let step = turn(&home, 1, Generation::FIRST);
     let call = || get(json!({}), Some(&declared));
@@ -422,8 +422,8 @@ async fn a_use_that_waits_for_a_token_goes_out_by_what_stands_then() {
 /// not say which declaration it means.
 #[tokio::test]
 async fn a_run_has_its_person_asked_as_what_it_runs() {
-    let mut worker = Worker::serve().await;
-    let (home, who, _) = Home::with_get(&worker.url).await;
+    let mut worker = Worker::serve();
+    let (home, who, _) = Home::with_get(&worker.runtime).await;
     let mut starts_as = async |origin: Origin| {
         let of = (home.me, home.athanor().await);
         let run = starts(&home.opus, of, origin, (HTTP, "api#fetch"));

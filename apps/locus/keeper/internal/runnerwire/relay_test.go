@@ -281,7 +281,7 @@ func TestTheRelayFiguresAreTheVectorsAndTheirOwners(t *testing.T) {
 		}
 	}
 	for _, op := range Ops() {
-		if _, ok := hostapi.Route(op); !ok {
+		if !hostapi.Known(op) {
 			t.Errorf("%s is no callback", op)
 		}
 	}

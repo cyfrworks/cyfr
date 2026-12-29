@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 """The Locus image ends its runners as the contract says, run as
-docker-compose.yml's locus service against a scripted control plane.
+docker-compose.yml's locus service against a scripted control plane, which
+is a home that keeps a stream to it.
 
 The service runs as compose runs it: it has as many runners at once as
 the pool's memory admits, each under one of the image's pooled uids.
@@ -38,10 +39,21 @@ scrubbed, the container's CPU flat).
   every spawn when its role's process dies), the keeper starts the runtime
   role again alone in the same container, and the new boot inherits
   nothing.
-- With the control plane cut, a running attempt keeps running to its
-  deadline and settles there: the runner stops, is retired, and the
-  service tried to report it; nothing of it reaches the control plane
-  when it returns.
+- With the control plane gone for a few seconds, a run goes on: its stream
+  is made again as the same opening, whose welcome names the attempt, and
+  the runner's end is reported over it.
+- With the control plane gone for good, a running attempt keeps running to
+  its deadline and settles there: the runner stops, is retired, and the
+  service holds its report for as long as it may wait for its home, then
+  gives it up; nothing of it reaches the control plane when it returns.
+- The home's file removed from Locus's folder, its stream is ended within
+  seconds and everything it runs with it, and its hello is refused as that
+  of a home nobody knows, until it has a file again.
+- No packet of Locus's reaches the home: a stand-in at the home's address
+  on the island (docker-compose.yml's) hears nothing of what the runtime
+  role and the container's own processes send it, each refused at once,
+  while a container beside it is heard and answered; the stand-in itself
+  reaches the runtime's port, where it has a home's connection.
 - A child CYFR admits late, after its parent's runner was killed, never
   runs: nothing under its keys reaches the control plane and the service
   never ran it.
@@ -61,8 +73,7 @@ scrubbed, the container's CPU flat).
   that runner there, the sibling, the runtime role and the container
   untouched; without the `writable-cgroups=true` security option no runner
   starts at all (memory.py, whose cases these are). The runtime's report
-  on the pool wire holds its runners alone, under its own pool key alone
-  (memory.py's `pool`).
+  to its home holds its runners alone (memory.py's `pool`).
 - A runner has no route: from inside its network namespace a connect to
   the host gateway fails as unreachable, while from the container's own
   namespace the same dial finds a route. Every host call and every fetch
@@ -158,8 +169,8 @@ import memory  # noqa: E402
 import worker_auth as auth  # noqa: E402
 from control_plane import DROP, RESERVED_HEADERS, ZERO_AUTHORITY, ControlPlane, Raw, secret_answer  # noqa: E402
 from stack import (  # noqa: E402
-    KEEPER_CAPS, POOL_FIRST, POOL_LAST, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
-    wait_until,
+    KEEPER_CAPS, POOL_FIRST, POOL_LAST, PORT, RELEASE, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack,
+    StatusSampler, expect, run, wait_until,
 )
 from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name, self_role  # noqa: E402
 
@@ -445,10 +456,14 @@ def os_cleanup(stack, runner, label):
     expect(home_scrubbed(stack, runner), f"{label}: its home {runner['home']} is scrubbed", stack.homes())
 
 
+def exits_of(plane, attempt):
+    """The exit reports naming the attempt."""
+    return [r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]]
+
+
 def exit_reports(plane, attempt, timeout):
     """The exit reports naming the attempt, once the first has arrived."""
-    named = lambda: [r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]]
-    return plane.wait_for(named, timeout, f"an exit report naming {attempt['attempt']}")
+    return plane.wait_for(lambda: exits_of(plane, attempt), timeout, f"an exit report naming {attempt['attempt']}")
 
 
 def since(stack, plane, execution_id, t):
@@ -465,8 +480,7 @@ class Origin:
     each answer waits while `hold` is clear.
 
     A runner's pinned request reaches it from the container, so it binds
-    `host`, the default bridge's gateway the control plane binds, and no
-    other address."""
+    `host`, the default bridge's gateway, and no other address."""
 
     def __init__(self, host):
         origin = self
@@ -588,11 +602,11 @@ def made_at(plane, port):
     Answers the function that puts the plane back."""
     make = plane.attached_fetch
 
-    def at_port(handler, args, call, seal_key, entry):
+    def at_port(args, call, seal_key, entry):
         parts = urllib.parse.urlsplit(args.get("url") or "")
         if parts.hostname:
             args = {**args, "url": parts._replace(scheme="http", netloc=f"{parts.hostname}:{port}").geturl()}
-        return make(handler, args, call, seal_key, entry)
+        return make(args, call, seal_key, entry)
 
     plane.attached_fetch = at_port
     return lambda: delattr(plane, "attached_fetch")
@@ -648,22 +662,24 @@ def test_process_model(stack):
            "a runner holds no capability", procs)
 
 
+def beside(stack, pid, *command):
+    """`command` of the image, run in process `pid`'s network namespace, which is entered from a privileged container
+    sharing the service container's processes: the service's own seccomp profile denies setns, even to the observer."""
+    return run("docker", "run", "--rm", *run_name(f"{stack.project}-nsenter-{secrets.token_hex(4)}"),
+               "--privileged", "--pid", f"container:{stack.container}",
+               "--entrypoint", "nsenter", stack.image, "-t", str(pid), "-n", *command, check=False)
+
+
 def dial(stack, pid, target):
     """What a connect to `target` meets from runner `pid`'s network
     namespace, or from the container's own when `pid` is None:
     `unreachable`, `refused`, `connected` or `timeout`, and what curl said.
-    A runner's namespace is entered from a privileged container of the
-    image sharing the service container's processes: the service's own
-    seccomp profile denies setns, even to the observer. It is a required
-    reading (`imagesuite.required`): curl ran and tried the address, and
+    It is a required reading (`imagesuite.required`): curl ran and tried the address, and
     met one of the four, a timeout by curl's own status for it (28);
     anything else, an observer that could not enter the namespace among
     it, fails the proof."""
     if pid:
-        ran = run("docker", "run", "--rm", *run_name(f"{stack.project}-nsenter-{secrets.token_hex(4)}"),
-                  "--privileged", "--pid", f"container:{stack.container}",
-                  "--entrypoint", "nsenter", stack.image, "-t", str(pid), "-n",
-                  "curl", "-sv", "--max-time", "3", f"http://{target}/", check=False)
+        ran = beside(stack, pid, "curl", "-sv", "--max-time", "3", f"http://{target}/")
     else:
         ran = stack.observe(f"curl -sv --max-time 3 http://{target}/ 2>&1")
     out = ran.stdout + ran.stderr
@@ -686,8 +702,8 @@ def dial(stack, pid, target):
 def test_runner_has_no_route(stack, plane):
     """A connect from inside a runner fails: its namespace holds no route,
     while the runtime role's namespace has one to the same address. The
-    control plane's own address, where the service posts every host call,
-    is unreachable from a runner too."""
+    runtime's own port, where the home's stream comes in, is unreachable
+    from a runner too."""
     gateway = stack.host_gateway()
     expect(gateway is not None, f"the container reaches this machine at {gateway}", plane.host)
     expect(run("docker", "exec", stack.container, "sh", "-c", "command -v nsenter", check=False).returncode == 0,
@@ -701,9 +717,71 @@ def test_runner_has_no_route(stack, plane):
     runners = stack.runner_processes()
     expect(runners != [], "a runner is listed, to dial from its namespace", runners)
     for runner in runners:
-        for target in (f"{gateway}:9", "127.0.0.1:9", f"{gateway}:{plane.port}"):
+        for target in (f"{gateway}:9", "127.0.0.1:9", f"{stack.address()}:{PORT}"):
             met, said = dial(stack, runner["pid"], target)
             expect(met == "unreachable", f"from runner uid {runner['uid']}'s namespace a connect to {target} fails: no route ({met})", said)
+
+
+# A home's stand-in: it answers a connection to its port, and takes a datagram there. Before it does, its own rules count
+# what it hears, passing all of it: from Locus's address, which everything Locus sends to another network leaves as, from
+# an address of no container on the island, as a space's own would be, and in all.
+HOME_STAND_IN = ("iptables -A INPUT -s \"$LOCUS\" -m comment --comment locus && "
+                 "iptables -A INPUT ! -s \"$ISLAND\" -m comment --comment elsewhere && "
+                 "iptables -A INPUT -m comment --comment all && exec node -e \""
+                 "require('net').createServer((s) => s.end('home')).listen(4000, '0.0.0.0'); "
+                 "require('dgram').createSocket('udp4').bind(4000, '0.0.0.0')\"")
+# One datagram to the host the argument names, at the stand-in's port.
+DATAGRAM = "const s = require('dgram').createSocket('udp4'); s.send('x', 4000, process.argv[1], () => s.close())"
+
+
+def test_home_out_of_reach(stack):
+    """A stand-in at the home's address on the island hears no packet of Locus's: neither the runtime's role process nor
+    the container's own processes get one to it, and each is told so at once. A container beside it is heard, and once
+    the stand-in itself dials the runtime's port it hears Locus answer, which is all it hears of it."""
+    home, network = RELEASE["home_address"], f"{stack.project}_{RELEASE['network']}"
+    stand_in = run("docker", "run", "--detach", *run_name(f"{stack.project}-home"), "--network", network, "--ip", home,
+                   "--volume", f"{stack.folder.name}:{stack.folder.PATH}:ro", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+                   "--user", "0", "--read-only", "--tmpfs", "/run", "-e", f"LOCUS={stack.address()}", "-e", f"ISLAND={RELEASE['subnet']}",
+                   "--entrypoint", "sh", stack.image, "-c", HOME_STAND_IN).stdout.strip()
+
+    def heard():
+        """The packets the stand-in took in, by whose they are."""
+        out = read_output(run("docker", "exec", stand_in, "iptables", "-nvxL", "INPUT", check=False), "what the home's stand-in heard")
+        counts = {name: int(packets) for packets, name in re.findall(r"^\s*(\d+) .*/\* (\w+) \*/", out, re.M)}
+        if set(counts) != {"locus", "elsewhere", "all"}:
+            sys.exit(f"FAIL: the home's stand-in does not say what it hears\n{out}")
+        return counts
+
+    def neighbour(*command):
+        return run("docker", "run", "--rm", *run_name(f"{stack.project}-beside-{secrets.token_hex(4)}"), "--network", network,
+                   "--entrypoint", command[0], stack.image, *command[1:], check=False)
+
+    try:
+        wait_until(lambda: neighbour("curl", "-s", "--http0.9", "--max-time", "3", f"http://{home}:4000/").stdout == "home", 30,
+                   "a container beside the home's stand-in to be answered by it", interval=0.5)
+        before = heard()
+        neighbour("node", "-e", DATAGRAM, home)
+        after = heard()
+        expect(before["all"] > 0 and after["all"] > before["all"],
+               "a container beside the home's stand-in is heard there, by TCP and by UDP", [before, after])
+        role = stack.service_pid()
+        expect(role is not None, "the runtime role's process is listed, to dial from its namespace", stack.processes())
+        for who, pid in (("the runtime role's namespace", role), ("the container's own namespace", None)):
+            for port in (4000, 9):
+                met, said = dial(stack, pid, f"{home}:{port}")
+                expect(met == "unreachable", f"from {who} a connect to the home at {home}:{port} is refused at once ({met})", said)
+        sent = beside(stack, role, "node", "-e", DATAGRAM, home)
+        expect(sent.returncode == 0, "a datagram to the home is sent from the runtime role's namespace", sent.stderr)
+        time.sleep(0.5)
+        after = heard()
+        expect(after["locus"] == 0 and after["elsewhere"] == 0, "no packet of Locus's reached the home", after)
+        checked = run("docker", "exec", stand_in, "cyfr-locus", "stream-check", f"{stack.address()}:{PORT}", check=False)
+        after = heard()
+        expect(checked.returncode == 0 and after["locus"] > 0 and after["elsewhere"] == 0,
+               "and from the home's address the runtime's port takes a home's connection, whose answers are heard as Locus's",
+               [after, checked.stdout + checked.stderr])
+    finally:
+        run("docker", "rm", "--force", stand_in, check=False)
 
 
 def test_pinned_egress(stack, plane):
@@ -1367,6 +1445,65 @@ def test_service_death(stack, plane):
            "cleanup: the new boot's runners are new", fresh)
 
 
+def test_stream_again(stack, plane):
+    """The plane gone for a few seconds keeps its run, and is told of its end over the stream it makes again."""
+    attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_again", 60_000)
+    expect(stack.start(attempt)[1] == {"v": 4, "ok": True}, "a guest with a 60 s deadline starts")
+    runner = attached_runner(stack, plane, attempt)
+    plane.stop()
+    expect(stack.status()[0] is None, "with the control plane gone, nothing is asked of the service")
+    time.sleep(3)
+    t_back = plane.elapsed()
+    plane.serve()
+    up = plane.wait_streamed("up", 10, after=t_back)
+    expect(up["said"] == {"service": SERVICE, "boot": stack.boot, "attempts": [attempt["attempt"]]},
+           "back within its time, the control plane is welcomed with the attempt the service still holds", up)
+    expect((stack.runner_process(runner["runner"]) or {}).get("pid") == runner["pid"], "the attempt's runner is the one that attached it",
+           stack.runner_processes())
+    expect(stack.kill(attempt["execution_id"])[1] == {"v": 4, "ok": True}, "the run is killed over the stream made again")
+    exited = exit_reports(plane, attempt, 15)
+    expect(len(exited) == 1 and exited[0]["args"]["runner"] == runner["runner"] and exited[0]["answered"] == "ok",
+           "and its runner's exit is reported over it", exited)
+    wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, "the killed runner's process to be gone")
+    os_cleanup(stack, runner, "cleanup")
+
+
+# How long a home whose file is gone may still have a stream: Locus looks for the file every 5 s, and its keeper has 4 s
+# to answer.
+FORGOTTEN_S = 10
+
+
+def test_home_forgotten(stack, plane):
+    """A home's file removed ends its live stream and all it runs, and nothing of the home is taken until it has one again."""
+    attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_forgotten", 60_000)
+    expect(stack.start(attempt)[1] == {"v": 4, "ok": True}, "a guest with a 60 s deadline starts")
+    runner = attached_runner(stack, plane, attempt)
+    t_before = plane.elapsed()
+    stack.folder.forgets(plane.home)
+    t_removed = plane.elapsed()
+    down = plane.wait_streamed("down", FORGOTTEN_S, after=t_before)
+    expect(True, f"the home's file removed, its live stream was ended within {max(down['t'] - t_removed, 0):.1f} s")
+    refused = plane.wait_streamed("refused", 10, after=down["t"])
+    expect(refused["said"] == "unknown_home", "and its hello is refused as a home's nobody knows", refused)
+    wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, "the runner of the home's run to be gone")
+    os_cleanup(stack, runner, "cleanup")
+    expect(exits_of(plane, attempt) == [] and plane.seen("complete", attempt["execution_id"]) == [],
+           "nothing of the run reached the home once it was unknown", plane.seen("runner_exited"))
+    t_known = plane.elapsed()
+    stack.folder.knows(plane.home, plane.root.hex())
+    up = plane.wait_streamed("up", 10, after=t_known)
+    expect(up["said"] == {"service": SERVICE, "boot": stack.boot, "attempts": []},
+           "with its file back, the home is welcomed and holds nothing there", up)
+    again = plane.mint(stack.boot, REFS["echo"], WASM["echo"], memory.echo("known again"), "ath_forgotten", 30_000)
+    expect(stack.start(again)[1] == {"v": 4, "ok": True}, "and its runs start again")
+    complete = plane.wait_seen("complete", again["execution_id"], BOOT_S)[0]
+    expect(complete["args"]["outcome"]["output"] == "known again", "and complete", complete)
+
+
+# Why the service ends the opening of a home that was silent for as long as it may be (internal/runtime/homes.go).
+SILENT = "nothing was heard of the home for too long"
+
+
 def test_control_plane_cut(stack, plane):
     timeout_ms = 6_000
     attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_cut", timeout_ms)
@@ -1374,7 +1511,6 @@ def test_control_plane_cut(stack, plane):
     runner = attached_runner(stack, plane, attempt)
     plane.stop()
     t_cut = plane.elapsed()
-    port = plane.port
 
     # The runner keeps running while its deadline and lease hold.
     until_deadline = attempt["deadline"] / 1000 - time.time() - 1.0
@@ -1387,14 +1523,15 @@ def test_control_plane_cut(stack, plane):
     before_lease_ms = attempt["lease_until"] - gone * 1000
     expect(after_deadline_ms >= -500 and before_lease_ms > 0,
            f"detection: the runner stopped {after_deadline_ms:.0f} ms after its deadline, {before_lease_ms:.0f} ms before its lease expired", {"gone": gone})
-    # The report is tried twice, and its failure is logged once both were
-    # refused at the socket.
-    unreported = f"the exit of runner {runner['runner']}"
-    wait_until(lambda: any(unreported in line and "was not reported" in line for line in stack.logs().splitlines()),
-               30, "the service to give up reporting the runner's exit", interval=1.0)
-    expect(True, f"detection: the service tried to report the runner's exit and gave up {ms(time.time() - gone)} ms after the runner stopped")
+    # The report waits for the home's next stream until the home was silent
+    # for as long as it may be: its opening is ended then, and nobody is left
+    # to tell.
+    ended = f"{plane.home}, opening {plane.generation}, has ended here"
+    wait_until(lambda: any(ended in line and SILENT in line for line in stack.logs().splitlines()),
+               30, "the service to end the opening of a home it does not hear", interval=0.5)
+    expect(True, f"detection: the service held the runner's exit for its home, and ended the home's opening "
+                 f"{plane.elapsed() - t_cut:.1f} s after it was last there")
 
-    plane.port = port
     plane.serve()
     wait_until(lambda: stack.status()[0] == 200, 10, "the service to be reachable again")
     expect(stack.status()[1]["ok"]["boot"] == stack.boot, "the service survived the cut on the same boot")
@@ -1617,6 +1754,7 @@ def main(image):
         test_process_model(stack)
         memory.test_pool_report(stack, plane)
         test_runner_has_no_route(stack, plane)
+        test_home_out_of_reach(stack)
         test_pinned_egress(stack, plane)
         test_attached_fetch(stack, plane)
         test_shipped_model_attached_request(stack, plane)
@@ -1628,6 +1766,8 @@ def main(image):
         test_tainted_never_reassigned(stack, plane)
         test_abandoned_stream(stack, plane)
         test_late_child_refused(stack, plane)
+        test_stream_again(stack, plane)
+        test_home_forgotten(stack, plane)
         test_control_plane_cut(stack, plane)
         test_runs_at_once(stack, plane)
         test_service_death(stack, plane)

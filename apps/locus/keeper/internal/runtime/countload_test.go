@@ -6,7 +6,7 @@
 package runtime
 
 import (
-	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -26,8 +26,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The count under load: the service at its listener, its
-// starts signed and posted over HTTP, real runners under the direct
+// The count under load: the service behind its port, its
+// starts asked over a home's one stream, real runners under the direct
 // launcher, and as many runs at once as the service is ever asked for, each
 // holding fetches an upstream answers after a second. The upstream holds a
 // case's first fetches until the service holds the case's figure of them
@@ -277,27 +277,22 @@ func (lr *loadRig) holdQuestions() {
 	lr.host.Answer("question_wait", runtimetest.After(questionHeld, runtimetest.Ok(map[string]any{"answer": "allowed"})))
 }
 
-// startQuiet posts a's start, signed, from any goroutine, and answers why
+// startQuiet asks for a's start from any goroutine, and answers why
 // it was not answered ok, "" when it was.
 func (lr *loadRig) startQuiet(a runtimetest.Attempt) string {
 	body, err := wirejson.Write(workerwire.RequestBody("start", lr.startArgs(a)))
 	if err != nil {
 		return err.Error()
 	}
-	req, err := http.NewRequest(http.MethodPost, lr.url+workerwire.WorkerRoute("start"), bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(context.Background(), runBound)
+	defer cancel()
+	reply, err := lr.stream.Ask(ctx, "start", "", body)
 	if err != nil {
 		return err.Error()
 	}
-	req.Header.Set(workerwire.AuthHeader, lr.sign(body))
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: runBound}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err.Error()
-	}
-	defer resp.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != 200 || string(answer) != `{"v":4,"ok":true}` {
-		return fmt.Sprintf("answered %d %s", resp.StatusCode, answer)
+	answer, _ := io.ReadAll(io.LimitReader(reply.Body, 64<<10))
+	if reply.Status != 200 || string(answer) != okAnswer {
+		return fmt.Sprintf("answered %d %s", reply.Status, answer)
 	}
 	return ""
 }

@@ -5,6 +5,8 @@
 
 #[path = "canvases.rs"]
 mod canvases;
+#[path = "carried.rs"]
+mod carried;
 #[path = "whom.rs"]
 mod whom;
 #[path = "world.rs"]
@@ -100,13 +102,6 @@ async fn a_connection_that_does_not_end_is_cut_off_when_the_home_has_drained() {
     let (home, root) = opened();
     let connections = &home.scopes.connections;
     connections.effect("loopback", Box::pin(std::future::pending()));
-    // A runner is told that nobody is there, and is through soon after.
-    let leaves = home.leaves.1.clone();
-    let runner = async move {
-        leaves.cancelled().await;
-        sleep(LEFT_WITHIN / 2).await;
-    };
-    connections.effect("host", Box::pin(runner));
     let began = Instant::now();
     let drained = home.drains(began + Duration::from_secs(10)).await;
     assert_eq!(drained, ["connections.loopback"]);
@@ -178,7 +173,7 @@ async fn a_home_rests_while_nothing_but_its_own_upkeep_goes_on() {
     let second = Duration::from_secs(1);
     home.scopes
         .connections
-        .effect("host", Box::pin(sleep(second)));
+        .effect("loopback", Box::pin(sleep(second)));
     assert!(!home.rests().await);
     sleep(2 * second).await;
     assert!(home.rests().await);

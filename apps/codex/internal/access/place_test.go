@@ -17,17 +17,26 @@ import (
 
 // places runs placeScript over the folder data as root would in its container,
 // but as whoever runs the test, whose every file then is: a link it followed
-// would lead it to the teller's files here as it would there. It answers what
-// the script printed.
-func places(t *testing.T, data, description, policy string) (string, error) {
+// would lead it to the teller's files here as it would there. known is a home's
+// id and what Locus knows it by, or nothing. It answers what the script
+// printed.
+func places(t *testing.T, data, description, policy string, known ...string) (string, error) {
 	t.Helper()
 	me := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	script := strings.NewReplacer("cd /place\n", "cd '"+data+"'\n", "10001:10001", me, "10002:10001", me, "0:10001", me, "0:0", me).Replace(placeScript)
 	if !strings.Contains(script, data) || strings.Contains(script, "/place\n") {
 		t.Fatal("placeScript does not work in /place")
 	}
-	cmd := exec.Command("sh", "-c", script)
-	cmd.Stdin = strings.NewReader(base64.StdEncoding.EncodeToString([]byte(description)) + "\n" + base64.StdEncoding.EncodeToString([]byte(policy)) + "\n")
+	args, files := []string{"-c", script}, []string{description, policy}
+	if len(known) > 0 {
+		args, files = append(args, "sh", known[0]), append(files, known[1])
+	}
+	stdin := ""
+	for _, file := range files {
+		stdin += base64.StdEncoding.EncodeToString([]byte(file)) + "\n"
+	}
+	cmd := exec.Command("sh", args...)
+	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -99,13 +108,13 @@ func TestAStartWritesThroughNoLinkOfTheHomes(t *testing.T) {
 // A folder of a program's that is a link is none: the start is refused before
 // anything is written, and what the link leads to is as it was.
 func TestAStartRefusesALinkedFolder(t *testing.T) {
-	for _, folder := range []string{"home", "teller", "run"} {
+	for _, folder := range []string{"home", "teller", "run", "locus"} {
 		t.Run(folder, func(t *testing.T) {
 			data, elsewhere := t.TempDir(), t.TempDir()
 			if err := os.Symlink(elsewhere, filepath.Join(data, folder)); err != nil {
 				t.Fatal(err)
 			}
-			out, err := places(t, data, "a description", "a policy")
+			out, err := places(t, data, "a description", "a policy", "abcdefghijklmnop", "a secret")
 			if err == nil || !strings.Contains(out, "data/"+folder+" is a link") {
 				t.Fatalf("the start answered %q, %v", out, err)
 			}
@@ -143,4 +152,50 @@ func TestAStartLeavesWhatIsAsItShouldBe(t *testing.T) {
 	if out, err := places(t, data, "a description", "a policy"); err != nil || at().Mode().Perm() != 0o400 {
 		t.Errorf("a description its reader could write stays %v (%s, %v)", at().Mode(), out, err)
 	}
+}
+
+// Locus knows the home by one file, root's to read, in a folder nobody else
+// has: made whole under its name, left as it is while it says the same, and the
+// only one there, whichever other home the folder was of.
+func TestAStartGivesLocusTheOneHomeItRunsFor(t *testing.T) {
+	data := t.TempDir()
+	homes := filepath.Join(data, "locus", "homes")
+	place := func(id, known string) {
+		t.Helper()
+		if out, err := places(t, data, "a description", "a policy", id, known); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+		held, err := os.ReadDir(homes)
+		if err != nil || len(held) != 1 || held[0].Name() != id+".json" {
+			t.Fatalf("%s holds %v (%v), want %s.json alone", homes, held, err, id)
+		}
+		file := filepath.Join(homes, id+".json")
+		info, err := os.Lstat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(file); string(got) != known || !info.Mode().IsRegular() || info.Mode().Perm() != 0o400 {
+			t.Fatalf("%s is %v holding %q, want 0400 holding %q", file, info.Mode(), got, known)
+		}
+	}
+	place("abcdefghijklmnop", "a secret")
+	for folder, want := range map[string]os.FileMode{"locus": 0o711, "locus/homes": 0o700, "locus/public": 0o755} {
+		info, err := os.Lstat(filepath.Join(data, folder))
+		if err != nil || !info.IsDir() || info.Mode().Perm() != want {
+			t.Errorf("data/%s is %v (%v), want %v", folder, info, err, want)
+		}
+	}
+	first, err := os.Lstat(filepath.Join(homes, "abcdefghijklmnop.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	place("abcdefghijklmnop", "a secret")
+	if again, err := os.Lstat(filepath.Join(homes, "abcdefghijklmnop.json")); err != nil || !os.SameFile(first, again) {
+		t.Error("a file that had not changed was written again")
+	}
+	if err := os.WriteFile(filepath.Join(homes, "left"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	place("abcdefghijklmnop", "another secret")
+	place("qrstuvwxyz234567", "a secret")
 }

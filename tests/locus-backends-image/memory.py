@@ -516,7 +516,7 @@ def reports_its_programs(stack, holders, first_day):
     """The backends role's report holds its sessions' counters alone, each holder's under its athanor and row with
     what it holds, from `first_day`, the UTC day before the case's first session, to the day it is read; and the
     route refuses the other services' pool keys."""
-    _boot, counters = imagesuite.pool_reports(stack.base, "backends", stack.key)
+    _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "backends", stack.key), "backends")
     days = {first_day, utc_day()}
     for holder in holders:
         expect(counted_once(counters, holder, days),

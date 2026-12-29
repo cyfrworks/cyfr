@@ -30,11 +30,11 @@ use crate::core::{Asked, Line, Url};
 use crate::runs::{EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
-    ATTEMPT, BY_KEY, CALLED, CLAIM, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END, GIVE_OUT,
-    HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO, LINE, LIVE,
-    OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS,
-    RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN,
-    TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END,
+    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO,
+    LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS,
+    RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE,
+    SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -435,6 +435,28 @@ pub(crate) fn lapsing(home: &impl HomeRows, now: u64) -> Result<Vec<RunId>, Stor
 pub(crate) fn orphaned(home: &impl HomeRows, opening: &str) -> Result<Vec<RunId>, StoreError> {
     home.many(ORPHANED, [("opening", Value::Text(opening))])
         .map(named)
+}
+
+/// An attempt that is open, and the runner that has it.
+pub(crate) struct Claimed {
+    pub(crate) run: RunId,
+    pub(crate) fence: Generation,
+    pub(crate) runner: String,
+}
+
+impl Record for Claimed {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            run: id(row.text("run_id")?, |text| RunId::parse(text).ok())?,
+            fence: Generation::new(natural(row, "generation")?).ok_or(CORRUPT)?,
+            runner: row.text("runner")?.to_owned(),
+        })
+    }
+}
+
+/// The attempts of `opening` that runners have.
+pub(crate) fn claimed(home: &impl HomeRows, opening: &str) -> Result<Vec<Claimed>, StoreError> {
+    home.many(CLAIMED, [("opening", Value::Text(opening))])
 }
 
 /// The runs whose worker service is still to be told to end them.

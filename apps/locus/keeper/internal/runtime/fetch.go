@@ -485,8 +485,8 @@ func (b *bound) remember(h heldPin) {
 
 // ownCall is one of the service's own calls for an attempt, its take_rate
 // or its egress_pin: sealed and signed afresh for each try under the
-// attempt's keys, presenting as the runner, posted to the member the
-// assignment names, and asked again as the callback's class says. Its
+// attempt's keys, presenting as the runner, asked of the opening that
+// started it, and asked again as the callback's class says. Its
 // answer is asked for under the count, twice what it declares (the answer
 // and its opening), by the call's window, as its reading begins, and given
 // back once it is read and decoded. unsent is a call none of whose tries
@@ -521,7 +521,7 @@ func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, arg
 		}
 		cctx, cancel := context.WithTimeout(ctx, callWindow)
 		defer cancel()
-		posted := s.p.Options.Host.Post(cctx, b.hostURL, callback, header, []byte(sealed), func(n int64) bool {
+		posted := b.opening.Post(cctx, callback, header, []byte(sealed), func(n int64) bool {
 			g, ok := s.p.Options.Count.Ask(cctx, 2*n)
 			grants = append(grants, g)
 			return ok

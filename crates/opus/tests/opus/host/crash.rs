@@ -37,7 +37,8 @@ fn hosts() -> Hosts {
 /// A home whose person keeps a credential for the model they ask, let go of
 /// so that another process can have it.
 async fn made(folder: &Path) {
-    let (home, _) = Home::within(folder, NOWHERE, hosts(), FakeCustody::default()).await;
+    let (home, _) =
+        Home::within(folder, &Runtime::nowhere(), hosts(), FakeCustody::default()).await;
     let key = VaultEntry {
         entry: prima::EntryId::mint(1, [1; 10]),
         revision: 1,
@@ -64,9 +65,9 @@ async fn the_process_that_runs() {
     let Some(folder) = started_for() else {
         return;
     };
-    let mut worker = Worker::serve().await;
+    let mut worker = Worker::serve();
     let custody = FakeCustody::default().answers_with(Ok(head()), vec![b"{}".to_vec()]);
-    let (home, browser) = Home::within(&folder, &worker.url, hosts(), custody).await;
+    let (home, browser) = Home::within(&folder, &worker.runtime, hosts(), custody).await;
     home.opus.start();
     let (ends, hears) = home.tasks.take("opus.card").unwrap();
     let hears = tokio::spawn(hears);
@@ -149,9 +150,9 @@ fn came_to(folder: &Path) -> (Came, Option<RunId>) {
 async fn goes_on(folder: &Path, how: &str) -> Came {
     let told = said(folder);
     let (came, run) = came_to(folder);
-    let mut worker = Worker::serve().await;
+    let mut worker = Worker::serve();
     let custody = FakeCustody::default();
-    let (home, browser) = Home::within(folder, &worker.url, hosts(), custody).await;
+    let (home, browser) = Home::within(folder, &worker.runtime, hosts(), custody).await;
     home.opus.settle().await.unwrap();
     if let Some(run) = run {
         let view = home.run(run).await.unwrap();

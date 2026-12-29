@@ -1,22 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Layered after compose.backends.yml by the roles proof
-# (tests/locus-backends-image/roles.py), which starts the locus service
-# with all three keys: this adds a loopback port on the guard for the
-# builds role's listener and one for the runtime's, which the guard
-# forwards into each role's space, beside the backends' port the backends
-# overlay publishes. The host API the runtime calls back is the proof's
-# control plane on this machine, and the guard is named none
-# (CYFR_GUARD_HOST_API is empty): CYFR does not run here, and the guard
-# refuses to start with an address there that is off the locus network.
+# Layered after compose.backends.yml for a service that knows homes
+# (tests/locus-backends-image/harness.py, Stack's `homes`), which starts the
+# runtime beside the backends, and the builds where the suite sets their key
+# (roles.py): this adds the folder that has the homes' files, a volume of the
+# project's own, and a loopback port on the guard for the builds role's
+# listener and one for the runtime's, which the roles proof's home on this
+# machine dials; the guard forwards each into its role's space, beside the
+# backends' port the backends overlay publishes.
 services:
   locus:
-    environment:
-      - LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}
+    volumes:
+      - locus-folder:/srv/locus
   locus-guard:
-    environment:
-      - CYFR_GUARD_HOST_API=
     ports:
       - "127.0.0.1::4100"
       - "127.0.0.1::4200"
+volumes:
+  locus-folder:

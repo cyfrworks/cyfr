@@ -411,7 +411,7 @@ func TestSetupsWorkGetsNoSettingOfACYFR(t *testing.T) {
 	dockerDesktop = func(string) (string, string) { return "app", "desktop-bin" }
 	given := []string{
 		"CYFR_BROWSER=domain", "CYFR_PORT=4999", "CYFR_DIRECTORY_URL=https://launcher.example",
-		"COMPOSE_PROJECT_NAME=other", "LOCUS_RUNTIME_KEY=k", "NODE_OPTIONS=--inspect", "SOMETHING=else",
+		"COMPOSE_PROJECT_NAME=other", "LOCUS_LOG_LEVEL=debug", "NODE_OPTIONS=--inspect", "SOMETHING=else",
 		"HOME=/home/ada", "https_proxy=http://proxy:3128", "LC_ALL=C.UTF-8", "DOCKER_CONFIG=/home/ada/.docker", "Path=the-path",
 	}
 	kept := []string{"HOME=/home/ada", "https_proxy=http://proxy:3128", "LC_ALL=C.UTF-8", "DOCKER_CONFIG=/home/ada/.docker"}

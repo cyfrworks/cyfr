@@ -23,6 +23,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // DirectLauncher is the test build's keeper of runners, for a machine
@@ -33,7 +34,8 @@ import (
 // its standard error its log. A runner can read and signal this process and
 // reach its network. It applies no memory bound, places every runner at
 // once and answers every assign; it never asks a runner to give way. Its
-// runner pool is its own, DirectRunners (Ask).
+// runner pool is its own, DirectRunners (Ask), and it knows the homes by a
+// Locus folder, as the keeper does.
 //
 // It is compiled only with the directlaunch build tag: the shipped binary
 // has none of it. The runner program the service names (RunnerCommand) runs
@@ -41,6 +43,7 @@ import (
 // runs as it is.
 type DirectLauncher struct {
 	runner string
+	homes  locushomes.Folder
 	// start starts one runner: startDirect, but in a test that holds a start
 	// at its registration.
 	start func(id string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error)
@@ -51,9 +54,10 @@ type DirectLauncher struct {
 	ended bool
 }
 
-// NewDirectLauncher runs runner where the service names the runner program.
-func NewDirectLauncher(runner string) *DirectLauncher {
-	return &DirectLauncher{runner: runner, start: startDirect, live: map[*directSpawn]bool{}}
+// NewDirectLauncher runs runner where the service names the runner program,
+// for the homes that have their files in homes.
+func NewDirectLauncher(runner string, homes locushomes.Folder) *DirectLauncher {
+	return &DirectLauncher{runner: runner, homes: homes, start: startDirect, live: map[*directSpawn]bool{}}
 }
 
 // Place places every runner at once, with no memory bound.
@@ -71,8 +75,9 @@ func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed,
 // partitions sharing one machine.
 const DirectRunners = 8
 
-// Ask answers an assign, and the size of its runner pool, DirectRunners;
-// nothing else is the direct launcher's.
+// Ask answers an assign, the size of its runner pool, DirectRunners, who
+// this Locus is and what a home is known by; nothing else is the direct
+// launcher's.
 func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -83,6 +88,16 @@ func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, er
 	case req.Type == protocol.TypePool && req.Pool == RunnerPool:
 		size := DirectRunners
 		return protocol.NewPoolReply(req.ID, req.Pool, size, size, 0), nil
+	case req.Type == protocol.TypeIdentity || req.Type == protocol.TypeHomeKey:
+		id, err := d.homes.Identity()
+		if err != nil {
+			return nil, err
+		}
+		reply, err := protocol.HomesReply(d.homes, id, &req)
+		if refused, isRefusal := reply.(protocol.ErrorReply); isRefusal {
+			return nil, &keeperclient.Refusal{Code: refused.Code}
+		}
+		return reply, err
 	}
 	return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
 }
@@ -152,35 +167,6 @@ func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	d.live[s] = true
 	d.mu.Unlock()
 	return s, nil
-}
-
-// Pid is runner's process's pid while it runs: 0 for a runner this launcher
-// runs no process of, and from the moment its process's exit is heard,
-// before its reap (directchild.Child.Live).
-func (d *DirectLauncher) Pid(runner string) int {
-	if c := d.child(runner); c != nil {
-		return c.Live()
-	}
-	return 0
-}
-
-// Signal sends sig to runner's process while it runs, and answers whether
-// it was sent: never to a pid its reap gave back (directchild.Child.Signal).
-func (d *DirectLauncher) Signal(runner string, sig syscall.Signal) bool {
-	c := d.child(runner)
-	return c != nil && c.Signal(sig)
-}
-
-// child is the child of the live spawn that runs runner, or nil.
-func (d *DirectLauncher) child(runner string) *directchild.Child {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for s := range d.live {
-		if s.runner == runner {
-			return s.child
-		}
-	}
-	return nil
 }
 
 func (d *DirectLauncher) forget(s *directSpawn) {

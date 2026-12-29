@@ -31,7 +31,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/authority"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
-	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
 // Version is the version an assignment carries as v.
@@ -77,7 +76,6 @@ type Assignment struct {
 	Generation        uint64
 	Service, Boot     string
 	Member            string
-	HostURL           string
 	IssuedAt, ClaimBy uint64
 	ExecutionID       string
 	Attempt           string
@@ -95,7 +93,7 @@ type Assignment struct {
 }
 
 var members = map[string]bool{
-	"v": true, "generation": true, "service": true, "boot": true, "member": true, "host_url": true,
+	"v": true, "generation": true, "service": true, "boot": true, "member": true,
 	"issued_at": true, "claim_by": true, "execution_id": true, "attempt": true, "fence": true,
 	"parent_execution_id": true, "root_execution_id": true, "step": true, "athanor_id": true,
 	"actor": true, "authority": true, "reagent": true, "input_digest": true, "timeout_ms": true,
@@ -208,13 +206,6 @@ func decode(wire map[string]any) (Assignment, bool) {
 		ParentExecutionID: r.optionalID("parent_execution_id"), RootExecutionID: r.id("root_execution_id"),
 		AthanorID: r.id("athanor_id"), InputDigest: r.digest(wire["input_digest"]),
 		TimeoutMs: r.count("timeout_ms", 1), Deadline: r.count("deadline", 0), LeaseUntil: r.count("lease_until", 0),
-	}
-	if r.present("host_url") {
-		url, isText := wire["host_url"].(string)
-		if base, ok := workerwire.HostURL(url); !isText || !ok || base != url {
-			return Assignment{}, false
-		}
-		a.HostURL = url
 	}
 	if r.present("step") {
 		step, isObject := wire["step"].(map[string]any)

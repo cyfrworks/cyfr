@@ -246,7 +246,7 @@ var shellLines = [][]string{{"setup-link", "--yes"}}
 
 // templateKeys are the settings the shipped template assigns empty for a first
 // run to write.
-var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, backendsKeyVar, workerRootVar, serviceKeyVar, buildsKeyVar, appArmorEnv}
+var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, backendsKeyVar, workerRootVar, buildsKeyVar, appArmorEnv}
 
 // homeAnswers is what the real engine's stand-ins answer a call that asks of
 // the home itself, ok false for every other: it is open, and its folders are

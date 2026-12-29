@@ -18,8 +18,8 @@ import (
 )
 
 // The forwarder of the runners' operator events (D7): its batches, its
-// queue and what it says, over a post the test answers, then through the
-// host client to CYFR's stand-in.
+// queue and what it says, over a post the test answers, then over a home's
+// stream.
 
 // posted is one batch the forwarder posted, and its answer.
 type posted struct {
@@ -187,12 +187,12 @@ func (r *forwarderRig) waitLog(part string) {
 	}
 }
 
-// A member that answers every batch unavailable is said once as a batch is
+// A home that answers every batch unavailable is said once as a batch is
 // first kept and once as the queue drops for room, never a batch; the
 // batch sent at last says how many were dropped.
-func TestAMemberWithoutTheControlPlaneIsSaidOnceKeptOnceFullAndOnceSent(t *testing.T) {
+func TestAHomeThatTakesNoBatchIsSaidOnceKeptOnceFullAndOnceSent(t *testing.T) {
 	r := startForwarderRig(t, 50*time.Millisecond)
-	unavailable := batchSent{outcome: reportedKept, why: "the member that answered does not hold the control plane"}
+	unavailable := batchSent{outcome: reportedKept, why: "the home takes none now"}
 	r.forward(1, 2)
 	for i := 0; i < 5; i++ {
 		p := r.next()
@@ -216,8 +216,8 @@ func TestAMemberWithoutTheControlPlaneIsSaidOnceKeptOnceFullAndOnceSent(t *testi
 	r.waitLog("a kept batch of runner events was sent at last; 78 runner events were dropped while CYFR could not be reached")
 	log := strings.Join(r.log.all(), "\n")
 	for part, want := range map[string]int{
-		"a batch of 2 runner events was not emitted (the member that answered does not hold the control plane); it is kept and sent again": 1,
-		"the runner events kept for CYFR fill the queue's 1024: the oldest are dropped for room":                                           1,
+		"a batch of 2 runner events was not emitted (the home takes none now); it is kept and sent again": 1,
+		"the runner events kept for CYFR fill the queue's 1024: the oldest are dropped for room":          1,
 		"was sent at last": 1,
 	} {
 		if n := strings.Count(log, part); n != want {
@@ -258,23 +258,17 @@ func TestOneEventOfAnIdleRunnerIsPostedWithinTheWait(t *testing.T) {
 	p.answer <- batchSent{outcome: reportedOK}
 }
 
-// eventsHost is CYFR's stand-in serving a service's reports, and a
-// forwarder posting to it through the host client.
+// eventsHost is a home, and a forwarder of its opening's.
 func eventsHost(t *testing.T) (*runtimetest.Host, *Forwarder, *testLog) {
 	t.Helper()
 	host := runtimetest.Start(t)
-	key := runtimetest.NewServiceKey(t, testService)
-	host.Serves(key)
-	c, err := NewCredentials(testService, key.Hex, host.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	o := openingOf(t, host)
 	log := &testLog{}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	h, count := NewHostClient(), count.New(int64(locusroles.Runtime.Memory.Answering))
+	count := count.New(int64(locusroles.Runtime.Memory.Answering))
 	f := startForwarder(ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
-		return h.reportEvents(ctx, c, testBoot, events, count, log)
+		return o.reportEvents(ctx, events, count, log)
 	}, 50*time.Millisecond, log)
 	return host, f, log
 }
@@ -295,8 +289,7 @@ func batches(host *runtimetest.Host) [][]int {
 	return out
 }
 
-// A batch a member that does not hold the control plane refuses 503
-// unavailable is sent again, whole and first, logged once as it is kept and
+// A batch the home refuses 503 unavailable is sent again, whole and first, logged once as it is kept and
 // once as it is sent; none of it is logged by the client.
 func TestABatchRefusedUnavailableGoesAgainWholeAndFirst(t *testing.T) {
 	host, f, log := eventsHost(t)
@@ -322,14 +315,14 @@ func TestABatchRefusedUnavailableGoesAgainWholeAndFirst(t *testing.T) {
 	waitFor(t, func() bool { return len(batches(host)) == 3 })
 	equal(t, "the batches", batches(host), [][]int{{1, 2}, {1, 2, 3}, {4}})
 	all := strings.Join(log.all(), "\n")
-	if strings.Count(all, "was not emitted (the member that answered does not hold the control plane); it is kept and sent again until CYFR takes one") != 1 ||
+	if strings.Count(all, "was not emitted (the home takes none now); it is kept and sent again until CYFR takes one") != 1 ||
 		strings.Count(all, "a kept batch of runner events was sent at last") != 1 || strings.Contains(all, "dropped") {
 		t.Fatalf("the log: %s", all)
 	}
 }
 
-// A batch the listener refuses is not sent again, and is logged once.
-func TestABatchTheListenerRefusesIsNotSentAgain(t *testing.T) {
+// A batch the home refuses is not sent again, and is logged once.
+func TestABatchTheHomeRefusesIsNotSentAgain(t *testing.T) {
 	host, f, log := eventsHost(t)
 	host.Answer("report_events", runtimetest.Status(400, []byte(`{"v":4,"error":"malformed"}`)))
 	f.Forward(event(1))

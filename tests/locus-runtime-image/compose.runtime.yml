@@ -7,31 +7,30 @@
 # (`writable-cgroups=true` among them: compose appends a `security_opt`
 # list and refuses an entry named twice, so none is named here), the
 # read-only root, `ipc: none`, the homes and /run/locus tmpfs mounts, the
-# runtime's bounds, the restart policy and its entrypoint. The suite sets
-# the runtime's key alone, so the keeper starts the runtime role and no
-# other. This adds only the image under test, the host API the runtime calls
-# back, which is the tests' control plane on this machine, and the runner
-# settings a test chooses (its idle time and its graces). On the guard it
-# adds the image under test and a loopback port for the tests to call the
-# runtime on, which the guard forwards into the role's space, and it names
-# no host API (CYFR_GUARD_HOST_API is empty): CYFR does not run here, and
-# the guard refuses to start with an address there that is off the locus
-# network. The tests supply the runtime's id and key through the environment
-# compose interpolates, as .env would, and a test that sizes the pool's work
-# the reserve and the share docker-compose.yml reads.
+# runtime's bounds, the restart policy and its entrypoint. The suite sets no
+# role's key, and the folder at /srv/locus has the file of the tests' home, so
+# the keeper starts the runtime role and no other. This adds only the image
+# under test, that folder, a volume of the project's own, which holds root's
+# files as the shipped folder does, and the runner settings a test chooses
+# (its idle time and its graces). On the guard it adds the image under test
+# and a loopback port for the tests' home to dial the runtime on, which the
+# guard forwards into the role's space. The tests supply the runtime's id
+# through the environment compose interpolates, as .env would, and a test that
+# sizes the pool's work the reserve and the share docker-compose.yml reads.
 services:
   locus:
     image: ${LOCUS_RUNTIME_IMAGE:?set LOCUS_RUNTIME_IMAGE}
     pull_policy: never
+    volumes:
+      - locus-folder:/srv/locus
     environment:
-      - LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}
       - LOCUS_RUNTIME_IDLE_TTL_MS=${LOCUS_RUNTIME_IDLE_TTL_MS:?set LOCUS_RUNTIME_IDLE_TTL_MS}
       - LOCUS_RUNTIME_WATCHDOG_GRACE_MS=${LOCUS_RUNTIME_WATCHDOG_GRACE_MS:?set LOCUS_RUNTIME_WATCHDOG_GRACE_MS}
       - LOCUS_RUNTIME_RELEASE_GRACE_MS=${LOCUS_RUNTIME_RELEASE_GRACE_MS:?set LOCUS_RUNTIME_RELEASE_GRACE_MS}
   locus-guard:
     image: ${LOCUS_RUNTIME_IMAGE:?set LOCUS_RUNTIME_IMAGE}
     pull_policy: never
-    environment:
-      - CYFR_GUARD_HOST_API=
     ports:
       - "127.0.0.1::4200"
+volumes:
+  locus-folder:

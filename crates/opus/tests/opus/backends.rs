@@ -6,6 +6,7 @@
 //! nobody knows of.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use opus::testkit::locus::backends::answer::{
@@ -19,6 +20,7 @@ use opus::testkit::locus::backends::message::{
 use opus::testkit::locus::backends::{
     Code, Does, FakeBackends, Heard, Lifetime, MAX_CHUNK_BYTES, Operation, client_of,
 };
+use opus::testkit::locus::runtime::Runtime;
 use opus::{LocusClient, LocusEndpoint};
 use prima::digest::Digest;
 use prima::locus::pool::{Held, HolderKind, Holding};
@@ -45,9 +47,8 @@ impl Beside {
     async fn new() -> Self {
         let backends = FakeBackends::serve().await;
         let endpoint = LocusEndpoint {
-            worker: "http://127.0.0.1:1".to_owned(),
+            dial: Arc::new(Runtime::nowhere()),
             service: "wrk_test".to_owned(),
-            host_api: "http://127.0.0.1:1".to_owned(),
             root: root(),
             backends: Some(backends.endpoint()),
             builds: None,

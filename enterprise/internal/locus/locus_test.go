@@ -9,20 +9,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io/fs"
 	"log/slog"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -58,7 +58,6 @@ func loci(t *testing.T) (*Loci, *locustest.Engine, store.Home, *log) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.listens = func(netip.AddrPort) error { return nil }
 	home := store.Home{ID: id, Folder: t.TempDir(), Island: on(425)}
 	return l, engine, home, wrote
 }
@@ -100,9 +99,17 @@ func TestAHomesLocusIsItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	did(t, engine, "make cyfr-"+id+"-locus", "make cyfr-"+id+"-homes", "make cyfr-"+id+"-guard-control", "make cyfr-"+id+"-guest")
-	about, err := os.Stat(filepath.Join(home.Folder, "locus.keys"))
-	if err != nil || about.Mode() != 0o400 {
-		t.Errorf("its key has mode %v, %v", about.Mode(), err)
+	for name, mode := range map[string]fs.FileMode{"": fs.ModeDir | 0o711, "homes": fs.ModeDir | 0o700, "public": fs.ModeDir | 0o755, "homes/" + id + ".json": 0o400} {
+		about, err := os.Stat(filepath.Join(home.Folder, "locus", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if about.Mode() != mode {
+			t.Errorf("%q has mode %v, and not %v", name, about.Mode(), mode)
+		}
+	}
+	if held, err := os.ReadDir(filepath.Join(home.Folder, "locus", "homes")); err != nil || len(held) != 1 {
+		t.Errorf("its Locus knows %v, %v", held, err)
 	}
 	other := home
 	other.ID, other.Folder = "qrstuvwxyz234567", t.TempDir()
@@ -200,25 +207,119 @@ func TestAHomeWhoseIslandIsNotThereOpensWithout(t *testing.T) {
 	}
 }
 
-// The key of the service is what the home takes it for, by the fixture that
-// both are held to.
-func TestTheKeyIsWhatTheHomeDerives(t *testing.T) {
-	text, err := os.ReadFile("../../../contracts/vectors/worker_auth.json")
+// What a Locus knows a home by is written as the contract has it, and a file
+// that says anything else says no home: its home opens without a Locus, and is
+// not given another secret for it.
+func TestAHomeIsKnownAsTheContractHasIt(t *testing.T) {
+	text, err := os.ReadFile("../../../contracts/vectors/locus_homes.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var pinned struct {
-		Root    string `json:"root_hex"`
-		Service string
-		Keys    struct {
-			Worker string `json:"worker_hex"`
+		Homes []struct {
+			Text   string
+			Secret string `json:"secret_hex"`
 		}
+		Refused []struct{ Why, Text string } `json:"homes_refused"`
 	}
-	if err := json.Unmarshal(text, &pinned); err != nil || pinned.Keys.Worker == "" {
+	if err := json.Unmarshal(text, &pinned); err != nil || len(pinned.Homes) == 0 || len(pinned.Refused) == 0 {
 		t.Fatalf("there is nothing to be held to: %v", err)
 	}
-	if got := derived(pinned.Root, pinned.Service); got != pinned.Keys.Worker {
-		t.Errorf("it is %s, and not %s", got, pinned.Keys.Worker)
+	l, _, home, _ := loci(t)
+	if _, err := l.secret(home); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home.Folder, "locus", "homes", id+".json")
+	says := func(text string) {
+		t.Helper()
+		if err := errors.Join(os.Remove(path), os.WriteFile(path, []byte(text), 0o400)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, one := range pinned.Homes {
+		if got := (known{Secret: one.Secret, Version: 1}).text(); string(got) != one.Text {
+			t.Errorf("it is written as %s, and not %s", got, one.Text)
+		}
+		says(one.Text)
+		if secret, err := l.secret(home); err != nil || secret != one.Secret {
+			t.Errorf("%s is read as %q, %v", one.Text, secret, err)
+		}
+	}
+	for _, one := range pinned.Refused {
+		says(one.Text)
+		if secret, err := l.secret(home); err == nil {
+			t.Errorf("%s: it is read as %q", one.Why, secret)
+		}
+		if left, _ := os.ReadFile(path); string(left) != one.Text {
+			t.Errorf("%s: it is written over", one.Why)
+		}
+	}
+}
+
+// A home's secret is read from a file of this process's user's alone, as its
+// Locus reads it, and nothing else that is there is read, waited for or written
+// over: the home opens without a Locus.
+func TestAHomesSecretIsReadFromNoFileButItsOwn(t *testing.T) {
+	l, _, home, wrote := loci(t)
+	secret, err := l.secret(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home.Folder, "locus", "homes", id+".json")
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(home.Folder, "elsewhere.json")
+	if err := os.WriteFile(elsewhere, text, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	writes := func(text []byte, mode fs.FileMode) func() error {
+		return func() error { return errors.Join(os.WriteFile(path, text, 0o600), os.Chmod(path, mode)) }
+	}
+	cases := map[string]func() error{
+		"its group may read it":    writes(text, 0o440),
+		"anybody may read it":      writes(text, 0o644),
+		"anybody may write it":     writes(text, 0o602),
+		"a link":                   func() error { return os.Symlink(elsewhere, path) },
+		"a pipe":                   func() error { return syscall.Mkfifo(path, 0o400) },
+		"a folder":                 func() error { return os.Mkdir(path, 0o700) },
+		"longer than any is":       writes(append(bytes.Repeat([]byte(" "), 4096), text...), 0o400),
+		"as long as it has no end": func() error { return os.Symlink("/dev/zero", path) },
+	}
+	if os.Geteuid() == 0 {
+		cases["another user's"] = func() error { return errors.Join(writes(text, 0o400)(), os.Chown(path, 1, 1)) }
+	}
+	for name, makes := range cases {
+		if err := errors.Join(os.RemoveAll(path), makes()); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := make(chan *control.Locus, 1)
+		go func() { told <- l.Endpoint(home) }()
+		select {
+		case at := <-told:
+			if at != nil {
+				t.Errorf("%s: the home is told of its Locus", name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: it is waited for", name)
+		}
+		if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+			t.Errorf("%s: another is in its place", name)
+		}
+	}
+	if strings.Contains(wrote.String(), secret) {
+		t.Error("the secret is written down")
+	}
+	if err := errors.Join(os.RemoveAll(path), writes(text, 0o400)()); err != nil {
+		t.Fatal(err)
+	}
+	if at := l.Endpoint(home); at == nil || at.Secret != control.Secret(secret) {
+		t.Errorf("by its own file as it was the home is told of %v", at)
 	}
 }
 
@@ -232,78 +333,35 @@ func TestAHomeIsToldOfItsLocusWhereItHasOne(t *testing.T) {
 	}
 	engine.Hang(false)
 	secret, _ := l.secret(home)
-	if at.HostBind != "10.212.13.73:4300" || at.HostAPI != "http://"+at.HostBind || at.Worker != "http://10.212.13.74:4200" || string(at.Secret) != secret || at.Service != "wrk_locus" {
+	if want := (control.Locus{
+		Address: "10.212.13.74:4200", Service: "wrk_locus", Secret: control.Secret(secret), Identities: filepath.Join(home.Folder, "locus/public/locus.json"),
+	}); *at != want {
 		t.Errorf("it is told %+v", at)
 	}
 	did(t, engine)
-	// Its network went. The home opens without, does not wait for the engine
-	// that has it be there again, and is told of it the next time.
-	did(t, engine)
-	var there atomic.Bool
-	l.listens = func(netip.AddrPort) error {
-		if there.Load() {
-			return nil
-		}
-		return fmt.Errorf("listening: %w", syscall.EADDRNOTAVAIL)
-	}
-	engine.Hang(true)
-	began := time.Now()
-	if at := l.Endpoint(home); at != nil {
-		t.Errorf("it is told of %v", at)
-	}
-	if took := time.Since(began); took > time.Second {
-		t.Errorf("it waited %s for the engine", took)
-	}
-	engine.Hang(false)
-	l.settles(t)
-	did(t, engine, "make cyfr-"+id+"-locus")
-	there.Store(true)
-	if at := l.Endpoint(home); at == nil {
-		t.Error("it is told of none")
-	}
-	// One that is there and has another address is not asked for for ever.
-	there.Store(false)
-	if at := l.Endpoint(home); at != nil {
-		t.Errorf("it is told of %v", at)
-	}
-	l.settles(t)
-	there.Store(true)
-	// Where another has its port it opens without too, and no network is missing.
-	engine.Did()
-	l.listens = func(netip.AddrPort) error { return syscall.EADDRINUSE }
-	fresh := home
-	fresh.ID, fresh.Folder = "mnopqrstuvwxyz23", t.TempDir()
-	if at := l.Endpoint(fresh); at != nil {
-		t.Errorf("it is told of %v", at)
-	}
-	l.settles(t)
-	did(t, engine)
-	taken, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for at, why := range map[string]error{taken.Addr().String(): syscall.EADDRINUSE, "192.0.2.1:4300": syscall.EADDRNOTAVAIL} {
-		if err := listens(netip.MustParseAddrPort(at)); !errors.Is(err, why) {
-			t.Errorf("%s: %v", at, err)
-		}
-	}
-	free := taken.Addr().String()
-	taken.Close()
-	if err := listens(netip.MustParseAddrPort(free)); err != nil {
-		t.Error(err)
-	}
-	l.listens = func(netip.AddrPort) error { return nil }
-	// A key that is none is no Locus.
+	// A secret that is none is no Locus.
 	other := home
 	other.ID, other.Folder = "234567abcdefghij", t.TempDir()
-	if err := os.WriteFile(filepath.Join(other.Folder, "locus.keys"), []byte("half"), 0o400); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Join(other.Folder, "locus/homes"), 0o700), os.WriteFile(filepath.Join(other.Folder, "locus/homes/234567abcdefghij.json"), []byte("half"), 0o400)); err != nil {
 		t.Fatal(err)
 	}
 	if at := l.Endpoint(other); at != nil {
 		t.Errorf("it is told of %v", at)
 	}
-	if text := wrote.String(); strings.Count(text, "a home opens without a Locus") != 4 || strings.Contains(text, secret) || strings.Contains(text, "half") {
+	if text := wrote.String(); strings.Count(text, "a home opens without a Locus") != 1 || strings.Contains(text, secret) || strings.Contains(text, "half") {
 		t.Errorf("it wrote down\n%s", text)
+	}
+}
+
+// An engine that has not the network any more is given it again before a
+// Locus is on it.
+func TestALocusWhoseNetworkWentHasItAgain(t *testing.T) {
+	l, engine, home, wrote := loci(t)
+	l.Begin(home)
+	l.settles(t)
+	did(t, engine, "make cyfr-"+id+"-locus", "make cyfr-"+id+"-guard", "start cyfr-"+id+"-guard", "make cyfr-"+id+"-keeper", "start cyfr-"+id+"-keeper")
+	if wrote.String() != "" {
+		t.Errorf("it wrote down\n%s", wrote)
 	}
 }
 
@@ -318,7 +376,7 @@ func TestWhatAHomeHadOfALocusIsFoundWithoutAnImage(t *testing.T) {
 	l.settles(t)
 	engine.Did()
 	// By its row, which a snapshot has, and not by its key, which that has not.
-	if err := os.Remove(filepath.Join(home.Folder, "locus.keys")); err != nil {
+	if err := os.RemoveAll(filepath.Join(home.Folder, "locus")); err != nil {
 		t.Fatal(err)
 	}
 	config := l.Config
@@ -330,7 +388,6 @@ func TestWhatAHomeHadOfALocusIsFoundWithoutAnImage(t *testing.T) {
 	if islands := without.Islands(); islands != 0 {
 		t.Errorf("there is room for %d homes", islands)
 	}
-	without.listens = func(netip.AddrPort) error { return nil }
 	if at := without.Endpoint(home); at != nil {
 		t.Errorf("it is told of %v", at)
 	}
@@ -384,7 +441,6 @@ func TestALocusThatIsTakenAwayIsNotThereAgain(t *testing.T) {
 	}
 	engine.Hang(false)
 	l.settles(t)
-	l.listens = func(netip.AddrPort) error { return syscall.EADDRNOTAVAIL }
 	one := l.of(home)
 	if err := l.Unmake(t.Context(), home); err != nil {
 		t.Error(err)
@@ -418,12 +474,16 @@ func TestALocusIsStartedInOrderAndEndedInTheOther(t *testing.T) {
 		t.Errorf("the keeper is on %v, and not on its guard's", host["NetworkMode"])
 	}
 	secret, _ := l.secret(home)
-	key := derived(secret, "wrk_locus")
-	if !slices.Contains(keeper.As["Env"].([]any), any("LOCUS_RUNTIME_KEY="+key)) {
-		t.Error("the keeper has no key")
+	found := map[string]any{"Type": "bind", "Source": filepath.Join(home.Folder, "locus"), "Target": "/srv/locus"}
+	of := func(one locustest.Container) []any { return one.As["HostConfig"].(map[string]any)["Mounts"].([]any) }
+	has := func(all []any) bool {
+		return slices.ContainsFunc(all, func(mount any) bool { return reflect.DeepEqual(mount, any(found)) })
 	}
-	if text, _ := json.Marshal(all); strings.Contains(string(text), secret) || strings.Count(string(text), key) != 1 {
-		t.Error("the home's secret is in a container, or its key in both")
+	if !has(of(keeper)) || has(of(guard)) {
+		t.Errorf("the keeper has %v, and the guard %v", of(keeper), of(guard))
+	}
+	if text, _ := json.Marshal(all); strings.Contains(string(text), secret) {
+		t.Error("the home's secret is in what a container is made of")
 	}
 	// Where it is as it is to be, nothing is done.
 	l.Begin(home)
@@ -542,7 +602,7 @@ func TestAHomeWaitsForNoLocus(t *testing.T) {
 	l.Begin(home)
 	l.settles(t)
 	secret, _ := l.secret(home)
-	if text := wrote.String(); !strings.Contains(text, "it does not work") || strings.Contains(text, secret) || strings.Contains(text, derived(secret, "wrk_locus")) {
+	if text := wrote.String(); !strings.Contains(text, "it does not work") || strings.Contains(text, secret) {
 		t.Errorf("it wrote down\n%s", text)
 	}
 	// A node that ends waits for them, and no longer than it has.

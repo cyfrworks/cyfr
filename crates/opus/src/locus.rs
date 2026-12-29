@@ -21,6 +21,7 @@ pub(crate) mod builds;
 pub(crate) mod calls;
 pub(crate) mod host;
 pub(crate) mod http;
+mod keep;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "no surface shows where a program signs in yet")
@@ -28,30 +29,33 @@ pub(crate) mod http;
 pub(crate) mod logins;
 mod members;
 pub(crate) mod pool;
+pub(crate) mod stream;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use prima::locus::envelope::{self, AUTH_HEADER, MAX_BODY_BYTES};
+use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::stream::GREETED_WITHIN_MS;
 use prima::locus::worker::{
-    Callback, Dispatch, DispatchKind, Dispatched, Refused, Reported, Root, Start, kill_body,
-    read_dispatched, read_reported, status_body,
+    Callback, Dispatched, Refused, Root, Start, kill_body, read_dispatched,
 };
-use prima::{Class, HomeId, Reason, Refusal, RunId, b64};
+use prima::{Class, HomeId, Reason, Refusal, RunId};
+use tokio::sync::watch;
+use tokio::time::timeout;
 
 pub use self::backends::BackendsKey;
 use self::backends::client::Backends;
 pub use self::backends::client::BackendsEndpoint;
+use self::stream::{Heard, Line};
+use crate::ports::LocusDial;
 pub use builds::BuildsEndpoint;
 
-/// Where a home's Locus answers, and the secret it knows the home by.
+/// Where a home's Locus is, and the secret it knows the home by.
 pub struct LocusEndpoint {
-    /// The worker service's base URL.
-    pub worker: String,
-    /// Its configured id, which its keys are derived over.
+    /// What reaches its runtime.
+    pub dial: Arc<dyn LocusDial>,
+    /// The runtime's configured id, which its keys are derived over.
     pub service: String,
-    /// The base URL its runners call this home back at.
-    pub host_api: String,
     pub root: Root,
     /// Where its builds role is. A home without it builds nothing.
     pub builds: Option<BuildsEndpoint>,
@@ -60,14 +64,45 @@ pub struct LocusEndpoint {
     pub backends: Option<BackendsEndpoint>,
 }
 
+/// Whether the home is on its Locus.
+#[derive(Clone)]
+pub(crate) enum At {
+    /// It is not, and nobody knows when it will be.
+    Nowhere,
+    /// It is about to be told.
+    Dialing,
+    On {
+        line: Line,
+        /// The runtime's own start, which every assignment is addressed to.
+        boot: String,
+    },
+}
+
 /// The one client of a home's Locus. A home may have none: it opens, and
 /// refuses to run anything.
 pub struct LocusClient {
     endpoint: Option<LocusEndpoint>,
-    /// The worker service's own start, as it last said.
-    boot: Mutex<Option<String>>,
+    at: watch::Sender<At>,
     backends: Option<Backends>,
 }
+
+/// The runtime as it is since one start of its own.
+pub(crate) struct Runtime {
+    line: Line,
+    pub(crate) boot: String,
+}
+
+/// Why something that was asked has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoAnswer {
+    /// It was never asked.
+    Unasked,
+    /// It was, and may have been done.
+    Lost,
+}
+
+/// How long whoever needs the runtime waits for a dial that is under way.
+const DIALED_WITHIN: Duration = Duration::from_millis(GREETED_WITHIN_MS);
 
 pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
@@ -81,8 +116,7 @@ const NO_ENTROPY: Refusal = Refusal::new(
 );
 
 /// What a worker service answers a kill of a run that no runner of its boot
-/// holds or held, and the status it answers it at. The same word at another
-/// status is of a request it did not read as one of this home's.
+/// holds or held, and the status it answers it at.
 const NOT_HELD: (u16, &str) = (200, "not_found");
 
 /// What became of a kill.
@@ -93,7 +127,7 @@ pub(crate) enum Killed {
     Ended,
     /// The service answered, and nothing says the run is ended.
     Owed,
-    /// The service said nothing that reads, of this run or of its own start.
+    /// The service said nothing.
     Unreached,
 }
 
@@ -148,9 +182,14 @@ pub(crate) fn read_attempt_id(home: HomeId, wire: &str) -> Option<(RunId, u64)> 
 impl LocusClient {
     pub fn new(mut endpoint: Option<LocusEndpoint>) -> Self {
         let backends = endpoint.as_mut().and_then(|it| it.backends.take());
+        // Whoever needs it before the first dial is answered waits for that.
+        let at = match endpoint {
+            Some(_) => At::Dialing,
+            None => At::Nowhere,
+        };
         Self {
             endpoint,
-            boot: Mutex::new(None),
+            at: watch::Sender::new(at),
             backends: backends.map(Backends::new),
         }
     }
@@ -166,133 +205,105 @@ impl LocusClient {
         self.endpoint.as_ref().ok_or(UNAVAILABLE)
     }
 
-    /// Posts `body` as `callback`, signed with the service's dispatch key.
-    async fn ask(&self, callback: Callback, boot: &str, body: &str) -> Option<(u16, Vec<u8>)> {
-        let endpoint = self.endpoint.as_ref()?;
-        if body.len() > MAX_BODY_BYTES {
-            return None;
-        }
-        // Its listener is reached in the clear, on the island's own network.
-        let base = envelope::base_url(&endpoint.worker)?;
-        let authority = base.strip_prefix("http://")?;
-        let dispatch = Dispatch {
-            service: endpoint.service.clone(),
-            boot: boot.to_owned(),
-            ts: now_ms(),
-            nonce: b64::encode_url(&random::<18>().ok()?),
-        };
-        let key = endpoint.root.worker_key(&endpoint.service).ok()?.dispatch();
-        let header = dispatch.sign(DispatchKind::Request, &key, body.as_bytes());
-        let headers = [
-            (AUTH_HEADER, header.ok()?.as_str().to_owned()),
-            ("content-type", "application/json".to_owned()),
-        ];
-        let headers = headers
-            .each_ref()
-            .map(|(name, value)| (*name, value.as_str()));
-        let within = Duration::from_millis(callback.timeout_ms());
-        let posted = http::post(
-            authority,
-            callback.route(),
-            &headers,
-            body.as_bytes(),
-            MAX_BODY_BYTES,
-            within,
-        );
-        posted.await.ok()
+    pub(crate) fn is(&self, at: At) {
+        self.at.send_replace(at);
     }
 
-    /// What the worker service holds.
-    pub(crate) async fn status(&self) -> Reported {
-        // A status names no boot of the service: it is how one is learned.
-        match self
-            .ask(Callback::Status, "boot_unknown", &status_body())
-            .await
-        {
-            Some((status, body)) => read_reported(status, &body),
-            None => Reported::Lost,
+    /// The runtime the home is on, or the refusal of a home that is on none.
+    /// It waits for a dial that is under way.
+    pub(crate) async fn runtime(&self) -> Result<Runtime, Refusal> {
+        let mut at = self.at.subscribe();
+        let told = at.wait_for(|at| !matches!(at, At::Dialing));
+        let told = timeout(DIALED_WITHIN, told).await;
+        match told.ok().and_then(Result::ok).as_deref() {
+            Some(At::On { line, boot }) => Ok(Runtime {
+                line: line.clone(),
+                boot: boot.clone(),
+            }),
+            Some(At::Nowhere | At::Dialing) | None => Err(UNAVAILABLE),
         }
     }
 
-    /// The service's own start, which an assignment is addressed to.
-    pub(crate) async fn boot(&self) -> Result<String, Refusal> {
-        let Reported::Status(status) = self.status().await else {
-            return Err(UNAVAILABLE);
+    /// Ends a run on the runtime, whatever its runner is doing.
+    pub(crate) async fn kill(&self, execution_id: &str) -> Killed {
+        let Ok(runtime) = self.runtime().await else {
+            return Killed::Unreached;
         };
-        let mut boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
-        *boot = Some(status.boot.clone());
-        Ok(status.boot)
+        match runtime.asks(Callback::Kill, kill_body(execution_id)).await {
+            Ok((status, body)) => killed(status, &body),
+            Err(NoAnswer::Unasked | NoAnswer::Lost) => Killed::Unreached,
+        }
     }
+}
 
-    /// Starts an attempt on the service whose start is `boot`.
-    pub(crate) async fn start(&self, boot: &str, start: &Start) -> Dispatched {
+impl Runtime {
+    /// Starts an attempt. None where it was never asked to.
+    pub(crate) async fn start(&self, start: &Start) -> Option<Dispatched> {
         let body = start.body();
         // What the service would not read is not sent.
         if body.len() > MAX_BODY_BYTES {
-            let too_large = prima::locus::worker::Refused::Named("too_large".to_owned());
-            return Dispatched::Refused(too_large);
+            let too_large = Refused::Named("too_large".to_owned());
+            return Some(Dispatched::Refused(too_large));
         }
-        match self.ask(Callback::Start, boot, &body).await {
-            Some((status, body)) => read_dispatched(status, &body),
-            None => Dispatched::Lost,
+        match self.asks(Callback::Start, body).await {
+            Ok((status, body)) => Some(read_dispatched(status, &body)),
+            Err(NoAnswer::Lost) => Some(Dispatched::Lost),
+            Err(NoAnswer::Unasked) => None,
         }
     }
 
-    /// Ends a run on the service, whatever its runner is doing. A home that
-    /// has started nothing since it opened was told no start of the service,
-    /// and asks for it: a run an earlier opening gave out is ended as one of
-    /// this opening is.
-    pub(crate) async fn kill(&self, execution_id: &str) -> Killed {
-        let known = {
-            let boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
-            boot.clone()
-        };
-        let boot = match known {
-            Some(boot) => boot,
-            None => match self.boot().await {
-                Ok(boot) => boot,
-                Err(_) => return Killed::Unreached,
-            },
-        };
-        let answer = match self
-            .ask(Callback::Kill, &boot, &kill_body(execution_id))
-            .await
-        {
-            Some((status, body)) => killed(status, &body),
-            None => Killed::Unreached,
-        };
-        // The service may have started again since it said its start: the
-        // next kill asks for it anew.
-        if answer != Killed::Ended {
-            let mut boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
-            *boot = None;
-        }
-        answer
+    async fn asks(&self, callback: Callback, body: String) -> Result<(u16, Vec<u8>), NoAnswer> {
+        let within = Duration::from_millis(callback.timeout_ms());
+        let (op, body) = (callback.name(), body.into_bytes());
+        self.ask(op, body, MAX_BODY_BYTES, within).await
     }
+
+    /// Asks for `op` and reads its answer whole: its status and at most
+    /// `most` bytes. Whatever else comes, and nothing at all within `within`,
+    /// is an answer that is lost.
+    pub(crate) async fn ask(
+        &self,
+        op: &str,
+        body: Vec<u8>,
+        most: usize,
+        within: Duration,
+    ) -> Result<(u16, Vec<u8>), NoAnswer> {
+        let asked = self.line.opens(op, None, body).ok_or(NoAnswer::Unasked)?;
+        let answered = timeout(within, answer(asked, most)).await;
+        answered.ok().flatten().ok_or(NoAnswer::Lost)
+    }
+}
+
+/// The status and the bytes `asked` is answered.
+async fn answer(mut asked: stream::Exchange, most: usize) -> Option<(u16, Vec<u8>)> {
+    let Heard::Answer(answer) = asked.next().await? else {
+        return None;
+    };
+    Some((answer.status, asked.whole(most).await?))
 }
 
 #[cfg(test)]
 mod tests {
+    use prima::locus::envelope::{write_error, write_ok};
+
     use super::*;
 
     /// A run is ended on its service by the two answers that say so, at the
     /// status they are given at, and by no other.
     #[test]
     fn a_kill_is_ended_by_what_says_so_at_its_own_status() {
-        let ok = envelope::write_ok(&prima::json::Value::Bool(true));
-        let refused = |why: &str| envelope::write_error(why, &prima::json::Members::default());
+        let ok = write_ok(&prima::json::Value::Bool(true));
+        let refused = |why: &str| write_error(why, &prima::json::Members::default());
         assert_eq!(killed(200, ok.as_bytes()), Killed::Ended);
         assert_eq!(killed(200, refused("not_found").as_bytes()), Killed::Ended);
-        for status in [401, 400, 404, 500, 503] {
+        for status in [400, 404, 500, 503] {
             let answer = refused("not_found");
             assert_eq!(killed(status, answer.as_bytes()), Killed::Owed, "{status}");
             assert_eq!(killed(status, ok.as_bytes()), Killed::Owed, "{status}");
         }
-        for why in ["bad_mac", "replayed", "unknown_version", "malformed"] {
-            for status in [200, 401] {
-                let answer = refused(why);
-                assert_eq!(killed(status, answer.as_bytes()), Killed::Owed, "{why}");
-            }
+        for why in ["unknown_version", "malformed"] {
+            let answer = refused(why);
+            assert_eq!(killed(200, answer.as_bytes()), Killed::Owed, "{why}");
         }
         assert_eq!(killed(200, b"{}"), Killed::Owed);
     }

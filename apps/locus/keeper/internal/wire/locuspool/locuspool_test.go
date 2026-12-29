@@ -120,10 +120,11 @@ func key(t *testing.T, text string) macenvelope.Key {
 	return k
 }
 
-// poolKey is the runtime's pool key from the key the vectors give it.
+// poolKey is the builds service's pool key from the key the vectors give
+// it, which every header case is under.
 func poolKey(t *testing.T, w wireSection) macenvelope.Key {
 	t.Helper()
-	return HeldPoolKey("runtime", key(t, w.KeyHex))
+	return HeldPoolKey("builds", key(t, w.Services["builds"].RequestKeyHex))
 }
 
 func TestThePoolWiresFiguresAreTheVectors(t *testing.T) {
@@ -135,14 +136,14 @@ func TestThePoolWiresFiguresAreTheVectors(t *testing.T) {
 }
 
 // Each service's pool key derives from the key it holds over its own
-// label: the runtime's and the backends service's from the wire's key, the
-// builds service's from its request key. Its header verifies under that
+// label: the backends service's from the wire's key, the builds service's
+// from its request key. Its header verifies under that
 // key, naming the hash of the wire's body, and every other service's
 // header is bad_mac under it. The wire's answer is the one Answer writes
 // for its report, byte for byte.
 func TestEachServicesPoolKeyHeaderBodyAndAnswerAreTheVectors(t *testing.T) {
 	w := load(t)
-	if len(w.Services) != 3 {
+	if len(w.Services) != 2 {
 		t.Fatalf("%d services", len(w.Services))
 	}
 	for name, v := range w.Services {
@@ -222,7 +223,7 @@ func TestEveryHeaderVerifiesOrIsRefusedAsPrimaAnswers(t *testing.T) {
 		if (c.BodyHash == nil) == (c.Error == nil) {
 			t.Fatalf("%s: a case names its body hash or its error, one of them", c.Why)
 		}
-		hash, err := VerifyHeader("runtime", pool, c.Header, c.Now)
+		hash, err := VerifyHeader("builds", pool, c.Header, c.Now)
 		switch {
 		case c.Error != nil && (err == nil || err.Error() != *c.Error):
 			t.Errorf("%s: %q, %v; want %s", c.Why, hash, err, *c.Error)

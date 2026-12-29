@@ -26,6 +26,7 @@ import (
 	"github.com/cyfr/locus/keeper/guard"
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
+	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
@@ -395,8 +396,8 @@ func controls(v string) bool {
 
 // attachedFetch is an attached fetch's worker: CYFR's host call
 // attached_fetch, composed, sealed and signed under the attempt's keys,
-// presenting as the runner, posted once to the member the assignment
-// names; CYFR makes the request with the connection's credential, which
+// presenting as the runner, asked once of the opening that started it; the
+// home makes the request with the connection's credential, which
 // nothing here holds, and takes the rate itself. Its answer is relayed
 // unopened: CYFR's refusal before admission as one attached_refusal, or an
 // admitted request's frames one at a time, each asked for under the count
@@ -419,33 +420,35 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 	}
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
-	resp, err := s.p.Options.Host.Open(dctx, b.hostURL, "attached_fetch", header, []byte(sealed))
+	reply, err := b.opening.Open(dctx, "attached_fetch", header, []byte(sealed))
 	if err != nil {
 		// No status reached the service: what CYFR did is unknown.
 		return "uncertain"
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	defer reply.Close()
+	if reply.Status != http.StatusOK {
 		return "lost"
 	}
-	if hostapi.Frames(resp.Header.Values("Content-Type")) {
-		return s.attachedFrames(ctx, dctx, re, b, resp)
+	// An admitted request's frames come as they do, so nobody can say how
+	// long they are; a refusal says.
+	if reply.Bytes == nil {
+		return s.attachedFrames(ctx, dctx, re, b, reply)
 	}
-	return s.attachedRefused(ctx, dctx, re, resp, header)
+	return s.attachedRefused(ctx, dctx, re, reply, header)
 }
 
 // attachedFrames hands the relay an admitted answer's frames, each whole,
 // their bodies within the attempt's max_response_size. What the count gave
 // a frame is held until the relay has written it, and given back on every
 // path, the worker's failure among them.
-func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bound, resp *http.Response) string {
+func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bound, reply *stream.Reply) string {
 	var held *count.Grant
 	defer func() { held.Return() }()
 	buf := make([]byte, fetchReadBytes)
 	var pending []byte
 	var total uint64
 	for {
-		n, err := resp.Body.Read(buf)
+		n, err := reply.Body.Read(buf)
 		if n > 0 {
 			if dctx.Err() != nil {
 				return "timeout"
@@ -490,17 +493,12 @@ func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bou
 // read whole within the answer bound; its room is asked once, with its
 // first piece in hand, for the whole of it, and no room by the deadline
 // ends the fetch timeout.
-func (s *relayState) attachedRefused(ctx, dctx context.Context, re uint64, resp *http.Response, header string) string {
-	max := int64(hostapi.MaxAnswerBytes)
-	r := bufio.NewReader(io.LimitReader(resp.Body, max+1))
+func (s *relayState) attachedRefused(ctx, dctx context.Context, re uint64, reply *stream.Reply, header string) string {
+	r := bufio.NewReader(io.LimitReader(reply.Body, hostapi.MaxAnswerBytes+1))
 	var g *count.Grant
 	if _, err := r.Peek(1); err == nil {
-		declared := max
-		if resp.ContentLength >= 1 && resp.ContentLength <= max {
-			declared = resp.ContentLength
-		}
 		var ok bool
-		if g, ok = s.p.Options.Count.Ask(dctx, int64(runnerwire.RefusalHeld(int(declared)))); !ok {
+		if g, ok = s.p.Options.Count.Ask(dctx, int64(runnerwire.RefusalHeld(int(declared(reply))))); !ok {
 			return "timeout"
 		}
 	} else if !errors.Is(err, io.EOF) {
@@ -512,7 +510,7 @@ func (s *relayState) attachedRefused(ctx, dctx context.Context, re uint64, resp 
 	defer g.Return()
 	body, err := io.ReadAll(r)
 	switch {
-	case int64(len(body)) > max:
+	case len(body) > hostapi.MaxAnswerBytes:
 		return "uncertain"
 	case err != nil && dctx.Err() != nil:
 		return "timeout"

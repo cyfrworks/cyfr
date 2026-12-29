@@ -89,7 +89,7 @@ PORT = ROLE["port"]
 RUNTIME_PORT = next(r["port"] for r in _TABLE["roles"] if r["name"] == "runtime")
 POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
-HOST_API_ADDRESS = RELEASE["host_api_address"]
+HOME_ADDRESS = RELEASE["home_address"]
 # The stand-in for CYFR the overlay starts, by CYFR's name and at its fixed
 # address on the locus network, and at its fixed endpoint address.
 STAND_IN = "cyfr-stand-in"
@@ -1005,8 +1005,13 @@ LIVE = """live() { s=$(sed 's/.*) //;s/ .*//' "$1/stat" 2>/dev/null); [ "$s" != 
 
 
 class Stack(imagesuite.Stack):
-    def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False, checkpoints=None):
+    def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False, checkpoints=None,
+                 homes=None):
         super().__init__(project)
+        # The homes the service knows from its first `up` on, each by its secret (compose.roles.yml): their files are in
+        # `folder`, which a suite changes as it goes. None for a service that has no homes' folder and starts no runtime.
+        self.homes = homes
+        self.folder = None
         # The Docker volume the service is given for the VMs it saves
         # (compose.checkpoints.yml), none for a service that saves none.
         self.checkpoints = checkpoints
@@ -1044,7 +1049,7 @@ class Stack(imagesuite.Stack):
             "CANARY_DIR": self.canary_dir,
             "GUARD_TOOLS_DIR": self.guard_tools_dir,
             "ENDPOINT_ADDRESS": ENDPOINT_ADDRESS,
-            "HOST_API_ADDRESS": HOST_API_ADDRESS,
+            "HOME_ADDRESS": HOME_ADDRESS,
             "CYFR_LOCUS_BACKENDS_KEY": self.key.hex(),
             "BACKENDS_POOL": self.pool,
             "KEPT_HOMES": f"{KEPT_ROOT}:{KEPT_FIRST}-{KEPT_LAST}",
@@ -1061,6 +1066,8 @@ class Stack(imagesuite.Stack):
             files.append(os.path.join(HERE, "compose.names.yml"))
         if self.checkpoints:
             files.append(os.path.join(HERE, "compose.checkpoints.yml"))
+        if self.homes:
+            files.append(os.path.join(HERE, "compose.roles.yml"))
         return run(
             "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
             *[arg for file in files for arg in ("-f", file)], *args,
@@ -1077,6 +1084,10 @@ class Stack(imagesuite.Stack):
         """
         self.pool = pool or f"{POOL_FIRST}-{POOL_LAST}"
         self.pool_settings = imagesuite.work_settings(self.image, work_bytes) if work_bytes else {}
+        if self.homes and self.folder is None:
+            self.folder = imagesuite.LocusFolder(self.image, self.project)
+            for home, secret in self.homes.items():
+                self.folder.knows(home, secret)
         self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
                      *(["name-listener"] if self.names else []))
         self.container = self.compose("ps", "--quiet", SERVICE).stdout.strip()

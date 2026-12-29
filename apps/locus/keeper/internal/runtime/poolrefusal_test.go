@@ -32,7 +32,7 @@ func refusedWith(t *testing.T, err error, code string) {
 	}
 }
 
-func (p *poolRig) refusing() bool { return p.pool.Status().Refusal != nil }
+func (p *poolRig) refusing() bool { return p.status().Refusal != nil }
 
 func TestAStartAfterTheKeeperFreedItsUidsIsGivenItsRunnerOnceItAttaches(t *testing.T) {
 	k := newPoolKeeper(t)
@@ -42,7 +42,7 @@ func TestAStartAfterTheKeeperFreedItsUidsIsGivenItsRunnerOnceItAttaches(t *testi
 	k.set(func(k *poolKeeper) { k.refuseSpawn = nil })
 	h := p.take("ath_a", "exec_1")
 	p.spawnOf(h)
-	p.waitUntil("its runner busy", func() bool { return p.state(h) == "busy" && p.pool.Status().Runners["busy"] == 1 })
+	p.waitUntil("its runner busy", func() bool { return p.state(h) == "busy" && p.status().Runners["busy"] == 1 })
 	p.toldNothingMore(h, 100*time.Millisecond)
 }
 
@@ -54,7 +54,7 @@ func TestAStartDuringALastingLackIsRefusedWithItsOwnSpawnsReasonAndLeavesNoRun(t
 	k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: "memory_unavailable"} })
 	_, err := p.answer(p.ask("ath_a", "exec_1", soon()))
 	refusedWith(t, err, "memory_unavailable")
-	_ = p.pool.Status()
+	_ = p.status()
 	p.collect()
 	for _, e := range p.all {
 		if e.Kind != PoolTaken {
@@ -189,7 +189,7 @@ func TestAKeeperThatRefusesRunnersLeavesNoneInThePoolWhichBacksOffAndReportsItsA
 	})
 	p.waitUntil("the refusal", p.refusing)
 	want := workerapi.KeeperRefusal("memory_unavailable", nil)
-	equal(t, "the status", p.pool.Status(), PoolStatus{Runners: map[string]uint64{"fresh": 0, "idle": 0, "busy": 0, "tainted": 0},
+	equal(t, "the status", p.status(), PoolStatus{Runners: map[string]uint64{"fresh": 0, "idle": 0, "busy": 0, "tainted": 0},
 		MemoryBytes: 402_653_184, Refusal: &want})
 	// One runner tried again at a time, the wait doubling from a second.
 	p.waitUntil("three tries", func() bool { mu.Lock(); defer mu.Unlock(); return len(at) >= 3 })
@@ -300,7 +300,7 @@ func TestAWithdrawnStartsPlaceGivenUpLeavesTheRefusalStanding(t *testing.T) {
 		}
 		return true
 	})
-	if st := p.pool.Status(); st.Refusal == nil || st.Refusal.Reason != protocol.CodeCapacity {
+	if st := p.status(); st.Refusal == nil || st.Refusal.Reason != protocol.CodeCapacity {
 		t.Fatalf("the pool's refusal after a release that freed no uid: %+v", st.Refusal)
 	}
 }
@@ -393,7 +393,7 @@ func TestARefusalForRoomCrossingAWithdrawWhileATakeWaitsForItsUidLeavesTheRefusa
 	})
 	p.waitUntil("its place held", func() bool { return slices.Contains(k.heldPlaces(), id) })
 	p.waitUntil("its one uid held by it alone", func() bool { return len(p.pool.Runners()) == 1 })
-	before := p.pool.Status().Refusal.Reason
+	before := p.status().Refusal.Reason
 
 	// The pool is held while the withdraw, the second take and the handle's
 	// refusal queue behind one another, in that order.
@@ -414,7 +414,7 @@ func TestARefusalForRoomCrossingAWithdrawWhileATakeWaitsForItsUidLeavesTheRefusa
 		t.Fatalf("the withdrawn start answered %v", err)
 	}
 	p.answer(second)
-	if st := p.pool.Status(); st.Refusal == nil || st.Refusal.Reason != before {
+	if st := p.status(); st.Refusal == nil || st.Refusal.Reason != before {
 		t.Fatalf("the pool's refusal after a refusal for room a take waited on: %+v; it was %s", st.Refusal, before)
 	}
 }
@@ -494,7 +494,7 @@ func TestAHandleThatDiesAtItsPlaceDuringARefusalLeavesTheRefusal(t *testing.T) {
 		}
 		return true
 	})
-	if st := p.pool.Status(); st.Refusal == nil || st.Refusal.Reason != protocol.CodeCapacity {
+	if st := p.status(); st.Refusal == nil || st.Refusal.Reason != protocol.CodeCapacity {
 		t.Fatalf("the refusal after a release that freed no uid: %+v", st.Refusal)
 	}
 	if p.log.has("a runner's release ends the keeper's refusal") {
@@ -523,7 +523,7 @@ func TestATakeFindingEveryUidHeldWaitsOnTheUnclaimedRunnerSpawnedAheadAndHearsIt
 			spawns := len(k.spawned())
 			label := p.ask("ath_b", "exec_b", soon())
 			// The pool has handled the take once it answers its status.
-			_ = p.pool.Status()
+			_ = p.status()
 			if refused {
 				k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: protocol.CodeExecFailed} })
 			}

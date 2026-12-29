@@ -6,69 +6,45 @@
 package serve
 
 import (
-	"bytes"
 	"context"
 	"io"
-	stdlog "log"
 	"net"
-	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
-	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/stream"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
+	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The runtime service whole on the keeper's own server: a handler's failure
-// is its own request's alone (the plan's third failure under the keeper,
-// with real requests), its runners shell scripts in the keeper's runner
-// pool.
-
-// everyNonce is a nonce table that has seen none: each request here is
-// signed afresh.
-type everyNonce struct{}
-
-func (everyNonce) Fresh(string, int64) bool { return true }
-
-// panickingWriter fails the handler as it answers.
-type panickingWriter struct{ http.ResponseWriter }
-
-func (panickingWriter) WriteHeader(int) { panic("a handler failed as it answered") }
-
-// panickingBody fails the handler as it reads the body.
-type panickingBody struct{ io.ReadCloser }
-
-func (panickingBody) Read([]byte) (int, error) { panic("a handler failed as it read") }
-
-// logLines is net/http's log, into the test's.
-type logLines struct{ log *runtimeLog }
-
-func (l logLines) Write(p []byte) (int, error) {
-	l.log.Error("%s", strings.TrimSuffix(string(p), "\n"))
-	return len(p), nil
-}
-
-// A handler's panic fails its own request alone, before the service was
-// asked or after it answered: that connection closes unanswered, the
-// service holds what it was asked, the next requests are answered on new
-// connections, and the runner the failed start was given ends reported, as
-// any.
-func TestAHandlersPanicFailsItsOwnRequestAloneUnderTheKeeper(t *testing.T) {
+// The runtime service whole on the keeper's own server, its runners shell
+// scripts in the keeper's runner pool: a home the keeper knows by its file is
+// welcomed under the key of that file by the Locus the public file names, runs
+// here and is told its runner's end; one the keeper does not know is refused;
+// and once its file is taken away its stream is over and its runner is ended,
+// while another home's goes on.
+func TestTheRuntimeServesTheHomesTheKeeperKnowsUntilTheirFilesAreGone(t *testing.T) {
 	ck := runtimeKeeper(t, 64<<30)
-	host := runtimetest.Start(t)
-	key := runtimetest.NewServiceKey(t, runtimeService)
-	host.Serves(key)
-	creds, err := runtime.NewCredentials(runtimeService, key.Hex, host.URL)
+	folder := locushomes.Folder(filepath.Join(t.TempDir(), "locus"))
+	mine, other := runtimetest.Start(t), runtimetest.Start(t)
+	mine.Known(folder)
+	other.Known(folder)
+	id, err := folder.Identity()
 	if err != nil {
 		t.Fatal(err)
 	}
+	ck.s.mu.Lock()
+	ck.s.cfg.Locus, ck.s.locus, ck.c.role.spec.Homes = folder, id, true
+	ck.s.mu.Unlock()
 	log := &runtimeLog{}
 	ctx, cancel := context.WithCancel(context.Background())
 	keeper := &endedKeeper{Keeper: runtime.Keepers(ck.client)}
@@ -79,91 +55,102 @@ func TestAHandlersPanicFailsItsOwnRequestAloneUnderTheKeeper(t *testing.T) {
 		ck.emptied(t)
 	})
 	svc, err := runtime.StartService(ctx, runtime.ServiceOptions{
-		Credentials: creds, Boot: runtimeBoot, Keeper: keeper, Command: []string{"/bin/sh", "-c", holdRunner},
-		Host: runtime.NewHostClient(), Count: count.New(int64(locusroles.Runtime.Memory.Answering)),
-		IdleTTL: 15 * time.Minute, WatchdogGrace: 5 * time.Second, ReleaseGraceMs: 2000,
-		Nonces: everyNonce{}, Log: log,
+		ServiceID: runtimeService, Boot: runtimeBoot, Keeper: keeper, Command: []string{"/bin/sh", "-c", holdRunner},
+		Count:   count.New(int64(locusroles.Runtime.Memory.Answering)),
+		IdleTTL: 15 * time.Minute, WatchdogGrace: 5 * time.Second, ReleaseGraceMs: 2000, Log: log,
 	})
 	if err != nil {
 		t.Fatalf("the service did not start on the keeper: %v", err)
 	}
-	var fail atomic.Value
-	fail.Store("")
-	handler := svc.Handler()
-	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch fail.Swap("") {
-		case "writer":
-			w = panickingWriter{w}
-		case "reader":
-			r.Body = panickingBody{r.Body}
-		}
-		handler.ServeHTTP(w, r)
-	})
+	homes, err := runtime.NewHomes(ctx, svc, keeper, log)
+	if err != nil {
+		t.Fatalf("the keeper did not say who this Locus is: %v", err)
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := listener.NewServer(wrapped, stdlog.New(logLines{log}, "", 0))
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	url := "http://" + ln.Addr().String()
-	var nonces atomic.Int64
-	call := func(callback string, args any) (int, string, error) {
+	go func() { _ = homes.Serve(ln) }()
+	t.Cleanup(func() { _ = ln.Close() })
+	dial := func(home *runtimetest.Host) (*stream.Stream, error) {
+		text, err := os.ReadFile(folder.Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		known, err := locushomes.ReadPublic(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, s, err := home.Dial(ln.Addr().String(), known, home.Key(runtimeService))
+		return s, err
+	}
+	call := func(s *stream.Stream, callback string, args any) string {
+		t.Helper()
 		body, err := wirejson.Write(workerwire.RequestBody(callback, args))
 		if err != nil {
 			t.Fatal(err)
 		}
-		nonce := "n_root_" + strings.Repeat("x", int(nonces.Add(1)))
-		req, _ := http.NewRequest(http.MethodPost, url+workerwire.WorkerRoute(callback), bytes.NewReader(body))
-		req.Header.Set(workerwire.AuthHeader, runtimetest.SignRequest(t, key, runtimeService, runtimeBoot, time.Now().UnixMilli(), nonce, body))
-		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 60 * time.Second}
-		resp, err := client.Do(req)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		reply, err := s.Ask(ctx, callback, "", body)
 		if err != nil {
-			return 0, "", err
+			t.Fatalf("%s: %v", callback, err)
 		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b), nil
+		answer, err := io.ReadAll(reply.Body)
+		if err != nil || reply.Status != 200 {
+			t.Fatalf("%s was answered %d %s, %v", callback, reply.Status, answer, err)
+		}
+		return string(answer)
 	}
-	attempt := host.Attempt(runtimetest.AttemptOptions{Service: runtimeService, Boot: runtimeBoot, AthanorID: "ath_a"})
-	start := map[string]any{"assignment": attempt.Assignment.Token, "input": string(attempt.Input),
-		"sealed_keys": runtimetest.SealedKeys(t, key, attempt)}
+	streams := map[*runtimetest.Host]*stream.Stream{}
+	for _, home := range []*runtimetest.Host{mine, other} {
+		s, err := dial(home)
+		if err != nil {
+			t.Fatalf("a home the keeper knows was not welcomed: %v", err)
+		}
+		streams[home] = s
+		a := home.Attempt(runtimetest.AttemptOptions{Service: runtimeService, Boot: runtimeBoot})
+		if answer := call(s, "start", map[string]any{"assignment": a.Assignment.Token, "input": string(a.Input),
+			"sealed_keys": runtimetest.SealedKeys(t, home.Key(runtimeService), a)}); answer != `{"v":4,"ok":true}` {
+			t.Fatalf("the start was answered %s", answer)
+		}
+		if answer := call(s, "status", map[string]any{}); !strings.Contains(answer, `"attempts":["`+a.Assignment.Attempt+`"]`) {
+			t.Fatalf("the status was answered %s", answer)
+		}
+	}
+	if _, err := dial(runtimetest.Start(t)); err == nil || err.Error() != (stream.Refused{Why: locusstream.UnknownHome}).Error() {
+		t.Fatalf("a home the keeper does not know: %v", err)
+	}
 
-	fail.Store("writer")
-	if status, answer, err := call("start", start); err == nil {
-		t.Fatalf("the start whose handler failed was answered %d %s", status, answer)
+	began := time.Now()
+	mine.Forgotten(folder)
+	select {
+	case <-streams[mine].Over():
+	case <-time.After(60 * time.Second):
+		t.Fatal("the stream of a home whose file is gone goes on")
 	}
-	fail.Store("reader")
-	if status, answer, err := call("status", map[string]any{}); err == nil {
-		t.Fatalf("the status whose handler failed was answered %d %s", status, answer)
+	t.Logf("its stream was over %v after its file was gone", time.Since(began))
+	if _, err := dial(mine); err == nil || err.Error() != (stream.Refused{Why: locusstream.UnknownHome}).Error() {
+		t.Fatalf("a home whose file is gone: %v", err)
 	}
-	status, answer, err := call("status", map[string]any{})
-	if err != nil || status != 200 || !strings.Contains(answer, `"attempts":["`+attempt.Assignment.Attempt+`"]`) {
-		t.Fatalf("the next status was answered %d %s, %v", status, answer, err)
-	}
-	if status, answer, err := call("kill", map[string]any{"execution_id": attempt.Assignment.ExecutionID}); err != nil || status != 200 || answer != `{"v":4,"ok":true}` {
-		t.Fatalf("the kill was answered %d %s, %v", status, answer, err)
-	}
-	deadline := time.Now().Add(60 * time.Second)
-	for len(host.Requests("runner_exited")) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("the killed runner was never reported; the log: %v", log.lines)
+	// Its runner's place goes with it, and the other home's stays.
+	busy := func() (n int) {
+		ck.s.mu.Lock()
+		defer ck.s.mu.Unlock()
+		for _, p := range ck.c.places {
+			if strings.HasPrefix(p.whose.Athanor, mine.Home+"/") {
+				n++
+			}
 		}
-		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the host's record
+		return n
 	}
-	report := host.Requests("runner_exited")[0].Args
-	if attempts, _ := report["attempts"].([]any); len(attempts) != 1 || attempts[0] != attempt.Assignment.Attempt {
-		t.Fatalf("the report names %v", report)
-	}
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	panics := 0
-	for _, line := range log.lines {
-		if strings.Contains(line, "panic serving") {
-			panics++
+	for until := time.Now().Add(60 * time.Second); busy() > 0; {
+		if time.Now().After(until) {
+			t.Fatalf("the keeper still holds what the home ran; the log: %v", log)
 		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the keeper's own account
 	}
-	if panics != 2 {
-		t.Fatalf("logged %d panics: %v", panics, log.lines)
+	if answer := call(streams[other], "status", map[string]any{}); !strings.Contains(answer, `"busy":1`) {
+		t.Fatalf("the other home's status is %s", answer)
 	}
 }

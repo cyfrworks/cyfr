@@ -83,14 +83,14 @@ func TestWhatThePoolTellsOfARunnerWhoseAssignIsInFlightIsReadAfterItsOutcome(t *
 		return false
 	})
 	// The pool's word of the runner, ahead of the assign's answer.
-	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolChild, Runner: h, Message: runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"}}})
+	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolChild, Runner: h, Message: runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")}}})
 	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolExit, Runner: h, Message: runnerwire.Exit{Runner: h.ID(), Open: []string{}}}})
 	_ = r.attempts() // the service has read both before the gate opens
 	close(gate)
 	if got := <-answered; got != [2]string{"200", okAnswer} {
 		t.Fatalf("the start was answered %v", got)
 	}
-	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, r.host.ID("att_child")}))
 }
 
 // waitWithin waits for cond within d, a bound the test's own.
@@ -134,14 +134,14 @@ func TestAKillWhileAStartsAssignIsInFlightHoldsItsRunnerAndItsEndIsReported(t *t
 	}
 	// What the pool tells of the runner meanwhile: it started a child, and
 	// it exits.
-	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolChild, Runner: h, Message: runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"}}})
+	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolChild, Runner: h, Message: runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")}}})
 	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolExit, Runner: h, Message: runnerwire.Exit{Runner: h.ID(), Open: []string{}}}})
 	_ = r.attempts()
 	close(gate)
 	if got := <-answered; got != [2]string{"503", unavailableAnswer} {
 		t.Fatalf("the killed start was answered %v", got)
 	}
-	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, r.host.ID("att_child")}))
 }
 
 // A second start of an execution whose start is still under way is
@@ -170,10 +170,10 @@ func TestACompleteNamingAnotherExecutionIsReportedCleanOrNot(t *testing.T) {
 		r := startService(t)
 		a := r.attempt(reagent(t, "echo.wasm"))
 		h := r.running(a)
-		r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
-		r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
-		r.frame(h, runnerwire.Complete{ExecutionID: "exec_someone_else", Clean: clean})
-		equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+		r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")})
+		r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), r.host.ID("att_child")) })
+		r.frame(h, runnerwire.Complete{ExecutionID: r.host.ID("exec_someone_else"), Clean: clean})
+		equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, r.host.ID("att_child")}))
 		r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
 	}
 }
@@ -184,9 +184,9 @@ func TestACleanCompletionOfItsRootIsNotReportedThoughAChildWasCancelled(t *testi
 	r := startService(t)
 	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
-	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
-	if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: r.host.ID("att_child")})
+	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), r.host.ID("att_child")) })
+	if status, answer := r.kill(r.host.ID("exec_child")); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
 	}
 	r.frame(h, runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: true})
@@ -203,7 +203,7 @@ func TestAReportNamesEachAttemptOnce(t *testing.T) {
 	r := startService(t)
 	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: a.Assignment.Attempt},
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_child"), Attempt: a.Assignment.Attempt},
 		runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
 	equal(t, "the report's attempts", attemptsOf(r.report()), []string{a.Assignment.Attempt})
 }
@@ -214,10 +214,11 @@ func TestAReportNamesEachAttemptOnce(t *testing.T) {
 // the runner with no grace, the runner leaves the pool, and the service
 // holds nothing of it.
 func TestARunnerWhoseHandleFailsOnItsOwnIsReportedOnce(t *testing.T) {
-	r := startService(t, handlePanicsAtChild("exec_panic"))
+	host := runtimetest.Start(t)
+	r := startServiceFor(t, host, handlePanicsAtChild(host.ID("exec_panic")))
 	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_panic", Attempt: "att_panic"})
+	r.frame(h, runnerwire.Child{ExecutionID: r.host.ID("exec_panic"), Attempt: r.host.ID("att_panic")})
 	report := r.report()
 	equal(t, "the report's runner and attempts", []any{report["runner"], attemptsOf(report)},
 		[]any{h.ID(), []string{a.Assignment.Attempt}})

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package hostapi is Prima.HostAPI in Go, as a worker service posts the
-// host calls it makes and reads what CYFR answers: each callback's route,
-// retry class and timeout, the bounds of a body and an answer, and what a
+// Package hostapi is Prima.HostAPI in Go, as a worker service asks a home
+// for the host calls it makes and reads what the home answers: each
+// callback's retry class and timeout, the bounds of a body and an answer, and what a
 // call's caller makes of each try's answer (the rule
 // contracts/vectors/host_api.json's answer_outcomes hold). Prima's module is
 // the one definition of the wire, and host_api.json holds this package to
@@ -12,11 +12,8 @@ package hostapi
 
 import (
 	"errors"
-	"strings"
-	"unicode"
 
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
-	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
@@ -32,17 +29,13 @@ const (
 	// before it counts it lost: the header window, so a late answer never
 	// verifies as fresh.
 	TimeoutMs = workerauth.WindowMs
-	// FramesContentType is an admitted attached_fetch answer's content
-	// type: its sealed frames.
-	FramesContentType = "application/vnd.cyfr.frames"
 	// MaxReportEvents is the most events one report_events batch carries
 	// (Prima.HostAPI.max_report_events/0).
 	MaxReportEvents = 64
-	hostPrefix      = "/host/v1/"
 )
 
-// ErrUnknownCallback is a call of a callback the host API has not: it
-// has no route and is never tried.
+// ErrUnknownCallback is a call of a callback the host API has not, which is
+// never tried.
 var ErrUnknownCallback = errors.New("unknown_callback")
 
 // retries is what a caller may do when each callback's answer is lost:
@@ -66,29 +59,10 @@ func Retries() map[string]string {
 	return out
 }
 
-// Route is the route a host call of callback is posted to on CYFR, and ok
-// false for a callback the host API has not, which has none
-// (Prima.WorkerWire.host_route/1 refuses its name).
-func Route(callback string) (route string, ok bool) {
-	if _, known := retries[callback]; !known {
-		return "", false
-	}
-	return hostPrefix + callback, true
-}
-
-// Frames is whether an answer of these content-type values carries
-// frames: one of them, cut at its first ; and trimmed of Unicode
-// whitespace (Go's unicode.IsSpace and Elixir's String.trim/1 take the
-// same set), is FramesContentType in any case, folded as Elixir's
-// String.downcase/1 folds it.
-func Frames(contentTypes []string) bool {
-	for _, t := range contentTypes {
-		t, _, _ = strings.Cut(t, ";")
-		if network.Downcase(strings.TrimFunc(t, unicode.IsSpace)) == FramesContentType {
-			return true
-		}
-	}
-	return false
+// Known is whether the host API has callback.
+func Known(callback string) bool {
+	_, known := retries[callback]
+	return known
 }
 
 // Outcome is what a call came to. The zero Outcome is none of them: a
@@ -219,8 +193,8 @@ func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
 	return call(callback, open, false, try)
 }
 
-// Report makes a worker service's own report of callback, signed with its
-// dispatch key, whose answers are plain: Call's rule, each answer read as it
+// Report makes a worker service's own report of callback, whose answers are
+// plain: Call's rule, each answer read as it
 // came. A report_events refusal of another status than 200 that names
 // unavailable at this version is answered so, never asked again: the
 // member that answered does not hold the control plane, and read nothing

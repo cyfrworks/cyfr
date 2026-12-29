@@ -48,7 +48,7 @@ cat >"$scratch/bin/fixture" <<'PY'
 import json, os, sys
 asked = json.load(sys.stdin)
 for folder in ("home", "teller", "run"): os.makedirs(os.path.join(asked["cell"], folder))
-json.dump(asked["description"], open(os.path.join(asked["cell"], "home.json"), "w"))
+json.dump({"home_id": "abcdefghijklmnop", **asked["description"]}, open(os.path.join(asked["cell"], "home.json"), "w"))
 PY
 chmod +x "$scratch/bin/fixture"
 # Docker, as a program: release.sh has other programs run it (`timeout`), which
@@ -141,19 +141,24 @@ case "$what" in
     server_start "$WORK/one"
     [ -n "$(ls "$containers" | grep -- '-locus$')" ] || fail "the control: no Locus runs beside its home"
     python3 -I - "$WORK/one" <<'PY' || fail "the cell was not told of its Locus and the world outside"
-import hashlib, hmac, json, os, sys
+import json, os, sys
 cell = sys.argv[1]
 said, policy = json.load(open(f"{cell}/home.json")), json.load(open(f"{cell}/teller/policy.json"))
 env = dict(line.rstrip("\n").split("=", 1) for line in open(f"{cell}/locus/env"))
 locus = said["locus"]
 assert said["private_hosts"] == policy["private_hosts"] == ["world.test"] and len(policy["certificate_roots"]) == 1 and "proxy" in said["listeners"]
-assert locus["worker"].endswith(":" + env["LOCUS_RUNTIME_PORT"]) and locus["host_api"] == env["LOCUS_RUNTIME_HOST_API_URL"]
-key = hmac.new(bytes.fromhex(locus["secret"]), f"cyfr-locus/v1/runtime\n{locus['service']}".encode(), hashlib.sha256)
-assert env["LOCUS_RUNTIME_KEY"] == key.hexdigest() and os.stat(f"{cell}/locus/env").st_mode & 0o777 == 0o600
+assert locus["address"] == f"127.0.0.1:{env['LOCUS_RUNTIME_PORT']}" and locus["service"] == env["LOCUS_RUNTIME_SERVICE_ID"]
+found = f"{cell}/locus/found"
+known = f"{found}/homes/{said['home_id']}.json"
+assert json.load(open(known)) == {"memory_bytes": None, "processors": None, "secret": locus["secret"], "v": 1}
+assert os.listdir(f"{found}/homes") == [os.path.basename(known)] and os.stat(known).st_mode & 0o777 == 0o400
+assert locus["identities"] == f"{found}/public/locus.json" and locus["secret"] not in open(f"{cell}/locus/env").read()
 PY
     # Whoever is outside is there for every part of the home, and the Locus has nothing of the home's.
     [ "$(grep -c -- '--add-host world.test:172.17.0.1' "$calls")" -ge 3 ] || fail "a part of the home does not find the world outside"
-    ! grep 'role runtime' "$calls" | grep -qE "$WORK/one/(home|teller|run)|LOCUS_RUNTIME_KEY=" || fail "a Locus is given what is the home's, or its key where every user reads it"
+    ! grep 'role runtime' "$calls" | grep -qE "$WORK/one/(home|teller|run)|$(sed -E 's/.*"secret": "([0-9a-f]{64})".*/\1/' "$WORK/one/home.json")" || fail "a Locus is given what is the home's, or its secret where every user reads it"
+    grep 'cyfrd serve' "$calls" | grep -qF -- "--volume $WORK/one/locus/found/public:$WORK/one/locus/found/public:ro" || fail "the home is not given how it knows its Locus"
+    ! grep 'cyfrd serve' "$calls" | grep -qE "$WORK/one/locus(/found)?:" || fail "the home is given what its Locus knows homes by"
     ;;
   locus-bins)
     umask 077

@@ -251,9 +251,9 @@ func restoreWithRelease(dir, version string) string {
 	install := putBack(version)
 	from := ""
 	if strings.HasPrefix(install, "cyfr update ") {
-		from = " For that command, set CYFR_FOLDER to an empty folder so it only changes the CLI. Select your home folder again before restoring."
+		from = " For that command, set CYFR_FOLDER to an empty folder so it only changes the CLI. Select CYFR's folder again before restoring."
 	}
-	return fmt.Sprintf("Use release %s of cyfr to read the snapshot's .env. Install it with %s.%s Then run:\n  %s", version, install, from, restoreCommand(dir))
+	return fmt.Sprintf("Use release %s of cyfr to read the snapshot's .env. Install it with '%s'.%s Then run:\n  %s", version, install, from, restoreCommand(dir))
 }
 
 // checkScaffoldPart checks snapshot.json's scaffold list against the

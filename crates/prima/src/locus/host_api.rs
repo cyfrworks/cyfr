@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! HostAPI: what a runner asks of the home that started it, and what its
-//! worker service reports.
+//! worker service reports, each over the home's stream (`stream`).
 //!
 //! A call's header is verified before a byte of its body is read. Its body
 //! and its answer are sealed with the attempt's seal key as that half of
@@ -105,15 +105,6 @@ impl Callback {
             .find(|callback| callback.name() == name)
     }
 
-    /// The callback posted to `path`.
-    pub fn from_route(path: &str) -> Option<Self> {
-        path.strip_prefix(ROUTES).and_then(Self::from_name)
-    }
-
-    pub fn route(self) -> String {
-        format!("{ROUTES}{}", self.name())
-    }
-
     pub const fn retry(self) -> Retry {
         match self {
             Self::Attach
@@ -137,15 +128,12 @@ impl Callback {
         }
     }
 
-    /// Whether a worker service reports it, under its dispatch key, rather
-    /// than a runner calling it under its attempt's.
+    /// Whether a worker service reports it for itself, rather than a runner
+    /// calling it under its attempt's keys.
     pub const fn is_report(self) -> bool {
         matches!(self, Self::RunnerExited | Self::ReportEvents)
     }
 }
-
-/// What every host route begins with.
-pub const ROUTES: &str = "/host/v1/";
 
 /// Who makes a call, and which.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,8 +299,8 @@ impl CallFields {
     }
 }
 
-/// The arguments of the call posted to `callback`'s route. A body is read
-/// at its own route alone.
+/// The arguments of a call opened as `callback`. A body is read as the
+/// operation it was opened as alone.
 pub fn read_call(callback: Callback, body: &[u8]) -> Result<Members, BodyRefusal> {
     let (op, args) = envelope::read_request(body)?;
     (op == callback.name())
@@ -809,8 +797,6 @@ impl std::fmt::Debug for Frame {
     }
 }
 
-/// The content type of an answer that is frames.
-pub const FRAMES_CONTENT_TYPE: &str = "application/vnd.cyfr.frames";
 /// The most bytes a frame spans after its length.
 pub const MAX_FRAME_BYTES: usize = 65_536;
 /// The most body one chunk carries.
@@ -1024,7 +1010,7 @@ fn read_error(plaintext: &[u8]) -> Option<Frame> {
 mod tests {
     use super::*;
     use crate::locus::envelope::{Answer, read_answer, write_error, write_ok};
-    use crate::locus::worker::{Assignment, Dispatch, DispatchKind, Root};
+    use crate::locus::worker::{Assignment, Root};
     use crate::mac;
     use crate::secret::Secret;
     use crate::testkit::{case_bytes, hex, integer, text, unhex, vectors};
@@ -1091,8 +1077,6 @@ mod tests {
         vectors("host_api").assert_sections(
             &[
                 "version",
-                "auth_header",
-                "routes",
                 "retries",
                 "timeouts_ms",
                 "max_body_bytes",
@@ -1124,7 +1108,6 @@ mod tests {
                 "answer_bounds",
                 "frame_splits",
                 "frame_body_bytes",
-                "frames_content_types",
                 "pin_answer_refusals",
                 "pin_expiry",
                 "request_sizes",
@@ -1155,28 +1138,21 @@ mod tests {
     fn host_api_callbacks() {
         let vectors = vectors("host_api");
         assert_eq!(vectors.section("version"), envelope::VERSION);
-        assert_eq!(vectors.section("auth_header"), envelope::AUTH_HEADER);
         assert_eq!(vectors.section("max_body_bytes"), envelope::MAX_BODY_BYTES);
         assert_eq!(vectors.section("max_answer_bytes"), MAX_ANSWER_BYTES);
         assert_eq!(vectors.section("window_ms"), mac::WINDOW_MS);
         assert_eq!(vectors.texts("uncertain_ops"), UNCERTAIN_OPS);
-        assert_eq!(
-            vectors.section("routes").as_object().unwrap().len(),
-            Callback::ALL.len()
-        );
         for callback in Callback::ALL {
-            let route = callback.route();
-            assert_eq!(vectors.section("routes")[callback.name()], route);
             assert_eq!(
                 vectors.section("retries")[callback.name()],
                 callback.retry().name()
             );
             // A home answers within the time every caller waits.
             assert_eq!(vectors.section("timeouts_ms")[callback.name()], 30_000);
-            assert_eq!(Callback::from_route(&route), Some(callback));
+            assert_eq!(Callback::from_name(callback.name()), Some(callback));
         }
-        assert_eq!(Callback::from_route("/host/v1/"), None);
-        assert_eq!(Callback::from_route("/worker/v1/start"), None);
+        assert_eq!(Callback::from_name(""), None);
+        assert_eq!(Callback::from_name("start"), None);
     }
 
     #[test]
@@ -1516,17 +1492,10 @@ mod tests {
 
     #[test]
     fn host_api_report() {
-        let (vectors, root) = (vectors("host_api"), root());
+        let vectors = vectors("host_api");
         let report = vectors.section("report");
-        let key_of = |service: &str| Some(root.worker_key(service).ok()?.dispatch());
         for case in [report, &report["cross_member"], &report["memory"]] {
-            let ts = integer(&case["fields"]["ts"]);
-            let header = text(&case["header"]);
-            let (_, hash) = Dispatch::verify(DispatchKind::Report, header, ts, key_of).unwrap();
             let body = text(&case["body"]).as_bytes();
-            assert_eq!(hash, Digest::of(body));
-            // The same header is no request's.
-            assert!(Dispatch::verify(DispatchKind::Request, header, ts, key_of).is_err());
             let args = read_call(Callback::RunnerExited, body).unwrap();
             let exited = read_runner_exited(&args).unwrap();
             assert_eq!(

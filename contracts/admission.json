@@ -108,14 +108,6 @@
       "decided_by": "The listener it came in by. Counts and timings, and nothing that names anyone.",
       "origin": null,
       "ingress": ["loopback"]
-    },
-    {
-      "name": "HostApi",
-      "routes": ["POST /host/v1/*"],
-      "served_by": "opus",
-      "decided_by": "The attempt's own keys, the opening it names and that opening's generation.",
-      "origin": "machine",
-      "ingress": ["island"]
     }
   ]
 }

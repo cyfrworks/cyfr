@@ -4,10 +4,11 @@
 //! What each role of a home's Locus counted of the memory its work held, as
 //! the role answers for it (`locus_pool.json`).
 //!
-//! Every role is asked the same way under a key of its own: a request signed
-//! with it, whose body names the change to go on after, and a report of at
-//! most `MAX_COUNTERS` counters in the order they last changed. An answer is
-//! read strictly or not at all.
+//! Every role is asked the same: for what changed after a change that is
+//! named, and answers a report of at most `MAX_COUNTERS` counters in the order
+//! they last changed. The runtime is asked over the home's stream to it, and
+//! says what is this home's alone; the others under a key of each one's own,
+//! which signs what they are asked. An answer is read strictly or not at all.
 
 use std::time::Duration;
 
@@ -40,7 +41,7 @@ pub(crate) enum Role {
 
 const FIELDS: &[(&str, FieldType)] = &[("ts", FieldType::Integer)];
 
-/// A request for the report of the role `label` is of.
+/// A request for the report of the role `label` is of, which is signed.
 const fn asks(label: &'static str) -> Envelope {
     Envelope {
         label,
@@ -49,7 +50,6 @@ const fn asks(label: &'static str) -> Envelope {
     }
 }
 
-const RUNTIME: Envelope = asks("cyfr-locus/v1/runtime/pool");
 const BUILDS: Envelope = asks("cyfr-locus/v1/builds/pool");
 const BACKENDS: Envelope = asks("cyfr-locus/v1/backends/pool");
 
@@ -64,23 +64,24 @@ impl Role {
         }
     }
 
-    /// The header of a request to it. No role's verifies as another's.
-    pub(crate) const fn envelope(self) -> &'static Envelope {
+    /// The header of a request to it, where it is asked under a key. No
+    /// role's verifies as another's.
+    pub(crate) const fn envelope(self) -> Option<&'static Envelope> {
         match self {
-            Self::Runtime => &RUNTIME,
-            Self::Builds => &BUILDS,
-            Self::Backends => &BACKENDS,
+            Self::Runtime => None,
+            Self::Builds => Some(&BUILDS),
+            Self::Backends => Some(&BACKENDS),
         }
     }
 
     /// The key requests to it are signed with, from the one it holds. It
     /// signs nothing else, and no other of the role's keys comes from it.
     pub(crate) fn key(self, held: &Key) -> Option<Key> {
-        prima::mac::derive(held, self.envelope().label, &[]).ok()
+        prima::mac::derive(held, self.envelope()?.label, &[]).ok()
     }
 
     fn sign(self, key: &Key, ts: u64, body: &[u8]) -> Option<String> {
-        self.envelope().sign(key, &[Field::Integer(ts)], body).ok()
+        self.envelope()?.sign(key, &[Field::Integer(ts)], body).ok()
     }
 }
 
@@ -220,48 +221,64 @@ fn day(text: &str) -> Option<i64> {
     Some(years(year) - years(1970) + months + day - 1)
 }
 
-/// Asks the role at `base` for what changed after the change `after`, with
-/// a request signed by `key`. None when it says nothing that reads.
-pub(crate) async fn ask(role: Role, base: &str, key: &Key, after: u64) -> Option<Report> {
-    // Its listener is reached in the clear, on the island's own network.
-    let authority = envelope::base_url(base)?.strip_prefix("http://")?;
-    let body = request_body(after);
-    let header = role.sign(key, now_ms(), body.as_bytes())?;
-    let headers = [
-        (AUTH_HEADER, header.as_str()),
-        ("content-type", "application/json"),
-    ];
-    let (most, within) = (MAX_ANSWER_BYTES, ASK_WITHIN);
-    let posted = http::post(authority, ROUTE, &headers, body.as_bytes(), most, within);
-    let (status, answer) = posted.await.ok()?;
-    read(status, &answer)
+/// How a role is asked for its report.
+pub(crate) enum By<'l> {
+    /// Over the home's stream to its Locus.
+    Stream(&'l LocusClient),
+    /// At its own address, under the key its requests are signed with.
+    Http(&'l str, Key),
+}
+
+impl By<'_> {
+    /// What `role` counted after the change `after`. None when it says
+    /// nothing that reads.
+    pub(crate) async fn ask(&self, role: Role, after: u64) -> Option<Report> {
+        let body = request_body(after);
+        let (most, within) = (MAX_ANSWER_BYTES, ASK_WITHIN);
+        let (status, answer) = match self {
+            Self::Stream(locus) => {
+                let runtime = locus.runtime().await.ok()?;
+                let asked = runtime.ask("pool", body.into_bytes(), most, within);
+                asked.await.ok()?
+            }
+            Self::Http(base, key) => {
+                // Its listener is reached in the clear, on the island's own
+                // network.
+                let authority = envelope::base_url(base)?.strip_prefix("http://")?;
+                let header = role.sign(key, now_ms(), body.as_bytes())?;
+                let headers = [
+                    (AUTH_HEADER, header.as_str()),
+                    ("content-type", "application/json"),
+                ];
+                let body = body.as_bytes();
+                let posted = http::post(authority, ROUTE, &headers, body, most, within);
+                posted.await.ok()?
+            }
+        };
+        read(status, &answer)
+    }
 }
 
 impl LocusClient {
-    /// Every role of the home's Locus that is there: where it answers, and
-    /// the key requests to it are signed with.
-    pub(crate) fn reporters(&self) -> Vec<(Role, &str, Key)> {
-        let given = |role| self.given(role).map(|(base, key)| (role, base, key));
+    /// Every role of the home's Locus that is there, and how it is asked.
+    pub(crate) fn reporters(&self) -> Vec<(Role, By<'_>)> {
+        let given = |role| self.given(role).map(|by| (role, by));
         Role::ALL.into_iter().filter_map(given).collect()
     }
 
-    /// What this home was given of `role`: where it answers, and the key its
-    /// requests are signed with, if it has that role.
-    fn given(&self, role: Role) -> Option<(&str, Key)> {
+    /// How `role` is asked, if this home has it.
+    fn given(&self, role: Role) -> Option<By<'_>> {
         let endpoint = self.endpoint.as_ref()?;
         match role {
-            Role::Runtime => {
-                let worker = endpoint.root.worker_key(&endpoint.service).ok()?;
-                Some((&endpoint.worker, worker.pool()))
-            }
+            Role::Runtime => Some(By::Stream(self)),
             Role::Builds => {
                 let builds = endpoint.builds.as_ref()?;
                 let held = super::builds::request_key(&builds.key).ok()?;
-                Some((&builds.url, role.key(&held)?))
+                Some(By::Http(&builds.url, role.key(&held)?))
             }
             Role::Backends => {
                 let backends = endpoint.backends.as_ref()?;
-                Some((&backends.url, backends.key.pool().ok()?))
+                Some(By::Http(&backends.url, backends.key.pool().ok()?))
             }
         }
     }
@@ -287,7 +304,7 @@ mod tests {
 
     fn same(one: &Key, other: &Key) -> bool {
         // Two keys are one if they sign alike.
-        let signed = |key: &Key| Role::Runtime.sign(key, 1, b"").unwrap();
+        let signed = |key: &Key| Role::Builds.sign(key, 1, b"").unwrap();
         signed(one) == signed(other)
     }
 
@@ -353,10 +370,12 @@ mod tests {
         let body = text(&wire["body"]);
         assert_eq!(request_body(512), body);
         let services = wire["services"].as_object().unwrap();
-        assert_eq!(services.len(), Role::ALL.len());
-        for role in Role::ALL {
+        let signed = Role::ALL.map(|role| role.envelope().map(|its| (role, its)));
+        let signed: Vec<_> = signed.into_iter().flatten().collect();
+        assert_eq!(services.len(), signed.len());
+        for (role, envelope) in signed {
             let service = &services[role.name()];
-            assert_eq!(text(&service["label"]), role.envelope().label);
+            assert_eq!(text(&service["label"]), envelope.label);
             // What the builds service holds is derived from what it was given.
             let held = service.get("request_key_hex").unwrap_or(&wire["key_hex"]);
             let signs = role.key(&key(held)).unwrap();
@@ -464,7 +483,7 @@ mod tests {
     fn a_header_is_over_its_body() {
         let key = Secret::new([7; 32]);
         let header = Role::Builds.sign(&key, 5, b"one").unwrap();
-        let read = Role::Builds.envelope().parse(&header).unwrap();
+        let read = BUILDS.parse(&header).unwrap();
         assert_eq!(read.body(), Digest::of(b"one"));
     }
 }

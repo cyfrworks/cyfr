@@ -54,10 +54,8 @@
 //     the guard's namespace itself, forwarded to the space at the same
 //     port. One route holds a port at a time: a role admit naming a port
 //     a route still holds is refused. A role whose `private` is true
-//     reaches every private address as well, and core's host API, the one
-//     address and port on the island's subnets the guard was started with
-//     (CYFR_GUARD_HOST_API); a role whose `private` is false reaches
-//     neither.
+//     reaches every private address as well; a role whose `private` is
+//     false reaches none.
 //
 // A machine's admit, one naming `machine_uid`, is the route of a person's
 // VM (package vm): its namespace is the VMM's space's, its two name
@@ -75,8 +73,8 @@
 // attaches to the tap with no capability, as its owner.
 //
 // Under every reach, what the island refuses every space stays refused:
-// the metadata addresses, the control plane, the island's own subnets
-// (the host API apart, for a private role), every other space, and every
+// the metadata addresses, the control plane, the island's own subnets,
+// every other space, and every
 // private address the deployment does not name (for a role that is not
 // private). The guard makes the pair, sets both ends' addresses, the
 // space's default route and the route's rules, and serves the space's
@@ -136,8 +134,8 @@ const (
 	// ReachHosts is exactly the addresses the admit names.
 	ReachHosts = "hosts"
 	// ReachRole is a role's service process: the island's rule, or with
-	// private every private address and the host API as well, and its
-	// port forwarded in from the island.
+	// private every private address as well, and its port forwarded in
+	// from the island.
 	ReachRole = "role"
 	// ReachNone is a machine's with no live session: no public address.
 	ReachNone = "none"

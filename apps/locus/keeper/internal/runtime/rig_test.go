@@ -23,6 +23,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
@@ -91,7 +92,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	launcher := NewDirectLauncher(runnerPath)
+	launcher := NewDirectLauncher(runnerPath, locushomes.Folder(t.TempDir()))
 	t.Cleanup(launcher.Close)
 	return &rig{
 		t: t, host: runtimetest.Start(t), launcher: launcher,
@@ -114,10 +115,15 @@ func (r *rig) start(options ...func(*HandleOptions)) *Handle {
 	runners.Unlock()
 	o := HandleOptions{
 		ID: id, ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
-		Owner:  r.heard.Put,
-		Events: r.forwarded.Put,
-		Relay:  RelayOptions{Host: NewHostClient(), Count: r.count},
-		Log:    r.log, WatchdogGrace: 5 * time.Second,
+		Owner: r.heard.Put,
+		Events: func(o *Opening, e runnerwire.Event) {
+			if o != openingOf(r.t, r.host) {
+				r.t.Errorf("an event of %v is given to another opening", e.Name)
+			}
+			r.forwarded.Put(e)
+		},
+		Relay: RelayOptions{Count: r.count},
+		Log:   r.log, WatchdogGrace: 5 * time.Second,
 	}
 	for _, option := range options {
 		option(&o)
@@ -145,7 +151,7 @@ func (r *rig) attempt(c []byte, options ...func(*runtimetest.AttemptOptions)) ru
 
 // work is what an assign of a hands a runner.
 func (r *rig) work(a runtimetest.Attempt) Work {
-	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, HostURL: r.host.URL,
+	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, Opening: openingOf(r.t, r.host),
 		Deadline: time.Now().Add(30 * time.Second)}
 }
 

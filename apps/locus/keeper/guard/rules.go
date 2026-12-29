@@ -32,8 +32,8 @@ package guard
 //  1. its source must be the route's inner address, else it is dropped;
 //  2. another space, through another sp interface, is refused;
 //  3. every metadata address (metadataV4: link-local, the clouds' metadata
-//     endpoints), the control plane (cyfr's fixed address on the default
-//     network, CYFR_GUARD_CONTROL_PLANE) and every subnet of this
+//     endpoints), the control plane (cyfr's fixed address on each network it
+//     is on, CYFR_GUARD_CONTROL_PLANE) and every subnet of this
 //     namespace's own interfaces (cyfr's island address, the island's
 //     gateway and the island itself) are refused (CYFR_GUARD_REFUSE);
 //  4. the addresses the private hosts CYFR_PRIVATE_EGRESS_TARGETS names
@@ -48,14 +48,13 @@ package guard
 //
 // A route of reach `role` that is `private` (the role whose container sat
 // on a network of its own) is judged instead, after rules 1 and 2:
-//  3. core's host API, the one address and TCP port on the island's
-//     subnets CYFR_GUARD_HOST_API names, passes;
-//  4. what rule 3 above refuses stays refused, and so does the route range
+//  3. what rule 3 above refuses stays refused, and so does the route range
 //     (every other space);
-//  5. everything else passes: every other private address and the public
+//  4. everything else passes: every other private address and the public
 //     Internet.
 //
-// No other route reaches the host API: the island's subnets refuse it.
+// No route opens a connection to cyfr: what a role has to say to it goes as
+// replies of the connection cyfr made.
 // What passes leaves masqueraded as this namespace's own address, and a
 // connection it opens takes the route's mark as it is made, and never
 // after: CONNMARK sets it only on a connection that carries no mark yet
@@ -170,8 +169,6 @@ type island struct {
 	v6Subnets []string
 	// local are the namespace's local IPv4 addresses (localAddresses).
 	local []string
-	// hostAPI is CYFR_GUARD_HOST_API's value.
-	hostAPI string
 	// resolver is CYFR_GUARD_RESOLVER's value, "" where it is unset and the
 	// resolver is Docker's on the namespace's loopback.
 	resolver string
@@ -185,9 +182,6 @@ type static struct {
 	// CIDR, both families.
 	rng     string
 	targets []string
-	// hostAddress and hostPort are core's host API, empty when unset.
-	hostAddress string
-	hostPort    string
 }
 
 // staticRules are the rules the guard installs on isl, in their order, or
@@ -199,8 +193,8 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 		log.Error("%v", err)
 		return static{}, err
 	}
-	cp := isl.controlPlane
-	if err := controlPlaneRefusal(cp); err != nil {
+	planes, err := controlPlanes(isl.controlPlane)
+	if err != nil {
 		return refuse("%v", err)
 	}
 	var v4targets []string
@@ -214,14 +208,6 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 		return static{}, err
 	}
 	log.Info("routes take %s", rng)
-	hostAddress, hostPort, err := parseHostAPI(isl.hostAPI, isl.subnets)
-	if err != nil {
-		log.Error("%v", err)
-		return static{}, err
-	}
-	if hostAddress != "" {
-		log.Info("host API %s:%s passes private roles", hostAddress, hostPort)
-	}
 	addresses := within(isl.local, isl.subnets)
 
 	var rules []rule
@@ -270,7 +256,9 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	for _, cidr := range metadataV6 {
 		reject(chainOwn, cidr)
 	}
-	reject(chainOwn, cp+"/32")
+	for _, plane := range planes {
+		reject(chainOwn, plane+"/32")
+	}
 	for _, subnet := range isl.subnets {
 		log.Info("island subnet %s", subnet)
 		reject(chainOwn, subnet)
@@ -301,7 +289,9 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	for _, cidr := range metadataV4 {
 		reject(chainRefuse, cidr)
 	}
-	reject(chainRefuse, cp+"/32")
+	for _, plane := range planes {
+		reject(chainRefuse, plane+"/32")
+	}
 	for _, subnet := range isl.subnets {
 		reject(chainRefuse, subnet)
 	}
@@ -326,20 +316,23 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 		v4("-t", "nat", "-A", "OUTPUT", "-d", address+"/32", "-p", "tcp", "-j", chainRoles)
 	}
 	v4("-t", "nat", "-A", "POSTROUTING", "-s", rng, "!", "-o", "sp+", "-j", "MASQUERADE")
-	return static{rules: rules, rng: rng, targets: isl.targets, hostAddress: hostAddress, hostPort: hostPort}, nil
+	return static{rules: rules, rng: rng, targets: isl.targets}, nil
 }
 
-// controlPlaneRefusal is the refusal of CYFR_GUARD_CONTROL_PLANE's value,
-// or nil where the guard takes it: checked before any private host's name
-// is resolved, as the script checked it first.
-func controlPlaneRefusal(cp string) error {
-	if cp == "" {
-		return errors.New("CYFR_GUARD_CONTROL_PLANE is unset: it names the fixed address of cyfr on the default network")
+// controlPlanes are the addresses CYFR_GUARD_CONTROL_PLANE's value names, or
+// the refusal of one the guard cannot hold: read before any private host's
+// name is resolved.
+func controlPlanes(value string) ([]string, error) {
+	if value == "" {
+		return nil, errors.New("CYFR_GUARD_CONTROL_PLANE is unset: it names the fixed address of cyfr on each network it is on")
 	}
-	if strings.Contains(cp, ":") {
-		return fmt.Errorf("CYFR_GUARD_CONTROL_PLANE is '%s', not an IPv4 address", cp)
+	planes := strings.Split(value, ",")
+	for _, plane := range planes {
+		if !canonicalV4(plane) {
+			return nil, fmt.Errorf("CYFR_GUARD_CONTROL_PLANE is '%s', not IPv4 addresses with commas between them", value)
+		}
 	}
-	return nil
+	return planes, nil
 }
 
 // masquerade is the routes' masquerade rule of the nat table, as the
@@ -443,10 +436,7 @@ func routeRange(log *logx.Logger, taken []string) (string, error) {
 	return "", err
 }
 
-var (
-	canonicalOctet = regexp.MustCompile(`^(0|[1-9][0-9]?[0-9]?)$`)
-	canonicalPort  = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
-)
+var canonicalOctet = regexp.MustCompile(`^(0|[1-9][0-9]?[0-9]?)$`)
 
 // canonicalV4 is whether text is a dotted IPv4 address in its canonical
 // form: no octet past 255, none with a leading zero.
@@ -464,34 +454,6 @@ func canonicalV4(text string) bool {
 		}
 	}
 	return true
-}
-
-// isPort is whether text is a port, 1..65535 in its canonical form.
-func isPort(text string) bool {
-	if !canonicalPort.MatchString(text) {
-		return false
-	}
-	n, _ := strconv.Atoi(text)
-	return n <= 65535
-}
-
-// parseHostAPI reads CYFR_GUARD_HOST_API's value: core's host API as its
-// address and port, both empty where the value is, or the refusal naming
-// the value where it is not <IPv4 address>:<port> with the address on one
-// of subnets.
-func parseHostAPI(value string, subnets []string) (address, port string, err error) {
-	if value == "" {
-		return "", "", nil
-	}
-	i := strings.LastIndex(value, ":")
-	if i >= 0 && canonicalV4(value[:i]) && isPort(value[i+1:]) && len(within([]string{value[:i]}, subnets)) == 1 {
-		return value[:i], value[i+1:], nil
-	}
-	named := "none"
-	if len(subnets) > 0 {
-		named = strings.Join(subnets, " ")
-	}
-	return "", "", fmt.Errorf("CYFR_GUARD_HOST_API is '%s', not <IPv4 address>:<port> with the address on one of the island's subnets (%s)", value, named)
 }
 
 // splitTargets is CYFR_PRIVATE_EGRESS_TARGETS's value as its names,
@@ -700,9 +662,6 @@ func routeChain(r *route, st static) string {
 	line("-A %s -o sp+ -j REJECT --reject-with %s", rc, reject4)
 	switch {
 	case r.reach == ReachRole && r.private:
-		if st.hostAddress != "" {
-			line("-A %s -d %s/32 -p tcp --dport %s -j %s", rc, st.hostAddress, st.hostPort, pc)
-		}
 		line("-A %s -j %s", rc, chainRefuse)
 		line("-A %s -d %s -j REJECT --reject-with %s", rc, st.rng, reject4)
 		line("-A %s -j %s", rc, pc)

@@ -398,11 +398,11 @@ pub(crate) fn home_seeded(
 /// A home whose people's programs run at `backends`, and whose Opus speaks
 /// to it as to a Locus.
 pub(crate) fn home_with_programs(at: opus::BackendsEndpoint) -> Home {
+    use opus::testkit::locus::runtime::Runtime;
     use opus::testkit::locus::worker::{SERVICE, root};
     let endpoint = opus::LocusEndpoint {
-        worker: "http://127.0.0.1:1".to_owned(),
+        dial: Arc::new(Runtime::nowhere()),
         service: SERVICE.to_owned(),
-        host_api: "http://127.0.0.1:1".to_owned(),
         root: root(),
         builds: None,
         backends: Some(at),

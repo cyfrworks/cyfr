@@ -638,6 +638,9 @@ jobs:
     steps:
       - *checkout
 
+      # Its suites' home is the keeper's own test program.
+      - *locus-go
+
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
@@ -998,6 +1001,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - *checkout
+
+      - *locus-go
 
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh

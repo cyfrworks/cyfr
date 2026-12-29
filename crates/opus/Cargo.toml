@@ -34,7 +34,7 @@ opus = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
 proptest.workspace = true
 static_assertions.workspace = true
-tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 trybuild.workspace = true
 wit-component = { workspace = true, features = ["dummy-module"] }
 wit-parser.workspace = true

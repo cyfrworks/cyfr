@@ -3,9 +3,10 @@
 # Copyright 2026 CYFR Works Inc.
 """One Locus container serves the three roles, each apart and bounded as its container was.
 
-Run as docker-compose.yml's locus service behind its guard, holding all
-three keys (compose.backends.yml, compose.roles.yml), and driven by requests
-signed as CYFR signs them:
+Run as docker-compose.yml's locus service behind its guard, with a home's
+file and the two other roles' keys (compose.backends.yml, compose.roles.yml),
+and driven by requests signed as CYFR signs them and, the runtime, over the
+stream the proof's home makes to it:
 
 - The image carries no Erlang runtime: no BEAM, no epmd and no release
   under its root.
@@ -31,12 +32,15 @@ signed as CYFR signs them:
 - On a machine with no memory for work (the reserve the whole machine's),
   work and rest are bounded at 0 and the container still turns healthy, its
   three roles running and answering, and stays so.
+- A program's session is over within 5 seconds of its home's file being
+  gone or saying another secret, whatever its lease, and runs again once the
+  file is back.
 - A role killed starts again alone: the other two keep their processes and
   a program's session keeps running; the container started again serves
   all three.
-- Each role serves its own report on the pool wire under
-  the pool key derived from its own key and refuses the other two's: the
-  three reports name one keeper boot, each holds its role's kinds alone and
+- The builds and the backends role each serve their own report on the pool
+  wire under the pool key derived from their own key and refuse the other's,
+  and the runtime answers its home over the stream: the three reports name one keeper boot, each holds its role's kinds alone and
   each counter once, the run under its athanor and the program under its
   owner's athanor and row. A role killed and started again reports under
   the same boot every counter it had, with a rev and totals no smaller, and
@@ -55,7 +59,7 @@ from outside its space.
 
 It serves nothing on the host's port 4000 (every role's port is published
 on a loopback port of Docker's choosing) and reaches no cyfr.run: the
-runtime's host API is a control plane on this machine, and no program
+runtime's home is a control plane on this machine, and no program
 fetches anything.
 
 Prerequisites: harness.py's. Usage: tests/locus-backends-image/roles.py IMAGE
@@ -137,27 +141,25 @@ REACH = (
 
 
 class RolesStack(Stack):
-    """The backends suite's stack with the runtime's and the builds' keys beside its own, every port published."""
+    """The backends suite's stack with the builds' key and the file of the home `plane` is beside its own key, every port
+    published."""
 
     def __init__(self, project, image, plane):
-        super().__init__(project, image)
+        super().__init__(project, image, homes={plane.home: plane.root.hex()})
         self.plane = plane
         self.builds_key = secrets.token_hex(32)
 
+    def up(self):
+        super().up()
+        public = eventually(self.folder.public, "Locus to say who it is", timeout_s=60)
+        self.plane.join(self.port("runtime").removeprefix("http://"), public)
+
     def env(self, **extra):
         return super().env(**{
-            "LOCUS_RUNTIME_KEY": self.plane.worker_key.hex(),
             "LOCUS_RUNTIME_SERVICE_ID": SERVICE_ID,
-            "LOCUS_RUNTIME_HOST_API_URL": self.plane.container_url,
             "CYFR_LOCUS_BUILDS_KEY": self.builds_key,
             **extra,
         })
-
-    def compose(self, *args, check=True, env=None):
-        files = [self.base_compose, os.path.join(HERE, "compose.backends.yml"),
-                 os.path.join(HERE, "compose.roles.yml")]
-        return run("docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
-                   *[arg for file in files for arg in ("-f", file)], *args, env=env or self.env(), check=check)
 
     def port(self, role):
         return "http://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
@@ -275,13 +277,12 @@ def counted_build(stack):
 
 
 def test_run(stack, plane):
-    base = stack.port("runtime")
-    status = eventually(lambda: (lambda s: s if s[0] == 200 else None)(plane.status(base)),
-                        "the runtime to answer a signed status", timeout_s=90)
+    status = eventually(lambda: (lambda s: s if s[0] == 200 else None)(plane.status()),
+                        "the runtime to answer a status over its home's stream", timeout_s=90)
     boot = status[1]["ok"]["boot"]
     with open(ECHO, "rb") as f:
         attempt = plane.mint(boot, ECHO_REF, f.read(), {"function": "compute", "args": {"input": "one"}}, "ath_roles", 30_000)
-    expect(plane.start(base, attempt)[1] == {"v": 4, "ok": True}, "a run starts in the runtime role")
+    expect(plane.start(attempt)[1] == {"v": 4, "ok": True}, "a run starts in the runtime role")
     complete = plane.wait_seen("complete", attempt["execution_id"], 90)[0]
     expect(complete["args"]["outcome"]["output"] == "one", "the run completes with echo's answer, its input", complete)
 
@@ -356,6 +357,33 @@ def test_restart_alone(stack, c, victim):
     return after
 
 
+def test_home_gone(stack, c, plane):
+    """A program's session, which the backends role runs for whoever has its key and whose lease has long to run, is over
+    within 5 seconds of its home's file being gone, and none is opened from then on: the keeper holds every role to it.
+    With the file back the home has its programs again, and those are over as soon where the file says another secret."""
+    def sessions():
+        role = ROLES["backends"]
+        return [p for p in stack.processes() if role["first_uid"] <= p["uids"][0] <= role["last_uid"]]
+    held = c.mcp(OWNER, "scratch", key="held")
+    expect(held.call("whoami", {})[0] == 200 and sessions(), "a program's session runs while its home is known", sessions())
+    def over(what):
+        began = time.monotonic()
+        eventually(lambda: not sessions(), f"the session to be over once {what}", timeout_s=30)
+        took = time.monotonic() - began
+        expect(took <= 5, f"it is over {took:.1f} s after {what}, within 5 s", took)
+    stack.folder.forgets(plane.home)
+    over("its home's file is gone")
+    refused = c.mcp(OWNER, "scratch", key="refused").call("whoami", {})
+    expect(refused[0] != 200 and not sessions(), "no program of a home that is known no more is started", refused)
+    stack.folder.knows(plane.home, plane.root.hex())
+    eventually(lambda: c.mcp(OWNER, "scratch", key="back").call("whoami", {})[0] == 200,
+               "a program of the home to run again once its file is back", timeout_s=30)
+    expect(sessions(), "a program's session runs under the secret the home has", sessions())
+    stack.folder.knows(plane.home, secrets.token_hex(32))
+    over("the only home's file says another secret")
+    stack.folder.knows(plane.home, plane.root.hex())
+
+
 def serving(stack):
     """The stack up with all three roles: healthy by the image's probe, the backends role greeted and its owner
     synced. Answers the controller."""
@@ -371,20 +399,21 @@ def serving(stack):
 
 
 def own_keys(stack):
-    """The key each role's service was given, which imagesuite.pool_key derives its pool key from."""
-    return {"runtime": stack.plane.worker_key, "builds": bytes.fromhex(stack.builds_key), "backends": stack.key}
+    """The key each role's service with a listener was given, which imagesuite.pool_key derives its pool key from."""
+    return {"builds": bytes.fromhex(stack.builds_key), "backends": stack.key}
 
 
 def reports(stack):
     """Each role's report, read whole: {role: (boot, counters)}."""
-    return {role: imagesuite.pool_reports(stack.port(role), role, key) for role, key in own_keys(stack).items()}
+    asks = {role: imagesuite.pool_asks(stack.port(role), role, key) for role, key in own_keys(stack).items()}
+    return {role: imagesuite.pool_reports(ask, role) for role, ask in {"runtime": stack.plane.pool, **asks}.items()}
 
 
 def test_reports(stack):
     read = reports(stack)
     boots = {boot for boot, _ in read.values()}
     expect(len(boots) == 1, "the three roles' reports name one keeper boot", boots)
-    runs = [c for c in read["runtime"][1] if c["kind"] == "run" and c.get("athanor") == "ath_roles"]
+    runs = [c for c in read["runtime"][1] if c["kind"] == "run" and c.get("athanor") == stack.plane.id("ath_roles")]
     expect(len(runs) == 1, "the runtime reports the run once, under its athanor", read["runtime"][1])
     programs = [c for c in read["backends"][1]
                 if (c.get("athanor"), c.get("subject")) == (OWNER["athanor"], OWNER["server"])]
@@ -509,6 +538,7 @@ def main():
         old = last_rev(after["backends"][1])
         eventually(lambda: [k for k in reports(stack)["backends"][1] if k["rev"] > old],
                    "a change of the backends' counters past every rev before its restart", timeout_s=30)
+        test_home_gone(stack, c, plane)
         run("docker", "restart", stack.container)
         stack.published()
         stack.healthy()

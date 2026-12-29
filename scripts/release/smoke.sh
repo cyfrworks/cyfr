@@ -194,12 +194,16 @@ link=$(grep -oE 'setup#[0-9a-f]{64}' "$work/said" | sort -u)
 [ "$(wc -l <<<"$link")" = 1 ] || fail 'a first run gives more than one setup link'
 ok 'cyfr up sets a CYFR up, tells its setup link, and it answers on this machine'
 
-[ "$(in_data 'stat -c "%a %u:%g %n" /data /data/home /data/teller /data/run /data/home/home.json /data/teller/policy.json')" = "711 0:0 /data
+[ "$(in_data 'stat -c "%a %u:%g %n" /data /data/home /data/teller /data/run /data/home/home.json /data/teller/policy.json /data/locus /data/locus/homes /data/locus/public /data/locus/homes/*')" = "711 0:0 /data
 700 10001:10001 /data/home
 700 10002:10001 /data/teller
 1770 0:10001 /data/run
 400 10001:10001 /data/home/home.json
-400 10002:10001 /data/teller/policy.json" ] || fail 'the folders are not their users alone'
+400 10002:10001 /data/teller/policy.json
+711 0:0 /data/locus
+700 0:0 /data/locus/homes
+755 0:0 /data/locus/public
+400 0:0 /data/locus/homes/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env").json" ] || fail 'the folders are not their users alone'
 [ "$(of cyfrd '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}') $(of teller '{{.Config.User}}')" = '10001:10001 true 10002:10001' ] || fail 'the two programs are not two users'
 [ "$(of cyfrd '{{range .Config.Env}}{{println .}}{{end}}' | grep -c '^CYFR')" = 1 ] || fail 'cyfrd is told something by its environment'
 ! grep -q KEYRING "$home/.env" || fail 'a keyring is in .env'
@@ -287,6 +291,7 @@ answers || fail 'the home does not answer after its description was a link'
 [ "$(sealed)" = "$before" ] || fail "the start wrote to the teller's files: $(sealed)"
 [ "$(in_data 'stat -c "%F %a %u:%g" /data/home/home.json; ls -A /data')" = 'regular file 400 10001:10001
 home
+locus
 run
 teller' ] || fail 'the description is no file of its own, or the start left something'
 in_data 'rm /data/home/home.json.next /data/home/.placing'

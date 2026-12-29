@@ -24,6 +24,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // A run on the checkout's runner, through its handle and relay: the runner
@@ -48,7 +49,7 @@ func TestARunOnTheRealRunnerCompletesThroughItsHandleAndRelay(t *testing.T) {
 	if !ok || !complete.Clean || complete.ExecutionID != a.Assignment.ExecutionID || done.Err != nil {
 		t.Fatalf("the runner told %#v, %v", done.Message, done.Err)
 	}
-	if got, want := r.keeper.placeKinds(), []string{"run ath_test", "warm ath_test"}; !reflect.DeepEqual(got, want) {
+	if got, want := r.keeper.placeKinds(), []string{"run " + a.Assignment.AthanorID, "warm " + a.Assignment.AthanorID}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the place was assigned %v; want %v", got, want)
 	}
 	for _, op := range []string{"attach", "fetch_artifact", "complete"} {
@@ -374,7 +375,10 @@ func TestARunnersEventsAreForwardedForItsSubtreeWithinItsBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := "head -n 1 <&3 >/dev/null; cat " + file + " >&3; exec sleep 60"
-	h := r.start(fakeRunner(script))
+	// The budget's clock stands still: however long the lines take to be
+	// read, none of it comes back.
+	began := time.Now()
+	h := r.start(fakeRunner(script), func(o *HandleOptions) { o.Clock = func() time.Time { return began } })
 	r.until(h, RunnerReady)
 	if err := h.Assign(r.work(a)); err != nil {
 		t.Fatal(err)
@@ -709,7 +713,7 @@ func TestAnAssignsWaitForTheKeeperEndsByItsDeadline(t *testing.T) {
 // after it was reaped: here its owner takes nothing until the runner is
 // gone, the first line read and the rest still in the pipe.
 func TestADirectRunnersLastLinesAreReadAfterItIsReaped(t *testing.T) {
-	d := NewDirectLauncher(runnerPath)
+	d := NewDirectLauncher(runnerPath, locushomes.Folder(t.TempDir()))
 	t.Cleanup(d.Close)
 	// sleep-ok: the runner's own pause, so its first line is read alone before it writes the rest
 	script := `printf 'the first line\n' >&2; sleep 0.2; i=0; while [ $i -lt 100 ]; do printf 'line %03d\n' $i >&2; i=$((i+1)); done; ` +

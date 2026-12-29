@@ -268,13 +268,13 @@ func TestRoleSpecValidation(t *testing.T) {
 		UID: 10011, GID: 10011, User: "locus-runtime", Role: "runtime",
 		HomeRoot: "/run/locus", Home: "/run/locus/runtime",
 		Argv:    []string{"/usr/local/bin/cyfr-guest", "relay"},
-		Env:     map[string]string{"HOME": "/run/locus/runtime", "PATH": "/usr/bin:/bin", "LOCUS_RUNTIME_KEY": "k", "KEEPER_CHANNEL": "socket:[1]"},
+		Env:     map[string]string{"HOME": "/run/locus/runtime", "PATH": "/usr/bin:/bin", "LOCUS_RUNTIME_PORT": "1", "KEEPER_CHANNEL": "socket:[1]"},
 		Control: true, Reach: pool.ReachRouted, Cgroup: "/service/runtime",
 	}
 	if err := role.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := role.Environ(), []string{"HOME=/run/locus/runtime", "KEEPER_CHANNEL=socket:[1]", "LOCUS_RUNTIME_KEY=k", "PATH=/usr/bin:/bin"}; !reflect.DeepEqual(got, want) {
+	if got, want := role.Environ(), []string{"HOME=/run/locus/runtime", "KEEPER_CHANNEL=socket:[1]", "LOCUS_RUNTIME_PORT=1", "PATH=/usr/bin:/bin"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("a role's environ %q, want %q", got, want)
 	}
 	if role.SearchPath() != "/usr/bin:/bin" {

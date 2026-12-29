@@ -1246,7 +1246,8 @@ func TestUpdateRemovesRetiredCYFRSettings(t *testing.T) {
 		t.Error("the snapshot did not keep the original .env")
 	}
 	instructions := restoreWithRelease(s.snapshotDir(), "0.8.0")
-	if !strings.Contains(out, instructions) || !strings.Contains(instructions, putBack("0.8.0")) ||
+	if !strings.Contains(out, instructions) || !strings.Contains(instructions, "Install it with '"+putBack("0.8.0")+"'.") ||
+		!strings.Contains(instructions, "Select CYFR's folder again before restoring.") ||
 		!strings.Contains(instructions, restoreCommand(s.snapshotDir())) {
 		t.Errorf("the update did not say how to restore the old snapshot:\n%s", out)
 	}
@@ -1265,6 +1266,38 @@ func TestUpdateRemovesRetiredCYFRSettings(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(failed.project, ".env")); got != scenarioEnv+extra {
 		t.Fatal("rollback did not put back the retired settings")
+	}
+}
+
+// The runtime's key, which the root in .env was all there was to, goes at the
+// switch to a release that ships no such setting, and the root stays. The
+// snapshot has both, and this release's cyfr puts it back: the stack in it is
+// told of its Locus as its own release told it.
+func TestUpdateRetiresTheRuntimesKey(t *testing.T) {
+	const line = "LOCUS_RUNTIME_KEY=6f57f476c56fa5b23d3b6002a8d59c7866659a80e942550a69fe97f962822799\n"
+	shipped := readShippedTemplate(t)
+	if strings.Contains(shipped, "LOCUS_RUNTIME_KEY") {
+		t.Fatal("the shipped template has a key of the runtime's")
+	}
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.examples = map[string]string{"0.8.0": shipped + "LOCUS_RUNTIME_KEY=\n", testVersion: shipped}
+	s.edit(".env", scenarioEnv+line)
+	out, err := s.run(t.Context())
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Removed from .env the settings release 0.8.0 shipped and release 0.9.0 no longer reads: LOCUS_RUNTIME_KEY.") || strings.Contains(out, "6f57f476") {
+		t.Errorf("the update did not say what it removed, or showed its value:\n%s", out)
+	}
+	got, before := envValuesOf(read(t, filepath.Join(s.project, ".env"))), envValuesOf(scenarioEnv)
+	if _, held := got["LOCUS_RUNTIME_KEY"]; held || got[workerRootVar] == "" || got[workerRootVar] != before[workerRootVar] {
+		t.Errorf("after the update .env has a key: %v, and the root it had: %v", held, got[workerRootVar] == before[workerRootVar])
+	}
+	if kept := read(t, filepath.Join(s.snapshotDir(), ".env")); kept != scenarioEnv+line {
+		t.Error("the snapshot did not keep the .env there was")
+	}
+	if _, err := readSnapshot(s.snapshotDir()); err != nil || !strings.Contains(out, restoreCommand(s.snapshotDir())) || strings.Contains(out, "Use release 0.8.0") {
+		t.Errorf("this cyfr does not put the snapshot back (%v), or says otherwise:\n%s", err, out)
 	}
 }
 
@@ -2225,6 +2258,47 @@ func TestUpdateRecoveryWhoseStartFailsSaysTheBuildsStayStopped(t *testing.T) {
 	said := "; docker-compose.yml is unchanged, so 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them."
 	if err == nil || !strings.HasSuffix(err.Error(), said) || strings.Count(err.Error(), said) != 1 {
 		t.Fatalf("update answered %v\n%s", err, out)
+	}
+}
+
+// Wherever an update fails before its switch is done, the one start that
+// follows is of the old stack as it stood: its docker-compose.yml, by which its
+// home is told what its own release's cyfr told it
+// (TestAnotherReleasesHomeIsToldWhatItWas), and its .env, a setting the new
+// release retires with it.
+func TestTheOldStackStartsAgainUnderItsOwnFiles(t *testing.T) {
+	signalled := func(at string) func(t *testing.T, s *updateScenario) context.Context {
+		return func(t *testing.T, s *updateScenario) context.Context {
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+			t.Cleanup(stop)
+			s.signalDuring(ctx, at)
+			return ctx
+		}
+	}
+	failing := func(fail func(s *updateScenario)) func(t *testing.T, s *updateScenario) context.Context {
+		return func(t *testing.T, s *updateScenario) context.Context { fail(s); return context.Background() }
+	}
+	for name, breaks := range map[string]func(t *testing.T, s *updateScenario) context.Context{
+		"the stop":     signalled("stop-cyfrd"),
+		"the roster":   signalled("eval"),
+		"the snapshot": signalled("link-volume"),
+		"the record of the stop": failing(func(s *updateScenario) {
+			s.engine.releaseErr = errors.New("access: remove journal.json: input/output error")
+		}),
+		"the scaffold": failing(func(s *updateScenario) { s.scaffoldFail = "wit/cyfr/added.wit" }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.examples = map[string]string{"0.8.0": "LOCUS_RETIRED=\n", "0.9.0": "LOCUS_ADDED=\n"}
+			s.edit(".env", scenarioEnv+"LOCUS_RETIRED=secret-value\n")
+			before := readStackFiles(s.project)
+			if out, err := s.run(breaks(t, s)); err == nil || !strings.Contains(err.Error(), "The old stack was started again") {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			if len(s.engine.under) != 1 || s.engine.under[0] != before {
+				t.Errorf("%d starts, under %+v, want one under %+v", len(s.engine.under), s.engine.under, before)
+			}
+		})
 	}
 }
 

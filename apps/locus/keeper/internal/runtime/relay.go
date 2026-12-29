@@ -25,10 +25,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// RelayOptions are what a runner's relay posts with: the client of CYFR's
-// host API and the runtime's count.
+// RelayOptions are what a runner's relay asks with: the runtime's count.
 type RelayOptions struct {
-	Host  *HostClient
 	Count *count.Count
 }
 
@@ -41,11 +39,11 @@ type RelayParams struct {
 }
 
 // binding is what an assign binds a relay to: the assignment, the attempt's
-// opened keys and where its calls go when the assignment names no address.
+// opened keys and the opening its calls go to.
 type binding struct {
 	assignment assignment.Assignment
 	keys       workerauth.AttemptKeys
-	hostURL    string
+	opening    *Opening
 }
 
 // bound is what the relay holds for one attempt: its identity, its keys,
@@ -54,7 +52,7 @@ type bound struct {
 	attempt          macenvelope.Message
 	callKey, sealKey macenvelope.Key
 	boot, member     string
-	hostURL          string
+	opening          *Opening
 	limits           limits.Limits
 	edge             authority.Egress
 	deadline         uint64 // the assignment's, Unix milliseconds
@@ -83,7 +81,7 @@ var (
 )
 
 // relay is the service's end of one runner's relay: the only path a runner,
-// which has no network of its own, has to CYFR's host API. One goroutine
+// which has no network of its own, has to its home. One goroutine
 // holds its state; its handle hands it what the keeper carries on the relay
 // stream (deliver), the stream's end (ended), each assignment (bind) and its
 // own end (stop). It writes back through the keeper itself.
@@ -95,8 +93,8 @@ var (
 // window, the attempt, runner, boot and member it names against what the
 // relay holds, the body it names, the body opening as the frame's
 // operation, and a push_deltas' text events within the attempt's
-// max_request_size. A call that passes is posted unchanged to the member the
-// assignment names by a poster of its own, and answered once: with CYFR's
+// max_request_size. A call that passes is asked of the opening that started
+// it, unchanged, by a poster of its own, and answered once: with CYFR's
 // status and body, or with no status when no answer reached the service,
 // whether or not anything of it was sent. The relay keeps no nonces: CYFR
 // refuses one it has seen.
@@ -244,7 +242,7 @@ func (s *relayState) handle(in relayIn) (error, bool) {
 // assignment; for a runner assigned again, the same channel's sequence
 // carried to the new attempt, once nothing of the last subtree is open.
 func (s *relayState) bindTo(b *binding) error {
-	root, ok := boundOf(b.assignment, b.keys, atHost(b.assignment, b.hostURL))
+	root, ok := boundOf(b.assignment, b.keys, b.opening)
 	if !ok {
 		return errMalformed
 	}
@@ -269,18 +267,19 @@ func (s *relayState) bindTo(b *binding) error {
 	return nil
 }
 
-// atHost is where an attempt's calls go: the member's address its
-// assignment names, or the one the service was given.
-func atHost(a assignment.Assignment, fallback string) string {
-	if a.HostURL != "" {
-		return a.HostURL
-	}
-	return fallback
-}
-
 // boundOf is what the relay holds for a's attempt, under keys, its calls
-// posted to hostURL, or false where the keys do not name its attempt.
-func boundOf(a assignment.Assignment, keys workerauth.AttemptKeys, hostURL string) (*bound, bool) {
+// asked of o, or false where the keys do not name its attempt, or it is not
+// one of o's: every id it gives names o's home, and it was given out by the
+// opening o is.
+func boundOf(a assignment.Assignment, keys workerauth.AttemptKeys, o *Opening) (*bound, bool) {
+	for _, id := range []string{a.AthanorID, a.ExecutionID, a.Attempt, a.RootExecutionID} {
+		if !o.owns(id) {
+			return nil, false
+		}
+	}
+	if a.ParentExecutionID != "" && !o.owns(a.ParentExecutionID) || a.Member != o.Of.Activation || a.Generation != o.Of.Generation {
+		return nil, false
+	}
 	named := map[string]any{
 		"athanor_id": a.AthanorID, "execution_id": a.ExecutionID, "attempt": a.Attempt,
 		"fence": a.Fence, "generation": a.Generation, "service": a.Service,
@@ -292,7 +291,7 @@ func boundOf(a assignment.Assignment, keys workerauth.AttemptKeys, hostURL strin
 	}
 	return &bound{
 		attempt: keys.Attempt, callKey: keys.Call, sealKey: keys.Seal,
-		boot: a.Boot, member: a.Member, hostURL: hostURL, limits: a.Authority.Limits,
+		boot: a.Boot, member: a.Member, opening: o, limits: a.Authority.Limits,
 		edge: a.Authority.Egress, deadline: a.Deadline, reagentRef: a.Reagent.Ref,
 		pins: map[string]heldPin{},
 	}, true
@@ -389,7 +388,7 @@ func (s *relayState) hostCall(f runnerwire.Frame) (error, bool) {
 	p := &poster{re: f.Seq, attempt: f.Attempt, op: f.Op, fields: fields, asked: asked(f.Op, args),
 		written: make(chan struct{})}
 	s.calls[p] = true
-	go s.post(p, b.hostURL, f.Header, f.Body)
+	go s.post(p, b.opening, f.Header, f.Body)
 	return nil, false
 }
 
@@ -480,12 +479,12 @@ func asked(op string, args map[string]any) *heldPin {
 	return &heldPin{purpose: purpose, from: from}
 }
 
-// post posts one call to CYFR and waits until the relay has written its
+// post asks the home for one call and waits until the relay has written its
 // answer, holding the answer's grant until then. Its answer is asked for
 // under the runtime's count, whole, with the frame it is written in, as its
 // reading begins, by the call's own window: no room by then is an answer
 // that did not arrive. A panic here is a lost answer.
-func (s *relayState) post(p *poster, hostURL, header string, body []byte) {
+func (s *relayState) post(p *poster, o *Opening, header string, body []byte) {
 	handed := false
 	defer func() {
 		if r := recover(); r != nil {
@@ -506,7 +505,7 @@ func (s *relayState) post(p *poster, hostURL, header string, body []byte) {
 		p.grant = g
 		return ok
 	}
-	p.result = s.p.Options.Host.Post(ctx, hostURL, p.op, header, body, room)
+	p.result = o.Post(ctx, p.op, header, body, room)
 	cancel()
 	handed = true
 	s.r.in.Put(relayIn{posted: p})
@@ -563,8 +562,7 @@ func (s *relayState) pinned(p *poster) {
 
 // admitted carries the child an admit_child answer admits: its keys open
 // under its parent's seal key, as the runner opens them, and it is its
-// parent's: on this service and boot, issued by the same member and posted
-// to the same address.
+// parent's: on this service and boot, and of the same opening.
 func (s *relayState) admitted(p *poster) {
 	parent := s.attempts[p.attempt]
 	plain, err := workerauth.OpenCall(parent.sealKey, workerauth.Answer, p.fields, string(p.result.Body))
@@ -591,11 +589,10 @@ func (s *relayState) admitted(p *poster) {
 		return
 	}
 	if child.Service != parent.attempt["service"] || keys.Attempt["service"] != parent.attempt["service"] ||
-		child.Boot != parent.boot || child.Member != parent.member ||
-		(child.HostURL != "" && child.HostURL != parent.hostURL) {
+		child.Boot != parent.boot {
 		return
 	}
-	b, ok := boundOf(child, keys, parent.hostURL)
+	b, ok := boundOf(child, keys, parent.opening)
 	if !ok {
 		return
 	}

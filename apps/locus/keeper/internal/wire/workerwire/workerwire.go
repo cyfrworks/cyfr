@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package workerwire is Prima.WorkerWire in Go: how the worker protocol
-// crosses HTTP. Every request is a POST whose x-cyfr-auth header carries
-// a package workerauth header for its body; a WorkerAPI request's route
-// is /worker/v1/<callback>. A request body is {"v": 4, "op": <callback>,
+// Package workerwire is Prima.WorkerWire in Go: the bodies of the worker
+// protocol, which cross a home's stream (package locusstream), what a home
+// asks and what is asked of it alike. A request body is {"v": 4, "op": <callback>,
 // "args": {...}}, written in that order (RequestBody) and read whatever
 // the order (ReadRequestBody); an answer is {"v": 4, "ok": value} or
 // {"v": 4, "error": <name>, ...} (Ok, Error, ReadAnswer). Prima's module is
@@ -14,12 +13,10 @@ package workerwire
 
 import (
 	"errors"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
-	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
@@ -27,32 +24,15 @@ import (
 const (
 	// Version is the wire's version, every body's and answer's v.
 	Version = 4
-	// AuthHeader is the header a workerauth header travels in.
-	AuthHeader = macenvelope.AuthHeader
 	// MaxBodyBytes is the most bytes a request body spans
-	// (Prima.HostAPI.max_body_bytes/0), on CYFR's listener and on the
-	// worker service's alike.
+	// (Prima.HostAPI.max_body_bytes/0), whichever end asks.
 	MaxBodyBytes = 1 << 20
-	workerPrefix = "/worker/v1/"
 )
 
 var (
 	ErrUnknownVersion = errors.New("unknown_version")
 	ErrMalformed      = errors.New("malformed")
 )
-
-// WorkerRoute is the route a WorkerAPI request of callback is posted to.
-func WorkerRoute(callback string) string { return workerPrefix + callback }
-
-// WorkerCallback is the callback a worker route names.
-func WorkerCallback(path string) (string, bool) {
-	for _, c := range workerapi.Callbacks() {
-		if WorkerRoute(c) == path {
-			return c, true
-		}
-	}
-	return "", false
-}
 
 // memoryEnds are the memory limits a report names
 // (Prima.HostAPI.memory_ends/0).
@@ -76,57 +56,6 @@ var MaxReportAttempts = func() int {
 	}))
 	return (MaxBodyBytes - len(empty) + 1) / (len(entry) + 1)
 }()
-
-// BaseURL is the base URL text spells, with no trailing slash
-// (Prima.WorkerWire.base_url/1): an http or https URL with a host, and no
-// user information, path, query or fragment, its parts read as Elixir's
-// URI.parse/1 reads them (network.ParseURI), whose authority is at most an
-// empty user information, then an IPv6 address in brackets (hexadecimal
-// digits, '.' and at least one ':') or a host name or an IPv4 address
-// (letters, digits, '.', '_' and '-'), then a port of digits after its
-// colon where it names one (baseAuthority). Every base URL is dialed at
-// the host and port written in it: an IPv6 address written without
-// brackets, or one with a zone, is refused, since URI.parse/1 reads its
-// first group as a host name and the rest as a port.
-func BaseURL(text string) (string, bool) {
-	u := network.ParseURI(text)
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == nil || *u.Host == "" ||
-		u.Userinfo != nil || u.Query != nil || u.Fragment != nil || (u.Path != "" && u.Path != "/") {
-		return "", false
-	}
-	base := strings.TrimRight(text, "/")
-	_, authority, _ := strings.Cut(base, "//")
-	if !baseAuthority.MatchString(authority) {
-		return "", false
-	}
-	return base, true
-}
-
-// baseAuthority is the authority of a base URL.
-var baseAuthority = regexp.MustCompile(`^@?(\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\]|[A-Za-z0-9._-]+)(:[0-9]+)?$`)
-
-// HostURL is the base URL text spells as the address CYFR's host API is
-// called at (Prima.WorkerWire.host_url/1): a BaseURL whose authority is
-// at most an empty user information, then a host name or an IPv4 address,
-// letters, digits, '.', '_' and '-', then a port of digits after its one
-// colon where it names one (hostAuthority). A worker calls CYFR over IPv4
-// alone, so an IPv6 address is never an address it calls, in any
-// spelling: bracketed, bare, with a zone or percent-encoded, each holds a
-// colon, a bracket or a percent sign in its host.
-func HostURL(text string) (string, bool) {
-	base, ok := BaseURL(text)
-	if !ok {
-		return "", false
-	}
-	_, authority, _ := strings.Cut(base, "//")
-	if !hostAuthority.MatchString(authority) {
-		return "", false
-	}
-	return base, true
-}
-
-// hostAuthority is the authority of the address CYFR is called at.
-var hostAuthority = regexp.MustCompile(`^@?[A-Za-z0-9._-]+(:[0-9]+)?$`)
 
 // RequestBody is the request body for callback with args: v, then op,
 // then args, in that order as it is written.

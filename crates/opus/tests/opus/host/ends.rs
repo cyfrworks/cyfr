@@ -37,9 +37,9 @@ struct Two {
 
 impl Two {
     async fn new() -> Self {
-        let worker = Worker::serve().await;
+        let worker = Worker::serve();
         let hosts = Hosts::default();
-        let (home, admin) = Home::open_live(&worker.url, NOWHERE, hosts, listed(&[])).await;
+        let (home, admin) = Home::open_live(&worker.runtime, hosts, listed(&[])).await;
         lets_in(&home.sanctum, &bob()).await;
         let two = Self::of(worker, home, admin).await;
         let shipped = compendium::Shipped::all(&crate::support::seed()).unwrap();
@@ -50,9 +50,9 @@ impl Two {
 
     /// The same in `folder`, which has them both.
     async fn within(folder: &Path) -> Self {
-        let worker = Worker::serve().await;
+        let worker = Worker::serve();
         let custody = FakeCustody::default();
-        let (home, admin) = Home::within(folder, &worker.url, Hosts::default(), custody).await;
+        let (home, admin) = Home::within(folder, &worker.runtime, Hosts::default(), custody).await;
         Self::of(worker, home, admin).await
     }
 
@@ -201,9 +201,10 @@ fn a_run_has_one_end_wherever_its_home_is_killed_meanwhile() {
     let made = Case(Folder::new());
     runtime().block_on(async {
         let custody = FakeCustody::default();
-        let (home, admin) = Home::within(&made.0, NOWHERE, Hosts::default(), custody).await;
+        let (home, admin) =
+            Home::within(&made.0, &Runtime::nowhere(), Hosts::default(), custody).await;
         lets_in(&home.sanctum, &bob()).await;
-        let two = Two::of(Worker::serve().await, home, admin).await;
+        let two = Two::of(Worker::serve(), home, admin).await;
         let shipped = compendium::Shipped::all(&crate::support::seed()).unwrap();
         let filled = compendium::testkit::fill(&two.home.compendium, two.home.athanor, &shipped);
         filled.await.unwrap();
@@ -214,10 +215,10 @@ fn a_run_has_one_end_wherever_its_home_is_killed_meanwhile() {
         let run = said(&case.0);
         let (first, _) = ended(&case.0, &run);
         runtime().block_on(async {
-            let worker = Worker::serve().await;
+            let worker = Worker::serve();
             let custody = FakeCustody::default();
             let hosts = Hosts::default();
-            let (home, admin) = Home::within(&case.0, &worker.url, hosts, custody).await;
+            let (home, admin) = Home::within(&case.0, &worker.runtime, hosts, custody).await;
             home.opus.settle().await.unwrap();
             let two = Two::back(worker, home, admin).await;
             two.hears().await;

@@ -195,7 +195,7 @@ func TestWhatTheHomeAndItsNeighboursHoldAlike(t *testing.T) {
 	d := h.described()
 	locus, _ := json.Marshal(d.Locus)
 	if want, _ := json.Marshal(HomeLocus{
-		Worker: "http://locus:4200", Service: "wrk_locus", HostAPI: "http://172.16.241.2:4300", HostBind: "172.16.241.2:4300", Secret: testRoot,
+		Address: "locus:4200", Service: "wrk_locus", Identities: "/run/cyfr-locus/locus.json", Secret: testRoot,
 		Builds: &LocusRole{"http://locus:4100", testBuilds}, Backends: &LocusRole{"http://locus:4101", testBackends},
 	}); string(locus) != string(want) {
 		t.Errorf("Locus is %s, want %s", locus, want)
@@ -244,7 +244,9 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"a keyring":                      {map[string]string{"CYFR_CRYPTO_KEYRING": "{}"}, "CYFR_CRYPTO_KEYRING is set in .env, and a keyring is never kept there"},
 		"what nothing reads":             {map[string]string{"CYFR_DATA_PATH": "data", "CYFR_STORAGE": "s3"}, "nothing of CYFR reads CYFR_DATA_PATH, CYFR_STORAGE, which .env sets"},
 		"no id":                          {map[string]string{InstanceVar: ""}, "Put the line CYFR_INSTANCE_ID=<the id> back: the .env of each snapshot in backups/ has it, and data/home/home.json says it as home_id"},
+		"an id of no CYFR's":             {map[string]string{InstanceVar: "../../teller"}, ".env has a CYFR_INSTANCE_ID that is no CYFR's"},
 		"no root":                        {map[string]string{runtimeVar: ""}, ".env sets no CYFR_LOCUS_RUNTIME_ROOT"},
+		"half a root":                    {map[string]string{runtimeVar: testRoot[:32]}, "CYFR_LOCUS_RUNTIME_ROOT in .env is not 64 hexadecimal digits"},
 		"a link and no secret":           {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": ""}, ".env sets no CYFR_LINK_SECRET"},
 		"a link's secret in capitals":    {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": strings.ToUpper(testSecret)}, "CYFR_LINK_SECRET in .env is not 64 lowercase hexadecimal digits"},
 		"a range of private hosts":       {map[string]string{privateVar: "10.0.0.0/8"}, "lists a range of addresses"},
@@ -355,10 +357,10 @@ func TestTheStackIsPublishedHereAndFollowsItsDescription(t *testing.T) {
 // network it is let in from there is believed about who it forwards for.
 func TestNoOtherPublicationStands(t *testing.T) {
 	for name, override := range map[string]string{
-		"every address":   "services:\n  cyfrd:\n    ports:\n      - \"4000:4000\"\n",
-		"another port":    "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:5000:4000\"\n",
-		"Locus's way in":  "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:4300:4300\"\n",
-		"over UDP as TCP": "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:4000:4000/udp\"\n",
+		"every address":     "services:\n  cyfrd:\n    ports:\n      - \"4000:4000\"\n",
+		"another port":      "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:5000:4000\"\n",
+		"a port of its own": "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:4300:4300\"\n",
+		"over UDP as TCP":   "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:4000:4000/udp\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -425,12 +427,109 @@ func TestAStartPlacesTheHomeFirst(t *testing.T) {
 	if strings.Contains(args, testRoot) || strings.Contains(args, testSecret) {
 		t.Error("a key is on its command line")
 	}
+	if want := `{"memory_bytes":null,"processors":null,"secret":"` + testRoot + `","v":1}`; h.fake.st.Known != want || h.fake.st.KnownAs != testInstance {
+		t.Errorf("its Locus knows %q by %s, want %q by %s", h.fake.st.KnownAs, h.fake.st.Known, testInstance, want)
+	}
 	if fresh, err := h.e.PlaceHome(bg); err != nil || fresh {
 		t.Errorf("a home that ran answered %v, %v", fresh, err)
 	}
 	h.unlock()
 	if _, err := h.e.PlaceHome(bg); err == nil {
 		t.Error("it wrote without the lock")
+	}
+}
+
+// anotherRelease gives the home the stack of a release whose home does not
+// dial its Locus, and the description that release's cyfr wrote.
+func (h *testHome) anotherRelease() (told string) {
+	h.t.Helper()
+	h.start()
+	stack := string(repotest.Stack(h.t))
+	before := strings.Replace(stack, "      - ./data/locus/public:"+identitiesFolder+":ro\n", "", 1)
+	if before == stack {
+		h.t.Fatalf("the stack gives cyfrd nothing at %s", identitiesFolder)
+	}
+	writeFile(h.t, filepath.Join(h.dir, "docker-compose.yml"), []byte(before))
+	var d Description
+	if err := json.Unmarshal([]byte(h.fake.st.Description), &d); err != nil {
+		h.t.Fatal(err)
+	}
+	d.Locus = nil
+	said, err := json.Marshal(d)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	told = strings.TrimSuffix(string(said), "}") + `,"locus":{"worker":"http://locus:4200","host_api":"http://172.16.241.2:4300","secret":"` + testRoot + `"}}`
+	h.fake.st.Description, h.fake.st.Known, h.fake.st.KnownAs = told, "", ""
+	return told
+}
+
+// A CYFR whose stack is another release's, which an update that failed before
+// its switch starts again and `cyfr up` does once the program alone was
+// updated, is told what its own release's cyfr told it, to the byte; what of
+// it is this cyfr's to say changes with .env, and what that release says of
+// its Locus never does.
+func TestAnotherReleasesHomeIsToldWhatItWas(t *testing.T) {
+	h := newHome(t)
+	told := h.anotherRelease()
+	h.start()
+	if h.fake.st.Description != told {
+		t.Errorf("it is told\n%s\nand was\n%s", h.fake.st.Description, told)
+	}
+	if h.fake.st.KnownAs != "" {
+		t.Error("a file was made for a Locus that reads none")
+	}
+	h.set(map[string]string{privateVar: "models.lan"})
+	h.start()
+	now := h.fake.st.Description
+	if !strings.Contains(now, `"private_hosts":["models.lan"]`) || !strings.HasSuffix(now, told[strings.Index(told, `,"locus":`):]) {
+		t.Errorf("with a host allowed it is told\n%s", now)
+	}
+}
+
+// Where nothing says what another release's home was told, it is not started
+// under a description of this one's, and no key is in why.
+func TestAnotherReleasesHomeThatWasNeverToldDoesNotStart(t *testing.T) {
+	for name, there := range map[string]string{"no description": "", "one of nothing": "{", "one without its Locus": `{"version":1}`} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			h.anotherRelease()
+			h.fake.st.Description = there
+			began := len(h.fake.calls())
+			_, err := h.e.Start(bg, "up")
+			if err == nil || !strings.Contains(err.Error(), "docker-compose.yml is another release's, and data/home/home.json does not say where its Locus is") || strings.Contains(err.Error(), testRoot) {
+				t.Fatalf("the start answered %v", err)
+			}
+			for _, call := range h.fake.calls()[began:] {
+				if slices.Contains(call.Args, "up") || slices.Contains(call.Args, placeScript) {
+					t.Errorf("it ran %s", call)
+				}
+			}
+			if h.fake.st.Description != there {
+				t.Errorf("it was told %s", h.fake.st.Description)
+			}
+		})
+	}
+}
+
+// What Locus knows the home by is written as the contract has it.
+func TestTheHomeIsKnownToItsLocusAsTheContractHasIt(t *testing.T) {
+	var vector struct {
+		Homes []struct {
+			Text   string `json:"text"`
+			Secret string `json:"secret_hex"`
+		} `json:"homes"`
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "locus_homes.json"), &vector); err != nil || len(vector.Homes) == 0 {
+		t.Fatalf("the vector file has no home: %v", err)
+	}
+	for _, home := range vector.Homes {
+		h := newHome(t)
+		h.set(map[string]string{runtimeVar: strings.ToUpper(home.Secret)})
+		h.start()
+		if h.fake.st.Known != home.Text || h.described().Locus.Secret != home.Secret {
+			t.Errorf("its Locus knows it by %s, want %s, and it is told %s", h.fake.st.Known, home.Text, h.described().Locus.Secret)
+		}
 	}
 }
 

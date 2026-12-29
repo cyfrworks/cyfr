@@ -385,7 +385,7 @@ func ordersRun(t *testing.T, seed uint64, steps int) {
 			told = append(told, ordersTold{e: e, at: time.Now()})
 			recMu.Unlock()
 		},
-		Relay:         RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
+		Relay:         RelayOptions{Count: count.New(1 << 20)},
 		WatchdogGrace: time.Second, IdleTTL: time.Hour, Log: &testLog{},
 		retireBound: 150 * time.Millisecond,
 		clock:       func() time.Time { return start.Add(time.Duration(clock.Load()) * time.Millisecond) },
@@ -523,9 +523,10 @@ func ordersRun(t *testing.T, seed uint64, steps int) {
 			label := labels
 			ath := athanors[rng.IntN(len(athanors))]
 			a := host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, AthanorID: ath})
+			ath = a.Assignment.AthanorID
 			d := time.Now().Add(time.Duration(20+rng.IntN(400)) * time.Millisecond)
 			athanorOf[label], deadlines[label], execs[label] = ath, d, a.Assignment.ExecutionID
-			works[label] = Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, HostURL: host.URL, Deadline: d}
+			works[label] = Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, Opening: openingOf(t, host), Deadline: d}
 			tk := Take{Athanor: ath, ExecutionID: a.Assignment.ExecutionID, Deadline: d, Label: label}
 			put(ordersIn{take: &tk}, func() { pool.Take(tk) })
 		case n < 42: // a busy runner completes
@@ -660,7 +661,7 @@ func ordersRun(t *testing.T, seed uint64, steps int) {
 	time.Sleep(time.Until(last) + 1500*time.Millisecond)
 	readTold()
 	assigns.Wait()
-	_ = pool.Status()
+	_ = pool.Status(host.Home)
 	checkKeeper(steps)
 	for until := time.Now().Add(5 * time.Second); ; {
 		var ending []PoolRunner
@@ -780,7 +781,7 @@ func TestEveryRelayDataEventIsGivenItsWordOnce(t *testing.T) {
 		id := fmt.Sprintf("runner_words_%d", i)
 		events := newMailbox[HandleEvent]()
 		h := StartHandle(HandleOptions{ID: id, ServiceID: testService, Boot: testBoot, Keeper: k, Command: []string{"x"},
-			Owner: events.Put, Relay: RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
+			Owner: events.Put, Relay: RelayOptions{Count: count.New(1 << 20)},
 			WatchdogGrace: time.Second, Log: &testLog{}})
 		until := func(kind HandleEventKind) {
 			deadline := time.After(bounded)
@@ -836,7 +837,7 @@ func TestEveryRelayDataEventIsGivenItsWordOnceThoughTheHandleFails(t *testing.T)
 			events.Put(e)
 		}
 		h := StartHandle(HandleOptions{ID: id, ServiceID: testService, Boot: testBoot, Keeper: k, Command: []string{"x"},
-			Owner: owner, Relay: RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
+			Owner: owner, Relay: RelayOptions{Count: count.New(1 << 20)},
 			WatchdogGrace: time.Second, Log: &testLog{}})
 		deadline := time.After(bounded)
 		for ready := false; !ready; {

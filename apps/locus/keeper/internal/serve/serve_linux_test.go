@@ -607,7 +607,7 @@ func parsed(t *testing.T, line string) *protocol.Request {
 // place has the keeper hold a place of id for kind, and answers its reply.
 func (k *keeper) place(t *testing.T, id, kind string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":13,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":14,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
 	return k.reply(t)
 }
 
@@ -641,7 +641,7 @@ func (k *keeper) handleSpawn(t *testing.T, req *protocol.Request) {
 // person.
 func (k *keeper) placeOf(t *testing.T, id, kind, athanor string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":13,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":14,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
 	return k.reply(t)
 }
 
@@ -883,16 +883,15 @@ func mainLogs(t *testing.T, args string) (int, string) {
 	return code, string(logged)
 }
 
-// A keeper given no role's key would run nothing, and one given a role's
+// A keeper none of whose roles starts would run nothing, and one given a role's
 // bound it cannot read would hold it to none: each refuses its boot by the
 // variables' names, never their values, before it looks at its privileges.
 func TestServeRefusesNoKeyAndAnUnreadableBoundByName(t *testing.T) {
-	const args = "--role runtime:10011:4200:runner:private --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /usr/local/bin/cyfr-guest relay"
-	t.Setenv("LOCUS_RUNTIME_KEY", "")
+	const args = "--role runtime:10011:4200:runner:private --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --homes runtime:/nowhere/locus --guard /run/g -- /usr/local/bin/cyfr-guest relay"
 	t.Setenv("LOCUS_BUILDS_KEY", "")
 	code, logged := mainLogs(t, args)
-	if code != ExitConfig || !strings.Contains(logged, "no role's key is set (LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY)") {
-		t.Fatalf("no key: exit %d, logged %q", code, logged)
+	if code != ExitConfig || !strings.Contains(logged, "no role has what starts it (the homes in /nowhere/locus, LOCUS_BUILDS_KEY)") {
+		t.Fatalf("no role to start: exit %d, logged %q", code, logged)
 	}
 	t.Setenv("LOCUS_BUILDS_KEY", "secret-key")
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "four")
@@ -913,13 +912,13 @@ func TestServeRefusesNoKeyAndAnUnreadableBoundByName(t *testing.T) {
 // before it looks at its privileges; the processors of a role that keeps no
 // floor are not its to read.
 func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
-	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /usr/local/bin/cyfr-guest relay"
-	t.Setenv("LOCUS_RUNTIME_KEY", "secret-key")
+	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --homes runtime:/nowhere/locus --guard /run/g -- /usr/local/bin/cyfr-guest relay"
+	t.Setenv("LOCUS_BUILDS_KEY", "")
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "4")
 	code, logged := mainLogs(t, args)
 	ceiling := fmt.Sprintf("role runtime: LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to %d, the processors a runner may have here: ", min(runtime.NumCPU(), 3))
-	if code != ExitConfig || !strings.Contains(logged, "refusing to start: "+ceiling) || strings.Contains(logged, "secret-key") {
+	if code != ExitConfig || !strings.Contains(logged, "refusing to start: "+ceiling) {
 		t.Fatalf("runners past the ceiling: exit %d, logged %q", code, logged)
 	}
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "four")
@@ -931,7 +930,7 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	// A bound of 2.5 leaves its runners 1.5, its service taking one: 2
 	// processors a runner are refused there, as they were not while the
 	// service took half of one. At 1.5 the work is 0.75, and 1 is taken:
-	// the boot goes on to the next check, the missing key.
+	// the boot goes on to the next check, that some role starts.
 	if runtime.NumCPU() >= 2 {
 		t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "2.5")
 		t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "2")
@@ -941,20 +940,17 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 			t.Fatalf("2 processors a runner at a bound of 2.5: exit %d, logged %q", code, logged)
 		}
 	}
-	t.Setenv("LOCUS_RUNTIME_KEY", "")
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "1.5")
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "1")
-	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role's key is set") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role has what starts it") || strings.Contains(logged, "RUNNER_PROCESSORS") {
 		t.Fatalf("1 processor a runner at a bound of 1.5: exit %d, logged %q", code, logged)
 	}
-	t.Setenv("LOCUS_RUNTIME_KEY", "secret-key")
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
-	// Read past every role, the boot stops at the missing key, the next
+	// Read past every role, the boot stops where none starts, the next
 	// check, and not at the builds role's variable.
-	t.Setenv("LOCUS_RUNTIME_KEY", "")
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "")
 	t.Setenv("LOCUS_BUILDS_RUNNER_PROCESSORS", "four")
-	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role's key is set") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role has what starts it") || strings.Contains(logged, "RUNNER_PROCESSORS") {
 		t.Fatalf("the builds role's own variable: exit %d, logged %q", code, logged)
 	}
 }
@@ -1013,7 +1009,7 @@ func TestHomeRequestsWithoutKeptHomesAreRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := theirs.Write([]byte(`{"v":13,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
+	if _, err := theirs.Write([]byte(`{"v":14,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	lr := protocol.NewLineReader(theirs)
@@ -1072,7 +1068,7 @@ func TestAResizeSetsTheTerminalOrIsRefused(t *testing.T) {
 	c := testClient(ours, pool.Spec{Name: "runner"}, Account{})
 	withPty.client, plain.client = c, c
 	resize := func(spawnID string) *protocol.Request {
-		req, rerr := protocol.ParseRequest([]byte(`{"v":13,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+		req, rerr := protocol.ParseRequest([]byte(`{"v":14,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 		if rerr != nil {
 			t.Fatal(rerr.Detail)
 		}

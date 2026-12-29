@@ -2,27 +2,23 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package workerauth is Prima.WorkerAuth in Go, the worker service's side:
-// how CYFR and a worker service authenticate each other and how an
-// attempt's host calls are signed and sealed, spelled with package
-// macenvelope. Prima's module is the one definition and
-// contracts/vectors/worker_auth.json holds this package to it.
+// how the keys of an attempt reach the service and how the attempt's host
+// calls are signed and sealed, spelled with package macenvelope. Prima's
+// module is the one definition and contracts/vectors/worker_auth.json holds
+// this package to it.
 //
-// A worker service is given its worker key (CYFR derives it from the root
-// over the service's id) and derives from it the two keys it holds:
+// A worker service is given each home's worker key (locushomes.WorkerKey,
+// which the keeper derives) and derives from it the key it holds:
 //
-//	DispatchKey(worker key)       verifies CYFR's WorkerAPI requests and signs the service's reports
-//	DispatchSealKey(worker key)   opens the keys of an attempt started on the service
+//	DispatchSealKey(worker key)   opens the keys of an attempt the home started on the service
 //
 // For each attempt it started it holds the attempt's call and seal keys,
 // opened from what CYFR sealed for it (OpenAttemptKeys). What only CYFR
-// does with the root (the assign key, a worker's key, an attempt's keys,
-// a report's verification, a request's signature) is not here; the vector
-// tests make it themselves. It verifies CYFR's requests (VerifyRequestHeader),
-// signs its reports (ReportHeader), and verifies a host call its runner
-// hands it under the attempt's call key before it posts the call
-// (VerifyHostCallHeaderUnder). Each verifier reads the header alone, so a
-// listener refuses an unauthenticated caller before it reads the body,
-// and answers the first refusal in this order: ErrUnknownVersion,
+// does with the root (the assign key, an attempt's keys) is not here; the
+// vector tests make it themselves. It verifies a host call its runner hands
+// it under the attempt's call key before the call goes to the home
+// (VerifyHostCallHeaderUnder), by the header alone, and answers the first
+// refusal in this order: ErrUnknownVersion,
 // ErrMalformed, ErrOutsideWindow (a timestamp more than WindowMs from the
 // clock, either side; at WindowMs it verifies), ErrBadMAC. VerifyBody
 // then checks the body read afterwards against the hash the header named.
@@ -75,30 +71,11 @@ var Call = macenvelope.Envelope{Prefix: label, Kind: "call", Fields: append(appe
 	macenvelope.Field{Name: "nonce", Type: macenvelope.String},
 )}
 
-var dispatchFields = []macenvelope.Field{
-	{Name: "service", Type: macenvelope.String},
-	{Name: "boot", Type: macenvelope.String},
-	{Name: "ts", Type: macenvelope.Integer},
-	{Name: "nonce", Type: macenvelope.String},
-}
-
-// Request and Report are a WorkerAPI request's envelope and a worker
-// service report's; the two never verify as each other.
-var (
-	Request = macenvelope.Envelope{Prefix: label, Kind: "request", Fields: dispatchFields}
-	Report  = macenvelope.Envelope{Prefix: label, Kind: "report", Fields: dispatchFields}
-)
-
 // MaxCallHeaderBytes is the most bytes a host call's header spans with a
 // MAC an HMAC-SHA256 can be (43 characters): Prima's
 // max_host_call_header_bytes/0, runner_relay.json's
 // max_signed_header_bytes.
 var MaxCallHeaderBytes = Call.MaxHeaderBytes() - macenvelope.MaxText + 43
-
-// DispatchKey signs WorkerAPI requests to a worker service and its reports.
-func DispatchKey(worker macenvelope.Key) macenvelope.Key {
-	return macenvelope.Derive(worker, label+"/dispatch")
-}
 
 // DispatchSealKey seals the attempt keys a worker service is started with.
 func DispatchSealKey(worker macenvelope.Key) macenvelope.Key {
@@ -236,36 +213,21 @@ func HostCallHeader(callKey macenvelope.Key, call macenvelope.Message, body []by
 	return Call.Header(callKey, call, body)
 }
 
-// ReportHeader is the header for a worker service's report of body.
-func ReportHeader(dispatchKey macenvelope.Key, d macenvelope.Message, body []byte) (string, error) {
-	return Report.Header(dispatchKey, d, body)
-}
-
 // Verified is a header's authenticated fields and the body hash it names.
 type Verified struct {
 	Fields   macenvelope.Message
 	BodyHash string
 }
 
-func verify(e macenvelope.Envelope, key macenvelope.Key, header string, now int64) (Verified, error) {
-	p, err := e.VerifyAt(key, header, now, WindowMs)
-	if err != nil {
-		return Verified{}, err
-	}
-	return Verified{Fields: p.Message, BodyHash: p.BodyHash}, nil
-}
-
 // VerifyHostCallHeaderUnder verifies a host call's header under callKey,
 // the attempt's call key as its holder has it, at now (Unix ms). The
 // generation and the member are CYFR's to check, against its standing.
 func VerifyHostCallHeaderUnder(callKey macenvelope.Key, header string, now int64) (Verified, error) {
-	return verify(Call, callKey, header, now)
-}
-
-// VerifyRequestHeader verifies a WorkerAPI request's header under the
-// dispatch key the verifying worker service holds.
-func VerifyRequestHeader(dispatchKey macenvelope.Key, header string, now int64) (Verified, error) {
-	return verify(Request, dispatchKey, header, now)
+	p, err := Call.VerifyAt(callKey, header, now, WindowMs)
+	if err != nil {
+		return Verified{}, err
+	}
+	return Verified{Fields: p.Message, BodyHash: p.BodyHash}, nil
 }
 
 // VerifyBody checks body against the hash a verified header named; another

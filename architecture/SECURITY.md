@@ -447,7 +447,10 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 - `cyfr-runner` has no network routes and no DNS resolver; its only I/O channels are inherited file descriptors.
 - Builds and program sessions receive one guarded egress route created by `locus-guard` before exec (with TLS SNI hostname enforcement without terminating TLS *(Not built yet)*); spaces cannot reach each other and have zero IPv6 egress.
 - One user's programs share a dedicated UID and (where KVM is available) a dedicated Firecracker VM, isolated from all other users.
-- The Locus keeper makes zero authorization decisions and executes only workloads authenticated by a home's per-home Locus credential *(Not built yet)*.
+- The Locus keeper makes zero authorization decisions and runs a reagent only for a home whose credential it holds. A home's credential is `homes/<home id>.json`, root's alone (`0400`), which no role, runner, build, program, or person's VM can read; the runtime role is given the one key made of it that a hello is checked by. The credential a stream was opened under decides whose runs `start`, `kill`, `status`, and `pool` reach. The keeper takes no file that is not its own user's alone. It reads each again at every start and while its home has work here: within 5 seconds of a file being gone, changed, or opened to others, the home's stream is closed and every runner, build, and program session of its is ended, whichever role runs it and however its lease is renewed. A person's VM whose guest does not end in that time is killed. It fails closed: where the file, or the keeper, cannot be asked for 15 seconds, the home is known no more. A program session's id names no home yet, so it is held to the homes the Locus knew as it began: it ends once none of them is known by the secret it had then, which is as exact as an id where a Locus has one home *(ids of homes for it, with homes that share a Locus: Not built yet)*. A person's VM ends with the credential it was made under, whatever holds it: one that sleeps is never resumed and its checkpoint is removed, and a session under another credential boots a VM of its own. `cyfr-hostd` reads a home's credential by the same rules as the keeper.
+- **The home takes one Locus's key and no other.** `cyfrd` dials over TLS 1.3 alone, without early data or resumption, and takes a certificate only when its public key is one `public/locus.json` names and its holder signs the handshake with it. No certificate authority, name, or expiry decides. Its hello carries a MAC under the home's key over that connection's exported bytes, so nobody between the two can pass it on.
+- **Nothing of Locus opens a connection to a home.** `cyfrd` has no listener for Locus, and the egress guard refuses every address of `cyfrd`'s to every role, runner, build, and program.
+- **Nothing a home runs outlives its lease.** Locus ends a home's runners 15 seconds after the last frame it heard from it, by a clock that counts a suspended machine's time, and a program session's lease is 15 seconds.
 - `cyfrd` inspects build outputs strictly as inert data and never instantiates WASM components.
 
 ## 12. Supply chain
@@ -480,7 +483,7 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 | Home member | At commit | Streams as above; runs at next host call; turns at next step |
 | Vault entry, share, or standing approval | At commit | In-flight HTTP request finishes; next request re-prompts |
 | Account key revoked in directory | Next directory log poll (within freshness window) | Same |
-| Lost home lease | At lease belief margin, before any successor acquires it | `cyfrd` exits immediately; stale opening stream closes *(Not built yet)* and stale runs are rejected on next host call |
+| Lost home lease | At lease belief margin, before any successor acquires it | `cyfrd` exits immediately, and its stream to Locus closes with it; Locus ends what it ran within 15 seconds, or as the next opening's hello comes, and stale runs are rejected on their next host call |
 
 Revocation operations report success only after their SQLite transaction commits.
 
@@ -502,7 +505,10 @@ Revocation operations report success only after their SQLite transaction commits
 | Client and home on different catalogs | Nothing is sent before the digests agree | `catalog_digest.json`; host rule tests |
 | Tampered client update or bundle | The host's updater verifies the release signature; the bundle is embedded in the signed binary, or content-hashed in `cyfrd` | `prism-app-proof` *(Not built yet)*; release verification |
 | Split-brain second writer on same home | Lease generation checked on every `WriteTx` | Arca crash and property suites |
-| Stale run from previous opening calls back | Per-opening Locus stream closes on exit *(Not built yet)*; CYFR verifies member and attempt generation inside every effect transaction | Opus host-call tests |
+| Stale run from previous opening calls back | Its stream closed with that opening, and a later opening's hello ends it; CYFR verifies member and attempt generation inside every effect transaction | Runtime role takeover tests; Opus host-call tests |
+| Another machine answers as a home's Locus | The certificate's key is pinned to `public/locus.json` and its signature over the handshake is verified | `cyfrd` handshake tests with a forged certificate |
+| One home reaches another's runs on Locus | Everything is scoped by the credential the stream was opened under, and an order by the opening that gave it | Runtime role cross-home tests |
+| A home, or a Locus, floods the other over their stream | Unread bytes, exchanges served, starts under way, questions to the keeper, and frames waiting to be written each have a bound; an end that sends half a frame or reads nothing is hung up on | Stream tests at both ends |
 | Cross-athanor read | `AthanorTx`, no athanor parameter on operations, SQLite authorizer | `testkit::check`; authority-plane matrix |
 | Removed member accesses shared thread | Same-transaction `SeatCheck` on every read, write, act, presence message, and asset piece; a kept asset is handed out only under a live stream or a fresh admission | Sanctum and Canvas seat race tests; authority-plane matrix |
 | Aqua leaks private context into shared thread | `read_scopes` tracking plus commit-time `aloud` line; a canvas batch shown whole on its card or refused; no turn path to presence | Aqua rule tests; Canvas compile-fail and disclosure tests; `shared-thread-proof`; multi-user canvas proof *(Not built yet)* |

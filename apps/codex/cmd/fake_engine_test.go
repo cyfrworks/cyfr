@@ -75,11 +75,23 @@ type fakeStack struct {
 	joins                  []access.JoinRequest
 	joinKeys               [][]byte
 	locks, starts, cancels int
-	// healths are the waits for CYFR's health each start asked for.
+	// healths are the waits for CYFR's health each start asked for, and
+	// under what each found as docker-compose.yml and .env.
 	healths []time.Duration
+	under   []stackFiles
 	// calls are the docker calls the runner ran, as the engine's runner
 	// takes them.
 	calls []access.Call
+}
+
+// stackFiles are what a start is told by: the stack's file, by which the engine
+// knows whose release's home it starts, and .env.
+type stackFiles struct{ compose, env string }
+
+func readStackFiles(dir string) stackFiles {
+	compose, _ := os.ReadFile(filepath.Join(dir, "docker-compose.yml"))
+	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
+	return stackFiles{string(compose), string(env)}
 }
 
 // useFakeEngine stands a fakeStack in for the engine until t ends, and the
@@ -697,6 +709,7 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 	s.mu.Lock()
 	s.starts++
 	s.healths = append(s.healths, health)
+	s.under = append(s.under, readStackFiles(e.dir))
 	s.startCtx = ctx
 	s.mu.Unlock()
 	if s.startErr != nil {

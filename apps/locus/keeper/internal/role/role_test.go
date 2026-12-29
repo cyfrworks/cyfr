@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -42,14 +41,14 @@ const helperEnv = "ROLE_TEST_SERVICE"
 // as the binary serves it (builds_test.go).
 var testRoles = map[string]role{
 	"runtime": roles["runtime"],
-	"stand-in": runtimeRole(func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
-		return http.NotFoundHandler(), nil
+	"stand-in": runtimeRole(func(_ context.Context, _ Settings, _ runtime.Keeper, log *Log) (serving, error) {
+		return overHTTP(http.NotFoundHandler(), log), nil
 	}),
-	"failing-owner": runtimeRole(func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	"failing-owner": runtimeRole(func(_ context.Context, _ Settings, _ runtime.Keeper, log *Log) (serving, error) {
+		return overHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			go func() { panic("an owner of the role's state failed") }()
 			w.WriteHeader(http.StatusAccepted)
-		}), nil
+		}), log), nil
 	}),
 	"builds": roles["builds"],
 }
@@ -78,7 +77,6 @@ type settingsVectors struct {
 		Min         *int            `json:"min"`
 		Max         *int            `json:"max"`
 		MaxLength   *int            `json:"max_length"`
-		Grammar     string          `json:"grammar"`
 	} `json:"variables"`
 	Environment map[string]string `json:"environment"`
 	Reads       []struct {
@@ -116,7 +114,7 @@ func environ(env map[string]string) []string {
 
 func (s Settings) asVector() map[string]any {
 	return map[string]any{
-		"service_id": s.ServiceID, "service_key": s.ServiceKey, "host_url": s.HostURL, "bind": s.Bind,
+		"service_id": s.ServiceID, "bind": s.Bind,
 		"port": float64(s.Port), "idle_ttl_ms": float64(s.IdleTTLMs), "watchdog_grace_ms": float64(s.WatchdogGraceMs),
 		"release_grace_ms": float64(s.ReleaseGraceMs), "attach_dir": s.AttachDir, "log_level": s.LogLevel, "log_format": s.LogFormat,
 	}
@@ -157,52 +155,11 @@ func TestTheRolesVariablesAreTheVectors(t *testing.T) {
 	}
 }
 
-// The host API's URL is read by the grammar its vector names: every text of that list reads, or is refused at the
-// boot, as the list says.
-func TestTheHostURLIsReadByTheGrammarItsVectorNames(t *testing.T) {
-	v := loadSettings(t)
-	grammar := ""
-	for _, variable := range v.Variables {
-		if variable.Name == "LOCUS_RUNTIME_HOST_API_URL" {
-			grammar = variable.Grammar
-		}
-	}
-	file, section, _ := strings.Cut(grammar, " ")
-	data, err := os.ReadFile(filepath.Join(fixtures, file))
-	if err != nil {
-		t.Fatalf("the grammar %q names no vector file: %v", grammar, err)
-	}
-	var vectors map[string]json.RawMessage
-	var cases []struct {
-		Text string  `json:"text"`
-		Base *string `json:"base"`
-	}
-	if err := json.Unmarshal(data, &vectors); err != nil || json.Unmarshal(vectors[section], &cases) != nil || len(cases) < 10 {
-		t.Fatalf("the grammar %q names no list of cases", grammar)
-	}
-	for _, c := range cases {
-		env := map[string]string{}
-		for name, value := range v.Environment {
-			env[name] = value
-		}
-		env["LOCUS_RUNTIME_HOST_API_URL"] = c.Text
-		s, err := Runtime(environ(env))
-		switch {
-		case c.Base == nil && err == nil:
-			t.Errorf("%q is read, which %s refuses", c.Text, grammar)
-		case c.Base != nil && err != nil:
-			t.Errorf("%q is refused (%v), which %s reads", c.Text, err, grammar)
-		case c.Base != nil && s.HostURL != c.Text:
-			t.Errorf("%q is kept as %q", c.Text, s.HostURL)
-		}
-	}
-}
-
 // Every environment the vector reads is the runtime's settings it names,
 // every default and range edge among them.
 func TestEveryReadOfTheVectorIsTheRolesSettings(t *testing.T) {
 	v := loadSettings(t)
-	if len(v.Reads) < 30 {
+	if len(v.Reads) < 28 {
 		t.Fatalf("only %d reads", len(v.Reads))
 	}
 	for _, read := range v.Reads {
@@ -219,13 +176,12 @@ func TestEveryReadOfTheVectorIsTheRolesSettings(t *testing.T) {
 
 // Every environment the vector refuses ends the role's boot with its
 // message, on one FatalPrefix line of standard error and ExitConfig, and
-// no message shows the key.
+// none shows a key it was given that is no setting of its.
 func TestEveryRefusalOfTheVectorEndsTheBootWithItsMessage(t *testing.T) {
 	v := loadSettings(t)
-	if len(v.Refusals) < 60 {
+	if len(v.Refusals) < 54 {
 		t.Fatalf("only %d refusals", len(v.Refusals))
 	}
-	key := v.Environment["LOCUS_RUNTIME_KEY"]
 	for _, refusal := range v.Refusals {
 		if _, err := Runtime(environ(refusal.Environment)); err == nil || err.Error() != refusal.Message {
 			t.Errorf("%s: Runtime answers %v, the vector %q", refusal.Why, err, refusal.Message)
@@ -235,7 +191,7 @@ func TestEveryRefusalOfTheVectorEndsTheBootWithItsMessage(t *testing.T) {
 		if code != ExitConfig || stdout != "" || stderr != FatalPrefix+refusal.Message+"\n" {
 			t.Errorf("%s: the boot ended %d, printing %q and %q", refusal.Why, code, stdout, stderr)
 		}
-		if strings.Contains(strings.ToLower(stderr), strings.ToLower(key)) {
+		if key := refusal.Environment["LOCUS_RUNTIME_KEY"]; key != "" && strings.Contains(stderr, key) {
 			t.Errorf("%s: the refusal shows the key", refusal.Why)
 		}
 	}
@@ -301,11 +257,9 @@ func roleEnv(t *testing.T, channel string, more map[string]string) map[string]st
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		"LOCUS_RUNTIME_KEY":          strings.Repeat("ab", 32),
-		"LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
-		"LOCUS_RUNTIME_PORT":         "0",
-		protocol.RunDirEnv:           runDir,
-		protocol.ChannelEnv:          channel,
+		"LOCUS_RUNTIME_PORT": "0",
+		protocol.RunDirEnv:   runDir,
+		protocol.ChannelEnv:  channel,
 	}
 	for name, value := range more {
 		env[name] = value
@@ -394,7 +348,7 @@ func TestTheReadyLineNamesThePortTheRoleListensOn(t *testing.T) {
 	keeper, theirs, name := channelPair(t)
 	role := start(t, roleEnv(t, name, nil), "stand-in", theirs)
 	p := port(t, role.ready)
-	resp, err := http.Get("http://127.0.0.1:" + p + "/worker/v1/status")
+	resp, err := http.Get("http://127.0.0.1:" + p + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +381,7 @@ func TestTheShippedRoleReadsNoStandardInputAndGoesOnWhenItEnds(t *testing.T) {
 	out.Close()
 	keeper, theirs, name := channelPair(t)
 	role := startWith(t, roleEnv(t, name, nil), "stand-in", theirs, in)
-	resp, err := http.Get("http://127.0.0.1:" + port(t, role.ready) + "/worker/v1/status")
+	resp, err := http.Get("http://127.0.0.1:" + port(t, role.ready) + "/")
 	if err != nil {
 		t.Fatalf("the role whose input ended does not serve: %v; its standard error: %s", err, role.stderr.String())
 	}
@@ -619,30 +573,20 @@ func TestTheLogKeepsItsLevelsLines(t *testing.T) {
 }
 
 // The nonce table refuses a nonce for two header windows from when it is
-// first seen, and takes it again after, as worker_api.json's cases say.
-func TestNoncesAreTheVectors(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(fixtures, "worker_api.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v struct {
-		WindowMs int64 `json:"window_ms"`
-		Nonces   []struct {
-			Nonce string `json:"nonce"`
-			Now   int64  `json:"now"`
-			Fresh bool   `json:"fresh"`
-		} `json:"nonces"`
-	}
-	if err := json.Unmarshal(data, &v); err != nil {
-		t.Fatal(err)
-	}
-	if len(v.Nonces) < 7 || v.WindowMs <= 0 {
-		t.Fatalf("%d nonce cases, a window of %d", len(v.Nonces), v.WindowMs)
-	}
-	n := NewNonces(v.WindowMs)
-	for i, c := range v.Nonces {
-		if got := n.Fresh(c.Nonce, c.Now); got != c.Fresh {
-			t.Errorf("case %d: %s at %d is fresh %t, the vector %t", i, c.Nonce, c.Now, got, c.Fresh)
+// first seen, and takes it again after.
+func TestANonceIsFreshOnceForTwoHeaderWindows(t *testing.T) {
+	const window, at = 30_000, int64(1_789_305_250_000)
+	n := NewNonces(window)
+	for i, c := range []struct {
+		nonce string
+		now   int64
+		fresh bool
+	}{
+		{"n_a", at, true}, {"n_a", at, false}, {"n_b", at + 1, true}, {"n_a", at + window, false},
+		{"n_a", at + 2*window, false}, {"n_a", at + 2*window + 1, true}, {"n_b", at + 2*window + 1, false}, {"n_b", at + 2*window + 2, true},
+	} {
+		if got := n.Fresh(c.nonce, c.now); got != c.fresh {
+			t.Errorf("case %d: %s at %d is fresh %t", i, c.nonce, c.now-at, got)
 		}
 	}
 }
@@ -691,7 +635,7 @@ func TestARoleWhoseListenerFailsEnds(t *testing.T) {
 	}
 	ended := make(chan int, 1)
 	k := keeperOf{lost: client.Lost(), cause: client.Cause, close: func() {}}
-	go func() { ended <- serveUntil("runtime", ln, http.NotFoundHandler(), k, log) }()
+	go func() { ended <- serveUntil("runtime", ln, overHTTP(http.NotFoundHandler(), log), k, log) }()
 	ln.Close()
 	select {
 	case code := <-ended:
@@ -710,19 +654,5 @@ func TestARoleOfNoNameItServesIsRefusedItsUsage(t *testing.T) {
 		if code := Main(args); code != ExitUsage || ExitUsage != 64 {
 			t.Errorf("cyfr-locus role %q ended %d", args, code)
 		}
-	}
-}
-
-// Settings format under every verb without the key: N3's owners may log
-// them.
-func TestSettingsFormatWithoutTheKey(t *testing.T) {
-	key := strings.Repeat("ab", 32)
-	s, err := Runtime([]string{"LOCUS_RUNTIME_KEY=" + key, "LOCUS_RUNTIME_HOST_API_URL=http://cyfr-1:4300"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown := fmt.Sprintf("%v %+v %#v %s %q %x", s, s, s, s, s, s)
-	if strings.Contains(strings.ToLower(shown), key) || !strings.Contains(shown, "wrk_local") {
-		t.Fatalf("the settings show %s", shown)
 	}
 }

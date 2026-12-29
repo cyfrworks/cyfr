@@ -1,5 +1,5 @@
 {
-  "comment": "The pool's fixed numbers, Prima.LocusPool, for the keeper, which cannot call it: crates/prima holds this file to its own value by value, and apps/locus/keeper/internal/admission/size_test.go holds the keeper's constants to it. floor_bytes is F, what the warm floor keeps from builds and programs, and floor_runners how many fresh runners it keeps. machine_bytes is a person's VM's own allowance, held beside the session's by the start that boots it, until allowance_ms after the VMM's start; a VM is then charged by its reading, its sessions inside it by nothing of their own. machine_ceiling_bytes is the most memory a person's VM grows to where no setting says. room_wait_ms is how long a start waits for room before it is refused, the close's own wait (Prima.LocusBackends.close_wait_ms). A place is charged at least its class's allowance_bytes from its place until allowance_ms after its spawn, and a place with no reading for stale_ms no less than its last charge. kinds gives each place's kind its class, and counter_kinds are the kinds a counter or a refusal's holding may carry: every place's, and computer, an athanor's computer, its person's VM, which no place may be, counted at its charge less its sessions' readings; a build's memory bound is cap_bytes, a runner's and a session's half of the pool's work, never under their least_cap_bytes (a runner's is a base of its own, the most a runner holds of its own beside a guest at the ceiling, and the reagents' hard ceiling, Prima.Limits.Ceiling's max_memory_bytes, together; a session's its allowance), and each class's processors are its spawns' bound, a runner's the default of the keeper's LOCUS_RUNTIME_RUNNER_PROCESSORS, which it reads alone. counters are the keeper's count of who used what: at most max_counters held, a report carrying at most report_counters, a counter kept keep_ms after its last change, and a gap between a place's readings counted only up to reading_gap_ms. wire is the pool wire every Locus service serves its role's report on (POST route, a body of v and after, answered v and report): a request signed in auth_header as Prima.MacEnvelope signs, the kind pool, the field ts within window_ms, under each service's pool key, derived over its label from the key that service is given (key_hex here, the same for all three): the builds service's through its request key first (request_key_hex, BuilderProtocol.request_key), the key that service holds; so each services entry's header verifies under its own pool key alone; answer is a plain answer carrying a report. Prima.LocusPoolTest holds wire to the module, and the three image suites' memory.py sign with it.",
+  "comment": "The pool's fixed numbers, Prima.LocusPool, for the keeper, which cannot call it: crates/prima holds this file to its own value by value, and apps/locus/keeper/internal/admission/size_test.go holds the keeper's constants to it. floor_bytes is F, what the warm floor keeps from builds and programs, and floor_runners how many fresh runners it keeps. machine_bytes is a person's VM's own allowance, held beside the session's by the start that boots it, until allowance_ms after the VMM's start; a VM is then charged by its reading, its sessions inside it by nothing of their own. machine_ceiling_bytes is the most memory a person's VM grows to where no setting says. room_wait_ms is how long a start waits for room before it is refused, the close's own wait (Prima.LocusBackends.close_wait_ms). A place is charged at least its class's allowance_bytes from its place until allowance_ms after its spawn, and a place with no reading for stale_ms no less than its last charge. kinds gives each place's kind its class, and counter_kinds are the kinds a counter or a refusal's holding may carry: every place's, and computer, an athanor's computer, its person's VM, which no place may be, counted at its charge less its sessions' readings; a build's memory bound is cap_bytes, a runner's and a session's half of the pool's work, never under their least_cap_bytes (a runner's is a base of its own, the most a runner holds of its own beside a guest at the ceiling, and the reagents' hard ceiling, Prima.Limits.Ceiling's max_memory_bytes, together; a session's its allowance), and each class's processors are its spawns' bound, a runner's the default of the keeper's LOCUS_RUNTIME_RUNNER_PROCESSORS, which it reads alone. counters are the keeper's count of who used what: at most max_counters held, a report carrying at most report_counters, a counter kept keep_ms after its last change, and a gap between a place's readings counted only up to reading_gap_ms. wire is the pool wire: a role's report, which the builds and the backends service serve over HTTP (POST route, a body of v and after, answered v and report): a request signed in auth_header as Prima.MacEnvelope signs, the kind pool, the field ts within window_ms, under each service's pool key, derived over its label from the key that service is given (key_hex here, the same for both): the builds service's through its request key first (request_key_hex, BuilderProtocol.request_key), the key that service holds; so each services entry's header verifies under its own pool key alone; headers, verify and listener are the builds service's. answer is a plain answer carrying a report. The runtime is asked the same body over its home's stream (locus_stream.json's pool), where nothing is signed, and answers the counters of that home alone. Prima.LocusPoolTest holds wire to the module, and the image suites (tests/imagesuite.py) sign with it.",
   "floor_bytes": 41943040,
   "floor_runners": 1,
   "machine_bytes": 356515840,
@@ -24,11 +24,6 @@
     "ts": 1795000000000,
     "body": "{\"v\":2,\"after\":512}",
     "services": {
-      "runtime": {
-        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
-        "label": "cyfr-locus/v1/runtime/pool",
-        "pool_key_hex": "0e564d6db064becb4810fe3e2b966bbd603862f4903e8b2875edd253d318e71b"
-      },
       "builds": {
         "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
         "label": "cyfr-locus/v1/builds/pool",
@@ -46,25 +41,25 @@
       "accepted": [
         {
           "body_hash": "2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b",
-          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "the header as it is written"
         },
         {
           "body_hash": "2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b",
-          "header": "v1 mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b ts=1795000000000 kind=pool",
+          "header": "v1 mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b ts=1795000000000 kind=pool",
           "now": 1795000000000,
           "why": "its pairs in another order"
         },
         {
           "body_hash": "2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b",
-          "header": "v1 kind=pool ts=0 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=zEj55SZelwYLKo2XcnIfqbis8NoL7prrXdqKXwMJjEc",
+          "header": "v1 kind=pool ts=0 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=o0NPHKHCFkn0Df2LJbiEOsaxEAwZNFTY58OkBfTsQUM",
           "now": 0,
           "why": "an integer of 0"
         },
         {
           "body_hash": "2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b",
-          "header": "v1 kind=pool ts=9007199254740991 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=_tmf_VTE0oc3KGB1iOtwYF_7Q_d-8tBSx2tqc7-SC3Q",
+          "header": "v1 kind=pool ts=9007199254740991 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=T_sSPgOyKT-xp9Na3BtiUUpMPAmRDLL0RSkQXl0_tCQ",
           "now": 9007199254740991,
           "why": "an integer of 2^53 - 1"
         }
@@ -72,37 +67,37 @@
       "refused": [
         {
           "error": "malformed",
-          "header": "V1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "V1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "the version in capitals"
         },
         {
           "error": "malformed",
-          "header": "v01 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "v01 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "a version with a leading zero"
         },
         {
           "error": "malformed",
-          "header": "Bearer v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "Bearer v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "a scheme's word for a version"
         },
         {
           "error": "malformed",
-          "header": " v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": " v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "a leading space"
         },
         {
           "error": "malformed",
-          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU ",
+          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc ",
           "now": 1795000000000,
           "why": "a trailing space"
         },
         {
           "error": "malformed",
-          "header": "v1 kind=pool  ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "v1 kind=pool  ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "two spaces between pairs"
         },
@@ -114,7 +109,7 @@
         },
         {
           "error": "malformed",
-          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU x=1",
+          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc x=1",
           "now": 1795000000000,
           "why": "a pair no field has"
         },
@@ -138,13 +133,13 @@
         },
         {
           "error": "malformed",
-          "header": "v1 ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "v1 ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "its kind missing"
         },
         {
           "error": "malformed",
-          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU ts=1795000000000",
+          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc ts=1795000000000",
           "now": 1795000000000,
           "why": "a pair given twice"
         },
@@ -156,13 +151,13 @@
         },
         {
           "error": "malformed",
-          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU =x",
+          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc =x",
           "now": 1795000000000,
           "why": "a pair without a name"
         },
         {
           "error": "malformed",
-          "header": "v1 kind=call ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "v1 kind=call ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "another kind"
         },
@@ -228,7 +223,7 @@
         },
         {
           "error": "malformed",
-          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1",
+          "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1 x=1",
           "now": 1795000000000,
           "why": "longer than any header of its kind"
         },
@@ -246,13 +241,13 @@
         },
         {
           "error": "unknown_version",
-          "header": "v2 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "v2 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "another version"
         },
         {
           "error": "unknown_version",
-          "header": "v0 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+          "header": "v0 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
           "now": 1795000000000,
           "why": "version 0"
         },
@@ -273,25 +268,25 @@
     "verify": [
       {
         "body_hash": "2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b",
-        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
         "now": 1795000030000,
         "why": "a clock a window behind the header"
       },
       {
         "body_hash": "2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b",
-        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
         "now": 1794999970000,
         "why": "a clock a window ahead of the header"
       },
       {
         "error": "outside_window",
-        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
         "now": 1795000030001,
         "why": "a clock past a window behind the header"
       },
       {
         "error": "outside_window",
-        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
         "now": 1794999969999,
         "why": "a clock past a window ahead of the header"
       },
@@ -303,13 +298,13 @@
       },
       {
         "error": "unknown_version",
-        "header": "v2 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+        "header": "v2 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
         "now": 1795000030001,
         "why": "another version under a ts past its window: the version first"
       },
       {
         "error": "malformed",
-        "header": "v1 ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=sD99cWgglszvbk164Kxf6SLOw1pnGUyw2LFr-Mh14NU",
+        "header": "v1 ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
         "now": 1795000030001,
         "why": "a header that does not parse, past its window"
       },
@@ -327,13 +322,13 @@
       },
       {
         "error": "bad_mac",
-        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=XCq8ghczMVwCbaMldRaorMEjVzg88o9J43dNzZHbfkc",
+        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=tb_20a0JcTPdJU6lAmBfHWfbbN_CpV9DU5h3d8Kn7Aw",
         "now": 1795000000000,
-        "why": "the builds service's pool header, which the runtime refuses"
+        "why": "the backends service's pool header, which the builds service refuses"
       },
       {
         "error": "bad_mac",
-        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=IMcaVs75a7p2jai17doFzknoGLI289nyZs3vcXqtMOk",
+        "header": "v1 kind=pool ts=1795000000000 body=2a7e53f89b8bd45a60f9f2b086229cb6beda4c431a5acc3cd9c3e57d6cf2477b mac=Ood78y6bSv7-YNOjbb-eQYmYDWq8Z0YaS5B058soxCA",
         "now": 1795000000000,
         "why": "a header under the service's given key, no pool key"
       }

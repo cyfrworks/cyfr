@@ -58,6 +58,9 @@ func standIn(cyfrd string, beside ...string) string {
         ipv4_address: ` + fmt.Sprintf("%s.%d", net, low+14) + `
       locus:
         ipv4_address: ` + fmt.Sprintf("%s.%d", net, low+30) + `
+    volumes:
+      - ./data/home:` + HomeFolder + `
+      - ./data/locus/public:` + identitiesFolder + `:ro
 ` + cyfrd + `  teller:
     image: busybox:latest
     init: true
@@ -106,8 +109,7 @@ const servingNetworks = 3
 func servingStack(t *testing.T) (compose, env, port string) {
 	t.Helper()
 	port = freePort(t)
-	serves := opens("mkdir -p /tmp/www; echo ready > /tmp/www/index.html; exec httpd -f -p "+port+" -h /tmp/www") +
-		"    volumes:\n      - ./data/home:" + HomeFolder + "\n"
+	serves := opens("mkdir -p /tmp/www; echo ready > /tmp/www/index.html; exec httpd -f -p " + port + " -h /tmp/www")
 	return standIn(serves, "  proxy:\n    image: busybox:latest\n    init: true\n    command: [\"sleep\", \"600\"]\n    profiles: [\"domain\"]\n    networks: [edge]\n"),
 		standInAt(t, port), port
 }

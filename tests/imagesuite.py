@@ -4,14 +4,15 @@
 
 tests/builder-image/stack.py, tests/locus-runtime-image/stack.py and
 tests/locus-backends-image/harness.py each run the Locus image behind its
-guard under docker compose, holding the key of its role alone. They share
+guard under docker compose, with what starts its role alone. They share
 the command runner (`run`), the teardown on a signal (`stop_on_signals`),
 the temporary directories removed at exit (`temporary_directory`), the
 default bridge's gateway (`bridge_gateway`), the reading of a guard's
 failure from its inspect record (`guard_failed`), the bound the keeper
 sets on each kind of spawn (`cap_bytes`), the settings that size the
-pool's work on this machine (`work_settings`), the pool wire a service
-reports its role's use on (`pool_reports`, `pool_refuses_others`), and the part of a
+pool's work on this machine (`work_settings`), the folder a Locus has with
+its homes (`LocusFolder`), the pool wire a service reports its role's use on
+(`pool_reports`, `pool_refuses_others`), and the part of a
 compose stack that does not depend on the service (`Stack`: its project
 name, its project directory holding docker-compose.yml and the seccomp
 profiles it names, and `down`). What differs between them (compose files, services,
@@ -46,8 +47,8 @@ PROJECT_PREFIX = os.environ.get("PROOF_RUN_PREFIX", "")
 # The name of this tree's AppArmor profile, which a Locus container runs
 # under (docker-compose.yml's CYFR_LOCUS_APPARMOR): the file cyfr's package
 # apparmor holds it in.
-_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-with open(os.path.join(_ROOT, "apps", "codex", "internal", "apparmor", "name")) as _name:
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+with open(os.path.join(ROOT, "apps", "codex", "internal", "apparmor", "name")) as _name:
     APPARMOR = _name.read().strip()
 
 # The seccomp profiles docker-compose.yml names, each by the name a folder of
@@ -55,14 +56,12 @@ with open(os.path.join(_ROOT, "apps", "codex", "internal", "apparmor", "name")) 
 # keeper's, which Locus runs under, and the container profile, which its
 # guard and every other service run under.
 SECCOMP_PROFILES = {
-    "keeper.seccomp.json": os.path.join(_ROOT, "apps", "locus", "keeper", "seccomp", "keeper.json"),
-    "container.seccomp.json": os.path.join(_ROOT, "apps", "locus", "keeper", "seccomp", "container.json"),
+    "keeper.seccomp.json": os.path.join(ROOT, "apps", "locus", "keeper", "seccomp", "keeper.json"),
+    "container.seccomp.json": os.path.join(ROOT, "apps", "locus", "keeper", "seccomp", "container.json"),
 }
 
-# The stack the suites run, and the port in it of the home's host API, which
-# the runtime calls back.
-COMPOSE_FILE = os.path.join(_ROOT, "docker-compose.yml")
-HOST_API_PORT = 4300
+# The stack the suites run.
+COMPOSE_FILE = os.path.join(ROOT, "docker-compose.yml")
 
 
 def network():
@@ -71,13 +70,12 @@ def network():
 
 
 def release_of(release):
-    """The role table's `release`, with the addresses docker-compose.yml fixes on its networks and the host API's port."""
+    """The role table's `release`, with the addresses docker-compose.yml fixes on its networks."""
     net = network()
     return {
         **release,
         "endpoint_address": f"{net}.130",
-        "host_api_address": f"{net}.2",
-        "host_api_port": HOST_API_PORT,
+        "home_address": f"{net}.2",
         "subnet": f"{net}.0/25",
     }
 
@@ -105,20 +103,22 @@ def materialize_compose(project_dir):
 # VM's own, which the start that boots it holds beside its session's, and how
 # long a start waits for room before it is refused. The keeper sets every
 # spawn's bound by its kind, and no client names one.
-with open(os.path.join(_ROOT, "contracts", "vectors", "locus_pool.json")) as _pool:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_pool.json")) as _pool:
     _POOL = json.load(_pool)
 KINDS = _POOL["kinds"]
 BUILD_CAP_BYTES = _POOL["cap_bytes"]["build"]
 LEAST_CAP_BYTES = _POOL["least_cap_bytes"]
 FLOOR_RUNNERS = _POOL["floor_runners"]
+FLOOR_BYTES = _POOL["floor_bytes"]
 ALLOWANCE_BYTES = _POOL["allowance_bytes"]
 MACHINE_BYTES = _POOL["machine_bytes"]
 ROOM_WAIT_MS = _POOL["room_wait_ms"]
 ALLOWANCE_MS = _POOL["allowance_ms"]
 
-# The pool wire, from the same file: the
-# route each service serves its role's report on, the header its requests
-# are signed in, and each place's kind by the role whose places they are.
+# The pool wire, from the same file: the route a service with a listener
+# serves its role's report on, the header its requests are signed in, and
+# each place's kind by the role whose places they are. The runtime is asked
+# over its home's stream, whose question and answer are the same.
 POOL_WIRE = _POOL["wire"]
 # The kinds of each role's counters: its places' kinds, and the backends role's a person's computer too, the VM its
 # sessions run in (the file's counter_kinds).
@@ -127,8 +127,13 @@ ROLE_KINDS = {"runtime": {"warm", "run"}, "builds": {"build"}, "backends": {"pro
 POOL_WALLS = ("given", "no_room", "lacking")
 
 
+def pool_body(after=0):
+    """A question for a role's report after the rev `after`."""
+    return json.dumps({"v": POOL_WIRE["version"], "after": after}, separators=(",", ":"))
+
+
 def pool_key(service, given):
-    """The pool key of `service` (runtime, builds or backends) from the key it is given, as CYFR derives
+    """The pool key of `service` (builds or backends) from the key it is given, as CYFR derives
     it (crates/opus/src/locus/pool.rs): the HMAC-SHA256 over its pool label of the key the service holds, which for
     the builds service is the request key of the key it was given (the label `cyfr-locus/v1/builds` first)."""
     held = hmac.new(given, b"cyfr-locus/v1/builds", hashlib.sha256).digest() if service == "builds" else given
@@ -147,7 +152,7 @@ def pool_ask(base, service, own_key, after=0, signer=None):
     """Asks `service` at `base` for its role's report after the rev `after`, signed with `signer`'s pool key derived
     from `own_key`, the key the service was given (`pool_key`), the service's own by default: (HTTP status, the
     decoded answer)."""
-    body = json.dumps({"v": POOL_WIRE["version"], "after": after}, separators=(",", ":")).encode()
+    body = pool_body(after).encode()
     header = pool_header(signer or service, pool_key(signer or service, own_key), int(time.time() * 1000), body)
     request = urllib.request.Request(base + POOL_WIRE["route"], data=body, method="POST",
                                      headers={"content-type": "application/json", POOL_WIRE["auth_header"]: header})
@@ -158,15 +163,20 @@ def pool_ask(base, service, own_key, after=0, signer=None):
         return error.code, error.read().decode(errors="replace")
 
 
-def pool_reports(base, service, own_key):
-    """Every counter `service`'s role reports, paged by rev from 0, and the keeper's boot each page named, checked as
-    the wire says: each page within its bound and in ascending rev, each counter once, of the role's kinds alone, and
+def pool_asks(base, service, own_key):
+    """How `service` at `base` is asked for its role's report after a rev, for `pool_reports`."""
+    return lambda after: pool_ask(base, service, own_key, after)
+
+
+def pool_reports(ask, service):
+    """Every counter `service`'s role reports to `ask`, which answers a rev with the status and the decoded answer, paged
+    by rev from 0, and the keeper's boot each page named, checked as the wire says: each page within its bound and in ascending rev, each counter once, of the role's kinds alone, and
     a page naming the last rev when more follow. Fails the suite otherwise."""
     counters, boots, after = [], set(), 0
     while True:
-        status, answer = pool_ask(base, service, own_key, after)
+        status, answer = ask(after)
         if status != 200 or not isinstance(answer, dict) or answer.get("v") != POOL_WIRE["version"]:
-            sys.exit(f"FAIL: {service}'s pool route answers {status}: {answer}")
+            sys.exit(f"FAIL: {service} answers {status} where its report is asked for: {answer}")
         report = answer["report"]
         page = report["counters"]
         revs = [c["rev"] for c in page]
@@ -195,9 +205,9 @@ def pool_reports(base, service, own_key):
 
 
 def pool_refuses_others(base, service, own_key):
-    """`service`'s pool route refuses, 401, a request signed with either other service's pool key derived from the same
-    key. Fails the suite otherwise."""
-    for signer in sorted(set(ROLE_KINDS) - {service}):
+    """`service`'s pool route refuses, 401, a request signed with another service's pool key derived from the same key.
+    Fails the suite otherwise."""
+    for signer in sorted(set(POOL_WIRE["services"]) - {service}):
         status, answer = pool_ask(base, service, own_key, signer=signer)
         if status != 401:
             sys.exit(f"FAIL: {service} answers {status} to a pool request signed with {signer}'s pool key: {answer}")
@@ -220,6 +230,43 @@ def seccomp_profile_named(inline):
             if json.load(f) == profile:
                 return name
     sys.exit("FAIL: a container runs under a seccomp profile that is none of " + ", ".join(SECCOMP_PROFILES))
+
+
+def home_file(secret):
+    """What a Locus knows a home by, whose secret is `secret`: its file in the Locus's folder of homes."""
+    return json.dumps({"memory_bytes": None, "processors": None, "secret": secret, "v": 1}, separators=(",", ":"))
+
+
+class LocusFolder:
+    """The folder a Locus has with its homes, as the volume `volume` of a suite's project that its overlay mounts at
+    /srv/locus: root's own, as the shipped folder is, whose keeper reads a home's file from it and writes there who it
+    is. What a suite does to it, and reads of it, goes through a container of `image`."""
+
+    PATH = "/srv/locus"
+
+    def __init__(self, image, project, volume="locus-folder"):
+        self.image, self.name = image, f"{project}_{volume}"
+        # Labelled as Compose labels one of its own, which it then takes for one and removes with the project.
+        run("docker", "volume", "create", "--label", f"com.docker.compose.project={project}",
+            "--label", f"com.docker.compose.volume={volume}", self.name)
+
+    def _do(self, script, given=None):
+        return subprocess.run(["docker", "run", "--rm", "--interactive", *run_name(f"{self.name}-{time.monotonic_ns()}"),
+                               "--network", "none", "--volume", f"{self.name}:{self.PATH}", "--entrypoint", "sh", self.image,
+                               "-c", script], input=given, capture_output=True, text=True)
+
+    def knows(self, home, secret):
+        """The home `home`, whose secret is `secret`, has its file there, written whole or not at all."""
+        read_output(self._do(f"umask 077 && mkdir -p {self.PATH}/homes && cat > {self.PATH}/homes/.new && "
+                             f"mv {self.PATH}/homes/.new {self.PATH}/homes/{home}.json", home_file(secret)), f"writing {home}'s file")
+
+    def forgets(self, home):
+        """The home `home` has no file there."""
+        read_output(self._do(f"rm {self.PATH}/homes/{home}.json"), f"removing {home}'s file")
+
+    def public(self):
+        """The file the homes know the Locus by, or None before it is written."""
+        return self._do(f"cat {self.PATH}/public/locus.json").stdout or None
 
 
 def run_name(name):
@@ -495,6 +542,9 @@ class Stack:
         _stacks.append(self)
         for name, path in SECCOMP_PROFILES.items():
             shutil.copyfile(path, os.path.join(self.project_dir, name))
+        # The folder docker-compose.yml mounts at /srv/locus: Docker would make one that is not there, as root's, which
+        # no suite could then remove.
+        os.makedirs(os.path.join(self.project_dir, "data", "locus"))
         # The project's own docker-compose.yml, which each suite's overlays are layered over.
         self.base_compose = materialize_compose(self.project_dir)
 

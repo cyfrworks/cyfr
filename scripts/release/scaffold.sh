@@ -70,11 +70,11 @@ swap("seccomp=./apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccom
 swap("name: cyfr-checkout\n\n", "", 1)
 swap('    profiles: ["locus"]\n', "", 2)
 # One computer has one, whose addresses nothing else changes.
-swap("${CYFR_NET:-172.16.241}", "172.16.241", 10)
+swap("${CYFR_NET:-172.16.241}", "172.16.241", 9)
 start = text.index("# Without `cyfr`, scripts/prepare-home.sh")
 text = text[:start].removesuffix("#\n") + text[text.index("\nx-program:", start) :]
 swap(
-    " CYFR_NET is the network both are\n# of, which a second stack on one machine has another of.\n",
+    " CYFR_NET is the network both are of, which a second stack on one\n# machine has another of.\n",
     "\n",
     1,
 )

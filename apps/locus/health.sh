@@ -3,16 +3,15 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The Locus container's health (Dockerfile.locus HEALTHCHECK): healthy when
-# every role whose key this environment holds answers at its port, and
-# with no key held, never. A role process listens in a space of its own,
+# every role that has what starts it, a key in this environment or the folder
+# homes have their files in, answers at its port, and with none, never. A role process listens in a space of its own,
 # which its guard forwards the role's port to from the guard's island
 # addresses alone (the guard's, reach `role`), so each probe asks the first
 # of those addresses, the way cyfr reaches the role:
 #
-#   runtime   LOCUS_RUNTIME_KEY   the worker listener refuses an unsigned
-#                                 status request with 401, which it answers
-#                                 only once the worker service holds its
-#                                 credentials (Prima.WorkerWire)
+#   runtime   /srv/locus/homes    the connection a home makes, under the key
+#                                 the homes know this Locus by, but for the
+#                                 hello (cyfr-locus stream-check)
 #   builds    LOCUS_BUILDS_KEY    the builds wire's health operation, answered
 #                                 without a key (Prima.BuilderProtocol)
 #   backends  LOCUS_BACKENDS_KEY  the backends wire's health operation,
@@ -57,10 +56,9 @@ fi
 
 probed=0
 
-if [ -n "${LOCUS_RUNTIME_KEY:-}" ]; then
+if [ -d /srv/locus/homes ]; then
   probed=1
-  status="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$address:4200/worker/v1/status" || true)"
-  [ "$status" = "401" ] || { echo "locus: the runtime answers $status at $address:4200" >&2; exit 1; }
+  cyfr-locus stream-check "$address:4200" || exit 1
 fi
 
 if [ -n "${LOCUS_BUILDS_KEY:-}" ]; then
@@ -78,6 +76,6 @@ if [ -n "${LOCUS_BACKENDS_KEY:-}" ]; then
 fi
 
 if [ "$probed" = 0 ]; then
-  echo "locus: no role's key is set (LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY, LOCUS_BACKENDS_KEY)" >&2
+  echo "locus: no role has what starts it (/srv/locus/homes, LOCUS_BUILDS_KEY, LOCUS_BACKENDS_KEY)" >&2
   exit 1
 fi

@@ -20,8 +20,9 @@
 #
 # With --locus a home has a Locus of that image beside it, by the machine's own
 # engine. That container is on the machine's own network and has the engine's
-# socket, as cyfr-hostd has where it is installed, and needs the AppArmor
-# profile that scripts/ci/apparmor-profile.sh loads.
+# socket, as cyfr-hostd has where it is installed, with the homes in a folder
+# that has one path in it and on the machine. It needs the AppArmor profile that
+# scripts/ci/apparmor-profile.sh loads.
 #
 # It takes about a quarter of a minute, and as long to measure. A home's process
 # asks for what the engine's own seccomp profile denies (pidfd_getfd), and
@@ -59,10 +60,10 @@ go test -c -o "$built/bench.test" ./bench
 more=(--network none)
 # The homes are on a volume, which goes with the container.
 within() { # FOLDER PROGRAM FLAG...
-  docker run --rm --init "${more[@]}" --cgroupns private --memory 6g --pids-limit 4096 \
+  docker run --rm --init --cgroupns private --memory 6g --pids-limit 4096 \
     --security-opt writable-cgroups=true --security-opt seccomp=unconfined --cap-add SYS_PTRACE \
     --volume "$repository:$repository:ro" --volume "$built:/programs:ro" --volume /srv \
-    --env CYFR_PROGRAMS=/programs --env CYFR_BENCH_DIR=/srv --env TMPDIR=/srv \
+    --env CYFR_PROGRAMS=/programs --env CYFR_BENCH_DIR=/srv --env TMPDIR=/srv "${more[@]}" \
     --workdir "$repository/enterprise/$1" "$image" "/programs/$2" "${@:3}"
 }
 within cmd/cyfr-hostd boot.test -test.v -test.timeout 4m -test.run '^Test.*TheRealPrograms'
@@ -70,6 +71,9 @@ if "$bench"; then
   within bench bench.test -test.v -test.timeout 4m
 fi
 if [ -n "$locus" ]; then
-  more=(--network host --volume /var/run/docker.sock:/var/run/docker.sock --env "CYFR_LOCUS_IMAGE=$locus")
+  # Its homes' own users pass through it, whatever this shell's mask is.
+  mkdir -m 755 "$built/homes"
+  more=(--network host --volume /var/run/docker.sock:/var/run/docker.sock --env "CYFR_LOCUS_IMAGE=$locus"
+    --volume "$built/homes:$built/homes" --env "TMPDIR=$built/homes")
   within cmd/cyfr-hostd boot.test -test.v -test.timeout 4m -test.run '^TestARealHomeHasARealLocus$'
 fi

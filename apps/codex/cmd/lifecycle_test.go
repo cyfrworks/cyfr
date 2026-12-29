@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,49 +76,30 @@ func TestGenerateHexKey(t *testing.T) {
 	}
 }
 
-// workerAuthVectors is the part of contracts/vectors/worker_auth.json that
-// the CLI's derivation consumes.
-type workerAuthVectors struct {
-	RootHex  string `json:"root_hex"`
-	Service  string `json:"service"`
-	RootText struct {
-		Valid   []string `json:"valid"`
-		Invalid []string `json:"invalid"`
-	} `json:"root_text"`
-	Keys struct {
-		WorkerHex string `json:"worker_hex"`
-	} `json:"keys"`
-}
-
-// The service key a first run writes is the value the vector file records for
-// its root and service, and the root is read as CYFR reads
-// CYFR_LOCUS_RUNTIME_ROOT.
-func TestWorkerKeyReproducesTheVectorFile(t *testing.T) {
-	raw := repotest.Vector(t, "worker_auth.json")
-	var v workerAuthVectors
-	if err := json.Unmarshal(raw, &v); err != nil {
+// The root is taken in every form CYFR reads it in, and in no other.
+func TestTheRootIsReadAsTheVectorFileHasIt(t *testing.T) {
+	var v struct {
+		RootText struct {
+			Valid   []string `json:"valid"`
+			Invalid []string `json:"invalid"`
+		} `json:"root_text"`
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "worker_auth.json"), &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.RootHex == "" || v.Service == "" || v.Keys.WorkerHex == "" || len(v.RootText.Valid) == 0 || len(v.RootText.Invalid) == 0 {
+	if len(v.RootText.Valid) == 0 || len(v.RootText.Invalid) == 0 {
 		t.Fatalf("the vector file lacks what this test reads: %+v", v)
 	}
-
-	root, ok := decodeHexKey(v.RootHex)
-	if !ok {
-		t.Fatalf("root_hex %q does not decode", v.RootHex)
-	}
-	if got := hex.EncodeToString(workerKey(root, v.Service)); got != v.Keys.WorkerHex {
-		t.Errorf("worker key for %s = %s, the vector file records %s", v.Service, got, v.Keys.WorkerHex)
-	}
-
+	read := func(text string) error { return newKeys().runtime(map[string]string{workerRootVar: text}) }
 	for _, text := range v.RootText.Valid {
-		if got, ok := decodeHexKey(text); !ok || hex.EncodeToString(got) != strings.ToLower(v.RootHex) {
-			t.Errorf("valid root text %q decodes to %x, %v", text, got, ok)
+		if err := read(text); err != nil {
+			t.Errorf("valid root text %q: %v", text, err)
 		}
 	}
 	for _, text := range v.RootText.Invalid {
-		if _, ok := decodeHexKey(text); ok {
-			t.Errorf("invalid root text %q decodes", text)
+		// An empty one is none, and cyfr makes one.
+		if text != "" && read(text) == nil {
+			t.Errorf("invalid root text %q is taken", text)
 		}
 	}
 }
