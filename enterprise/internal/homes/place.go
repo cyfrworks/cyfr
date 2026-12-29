@@ -37,6 +37,9 @@ func (p place) replicaSocket() string { return filepath.Join(p.run(), "replica.s
 // come further. No socket there has a longer name.
 func (p place) witnessSocket() string { return filepath.Join(p.run(), "witness.sock") }
 
+// placeSocket is where a home asks for a place on another node.
+func (p place) placeSocket() string { return filepath.Join(p.run(), "place.sock") }
+
 // owners are whose a home's folders are: the machine's own user, the home's
 // two and the group they share, which has the number of cyfrd's user.
 type owners struct{ machine, machineGroup, cyfrd, teller, group int }

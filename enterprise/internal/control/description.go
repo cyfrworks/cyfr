@@ -24,8 +24,11 @@ type Description struct {
 	Replica   *Replica  `json:"replica,omitempty"`
 	// Witness is the socket that the home is told at how far it had come, and says
 	// that it has come further (contracts/vectors/witness_wire.json).
-	Witness string  `json:"witness"`
-	Limits  *Limits `json:"limits,omitempty"`
+	Witness string `json:"witness"`
+	// Place is the socket that the home asks at for a place on a node that runs virtual
+	// machines (contracts/vectors/place_wire.json), or empty where no node does.
+	Place  string  `json:"place,omitempty"`
+	Limits *Limits `json:"limits,omitempty"`
 }
 
 // Listeners are the ways into a home, of which a hosted one has one.

@@ -17,13 +17,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
 
@@ -56,6 +59,8 @@ type Command struct {
 	// is known by.
 	Node string `json:"node,omitempty"`
 	Key  string `json:"key,omitempty"`
+	// At is where that node is asked, a host and a port, or empty where nobody says.
+	At string `json:"at,omitempty"`
 	// Transfer is the id of a home's way from one node to another.
 	Transfer string `json:"transfer,omitempty"`
 	// Without is the word that what a home's programs keep may be left behind.
@@ -73,6 +78,8 @@ type command struct {
 	// to is whether it is of a node that a home goes to or that stands by for it, and
 	// leaves whether something of the home may be left behind by that.
 	to, leaves bool
+	// way is whether it may be said where the node is asked.
+	way bool
 	// address is a new home's, asked an answer for a program, and sure the
 	// word that a home is to be deleted.
 	address, asked, sure bool
@@ -278,31 +285,82 @@ The key is made once and is this machine's alone. A copy of hostd.db, as a
 snapshot has one, is not this node.`,
 	},
 	{
-		name: "node trust", typed: "node trust NODE KEY", names: []string{"NODE", "KEY"}, changes: true,
+		name: "node trust", typed: "node trust NODE KEY [--at HOST:PORT]", names: []string{"NODE", "KEY"}, way: true, changes: true,
 		does: "trust another node of the hosting group, by its id and its key",
 		more: `Has this node trust another one: it takes homes from that node, and sends homes
 to it where you say so. Whoever runs that node can read all that such a home has,
-the keys of its vault too.
+the keys of its vault too. Where either of the two runs virtual machines
+(serve --kvm-listen), the other may have those of its homes' people run there.
 
 NODE and KEY are what ` + "`cyfr-hostd node identity`" + ` prints on that node. The id is
 worked out of the key, so one that was typed wrong is refused. What a node is
-trusted by never changes, whatever it says of itself.`,
+trusted by never changes, whatever it says of itself.
+
+--at is where that node is asked for room if it runs virtual machines: what it was
+started with as --kvm-listen, as this machine reaches it. Whoever answers there is
+heeded only by that key. Typed again with another, it is asked there from then on.`,
 	},
 	{
 		name: "node untrust", typed: "node untrust NODE", names: []string{"NODE"}, changes: true,
 		does: "trust another node no more",
 		more: `Has this node heed nothing that the other one says from now on, and send no home
 to it. It is refused while a home is on its way between the two, which ` + "`transfer list`" + `
-says, and while one stands by for a home of the other's: ` + "`standby list`" + ` says which.`,
+says, and while one stands by for a home of the other's: ` + "`standby list`" + ` says which.
+
+What runs here of that node's homes ends within seconds, and what runs there of this
+one's is that node's to end: type it there too. The disks that are kept stay.`,
 	},
 	{
 		name: "node list", typed: "node list [--json]", asked: true,
-		does: "print the nodes that this one trusts",
+		does: "print the nodes that this one trusts, and the room that each has",
 		more: `Prints every node of the hosting group that this one trusts: its id, the key it
-is known by, and what it said last of itself, if it has said anything.
+is known by, where it is asked, and what it said last of itself, if it has said
+anything.
 
---json prints the same for a program: id, public_key, state, and reported_at in
-Unix milliseconds or null.`,
+STATE is ready, draining (nothing new comes to it) or offline, which is also one that
+has said nothing. MEMORY is how much a home could have there now, RUN and ASLEEP how
+many virtual machines there are, and DISKS how many it keeps. HEARD is how long
+ago it was asked for that, by this machine's own clock: every 5 seconds by a
+cyfr-hostd that was started with --place, and no home is placed on a node that was not
+heard for 15.
+
+--json prints the same for a program: id, public_key, at, state, kvm, capacity_bytes,
+available_bytes, reserved_bytes, cpu_capacity, active_vms, hibernated_vms,
+hibernated_bytes, kept_disks, disk_free_bytes, reported_at in Unix milliseconds or
+null, by the node's own clock, and heard_ms or null.`,
+	},
+	{
+		name: "node drain", typed: "node drain", changes: true,
+		does: "have nothing new come to this node, which runs virtual machines",
+		more: `Has this node, which runs virtual machines for the group, get none that is new, also
+after it was started again, until ` + "`node undrain`" + `. A person whose disk is here may go on
+working with it: that is until their work is elsewhere or removed.
+
+It is typed on the node itself: no other node has a say in it. ` + "`node drained`" + ` says
+when the machine may be taken away.`,
+	},
+	{
+		name: "node undrain", typed: "node undrain", changes: true,
+		does: "have this node be as any other again, once it was drained",
+		more: `Has this node be given homes to run virtual machines for again. A home of its own
+that opened meanwhile has its Locus once it opens next.`,
+	},
+	{
+		name: "node drained", typed: "node drained NODE", names: []string{"NODE"}, changes: true,
+		does: "say whether a node is rid of all it had, before its machine is taken away",
+		more: `Prints the node's id (CYFR_NODE_DRAINED=) if the node says that it is drained and that
+nothing of any home is left on it, signed by the key that it is trusted by. It fails
+for any other, and says what is left.
+
+Typed on the node itself, with its own id, it has the node be drained if it drains
+and is empty: no virtual machine runs there or sleeps, no disk is kept, no room is
+promised, and no home of that node's own is open. It takes a few seconds, in which it
+waits for its Locus to end what it had. From then on no home has anything there, of
+that node or another, until ` + "`node undrain`" + `.
+
+Typed on another node that trusts it, once that was done, it asks for the same word
+and changes nothing there. Take a machine out of the group only after this printed its
+id, and ask again right before if it was long ago.`,
 	},
 	{
 		name: "transfer list", typed: "transfer list [--json]", asked: true,
@@ -592,6 +650,9 @@ func Read(args []string) (c Command, root string, err error) {
 	if about.to {
 		flags.StringVar(&c.Node, "to", "", "")
 	}
+	if about.way {
+		flags.StringVar(&c.At, "at", "", "")
+	}
 	if about.leaves {
 		flags.BoolVar(&c.Without, "without-programs", false, "")
 	}
@@ -694,6 +755,12 @@ func (c Command) check() error {
 	if c.Without && !about.leaves {
 		return fmt.Errorf("`%s` leaves nothing of a home's programs behind", c.Do)
 	}
+	if c.At != "" && !about.way {
+		return fmt.Errorf("`%s` is of no address", c.Do)
+	}
+	if c.At != "" && !isDialled(c.At) {
+		return fmt.Errorf("--at is a host and a port, as 10.0.0.2:7443 is, and %q is not", c.At)
+	}
 	for name, one := range map[string]struct {
 		text  string
 		is    func(string) bool
@@ -716,6 +783,16 @@ func (c Command) check() error {
 		return homes.NewName(c.Host)
 	}
 	return nil
+}
+
+// isDialled is whether the text is a host, by its number or its name, and a port.
+func isDialled(text string) bool {
+	host, port, err := net.SplitHostPort(text)
+	if err != nil {
+		return false
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && number > 0 && locusdir.IsHost(host) && net.JoinHostPort(host, strconv.FormatUint(number, 10)) == text
 }
 
 func isKey(text string) bool {

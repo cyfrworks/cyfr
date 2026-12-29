@@ -99,6 +99,8 @@ func wire(t *testing.T) (c contract) {
 const (
 	home  = "abcdefghijklmnop"
 	other = "ponmlkjihgfedcba"
+	// prefix is how long what says how long a text is.
+	prefix = 4
 )
 
 // slow is hostd.db, whose disk takes as long as it is told to, or fails.
