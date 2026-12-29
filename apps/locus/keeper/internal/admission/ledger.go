@@ -61,7 +61,7 @@ type Entry struct {
 	measured, shown                 uint64
 	refill, refillBase, refillFloor uint64
 	refillAt                        time.Time
-	// epoch changes as the loan changes or work stirs the VM. wake
+	// epoch tracks changes to the loan and its return. wake
 	// distinguishes the return of memory from changes to the loan alone.
 	epoch, wake uint64
 	// base is, for a session in a VM, the VM's reading at the session's
@@ -751,8 +751,8 @@ func (l *Ledger) Phase(m *Entry, now time.Time) Phase {
 // none; a start that is still to be admitted waits for it with its own
 // (startNeed).
 func (l *Ledger) Stir(m *Entry, now time.Time) {
-	m.epoch++
 	if m.taken && !m.wakes {
+		m.epoch++
 		m.wake++
 	}
 	m.stirredAt, m.wakes = now, m.taken
@@ -782,8 +782,10 @@ func (l *Ledger) Lend(m *Entry, bytes uint64) {
 // work it was given back for goes on from now, so it is quiet no sooner than
 // QuietAfter from here.
 func (l *Ledger) Restored(m *Entry, now time.Time) {
-	m.epoch++
-	m.wake++
+	if m.taken {
+		m.epoch++
+		m.wake++
+	}
 	m.stirredAt, m.taken, m.wakes, m.lent = now, false, false, 0
 }
 
@@ -813,7 +815,12 @@ type Sample struct{ epoch, wake, lent uint64 }
 
 // Sample is taken under the ledger's lock before reading a VM's group.
 func (l *Ledger) Sample(e *Entry) Sample {
-	return Sample{epoch: e.epoch, wake: e.wake, lent: e.lent}
+	lent := e.lent
+	if e.wakes {
+		// A read begun during deflation can already include the memory.
+		lent = 0
+	}
+	return Sample{epoch: e.epoch, wake: e.wake, lent: lent}
 }
 
 // Read records a reading made under the ledger's lock.
@@ -848,19 +855,22 @@ func (l *Ledger) ReadSample(e *Entry, sample Sample, bytes uint64, lesser bool, 
 		e.cpuOwn += ran
 		e.cpuSeen = max(e.cpuSeen, cpu)
 		crossed := sample.epoch != e.epoch
-		lesser = lesser || crossed
-		e.reading, e.lesser, e.readAt = bytes, lesser, now
+		e.reading, e.lesser, e.readAt = bytes, lesser || crossed, now
 		e.measured = max(e.measured, bytes)
 		switch {
-		case crossed && sample.wake != e.wake:
+		case !lesser && crossed && sample.wake != e.wake:
 			// The sample omits memory the VM could have taken back since.
 			implied := bytes + sample.lent
 			e.measured = max(e.measured, implied)
 			if e.refilling(now) {
 				e.refillFloor = max(e.refillFloor, implied)
 			}
-		case !lesser:
-			e.measured, e.shown = bytes, e.lent
+		case !lesser && crossed:
+			// The earlier step can show memory gone, but the wake already
+			// accounts for what a whole reading previously showed.
+			e.measured = max(e.measured, sub(bytes+sample.lent, e.shown))
+		case !e.lesser:
+			e.measured, e.shown = bytes, sample.lent
 			for _, o := range l.admitted {
 				if o.Machine == e {
 					o.base = min(o.base, bytes)
@@ -875,7 +885,7 @@ func (l *Ledger) ReadSample(e *Entry, sample Sample, bytes uint64, lesser bool, 
 		if !e.ending {
 			// What is reserved of what it takes again lasts as long as that.
 			last := l.machineHolds(e, false, now)
-			if lesser {
+			if e.lesser {
 				last = max(last, e.last)
 			}
 			e.last = last

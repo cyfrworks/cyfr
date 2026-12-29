@@ -187,6 +187,50 @@ func TestAVMReadingThatCrossesAWakeKeepsTheLoanCharged(t *testing.T) {
 		t.Fatal("the VM did not have its memory back")
 	}
 	deliver()
+	k.checkRefillBlocksStart(t, m)
+}
+
+func TestAVMReadingThatCrossesInflationKeepsTheEarlierLoanCharged(t *testing.T) {
+	k := newVMKeeper(t)
+	k.s.ledger = admission.New(1400*mib, false)
+	hold := gateVMReading(t, k)
+	f, _ := k.resting(t, "ath_a")
+	f.set(func(f *fakeVM) { f.used, f.lazy = 1000*mib, true })
+	k.s.read()()
+	moveClock(t, admission.QuietAfter)
+	step := func(target int) {
+		ask := fmt.Sprintf("balloon %d", target)
+		for range 8 {
+			if slices.Contains(f.asks(0), ask) {
+				return
+			}
+			k.second(t, f)
+		}
+		if !slices.Contains(f.asks(0), ask) {
+			t.Fatalf("the VM was asked for %q, want %q", f.asks(0), ask)
+		}
+	}
+	step(64)
+	f.set(func(f *fakeVM) {
+		f.holdNow()
+		f.used = 962 * mib
+	})
+	deliver := hold()
+	step(128)
+	f.set(func(f *fakeVM) {
+		f.holdNow()
+		f.lazy = false
+	})
+	deliver()
+	m := k.machineOfAthanor("ath_a")
+	if !k.s.awaitWhole(m) {
+		t.Fatal("the VM did not have its memory back")
+	}
+	k.checkRefillBlocksStart(t, m)
+}
+
+func (k *vmKeeper) checkRefillBlocksStart(t *testing.T, m *machine) {
+	t.Helper()
 	moveClock(t, admission.AllowanceFor+time.Second)
 	used := k.usedNow()
 
