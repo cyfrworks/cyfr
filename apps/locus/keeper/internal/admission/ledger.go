@@ -62,7 +62,9 @@ type Entry struct {
 	// sleeps says a VM may be put to sleep where its room is needed
 	// (Sleeps), and asleep that it is (Slept): it holds nothing, and lent is
 	// all it takes again to run.
-	sleeps, asleep                  bool
+	// wakeful says that it was not put to sleep when it was to be, and is not
+	// tried again before work has come to it (Comes).
+	sleeps, asleep, wakeful         bool
 	refill, refillBase, refillFloor uint64
 	refillAt                        time.Time
 	// epoch tracks changes to the loan and its return. wake
@@ -538,7 +540,7 @@ func (l *Ledger) admit(e *Entry, now time.Time) {
 			l.admitted = append(l.admitted, m)
 		}
 		e.base = m.measures(now)
-		l.Stir(m, now)
+		l.Comes(m, now)
 		if m.asleep {
 			// Its start waited for all the VM takes to run, with its own.
 			l.reserve(m, now)
@@ -689,7 +691,7 @@ func (l *Ledger) Rest(e *Entry, rests bool, now time.Time) Events {
 			m.rested(now)
 		}
 	} else if e.Machine != nil {
-		l.Stir(e.Machine, now)
+		l.Comes(e.Machine, now)
 	}
 	return l.step(now, false)
 }
@@ -698,7 +700,7 @@ func (l *Ledger) Rest(e *Entry, rests bool, now time.Time) Events {
 // yet: until its LetGo it is not at rest.
 func (l *Ledger) Hold(m *Entry, now time.Time) {
 	m.holds++
-	l.Stir(m, now)
+	l.Comes(m, now)
 }
 
 // LetGo lets go of a hold of the VM m: one then at rest is at rest from
@@ -756,6 +758,13 @@ func (l *Ledger) Phase(m *Entry, now time.Time) Phase {
 		return Awaited
 	}
 	return Active
+}
+
+// Comes says that work of a person's comes to the VM m at now: it is stirred,
+// and one that was not put to sleep before may be tried again.
+func (l *Ledger) Comes(m *Entry, now time.Time) {
+	m.wakeful = false
+	l.Stir(m, now)
 }
 
 // Stir says work comes to the VM m at now, one at rest too: it is quiet no
@@ -819,6 +828,14 @@ const SleepAfter = 3 * time.Minute
 // of them asked to end.
 func (l *Ledger) Sleeps(m *Entry, may bool) { m.sleeps = may }
 
+// NotSlept says that the VM m was to be put to sleep and was not, with no work
+// come to it: it is as one that may not until some does (Comes), whatever else
+// stirs it, so its sessions are asked to end where its room is needed.
+func (l *Ledger) NotSlept(m *Entry) { m.wakeful = true }
+
+// maySleep says that the VM m is asked to give way with its sessions in it.
+func (m *Entry) maySleep() bool { return m.sleeps && !m.wakeful }
+
 // Called says that work came to the VM m, or waits for it, since something was
 // taken of it (Lend).
 func (l *Ledger) Called(m *Entry) bool { return m.wakes || !l.Rests(m) }
@@ -827,7 +844,7 @@ func (l *Ledger) Called(m *Entry) bool { return m.wakes || !l.Rests(m) }
 // rest, a session waits in it and none is ending, and nothing came to it for
 // SleepAfter or it was asked to give way.
 func (l *Ledger) MaySleep(m *Entry, now time.Time) bool {
-	if !m.sleeps || m.asleep || m.ending || l.Called(m) || l.sessionsIn(m) == 0 ||
+	if !m.maySleep() || m.asleep || m.ending || l.Called(m) || l.sessionsIn(m) == 0 ||
 		slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.Machine == m && e.ending }) {
 		return false
 	}
@@ -1200,7 +1217,7 @@ func (l *Ledger) ask(idle []*Entry, short uint64, now time.Time) []*Entry {
 			break
 		}
 		of := []*Entry{e}
-		if e.vm && !e.sleeps && l.sessionsIn(e) > 0 {
+		if e.vm && !e.maySleep() && l.sessionsIn(e) > 0 {
 			of = slices.DeleteFunc(slices.Clone(l.admitted), func(o *Entry) bool { return o.Machine != e || o.ending })
 		}
 		for _, o := range append(of, e) {

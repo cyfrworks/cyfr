@@ -322,7 +322,6 @@ func (t *tended) giveBack(plug int) (again bool, err error) {
 	}
 	*t = tended{s: s, m: m, vm: t.vm, plugged: t.plugged, lookedAt: t.lookedAt}
 	s.ledger.Restored(m.entry, now())
-	s.ledger.Sleeps(m.entry, m.booted.Save != "")
 	close(m.whole)
 	m.whole = nil
 	return true, nil
@@ -362,7 +361,7 @@ func (t *tended) restore(ctx context.Context, plug int) error {
 // Whatever sends work into a VM calls it first, and sends nothing on false.
 func (s *server) awaitWhole(m *machine) bool {
 	s.mu.Lock()
-	s.ledger.Stir(m.entry, now())
+	s.ledger.Comes(m.entry, now())
 	whole, refused := m.whole, m.refused
 	s.mu.Unlock()
 	if whole == nil {

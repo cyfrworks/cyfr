@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cyfr/locus/keeper/internal/proc"
 )
 
@@ -55,6 +57,20 @@ func TestAnImagesIncarnationIsItsFilesystems(t *testing.T) {
 	}
 	if _, err := ImageIncarnation(k.ImagePath("ath_1"), os.Getuid()); !errors.Is(err, ErrNoIncarnation) {
 		t.Fatalf("one of no filesystem: %v", err)
+	}
+	pipe := filepath.Join(t.TempDir(), "p.img")
+	if err := unix.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() { _, err := ImageIncarnation(pipe, os.Getuid()); read <- err }()
+	select {
+	case err := <-read:
+		if !errors.Is(err, ErrNotImage) {
+			t.Fatalf("a pipe: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a pipe is waited for")
 	}
 	link := filepath.Join(t.TempDir(), "x.img")
 	if err := os.Symlink(k.ImagePath("ath_2"), link); err != nil {

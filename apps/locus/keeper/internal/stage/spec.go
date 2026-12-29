@@ -255,7 +255,7 @@ func (s Spec) Validate() error {
 }
 
 // validateRole checks a role's spec: its run folder under the run root, a
-// routed space with its channel and nothing a spawn is given, a command
+// routed space with its channel and nothing a spawn or a machine is given, a command
 // and an environment of plain names and values, and its role's leaf.
 func (s Spec) validateRole() error {
 	if !cgroup.ValidRoleName(s.Role) {
@@ -266,6 +266,9 @@ func (s Spec) validateRole() error {
 	}
 	if s.Kept || s.Terminal || !s.Control || s.Reach != pool.ReachRouted || s.Limits != (protocol.Limits{}) || s.Packs != "" {
 		return errors.New("a role's space is routed, holds its channel, and has no kept home, terminal, limits or packs of its own")
+	}
+	if s.Machine != "" || s.Disk != "" || s.Save != "" || s.Resume != "" {
+		return errors.New("a role's space is given nothing of a machine's: no device, disk or checkpoint folder")
 	}
 	if err := protocol.ValidateCommand(s.Argv, nil); err != nil {
 		return err

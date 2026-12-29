@@ -990,7 +990,8 @@ type Control struct {
 	Hello Hello
 	conn  *Conn
 	lines *protocol.LineReader
-	// sendMu keeps each line whole when several senders share it.
+	// sendMu keeps each line whole when several senders share it. It is never
+	// held while a machine at rest is waited for: what wakes one sends lines too.
 	sendMu sync.Mutex
 }
 
@@ -1044,23 +1045,30 @@ func (c *Control) Again(next *Control) bool { return c.conn.Again(next.conn.take
 
 // Send writes one keeper protocol line, within sendWait: a guest that stops
 // reading holds no sender past it. One that fails may have left half a line,
-// after which nothing the guest reads is whole, so it ends the connection.
-func (c *Control) Send(v any) error { return c.send(v, c.conn.Write) }
+// after which nothing the guest reads is whole, so it ends the connection. It
+// waits for a machine at rest, as its connection does (Conn.Waits).
+func (c *Control) Send(v any) error {
+	for {
+		if err := c.conn.Await(); err != nil {
+			return err
+		}
+		// Held again since, it is waited for again.
+		if err := c.Offer(v); !errors.Is(err, ErrHeld) {
+			return err
+		}
+	}
+}
 
 // Offer is Send where the connection is not held, and ErrHeld where it is:
 // what is no work to a machine at rest.
 func (c *Control) Offer(v any) error {
-	return c.send(v, func(b []byte) (int, error) { return len(b), c.conn.Offer(b) })
-}
-
-func (c *Control) send(v any, write func([]byte) (int, error)) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	if _, err = write(append(b, '\n')); err != nil && !errors.Is(err, ErrHeld) {
+	if err = c.conn.Offer(append(b, '\n')); err != nil && !errors.Is(err, ErrHeld) {
 		_ = c.conn.Close()
 	}
 	return err

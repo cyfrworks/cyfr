@@ -143,7 +143,8 @@ which hold nothing of the container's /probe mount.
   held, processes that stood still meanwhile, its files, its names and the
   host's clock, and nothing left on the volume; how long both took is
   printed. Where another person's start needs the room it sleeps for that at
-  once, no program of it ended. One byte changed in what was saved, nothing
+  once, no program of it ended; a session of its closed meanwhile ends without
+  waking it, and what that session had started never runs again. One byte changed in what was saved, nothing
   is resumed: the session ends, and the next boots the disk, whole. On a
   volume that is no dm-crypt device nothing is written, and the program ends
   for the other's start as with none.
@@ -1610,9 +1611,15 @@ def sleeps_for_anothers_room(image):
         expect(sh(c, a, "echo kept > kept")["status"] == 0, "the session writes a file")
         session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
 
-        def rest():
-            expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+        def rest(of=session):
+            expect(c.send(a, of, [waits], rests=True)[0] == 200, "the program waits")
 
+        # A second session, whose program started another that goes on by itself, writing the time, and has more to say
+        # than is read.
+        beats = ("setsid sh -c 'while :; do date +%s%N > beat && mv beat beats; sleep 0.02; done' > /dev/null 2>&1 & "
+                 "sleep 0.5; cat beats")
+        expect(sh(c, a, beats, "gone")["status"] == 0, "the second session's child writes")
+        rest(c.mcp(a, "probe", key="gone", home_id=row_of(a)).session)
         asked = stack.logs().count(GIVE_WAY_SAID)
         charged_at_reading(stack, uid, "the VM to be charged its reading")
         rest()
@@ -1620,11 +1627,17 @@ def sleeps_for_anothers_room(image):
         expect(b_boot != a_boot and list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and not ended(c, a, session)
                and stack.logs().count(GIVE_WAY_SAID) == asked,
                "another person's start has the room of a VM put to sleep for it, whose session lives", vmms(stack))
+        slept_ns = time.time_ns()
+        closed(c, a, "gone")
+        expect(uid not in vmms(stack).values(), "a session closed while its VM sleeps ends, and wakes nothing", vmms(stack))
         closed(c, b, "b")
         began = time.monotonic()
         expect(hog(c, a, 0, "k") == 64 * MIB and boot_id(c, a) == a_boot, "woken, it is where it was")
         print(f"put to sleep for another's start, it answered its next messages in {(time.monotonic() - began) * 1000:.0f} ms",
               flush=True)
+        beat = sh(c, a, "cat beats; sleep 1; cat beats")["stdout"].split()
+        expect(len(beat) == 2 and beat[0] == beat[1] and int(beat[0]) < slept_ns,
+               "nothing the closed session had started ran again", [beat, slept_ns])
 
         # A checkpoint someone wrote to: the session ends, and the next boots the disk.
         rest()

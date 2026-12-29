@@ -295,6 +295,10 @@ func TestRoleSpecValidation(t *testing.T) {
 		"a NUL in a value":      func(s *Spec) { s.Env = map[string]string{"A": "b\x00"} },
 		"no command":            func(s *Spec) { s.Argv = nil },
 		"root":                  func(s *Spec) { s.UID = 0 },
+		"a machine's device":    func(s *Spec) { s.Machine = "/var/lib/locus/guest/" + strings.Repeat("a", 64) + ".sqfs" },
+		"a person's disk":       func(s *Spec) { s.Disk = "/var/lib/locus/kept/" + strings.Repeat("b", 64) + ".img" },
+		"a folder to save in":   func(s *Spec) { s.Save = "/var/lib/ck/machines/10011-" + strings.Repeat("c", 32) },
+		"one to resume from":    func(s *Spec) { s.Resume = "/var/lib/ck/machines/10011-" + strings.Repeat("c", 32) },
 	} {
 		s := role
 		mutate(&s)

@@ -259,6 +259,9 @@ type machine struct {
 	// which end in the guest as it wakes.
 	checkpoint *checkpointed
 	owed       []*spawn
+	// owes says that a session released is owed so: while it sleeps, and as it
+	// wakes until its programs are about to go on.
+	owes bool
 	// handing stands while its VMM is ended for its sleep or another is
 	// started for its waking: until it closes no end of vm is the machine's.
 	// waking is told whether it is let have what it takes to run, and refused
@@ -552,7 +555,7 @@ func (s *server) machineLink(m *machine) (*guestLink, string) {
 		return nil, protocol.CodeUnavailable
 	}
 	l = &guestLink{s: s, m: m, ctl: c, waiters: map[string]chan []byte{}, spawns: map[string]*spawn{},
-		pending: map[string]*spawn{}, ended: make(chan struct{}), guestWait: guestWait, endWait: vmEndWait}
+		pending: map[string]*spawn{}, left: make(chan struct{}), ended: make(chan struct{}), guestWait: guestWait, endWait: vmEndWait}
 	c.Conn().Waits = func() bool { return s.awaitWhole(m) }
 	s.mu.Lock()
 	if m.ending {
@@ -1740,6 +1743,8 @@ type guestLink struct {
 	waiters map[string]chan []byte
 	pending map[string]*spawn
 	spawns  map[string]*spawn
+	// left closes, and another is made, as the guest says it released one.
+	left chan struct{}
 	// told are the lines tell has yet to write, the first one being written.
 	told    []func()
 	ended   chan struct{}
@@ -1930,8 +1935,10 @@ func (l *guestLink) dispatch(line []byte) bool {
 	var sp *spawn
 	if a.ID == "" && a.SpawnID != "" {
 		sp = l.spawns[a.SpawnID]
-		if a.Type == "released" {
+		if a.Type == "released" && sp != nil {
 			delete(l.spawns, a.SpawnID)
+			close(l.left)
+			l.left = make(chan struct{})
 		}
 	}
 	l.mu.Unlock()

@@ -126,7 +126,11 @@ func TestAGuestIsSeededByItsProofAlone(t *testing.T) {
 		}
 	}
 	err := seed(func(q RestAsk) any { return RestAnswer{Ask: q.Ask, ID: q.ID, Refused: "no\nsuch thing"} })
-	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "\n") {
+	if !errors.Is(err, ErrRefused) || errors.Is(err, ErrNoRest) || strings.Contains(err.Error(), "\n") {
 		t.Fatalf("a refusal: %v", err)
+	}
+	err = seed(func(q RestAsk) any { return RestAnswer{Ask: q.Ask, ID: q.ID, Refused: "no", None: true} })
+	if !errors.Is(err, ErrRefused) || !errors.Is(err, ErrNoRest) {
+		t.Fatalf("a refusal of a guest at no such rest: %v", err)
 	}
 }

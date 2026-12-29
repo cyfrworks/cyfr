@@ -372,6 +372,93 @@ func TestARestThatFailsIsTakenBack(t *testing.T) {
 	}
 }
 
+// What a rest that fails cannot take back it still holds, and says so: the next
+// ask that has everything go on takes it back, and only once all of it goes on
+// does the guest know of no such rest.
+func TestWhatARestCannotTakeBackIsHeldUntilItIs(t *testing.T) {
+	no := errors.New("no")
+	hold, stand := vm.AskHold, vm.AskStand
+	for name, c := range map[string]struct {
+		asks []string
+		// fails are what fails until the asks are answered.
+		fails map[string]error
+		// left is what a first go that fails too leaves to the next.
+		left []string
+	}{
+		"its disk, as it was to stand":     {[]string{hold, stand}, map[string]error{"relay stand": no, "disk false": no}, []string{"relay go", "disk false", "programs false"}},
+		"its programs, as they were held":  {[]string{hold}, map[string]error{"relay hold": no, "programs false": no}, []string{"relay go", "programs false"}},
+		"its relay, as its programs froze": {[]string{hold}, map[string]error{"programs true": no, "relay go": no}, []string{"relay go", "programs false"}},
+	} {
+		r, did := guestOf(c.fails)
+		var last vm.RestAnswer
+		for _, ask := range c.asks {
+			last = r.answer(vm.RestAsk{Ask: ask, ID: "r1"})
+		}
+		if last.Refused == "" {
+			t.Fatalf("%s: it was not refused", name)
+		}
+		for range 2 {
+			if a := r.answer(vm.RestAsk{Ask: vm.AskGo, ID: "r1"}); a.Refused == "" || a.None {
+				t.Fatalf("%s: failing again, it answers %+v", name, a)
+			}
+		}
+		clear(c.fails)
+		*did = nil
+		if a := r.answer(vm.RestAsk{Ask: vm.AskGo, ID: "r1"}); a.Refused != "" {
+			t.Fatalf("%s: it does not go on: %s", name, a.Refused)
+		}
+		if !slices.Equal(*did, c.left) {
+			t.Errorf("%s: it did %q, want %q", name, *did, c.left)
+		}
+		if a := r.answer(vm.RestAsk{Ask: vm.AskGo, ID: "r1"}); !a.None {
+			t.Errorf("%s: gone on, it still knows the rest: %+v", name, a)
+		}
+	}
+}
+
+// A stream the host has ended holds no one up while the others are held: what it
+// had for the host goes nowhere, its spawn's own end closes, however much was
+// waiting, and no connection is waited for or taken for it.
+func TestAStreamTheHostEndedHoldsNoOneUp(t *testing.T) {
+	ss := &streams{}
+	control, controlInside := hostSide(t)
+	_, keeper := socketPair(t)
+	go ss.carry("", controlInside, keeper)
+	_, inside := hostSide(t)
+	spawn, spawnInside := socketPair(t)
+	over := make(chan struct{})
+	go func() { ss.carry("tok", inside, spawnInside); close(over) }()
+	guestEventually(t, "both streams", func() bool { n := 0; ss.each(func(*stream) { n++ }); return n == 2 })
+	ask(t, ss, vm.RestAsk{Ask: vm.AskHold})
+	// As the spawn's relay: it writes all it has, far past any buffer, then ends.
+	wrote := make(chan struct{})
+	go func() { _, _ = spawn.Write(make([]byte, 8<<20)); _ = spawn.Close(); close(wrote) }()
+	ask(t, ss, vm.RestAsk{Ask: vm.AskStand})
+	select {
+	case <-wrote:
+		t.Fatal("held, the stream took it all, so the case proves nothing")
+	case <-time.After(50 * time.Millisecond): // nothing tells that it waits
+	}
+	_ = control.Close()
+	_, again := hostSide(t)
+	if !ss.again("", again) {
+		t.Fatal("its control connection was not made again")
+	}
+	ask(t, ss, vm.RestAsk{Ask: vm.AskTell, Over: []string{"tok", "", "none"}})
+	select {
+	case <-wrote:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the spawn's relay is still held up")
+	}
+	if !isOver(over, 10*time.Second) {
+		t.Fatal("the stream goes on")
+	}
+	if _, late := hostSide(t); ss.again("tok", late) {
+		t.Fatal("it takes another connection")
+	}
+	ask(t, ss, vm.RestAsk{Ask: vm.AskGo, Again: true})
+}
+
 // What is no seed, or not of this rest, seeds nothing.
 func TestWhatIsNoSeedIsRefused(t *testing.T) {
 	for name, spoil := range map[string]func(q *vm.RestAsk){

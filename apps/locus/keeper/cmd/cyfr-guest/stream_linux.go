@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"sync"
 	"time"
 
@@ -47,6 +48,8 @@ type stream struct {
 	// another was made since.
 	held, writing, standing, fresh bool
 	ended                          bool
+	// over says the host ended it while it stood: nothing more is carried.
+	over bool
 }
 
 func newStream(token string, host, local io.ReadWriteCloser) *stream {
@@ -120,7 +123,7 @@ func (s *stream) receive() {
 func (s *stream) after(old io.ReadWriteCloser) io.ReadWriteCloser {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for s.host == old && s.standing && !s.ended {
+	for s.host == old && s.standing && !s.ended && !s.over {
 		s.turn.Wait()
 	}
 	if s.host == old {
@@ -149,8 +152,11 @@ func (s *stream) write(b []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for len(b) > 0 {
-		for s.held {
+		for s.held && !s.over {
 			s.turn.Wait()
+		}
+		if s.over {
+			return net.ErrClosed
 		}
 		host := s.host
 		s.writing = true
@@ -203,7 +209,7 @@ func (s *stream) stand() {
 func (s *stream) again(host io.ReadWriteCloser) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.standing || s.ended {
+	if !s.standing || s.ended || s.over {
 		return false
 	}
 	// The last one's reader finds its end before it is closed, its
@@ -219,12 +225,24 @@ func (s *stream) again(host io.ReadWriteCloser) bool {
 	return true
 }
 
+// end ends the stream as the end of its host's connection would were it not
+// standing: what it holds for the host is let go, and its own end closed.
+func (s *stream) end() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.over = true
+	s.turn.Broadcast()
+	if c, ok := s.host.(*vsockConn); ok && !s.ended {
+		_ = unix.Shutdown(c.fd, unix.SHUT_RDWR)
+	}
+}
+
 // awaitAgain waits until deadline for a connection made in the last one's place,
 // and answers whether there is one, or none is needed.
 func (s *stream) awaitAgain(deadline time.Time) bool {
 	for {
 		s.mu.Lock()
-		there := !s.standing || s.fresh || s.ended
+		there := !s.standing || s.fresh || s.ended || s.over
 		s.mu.Unlock()
 		if there || !time.Now().Before(deadline) {
 			return there
@@ -329,8 +347,16 @@ func (ss *streams) answer(q vm.RestAsk) vm.RestAnswer {
 		ss.mu.Unlock()
 	case vm.AskTell:
 		ss.mu.Lock()
-		control := ss.all[""]
+		control, over := ss.all[""], make([]*stream, 0, len(q.Over))
+		for _, token := range q.Over {
+			if s := ss.all[token]; s != nil && token != "" {
+				over = append(over, s)
+			}
+		}
 		ss.mu.Unlock()
+		for _, s := range over {
+			s.end()
+		}
 		if control == nil || !control.awaitAgain(time.Now().Add(againWait)) {
 			a.Refused = "its control connection was not made again"
 			return a

@@ -30,9 +30,23 @@ const digesters = 4
 // zeros, by its number and its own sha256. A hole and zeros written are the
 // same bytes to whoever reads the file, so they are the same digest, and a disk
 // of 64 GiB costs what was written to it. With trim, chunks found all zeros are
-// given back to the volume, which changes nothing of what the file holds. It
-// ends with ctx's error once ctx has.
-func Digest(ctx context.Context, f *os.File, trim bool) (string, error) {
+// given back to the volume, which changes nothing of what the file holds. A file
+// of more than most bytes is refused before anything is held for it, and one
+// whose size changes meanwhile is no digest of anything. It ends with ctx's
+// error once ctx has.
+func Digest(ctx context.Context, f *os.File, most int64, trim bool) (string, error) {
+	return digestOf(ctx, f, most, trim)
+}
+
+// file is what a digest needs of an open one.
+type file interface {
+	io.ReaderAt
+	Stat() (os.FileInfo, error)
+	Fd() uintptr
+	Name() string
+}
+
+func digestOf(ctx context.Context, f file, most int64, trim bool) (string, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return "", err
@@ -41,6 +55,9 @@ func Digest(ctx context.Context, f *os.File, trim bool) (string, error) {
 		return "", fmt.Errorf("%s is no regular file", f.Name())
 	}
 	size := info.Size()
+	if size > most {
+		return "", fmt.Errorf("%s is %d bytes, more than the %d it may be", f.Name(), size, most)
+	}
 	chunks := (size + chunkBytes - 1) / chunkBytes
 	sums := make([][sha256.Size]byte, chunks)
 	held := make([]bool, chunks)
@@ -56,8 +73,10 @@ func Digest(ctx context.Context, f *os.File, trim bool) (string, error) {
 			for i := range next {
 				at := i * chunkBytes
 				n := min(chunkBytes, size-at)
-				if _, err := f.ReadAt(buf[:n], at); err != nil && !(errors.Is(err, io.EOF) && at+n == size) {
-					stop(fmt.Errorf("reading %s: %w", f.Name(), err))
+				// Less than was asked for is the file's end moved: what the
+				// buffer holds past it is another chunk's.
+				if read, err := f.ReadAt(buf[:n], at); err != nil || int64(read) != n {
+					stop(fmt.Errorf("reading %s: %d bytes of %d at %d: %w", f.Name(), read, n, at, err))
 					continue
 				}
 				if !bytes.Equal(buf[:n], zeros[:n]) {
@@ -98,6 +117,12 @@ func Digest(ctx context.Context, f *os.File, trim bool) (string, error) {
 	}
 	if err != nil {
 		return "", err
+	}
+	if info, err = f.Stat(); err != nil {
+		return "", err
+	}
+	if info.Size() != size {
+		return "", fmt.Errorf("%s was %d bytes and is %d", f.Name(), size, info.Size())
 	}
 	all := sha256.New()
 	_, _ = io.WriteString(all, "cyfr sparse file 1\n")

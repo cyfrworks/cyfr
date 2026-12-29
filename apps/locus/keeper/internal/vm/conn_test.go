@@ -42,9 +42,8 @@ func TestAConnectionGoesOnOverTheNext(t *testing.T) {
 	if err := c.Hold(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if in, out := c.Carried(); in != 3 || out != 5 {
-		t.Fatalf("it carried %d in and %d out", in, out)
-	}
+	// Its reader counts what it read after the guest's write of it ended.
+	carried(t, c, 3, 5)
 	c.Stand()
 	_ = guest.Close()
 	next, nextGuest := pipe(t)
@@ -69,6 +68,20 @@ func TestAConnectionGoesOnOverTheNext(t *testing.T) {
 	_ = nextGuest.Close()
 	if _, err := c.Read(make([]byte, 1)); err == nil {
 		t.Fatal("going on, the next one's end is not its own")
+	}
+}
+
+// carried waits until c says it read in bytes and wrote out.
+func carried(t *testing.T, c *Conn, in, out uint64) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		i, o := c.Carried()
+		if i == in && o == out {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("it carried %d in and %d out, want %d and %d", i, o, in, out)
+		}
 	}
 }
 
@@ -165,5 +178,51 @@ func TestAHoldAndAStandEnd(t *testing.T) {
 	next, _ := pipe(t)
 	if c.Again(next) || !c.Closed() {
 		t.Fatal("closed, it takes another")
+	}
+}
+
+// A line that waits for a machine at rest holds up no other: what wakes the
+// machine sends its own lines first, over the same connection, before the one
+// that waits is told that it may go.
+func TestALineThatWaitsForAMachineHoldsUpNoOther(t *testing.T) {
+	host, guest := pipe(t)
+	c := &Control{conn: NewConn(host)}
+	c.conn.Within = 5 * time.Second
+	waits, awake := make(chan struct{}), make(chan struct{})
+	c.conn.Waits = func() bool { close(waits); <-awake; return true }
+	if err := c.conn.Hold(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	signal := make(chan error, 1)
+	go func() { signal <- c.Send("signal") }()
+	<-waits
+	heard := make(chan string, 2)
+	go func() {
+		b := make([]byte, 64)
+		for {
+			n, err := guest.Read(b)
+			if err != nil {
+				return
+			}
+			heard <- string(b[:n])
+		}
+	}()
+	c.conn.GoOn()
+	release := make(chan error, 1)
+	go func() { release <- c.Send("release") }()
+	select {
+	case err := <-release:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("what wakes the machine waits for the line that waits for the machine")
+	}
+	close(awake)
+	if err := <-signal; err != nil {
+		t.Fatal(err)
+	}
+	if first, then := <-heard, <-heard; first != "\"release\"\n" || then != "\"signal\"\n" {
+		t.Fatalf("the guest heard %q, then %q", first, then)
 	}
 }

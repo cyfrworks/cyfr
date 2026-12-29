@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -261,8 +263,24 @@ func (f *fakeVM) restAnswer(q vm.RestAsk) vm.RestAnswer {
 		return a
 	}
 	if q.Ask != vm.AskHold && q.ID != r.id {
-		a.Refused = "that is no rest of this machine"
+		a.Refused, a.None = "that is no rest of this machine", true
 		return a
+	}
+	// made waits, as a guest does, until the host has made its connections of
+	// tokens again, and answers one it has not; r.mu is let go meanwhile.
+	made := func(tokens ...string) (missing string, ok bool) {
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			i := slices.IndexFunc(tokens, func(token string) bool { return !r.again[token] })
+			if i < 0 {
+				return "", true
+			}
+			if time.Now().After(deadline) {
+				return tokens[i], false
+			}
+			r.mu.Unlock()
+			time.Sleep(time.Millisecond)
+			r.mu.Lock()
+		}
 	}
 	switch q.Ask {
 	case vm.AskHold:
@@ -286,16 +304,23 @@ func (f *fakeVM) restAnswer(q vm.RestAsk) vm.RestAnswer {
 		a.Drawn = bytes.Repeat([]byte{byte(len(r.seeds))}, vm.SeedBytes)
 		a.Proof = vm.SeedProof(q.Entropy, q.ID, a.Drawn)
 	case vm.AskTell:
-		if r.told = r.stands && r.seeded && r.again[""]; !r.told {
+		for _, token := range q.Over {
+			delete(r.again, token)
+			f.mu.Lock()
+			if c := f.streams[token]; c != nil {
+				_ = c.Conn.Close()
+			}
+			f.mu.Unlock()
+		}
+		_, again := made("")
+		if r.told = r.stands && r.seeded && again; !r.told {
 			a.Refused = "it is not seeded, or its control connection was not made again"
 		}
 	case vm.AskGo:
 		if q.Again {
-			for token, made := range r.again {
-				if !made {
-					a.Refused = fmt.Sprintf("the connection of %q was not made again", token)
-					return a
-				}
+			if token, ok := made(slices.Collect(maps.Keys(r.again))...); !ok {
+				a.Refused = fmt.Sprintf("the connection of %q was not made again", token)
+				return a
 			}
 			if !r.told {
 				a.Refused = "a machine resumed is seeded, and its keeper told what goes on, before its programs do"

@@ -37,11 +37,13 @@ import (
 // tests replace.
 type rests struct {
 	mu sync.Mutex
-	// id is the rest under way, "" for none; stands that it is ready to be
+	// id is the rest under way, "" for none, which stays until everything it
+	// held goes on again. frozen says that the person's disk is, from its
+	// freezing until its thaw is known; stands that the machine is ready to be
 	// saved, seeded that it was seeded since, and tells that its disk and its
 	// keeper go on since that.
-	id                    string
-	stands, seeded, tells bool
+	id                            string
+	frozen, stands, seeded, tells bool
 	// relay asks the role's relay, and memory is the memory's connection.
 	relay  func(q vm.RestAsk) (vm.RestAnswer, error)
 	memory *memoryHost
@@ -97,6 +99,7 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		return a
 	}
 	if q.ID == "" || q.Ask != vm.AskHold && q.ID != r.id {
+		a.None = true
 		return refuse(errors.New("that is no rest of this machine"))
 	}
 	switch q.Ask {
@@ -104,15 +107,19 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		if r.id != "" {
 			return refuse(errors.New("the machine is at rest already"))
 		}
+		r.id, r.stands, r.seeded, r.tells = q.ID, false, false, false
 		err := r.freeze(true)
 		if err == nil {
 			_, err = r.relay(q)
 		}
 		if err != nil {
 			_, rerr := r.relay(vm.RestAsk{Ask: vm.AskGo, ID: q.ID})
-			return refuse(errors.Join(err, rerr, r.freeze(false)))
+			terr := r.freeze(false)
+			if rerr == nil && terr == nil {
+				r.id = ""
+			}
+			return refuse(errors.Join(err, rerr, terr))
 		}
-		r.id, r.stands, r.seeded, r.tells = q.ID, false, false, false
 	case vm.AskStreams:
 		got, err := r.relay(q)
 		if err != nil {
@@ -126,8 +133,9 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		if err := r.still(true); err != nil {
 			return refuse(err)
 		}
+		r.frozen = true
 		if _, err := r.relay(q); err != nil {
-			return refuse(errors.Join(err, r.still(false)))
+			return refuse(errors.Join(err, r.thaw()))
 		}
 		r.memory.stand()
 		r.stands = true
@@ -154,10 +162,10 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		a.Drawn, a.Proof = drawn, vm.SeedProof(q.Entropy, q.ID, drawn)
 		r.seeded = true
 	case vm.AskTell:
-		if !r.seeded || r.tells {
-			return refuse(errors.New("a machine resumed is seeded before its keeper goes on, once"))
+		if !r.seeded {
+			return refuse(errors.New("a machine resumed is seeded before its keeper goes on"))
 		}
-		if err := r.still(false); err != nil {
+		if err := r.thaw(); err != nil {
 			return refuse(err)
 		}
 		if _, err := r.relay(q); err != nil {
@@ -179,10 +187,8 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		if r.stands {
 			r.memory.goOn()
 		}
-		if r.stands && !r.tells {
-			if err := r.still(false); err != nil {
-				return refuse(err)
-			}
+		if err := r.thaw(); err != nil {
+			return refuse(err)
 		}
 		if err := r.freeze(false); err != nil {
 			return refuse(err)
@@ -192,6 +198,17 @@ func (r *rests) answer(q vm.RestAsk) vm.RestAnswer {
 		return refuse(errors.New("it is not asked that"))
 	}
 	return a
+}
+
+// thaw has the person's disk take writes again where it was frozen: one that
+// does not is frozen still, and thawed at the next ask that would have it go on.
+func (r *rests) thaw() error {
+	if !r.frozen {
+		return nil
+	}
+	err := r.still(false)
+	r.frozen = err != nil
+	return err
 }
 
 // networkOf is the address and gateway q gives.

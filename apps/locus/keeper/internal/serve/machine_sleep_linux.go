@@ -63,12 +63,14 @@ const (
 	// the reading of it and its disk whole for its manifest or against it.
 	writeWait = time.Minute
 	proveWait = 5 * time.Minute
-	// rejoinWait bounds what a guest that goes on is given: its seed and each of
-	// its connections.
-	rejoinWait = 30 * time.Second
 	// heldAgain is how often a release waits to know whether its VM sleeps.
 	heldAgain = 5 * time.Millisecond
 )
+
+// rejoinWait bounds what a guest that goes on is given: its seed, each of its
+// connections, and the end of every session released while it slept. A variable
+// its tests shorten.
+var rejoinWait = 30 * time.Second
 
 // checkpointed is the checkpoint of a VM asleep.
 type checkpointed struct {
@@ -121,10 +123,10 @@ type rester struct {
 	t    *tended
 	line *memoryLine
 	checkpointed
-	// asked says the guest was asked to hold its programs, stood that it stood
-	// ready to be saved, paused that its processors were stopped, and written
-	// that its state was asked to be written, which ends its connections.
-	asked, stood, paused, written bool
+	// asked says the guest was asked to hold its programs, held that it said it
+	// does, paused that its processors were stopped, and written that its state
+	// was asked to be written, which ends its connections.
+	asked, held, paused, written bool
 	// bytes is what the VM takes to run again.
 	bytes uint64
 }
@@ -151,7 +153,7 @@ func (s *server) restOf(t *tended, line *memoryLine) *rester {
 			r.streams[sp.token] = sp.stream
 		}
 	}
-	r.manifest = checkpoint.Manifest{Athanor: m.athanor, Sessions: m.roster(), GuestBoot: m.bootID, Machine: m.identity()}
+	r.manifest = checkpoint.Manifest{Athanor: m.athanor, Sessions: m.roster(), GuestBoot: m.bootID, Machine: s.identity(m)}
 	if m.whole == nil {
 		m.whole, m.drained = make(chan struct{}), false
 		s.ledger.Lend(m.entry, 0)
@@ -185,29 +187,37 @@ func (m *machine) roster() []checkpoint.Session {
 }
 
 // identity is what m runs as and on, as its checkpoint names it.
-func (m *machine) identity() checkpoint.Machine {
-	return checkpoint.Machine{Image: imageIdentity(), Host: hostIdentity(), VCPUs: m.booted.VCPUs, MemoryMiB: m.booted.MemoryMiB, BootMiB: m.booted.BootMiB}
+func (s *server) identity(m *machine) checkpoint.Machine {
+	return checkpoint.Machine{Image: s.image, Host: s.host, VCPUs: m.booted.VCPUs, MemoryMiB: m.booted.MemoryMiB, BootMiB: m.booted.BootMiB}
 }
 
-// imageIdentity is the image's own digest, which every file a VMM is started
-// from is under: its kernel, its programs and the VMM itself. hostIdentity is
-// what a saved machine can be resumed on: this kernel, on these processors.
-var (
-	imageIdentity = sync.OnceValue(func() string {
-		raw, _ := os.ReadFile(vm.DigestFile)
-		return string(raw)
-	})
-	hostIdentity = sync.OnceValue(func() string {
-		kernel, _ := os.ReadFile("/proc/version")
-		processors, _ := os.ReadFile("/proc/cpuinfo")
-		first, _, _ := strings.Cut(string(processors), "\n\n")
-		return string(kernel) + first
-	})
-)
+// identities is the image's own digest, which every file a VMM is started from
+// is under, its kernel, its programs and the VMM itself, and what a saved
+// machine can be resumed on: this kernel, on these processors. One that does not
+// read is an error, and a checkpoint is never bound to nothing. A variable its
+// tests, which run in no image, replace.
+var identities = func() (image, host string, err error) {
+	image, ierr := identity(vm.DigestFile)
+	kernel, kerr := identity("/proc/version")
+	processors, perr := identity("/proc/cpuinfo")
+	first, _, _ := strings.Cut(processors, "\n\n")
+	return image, kernel + "\n" + first, errors.Join(ierr, kerr, perr)
+}
+
+// identity is what the file at path says, which is never nothing.
+func identity(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	said := strings.TrimSpace(string(raw))
+	if err == nil && said == "" {
+		err = fmt.Errorf("%s says nothing", path)
+	}
+	return said, err
+}
 
 // openCheckpoints opens the checkpoint volume the keeper was given
 // (CheckpointEnv), where it gives the wall. Without one, or with one the kernel
-// is not found to encrypt, no VM is ever saved: one left alone runs on, and ends
+// is not found to encrypt, or where what a checkpoint is bound to does not read,
+// no VM is ever saved: one left alone runs on, and ends
 // once no session is left in it.
 func (s *server) openCheckpoints() {
 	if s.cfg.Checkpoints == "" {
@@ -217,6 +227,10 @@ func (s *server) openCheckpoints() {
 	store, err := checkpoint.Open(s.cfg.Checkpoints, s.boot, checkpoint.System)
 	if err != nil {
 		s.log.Error("a person's VM left alone keeps running, and nothing of it is written: %s: %v", CheckpointEnv, err)
+		return
+	}
+	if s.image, s.host, err = identities(); err != nil {
+		s.log.Error("a person's VM left alone keeps running, and nothing of it is written: this image and this machine are not known: %v", err)
 		return
 	}
 	s.checkpoints = store
@@ -237,10 +251,10 @@ func (r *rester) sleep() *memoryLine {
 	if !asleep {
 		if err != nil && !work {
 			s.log.Warn("a person's VM is not put to sleep, and runs on: %v", err)
-			// Until it has had work it is not tried again, and its programs
-			// are asked to end where their room is needed.
 			s.mu.Lock()
-			s.ledger.Sleeps(m.entry, false)
+			if !s.ledger.Called(m.entry) {
+				s.ledger.NotSlept(m.entry)
+			}
 			s.mu.Unlock()
 		}
 		r.discard()
@@ -294,7 +308,7 @@ func (r *rester) untilWork() (context.Context, func()) {
 // there on.
 func (r *rester) save(ctx context.Context) error {
 	s, g := r.s, r.t.vm
-	if err := s.checkpoints.Check(); err != nil {
+	if err := s.checkpoints.Check(r.folder); err != nil {
 		return err
 	}
 	if err := s.checkpoints.Room(r.bytes); err != nil {
@@ -315,6 +329,7 @@ func (r *rester) save(ctx context.Context) error {
 	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskHold, ID: r.rest}, deadline); err != nil {
 		return err
 	}
+	r.held = true
 	for {
 		a, err := rest.Ask(vm.RestAsk{Ask: vm.AskStreams, ID: r.rest}, deadline)
 		if err != nil {
@@ -341,7 +356,6 @@ func (r *rester) save(ctx context.Context) error {
 	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskStand, ID: r.rest}, time.Now().Add(quietWait)); err != nil {
 		return err
 	}
-	r.stood = true
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -481,6 +495,7 @@ func (r *rester) end() bool {
 	kept := r.checkpointed
 	m.vm, m.checkpoint = &sleeper{guestVM: g, ended: make(chan struct{})}, &kept
 	m.turn++
+	m.owes = true
 	s.admit(s.ledger.Slept(m.entry, r.bytes, now()))
 	return true
 }
@@ -517,9 +532,10 @@ func (r *rester) undo() error {
 			return err
 		}
 		defer rest.Close()
-		// One that never held its programs, or let them go on itself, says it
-		// knows of no such rest.
-		if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskGo, ID: r.rest}, deadline); err != nil && (r.stood || !errors.Is(err, vm.ErrRefused)) {
+		// One that never held its programs, or let all of them go on itself,
+		// knows of no such rest. Any other that does not say they go on may
+		// hold them for good.
+		if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskGo, ID: r.rest}, deadline); err != nil && (r.held || !errors.Is(err, vm.ErrNoRest)) {
 			return err
 		}
 	}
@@ -578,7 +594,7 @@ func (r *rester) resume() error {
 	old := m.vm.(*sleeper)
 	handed := make(chan struct{})
 	m.handing = handed
-	is := checkpoint.Manifest{Sequence: r.manifest.Sequence, Athanor: m.athanor, Sessions: m.roster(), GuestBoot: m.bootID, Machine: m.identity()}
+	is := checkpoint.Manifest{Sequence: r.manifest.Sequence, Athanor: m.athanor, Sessions: m.roster(), GuestBoot: m.bootID, Machine: s.identity(m)}
 	b := m.booted
 	s.mu.Unlock()
 	defer func() {
@@ -613,6 +629,7 @@ func (r *rester) resume() error {
 	if !lost {
 		m.vm, m.checkpoint = g, nil
 		m.turn++
+		s.ledger.Sleeps(m.entry, m.booted.Save != "")
 	}
 	s.mu.Unlock()
 	if lost {
@@ -687,8 +704,7 @@ func (r *rester) rejoin(g guestVM) error {
 	}
 	defer rest.Close()
 	s.mu.Lock()
-	network, bootID, holds, owed := m.network, m.bootID, guestMiB(m.entry.Room()), m.owed
-	m.owed = nil
+	network, bootID, holds := m.network, m.bootID, guestMiB(m.entry.Room())
 	s.mu.Unlock()
 	if err := rest.Seed(r.rest, network, time.Now(), deadline); err != nil {
 		return err
@@ -705,8 +721,13 @@ func (r *rester) rejoin(g guestVM) error {
 		_ = control.Close()
 		return errors.New("its control connection ended meanwhile")
 	}
+	var over []string
 	for token, c := range r.streams {
 		if token == "" {
+			continue
+		}
+		if c.Closed() {
+			over = append(over, token)
 			continue
 		}
 		conn, err := g.Dial(vm.AttachPort, time.Until(deadline))
@@ -717,8 +738,8 @@ func (r *rester) rejoin(g guestVM) error {
 			return fmt.Errorf("a session's streams: %w", err)
 		}
 		if !c.Again(conn) {
-			// It ended here while the VM slept, and ends there once it goes on.
-			defer conn.Close()
+			_ = conn.Close()
+			over = append(over, token)
 		}
 	}
 	r.line.close()
@@ -731,11 +752,11 @@ func (r *rester) rejoin(g guestVM) error {
 	if err := r.open(); err != nil {
 		return err
 	}
-	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskTell, ID: r.rest}, deadline); err != nil {
+	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskTell, ID: r.rest, Over: over}, deadline); err != nil {
 		return err
 	}
 	r.link.ctl.Conn().GoOn()
-	if err := r.release(owed, deadline); err != nil {
+	if err := r.release(rest, deadline); err != nil {
 		return err
 	}
 	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskGo, ID: r.rest, Again: true}, deadline); err != nil {
@@ -747,40 +768,82 @@ func (r *rester) rejoin(g guestVM) error {
 	return nil
 }
 
-// release has the guest end every one of owed, released while the VM slept, and
-// waits until it has: its programs are held still, so none of them runs again.
-func (r *rester) release(owed []*spawn, deadline time.Time) error {
-	for _, sp := range owed {
+// release has the guest end every session released while the VM slept or since,
+// and waits until it has released each: its programs, held still, are gone, every
+// one of its group, before any other goes on. Once none is left a release is the
+// guest's as at any time (releaseGuest).
+func (r *rester) release(rest *vm.Rest, deadline time.Time) error {
+	s, m, l := r.s, r.m, r.link
+	for {
+		s.mu.Lock()
+		owed := m.owed
+		m.owed = nil
+		m.owes = m.owes && len(owed) > 0
+		s.mu.Unlock()
+		if len(owed) == 0 {
+			return nil
+		}
+		// What the guest still holds for its streams goes nowhere, and holds
+		// its relay's end up no more.
+		over := make([]string, 0, len(owed))
+		for _, sp := range owed {
+			over = append(over, sp.token)
+		}
+		if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskTell, ID: r.rest, Over: over}, deadline); err != nil {
+			return err
+		}
 		var at int64
-		if err := r.link.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: sp.guest, GraceMs: &at}); err != nil {
-			return fmt.Errorf("a session's release: %w", err)
+		for _, sp := range owed {
+			if err := l.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: sp.guest, GraceMs: &at}); err != nil {
+				return fmt.Errorf("a session's release: %w", err)
+			}
+		}
+		for _, sp := range owed {
+			if err := l.awaitReleased(sp.guest, deadline); err != nil {
+				return fmt.Errorf("session %s, released while it slept: %w", sp.id, err)
+			}
 		}
 	}
-	for _, sp := range owed {
-		// The first the guest says of it is its exit, before its release.
+}
+
+// awaitReleased waits by deadline until the guest has said that it released its
+// spawn, its group empty and gone, now or before. Its exit says less: its leader
+// is gone, and what it started may not be.
+func (l *guestLink) awaitReleased(spawn string, deadline time.Time) error {
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	for {
+		l.mu.Lock()
+		_, there := l.spawns[spawn]
+		left := l.left
+		l.mu.Unlock()
+		if !there {
+			return nil
+		}
 		select {
-		case <-sp.guestEvents:
-		case <-r.link.ended:
-			return errors.New("its control connection ended as it released a session")
-		case <-time.After(time.Until(deadline)):
-			return fmt.Errorf("its guest did not end session %s, released while it slept", sp.id)
+		case <-left:
+		case <-l.ended:
+			return errors.New("the control connection ended before its guest released it")
+		case <-timer.C:
+			return errors.New("its guest did not release it in time")
 		}
 	}
-	return nil
 }
 
 // releaseGuest has sp's guest release it, by req, and answers true where its VM
-// sleeps: sp has ended then, none of its programs running, and it is released
-// in the guest as that wakes.
+// sleeps or is about to go on: sp has ended then, none of its programs running,
+// and is released in the guest before any program there goes on.
 func (s *server) releaseGuest(l *guestLink, sp *spawn, req protocol.Request) bool {
 	m := sp.machine
 	for {
 		s.mu.Lock()
-		_, asleep := m.vm.(*sleeper)
-		if asleep && m.handing == nil && m.waking == nil {
+		if m.owes {
 			m.owed = append(m.owed, sp)
+			stream := sp.stream
 			s.mu.Unlock()
-			sp.unheld()
+			if stream != nil {
+				_ = stream.Close()
+			}
 			s.log.Info("spawn %s: ended while its person's VM sleeps, which it is released in as that wakes", sp.id)
 			// Its exit goes before its release, which follows at once.
 			killed := unix.SignalName(unix.SIGKILL)
@@ -788,10 +851,8 @@ func (s *server) releaseGuest(l *guestLink, sp *spawn, req protocol.Request) boo
 			sp.gone(nil)
 			return true
 		}
-		if !asleep {
-			// On its way to sleep it goes on as it was.
-			s.ledger.Stir(m.entry, now())
-		}
+		// On its way to sleep it goes on as it was.
+		s.ledger.Stir(m.entry, now())
 		s.mu.Unlock()
 		err := l.ctl.Offer(req)
 		if err == nil {

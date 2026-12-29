@@ -76,6 +76,9 @@ func (s *server) endMachines() {
 	type ending struct {
 		g     guestVM
 		asked bool
+		// gone closes at the end of one whose VMM is ended or begun for its
+		// sleep or its waking, which its VMM's end is not; nil for any other.
+		gone chan struct{}
 	}
 	var all []ending
 	s.mu.Lock()
@@ -85,6 +88,13 @@ func (s *server) endMachines() {
 		// person's entry again once that one went unbooted (forgetUnbooted).
 		for _, m := range []*machine{last, last.prev} {
 			if m == nil || m.vm == nil {
+				continue
+			}
+			if m.handing != nil {
+				// It neither sleeps nor runs on: what is under way finds
+				// that its end has begun (rester).
+				m.ending = true
+				all = append(all, ending{g: m.vm, gone: m.gone})
 				continue
 			}
 			select {
@@ -106,6 +116,15 @@ func (s *server) endMachines() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if e.gone != nil {
+				e.g.Kill()
+				select {
+				case <-e.gone:
+				case <-time.After(within):
+					s.log.Warn("a person's VM on its way to or from its sleep had not ended within %s", within)
+				}
+				return
+			}
 			if e.asked {
 				s.log.Info("a person's VM ends: the keeper ends")
 				if how := e.g.End(within); how != vm.EndAcknowledged {

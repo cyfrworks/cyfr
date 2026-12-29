@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -139,7 +141,7 @@ func fileOf(t *testing.T, size int64, at map[int64]string) *os.File {
 
 func sum(t *testing.T, f *os.File, trim bool) string {
 	t.Helper()
-	d, err := Digest(context.Background(), f, trim)
+	d, err := Digest(context.Background(), f, 1<<40, trim)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +198,7 @@ func TestADigestIsOfWhatAFileReadsAs(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Digest(ctx, zeros, false); !errors.Is(err, context.Canceled) {
+	if _, err := Digest(ctx, zeros, 1<<40, false); !errors.Is(err, context.Canceled) {
 		t.Errorf("past its context's end: %v", err)
 	}
 }
@@ -456,5 +458,184 @@ func TestAFolderIsRemovedByAUIDThatMayNotListItsParent(t *testing.T) {
 	}
 	if err := s.Remove(folder); err != nil {
 		t.Fatalf("removed twice: %v", err)
+	}
+}
+
+// changing is a file whose size becomes to as it is first read.
+type changing struct {
+	*os.File
+	to   int64
+	once sync.Once
+}
+
+func (c *changing) ReadAt(b []byte, at int64) (int, error) {
+	c.once.Do(func() { _ = c.Truncate(c.to) })
+	return c.File.ReadAt(b, at)
+}
+
+// A file that is shorter by the time it is read, or longer once it was, is no
+// digest: what a buffer held of another chunk is never taken for its end.
+func TestAFileThatChangesItsSizeHasNoDigest(t *testing.T) {
+	full := strings.Repeat("x", 3*chunkBytes+100)
+	for name, to := range map[string]int64{"cut in its last chunk": 3*chunkBytes + 50, "cut to nothing": 0, "grown": 4 * chunkBytes} {
+		f := &changing{File: fileOf(t, int64(len(full)), map[int64]string{0: full}), to: to}
+		if got, err := digestOf(context.Background(), f, 1<<40, false); err == nil {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+// A file larger than it may be is refused before anything is held for it.
+func TestAFileLargerThanItMayBeIsRefused(t *testing.T) {
+	huge := fileOf(t, 1<<42, nil)
+	if _, err := Digest(context.Background(), huge, 1<<42-1, false); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Fatalf("one byte too large: %v", err)
+	}
+	for name, spoil := range map[string]struct {
+		path func(folder, image string) string
+		size int64
+	}{
+		"its memory": {func(folder, _ string) string { return Memory(folder) }, 4096<<20 + 1},
+		"its state":  {func(folder, _ string) string { return State(folder) }, maxStateBytes + 1},
+		"its disk":   {func(_, image string) string { return image }, home.ImageBytes + 1},
+	} {
+		s, _ := taken(t, t.TempDir())
+		folder, image, m := made(t, s)
+		if err := os.Truncate(spoil.path(folder, image), spoil.size); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Publish(context.Background(), m, folder, image, os.Getuid()); err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A device mounted below the volume is not the volume: a store with one at a
+// folder of its own, or at a machine's, is not opened, gives no folder, and
+// neither publishes nor verifies.
+func TestWhatIsMountedBelowTheVolumeIsNotTheVolume(t *testing.T) {
+	root := t.TempDir()
+	below := map[string]bool{}
+	h := host(t, "31 20 252:3 / "+root+" rw - ext4 /dev/x rw\n", unix.Mkdev(252, 3), map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-ck"}})
+	h.Device = func(path string) (uint64, error) {
+		if below[filepath.Base(path)] || below["a machine's"] && filepath.Base(filepath.Dir(path)) == machinesDir {
+			return unix.Mkdev(8, 1), nil
+		}
+		return unix.Mkdev(252, 3), nil
+	}
+	for _, name := range []string{machinesDir, manifestsDir} {
+		below = map[string]bool{name: true}
+		if _, err := Open(root, "boot-1", h); !errors.Is(err, ErrNotEncrypted) || !strings.Contains(err.Error(), name) {
+			t.Fatalf("with a disk at %s: %v", name, err)
+		}
+	}
+	below = nil
+	s, err := Open(root, "boot-1", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, image, m := made(t, s)
+	ctx, uid := context.Background(), os.Getuid()
+	if m, err = s.Publish(ctx, m, folder, image, uid); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{machinesDir, manifestsDir, "a machine's"} {
+		below = map[string]bool{name: true}
+		if _, err := s.Folder(uid); !errors.Is(err, ErrNotEncrypted) {
+			t.Errorf("%s: it gives a folder: %v", name, err)
+		}
+		next := m
+		next.Sequence++
+		if _, err := s.Publish(ctx, next, folder, image, uid); !errors.Is(err, ErrNotEncrypted) {
+			t.Errorf("%s: it publishes: %v", name, err)
+		}
+		if _, err := s.Verify(ctx, m, folder, image, uid); !errors.Is(err, ErrNotEncrypted) {
+			t.Errorf("%s: it verifies: %v", name, err)
+		}
+	}
+	below = nil
+	if left, _ := os.ReadDir(filepath.Join(root, machinesDir)); len(left) != 1 {
+		t.Fatalf("a refused folder stays: %v", left)
+	}
+	if _, err := s.Verify(ctx, m, folder, image, uid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whatever a VMM leaves goes with its folder, and nothing else does: a link is
+// removed and not followed, a file is no folder, and folders closed to their own
+// uid, or nested past any path, are opened and emptied. A store opens past it.
+func TestWhatAVMMLeavesIsRemovedAndNothingElse(t *testing.T) {
+	root := t.TempDir()
+	s, _ := taken(t, root)
+	folder, _, _ := made(t, s)
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.MkdirAll(filepath.Join(other, "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	machines := filepath.Join(root, machinesDir)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Symlink(other, filepath.Join(machines, "link")))
+	must(os.Symlink(filepath.Join(root, "nowhere"), filepath.Join(machines, "dangling")))
+	must(os.WriteFile(filepath.Join(machines, "file"), []byte("x"), 0o600))
+	must(os.Symlink(other, filepath.Join(folder, "link")))
+	for name, mode := range map[string]os.FileMode{"read only": 0o500, "closed": 0} {
+		dir := filepath.Join(folder, name)
+		must(os.MkdirAll(filepath.Join(dir, "below"), 0o700))
+		must(os.WriteFile(filepath.Join(dir, "below", "f"), nil, 0o400))
+		must(os.Chmod(filepath.Join(dir, "below"), mode))
+		must(os.Chmod(dir, mode))
+	}
+	deep := folder
+	for range 40 {
+		deep = filepath.Join(deep, "deeper")
+	}
+	must(os.MkdirAll(deep, 0o700))
+	if _, err := Open(root, "boot-2", s.host); err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+	if left, _ := os.ReadDir(machines); len(left) != 0 {
+		t.Fatalf("it left %v", left)
+	}
+	if _, err := os.Stat(filepath.Join(other, "kept")); err != nil {
+		t.Fatalf("what a link led to is gone: %v", err)
+	}
+}
+
+// A pipe where a file is to be is refused and waited for by no one.
+func TestAPipeInAFilesPlaceIsRefusedAtOnce(t *testing.T) {
+	ctx, uid := context.Background(), os.Getuid()
+	for _, name := range []string{memoryFile, stateFile, "the disk", manifestFile} {
+		s, _ := taken(t, t.TempDir())
+		folder, image, m := made(t, s)
+		m, err := s.Publish(ctx, m, folder, image, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(folder, name)
+		switch name {
+		case "the disk":
+			path = image
+		case manifestFile:
+			path = filepath.Join(s.manifestDir(home.Person(m.Athanor), m.Sequence), manifestFile)
+		}
+		if err := errors.Join(os.Remove(path), unix.Mkfifo(path, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := s.Verify(ctx, m, folder, image, uid); done <- err }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: a pipe verifies", name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: a pipe is waited for", name)
+		}
 	}
 }

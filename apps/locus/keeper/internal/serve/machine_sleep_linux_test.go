@@ -60,9 +60,10 @@ func newSleepKeeper(t *testing.T, uuid string) *sleepKeeper {
 	if err := os.WriteFile(mounts, fmt.Appendf(nil, "31 20 252:3 / %s rw - ext4 /dev/dm-3 rw\n", k.volume), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	saved := checkpoint.System
+	saved, known := checkpoint.System, identities
+	identities = func() (string, string, error) { return "an image", "a host", nil }
 	checkpoint.System = checkpoint.Host{Mounts: mounts, Blocks: sys, Device: func(string) (uint64, error) { return unix.Mkdev(252, 3), nil }}
-	t.Cleanup(func() { checkpoint.System = saved })
+	t.Cleanup(func() { checkpoint.System, identities = saved, known })
 	k.s.cfg.Checkpoints = k.volume
 	k.s.openCheckpoints()
 	return k
@@ -400,7 +401,7 @@ func TestAVMThatIsNotSavedRunsOn(t *testing.T) {
 // A checkpoint that is not what was saved, or that is spent, is never given to a
 // VMM: the VM ends, and every session in it with an exit and a release, why
 // being said; and the person's next session boots their disk.
-func TestACheckpointThatIsNotWhatWasSavedEndsTheVM(t *testing.T) {
+func TestASpoiledCheckpointEndsTheVM(t *testing.T) {
 	flip := func(path string) func(*testing.T, *sleepKeeper, *fakeVM) {
 		return func(t *testing.T, k *sleepKeeper, f *fakeVM) {
 			at := path
@@ -832,5 +833,289 @@ func TestAnotherDiskAtTheImagesPathBootsNoVM(t *testing.T) {
 	k.session(t, "3", "ath_a", "vlt_a1", nil)
 	if sequence, resumable := k.record(t, "ath_a"); sequence != 4 || resumable {
 		t.Fatalf("booted, its record says checkpoint %d, resumable %t", sequence, resumable)
+	}
+}
+
+// releasesAsleep has two sessions of ath_a's asleep and the second released
+// meanwhile, and answers its spawn id and the first's streams.
+func (k *sleepKeeper) releasesAsleep(t *testing.T) (first string, conn net.Conn) {
+	t.Helper()
+	_, conn = k.waits(t, "ath_a")
+	id2, _ := k.session(t, "2", "ath_a", "vlt_ath_a1", nil)
+	k.settled(t, 900*mib)
+	k.rests("p-2", true)
+	k.sleeps(t, "ath_a")
+	k.release(t, id2)
+	k.expect(t, "released")
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	for _, sp := range k.s.vms["ath_a"].sessions {
+		first = sp.id
+	}
+	return first, conn
+}
+
+func (k *vmKeeper) release(t *testing.T, id string) {
+	t.Helper()
+	ms := int64(5000)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+}
+
+// A VM that cannot be saved when another's start needs its room, though it was
+// left alone for a moment only, is tried once: its program is asked to end, and
+// the start has its place.
+func TestAVMThatCannotBeSavedGivesItsRoomByItsProgram(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	k.s.ledger = admission.New(2048*mib, false)
+	f, _ := k.waits(t, "ath_a")
+	k.settled(t, 1800*mib)
+	k.rests("p-s-ath_a", false)
+	k.rests("p-s-ath_a", true)
+	f.set(func(f *fakeVM) {
+		f.on = func(what string) error {
+			if what == "rest hold" {
+				return errors.New("no")
+			}
+			return nil
+		}
+	})
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-b", Kind: "program", Athanor: "ath_b", Subject: "mcp_b"})
+	k.said(t, "is not put to sleep, and runs on")
+	k.s.admitTick()
+	if m := k.next(t); m["type"] != "give_way" || m["place"] != "p-s-ath_a" {
+		t.Fatalf("the keeper said %v", m)
+	}
+	for range 5 {
+		k.s.admitTick()
+		time.Sleep(20 * time.Millisecond) // sleep-ok: nothing tells that it is not tried again
+	}
+	if n := strings.Count(k.log.String(), "not put to sleep"); n != 1 {
+		t.Fatalf("it was tried %d times", n)
+	}
+	k.s.mu.Lock()
+	var id string
+	for _, sp := range k.s.vms["ath_a"].sessions {
+		id = sp.id
+	}
+	k.s.mu.Unlock()
+	k.release(t, id)
+	k.expect(t, "released")
+	k.s.admitTick()
+	if m := k.expect(t, "placed"); m["id"] != "p-b" {
+		t.Fatalf("placed was %v", m)
+	}
+}
+
+// A guest that held its programs and does not say that they go on may hold them
+// for good: its VM ends, and its sessions with it. One that knows of no such rest
+// holds nothing, and runs on.
+func TestAVMWhoseRestIsNotKnownToBeOverEnds(t *testing.T) {
+	for _, at := range []string{"rest streams", "rest stand"} {
+		t.Run(at, func(t *testing.T) {
+			k := newSleepKeeper(t, encrypted)
+			f, _ := k.waits(t, "ath_a")
+			f.set(func(f *fakeVM) {
+				f.on = func(what string) error {
+					if what == at || what == "rest go" {
+						return errors.New("no")
+					}
+					return nil
+				}
+			})
+			moveClock(t, admission.SleepAfter)
+			k.s.admitTick()
+			if m := k.expect(t, "exited"); m["signal"] != "SIGKILL" {
+				t.Fatalf("its session exited %v", m)
+			}
+			k.expect(t, "released")
+			k.said(t, "does not run on where it was not put to sleep")
+			if !f.ended() {
+				t.Fatal("its VMM runs on")
+			}
+		})
+	}
+}
+
+// The exit of a session released while its VM slept is not its release: what it
+// started may live on. No program goes on before the guest has said that the
+// session is released, and a guest that never does ends with every session in it.
+func TestNoProgramGoesOnBeforeAReleaseIsWhole(t *testing.T) {
+	for _, whole := range []bool{true, false} {
+		t.Run(fmt.Sprint(whole), func(t *testing.T) {
+			saved := rejoinWait
+			t.Cleanup(func() { rejoinWait = saved })
+			k := newSleepKeeper(t, encrypted)
+			_, conn := k.releasesAsleep(t)
+			if !whole {
+				rejoinWait = 2 * time.Second
+			}
+			exited, end := make(chan struct{}), make(chan struct{})
+			k.guest.mu.Lock()
+			k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
+				if req["type"] != protocol.TypeRelease || req["grace_ms"] != float64(0) {
+					return nil, false
+				}
+				id := req["spawn_id"].(string)
+				if whole {
+					go func() {
+						<-end
+						f.says1(t, protocol.NewReleased(id))
+					}()
+				}
+				close(exited)
+				code := 0
+				return []any{protocol.NewExited(id, &code, nil, nil)}, true
+			}
+			k.guest.mu.Unlock()
+			go func() { _, _ = conn.Write([]byte("work")) }()
+			<-exited
+			time.Sleep(100 * time.Millisecond) // sleep-ok: nothing tells that it does not go on
+			g := k.guest.booted()[1]
+			if slices.Contains(g.steps(), "rest go again") {
+				t.Fatal("its programs go on with a session's exit alone")
+			}
+			close(end)
+			if !whole {
+				if m := k.expect(t, "exited"); m["signal"] != "SIGKILL" {
+					t.Fatalf("the other session exited %v", m)
+				}
+				k.said(t, "did not release it in time")
+				if slices.Contains(g.steps(), "rest go again") || len(k.guest.input) > 0 {
+					t.Fatalf("its programs went on: %q", g.steps())
+				}
+				return
+			}
+			select {
+			case <-k.guest.input:
+			case <-time.After(20 * time.Second):
+				t.Fatalf("the work never came:\n%s", k.log)
+			}
+		})
+	}
+}
+
+// says1 has the guest's keeper say v on its control connection.
+func (f *fakeVM) says1(t *testing.T, v any) {
+	f.mu.Lock()
+	c := f.streams[""]
+	f.mu.Unlock()
+	line, _ := json.Marshal(v)
+	if _, err := c.Write(append(line, '\n')); err != nil {
+		t.Errorf("the guest's word: %v", err)
+	}
+}
+
+// A session released as its VM wakes, before any program goes on, is released in
+// the guest before any does.
+func TestASessionReleasedAsItsVMWakesIsReleasedFirst(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	f, conn := k.waits(t, "ath_a")
+	id2, _ := k.session(t, "2", "ath_a", "vlt_ath_a1", nil)
+	k.settled(t, 900*mib)
+	k.rests("p-2", true)
+	k.sleeps(t, "ath_a")
+	f.set(func(f *fakeVM) {
+		f.on = func(what string) error {
+			if what == "rest seed" {
+				k.release(t, id2)
+				vmEventually(t, "the release to be owed", func() bool {
+					k.s.mu.Lock()
+					defer k.s.mu.Unlock()
+					return len(k.s.vms["ath_a"].owed) == 1
+				})
+			}
+			return nil
+		}
+	})
+	before := make(chan []string, 1)
+	k.guest.mu.Lock()
+	k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] == protocol.TypeRelease {
+			before <- f.steps()
+		}
+		return nil, false
+	}
+	k.guest.mu.Unlock()
+	k.reaches(t, conn, "work")
+	if steps := <-before; slices.Contains(steps, "rest go again") {
+		t.Fatalf("it was released after the programs went on: %q", steps)
+	}
+	if m := k.expect(t, "exited"); m["spawn_id"] != id2 {
+		t.Fatalf("exited was %v", m)
+	}
+}
+
+// A signal to one session wakes its VM though another was released meanwhile:
+// the line that waits for the VM does not hold up the release that wakes it.
+func TestASignalWakesAVMThatOwesARelease(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	first, conn := k.releasesAsleep(t)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeSignal, SpawnID: first, Sig: "SIGINT"})
+	vmEventually(t, "the signal to reach the guest", func() bool { return slices.Contains(k.guest.requests(), protocol.TypeSignal) })
+	if types := k.guest.requests(); slices.Index(types, protocol.TypeRelease) > slices.Index(types, protocol.TypeSignal) {
+		t.Fatalf("the guest read %q", types)
+	}
+	k.reaches(t, conn, "work")
+}
+
+// A keeper that cannot tell its image or its machine binds no checkpoint to
+// nothing: it saves none.
+func TestAKeeperThatDoesNotKnowItsImageSavesNothing(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	known := identities
+	identities = func() (string, string, error) { return "", "a host", errors.New("no digest") }
+	t.Cleanup(func() { identities = known })
+	k.s.checkpoints = nil
+	k.s.openCheckpoints()
+	if k.s.checkpoints != nil {
+		t.Fatal("it saves VMs of an image it does not know")
+	}
+	k.said(t, "are not known: no digest")
+	identities = known
+	path := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(path, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := identity(path); err == nil {
+		t.Fatalf("an empty one is %q", said)
+	}
+	if said, err := identity("/proc/version"); err != nil || said == "" {
+		t.Fatalf("this machine's kernel is %q, %v", said, err)
+	}
+}
+
+// The keeper's end finds a VM whose VMM has just been ended for its sleep, and
+// ends it: it never sleeps, and leaves nothing.
+func TestTheKeepersEndFindsAVMOnItsWayToSleep(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	f, _ := k.waits(t, "ath_a")
+	ended, once := make(chan struct{}), false
+	k.guard.mu.Lock()
+	k.guard.beforeClear = func(string) {
+		if once {
+			return
+		}
+		once = true
+		if !f.ended() {
+			t.Error("its VMM still runs, so the case proves nothing")
+		}
+		go func() { k.s.endMachines(); close(ended) }()
+		vmEventually(t, "its end to have begun", func() bool {
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			return k.s.vms["ath_a"].ending
+		})
+	}
+	k.guard.mu.Unlock()
+	moveClock(t, admission.SleepAfter)
+	k.s.admitTick()
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the keeper's end waits on:\n%s", k.log)
+	}
+	vmEventually(t, "its release", func() bool { return k.machineOfAthanor("ath_a") == nil })
+	if strings.Contains(k.log.String(), "a person's VM sleeps") || len(k.onVolume(t)) != 0 {
+		t.Fatalf("it slept, or the volume holds %q:\n%s", k.onVolume(t), k.log)
 	}
 }

@@ -363,7 +363,8 @@ const (
 	AskSeed = "seed"
 	// AskTell, after a seed, has the person's disk take writes and the guest's
 	// keeper speak with the host again, the programs held still: one the host
-	// has it end now never runs again.
+	// has it end now never runs again. It ends the streams it names (Over), and
+	// may be asked again for more of them.
 	AskTell = "tell"
 	// AskGo has everything go on, once every connection is made again. Asked
 	// before the machine was saved it takes back what was asked of it.
@@ -391,13 +392,19 @@ type RestAsk struct {
 	Now     int64  `json:"now,omitempty"`
 	Inner   string `json:"inner,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
+	// Over are, of AskTell, the tokens of the streams the host has ended: no
+	// connection comes for one, and what it still holds is let go, so whoever
+	// writes to it is not held up by it.
+	Over []string `json:"over,omitempty"`
 }
 
 type RestAnswer struct {
 	Ask string `json:"ask"`
 	ID  string `json:"id"`
-	// Refused says why the guest did not, "" where it did.
+	// Refused says why the guest did not, "" where it did, and None that it
+	// refused because it knows of no rest ID: nothing of it is held for one.
 	Refused string `json:"refused,omitempty"`
+	None    bool   `json:"none,omitempty"`
 	// Streams are what its connections carried (AskStreams), and Proof and
 	// Drawn what shows that it was seeded (AskSeed).
 	Streams []Stream `json:"streams,omitempty"`

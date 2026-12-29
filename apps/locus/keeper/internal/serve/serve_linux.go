@@ -1004,6 +1004,8 @@ type server struct {
 	// checkpoints is where a VM left alone is saved and its VMM ended
 	// (machine_sleep_linux.go), nil for a keeper that saves none.
 	checkpoints *checkpoint.Store
+	// image and host are what a VM is saved of and on (openCheckpoints).
+	image, host string
 
 	// boot is this start's id, 16 random bytes in hex, minted at the start
 	// and of nothing else: every report carries it, its counters' revs

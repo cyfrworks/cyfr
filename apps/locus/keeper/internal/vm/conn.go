@@ -79,13 +79,17 @@ func (c *Conn) Offer(b []byte) error {
 	return err
 }
 
-func (c *Conn) write(b []byte, wait bool) (int, error) {
+// Await waits as a write does until nothing holds the connection, and answers
+// ErrHeld where it is to stay held. It may be held again by the time it answers.
+func (c *Conn) Await() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.await()
+}
+
+// await is Await with c.mu held, which it lets go while it waits.
+func (c *Conn) await() error {
 	for c.held && !c.closed {
-		if !wait {
-			return 0, ErrHeld
-		}
 		if c.Waits == nil {
 			c.turn.Wait()
 			continue
@@ -94,11 +98,27 @@ func (c *Conn) write(b []byte, wait bool) (int, error) {
 		goes := c.Waits()
 		c.mu.Lock()
 		if !goes {
-			return 0, ErrHeld
+			return ErrHeld
 		}
 	}
 	if c.closed {
+		return net.ErrClosed
+	}
+	return nil
+}
+
+func (c *Conn) write(b []byte, wait bool) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case wait:
+		if err := c.await(); err != nil {
+			return 0, err
+		}
+	case c.closed:
 		return 0, net.ErrClosed
+	case c.held:
+		return 0, ErrHeld
 	}
 	conn := c.conn
 	c.writing = true

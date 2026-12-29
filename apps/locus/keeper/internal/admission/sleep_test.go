@@ -65,6 +65,35 @@ func TestAVMThatMaySleepGivesWayWhole(t *testing.T) {
 	}
 }
 
+// A VM that was not put to sleep when it was to be has its programs asked to end
+// for another's start, whatever its guest or its balloon stirs, until work comes
+// to it: a program at work, a start or a folder's operation.
+func TestAVMNotPutToSleepIsNotTriedAgainBeforeItHasWork(t *testing.T) {
+	for name, work := range map[string]func(l *Ledger, m, waits *Entry){
+		"its program at work": func(l *Ledger, _, waits *Entry) { l.Rest(waits, false, at(40)); l.Rest(waits, true, at(41)) },
+		"a folder's":          func(l *Ledger, m, _ *Entry) { l.Hold(m, at(40)); l.LetGo(m, at(41)) },
+		"a line":              func(l *Ledger, m, _ *Entry) { l.Comes(m, at(40)) },
+	} {
+		l := New(2048*mib, false)
+		m, waits := resting(t, l, "ath_a", 5, 1900*mib)
+		l.Sleeps(m, true)
+		start := session("ath_b", "q1")
+		gaveWay(t, l.Place(start, at(6)), m)
+		l.NotSlept(m)
+		l.Stir(m, at(7))
+		if l.MaySleep(m, at(7)) || l.MaySleep(m, at(5+2*SleepAfter.Seconds())) {
+			t.Fatalf("%s: it is tried again with no work come to it", name)
+		}
+		l.Read(m, 1900*mib, false, 0, at(7.5))
+		gaveWay(t, l.Tick(at(8)), waits)
+		l.Drop(start, at(9))
+		work(l, m, waits)
+		if !l.MaySleep(m, at(41+SleepAfter.Seconds())) {
+			t.Fatalf("%s: it is never tried again", name)
+		}
+	}
+}
+
 // A VM asleep waits for all it takes to run before it runs, in its turn among
 // the starts, though work came to it; it holds that from then on, and is
 // refused at a start's wait where there is none.

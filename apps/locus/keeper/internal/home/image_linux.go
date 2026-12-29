@@ -124,11 +124,19 @@ var ErrNoIncarnation = errors.New("the image's filesystem has no uuid")
 func ImageIncarnation(path string, uid int) (string, error) {
 	var block [uuidAt + 16]byte
 	err := AsFileIDs(uid, uid, func() error {
-		f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+		// What stands there may be a pipe, whose open would wait.
+		f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return ErrNotImage
+		}
 		_, err = f.ReadAt(block[:], superblockAt)
 		return err
 	})
