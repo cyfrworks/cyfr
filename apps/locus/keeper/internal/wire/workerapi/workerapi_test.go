@@ -51,7 +51,7 @@ func load(t *testing.T) vectors {
 	t.Helper()
 	var v vectors
 	wiretest.Load(t, "worker_api.json", &v)
-	if v.Version != 4 {
+	if v.Version != 5 {
 		t.Fatalf("the vector file's version %d", v.Version)
 	}
 	return v

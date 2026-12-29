@@ -3,8 +3,10 @@
 
 //! How a runner signs and seals its host calls (`Prima.MacEnvelope`,
 //! `Prima.WorkerAuth`), under the two keys of the attempt it runs, which
-//! its service opened and handed it on the control channel. A runner holds
-//! no other key: it derives nothing, and verifies nothing CYFR signed.
+//! its service opened and handed it on the control channel. CYFR holds both
+//! too: what it may not read is sealed to a key pair of the runner's own
+//! (`crate::recipient`). A runner holds no other key: it derives nothing, and
+//! verifies nothing CYFR signed.
 //!
 //! - A host call's header is `v1 kind=call`, then each field of the call
 //!   as `name=value` in the envelope's order, the body's hex SHA-256 as
@@ -206,7 +208,7 @@ impl Direction {
 impl CallFields {
     /// Each field's value as the header and the canonical string write it,
     /// in the envelope's order.
-    fn values(&self) -> Result<[String; 11], InvalidField> {
+    pub(crate) fn values(&self) -> Result<[String; 11], InvalidField> {
         let a = &self.attempt;
         let strings = [
             (0, &a.athanor_id),

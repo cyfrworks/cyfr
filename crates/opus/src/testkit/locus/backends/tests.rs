@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use prima::Secret;
 use prima::locus::pool::Held;
+use prima::locus::recipient::Vouched;
 use prima::mac::{WINDOW_MS, key_from_hex};
-use prima::testkit::{cases, integer, text, vectors};
+use prima::testkit::{cases, integer, text, unhex, vectors};
 use serde_json::Value as Json;
 use tokio::task::JoinHandle;
 
@@ -361,6 +362,22 @@ async fn advances(ms: u64) {
     settled().await;
 }
 
+/// The start `boot` of the service, which reads by the key the vectors have.
+fn began_at(boot: String) -> Arc<Began> {
+    let vectors = vectors("locus_backends");
+    let of = vectors.section("recipient");
+    let said = |name: &str| text(&of[name]).to_owned();
+    let key = Vouched {
+        public_key: said("public_key"),
+        signature: said("signature"),
+    };
+    let read_by = answer::ReadBy {
+        key,
+        service: said("service"),
+    };
+    Arc::new(Began::told(boot, &unhex(&of["private_key_hex"]), read_by))
+}
+
 /// One case of the service's, played on a stand-in.
 struct Case {
     name: &'static str,
@@ -378,7 +395,7 @@ impl Case {
         let key = (given["keyless"] != true).then(|| key_of("key_hex"));
         let boot = given["boot"].as_str().map(str::to_owned);
         let boot = boot.unwrap_or_else(boot_of_all);
-        let service = Service::new(key, boot, first, Arc::default());
+        let service = Service::new(key, began_at(boot), first, Arc::default());
         if let Some(held) = given.get("nonces_held") {
             let held = usize::try_from(integer(held)).unwrap();
             service.holds_nonces(&owner_of_all(), held, first + WINDOW_MS);
@@ -650,7 +667,7 @@ async fn the_listener_refuses_what_the_service_refuses() {
 
 #[tokio::test(start_paused = true)]
 async fn owners_are_held_as_the_service_holds_them() {
-    assert_eq!(plays("control_sequences").await, 35);
+    assert_eq!(plays("control_sequences").await, 45);
 }
 
 #[tokio::test(start_paused = true)]

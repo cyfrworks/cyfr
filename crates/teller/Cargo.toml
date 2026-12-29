@@ -40,6 +40,7 @@ webpki-roots.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+ed25519-dalek.workspace = true
 prima = { workspace = true, features = ["testkit"] }
 proptest.workspace = true
 rcgen.workspace = true

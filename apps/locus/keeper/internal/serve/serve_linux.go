@@ -1489,17 +1489,19 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleReport(c, req)
 	case protocol.TypePacksHold, protocol.TypePacksPut:
 		s.handlePacks(c, req)
-	case protocol.TypeIdentity, protocol.TypeHomeKey:
+	case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch:
 		s.handleHomes(c, req)
 	}
 }
 
 // handleHomes answers a role what a home is known by there, a key made for that
 // role alone from the home's file as it is now, read beside the role's channel,
-// and the role homes make their streams to who this Locus is too. A keeper that
-// runs for no home knows neither.
+// and the role homes make their streams to who this Locus is too. The role whose
+// sessions keep homes, which runs people's programs, is told no more of that than
+// its name, with this Locus's word for the key the role drew: the key that signs
+// stays here. A keeper that runs for no home knows none of it.
 func (s *server) handleHomes(c *client, req *protocol.Request) {
-	if !s.servesHomes() || req.Type == protocol.TypeIdentity && !c.role.spec.Homes {
+	if !s.servesHomes() || req.Type == protocol.TypeIdentity && !c.role.spec.Homes || req.Type == protocol.TypeVouch && !c.role.spec.Kept {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}

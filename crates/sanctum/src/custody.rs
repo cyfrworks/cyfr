@@ -40,6 +40,7 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 use crate::cards::{Allowed, Attachable};
 use crate::source::{Items, Source};
 
+pub use prima::locus::recipient::Disclosed;
 pub use prima::teller::{GrantCode, MacScheme, Recipient};
 
 /// What answers a job: the teller's socket, or a test's script. Either way
@@ -824,14 +825,14 @@ impl dyn Courier {
         generation: Generation,
         values: Vec<Disclosing>,
         to: Recipient,
-    ) -> Result<String, Refusal> {
+    ) -> Result<Disclosed, Refusal> {
         let job = Job::Disclose {
             generation,
             values,
             to,
         };
         match self.answered(job).await? {
-            Answer::Disclosed { sealed } => Ok(sealed),
+            Answer::Disclosed(disclosed) => Ok(disclosed),
             _ => Err(NOT_ITS_ANSWER),
         }
     }
@@ -1011,24 +1012,6 @@ pub struct Attached {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Source<Result<Vec<u8>, Refusal>>,
-}
-
-/// Values sealed together for their recipient, which alone opens them: the
-/// answer to its host call, or the environment of its programs.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Disclosed {
-    pub sealed: String,
-}
-
-/// How much is sealed, and never what.
-impl std::fmt::Debug for Disclosed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "a disclosed value of {} sealed characters",
-            self.sealed.len()
-        )
-    }
 }
 
 /// Who was disclosed something, and is masked for as long as they write.
@@ -1264,7 +1247,8 @@ impl Custody {
     /// environment. The values come back sealed to `to`, which says itself
     /// whose they are: each leave says its field and names that very reader,
     /// and the row that says so was committed with it. The home is shown
-    /// none.
+    /// none, and has no key that opens them: the teller seals to one that the
+    /// home's Locus signed for.
     pub async fn disclose(
         &self,
         values: Vec<Allowed>,
@@ -1286,8 +1270,7 @@ impl Custody {
             });
         }
         let generation = oldest.ok_or(NOTHING_TO_DISCLOSE)?;
-        let sealed = self.courier.disclose(generation, disclosing, to).await?;
-        Ok(Disclosed { sealed })
+        self.courier.disclose(generation, disclosing, to).await
     }
 
     /// Opens the stream that masks what one attempt or session writes: raw

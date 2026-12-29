@@ -19,9 +19,9 @@ certificates. Then:
    carries every message. A key pair, an account and the client it is of,
    and a webhook's secret go the same way, and every other job is done with
    one of them: sealed again for less, renewed at the upstream's token
-   endpoint, disclosed to a runner, masked, verified, and said over a
-   socket. Idle, the teller exits 0; started again, it is cold and still
-   refuses an older opening.
+   endpoint, disclosed to a runner whose key its Locus signed for and to no
+   other, masked, verified, and said over a socket. Idle, the teller exits
+   0; started again, it is cold and still refuses an older opening.
 3. No secret, the granted tokens among them, is anywhere in the home's memory or in what any part
    wrote, in any form `scan.mjs` lists. All of that memory was read, and
    each part's log was collected and is what that part had to say, line for
@@ -55,7 +55,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 IMAGE = "node:22-slim"
-HOME, TELLER, STRANGER, BROWSER, UPSTREAM = 10001, 10002, 10003, 10004, 10005
+HOME, TELLER, STRANGER, BROWSER, UPSTREAM, RUNNER = 10001, 10002, 10003, 10004, 10005, 10006
 PORT = 443
 # How many seconds after its last job a warm teller ends.
 IDLE = 60
@@ -179,6 +179,7 @@ class Proof:
             self.mounts += ["-v", f"{copies}:{folder}:ro"]
         self.folder = ["-v", f"{self.name}-teller:/teller"]
         self.run_folder = ["-v", f"{self.name}-run:/run/cyfr"]
+        self.locus_folder = ["-v", f"{self.name}-locus:/run/cyfr-locus:ro"]
 
     def container(self, role, user, *options):
         """The start of a `docker run` for one part, which holds no right."""
@@ -193,8 +194,9 @@ class Proof:
     def teller(self, role, *options, user=TELLER, home=HOME):
         # The run folder hands its group, the home's, to the socket in it.
         memory = ["--memory", "128m", "--memory-swap", "128m"]
-        where = [*self.folder, *self.run_folder, "--network", f"{self.name}-net"]
+        where = [*self.folder, *self.run_folder, *self.locus_folder, "--network", f"{self.name}-net"]
         command = ["/bin/cyfr/cyfr-teller", "--dir", "/teller", "--socket", "/run/cyfr/teller.sock"]
+        command += ["--locus-identities", "/run/cyfr-locus/locus.json"]
         started = self.container(role, f"{user}:{user}", *memory, *where, *options)
         return [*started, IMAGE, *command, "--home-uid", home]
 
@@ -254,12 +256,17 @@ class Proof:
 
     def prepare(self, authority):
         run("docker", "network", "create", "--internal", "--label", f"cyfr-custody={self.name}", f"{self.name}-net")
-        for volume in ("teller", "run"):
+        for volume in ("teller", "run", "locus"):
             run("docker", "volume", "create", "--label", f"cyfr-custody={self.name}", f"{self.name}-{volume}")
         policy = json.dumps({"private_hosts": HOSTS, "certificate_roots": [authority]})
         owned = f"cat > /teller/policy.json && chown -R {TELLER}:{TELLER} /teller && chmod 0700 /teller"
         shared = f"chown {TELLER}:{HOME} /run/cyfr && chmod 2770 /run/cyfr"
         run("docker", "run", "--rm", "-i", *self.folder, *self.run_folder, IMAGE, "sh", "-c", f"{owned} && {shared}", input=policy)
+
+    def knows_locus(self, public):
+        """Puts who the home's Locus is where the teller looks for that."""
+        writes = ["-v", f"{self.name}-locus:/locus", IMAGE, "sh", "-c", "cat > /locus/locus.json"]
+        run("docker", "run", "--rm", "-i", *writes, input=public)
 
     def upstream(self):
         options = ["-d", "--network", f"{self.name}-net", "-v", f"{self.scratch / 'certificates'}:/certificates:ro"]
@@ -335,7 +342,7 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def other_jobs(home, browser, intake, address, pair, client, access, refresh, signing, token):
+def other_jobs(home, browser, runner, intake, address, pair, client, access, refresh, signing, token):
     """Every job but the two `prove` does, each with a secret of its own.
     Answers the lines the teller writes for them."""
     lines = []
@@ -373,9 +380,23 @@ def other_jobs(home, browser, intake, address, pair, client, access, refresh, si
 
     attempt = {"athanor_id": f'{BASE["home"]}/{BASE["athanor"]}', "execution_id": f'{BASE["home"]}/exec_1', "attempt": "att_1", "fence": 1, "generation": 7, "service": "wrk_1"}
     call = {"attempt": attempt, "boot": "boot_1", "runner": "run_1", "member": "m", "ts": 1, "nonce": "n"}
-    to = {"to": "runner", "key": encoded(secrets.token_bytes(32)), "call": call}
+    vouched = runner.ask({"call": call})["key"]
+    to = {"to": "runner", "key": vouched, "call": call}
     value = {**keys, "field": "key"}
-    ask("disclose", {"values": [value], "to": to}, "a runner is given the pair's key, sealed", logged("disclose", "done", PAIR_BINDING), answer="disclosed")
+    # What a home that is not itself any more could ask for: that a secret is
+    # sealed to a key of its own.
+    refused = {"line": logged("disclose", "recipient_refused", PAIR_BINDING), "why": "recipient_refused"}
+    own = {**to, "key": {"public_key": intake["public_key"], "signature": vouched["signature"]}}
+    ask("disclose", {"values": [value], "to": own}, "to a key of the home's nothing is sealed", **refused)
+    other = {**to, "call": {**call, "attempt": {**attempt, "attempt": "att_2"}}}
+    ask("disclose", {"values": [value], "to": other}, "nor to a runner's for another attempt", **refused)
+    line = logged("disclose", "done", PAIR_BINDING)
+    heard = ask("disclose", {"values": [value], "to": to}, "a runner is given the pair's key, sealed", line, answer="disclosed")
+    disclosed = {name: heard["answer"][name] for name in ("enc", "ciphertext")}
+    read = runner.ask({"call": call, "disclosed": disclosed})
+    proved("which it reads", read == {"digest": digest(pair)}, read)
+    read = runner.ask({"call": {**call, "nonce": "n2"}, "disclosed": disclosed})
+    proved("and not as the answer to another call", read == {"digest": None}, read)
     value = {**account, "field": "access_token"}
     ask("disclose", {"values": [value], "to": to}, "and nobody the account's", logged("disclose", "not_disclosable", ACCOUNT_BINDING), why="not_disclosable")
 
@@ -415,6 +436,10 @@ def prove(proof, runs):
     proof.refuses_to_start()
 
     address = proof.upstream()
+    runner = Lines(*proof.container("runner", RUNNER, "-i", "--network", "none"), IMAGE, "node", "/proof/runner.mjs")
+    is_locus = runner.next()
+    proved("the home's Locus says who it is", is_locus["ready"], is_locus)
+    proof.knows_locus(is_locus["public"])
     run(*proof.teller("teller", "-d"))
     stranger = proof.home("stranger", user=STRANGER)
     heard = stranger.ask(hello())
@@ -462,7 +487,7 @@ def prove(proof, runs):
     # The key in its header and the token in its path, by their digests.
     proof.written("upstream", upstream)
 
-    others = other_jobs(home, browser, intake, address, pair, client, access, refresh, signing, token)
+    others = other_jobs(home, browser, runner, intake, address, pair, client, access, refresh, signing, token)
     upstream += [
         {"host": HOSTS[0], "method": "POST", "path": digest("/token"), "authorization": digest(""), "body": digest(
             f"grant_type=refresh_token&refresh_token={refresh.replace('/', '%2F')}&client_id=client-1&client_secret={client}")},
@@ -510,7 +535,7 @@ def prove(proof, runs):
         "teller": proof.written("teller", jobs, untimed),
         "upstream": proof.written("upstream", [*upstream, got]),
         **{role: proof.written(role, list(map(json.loads, part.heard)))
-           for role, part in (("home", home), ("stranger", stranger), ("browser", browser))},
+           for role, part in (("home", home), ("stranger", stranger), ("browser", browser), ("runner", runner))},
     }
     for role, written in logs.items():
         found = held_in(written, forms)

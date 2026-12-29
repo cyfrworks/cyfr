@@ -438,7 +438,7 @@ func (h *Host) serveReport(a *stream.Asked, body []byte) {
 
 func (h *Host) refuse(a *stream.Asked, why string, status int) {
 	h.record(Request{Op: a.Op, Refused: why})
-	_ = a.Answer(context.Background(), status, []byte(`{"v":4,"error":"`+why+`"}`))
+	_ = a.Answer(context.Background(), status, []byte(`{"v":5,"error":"`+why+`"}`))
 }
 
 // write writes answer, sealed by seal.

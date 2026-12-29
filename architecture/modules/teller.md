@@ -48,7 +48,7 @@ Across self-hosted, hosted, and local development setups, Teller always runs und
 
 | Installation | Startup | Isolation boundary |
 |---|---|---|
-| Self-hosted (Compose) | A `teller` service from the same image with `restart: always` | Separate container and user ID; `data/teller` mounts only into Teller, `data/home` mounts only into `cyfr`, and both share only `data/run` for the Unix socket |
+| Self-hosted (Compose) | A `teller` service from the same image with `restart: always` | Separate container and user ID; `data/teller` mounts only into Teller, `data/home` mounts only into `cyfr`, and both share only `data/run` for the Unix socket and, to read, `data/locus/public`, who the home's Locus is |
 | Hosted | `cyfr-hostd` starts it when waking the home, and restarts it cold whenever it exits `0` while the home remains open ([Enterprise](enterprise.md) §3.4) | Separate user ID and cgroup per home |
 | Development tree | Dev stack using the same Compose services | Same separation: separate container and user ID |
 
@@ -79,7 +79,7 @@ The wire protocol defines nine job kinds:
 | `rewrap` | Envelope, current `binding`, narrower or equal `binding` | New envelope under the updated binding |
 | `send` | Envelope and `binding`, request head, pinned IP address, placement, optional `field` (for a `bundle`), limits; then body as data frames | Masked response head, masked response body as data frames, then `end` |
 | `exchange` | Grant step (`begin`, `code`, or `refresh`), client and account envelopes with bindings, pinned IP address | New envelopes, expiry, and granted scopes—never a plaintext token |
-| `disclose` | List of envelopes, `binding`s, and field names (`1` for a `runner`, list for a `session`), plus recipient | Values sealed together for the recipient |
+| `disclose` | List of envelopes, `binding`s, and field names (`1` for a `runner`, list for a `session`), plus the recipient: its facts, its public key, and its Locus's signature for that | HPKE's `enc` and `ciphertext`: the values sealed together for the recipient |
 | `mask` | Envelopes disclosed to one attempt or session | Bidirectional stream: raw data in, masked data out |
 | `verify` | Envelope, MAC scheme, signed bytes, presented signature | `valid` or `invalid` |
 | `socket` | Same as `send` for an upgrade; then raw bytes and one message template | Relayed upgraded connection ([§4.7](#47-socket)) |
@@ -92,7 +92,7 @@ The wire protocol defines nine job kinds:
 | `rewrap` | New binding widens any field—a host, method, path, or turning `disclosable` on (`binding_widened`)—lowers `revision` (raising `revision` is allowed), or changes `home`, `athanor`, `entry`, or `kind` |
 | `send` | Kind is `oauth_client` or `signing` (neither attaches to HTTP requests); placement is `path` and kind is not `chat`; `field` is missing on a `bundle` or set on another kind (`field_absent`); or any rule in §4.4 fails |
 | `exchange` | Kind is not `oauth` paired with an `oauth_client`, the client's destination does not cover the token endpoint, or the endpoint or client ID does not match the binding (`client` and `account` may belong to two athanors of the same home; Sanctum enforces client access) |
-| `disclose` | **`disclosable` is false**; kind is `oauth_client`, `registry`, `chat`, or `signing` (never disclosed); the field is a refresh token (never disclosed regardless of `disclosable`); or the requested field is absent from the envelope |
+| `disclose` | The recipient is another home's or athanor's, or of another opening than the job's, or no Locus that `--locus-identities` names signed for its key (`recipient_refused`, before any envelope opens); **`disclosable` is false**; kind is `oauth_client`, `registry`, `chat`, or `signing` (never disclosed); the field is a refresh token (never disclosed regardless of `disclosable`); or the requested field is absent from the envelope |
 | `mask` | Any named envelope is not disclosable (undisclosed secrets never need masking, so naming one indicates a bug or attack), or 256 `mask`/`socket` sessions are already open (`busy`) |
 | `verify` | Kind is not `signing` (a webhook's or chat platform's shared secret) |
 | `socket` | Kind is not `chat`; any rule in §4.4 fails; the template does not contain `{}` exactly once inside a JSON string value; or 256 `mask`/`socket` sessions are already open (`busy`) |
@@ -155,7 +155,7 @@ Teller persists a monotonic generation floor so a rolled-back database cannot re
 
 ### 4.3 Intake
 
-Everything Teller opens or seals with a key pair goes through one HPKE helper (`hybrid.rs`), and every caller names what it is for: a closed list of labels, none of which begins another, that starts HPKE's `info`. A message sealed for one use never opens for another, even under the same key.
+Everything Teller opens or seals with a key pair goes through one HPKE helper (`hybrid.rs`), and every caller names what it is for: a closed list of labels (`intake`, `transfer`, `runner`, `session`), none of which begins another, that starts HPKE's `info`. A message sealed for one use never opens for another, even under the same key.
 
 A secret a person types is encrypted directly to Teller using HPKE, by the trusted host whose system surface took it, so neither `cyfrd` nor Prism's application ever handles the plaintext ([Prism](prism.md) §4.7).
 
@@ -229,10 +229,17 @@ OAuth authorization and refresh run inside Teller so client secrets, PKCE verifi
 
 When a run or program session requires direct access to a disclosable credential, Teller seals it for that recipient and masks outbound streams:
 
-- `disclose` seals for one recipient type:
-  - `runner`: seals the answer to a `secret_get` or `oauth_token` host call for the run's attempt under a recipient key `cyfrd` cannot derive (`worker_auth.json`, `host_api.json`) *(Not built yet)*.
-  - `session`: seals a program environment for the `sync` flow under the backends service's **seal key** (derived over `/seal` from the one key that the backends service has of the home), using the owner version's fields and the service's boot ID as associated data per `locus_backends.json`. The owner key only signs session messages; it seals nothing and is never given to Teller.
-- **Recipient-only sealing:** `disclose` seals disclosed values under a recipient key that `cyfrd` cannot derive *(Not built yet)*.
+- **Recipient-only sealing:** whoever reads a value draws a P-256 key pair in its own process and keeps the private half there. `disclose` seals to the public half with the suite of §4.3. `cyfrd` carries what is sealed and has nothing that opens it: no key it derives has a part in this.
+
+| Recipient | Draws its key | What the Locus signs | `info` | What the value is bound to (associated data) |
+|---|---|---|---|---|
+| `runner`: the answer to one `secret_get` or `oauth_token` (`host_api.json`) | For each attempt, at its first such call | The key, athanor, execution, attempt, generation, worker service, its boot, and the runner | `cyfr-teller/v1/runner` | Every field of the call: those facts, the fence, the member, the time, and the nonce |
+| `session`: the environment of one program version, in `sync` (`locus_backends.json`) | For each start of the backends service | The key, the Locus's name, and the start | `cyfr-teller/v1/session` | The home, athanor, program, generation, epoch, the Locus's name, and the start |
+
+- **The Locus says whose a key is.** It signs the public half with Ed25519, under the key by which homes know it. Its runtime role signs for its own runners and its keeper for the backends service ([locus.md](locus.md) §1). A statement is a label and its facts, one on each line; Teller builds it again from the recipient it was given, so a signature for any other key, attempt, or start does not verify.
+- **Teller reads who the Locus is by itself.** `--locus-identities` names the `public/locus.json` that the Locus alone writes. Teller opens it for every `disclose` as a regular file, following no link and waiting for no writer, up to the bound every reader of it has. Nothing `cyfrd` sends has a part in that. With no such file, one that does not read, or no signature by a Locus it names, the answer is `recipient_refused`.
+- **A signature outlives what it was for; the opening does not.** A Locus's word for a key is good for ever, and a home may have kept it. So a recipient's own generation has to be the job's, which the floor holds to the home's present opening (§4.2): a runner or a session of an earlier one is `recipient_refused`, though its key was signed for.
+- **What this does not stop.** `cyfrd` decides who is shown what, so a compromised one can disclose a disclosable value to a run or a program it chose to give it away ([Security](../SECURITY.md) §1.3).
 - **Stateless mask recovery:** `mask` rebuilds its match set from envelopes at session start—covering only fields that `disclose` may answer (for `oauth`, the access token alone, never the refresh token)—so a restarted Teller masks identically to the previous process. `cyfrd` names the envelopes from its disclosure rows.
 - **Masked forms:** Raw bytes; standard and URL-safe base64 (padded and unpadded); hex in both cases; JSON string content; and form and percent encoding—matched longest first. Secrets shorter than four bytes are masked raw only. These rules are pinned by the masking sections of `locus_backends.json`.
 
@@ -320,16 +327,16 @@ Every change to Teller must preserve seven security invariants:
 1. Every plaintext is wrapped in `Secret<Vec<u8>>` from the moment it is opened and zeroed on drop. Copies made inside `rustls` and `hyper` are erased by process exit, which is why the idle timeout is short.
 2. No error, log line, or response holds a secret value, a header the caller supplied, or a decrypted length.
 3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `64 MiB` memory limit.
-4. Teller opens files only in its own `teller/` directory: at startup, when it persists the floor or a new intake key, and when its operator asks for what it keeps (§4.8).
+4. Teller opens files only in its own `teller/` directory: at startup, when it persists the floor or a new intake key, and when its operator asks for what it keeps (§4.8). The one file it reads elsewhere is who the home's Locus is, for each `disclose` (§4.6).
 5. Every allocation sized from wire input is capped before the declared size is trusted.
 6. Every comparison of a tag, signature, or secret runs in constant time.
-7. A job kind returning plaintext credentials does not exist and is never added; `disclose` always names a recipient key.
+7. A job kind returning plaintext credentials does not exist and is never added; `disclose` always seals to a recipient's own key, which the home's Locus signed for.
 
 These boundaries constrain what each compromise exposes:
 
 | Attacker | Can obtain | Cannot obtain |
 |---|---|---|
-| Compromised `cyfrd` | Requests sent to sealed destinations; explicitly disclosable secrets until sealed disclosure to recipient keys lands *(Not built yet)* | Any attach-only stored value; disclosed values once sealed to recipient keys *(Not built yet)*; a wider destination; service for an older generation |
+| Compromised `cyfrd` | Requests sent to sealed destinations; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination; service for an older generation |
 | Hostile upstream | The credential bound to that destination | Any other credential |
 | Someone with the database only | Ciphertext envelopes and metadata | Any plaintext value |
 | Someone with both the database and `teller/` | Everything (equivalent to a full home snapshot) | — |
@@ -342,7 +349,7 @@ Every change to `crates/teller` or `prima::teller` runs in the **kernel fortress
 |---|---|---|
 | `cargo test -p teller --lib`: binding, envelope, placement, narrowing, mask | < 1 s | Pure unit tests |
 | `cargo test -p teller` | < 10 s | Real Unix socket and local TLS server with a test root (UID separation is tested by real-stack proofs, not unit tests) |
-| Vectors | Within crate budget | `teller_wire.json`, `teller_intake.json` (RFC 9180 vectors for the suite; one message of every kind a host seals, with its binding and document; and the messages a seal refuses), `teller_transfer.json` (a home's files as a bundle, sealed and opened to the same bytes; every bundle an import refuses; a typed secret and a bundle that do not open as each other; and what each command prints), `worker_auth.json`, `host_api.json`, `locus_backends.json` |
+| Vectors | Within crate budget | `teller_wire.json`, `teller_intake.json` (RFC 9180 vectors for the suite; one message of every kind a host seals, with its binding and document; and the messages a seal refuses), `teller_transfer.json` (a home's files as a bundle, sealed and opened to the same bytes; every bundle an import refuses; a typed secret and a bundle that do not open as each other; and what each command prints), `host_api.json` and `locus_backends.json` (what a Locus signs for each recipient, and a value sealed to each), `locus_homes.json` (who the Locus is) |
 | Compile-fail | Within crate budget | Rejects printing, cloning, or serializing a `Secret`, or constructing a response from one |
 | Property | Within crate budget | For any chunk split of any output, masked text holds no encoded form of the secret; `rewrap` never widens a binding; no input panics the frame reader |
 | Canary | Subsystem, < 60 s | Sends a random secret through every job, then searches all logs, answers, errors, and `cyfrd`'s memory image for every encoded form of it |
@@ -356,5 +363,5 @@ Because Teller depends only on Prima, it builds independently with nothing to wa
 - **For Sanctum, Opus, and Emissary:** `sanctum::testing::FakeCustody` speaks the same types in process, recording attachment requests and answering from a script.
 - **For both trusted hosts:** `teller_intake.json` holds an intake key and, for every kind a person can enter, its binding, its document, and the exact HPKE message for a fixed ephemeral key. The kernel document and `prism-host` each seal against it without a server, and are held to the same bytes.
 - **For a provider grant:** the return is pinned by `oauth_return.json` for both hosts, Emissary, and Sanctum ([Prism](prism.md) §4.8). Teller's part is `exchange` in `teller_wire.json`, the same for a `browser` and a `native` grant.
-- **For `cyfr-hostd` and Compose:** The command line is `cyfr-teller --dir <folder> --socket <path> --home-uid <uid>`. Exit codes are `0` for clean idle exit and `78` for a refused configuration. The subcommands that move a home (§4.8) print the `CYFR_*=` lines and exit with the codes that `teller_transfer.json` pins.
+- **For `cyfr-hostd` and Compose:** The command line is `cyfr-teller --dir <folder> --socket <path> --home-uid <uid> --locus-identities <file>`. Without the last, which a home with no Locus leaves out, nothing is disclosed. Exit codes are `0` for clean idle exit and `78` for a refused configuration. The subcommands that move a home (§4.8) print the `CYFR_*=` lines and exit with the codes that `teller_transfer.json` pins.
 - **Image self-check:** `cyfr-teller --self-test` seals, rewraps, and opens with a throwaway key and exits cleanly for container image checks.

@@ -14,12 +14,14 @@ publish.workspace = true
 workspace = true
 
 [features]
-testkit = ["arca/testkit", "prima/testkit"]
+testkit = ["arca/testkit", "dep:hpke", "getrandom/sys_rng", "prima/testkit"]
 
 [dependencies]
 arca.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
+# What a test's teller and its runners seal and open by: `testkit` alone has it.
+hpke = { workspace = true, optional = true }
 p256.workspace = true
 prima.workspace = true
 serde.workspace = true

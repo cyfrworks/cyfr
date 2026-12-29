@@ -24,6 +24,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use crate::control::{self, MAX_ASKING};
 use crate::folder::Folder;
 use crate::leaving::{self, Left};
+use crate::loci::Loci;
 use crate::policy::Policy;
 use crate::teller::Teller;
 use crate::{Config, Refused, Stop, log, transfer};
@@ -134,10 +135,11 @@ pub fn serve(config: &Config) -> Result<(), Stop> {
     let folder = Folder::open(&config.dir, own)?;
     transfer::is_over(&folder)?;
     let policy = Policy::load(&folder)?;
+    let loci = Loci::at(config.locus_identities.clone());
     let (leave, left) = leaving::places();
     runtime()?.block_on(accept(
         config,
-        Teller::new(folder, policy, leave),
+        Teller::new(folder, policy, loci, leave),
         left,
         WAITS,
     ))

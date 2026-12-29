@@ -7,17 +7,19 @@
 
 use prima::Secret;
 use prima::locus::envelope::AUTH_HEADER;
+use prima::locus::recipient::Disclosed;
 use prima::mac::{Envelope, WINDOW_MS, key_from_hex};
 use prima::testkit::{self, hex, integer, text, vectors};
 use serde_json::Value as Json;
 
 use super::answer::{
     Answer, Closed, DiskAnswer, EndedBy, Greeting, HomeAnswer, KeptHomes, Opened, PacksHeld,
-    PacksTaken, Reading, Refused, Released, Renewal, Reported, Statuses, Synced, Written,
+    PacksTaken, ReadBy, Reading, Refused, Released, Renewal, Reported, Statuses, Synced, Written,
     read_answer,
 };
 use super::message::{
-    Close, Control, Folder, Mode, Program, Say, Session, Size, Why, health_body, read_health,
+    Close, Control, Environment, Folder, Mode, Program, Say, Session, Size, Why, health_body,
+    read_health,
 };
 use super::*;
 use crate::testkit::locus::backends::answers::Told;
@@ -64,7 +66,8 @@ fn every_section_has_its_reader() {
         "reserved_env_prefixes",
         "resize",
         "routes",
-        "seal_key_hex",
+        "recipient",
+        "seal",
         "send",
         "service",
         "status",
@@ -92,8 +95,6 @@ fn every_section_has_its_reader() {
         "masking",
         "masking_order",
         "masking_stream",
-        // `prima::teller`, whose recipient seals.
-        "seal",
         // What the service asks its keeper for, which no home sees.
         "spawns",
     ];
@@ -217,7 +218,6 @@ fn every_key_is_derived_from_the_service_s_own() {
         assert!(key.eq_ct(&mac::key_from_hex(&hex).unwrap()), "{section}");
     };
     is(key().control().unwrap(), "control_key_hex");
-    is(key().seal().unwrap(), "seal_key_hex");
     is(
         key().owner(&owner(vectors.section("owner"))).unwrap(),
         "owner_key_hex",
@@ -309,6 +309,12 @@ fn every_control_message_is_signed_read_and_written_as_the_vectors_say() {
             Operation::Hello => {
                 let greeting: Greeting = answers(answer);
                 assert_eq!((greeting.pool.size, greeting.pool.free), (64, 64));
+                let its = vectors.section("recipient");
+                assert_eq!(greeting.boot, text(&its["boot"]));
+                let ReadBy { key, service } = greeting.recipient;
+                assert_eq!(service, text(&its["service"]));
+                assert_eq!(key.public_key, text(&its["public_key"]));
+                assert_eq!(key.signature, text(&its["signature"]));
             }
             Operation::Reconcile => {
                 let Released(released) = answers(answer);
@@ -324,10 +330,13 @@ fn every_control_message_is_signed_read_and_written_as_the_vectors_say() {
                 let Control::Sync(sync) = read else {
                     panic!("a sync")
                 };
-                assert_eq!(
-                    sync.environment.as_str(),
-                    text(&vectors.section("seal")["sealed"])
-                );
+                let sealed = vectors.section("seal");
+                let part = |name: &str| text(&sealed[name]).to_owned();
+                let sealed = Disclosed {
+                    enc: part("enc"),
+                    ciphertext: part("ciphertext"),
+                };
+                assert_eq!(sync.environment, Environment::Sealed(sealed));
                 assert!(sync.programs[0].hosts.is_some());
             }
             Operation::Renew => {
@@ -651,7 +660,8 @@ fn a_lifetime_is_of_the_one_start_it_was_minted_for() {
 fn whoever_asks_if_the_service_is_there_says_its_version_alone() {
     assert_eq!(health_body(), format!(r#"{{"version":{VERSION}}}"#));
     assert_eq!(read_health(health_body().as_bytes()), Ok(()));
-    assert!(read_health(br#"{"version":10,"key":1}"#).is_err());
+    let more = format!(r#"{{"key":1,"version":{VERSION}}}"#);
+    assert!(read_health(more.as_bytes()).is_err());
 }
 
 /// Whoever writes a program down is told at once what would keep it from
@@ -713,7 +723,7 @@ fn a_message_is_printed_without_what_it_says() {
         } else {
             format!("{:?}", Session::read(body).unwrap())
         };
-        let sealed = text(&vectors.section("seal")["sealed"]);
+        let sealed = text(&vectors.section("seal")["ciphertext"]);
         for hidden in ["npx", "tools/list", "--stdio", "[121, 13]", "hello", sealed] {
             assert!(!said.contains(hidden), "{section}: {said}");
         }

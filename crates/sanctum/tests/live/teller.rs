@@ -18,6 +18,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use sanctum::testing::recipient::Locus;
+
 /// The one host whose address may be a private one, by the teller's policy.
 pub const UPSTREAM: &str = "up.example";
 
@@ -106,6 +108,10 @@ impl Scratch {
         Self(path)
     }
 
+    pub fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
     /// Writes a file that every user may read.
     fn put(&self, name: &str, text: &str) -> PathBuf {
         let path = self.0.join(name);
@@ -129,6 +135,14 @@ pub struct Teller {
     pub shared: Scratch,
 }
 
+/// The home's Locus.
+pub fn locus() -> Locus {
+    Locus::new(1)
+}
+
+/// The file a teller reads who its home's Loci are in, which is not its own.
+pub const LOCI: &str = "locus.json";
+
 /// The folder whose files a teller's own begins with each time it is started.
 pub const BEGINS: &str = "begins";
 
@@ -151,6 +165,7 @@ impl Teller {
         std::fs::create_dir(&begins).unwrap();
         std::fs::set_permissions(&begins, Permissions::from_mode(0o755)).unwrap();
         shared.put(&format!("{BEGINS}/policy.json"), &policy.to_string());
+        shared.put(LOCI, &locus().public());
 
         let name = shared.0.file_name().unwrap().to_str().unwrap().to_owned();
         let teller = Self { name, shared };
@@ -189,7 +204,8 @@ impl Teller {
         command
             .args([&self.name, "/usr/bin/sh", "-c", &start, "sh"])
             .args(["--dir", "/teller", "--socket", "/shared/teller.sock"])
-            .args(["--home-uid", &home.to_string()]);
+            .args(["--home-uid", &home.to_string()])
+            .args(["--locus-identities", &format!("/shared/{LOCI}")]);
         said(&mut command);
         let began = Instant::now();
         while !self.socket().exists() {

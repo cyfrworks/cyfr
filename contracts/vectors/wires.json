@@ -4,10 +4,10 @@
     {"pins": "What the control plane and Locus say to each other", "awaited_by": ["crates/opus", "crates/prima"], "files": {
       "authority_wire": ["crates/compendium", "crates/opus", "crates/prima"],
       "guest_error": ["crates/opus", "crates/prima"],
-      "host_api": ["crates/opus", "crates/prima"],
+      "host_api": ["crates/opus", "crates/prima", "crates/teller"],
       "instance_wire": ["crates/prima"],
       "keeper_protocol": ["crates/compendium", "crates/opus", "crates/prima"],
-      "locus_homes": ["crates/prima"],
+      "locus_homes": ["crates/prima", "crates/teller"],
       "locus_pool": ["crates/opus", "crates/prima"],
       "locus_roles": [],
       "locus_settings": [],

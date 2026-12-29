@@ -4,6 +4,7 @@
 package locusbackends
 
 import (
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"regexp"
 	"slices"
 	"strconv"
@@ -109,14 +110,17 @@ type Hello struct {
 type Reconcile struct{ Keep []OwnerEpoch }
 
 // Sync defines one owner's programs. AthanorMemoryBytes is 0 when absent:
-// no ceiling but the pool's.
+// no ceiling but the pool's. Its environment is Sealed, by the home's teller to
+// this start of the service, or, where nobody's secret is in it, Environment, a
+// JSON object of texts as it was written: one of the two, and the other nil.
 type Sync struct {
 	Owner              OwnerRef
 	AthanorMemoryBytes uint64
 	E                  uint64
 	LeaseMs, IdleMs    uint64
 	Programs           []Program
-	Sealed             string
+	Sealed             *recipient.Sealed
+	Environment        []byte
 }
 
 // Renew renews the leases of owner versions.
@@ -282,7 +286,7 @@ var (
 	controlFields = map[string][]string{
 		"hello":       {"version", "type", "g", "cyfr_boot"},
 		"reconcile":   {"version", "type", "keep"},
-		"sync":        {"version", "type", "owner", "e", "lease_ms", "idle_ms", "programs", "sealed"},
+		"sync":        {"version", "type", "owner", "e", "lease_ms", "idle_ms", "programs"},
 		"renew":       {"version", "type", "lease_ms", "owners"},
 		"release":     {"version", "type", "owners"},
 		"status":      {"version", "type", "owners"},
@@ -290,7 +294,7 @@ var (
 		"homes":       {"version", "type"},
 		"remove_disk": {"version", "type", "athanor"},
 	}
-	controlOptional = map[string][]string{"sync": {"athanor_memory_bytes"}, "home": {"athanor_memory_bytes"}}
+	controlOptional = map[string][]string{"sync": {"athanor_memory_bytes", "environment", "sealed"}, "home": {"athanor_memory_bytes"}}
 
 	sessionFields = map[string][]string{
 		"open":       {"version", "type", "owner", "e", "program", "key", "mode", "lifetime", "argv"},
@@ -364,7 +368,7 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 		s.LeaseMs = c.period(wire, "lease_ms", MaxLeaseMs)
 		s.IdleMs = c.period(wire, "idle_ms", MaxIdleMs)
 		s.Programs = c.programs(wire["programs"])
-		s.Sealed = c.sealed(wire["sealed"])
+		c.environment(wire, s)
 		m = s
 	case "renew":
 		lease := c.period(wire, "lease_ms", MaxLeaseMs)
@@ -493,7 +497,7 @@ func ReadClose(body []byte) (Close, *ReadError) {
 }
 
 // ReadHealth reads a health probe's body strictly, as Prima's
-// read_health/1: exactly {"version": 10}. Its size is its caller's bound.
+// read_health/1: exactly {"version": 11}. Its size is its caller's bound.
 func ReadHealth(body []byte) *ReadError {
 	wire, err := readObject(body)
 	if err != nil {
@@ -536,7 +540,7 @@ func (c *checker) failWhat(kind, what string) {
 
 func at(name string, index int) string { return name + "[" + strconv.Itoa(index) + "]" }
 
-// version is Prima's current_version/1: the integer 10, nothing else.
+// version is Prima's current_version/1: the integer 11, nothing else.
 func (c *checker) version(wire map[string]any) {
 	if wire["version"] != any(versionNumber) {
 		c.fail("version", "")
@@ -942,17 +946,57 @@ func (c *checker) hosts(v any, name string) []string {
 	return out
 }
 
-// sealed is a sync's sealed environment: unpadded base64url, as
-// Base.url_decode64(value, padding: false) reads it, never empty.
-func (c *checker) sealed(v any) string {
-	s, ok := v.(string)
-	if ok && s != "" {
-		if _, ok := macenvelope.DecodeURL(s); ok {
-			return s
+// environment reads a sync's environment into s: sealed, or its texts as they
+// are, exactly one of the two.
+func (c *checker) environment(wire map[string]any, s *Sync) {
+	sealed, isSealed := wire["sealed"]
+	texts, isPlain := wire["environment"]
+	switch {
+	case isSealed && isPlain:
+		c.fail("unknown_field", "environment")
+	case isSealed:
+		s.Sealed = c.sealed(sealed)
+	case isPlain:
+		s.Environment = c.texts(texts)
+	default:
+		c.fail("missing_field", "sealed")
+	}
+}
+
+// sealed is an environment as it is sealed: HPKE's enc and ciphertext, each
+// unpadded base64url and never empty.
+func (c *checker) sealed(v any) *recipient.Sealed {
+	wire := c.object(v, "sealed")
+	c.exact(wire, []string{"enc", "ciphertext"}, nil, "sealed.")
+	part := func(name string) string {
+		s, _ := wire[name].(string)
+		if _, ok := macenvelope.DecodeURL(s); !ok || s == "" {
+			c.fail("invalid_field", "sealed."+name)
+		}
+		return s
+	}
+	return &recipient.Sealed{Enc: part("enc"), Ciphertext: part("ciphertext")}
+}
+
+// texts is an environment as it is: each program by its name with an object of
+// its variables, every one of them a text. Whose variables they are is held to
+// the programs by ReadEnvironment, as an opened one's are.
+func (c *checker) texts(v any) []byte {
+	for _, block := range c.object(v, "environment") {
+		for _, value := range c.object(block, "environment") {
+			if _, isText := value.(string); !isText {
+				c.fail("invalid_field", "environment")
+			}
 		}
 	}
-	c.fail("invalid_field", "sealed")
-	return ""
+	if c.err != nil {
+		return nil
+	}
+	written, err := wirejson.Canonical(v)
+	if err != nil {
+		c.fail("invalid_field", "environment")
+	}
+	return written
 }
 
 // named is what an open, a packs message and a close name alike: one

@@ -12,7 +12,11 @@
 //! attaches to requests and never hands over (`disclosure_refused`) and
 //! records the refusal itself, or the person's no (`line_denied`). A get
 //! is never asked again: a lost answer is `uncertain`, the field perhaps
-//! disclosed. A name the contract bounds out
+//! disclosed. The value is sealed to a key pair the runner drew for the
+//! attempt (`crate::recipient`), so each get carries the pair's public half
+//! and the Locus's word for it, which the attempt's service gives the first
+//! time (`crate::subtree::Tree::vouched_for`); without it nothing is asked,
+//! and the credential store is unavailable. A name the contract bounds out
 //! (`Prima.HostAPI.valid_field_name?/1`) is refused unasked. The name is
 //! the guest's, so no log line carries it, and each kind of line is
 //! logged once an attempt (`crate::attempt::Host::note`).
@@ -36,6 +40,10 @@ pub const MAX_FIELD_NAME_BYTES: usize = 256;
 
 /// The longest provider name a token call carries.
 pub const MAX_PROVIDER_BYTES: usize = 256;
+
+/// The JSON text a call's `recipient` adds to its args: its names, a public
+/// key of 87 characters and a signature of 86.
+const RECIPIENT_TEXT_BYTES: usize = 256;
 
 impl secrets::Host for Guest {}
 
@@ -88,10 +96,11 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
 async fn disclosed(
     run: &Run,
     op: &'static str,
-    call: serde_json::Map<String, Value>,
+    mut call: serde_json::Map<String, Value>,
     ask_no: u64,
 ) -> wasmtime::Result<Result<String, Error>> {
-    let room = budget::call_room(0, crate::wire::json_len(&call) as u64);
+    let args_text = crate::wire::json_len(&call) + RECIPIENT_TEXT_BYTES;
+    let room = budget::call_room(0, args_text as u64);
     let ticket = match run.ticket(false, room) {
         Ok(ticket) => ticket,
         Err(refusal) => return Ok(Err(refusal)),
@@ -99,12 +108,26 @@ async fn disclosed(
     if let Err(refusal) = ticket.admit(budget::SMALL_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
+    let public_key = run.host.caller().recipient.public_key();
+    let (tree, control) = (&run.runner.tree, &run.runner.control);
+    let word = tree.vouched_for(control, run.host.execution_id(), public_key);
+    let Some(signature) = word.await else {
+        run.host.note("a key nobody vouched for", || {
+            format!(
+                "{}'s key was not vouched for, and it is shown no credential",
+                run.host.execution_id()
+            )
+        });
+        return Ok(Err(unavailable()));
+    };
+    let recipient = args([
+        ("public_key", Value::from(public_key)),
+        ("signature", Value::from(signature)),
+    ]);
+    call.insert("recipient".to_owned(), Value::Object(recipient));
     let (outcome, _opening) = guarded(&run.host, op, &call, ask_no, &ticket).await?;
     Ok(match outcome {
-        Outcome::Answered(Reading::Ok(value)) => match value.value() {
-            Value::String(value) => Ok(value.clone()),
-            _ => Err(unavailable()),
-        },
+        Outcome::Answered(Reading::Disclosed(value)) => Ok(value.to_string()),
         Outcome::Answered(Reading::GuestError {
             kind,
             message,

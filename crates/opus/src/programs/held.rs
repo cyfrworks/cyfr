@@ -21,6 +21,7 @@ use super::output::{Tail, Written};
 use super::server::{Slot, Talks};
 use crate::Opus;
 use crate::core::session::Over;
+use crate::locus::backends::answer::Greeting;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::Way;
 
@@ -301,7 +302,7 @@ impl std::ops::Deref for Holds {
 struct Known {
     /// The start of the service, as it greeted this opening. Whoever comes
     /// first greets it, and the others wait for that.
-    greeting: Arc<OnceCell<String>>,
+    greeting: Arc<OnceCell<Arc<Greeting>>>,
     /// Whether a later opening of the home speaks for its programs now. This
     /// one says nothing more.
     is_over: bool,
@@ -370,7 +371,7 @@ impl Held {
         lock(&self.known)
     }
 
-    pub(super) fn greeting(&self) -> Arc<OnceCell<String>> {
+    pub(super) fn greeting(&self) -> Arc<OnceCell<Arc<Greeting>>> {
         self.known().greeting.clone()
     }
 
@@ -391,7 +392,7 @@ impl Held {
     pub(super) fn restarted(&self, boot: &str) {
         let over: Vec<Arc<Live>> = {
             let mut known = self.known();
-            if known.greeting.get().is_some_and(|known| known == boot) {
+            if known.greeting.get().is_some_and(|it| it.boot == boot) {
                 known.greeting = Arc::default();
             }
             known.owners.retain(|_, owner| owner.of.boot != boot);

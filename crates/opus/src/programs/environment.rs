@@ -4,7 +4,9 @@
 //! What a program is given of its person: the environment they signed for.
 //! The home is shown no credential of it. Sanctum gives leave for each, in
 //! the transaction that writes down whom it is shown to, and the teller
-//! seals them all for the one start of the service that opens them.
+//! seals them all to the one start of the service that opens them, by the key
+//! which that greeted the home with and its Locus signed for. An environment
+//! with no credential in it asks nobody, and is sent as it is.
 //!
 //! The service has one environment for a version of a program, which every
 //! session of it shares, and no process is given another once it runs. So a
@@ -26,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use arca::{AthanorGrant, Lane, WallTime, WriteTx};
-use prima::teller::SessionOwner;
+use prima::teller::{Recipient, SessionOwner};
 use prima::{Class, Reason, Refusal};
 use sanctum::cards::Allowed;
 use sanctum::{Vault, VaultEntry};
@@ -38,10 +40,11 @@ use super::sessions::{over, settle};
 use super::{BROKEN, NO_PROGRAM, UNANSWERED, not_done};
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::client::{Sealing, Undone};
+use crate::locus::backends::answer::{Greeting, ReadBy};
+use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::{Environment, OwnerEpoch, Sync};
 use crate::locus::backends::{Code, MAX_IDLE_MS, OwnerVersion};
-use crate::places::{Place, SESSION_WAITS, Use};
+use crate::places::{SESSION_WAITS, Use};
 use crate::runs::undecided;
 
 /// How long the service runs a program that nobody says is still wanted.
@@ -229,27 +232,30 @@ impl Opus {
         Ok(goes_on)
     }
 
-    /// The program of `live` as the service at `boot` runs it, at the version
-    /// the session is of. None where that start of it is over. One the
-    /// service refuses ends the session.
+    /// The program of `live` as the service that said `greeting` runs it, at
+    /// the version the session is of. None where that start of it is over. One
+    /// the service refuses ends the session.
     pub(super) async fn synced(
         &self,
         live: &Live,
-        boot: &str,
+        greeting: &Greeting,
     ) -> Result<Option<Arc<Owner>>, Refusal> {
         let of = SessionOwner {
             athanor: live.athanor,
             server: live.server.clone(),
             generation: self.sanctum.store().generation().get(),
             epoch: live.epoch,
-            boot: boot.to_owned(),
+            boot: greeting.boot.clone(),
         };
         let owner = self.held.owner(of);
-        let synced = owner.synced.get_or_try_init(|| self.syncs(live, &owner));
+        let by = &greeting.recipient;
+        let synced = owner
+            .synced
+            .get_or_try_init(|| self.syncs(live, &owner, by));
         match synced.await {
             Ok(()) => Ok(Some(owner.clone())),
             Err(Unsynced::Stale) => {
-                self.held.restarted(boot);
+                self.held.restarted(&greeting.boot);
                 Ok(None)
             }
             Err(Unsynced::Unsaid(why)) => Err(why),
@@ -260,7 +266,8 @@ impl Opus {
         }
     }
 
-    async fn syncs(&self, live: &Live, owner: &Owner) -> Result<(), Unsynced> {
+    /// Has the service run `owner`, whose environment is read by `read_by`.
+    async fn syncs(&self, live: &Live, owner: &Owner, read_by: &ReadBy) -> Result<(), Unsynced> {
         let of = &owner.of;
         let place = self.place(live.person, Use::Ask, SESSION_WAITS).await?;
         let mut leave = self.is_given(live, of, false).await?;
@@ -277,7 +284,21 @@ impl Opus {
         let Leave {
             program, leaves, ..
         } = leave;
-        let environment = self.sealed(of, &program, leaves, place).await?;
+        let programs = program.definition.sealed_as();
+        let environment = match Environment::of_texts(&programs) {
+            Some(texts) if leaves.is_empty() => texts,
+            Some(_) => return Err(BROKEN.into()),
+            None if leaves.is_empty() => return Err(Refusal::from(CORRUPT).into()),
+            None => {
+                let to = Recipient::Session {
+                    key: read_by.key.clone(),
+                    service: read_by.service.clone(),
+                    owner: of.clone(),
+                    programs,
+                };
+                Environment::Sealed(place.discloses(leaves, to).await?)
+            }
+        };
         let version = OwnerVersion::from(of);
         let owner = OwnerEpoch {
             owner: version.owner,
@@ -363,26 +384,5 @@ impl Opus {
             }))
         });
         given.await?.ok_or_else(changed)
-    }
-
-    /// The environment of `program`, sealed for the version `of` at the one
-    /// start of the service it names.
-    async fn sealed(
-        &self,
-        of: &SessionOwner,
-        program: &Program,
-        leaves: Vec<Allowed>,
-        place: Place,
-    ) -> Result<Environment, Refusal> {
-        let backends = self.locus.backends()?;
-        match backends.sealing(of.clone(), program.definition.sealed_as())? {
-            Sealing::Sealed(environment) if leaves.is_empty() => Ok(environment),
-            Sealing::Sealed(_) => Err(BROKEN),
-            Sealing::Disclose(_) if leaves.is_empty() => Err(CORRUPT.into()),
-            Sealing::Disclose(to) => {
-                let disclosed = place.discloses(leaves, to).await?;
-                Ok(Environment::disclosed(disclosed))
-            }
-        }
     }
 }

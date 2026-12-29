@@ -28,7 +28,7 @@ use prima::teller::SessionOwner;
 use message::Owner;
 
 /// The version every body and every answer carries.
-pub const VERSION: u64 = 10;
+pub const VERSION: u64 = 11;
 
 /// What every key is derived over and every signature begins with.
 pub const LABEL: &str = "cyfr-locus/v1/backends";
@@ -316,11 +316,6 @@ impl BackendsKey {
     /// Signs what is said about owners.
     pub(crate) fn control(&self) -> Result<Key, InvalidField> {
         self.named("control", &[])
-    }
-
-    /// Seals an owner's environment.
-    pub(crate) fn seal(&self) -> Result<Key, InvalidField> {
-        self.named("seal", &[])
     }
 
     /// Signs requests for the service's report of the memory it counted.

@@ -121,14 +121,14 @@ func TestEveryQuestionThatDoesNotReadIsRefusedByItsName(t *testing.T) {
 			continue
 		}
 		refused++
-		if status, answer := askOver(t, r.stream, "kill", []byte(c.Body)); status != 400 || answer != `{"v":4,"error":"`+want+`"}` {
+		if status, answer := askOver(t, r.stream, "kill", []byte(c.Body)); status != 400 || answer != `{"v":5,"error":"`+want+`"}` {
 			t.Errorf("%s: answered %d %s; want %s", c.Why, status, answer, want)
 		}
 	}
 	if refused < 15 {
 		t.Fatalf("%d bodies are refused", refused)
 	}
-	status := []byte(`{"v":4,"op":"status","args":{}}`)
+	status := []byte(`{"v":5,"op":"status","args":{}}`)
 	for why, c := range map[string]struct {
 		op     string
 		body   []byte
@@ -136,8 +136,8 @@ func TestEveryQuestionThatDoesNotReadIsRefusedByItsName(t *testing.T) {
 		answer string
 	}{
 		"asked as another callback": {"kill", status, 400, malformedAnswer},
-		"a status with an argument": {"status", []byte(`{"v":4,"op":"status","args":{"home":"another"}}`), 400, malformedAnswer},
-		"a kill of nothing":         {"kill", []byte(`{"v":4,"op":"kill","args":{}}`), 400, malformedAnswer},
+		"a status with an argument": {"status", []byte(`{"v":5,"op":"status","args":{"home":"another"}}`), 400, malformedAnswer},
+		"a kill of nothing":         {"kill", []byte(`{"v":5,"op":"kill","args":{}}`), 400, malformedAnswer},
 		"past the bound":            {"start", make([]byte, workerwire.MaxBodyBytes+1), 413, malformedAnswer},
 		"a callback of the home's":  {"attach", status, 404, notFoundAnswer},
 		"nothing there is":          {strings.Repeat("x", 100), nil, 404, notFoundAnswer},
@@ -217,7 +217,7 @@ func TestAHomeHearsWhatItsOwnRunsUsedAlone(t *testing.T) {
 	equal(t, "what the keeper was asked", asked, []question{{r.host.Home, 7}})
 	refuse = &keeperclient.Refusal{Code: protocol.CodeInternal}
 	for body, want := range map[string]string{
-		`{"v":2,"after":7}`: "503 " + unavailableAnswer, `{"v":1,"after":7}`: `400 {"v":4,"error":"unknown_version"}`,
+		`{"v":2,"after":7}`: "503 " + unavailableAnswer, `{"v":1,"after":7}`: `400 {"v":5,"error":"unknown_version"}`,
 		`{"v":2}`: "400 " + malformedAnswer, strings.Repeat(" ", locuspool.MaxRequestBytes+1): "413 " + malformedAnswer,
 	} {
 		if status, answer := askOver(t, r.stream, "pool", []byte(body)); itoa(status)+" "+answer != want {

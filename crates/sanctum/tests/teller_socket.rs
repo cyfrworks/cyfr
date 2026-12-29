@@ -22,15 +22,16 @@ use arca::Lane;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::locus::host_api::CallFields;
+use prima::locus::recipient::{Disclosed, Vouched};
 use prima::locus::worker::Attempt;
 use prima::teller::{
     ACK_BYTES, Answer, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
     FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
-    Opening, Owed, Placement, RecipientKey, RequestHead, Sealed, SendLimits, SessionOwner,
-    TellerRefusal, Template, VERSION, Variable,
+    Opening, Owed, Placement, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal,
+    Template, VERSION, Variable,
 };
 use prima::{
-    Activation, Actor, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, Secret, StandingId,
+    Activation, Actor, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, StandingId,
 };
 use sanctum::cards::{Allowed, Checked, Line, LineKind, To};
 use sanctum::testing::{AllowGate, FakeCustody, FakeKept, Parts, custody as jobs, people};
@@ -865,10 +866,19 @@ async fn a_secret_is_sealed_and_sealed_again_for_less() {
     );
 }
 
+/// A key, and a Locus's word for it. Neither is read here.
+fn key() -> Vouched {
+    Vouched {
+        public_key: "its key".to_owned(),
+        signature: "its Locus's word".to_owned(),
+    }
+}
+
 /// A session's environment, sealed to whoever `owner` is.
 fn to_session(owner: SessionOwner) -> Recipient {
     Recipient::Session {
-        key: RecipientKey::new(&Secret::new([7; 32])),
+        key: key(),
+        service: "loc_1".to_owned(),
         owner,
         programs: [(
             "fetch".to_owned(),
@@ -881,7 +891,7 @@ fn to_session(owner: SessionOwner) -> Recipient {
 /// The answer to a call of the run `execution`'s attempt at `fence`.
 fn to_runner(execution: &str, fence: u64) -> Recipient {
     Recipient::Runner {
-        key: RecipientKey::new(&Secret::new([7; 32])),
+        key: key(),
         call: Box::new(CallFields {
             attempt: Attempt {
                 athanor_id: format!("{}/{}", home(), owner().athanor),
@@ -918,14 +928,16 @@ async fn values_are_disclosed_together_to_the_one_that_reads_them() {
         (Reader::Session(owner()), to_session(owner())),
         (reader(), to_runner(&execution(), 1)),
     ] {
-        let (path, served) = answering(Answer::Disclosed {
-            sealed: "for the reader".to_owned(),
-        });
+        let sealed = Disclosed {
+            enc: "to the reader".to_owned(),
+            ciphertext: "for the reader".to_owned(),
+        };
+        let (path, served) = answering(Answer::Disclosed(sealed.clone()));
         let value = |field: &str| jobs::disclosing(Generation::FIRST, held, field, &reader);
         let values = vec![value("id"), value("key")];
         let custody = Custody::new(&path);
         let disclosed = custody.disclose(values, to.clone()).await;
-        assert_eq!(disclosed.unwrap().sealed, "for the reader");
+        assert_eq!(disclosed.unwrap(), sealed);
         let value = |field: &str| Disclosing {
             binding: held.binding.clone(),
             envelope: held.envelope.clone(),

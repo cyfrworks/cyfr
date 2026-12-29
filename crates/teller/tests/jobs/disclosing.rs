@@ -6,17 +6,16 @@
 
 use std::collections::BTreeMap;
 
-use prima::locus::host_api::{CallFields, Half};
+use prima::locus::host_api::CallFields;
+use prima::locus::recipient::Disclosed;
 use prima::locus::worker::Attempt;
-use prima::mac::{Field, Key};
 use prima::teller::{
     Answer, Control, CredentialKind, Disclosing, End, Flow, Frame, Held, Job, MAX_DATA_BYTES,
-    MAX_IN_FLIGHT_BYTES, Recipient, RecipientKey, SessionOwner, TellerRefusal, Variable,
+    MAX_IN_FLIGHT_BYTES, Recipient, SessionOwner, TellerRefusal, Variable,
 };
-use prima::{Secret, seal};
 
-use crate::support::{Authority, binding_of, opening};
-use crate::{Client, Rig, run};
+use crate::support::{Authority, Locus, Reads, binding_of, opening};
+use crate::{Client, Rig, loci_of, run};
 
 const BUNDLE: &str = r#"{"id":"AKIA-canary","key":"Bearer s3cr3t-canary"}"#;
 
@@ -24,11 +23,14 @@ fn bundle() -> prima::teller::Binding {
     binding_of(CredentialKind::Bundle, "s3.example.com", true)
 }
 
-fn key() -> Key {
-    let mut key = [0; 32];
-    getrandom::fill(&mut key).unwrap();
-    Secret::new(key)
-}
+/// What each kind of recipient opens as: HPKE's `info`.
+const RUNNER: &str = "cyfr-teller/v1/runner";
+const SESSION: &str = "cyfr-teller/v1/session";
+
+const REFUSED: Answer = Answer::Refused {
+    why: TellerRefusal::RecipientRefused,
+    sent: false,
+};
 
 fn call() -> CallFields {
     CallFields {
@@ -37,7 +39,7 @@ fn call() -> CallFields {
             execution_id: format!("{}/exec_1", bundle().home),
             attempt: "att_1".to_owned(),
             fence: 2,
-            generation: 7,
+            generation: 1,
             service: "wrk_1".to_owned(),
         },
         boot: "boot_1".to_owned(),
@@ -56,14 +58,23 @@ fn value(held: &Held, field: &str) -> Disclosing {
     }
 }
 
-async fn disclosed(rig: &Rig, values: Vec<Disclosing>, to: Recipient) -> String {
-    let job = Job::Disclose {
-        generation: opening(1),
+async fn asked(rig: &Rig, values: Vec<Disclosing>, to: Recipient) -> Answer {
+    asked_at(rig, 1, values, to).await
+}
+
+/// The same, by the home's opening `generation`.
+async fn asked_at(rig: &Rig, generation: u64, values: Vec<Disclosing>, to: Recipient) -> Answer {
+    rig.ask(Job::Disclose {
+        generation: opening(generation),
         values,
         to,
-    };
-    match rig.ask(job).await {
-        Answer::Disclosed { sealed } => sealed,
+    })
+    .await
+}
+
+async fn disclosed(rig: &Rig, values: Vec<Disclosing>, to: Recipient) -> Disclosed {
+    match asked(rig, values, to).await {
+        Answer::Disclosed(disclosed) => disclosed,
         other => panic!("{other:?}"),
     }
 }
@@ -73,27 +84,69 @@ fn a_runner_reads_its_value_as_the_answer_to_its_call_alone() {
     run(async {
         let rig = Rig::new(None, &Authority::new());
         let held = rig.hold(&bundle(), BUNDLE).await;
-        let key = key();
-        let to = || Recipient::Runner {
-            key: RecipientKey::new(&key),
-            call: Box::new(call()),
+        let reads = Reads::new();
+        let to = |call: CallFields| Recipient::Runner {
+            key: reads.key(),
+            call: Box::new(call),
         };
-        let sealed = disclosed(&rig, vec![value(&held, "id")], to()).await;
-        let opened = call().open(&key, Half::Answer, &sealed).unwrap();
-        assert_eq!(*opened, br#"{"v":4,"ok":"AKIA-canary"}"#);
-        // Another call of the same attempt, and the call's own body.
-        let other = CallFields {
-            nonce: "n_2".to_owned(),
-            ..call()
-        };
-        assert!(other.open(&key, Half::Answer, &sealed).is_err());
-        assert!(call().open(&key, Half::Body, &sealed).is_err());
+        let vouched = || rig.locus.vouches_for(to(call()));
+        let sealed = disclosed(&rig, vec![value(&held, "id")], vouched()).await;
+        let context = |call: CallFields| to(call).context(bundle().home).unwrap();
+        let opened = reads.open(RUNNER, &context(call()), &sealed);
+        assert_eq!(opened.as_deref(), Some(&b"AKIA-canary"[..]));
+        // Nobody else opens it, and it is no session's.
+        assert_eq!(Reads::new().open(RUNNER, &context(call()), &sealed), None);
+        assert_eq!(reads.open(SESSION, &context(call()), &sealed), None);
+        // Nor is it the answer to another call, whatever that differs in.
+        let differs: [fn(&mut CallFields); 11] = [
+            |it| it.attempt.athanor_id = "bbbbbbbbbbbbbbbb/ath_1".to_owned(),
+            |it| it.attempt.execution_id.push('2'),
+            |it| it.attempt.attempt.push('2'),
+            |it| it.attempt.fence += 1,
+            |it| it.attempt.generation += 1,
+            |it| it.attempt.service.push('2'),
+            |it| it.boot.push('2'),
+            |it| it.runner.push('2'),
+            |it| it.member.push('2'),
+            |it| it.ts += 1,
+            |it| it.nonce.push('2'),
+        ];
+        for (at, differs) in differs.into_iter().enumerate() {
+            let mut other = call();
+            differs(&mut other);
+            assert_eq!(reads.open(RUNNER, &context(other), &sealed), None, "{at}");
+        }
         // The same value is never sealed to the same bytes.
         assert_ne!(
-            disclosed(&rig, vec![value(&held, "id")], to()).await,
+            disclosed(&rig, vec![value(&held, "id")], vouched()).await,
             sealed
         );
     });
+}
+
+fn session_owner() -> SessionOwner {
+    SessionOwner {
+        athanor: bundle().athanor,
+        server: "mcp_1".to_owned(),
+        generation: 1,
+        epoch: 7,
+        boot: "bb_1".to_owned(),
+    }
+}
+
+fn session(reads: &Reads, owner: SessionOwner) -> Recipient {
+    let variables = [
+        ("KEY", Variable::Value(1)),
+        ("MODE", Variable::Text("production".to_owned())),
+        ("USER", Variable::Value(0)),
+    ];
+    let variables = variables.map(|(name, variable)| (name.to_owned(), variable));
+    Recipient::Session {
+        key: reads.key(),
+        service: Locus::NAME.to_owned(),
+        owner,
+        programs: BTreeMap::from([("fetch".to_owned(), BTreeMap::from(variables))]),
+    }
 }
 
 #[test]
@@ -101,43 +154,178 @@ fn a_session_reads_its_environment_in_its_lifetime_alone() {
     run(async {
         let rig = Rig::new(None, &Authority::new());
         let held = rig.hold(&bundle(), BUNDLE).await;
-        let key = key();
-        let owner = SessionOwner {
-            athanor: bundle().athanor,
-            server: "mcp_1".to_owned(),
-            generation: 3,
-            epoch: 7,
-            boot: "bb_1".to_owned(),
-        };
-        let variables = [
-            ("KEY", Variable::Value(1)),
-            ("MODE", Variable::Text("production".to_owned())),
-            ("USER", Variable::Value(0)),
-        ];
-        let variables = variables.map(|(name, variable)| (name.to_owned(), variable));
-        let to = Recipient::Session {
-            key: RecipientKey::new(&key),
-            owner: owner.clone(),
-            programs: BTreeMap::from([("fetch".to_owned(), BTreeMap::from(variables))]),
-        };
+        let reads = Reads::new();
+        let to = rig.locus.vouches_for(session(&reads, session_owner()));
         let values = vec![value(&held, "id"), value(&held, "key")];
-        let sealed = disclosed(&rig, values, to).await;
-        let open = |boot: &str| {
-            let athanor = owner.athanor.to_string();
-            let fields = [
-                Field::Text(&athanor),
-                Field::Text(&owner.server),
-                Field::Integer(owner.generation),
-                Field::Integer(owner.epoch),
-                Field::Text(boot),
-            ];
-            seal::open(&key, "cyfr-locus/v1/backends/seal", &fields, &sealed)
-        };
+        let sealed = disclosed(&rig, values, to.clone()).await;
+        let home = bundle().home;
+        let opened = reads.open(SESSION, &to.context(home).unwrap(), &sealed);
         assert_eq!(
-            *open("bb_1").unwrap(),
+            opened.unwrap(),
             br#"{"fetch":{"KEY":"Bearer s3cr3t-canary","MODE":"production","USER":"AKIA-canary"}}"#
         );
-        assert!(open("bb_2").is_err());
+        assert_eq!(
+            reads.open(RUNNER, &to.context(home).unwrap(), &sealed),
+            None
+        );
+        let differs: [fn(&mut SessionOwner); 5] = [
+            |it| it.athanor = prima::AthanorId::mint(1, [9; 10]),
+            |it| it.server.push('2'),
+            |it| it.generation += 1,
+            |it| it.epoch += 1,
+            |it| it.boot.push('2'),
+        ];
+        for (at, differs) in differs.into_iter().enumerate() {
+            let mut other = session_owner();
+            differs(&mut other);
+            let context = session(&reads, other).context(home).unwrap();
+            assert_eq!(reads.open(SESSION, &context, &sealed), None, "{at}");
+        }
+        let elsewhere = to.context(prima::HomeId::mint([9; 10])).unwrap();
+        assert_eq!(reads.open(SESSION, &elsewhere, &sealed), None);
+    });
+}
+
+/// A home that is not itself any more asks for what it could read: under a key
+/// of its own, by whatever it can say for that. It is refused before any
+/// envelope is opened.
+#[test]
+fn a_home_has_nothing_sealed_to_a_key_of_its_own() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let held = rig.hold(&bundle(), BUNDLE).await;
+        let (its, runners) = (Reads::new(), Reads::new());
+        let runner = |reads: &Reads| Recipient::Runner {
+            key: reads.key(),
+            call: Box::new(call()),
+        };
+        let one = || vec![value(&held, "id")];
+        // One the Locus never signed, one the home signed itself, and one with
+        // what the Locus signed for the runner's.
+        assert_eq!(asked(&rig, one(), runner(&its)).await, REFUSED);
+        let forged = Locus::new(2).vouches_for(runner(&its));
+        assert_eq!(asked(&rig, one(), forged).await, REFUSED);
+        let mut swapped = rig.locus.vouches_for(runner(&runners));
+        let Recipient::Runner { key, .. } = &mut swapped else {
+            unreachable!()
+        };
+        key.public_key = its.key().public_key;
+        assert_eq!(asked(&rig, one(), swapped).await, REFUSED);
+
+        // An envelope that opens for nothing is not even looked at.
+        let mut spoilt = value(&held, "id");
+        spoilt.envelope.0.push('A');
+        assert_eq!(asked(&rig, vec![spoilt], runner(&its)).await, REFUSED);
+
+        // Who its Locus is it cannot say either. The file is read each time:
+        // one that is gone, or another's, has nothing disclosed.
+        let vouched = || rig.locus.vouches_for(runner(&runners));
+        disclosed(&rig, one(), vouched()).await;
+        std::fs::write(loci_of(&rig.scratch), Locus::new(2).public()).unwrap();
+        assert_eq!(asked(&rig, one(), vouched()).await, REFUSED);
+        std::fs::remove_file(loci_of(&rig.scratch)).unwrap();
+        assert_eq!(asked(&rig, one(), vouched()).await, REFUSED);
+        std::fs::write(loci_of(&rig.scratch), rig.locus.public()).unwrap();
+        disclosed(&rig, one(), vouched()).await;
+    });
+}
+
+/// What a Locus once signed for a key it signed for good, and the home may have
+/// kept it. A runner or a session of an opening that is over reads nothing by a
+/// later one all the same, and one of an opening to come nothing yet.
+#[test]
+fn a_value_is_sealed_to_nobody_of_another_opening() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let held = rig.hold(&bundle(), BUNDLE).await;
+        let reads = Reads::new();
+        let runner = |generation: u64| {
+            let mut call = call();
+            call.attempt.generation = generation;
+            rig.locus.vouches_for(Recipient::Runner {
+                key: reads.key(),
+                call: Box::new(call),
+            })
+        };
+        let environment = |generation: u64| {
+            let owner = SessionOwner {
+                generation,
+                ..session_owner()
+            };
+            rig.locus.vouches_for(session(&reads, owner))
+        };
+        let values = [
+            vec![value(&held, "id")],
+            vec![value(&held, "id"), value(&held, "key")],
+        ];
+        let to = |generation| [runner(generation), environment(generation)];
+        for (values, to) in values.iter().zip(to(1)) {
+            disclosed(&rig, values.clone(), to).await;
+        }
+        rig.open(3).await;
+        for of in [1, 2, 3, 4] {
+            for (values, to) in values.iter().zip(to(of)) {
+                let answer = asked_at(&rig, 3, values.clone(), to.clone()).await;
+                assert_eq!(matches!(answer, Answer::Disclosed(_)), of == 3, "{of}");
+                assert_eq!(answer == REFUSED, of != 3, "{of}: {answer:?}");
+                // It is said before an envelope is opened.
+                let mut spoilt = values.clone();
+                spoilt[0].envelope.0.push('A');
+                let answer = asked_at(&rig, 3, spoilt, to).await;
+                assert_eq!(answer == REFUSED, of != 3, "{of}: {answer:?}");
+            }
+        }
+        // By its own opening it asks no more either.
+        let stale = Answer::Refused {
+            why: TellerRefusal::StaleGeneration,
+            sent: false,
+        };
+        for (values, to) in values.iter().zip(to(1)) {
+            assert_eq!(asked(&rig, values.clone(), to).await, stale);
+        }
+    });
+}
+
+/// Whoever the Locus vouches for reads what is their own athanor's and home's,
+/// and nobody else's.
+#[test]
+fn a_value_is_sealed_to_nobody_of_another_athanor() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let held = rig.hold(&bundle(), BUNDLE).await;
+        let reads = Reads::new();
+        let one = || vec![value(&held, "id"), value(&held, "key")];
+        let binding = bundle();
+        let another = prima::AthanorId::mint(1, [9; 10]);
+        for (athanor, answered) in [
+            (format!("{}/{}", binding.home, binding.athanor), true),
+            (format!("{}/{another}", binding.home), false),
+            (
+                format!("{}/{}", prima::HomeId::mint([9; 10]), binding.athanor),
+                false,
+            ),
+            (binding.athanor.to_string(), false),
+        ] {
+            let mut call = call();
+            call.attempt.athanor_id = athanor;
+            let to = rig.locus.vouches_for(Recipient::Runner {
+                key: reads.key(),
+                call: Box::new(call),
+            });
+            let answer = asked(&rig, one()[..1].to_vec(), to).await;
+            assert_eq!(matches!(answer, Answer::Disclosed(_)), answered);
+            assert_eq!(answer == REFUSED, !answered);
+        }
+        for (athanor, answered) in [(binding.athanor, true), (another, false)] {
+            let owner = SessionOwner {
+                athanor,
+                ..session_owner()
+            };
+            let to = rig.locus.vouches_for(session(&reads, owner));
+            let answer = asked(&rig, one(), to).await;
+            assert_eq!(matches!(answer, Answer::Disclosed(_)), answered);
+            assert_eq!(answer == REFUSED, !answered);
+        }
     });
 }
 
@@ -174,13 +362,15 @@ fn an_environment_past_its_frame_is_refused_before_a_buffer_is_made_for_it() {
         let api_key = binding_of(CredentialKind::ApiKey, "a.example", true);
         let document = format!("{{\"value\":\"{}\"}}", "k".repeat(7 * 1024));
         let held = rig.hold(&api_key, &document).await;
+        let reads = Reads::new();
         let in_places = |places: usize| {
             let variables = (0..places).map(|at| (format!("{at:x}"), Variable::Value(0)));
             Job::Disclose {
                 generation: opening(1),
                 values: vec![value(&held, "value")],
-                to: Recipient::Session {
-                    key: RecipientKey::new(&key()),
+                to: rig.locus.vouches_for(Recipient::Session {
+                    key: reads.key(),
+                    service: Locus::NAME.to_owned(),
                     owner: SessionOwner {
                         athanor: api_key.athanor,
                         server: "s".to_owned(),
@@ -189,12 +379,12 @@ fn an_environment_past_its_frame_is_refused_before_a_buffer_is_made_for_it() {
                         boot: "b".to_owned(),
                     },
                     programs: BTreeMap::from([("p".to_owned(), variables.collect())]),
-                },
+                }),
             }
         };
         // As much as there is room for, and then one more.
         let answer = rig.ask(in_places(6)).await;
-        assert!(matches!(answer, Answer::Disclosed { .. }), "{answer:?}");
+        assert!(matches!(answer, Answer::Disclosed(_)), "{answer:?}");
         let refused = Answer::Refused {
             why: TellerRefusal::TooLarge,
             sent: false,

@@ -9,15 +9,20 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ed25519_dalek::{Signer as _, SigningKey};
 use hpke::aead::AesGcm256;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::DhP256HkdfSha256;
 use hpke::rand_core::{TryCryptoRng, TryRng};
-use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _, single_shot_seal_with_rng};
+use hpke::{
+    Deserializable as _, Kem, OpModeR, OpModeS, Serializable as _, single_shot_open,
+    single_shot_seal_with_rng,
+};
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::locus::recipient::{Disclosed, Vouched};
 use prima::teller::{
-    Binding, CredentialKind, Envelope, IntakeKey, Job, OauthBinding, Placement, RequestHead,
-    Sealed, SendLimits, Template,
+    Binding, CredentialKind, Envelope, IntakeKey, Job, OauthBinding, Placement, Recipient,
+    RequestHead, Sealed, SendLimits, Template,
 };
 use prima::{AthanorId, EntryId, Generation, HomeId, b64};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
@@ -193,6 +198,75 @@ pub fn seal_as_a_browser(key: &IntakeKey, binding: &Binding, document: &[u8]) ->
         kid: key.kid.clone(),
         enc: b64::encode_url(&enc.to_bytes()),
         ciphertext: b64::encode_url(&ciphertext),
+    }
+}
+
+/// A Locus of the test's own, by the key it signs with.
+pub struct Locus(SigningKey);
+
+impl Locus {
+    /// What each is called.
+    pub const NAME: &str = "loc_test";
+
+    /// One with a key of its own, and always the same for the same `seed`.
+    pub fn new(seed: u8) -> Self {
+        Self(SigningKey::from_bytes(&[seed; 32]))
+    }
+
+    /// The file that says who it is.
+    pub fn public(&self) -> String {
+        let (name, key) = (Self::NAME, self.0.verifying_key());
+        let key = b64::encode_url(key.as_bytes());
+        format!(r#"{{"loci":{{"{name}":{{"tls_key":"{key}"}}}},"v":1}}"#)
+    }
+
+    /// `to`, with this Locus's word for the key it has.
+    pub fn vouches_for(&self, mut to: Recipient) -> Recipient {
+        let signed = self.0.sign(to.statement().unwrap().as_bytes());
+        match &mut to {
+            Recipient::Runner { key, .. } | Recipient::Session { key, .. } => {
+                key.signature = b64::encode_url(&signed.to_bytes());
+            }
+        }
+        to
+    }
+}
+
+/// Who reads what is disclosed, by the key pair it drew.
+pub struct Reads {
+    private: <DhP256HkdfSha256 as Kem>::PrivateKey,
+    public: Vec<u8>,
+}
+
+impl Reads {
+    pub fn new() -> Self {
+        let (private, public) = DhP256HkdfSha256::gen_keypair_with_rng(&mut Draws);
+        let public = public.to_bytes().to_vec();
+        Self { private, public }
+    }
+
+    /// Its key, for which nobody has vouched.
+    pub fn key(&self) -> Vouched {
+        Vouched {
+            public_key: b64::encode_url(&self.public),
+            signature: String::new(),
+        }
+    }
+
+    /// What `disclosed` holds, if it was sealed to it for `label` and as what
+    /// `context` says.
+    pub fn open(&self, label: &str, context: &str, disclosed: &Disclosed) -> Option<Vec<u8>> {
+        let bytes = |text: &str| b64::decode_url(text).unwrap();
+        let enc = <DhP256HkdfSha256 as Kem>::EncappedKey::from_bytes(&bytes(&disclosed.enc));
+        single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeR::Base,
+            &self.private,
+            &enc.unwrap(),
+            label.as_bytes(),
+            &bytes(&disclosed.ciphertext),
+            context.as_bytes(),
+        )
+        .ok()
     }
 }
 

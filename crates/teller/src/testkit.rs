@@ -16,6 +16,7 @@ use tokio::net::UnixStream;
 use crate::folder::Folder;
 use crate::http::{Said, Sending, Upload};
 use crate::leaving::{self, Left};
+use crate::loci::Loci;
 use crate::policy::Policy;
 use crate::request::Ready;
 use crate::teller::Teller;
@@ -45,11 +46,17 @@ pub fn logged() -> Vec<u8> {
 pub struct Handed(Arc<Teller>, Arc<Mutex<Option<Left>>>);
 
 impl Handed {
-    /// The teller of the folder `dir`. It dials `upstream` in the place of
-    /// the address a job pinned, and only after that one was judged: a
-    /// test's own is one that is never dialed.
-    pub fn open(dir: &Path, upstream: Option<SocketAddr>) -> Result<Self, Stop> {
-        let (teller, left) = teller(dir, upstream)?;
+    /// The teller of the folder `dir`, whose home's Loci are in the file
+    /// `loci`. It dials `upstream` in the place of the address a job pinned,
+    /// and only after that one was judged: a test's own is one that is never
+    /// dialed.
+    pub fn open(
+        dir: &Path,
+        loci: Option<&Path>,
+        upstream: Option<SocketAddr>,
+    ) -> Result<Self, Stop> {
+        let loci = Loci::at(loci.map(Path::to_owned));
+        let (teller, left) = teller(dir, loci, upstream)?;
         Ok(Self(Arc::new(teller), Arc::new(Mutex::new(Some(left)))))
     }
 
@@ -73,12 +80,12 @@ impl Handed {
     }
 }
 
-fn teller(dir: &Path, upstream: Option<SocketAddr>) -> Result<(Teller, Left), Stop> {
+fn teller(dir: &Path, loci: Loci, upstream: Option<SocketAddr>) -> Result<(Teller, Left), Stop> {
     let folder = Folder::open(dir, rustix::process::geteuid().as_raw())?;
     transfer::is_over(&folder)?;
     let policy = Policy::load(&folder)?;
     let (leave, left) = leaving::places();
-    let mut teller = Teller::new(folder, policy, leave);
+    let mut teller = Teller::new(folder, policy, loci, leave);
     teller.upstream = upstream;
     Ok((teller, left))
 }
@@ -93,7 +100,8 @@ pub async fn serve_oneself(
     stop: Duration,
 ) -> Result<(), Stop> {
     let waits = process::Waits { idle, stop };
-    let (teller, left) = teller(&config.dir, upstream)?;
+    let loci = Loci::at(config.locus_identities.clone());
+    let (teller, left) = teller(&config.dir, loci, upstream)?;
     process::accept(config, teller, left, waits).await
 }
 

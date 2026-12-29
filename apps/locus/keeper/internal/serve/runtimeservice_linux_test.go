@@ -113,7 +113,7 @@ func TestTheRuntimeServesTheHomesTheKeeperKnowsUntilTheirFilesAreGone(t *testing
 		streams[home] = s
 		a := home.Attempt(runtimetest.AttemptOptions{Service: runtimeService, Boot: runtimeBoot})
 		if answer := call(s, "start", map[string]any{"assignment": a.Assignment.Token, "input": string(a.Input),
-			"sealed_keys": runtimetest.SealedKeys(t, home.Key(runtimeService), a)}); answer != `{"v":4,"ok":true}` {
+			"sealed_keys": runtimetest.SealedKeys(t, home.Key(runtimeService), a)}); answer != `{"v":5,"ok":true}` {
 			t.Fatalf("the start was answered %s", answer)
 		}
 		if answer := call(s, "status", map[string]any{}); !strings.Contains(answer, `"attempts":["`+a.Assignment.Attempt+`"]`) {

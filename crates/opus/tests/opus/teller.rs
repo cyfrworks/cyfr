@@ -9,16 +9,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use prima::locus::envelope::write_ok;
 use prima::mask::Forms;
 use prima::teller::{
     Answer, Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, MAX_DATA_BYTES,
 };
 use sanctum::Custody;
+use sanctum::testing::recipient::seal;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
-
-use crate::support::nonce;
 
 /// What this teller holds, in the place of every credential there is.
 pub const SECRET: &str = "sk-live-7f3Aq9";
@@ -108,14 +106,17 @@ async fn one(mut stream: UnixStream, asked: Arc<Mutex<Vec<&'static str>>>) {
         panic!("a job comes first")
     };
     match job {
-        Job::Disclose { to, values, .. } => {
+        Job::Disclose {
+            generation,
+            to,
+            values,
+        } => {
             asked.lock().unwrap().push("disclose");
             assert_eq!(values.len(), 1);
-            let sealed = to.seal(write_ok(&SECRET.into()).as_bytes(), &nonce());
-            let answer = Answer::Disclosed {
-                sealed: sealed.unwrap(),
-            };
-            says(&mut stream, &mut exchange, answer.into()).await;
+            let of = &values[0].binding;
+            assert!(to.is_of(of.home, of.athanor, generation));
+            let sealed = seal(of.home, &to, SECRET.as_bytes());
+            says(&mut stream, &mut exchange, Answer::Disclosed(sealed).into()).await;
         }
         Job::Mask { disclosed, .. } => {
             asked.lock().unwrap().push("mask");

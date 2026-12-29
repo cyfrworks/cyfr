@@ -167,7 +167,8 @@ export async function stack({ kept = false } = {}) {
 
     // What an operator does before anything starts. The folder of the
     // teller's socket hands its group, the home's, to the socket in it. Who
-    // Locus says it is has a volume of its own, which the home reads.
+    // Locus says it is has a volume of its own, which the home and the teller
+    // read.
     const { cyfrd, teller } = USERS;
     const roles = ["home", "teller", "run-teller", "run-home", "locus", "identities"];
     const volumes = roles.flatMap((role) => volume(role, `/v/${role}`));
@@ -208,7 +209,7 @@ export async function stack({ kept = false } = {}) {
     await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls"), ...volume("locus", "/locus"), ...volume("identities", "/locus/public")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner", "--locus", "/locus");
     await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...OUTSIDE.flatMap((name) => ["--network-alias", name]), "-e", "NODE_EXTRA_CA_CERTS=/tls/root.crt"], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
-      start("teller", `${teller}:${teller}`, [...own(4), "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd),
+      start("teller", `${teller}:${teller}`, [...own(4), "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller"), ...volume("identities", "/run/cyfr-locus:ro")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd, "--locus-identities", "/run/cyfr-locus/locus.json"),
       // Its status goes where its log does, on a descriptor of its own.
       start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home"), ...volume("identities", "/run/cyfr-locus:ro")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
       // The daemon's own user, let in by the socket's group.

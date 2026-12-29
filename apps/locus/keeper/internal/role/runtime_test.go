@@ -48,7 +48,7 @@ func playKeeper(t *testing.T, role string, keeper net.Conn, size int, folder loc
 			switch req.Type {
 			case protocol.TypePool:
 				reply = protocol.NewPoolReply(req.ID, req.Pool, size, size, 0)
-			case protocol.TypeIdentity, protocol.TypeHomeKey:
+			case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch:
 				reply, _ = protocol.HomesReply(folder, id, role, req)
 			default:
 				continue

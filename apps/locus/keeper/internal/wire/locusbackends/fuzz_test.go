@@ -17,8 +17,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// The readers a handler runs on what a client sent: a header, a body and a
-// sync's sealed environment. A panic in a handler ends the backends role
+// The readers a handler runs on what a client sent: a header and a body. A panic in a handler ends the backends role
 // for every session it runs (package backends' rule), so each reader is
 // held here to answer every input, never to panic: every header and body
 // locus_backends.json holds, and fixed mutations of each, are added to the
@@ -49,11 +48,10 @@ func mutations(seed []byte) [][]byte {
 }
 
 // fuzzVectors are the vector's headers (every string that begins "v1 ")
-// and bodies (every member named "body", and a sync's sealed environment
-// among them), each once, in the order the file gives them.
+// and bodies (every member named "body"), each once, in the order the file gives
+// them.
 type fuzzVectors struct {
 	headers, bodies []string
-	sealed          []string
 }
 
 func loadFuzzVectors(tb testing.TB) fuzzVectors {
@@ -98,18 +96,12 @@ func loadFuzzVectors(tb testing.TB) fuzzVectors {
 				add(&v.headers, x)
 			case key == "body":
 				add(&v.bodies, x)
-				var sync struct {
-					Sealed string `json:"sealed"`
-				}
-				if json.Unmarshal([]byte(x), &sync) == nil && sync.Sealed != "" {
-					add(&v.sealed, sync.Sealed)
-				}
 			}
 		}
 	}
 	walk(top, "")
-	if len(v.headers) < 100 || len(v.bodies) < 100 || len(v.sealed) == 0 {
-		tb.Fatalf("the vectors gave %d headers, %d bodies and %d sealed environments", len(v.headers), len(v.bodies), len(v.sealed))
+	if len(v.headers) < 100 || len(v.bodies) < 100 {
+		tb.Fatalf("the vectors gave %d headers and %d bodies", len(v.headers), len(v.bodies))
 	}
 	return v
 }
@@ -121,8 +113,7 @@ var (
 	namedHash = regexp.MustCompile(`body=([^ ]*)`)
 )
 
-// fuzzKeys are the vectors' keys, their owner and their sealed
-// environment's boot.
+// fuzzKeys are the vectors' keys and their owner.
 func fuzzKeys(tb testing.TB) (Keys, keyVectors) {
 	tb.Helper()
 	var v keyVectors
@@ -175,11 +166,11 @@ func FuzzTheBodyReaders(f *testing.F) {
 			f.Add(m)
 		}
 	}
-	for _, b := range [][]byte{nil, []byte("null"), []byte("[]"), []byte(`{"version":10}`),
+	for _, b := range [][]byte{nil, []byte("null"), []byte("[]"), []byte(`{"version":11}`),
 		[]byte(strings.Repeat("[", wirejson.MaxDepth+1) + strings.Repeat("]", wirejson.MaxDepth+1)),
-		[]byte(`{"version":10,"version":10}`), []byte(`{"version":9e999999}`), []byte(`{"version":-0}`),
-		[]byte(`{"version":18446744073709551616,"type":"hello"}`), []byte(`{"version":10,"type":"\ud800"}`),
-		append([]byte(`{"version":10,"type":"`), bytes.Repeat([]byte("a"), MaxControlBytes)...)} {
+		[]byte(`{"version":11,"version":11}`), []byte(`{"version":9e999999}`), []byte(`{"version":-0}`),
+		[]byte(`{"version":18446744073709551616,"type":"hello"}`), []byte(`{"version":11,"type":"\ud800"}`),
+		append([]byte(`{"version":11,"type":"`), bytes.Repeat([]byte("a"), MaxControlBytes)...)} {
 		f.Add(b)
 	}
 	refused := func(t *testing.T, reader string, err *ReadError) {
@@ -205,28 +196,6 @@ func FuzzTheBodyReaders(f *testing.F) {
 		}
 		if err := ReadHealth(body); err != nil {
 			refused(t, "ReadHealth", err)
-		}
-	})
-}
-
-// FuzzTheSealOpener holds the opener of a sync's sealed environment to an
-// answer for every sealed text: its plaintext, or a refusal.
-func FuzzTheSealOpener(f *testing.F) {
-	v := loadFuzzVectors(f)
-	for _, s := range v.sealed {
-		f.Add(s)
-		for _, m := range mutations([]byte(s)) {
-			f.Add(string(m))
-		}
-	}
-	for _, s := range []string{"", "=", strings.Repeat("A", 1<<16), "\xff\xfe"} {
-		f.Add(s)
-	}
-	k, keys := fuzzKeys(f)
-	o := Owner{keys.Owner.Athanor, keys.Owner.Server, keys.Owner.Generation, keys.Owner.Epoch}
-	f.Fuzz(func(t *testing.T, sealed string) {
-		if plain, err := k.Open(o, keys.Seal.Boot, sealed); err == nil && plain == nil {
-			t.Fatal("a sealed environment opened to nothing")
 		}
 	})
 }

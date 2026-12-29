@@ -38,11 +38,6 @@ use sanctum::{
 use serde_json::json;
 use serde_json::value::to_raw_value;
 
-/// What one thing is sealed with, and no other.
-pub fn nonce() -> [u8; 12] {
-    std::array::from_fn(|_| getrandom::u32().unwrap().to_le_bytes()[0])
-}
-
 /// A folder of a home's or of an entry's, which goes with the test however it
 /// ends.
 pub struct Folder(PathBuf);

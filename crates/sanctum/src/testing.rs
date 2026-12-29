@@ -70,6 +70,7 @@ mod devices;
 mod flow;
 mod rates;
 mod reactions;
+pub mod recipient;
 mod restore;
 mod seats;
 mod shares;

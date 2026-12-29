@@ -49,7 +49,7 @@ func (k *keeper) ask(t *testing.T, line string) map[string]any {
 }
 
 func homeAsk(typ, athanor, id string) string {
-	return `{"v":15,"type":"` + typ + `","id":"h","home":"` + id + `","athanor":"` + athanor + `"}`
+	return `{"v":16,"type":"` + typ + `","id":"h","home":"` + id + `","athanor":"` + athanor + `"}`
 }
 
 // On the real kernel, two homes' people of one id have a disk each, of a uid of
@@ -119,7 +119,7 @@ func TestTwoHomesPeopleOfOneIDHaveADiskEach(t *testing.T) {
 
 	lists := func(home string) string {
 		t.Helper()
-		m := k.ask(t, `{"v":15,"type":"home_list","id":"l","home_id":"`+home+`"}`)
+		m := k.ask(t, `{"v":16,"type":"home_list","id":"l","home_id":"`+home+`"}`)
 		return fmt.Sprint(m["homes"], m["next"])
 	}
 	list := func(athanor string, ids ...string) string {
@@ -179,7 +179,7 @@ func TestTwoHomesPeopleOfOneIDHaveADiskEach(t *testing.T) {
 		t.Errorf("a retirement answered %v", m)
 	}
 	intact("retirement")
-	if m := k.ask(t, `{"v":15,"type":"disk_remove","id":"r","athanor":"`+one+`"}`); m["state"] != protocol.DiskRemoved {
+	if m := k.ask(t, `{"v":16,"type":"disk_remove","id":"r","athanor":"`+one+`"}`); m["state"] != protocol.DiskRemoved {
 		t.Errorf("a removal answered %v", m)
 	}
 	if _, err := os.Lstat(kept.DiskPath(one)); !os.IsNotExist(err) {
@@ -249,17 +249,17 @@ func TestWhatIsAskedForAHomeThatIsNotKnownIsRefused(t *testing.T) {
 			strings.Replace(homeAsk("home_measure", athanor, "vlt_a"), `"h"`, `"x"`, 1),
 			strings.Replace(homeAsk("home_reset", athanor, "vlt_a"), `"h"`, `"x"`, 1),
 			strings.Replace(homeAsk("home_retire", athanor, "vlt_a"), `"h"`, `"x"`, 1),
-			`{"v":15,"type":"disk_remove","id":"x","athanor":"` + athanor + `"}`,
-			`{"v":15,"type":"packs_hold","id":"x","athanor":"` + athanor + `","lifetime":"l","digest":"` + digest + `"}`,
-			`{"v":15,"type":"packs_put","id":"x","athanor":"` + athanor + `","lifetime":"l","digest":"` + digest + `","seq":0,"last":false,"data":""}`,
+			`{"v":16,"type":"disk_remove","id":"x","athanor":"` + athanor + `"}`,
+			`{"v":16,"type":"packs_hold","id":"x","athanor":"` + athanor + `","lifetime":"l","digest":"` + digest + `"}`,
+			`{"v":16,"type":"packs_put","id":"x","athanor":"` + athanor + `","lifetime":"l","digest":"` + digest + `","seq":0,"last":false,"data":""}`,
 		}
 	}
 	lines := append(asks(theirs), asks("ath_a")...)
 	lines = append(lines, asks("nobodyshomeisthis/ath_a")...)
 	for _, ask := range []string{`"type":"home_list"`, `"type":"report","after":0`} {
-		lines = append(lines, `{"v":15,`+ask+`,"id":"x","home_id":"`+otherHome+`"}`, `{"v":15,`+ask+`,"id":"x"}`)
+		lines = append(lines, `{"v":16,`+ask+`,"id":"x","home_id":"`+otherHome+`"}`, `{"v":16,`+ask+`,"id":"x"}`)
 	}
-	lines = append(lines, `{"v":15,"type":"home_key","id":"x","home_id":"`+otherHome+`"}`)
+	lines = append(lines, `{"v":16,"type":"home_key","id":"x","home_id":"`+otherHome+`"}`)
 	for _, line := range lines {
 		k.s.handle(k.c, parsed(t, line))
 		if m := k.next(t); m["type"] != protocol.TypeError || m["id"] != "x" || m["code"] != protocol.CodeUnknownHome {
@@ -275,8 +275,8 @@ func TestWhatIsAskedForAHomeThatIsNotKnownIsRefused(t *testing.T) {
 	}
 	k.s.mu.Unlock()
 	// The known home's are answered as ever.
-	for _, line := range []string{placeOf("ok", protocol.KindProgram, mine), `{"v":15,"type":"home_list","id":"ok","home_id":"` + aHome + `"}`,
-		`{"v":15,"type":"report","after":0,"id":"ok","home_id":"` + aHome + `"}`, `{"v":15,"type":"disk_remove","id":"ok","athanor":"` + aHome + `/ath_9"}`} {
+	for _, line := range []string{placeOf("ok", protocol.KindProgram, mine), `{"v":16,"type":"home_list","id":"ok","home_id":"` + aHome + `"}`,
+		`{"v":16,"type":"report","after":0,"id":"ok","home_id":"` + aHome + `"}`, `{"v":16,"type":"disk_remove","id":"ok","athanor":"` + aHome + `/ath_9"}`} {
 		k.s.handle(k.c, parsed(t, line))
 		if m := k.next(t); m["type"] == protocol.TypeError {
 			t.Errorf("%s\nanswered %v", line, m)
@@ -289,7 +289,7 @@ func TestWhatIsAskedForAHomeThatIsNotKnownIsRefused(t *testing.T) {
 func TestAKeeperThatRunsForNoHomeAsksForNone(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
-	for _, line := range []string{placeOf("ok", protocol.KindProgram, "ath_a"), `{"v":15,"type":"home_list","id":"ok"}`, `{"v":15,"type":"report","after":0,"id":"ok"}`} {
+	for _, line := range []string{placeOf("ok", protocol.KindProgram, "ath_a"), `{"v":16,"type":"home_list","id":"ok"}`, `{"v":16,"type":"report","after":0,"id":"ok"}`} {
 		k.s.handle(k.c, parsed(t, line))
 		if m := k.next(t); m["type"] == protocol.TypeError || strings.Contains(line, "home_list") && fmt.Sprint(m["homes"]) != "[map[athanor:ath_a home:vlt_a1]]" {
 			t.Errorf("%s\nanswered %v", line, m)

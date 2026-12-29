@@ -55,7 +55,10 @@ type Homes struct {
 	ctx     context.Context
 	// keys are what the homes are known by here, whose clock is the openings'
 	// too, and serve what answers a home (Service.Serve), or a test's.
-	keys  *homekeys.Keys
+	keys *homekeys.Keys
+	// locus is who this is to the homes, by the key their streams are held to,
+	// which vouches for their runners' keys too.
+	locus locushomes.Identity
 	serve func(*Opening, *stream.Asked)
 
 	mu        sync.Mutex
@@ -106,11 +109,13 @@ func NewHomes(ctx context.Context, service *Service, keeper Keeper, log Logger) 
 	if n, err := hex.Decode(seed[:], []byte(identified.TLSSeed)); err != nil || n != len(seed) {
 		return nil, errors.New("runtime: the keeper gave this Locus no key")
 	}
-	config, err := stream.ServerTLS(locushomes.NewIdentity(identified.Name, seed))
+	locus := locushomes.NewIdentity(identified.Name, seed)
+	clear(seed[:])
+	config, err := stream.ServerTLS(locus)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: %w", err)
 	}
-	h := &Homes{service: service, keeper: keeper, tls: config, log: log, keys: homekeys.New(keeper, service.o.ServiceID), serve: service.Serve, ctx: ctx,
+	h := &Homes{service: service, keeper: keeper, tls: config, locus: locus, log: log, keys: homekeys.New(keeper, service.o.ServiceID), serve: service.Serve, ctx: ctx,
 		homes: map[string]*home{}, strangers: map[string]int{}, untaken: map[refusal]time.Duration{}}
 	if service.o.homes != nil {
 		service.o.homes(h)
@@ -319,7 +324,7 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 		}
 	}
 	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
-	o.reports = it.reports
+	o.reports, o.signs = it.reports, h.locus.Sign
 	h.service.begins(o)
 	it.opening, it.ended = o, nil
 	go h.listens(it, o)

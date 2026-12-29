@@ -5,6 +5,7 @@ package protocol
 
 import (
 	"errors"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"math"
 	"regexp"
 	"slices"
@@ -48,6 +49,7 @@ const (
 	kHeld
 	kLocusName
 	kSecret
+	kSignature
 )
 
 // replyMember is one member of a reply: its name, its kind, whether null
@@ -82,6 +84,7 @@ var replyMembers = map[string][]replyMember{
 	TypeReported:     {{name: "id", kind: kID}, {name: "report", kind: kReport}},
 	TypeIdentified:   {{name: "id", kind: kID}, {name: "name", kind: kLocusName}, {name: "tls_seed", kind: kSecret}},
 	TypeHomeKeyed:    {{name: "id", kind: kID}, {name: "key", kind: kSecret}},
+	TypeVouched:      {{name: "id", kind: kID}, {name: "name", kind: kLocusName}, {name: "signature", kind: kSignature}},
 }
 
 const (
@@ -168,6 +171,8 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return text, isText && locusNamePattern.MatchString(text)
 	case kSecret:
 		return text, isText && tokenPattern.MatchString(text)
+	case kSignature:
+		return text, isText && recipient.Signature(text)
 	case kPool:
 		return text, isText && poolPattern.MatchString(text)
 	case kSpawnID:
@@ -385,6 +390,8 @@ func reply(typ string, read map[string]any) (any, error) {
 		return NewIdentified(text("id"), text("name"), text("tls_seed")), nil
 	case TypeHomeKeyed:
 		return NewHomeKeyed(text("id"), text("key")), nil
+	case TypeVouched:
+		return NewVouched(text("id"), text("name"), text("signature")), nil
 	case TypeReported:
 		r, _ := read["report"].(locuspool.Report)
 		return NewReported(text("id"), reportOf(r)), nil

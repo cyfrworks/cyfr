@@ -26,6 +26,7 @@ mod support;
 mod verify;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -42,7 +43,8 @@ use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 
 use support::{
-    Authority, Scratch, binding, binding_of, bot, home, opening, path, seal_as_a_browser, send_job,
+    Authority, Locus, Scratch, binding, binding_of, bot, home, opening, path, seal_as_a_browser,
+    send_job,
 };
 use teller::testkit::Handed;
 
@@ -224,9 +226,17 @@ impl Client {
     }
 }
 
+/// Where the teller of `scratch` reads who its home's Loci are: no file of its
+/// own, but one a test keeps beside those.
+fn loci_of(scratch: &Scratch) -> PathBuf {
+    scratch.path().join("locus.json")
+}
+
 /// A teller of the test's own, which trusts one authority.
 struct Rig {
     scratch: Scratch,
+    /// The home's Locus.
+    locus: Locus,
     teller: Handed,
     heard: Kept,
 }
@@ -240,9 +250,14 @@ impl Rig {
     fn of(scratch: Scratch, upstream: Option<SocketAddr>, trusts: &Authority) -> Self {
         let policy = serde_json::json!({ "certificate_roots": [trusts.pem()] });
         std::fs::write(scratch.path().join("policy.json"), policy.to_string()).unwrap();
-        let teller = Handed::open(scratch.path(), upstream).unwrap();
+        let (locus, loci) = (Locus::new(1), loci_of(&scratch));
+        if !loci.exists() {
+            std::fs::write(&loci, locus.public()).unwrap();
+        }
+        let teller = Handed::open(scratch.path(), Some(&loci), upstream).unwrap();
         Self {
             scratch,
+            locus,
             teller,
             heard: Kept::default(),
         }
@@ -252,15 +267,18 @@ impl Rig {
     async fn started_again(self) -> Self {
         let Self {
             scratch,
+            locus,
             teller,
             heard,
         } = self;
+        let loci = loci_of(&scratch);
         drop(teller);
         // The folder is held until the last connection has ended.
         loop {
-            if let Ok(teller) = Handed::open(scratch.path(), None) {
+            if let Ok(teller) = Handed::open(scratch.path(), Some(&loci), None) {
                 return Self {
                     scratch,
+                    locus,
                     teller,
                     heard,
                 };

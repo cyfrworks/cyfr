@@ -197,7 +197,7 @@ func TestAKeeperThatRefusesRunnersIsNamedInTheStatusAndAStartIsRefusedWithIt(t *
 		t.Fatalf("the status's refusal is %v", refusal)
 	}
 	status, answer := r.start(r.attempt(reagent(t, "echo.wasm")))
-	if want := `{"v":4,"error":"unavailable","message":"` + message + `","reason":"memory_unavailable"}`; status != 503 || answer != want {
+	if want := `{"v":5,"error":"unavailable","message":"` + message + `","reason":"memory_unavailable"}`; status != 503 || answer != want {
 		t.Fatalf("the start was answered %d %s", status, answer)
 	}
 	if seen := r.host.Requests(""); len(seen) != 0 {

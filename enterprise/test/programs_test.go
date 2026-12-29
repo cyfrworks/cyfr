@@ -36,9 +36,13 @@ func (n node) teller(home hosttest.Home) fakehome.Teller {
 
 func TestEveryOpenHomeHasATellerOfItsOwn(t *testing.T) {
 	t.Parallel()
-	n := start(t, 2, nil)
+	const identities = "/locus/public/locus.json"
+	n := start(t, 2, func(_ *homes.Config, host *homes.Host) { host.Identities = identities })
 	home, other := n.Homes[0], n.Homes[1]
 	is, others := n.teller(home), n.teller(other)
+	if is.Identities != identities || others.Identities != identities {
+		t.Errorf("they read who their Locus is in %q and %q", is.Identities, others.Identities)
+	}
 	if is.PID == others.PID || is.Starts != 1 || others.Starts != 1 {
 		t.Errorf("they are %+v and %+v", is, others)
 	}

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use prima::EntryId;
 use prima::dest::Destination;
 use prima::json::{Value, object};
+use prima::locus::envelope::VERSION;
+use prima::locus::recipient::Disclosed;
 use prima::testkit::{text, vectors};
 use sanctum::VaultEntry;
 
@@ -69,10 +71,10 @@ pub(super) fn cases_of(section: &str, member: Option<&str>) -> Vec<Case> {
 /// What a runner was answered, as it stands on the wire.
 pub(super) fn wire(reply: Reply) -> Value {
     match reply {
-        Reply::Ok(answer) => object([("ok", answer), ("v", 4.into())]),
+        Reply::Ok(answer) => object([("ok", answer), ("v", VERSION.into())]),
         Reply::Refused(error, mut fields) => {
             fields.insert("error".to_owned(), error.as_str().into());
-            fields.insert("v".to_owned(), 4.into());
+            fields.insert("v".to_owned(), VERSION.into());
             Value::Object(fields)
         }
         other => panic!("neither an answer nor a refusal: {other:?}"),
@@ -147,10 +149,20 @@ async fn holds_vector(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Wo
     (home, worker)
 }
 
-fn sealed(text: &str) -> Result<Answer, prima::Refusal> {
-    Ok(Answer::Disclosed {
-        sealed: text.to_owned(),
-    })
+/// What a runner is to be shown by the case `name` of a section, as its
+/// teller sealed it.
+fn sealed(section: &str, name: &str) -> Result<Answer, prima::Refusal> {
+    let case = cases_of("guarded_cases", Some(section));
+    let case = case.into_iter().find(|case| case.name == name).unwrap();
+    let answer = case.answer.unwrap();
+    let part = |name| {
+        let part = answer.get("ok").unwrap().get(name).unwrap();
+        part.as_text().unwrap().to_owned()
+    };
+    Ok(Answer::Disclosed(Disclosed {
+        enc: part("enc"),
+        ciphertext: part("ciphertext"),
+    }))
 }
 
 /// Everything a pin is refused by is met on a home, or by the rule that no
@@ -213,7 +225,7 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
         };
         let custody = match section.as_str() {
             "secret" => {
-                let shown = FakeCustody::default().answers(sealed("s3cr3t"));
+                let shown = FakeCustody::default().answers(sealed("secret", "disclosed"));
                 let again = ["service.test", "api_key", "Need", "api_key", "api_key"];
                 finds_nothing(shown, &again)
             }
@@ -249,13 +261,6 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
                         Some(answer) => assert_eq!(told(&wire(answered)), told(answer)),
                         None => assert!(matches!(answered, Reply::Frames(_)), "{answered:?}"),
                     }
-                }
-                // The teller seals what is shown for the runner itself.
-                ("secret", "disclosed") => {
-                    let answered = runner.call(case.callback, &case.args).await;
-                    let shown = case.answer.as_ref().unwrap().get("ok").unwrap();
-                    let shown = shown.as_text().unwrap().to_owned();
-                    assert_eq!(answered, Reply::Plain(200, shown));
                 }
                 _ => case.plays(&mut runner).await,
             }
@@ -345,7 +350,7 @@ async fn a_batch_of_events_is_taken_whole_or_not_at_all() {
     let refused = report(&home.opus, callback, &args_of(off)).await;
     let read: serde_json::Value = serde_json::from_str(&refused.1).unwrap();
     assert_eq!(refused.0, 200);
-    assert_eq!(read, json!({ "error": off["error"], "v": 4 }));
+    assert_eq!(read, json!({ "error": off["error"], "v": 5 }));
 }
 
 /// A runner's exit ends what it held where the opening it names is this one
@@ -372,7 +377,7 @@ async fn an_exit_is_taken_as_the_vectors_say() {
         let (run, _, runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
         for case in &refusals {
             let answered = report(&home.opus, Callback::RunnerExited, &ours(case, &runner)).await;
-            let refused = format!(r#"{{"v":4,"error":{}}}"#, case["error"]);
+            let refused = format!(r#"{{"v":5,"error":{}}}"#, case["error"]);
             assert_eq!(answered, (200, refused));
             assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
         }
@@ -427,6 +432,7 @@ fn every_section_is_somebody_s() {
             "pin_purposes",
             "pin_requests",
             "pre_body_refusals",
+            "recipients",
             "retries",
             "standing",
             "timeouts_ms",

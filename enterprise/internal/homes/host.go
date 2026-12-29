@@ -123,10 +123,13 @@ type Host struct {
 	Groups                   *cgroup.Tree
 	Earlier                  []*cgroup.Tree
 	HomeLimits, TellerLimits cgroup.Limits
+	// Locus is the node's, or nil for homes that run nothing. Identities is the
+	// file in which it says who it is, or empty: each home's teller reads it there
+	// itself, since a home cannot be believed about that.
+	Locus      Locus
+	Identities string
 	// Witness is this node's, which no home opens without.
 	Witness Witness
-	// Locus is the node's, or nil for homes that run nothing.
-	Locus Locus
 	// Group is the object storage, or nil where no home is kept in one, and
 	// Node this node's id there.
 	Group Group
@@ -383,8 +386,11 @@ func (h *Host) Teller(row store.Home) (Program, error) {
 		return nil, err
 	}
 	last := func() { _ = os.Remove(at.tellerSocket()) }
-	return h.start(row, by.teller, tellerGroup, h.TellerLimits, last, exec.Command(h.CyfrTeller,
-		"--dir", at.teller(), "--socket", at.tellerSocket(), "--home-uid", strconv.Itoa(by.cyfrd)))
+	options := []string{"--dir", at.teller(), "--socket", at.tellerSocket(), "--home-uid", strconv.Itoa(by.cyfrd)}
+	if h.Identities != "" {
+		options = append(options, "--locus-identities", h.Identities)
+	}
+	return h.start(row, by.teller, tellerGroup, h.TellerLimits, last, exec.Command(h.CyfrTeller, options...))
 }
 
 // Start starts the home's cyfrd: as the home's user, with an empty

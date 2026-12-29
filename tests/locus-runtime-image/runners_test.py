@@ -140,7 +140,7 @@ class SpinnerSettlement(unittest.TestCase):
                          wait_for=mock.Mock(side_effect=lambda predicate, _timeout, _what: predicate()))
 
     def stack(self):
-        return mock.Mock(watchdog_grace_ms=100, release_grace_ms=100, start=mock.Mock(return_value=(200, {"v": 4, "ok": True})),
+        return mock.Mock(watchdog_grace_ms=100, release_grace_ms=100, start=mock.Mock(return_value=(200, {"v": 5, "ok": True})),
                          cpu_share=mock.Mock(side_effect=[1.0, 0.0]), attempts=mock.Mock(return_value=[]),
                          runners=mock.Mock(return_value={"busy": 0, "tainted": 0, "idle": 1}))
 

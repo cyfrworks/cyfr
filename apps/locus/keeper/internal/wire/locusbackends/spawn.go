@@ -82,7 +82,7 @@ func PlaceRefusal(keeperCode string) string {
 	return "unavailable"
 }
 
-// ReadEnvironment reads a sync's opened environment against its programs:
+// ReadEnvironment reads a sync's environment, opened or as it came, against its programs:
 // a JSON object naming exactly the programs, each an object naming exactly
 // that program's variables, every value a string. ok is false for any
 // other, which refuses the sync bad_request.

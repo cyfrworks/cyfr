@@ -135,6 +135,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 50000, UIDTeller: 50001, NextWake: due(time.Now().Add(time.Hour))}},
 			func(_ *Config, b bench) { b.rows.last = 50000 }, lives)
 		b.enter().Leave()
+		synctest.Wait() // until it has said that it is idle, and when it is due
 		b.take()
 		// Not all of it goes at first, and then its name leads nowhere already.
 		// Whoever asks for it while it goes is not let in.

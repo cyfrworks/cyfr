@@ -191,11 +191,11 @@ func TestARunnerThatHeldNothingHasEveryEventDropped(t *testing.T) {
 // named, and one naming none; one naming another execution is dropped.
 func TestAnEventOfTheSubtreeHeldIsForwardedItsChildrenAmongIt(t *testing.T) {
 	e := newEventsRig(t)
-	root := e.assign()
-	e.write(runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_exec_child"})
-	e.write(invokeEvent(root, 1), enteredEvent("exec_child"), requestEvent("r:local.x:0.1.0"),
+	root, child := e.assign(), e.host.ID("exec_child")
+	e.write(runnerwire.Child{ExecutionID: child, Attempt: e.host.ID("att_child")})
+	e.write(invokeEvent(root, 1), enteredEvent(child), requestEvent("r:local.x:0.1.0"),
 		invokeEvent("exec_somebody", 2), enteredEvent("exec_somebody_else"))
-	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(root, 1), enteredEvent("exec_child"), requestEvent("r:local.x:0.1.0")})
+	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(root, 1), enteredEvent(child), requestEvent("r:local.x:0.1.0")})
 	if lines := e.ended(); !said(lines, "2 of its events were dropped, 2 not of a subtree it held and 0 past") {
 		t.Fatalf("the log said %q", lines)
 	}

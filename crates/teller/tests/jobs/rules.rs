@@ -2,12 +2,19 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Every rule of `contracts/vectors/teller_wire.json`, held to a teller
-//! that has the keys and the floor the file says.
+//! that has the keys, the floor and the Locus the file says.
 
 use prima::teller::{Answer, Control, Frame, Job};
 
 use crate::support::{Authority, Scratch};
-use crate::{Rig, run};
+use crate::{Rig, loci_of, run};
+
+/// Shows a teller of `scratch` the Locus whose word the vectors' keys have.
+fn shows_the_vectors_locus(scratch: &Scratch) {
+    let homes = prima::testkit::vectors("locus_homes");
+    let public = homes.cases("public")[0]["text"].as_str().unwrap();
+    std::fs::write(loci_of(scratch), public).unwrap();
+}
 
 #[test]
 fn every_job_is_refused_by_the_one_rule_it_breaks() {
@@ -16,6 +23,7 @@ fn every_job_is_refused_by_the_one_rule_it_breaks() {
         scratch.hold_the_vectors_keyring();
         let floor = r#"{"home":"abcdefghijklmnop","generation":7}"#;
         std::fs::write(scratch.path().join("floor"), floor).unwrap();
+        shows_the_vectors_locus(&scratch);
         let rig = Rig::of(scratch, None, &Authority::new());
 
         let vectors = prima::testkit::own_vectors("teller_wire");
@@ -51,6 +59,7 @@ fn the_jobs_the_rules_are_made_from_are_done() {
         scratch.hold_the_vectors_keyring();
         let floor = r#"{"home":"abcdefghijklmnop","generation":7}"#;
         std::fs::write(scratch.path().join("floor"), floor).unwrap();
+        shows_the_vectors_locus(&scratch);
         let rig = Rig::of(scratch, None, &Authority::new());
         let vectors = prima::testkit::own_vectors("teller_wire");
         let mut done = Vec::new();
@@ -70,7 +79,7 @@ fn the_jobs_the_rules_are_made_from_are_done() {
             }
             done.push(match client.hear_word().await {
                 Control::Answer(Answer::Sealed { .. }) => "sealed",
-                Control::Answer(Answer::Disclosed { .. }) => "disclosed",
+                Control::Answer(Answer::Disclosed(_)) => "disclosed",
                 Control::Answer(Answer::Masking) => "masking",
                 Control::Answer(Answer::Verified { valid: true }) => "valid",
                 other => panic!("{}: {other:?}", case["why"]),

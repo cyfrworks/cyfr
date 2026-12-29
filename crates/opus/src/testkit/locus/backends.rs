@@ -30,7 +30,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -46,7 +46,7 @@ pub use crate::locus::backends::{
     Code, Lifetime, MAX_CHUNK_BYTES, Operation, OwnerVersion, answer, client, message,
 };
 
-use self::service::{Answered, Parts, Says, Service, home_of, lock};
+use self::service::{Answered, Began, Parts, Says, Service, home_of, lock};
 use super::homes::{Homes, Known, Unheard, home};
 use super::http::{Head, read_head};
 use super::pool::Pool;
@@ -159,20 +159,30 @@ struct Serving {
     parts: Arc<Mutex<Parts>>,
     /// What it has of each home, and what it knew that home by as it came to.
     of: Mutex<BTreeMap<HomeId, (Known, Arc<Service>)>>,
-    /// How often it started.
-    starts: AtomicU64,
+    /// How often it started, and the last of those.
+    began: Mutex<(u64, Arc<Began>)>,
     is_down: AtomicBool,
 }
 
 impl Serving {
-    /// What the service calls this start of its.
-    fn boot(&self) -> String {
-        format!("bb_{:032x}", self.starts.load(Ordering::Relaxed))
+    /// Starts it, for the `nth` time.
+    fn starts(nth: u64) -> (u64, Arc<Began>) {
+        (nth, Arc::new(Began::new(format!("bb_{nth:032x}"))))
+    }
+
+    /// The start it is at.
+    fn began(&self) -> Arc<Began> {
+        lock(&self.began).1.clone()
     }
 
     fn made(&self, known: Option<Known>) -> Arc<Service> {
         let key = known.map(|known| BackendsKey::new(known.root().backends_key()));
-        Arc::new(Service::new(key, self.boot(), now_ms(), self.parts.clone()))
+        Arc::new(Service::new(
+            key,
+            self.began(),
+            now_ms(),
+            self.parts.clone(),
+        ))
     }
 
     /// What it has of `home`. Of one it does not know, or knows by something
@@ -244,7 +254,7 @@ impl FakeBackends {
             homes,
             parts: Arc::default(),
             of: Mutex::default(),
-            starts: AtomicU64::new(1),
+            began: Mutex::new(Serving::starts(1)),
             is_down: AtomicBool::new(false),
         });
         let serves = serving.clone();
@@ -300,7 +310,7 @@ impl FakeBackends {
 
     /// Its own start, as it greets whoever asks.
     pub fn boot(&self) -> String {
-        self.serving.boot()
+        self.serving.began().boot.clone()
     }
 
     /// Each process of a program with this command plays the part `part`
@@ -434,9 +444,12 @@ impl FakeBackends {
     /// Starts again: another boot, which knows no owner of any home's and has
     /// no process. What was asked of it and not answered yet never is.
     pub fn starts_again(&self) {
-        self.serving.starts.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut began = lock(&self.serving.began);
+            *began = Serving::starts(began.0 + 1);
+        }
         for (_, service) in lock(&self.serving.of).values() {
-            service.restart(self.serving.boot());
+            service.restart(self.serving.began());
         }
     }
 
@@ -460,7 +473,8 @@ async fn serve(serving: &Serving, stream: TcpStream) {
     let Some((status, body)) = answered(serving, &head, &mut stream).await else {
         return;
     };
-    let boot = serving.boot();
+    let began = serving.began();
+    let boot = &began.boot;
     let head = format!(
         "HTTP/1.1 {status} Said\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
          {BOOT_HEADER}: {boot}\r\nconnection: close\r\n\r\n",

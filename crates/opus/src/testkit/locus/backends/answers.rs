@@ -47,7 +47,16 @@ impl Told for Greeting {
             ("size", self.pool.size.into()),
             ("free", self.pool.free.into()),
         ]);
-        vec![("boot", self.boot.as_str().into()), ("pool", pool)]
+        let recipient = object([
+            ("public_key", self.recipient.key.public_key.as_str().into()),
+            ("service", self.recipient.service.as_str().into()),
+            ("signature", self.recipient.key.signature.as_str().into()),
+        ]);
+        vec![
+            ("boot", self.boot.as_str().into()),
+            ("pool", pool),
+            ("recipient", recipient),
+        ]
     }
 }
 

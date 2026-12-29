@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 15` and a `type`.
+// one JSON object per line, each carrying `"v": 16` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,49 +15,50 @@
 //
 // Client to keeper:
 //
-//	{"v":15,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":15,"type":"drop","place":…}
-//	{"v":15,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":15,"type":"rest","place":…,"rests":…}
-//	{"v":15,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":15,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":15,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":15,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":15,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":15,"type":"pool","id":…,"pool":…}
-//	{"v":15,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":15,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":15,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":15,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":15,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":15,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":15,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":15,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":15,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":15,"type":"identity","id":…}
-//	{"v":15,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":16,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":16,"type":"drop","place":…}
+//	{"v":16,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":16,"type":"rest","place":…,"rests":…}
+//	{"v":16,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":16,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":16,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":16,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":16,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":16,"type":"pool","id":…,"pool":…}
+//	{"v":16,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":16,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":16,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":16,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":16,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":16,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":16,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":16,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":16,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":16,"type":"identity","id":…}
+//	{"v":16,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":16,"type":"vouch","id":…,"boot":…,"public_key":…}
 //
 // Keeper to client:
 //
-//	{"v":15,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":15,"type":"assigned","id":…}
-//	{"v":15,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":15,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":15,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":15,"type":"give_way","place":…}
-//	{"v":15,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":15,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":15,"type":"released","spawn_id":…}
-//	{"v":15,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":15,"type":"home_made","id":…,"uid":…}
-//	{"v":15,"type":"home_measured","id":…,"bytes":…}
-//	{"v":15,"type":"home_retired","id":…}
-//	{"v":15,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":15,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":15,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":15,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":15,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":15,"type":"home_keyed","id":…,"key":…}
+//	{"v":16,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":16,"type":"assigned","id":…}
+//	{"v":16,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":16,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":16,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":16,"type":"give_way","place":…}
+//	{"v":16,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":16,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":16,"type":"released","spawn_id":…}
+//	{"v":16,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":16,"type":"home_made","id":…,"uid":…}
+//	{"v":16,"type":"home_measured","id":…,"bytes":…}
+//	{"v":16,"type":"home_retired","id":…}
+//	{"v":16,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":16,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":16,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":16,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":16,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":16,"type":"home_keyed","id":…,"key":…}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -396,10 +397,11 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 15
+const Version = 16
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -488,6 +490,8 @@ const (
 	TypeIdentified   = "identified"
 	TypeHomeKey      = "home_key"
 	TypeHomeKeyed    = "home_keyed"
+	TypeVouch        = "vouch"
+	TypeVouched      = "vouched"
 )
 
 // A `report`'s `wall` values: the keeper gives each person a VM of their
@@ -637,6 +641,8 @@ var (
 	lifetimePattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	// servicePattern is a worker service's id.
 	servicePattern = regexp.MustCompile(`^wrk_[A-Za-z0-9_-]{1,64}$`)
+	// startPattern is a start of the backends service (backends.NewBoot).
+	startPattern = regexp.MustCompile(`^bb_[0-9a-f]{32}$`)
 	// digestPattern is a set digest: `sha256:` and 64 lowercase hex digits.
 	digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	// hostPattern is an exact hostname of the egress domain grammar
@@ -861,6 +867,10 @@ type Request struct {
 	// home_key is for, where it has one.
 	HomeID  string `json:"home_id,omitempty"`
 	Service string `json:"service,omitempty"`
+	// Boot and PublicKey are a vouch's: the start of the backends service that
+	// asks, and the key it drew as it started.
+	Boot      string `json:"boot,omitempty"`
+	PublicKey string `json:"public_key,omitempty"`
 
 	// part is a packs_put's data, decoded.
 	part []byte
@@ -1215,6 +1225,19 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		}
 		if req.present["service"] && !servicePattern.MatchString(req.Service) {
 			return nil, refuse("service must match " + servicePattern.String())
+		}
+	case TypeVouch:
+		if !req.only("id", "boot", "public_key") {
+			return nil, refuse("vouch carries only id, boot and public_key")
+		}
+		if !idPattern.MatchString(req.ID) {
+			return nil, refuse("id must match " + idPattern.String())
+		}
+		if !startPattern.MatchString(req.Boot) {
+			return nil, refuse("boot must match " + startPattern.String())
+		}
+		if !recipient.PublicKey(req.PublicKey) {
+			return nil, refuse("public_key must be an uncompressed point of P-256 in base64url")
 		}
 	default:
 		return nil, refuse("unknown type")
@@ -1799,6 +1822,22 @@ type HomeKeyed struct {
 // NewHomeKeyed builds a `home_keyed` reply.
 func NewHomeKeyed(id, key string) HomeKeyed {
 	return HomeKeyed{V: Version, Type: TypeHomeKeyed, ID: id, Key: Secret(key)}
+}
+
+// Vouched answers a vouch.
+type Vouched struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	// Name is what this Locus is called, and Signature its word for the key
+	// (recipient.SessionStatement), in base64url.
+	Name      string `json:"name"`
+	Signature string `json:"signature"`
+}
+
+// NewVouched builds a `vouched` reply.
+func NewVouched(id, name, signature string) Vouched {
+	return Vouched{V: Version, Type: TypeVouched, ID: id, Name: name, Signature: signature}
 }
 
 // Secret is 32 bytes a reply carries as 64 lowercase hexadecimal digits,

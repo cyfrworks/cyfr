@@ -3,10 +3,10 @@
 
 // Package workerwire is Prima.WorkerWire in Go: the bodies of the worker
 // protocol, which cross a home's stream (package locusstream), what a home
-// asks and what is asked of it alike. A request body is {"v": 4, "op": <callback>,
+// asks and what is asked of it alike. A request body is {"v": 5, "op": <callback>,
 // "args": {...}}, written in that order (RequestBody) and read whatever
-// the order (ReadRequestBody); an answer is {"v": 4, "ok": value} or
-// {"v": 4, "error": <name>, ...} (Ok, Error, ReadAnswer). Prima's module is
+// the order (ReadRequestBody); an answer is {"v": 5, "ok": value} or
+// {"v": 5, "error": <name>, ...} (Ok, Error, ReadAnswer). Prima's module is
 // the one definition and contracts/vectors/worker_api.json holds this
 // package to it.
 package workerwire
@@ -23,7 +23,7 @@ import (
 
 const (
 	// Version is the wire's version, every body's and answer's v.
-	Version = 4
+	Version = 5
 	// MaxBodyBytes is the most bytes a request body spans
 	// (Prima.HostAPI.max_body_bytes/0), whichever end asks.
 	MaxBodyBytes = 1 << 20
@@ -140,8 +140,8 @@ const (
 	Refused
 )
 
-// ReadAnswer reads a decoded answer: {"v": 4, "ok": value} and nothing
-// else is Answered with value; {"v": 4, "error": name, ...} with a string
+// ReadAnswer reads a decoded answer: {"v": 5, "ok": value} and nothing
+// else is Answered with value; {"v": 5, "error": name, ...} with a string
 // name and no ok is Refused with name and its other members; anything
 // else is Lost.
 func ReadAnswer(answer any) (r Reading, value any, name string, fields map[string]any) {
