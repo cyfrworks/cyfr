@@ -41,6 +41,7 @@ Package layout under `enterprise/`:
 enterprise/
   cmd/cyfr-hostd/      main: serve, and the operator's subcommands
   internal/store/      hostd.db
+  internal/identity/   the node's key, and the messages nodes sign with it
   internal/route/      listener, TLS, Host → socket
   internal/homes/      state machine, spawn, drain, fault backoff, the teller's start
   internal/control/    the description it writes and the status lines it reads
@@ -66,13 +67,15 @@ enterprise/
 
 ### 3.1 `hostd.db`
 
-`hostd.db` is a single SQLite file under the hosting root, opened exclusively by `cyfr-hostd`. It stores no data that a home uses for authorization or application decisions.
+`hostd.db` is a single SQLite file under the hosting root, opened exclusively by `cyfr-hostd`. It stores no data that a home uses for authorization or application decisions. It carries its layout's number. A release refuses a file of any other layout, and one that holds something and carries none, before it changes a byte, a mode, or a journal of it.
 
 | Table | Columns | Holds |
 |---|---|---|
-| `homes` | `id`, `host` (unique), `state`, `uid_cyfrd`, `uid_teller`, `folder`, `next_wake`, `activation`, `node_id`, `reported`, `witness_generation`, `witness_authority_rev` | One row per home on this node; `reported` holds an operator-only fault hold across restarts; the last two columns store the external witness counters *(Not built yet)*. |
-| `nodes` | `id`, `address`, `kvm`, `capacity`, `state` | The nodes belonging to one hosting group. |
-| `transfers` | `id`, `home_id`, `from_node`, `to_node`, `state` (`preparing`, `draining`, `shipped`, `handed_off`, `claimed`, `routed`, `done`, `abandoned`), `predecessor_generation`, `claimed_generation`, `started_at` | An in-progress home transfer, resumed from its recorded step after a restart *(Not built yet)*. |
+| `homes` | `id`, `host` (unique), `state`, `uid_cyfrd`, `uid_teller`, `folder`, `next_wake`, `activation`, `node_id`, `reported`, `leased`, `island`, `declared`, `replicated`, `witness_generation`, `witness_authority_rev` | One row per home on this node; `reported` holds an operator-only fault hold across restarts; `leased` is how long a lease the home did not give back may stand, `island` the network of its Locus, `declared` a restore its next opening runs, and `replicated` a home kept in object storage as well *(Not built yet)*; the last two columns store the external witness counters *(Not built yet)*. |
+| `nodes` | `id`, `address`, `kvm`, `capacity_bytes`, `available_bytes`, `cpu_capacity`, `active_vms`, `reserved_bytes`, `hibernated_vms`, `disk_free_bytes`, `state`, `report_epoch`, `reported_at` | One row per node of the hosting group: what it last reported of its own capacity, as totals. A report that arrives after a later one is passed over, and so is one of the same moment that says something else. No node reports yet *(Not built yet)*. |
+| `transfers` | `id`, `home_id`, `host`, `from_node`, `to_node`, `state` (`preparing`, `draining`, `shipped`, `handed_off`, `claimed`, `routed`, `done`, `abandoned`), `predecessor_generation`, `claimed_generation`, `kid`, `started_at` | One row per home transfer; a unique index holds each home to one that is neither `done` nor `abandoned`, and neither of those is ever left. `kid` names the import key the keyring is sealed to. An unfinished transfer resumes from its recorded step after a restart *(Not built yet)*. |
+
+**The node's identity is not in it.** A node is known to the others of its group by an Ed25519 key in `<root>/node.key`: a file of mode `0400` that is made once, whole or not at all, is refused under any other mode, owner, or content, and is never replaced. A snapshot carries `hostd.db` and never `node.key`, so a copy of a node's database is not that node. A message between nodes is signed whole (sender, recipient, kind, subject, and body) in one canonical form, and is refused unless the key pinned for the sender it names signed it for this node. No node sends one yet *(Not built yet)*.
 
 ### 3.2 A home's directory layout
 
@@ -131,8 +134,8 @@ These subcommands expose host-level home management directly and through `cyfr`.
 | Command | Action | Guard |
 |---|---|---|
 | `cyfr-hostd home create --address https://<name>` | Allocates UIDs and directories, makes the home's Locus credential, network and volumes where homes have a Locus, inserts the row as `closed`, and prints the home ID and a setup link. | Hostname is unused; node has capacity. |
-| `cyfr-hostd home setup-link <id>` | Prints a fresh setup link and invalidates the previous one. | State is not `removed`. |
-| `cyfr-hostd home open <id>` | Wakes the home. | State is not `barred` or `removed`. |
+| `cyfr-hostd home setup-link <id>` | Prints a fresh setup link and invalidates the previous one. | State is not `barred`, `moving`, `standby`, or `removed`. |
+| `cyfr-hostd home open <id>` | Wakes the home. | State is not `barred`, `moving`, `standby`, or `removed`. |
 | `cyfr-hostd home close <id>` | Drains the home; the next request or due wake reopens it. | — |
 | `cyfr-hostd home remove <id>` | Deletes the home's directories, its Locus volume (including retained program directories), its object-storage prefix, and finally its database row. | State is `closed`; no active lease stands. |
 | `cyfr-hostd home list` | Lists each home's ID, hostname, state, disk usage, and next wake time. | — |
@@ -143,11 +146,11 @@ A setup link is a credential: the home mints it via `cyfrd admin setup-link` und
 
 ### 4.1 The home state machine
 
-A home occupies one of seven states: `closed`, `waking`, `open`, `draining`, `barred`, `moving`, or `removed`. The authoritative state lives in `homes.state` in `hostd.db` and is written and synced before `cyfr-hostd` acts on it. `barred` and `moving` are **held states**: nothing changes them except the specific event that ends them, including a restart of `cyfr-hostd` (§4.4).
+A home occupies one of eight states: `closed`, `waking`, `open`, `draining`, `barred`, `moving`, `standby`, or `removed`. The authoritative state lives in `homes.state` in `hostd.db` and is written and synced before `cyfr-hostd` acts on it. `barred`, `moving`, and `standby` are **held states**: nothing changes them except the specific event that ends them, and a restart of `cyfr-hostd` does not (§4.4). A `standby` home is a copy this node keeps for the node that owns the home: requests for it receive `503` with `Retry-After`, and nothing makes one or ends one yet *(Not built yet)* (§4.8).
 
 | Transition | Trigger | Guard and effect |
 |---|---|---|
-| `closed → waking` | Inbound request for its hostname, due `next_wake`, or `home open` | Not `barred` or `removed`; below the node's open-home ceiling (otherwise returns `503` with `Retry-After`). `cyfr-hostd` binds the listeners and starts `cyfr-teller` and `cyfrd`. |
+| `closed → waking` | Inbound request for its hostname, due `next_wake`, or `home open` | Not `barred`, `moving`, `standby`, or `removed`; below the node's open-home ceiling (otherwise returns `503` with `Retry-After`). `cyfr-hostd` binds the listeners and starts `cyfr-teller` and `cyfrd`. |
 | `waking → open` | `ready` status line received and `/api/health/ready` responds on `http.sock` | Must complete within the 15 s wake deadline (which covers the 10 s an opening may wait for Teller). `cyfr-hostd` records the activation. |
 | `waking → closed` | Wake deadline expires without `ready`, or process exits | Queued requests receive `503`; the exit code determines follow-up action. |
 | `open → draining` | Quiet window expires, `home close`, or stack shutdown | Quiet means no active connection through `cyfr-hostd` and the last status line is `idle`. `cyfr-hostd` sends `SIGTERM`; a home never closes itself unilaterally. |
@@ -192,7 +195,7 @@ The wake latency budget is 150 ms at p95, measured from the first byte of a requ
 
 1. Every `cyfrd` and `cyfr-teller` started by `cyfr-hostd` runs as its child inside that home's cgroup.
 2. When `cyfr-hostd` exits, each open home detects EOF on its status pipe reader, stops admitting work, drains within its 30 s bound, releases its lease, and exits `0`. Its `cyfr-teller` exits on its idle timer.
-3. The host's service manager restarts `cyfr-hostd`. On startup, it reads `hostd.db`, inspects every home's cgroup, waits out the drain bound, and kills any stragglers (whose leases then lapse on their own). It resets only transient running states (`waking`, `open`, `draining`) to `closed`. Any home in `barred`, `moving`, or `removed` keeps that state verbatim, and any unfinished `transfers` row resumes from its recorded step.
+3. The host's service manager restarts `cyfr-hostd`. On startup, it reads `hostd.db`, inspects every home's cgroup, waits out the drain bound, and kills any stragglers (whose leases then lapse on their own). It resets only transient running states (`waking`, `open`, `draining`) to `closed`. Any home in `barred`, `moving`, `standby`, or `removed` keeps that state verbatim. Any unfinished `transfers` row resumes from its recorded step *(Not built yet)*.
 4. `cyfr-hostd` resumes listening and wakes homes on demand as after any normal close.
 
 From a user's perspective, open sockets drop, in-flight requests wait out the drain and wake cycle, and Prism reconnects and resumes. Two processes never serve the same home concurrently. This relies on [cyfr-host.md](cyfr-host.md) requiring a home to drain and exit when its status pipe reader closes. **Override:** a reconnectable per-home control socket that lets a restarted `cyfr-hostd` adopt running homes.

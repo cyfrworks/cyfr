@@ -207,11 +207,11 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 
 // Bar has the homes be closed and nobody open them before a restore of each
 // is declared, and answers once they are. Without an id it is every home but
-// those that are moving or removed. One that is barred is as it was. held are
-// those of them that are barred then, by their ids: each is by itself, so
-// some may be where another failed.
+// those that are moving, on standby or removed. One that is barred is as it
+// was. held are those of them that are barred then, by their ids: each is by
+// itself, so some may be where another failed.
 func (n *Node) Bar(ctx context.Context, ids ...string) (held []string, err error) {
-	all, err := n.chosen(ids, store.Moving, store.Removed)
+	all, err := n.chosen(ids, store.Moving, store.Standby, store.Removed)
 	if err != nil {
 		return nil, err
 	}
