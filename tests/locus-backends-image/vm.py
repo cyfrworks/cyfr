@@ -1687,8 +1687,14 @@ def ends_with_its_homes_secret(image):
         up_wall(stack, TIGHT_WORK + imagesuite.FLOOR_BYTES)
         c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
 
+        def renewed():
+            """Both people's leases, as their CYFR renews them all the while."""
+            for owner in (a, b):
+                c.running(owner, lease_ms=60_000)
+
         def two(key):
             """a's VM asleep and b's, which has its room, running: a's session and the two VMs' boots."""
+            renewed()
             a_boot = boot_id(c, a, key)
             uid = disk_record(stack, a)["uid"]
             charged_at_reading(stack, uid, "the VM to be charged its reading")
@@ -1703,6 +1709,7 @@ def ends_with_its_homes_secret(image):
         def over(session, change, what):
             """Every VM gone within 5 seconds of `change`, by the machine's own clock, and nothing left to resume: from when
             the folder of the homes' files last changed until the keeper said the last of the VMs released."""
+            renewed()
             said = len(released(stack))
             change()
             eventually(lambda: len(released(stack)) == said + 2, f"both VMs to be over once {what}", timeout_s=30)
@@ -1721,6 +1728,7 @@ def ends_with_its_homes_secret(image):
         expect(sh(c, b, "echo last > last")["status"] == 0, "the running VM's program writes a file")
         rotated = over(session, lambda: stack.folder.knows(HOME, secrets.token_hex(32)), "the home's file says another secret")
         # One after the other: the pool holds one VM at work.
+        renewed()
         a_new = boot_id(c, a, "k2")
         closed(c, a, "k2")
         b_new = boot_id(c, b, "k2")
