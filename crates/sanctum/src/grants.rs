@@ -326,7 +326,11 @@ fn attachable(core: &Core, held: Held) -> Attachable {
 /// `entry` as it is now, for whoever has leave to use its `revision`. What its
 /// person entered, authorized or narrowed since is another credential, which
 /// that leave is not for.
-fn same(rows: &Rows<'_, '_>, entry: EntryId, revision: u64) -> Result<EntryRow, Refusal> {
+pub(crate) fn same(
+    rows: &Rows<'_, '_>,
+    entry: EntryId,
+    revision: u64,
+) -> Result<EntryRow, Refusal> {
     let row = rows.entry(entry)?.filter(EntryRow::live);
     let row = row.ok_or(NO_ENTRY)?;
     (row.entered <= revision).then_some(row).ok_or(NOT_NEXT)

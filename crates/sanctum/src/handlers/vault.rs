@@ -324,8 +324,9 @@ fn is_no_account(held: Option<&EntryRow>) -> Result<(), Refusal> {
 /// The arguments that are a credential's id, of each operation that shows its
 /// person one before they answer. Whatever else reads like an id is what it
 /// says, and no credential.
-const CREDENTIALS: [(&str, &[&str]); 6] = [
+const CREDENTIALS: [(&str, &[&str]); 7] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
+    ("system.reenable", &["item"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),
     ("vault.revoke", &["entry"]),
@@ -791,6 +792,8 @@ mod tests {
             }
         }
         typed.retain(|(name, _)| name != VaultList::NAME.as_str());
+        // One of several things, a credential among them, by an id of its own.
+        typed.insert(("system.reenable".to_owned(), "item".to_owned()));
         let named = CREDENTIALS.iter().flat_map(|(name, args)| {
             let args = args.iter();
             args.map(|arg| ((*name).to_owned(), (*arg).to_owned()))

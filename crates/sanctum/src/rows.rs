@@ -566,8 +566,10 @@ pub(crate) struct CardRow {
     /// The code that asks a line, and what a standing answer to it names.
     pub(crate) manifest: Option<Digest>,
     pub(crate) line: Option<String>,
-    /// The credential a line would attach.
+    /// The credential a line would attach, and its revision as it was asked
+    /// about.
     pub(crate) entry: Option<EntryId>,
+    pub(crate) entry_revision: Option<u64>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,

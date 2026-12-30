@@ -46,7 +46,7 @@ use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, 
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{VaultEntry, known};
+use crate::vault::{NO_ENTRY, NOT_NEXT, VaultEntry, known};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -381,14 +381,30 @@ pub(crate) fn is_used_up(
         return Ok(false);
     };
     let row = rows.card_asked(athanor.id, &asker, number)?;
+    let is_as_entered = row.as_ref().map(|row| is_as_entered(rows, row));
+    let is_as_entered = is_as_entered.transpose()?.unwrap_or(true);
     Ok(row.is_some_and(|row| match row.state {
         CardState::Spent => true,
         CardState::Settled => match row.verdict {
-            Some(Verdict::AllowOnce) => lapsed(&row, now),
+            Some(Verdict::AllowOnce) => lapsed(&row, now) || !is_as_entered,
             verdict => verdict == Some(Verdict::AllowAlways),
         },
         CardState::Open | CardState::Left | CardState::Expired | CardState::Withdrawn => false,
     }))
+}
+
+/// Whether the credential `row` asked about, if it asked about one, is the one
+/// its person entered then (`grants::same`): what they allowed is the use of
+/// that one.
+fn is_as_entered(rows: &Rows<'_, '_>, row: &CardRow) -> Result<bool, Refusal> {
+    let Some(entry) = row.entry else {
+        return Ok(true);
+    };
+    match grants::same(rows, entry, row.entry_revision.unwrap_or_default()) {
+        Ok(_) => Ok(true),
+        Err(why) if [NOT_NEXT, NO_ENTRY].contains(&why) => Ok(false),
+        Err(why) => Err(why),
+    }
 }
 
 /// Ends the time in which what was allowed on `row` may be used, however the
@@ -902,6 +918,7 @@ pub(crate) fn fresh(
         manifest: None,
         line: None,
         entry: None,
+        entry_revision: None,
         shown: signing.kept()?,
         thread: None,
         audience_rev: None,
@@ -2020,6 +2037,11 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         let (true, Some(way)) = (allows_once(&row, now), ways.first()) else {
             return Err(DENIED.into());
         };
+        // What was entered since is another credential: it is asked about anew.
+        if !is_as_entered(&rows, &row)? {
+            lapse(&rows, &mut row)?;
+            return Err(NOT_NEXT.into());
+        }
         let allowed = allow(core, &rows, line, way, now)?;
         // What it allowed is done once.
         row.state = CardState::Spent;
@@ -2043,7 +2065,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         digest: line.digest,
         manifest: Some(line.manifest),
         line: Some(best.line),
-        entry: best.offer.map(|offer| offer.entry.id),
+        entry: best.offer.as_ref().map(|offer| offer.entry.id),
+        entry_revision: best.offer.map(|offer| offer.entry.revision),
         shown,
         thread,
         audience_rev,
@@ -2218,14 +2241,19 @@ fn kept_for_a_registry(
 }
 
 /// What a pull or a push allows: the credential its person keeps for a
-/// registry, attached to one request to it.
+/// registry, attached to one request to it. A turn has `leave` for the
+/// revision its person let it use, and for none that was entered since.
 pub(crate) fn registry(
     core: &Core,
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     entry: EntryId,
+    leave: Option<u64>,
 ) -> Result<Allowed, Refusal> {
     let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NO_CREDENTIAL)?;
+    if let Some(revision) = leave {
+        drop(grants::same(rows, entry, revision)?);
+    }
     let line = Digest::of(entry.to_string().as_bytes());
     attaching(core, rows, line, &kept)
 }

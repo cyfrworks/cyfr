@@ -62,7 +62,7 @@ impl Asking for Allow {
         core: &Core,
         _rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        (entry, _): (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal> {
         let kind = CredentialKind::Registry;
         let credential = attachable(core, athanor, entry, kind, None);
@@ -210,7 +210,7 @@ impl Asking for Refuse {
         _core: &Core,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
-        _entry: EntryId,
+        _entry: (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal> {
         Err(self.why.clone())
     }

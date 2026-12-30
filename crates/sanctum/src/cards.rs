@@ -869,15 +869,16 @@ impl Cards {
         );
         let owner = call.enter(tx)?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        let leave = call.goes_with(entry);
         let theirs = match call.actor() {
             Actor::Person(_) => call.execution().is_none(),
-            Actor::Turn { .. } => call.goes_with(entry),
+            Actor::Turn { .. } => leave.is_some(),
             Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
         };
         if !theirs || owner.access() != Access::Own {
             return Err(NOT_ITS_PERSON);
         }
-        judge.registry(&self.core, &rows, owner.athanor(), entry)
+        judge.registry(&self.core, &rows, owner.athanor(), (entry, leave))
     }
 
     /// Has what `call`'s person just signed for be given the credentials they
@@ -1080,14 +1081,14 @@ pub(crate) trait Asking: Send + Sync {
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
 
-    /// What a person's own pull or push of a release allows
-    /// (`Cards::registry`).
+    /// What a person's own pull or push of a release allows, and a turn's with
+    /// the revision of the entry it has leave to use (`Cards::registry`).
     fn registry(
         &self,
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        entry: (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal>;
 
     /// Gives what was signed for with `admission`'s call its credentials
@@ -1180,9 +1181,9 @@ impl Asking for Live {
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        (entry, leave): (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry)
+        deck::registry(core, rows, athanor, entry, leave)
     }
 
     fn define<'x>(
