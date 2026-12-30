@@ -98,7 +98,7 @@ pub mod message {
             Some(args.thread)
         }
     }
-    /// Say something in a thread. In your own, your Aqua answers.
+    /// Send words, attachments, or both to a thread. In your own, your Aqua answers.
     pub struct MessageSend;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -148,7 +148,7 @@ pub mod message {
                     },
                 )?;
             }
-            ::prima::op::check_text("body", &self.body, 1, 32768)?;
+            ::prima::op::check_text("body", &self.body, 0, 32768)?;
             if let Some(value) = &self.pointing {
                 ::prima::op::check_within("pointing", value)?;
             }
@@ -194,10 +194,10 @@ pub mod message {
                 ("pointing", "Pointing at"),
                 ("thread", "Thread"),
             ],
-            summary: "Say something in a thread. In your own, your Aqua answers.",
+            summary: "Send words, attachments, or both to a thread. In your own, your Aqua answers.",
             args_schema: None,
             title: "Send a message",
-            sentence: None,
+            sentence: Some("Write a message, attach a file, or do both."),
         };
         type Args = MessageSendArgs;
         type Answer = MessageSendAnswer;
@@ -237,7 +237,7 @@ pub mod message {
             '_,
             Result<MessageAttachmentAnswer, ::prima::Refusal>,
         >;
-        /// Say something in a thread. In your own, your Aqua answers.
+        /// Send words, attachments, or both to a thread. In your own, your Aqua answers.
         fn send(
             &self,
             call: ::sanctum::Admitted<MessageSend>,

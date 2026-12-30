@@ -43,7 +43,9 @@ async function shown(view: ThreadView): Promise<Page> {
 }
 const streams = (kernel: FakeKernel, how: "sub" | "unsub") => kernel.calls.filter(([op]) => op.startsWith(`${how} canvas.`)).map(([op, { thread }]) => [op.slice(how.length + 1), thread]);
 const says = async (made: Page, words: string) => {
-  (made.tagged("textarea")[0] as Page).value = words;
+  const composer = made.tagged("textarea")[0] as Page;
+  composer.value = words;
+  composer.dispatch("input");
   made.button("Send").click();
   for (let turn = 0; turn < 6; turn++) await settle();
 };

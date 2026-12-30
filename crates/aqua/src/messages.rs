@@ -32,6 +32,17 @@ const CHAT_POINTS: Refusal = Refusal::new(
     "A chat has no canvas to point at. Say it in words.",
 );
 
+const EMPTY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("message_empty"),
+    "Write a message or attach a file.",
+);
+const EMPTY_CHAT: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("message_empty"),
+    "Write something to send in this chat.",
+);
+
 /// What whoever asks for an attached file is told of one that is not there,
 /// whichever of its thread, its message and its place is wrong.
 pub(crate) const NO_ATTACHMENT: Refusal = Refusal::new(
@@ -130,6 +141,18 @@ fn standing(call: &Admitted<MessageSend>) -> Option<StandingId> {
         Actor::Standing { id, .. } => Some(id),
         Actor::Person(_) | Actor::Run { .. } | Actor::Turn { .. } | Actor::Home => None,
     }
+}
+
+pub(crate) fn has_content(call: &Admitted<MessageSend>) -> Result<(), Refusal> {
+    let args = call.args();
+    if args.body.trim().is_empty() && args.attachments.as_ref().is_none_or(Vec::is_empty) {
+        return Err(if standing(call).is_some() {
+            EMPTY_CHAT
+        } else {
+            EMPTY
+        });
+    }
+    Ok(())
 }
 
 /// Fails where `call` points at something and came in through a chat.

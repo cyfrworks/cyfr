@@ -45,6 +45,8 @@ export const why = (error: unknown, otherwise: string): string => (error instanc
 /** The most bytes a file is of that a message carries. */
 export const FILE_BYTES = 344_064;
 
+export const hasMessage = (body: string, attachments: readonly Attachment[]): boolean => body.trim() !== "" || attachments.length > 0;
+
 /**
  * The bytes of a file of a message's, read a piece at a time, or nothing
  * once `over` says that nobody waits for them. It never changes, so a home
@@ -158,7 +160,7 @@ export class Thread {
 
   /** Says `body` here, with what its person picked out on the thread's canvas, and resolves to the message it became, or nothing where it was not said. */
   async send(body: string, attachments: Attachment[] = [], aside = false, pointing?: Pointing): Promise<string | undefined> {
-    if (this.state.sending || (body.trim() === "" && attachments.length === 0)) return undefined;
+    if (this.state.sending || !hasMessage(body, attachments)) return undefined;
     const clearDraft = this.#draft?.clearOnSend(this.#composer, body);
     this.#set({ sending: true, trouble: undefined, elsewhere: undefined });
     try {

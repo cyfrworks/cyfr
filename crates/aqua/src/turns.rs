@@ -431,9 +431,9 @@ impl Turns<'_, '_, '_> {
         let unheard = self.unheard(&before, session.as_deref(), heard)?;
         let before = before.into_iter().map(|message| {
             read_scopes.absorb(&message.source_scopes);
-            told(message, question.beside)
+            told(self.rows, message, question.beside)
         });
-        let transcript = Transcript(before.collect());
+        let transcript = Transcript(before.collect::<Result<_, _>>()?);
         let catalog = self.sanctum.gate().catalog();
         let mut turn = TurnRow {
             id: TurnId::mint(self.rows.now().0, threads::random()?),
@@ -486,7 +486,7 @@ impl Turns<'_, '_, '_> {
         }
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = self.carrying(&turn);
-        self.take(turn, None, vec![asked(question)])?;
+        self.take(turn, None, vec![asked(self.rows, question)?])?;
         Ok(Some(Begun { carrying, held }))
     }
 
@@ -578,7 +578,8 @@ impl Turns<'_, '_, '_> {
                 Author::Aqua => format!("the Aqua of {}", message.person),
                 Author::Home => "the home".to_owned(),
             };
-            let mut line = serde_json::json!({ "by": who, "said": message.body });
+            let body = model_body(&rows, message.id, message.body)?;
+            let mut line = serde_json::json!({ "by": who, "said": body });
             if let Some(pointing) = message.pointing {
                 line["pointing"] = serde_json::json!(pointing);
             }
@@ -1402,15 +1403,19 @@ fn looked(event: &TurnEvent) -> Option<&Picture> {
 /// A stored message as the brain of a turn asked beside `beside` is told it.
 /// What its person points at is on the canvas of the thread they named: one
 /// said aside may have been said beside another than the turn is.
-fn told(message: MessageRow, beside: Option<SharedThreadId>) -> Message {
-    match message.author {
+fn told(
+    rows: &impl ScopedRead,
+    message: MessageRow,
+    beside: Option<SharedThreadId>,
+) -> Result<Message, Refusal> {
+    Ok(match message.author {
         Author::Aqua => Message::Aqua {
             body: message.body,
             calls: Vec::new(),
         },
         Author::Person => Message::Person {
             id: message.id,
-            body: message.body,
+            body: model_body(rows, message.id, message.body)?,
             points: message.pointing.map(|at| Pointed {
                 at,
                 on: match message.beside {
@@ -1421,12 +1426,32 @@ fn told(message: MessageRow, beside: Option<SharedThreadId>) -> Message {
             }),
         },
         Author::Home => Message::Note { body: message.body },
+    })
+}
+
+/// An attachment-only message has a description for a brain that reads text.
+fn model_body(
+    rows: &impl ScopedRead,
+    message: prima::MessageId,
+    body: String,
+) -> Result<String, Refusal> {
+    if !body.trim().is_empty() {
+        return Ok(body);
     }
+    let files = messages::attached(rows, message)?;
+    if files.is_empty() {
+        return Ok(body);
+    }
+    Ok(files
+        .iter()
+        .map(|file| format!("Attached file: {:?}.", file.name))
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 /// What a turn is begun by: the message it answers.
-fn asked(question: MessageRow) -> TurnEvent {
-    match (question.author, question.surface.as_str()) {
+fn asked(rows: &impl ScopedRead, question: MessageRow) -> Result<TurnEvent, Refusal> {
+    Ok(match (question.author, question.surface.as_str()) {
         (Author::Home, "schedule" | "webhook") => TurnEvent::ScheduleFired(ScheduleNote {
             schedule: question
                 .standing
@@ -1435,7 +1460,7 @@ fn asked(question: MessageRow) -> TurnEvent {
         }),
         _ => {
             let beside = question.beside;
-            TurnEvent::UserMessage(told(question, beside))
+            TurnEvent::UserMessage(told(rows, question, beside)?)
         }
-    }
+    })
 }

@@ -108,6 +108,8 @@ Six operation families span the two persistence crates—one file each in `contr
 
 **`message.send` carries what its author points at.** `pointing?` is a `prima::canvas::Pointing` ([canvas.md](canvas.md) §4.10), accepted from a person and refused from a channel. It is of the canvas of the thread the message names, also when the message is sent `aside`. It is stored with the message and comes back in `thread.events`.
 
+A message needs words or a file. `message.send` takes an empty body with one or more attachments and refuses a blank one without attachments as `message_empty`. An attachment-only message gives the brain the attached filenames. A text-only channel gets a prompt to write something if it sends a blank message.
+
 ### 3.3 Ports implemented
 
 Aqua's persistence crates participate in four stateless ports (three implemented for lower layers, plus `aqua_memory::CaptureSource` bridged by `cyfrd` between `crates/aqua-memory` and `crates/aqua`):

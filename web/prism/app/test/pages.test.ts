@@ -24,7 +24,6 @@ import { settings } from "../src/settings.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
-import { expectMalformedCall } from "../../test/checked-calls.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page, settle } from "./page.ts";
 
@@ -726,6 +725,7 @@ test("a thread is said in, its cards named, its text copied by the kernel, and w
   assert.equal(items().at(-1)?.getAttribute("class"), "mine");
   kernel.answers["message.send"] = refusal("slow_down", "Wait a moment.");
   body.value = "again";
+  body.dispatch("input");
   made.button("Send").click();
   await settle();
   assert.deepEqual([body.value, threadTrouble(made)], ["again", "Wait a moment."]);
@@ -779,19 +779,6 @@ test("what is attached is read here, no more and no larger than a message carrie
   assert.ok((made.classed("said")[0] as Page).textContent.includes("dog.png, 2.0 kB"));
   assert.equal(made.tagged("img").length, 1);
   assert.deepEqual(kernel.asked("message.attachment"), []);
-});
-
-test("the message contract refuses an attachment sent from the composer without words", async () => {
-  const { ground: on, kernel } = await ground();
-  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
-  kernel.picked = [{ name: "photo.png", media: "image/png", size: 2, bytes: new Uint8Array([1, 2]).buffer }];
-  made.button("Attach files").click();
-  await settle();
-  expectMalformedCall("message.send", /body must NOT have fewer than 1 characters/);
-  made.button("Send").click();
-  await settle();
-  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "", attachments: [{ name: "photo.png", media_type: "image/png", base64: "AQI=" }] }]);
-  assert.match(threadTrouble(made), /message\.send: body/);
 });
 
 test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {

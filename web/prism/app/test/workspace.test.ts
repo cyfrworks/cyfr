@@ -341,7 +341,9 @@ test("the shared threads of a list that was read again since say nothing over th
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {
   const { body, asked, heading, reading, press } = await opened(1200, { "thread.list": undefined, "message.send": { sent: { message: "m", seq: 1, thread: THREAD } } });
   assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "No thread.list.", 0]);
-  (body.tagged("textarea")[0] as Page).value = "hello";
+  const composer = body.tagged("textarea")[0] as Page;
+  composer.value = "hello";
+  composer.dispatch("input");
   await press("Send");
   assert.deepEqual([asked("message.send"), reading().find(({ stream }) => stream === "thread.events")?.args], [[{ body: "hello" }], { thread: THREAD }]);
 });
