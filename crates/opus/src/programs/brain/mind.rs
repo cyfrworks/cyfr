@@ -128,12 +128,6 @@ struct Unheard {
 }
 
 impl Unheard {
-    /// What all of it is held in, with the places nothing is in yet or any
-    /// more.
-    fn held_bytes(&self) -> usize {
-        self.kept.capacity() * size_of::<BrainSaid>() + self.beside
-    }
-
     /// Keeps `said` past the others, unless it and the places it takes are
     /// more than is held: whether it was kept. One that was not is gone.
     fn keeps(&mut self, said: BrainSaid) -> bool {
@@ -589,6 +583,14 @@ mod tests {
     use crate::locus::brain::command::{Config, Start};
     use crate::programs::held::Held;
     use crate::programs::held::tests::person;
+
+    impl Unheard {
+        /// What all of it is held in, with the places nothing is in yet or
+        /// any more.
+        fn held_bytes(&self) -> usize {
+            self.kept.capacity() * size_of::<BrainSaid>() + self.beside
+        }
+    }
 
     /// Has `mind` read `line`, and keep what it says.
     fn hears(mind: &mut Mind, line: &Value) {

@@ -151,11 +151,6 @@ struct Lines {
 }
 
 impl Lines {
-    /// What they are kept in, with the places nothing is in.
-    fn held_bytes(&self) -> usize {
-        self.next.capacity() * size_of::<Box<[u8]>>() + self.beside
-    }
-
     fn keeps(&mut self, line: Vec<u8>) {
         self.beside += line.len() + LINE_BYTES;
         queue::keeps(&mut self.next, line.into());
@@ -774,6 +769,13 @@ async fn any(each: &mut Vec<BoxFuture<'static, Id>>) -> Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Lines {
+        /// What they are kept in, with the places nothing is in.
+        fn held_bytes(&self) -> usize {
+            self.next.capacity() * size_of::<Box<[u8]>>() + self.beside
+        }
+    }
 
     /// Whether `kept` has room for more just now.
     async fn has_room(kept: &Kept) -> bool {
