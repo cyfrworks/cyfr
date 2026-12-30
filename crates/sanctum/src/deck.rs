@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
-use prima::chat::{Credential, Platform};
+use prima::chat::{CardFact, Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Destination, Method, Target};
 use prima::digest::Digest;
@@ -42,7 +42,7 @@ use crate::ops::SystemBroaden;
 use crate::ops::system::{self, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
-use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
+use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept};
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
@@ -193,6 +193,12 @@ pub(crate) const UNSHOWN: Refusal = Refusal::new(
     Reason::new("line_not_shown"),
     "This cannot be shown before it is allowed.",
 );
+const MORE_THAN_A_CARD: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("line_not_shown"),
+    "This is more than a card can show, so nobody was asked and nothing was done. Do less of it \
+     at once.",
+);
 
 /// The one fact of a line that every chat of its person is told.
 const ASKED_FROM: &str = "Asked from";
@@ -224,7 +230,7 @@ impl Shown {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ShownFact {
     pub(crate) label: String,
     pub(crate) value: String,
@@ -256,6 +262,8 @@ pub(crate) struct Surface {
     pub(crate) of: authority::Surface,
     /// The chat it is, where it is one.
     pub(crate) chat: Option<StandingId>,
+    /// The platform a bridge of this home's writes to it on.
+    platform: Option<Platform>,
     /// Whether a chat's person enabled it to allow once.
     pub(crate) allows_once: bool,
 }
@@ -265,6 +273,7 @@ impl Surface {
     pub(crate) const KERNEL: Self = Self {
         of: authority::Surface::Kernel,
         chat: None,
+        platform: None,
         allows_once: false,
     };
 
@@ -278,9 +287,14 @@ impl Surface {
         let caller = standings::caller_of(row.kind).ok_or(NOT_HERE)?;
         let of = authority::tables().surface(caller).ok_or(NOT_HERE)?;
         let channel = rows.channel(standing)?;
+        let platform = channel.as_ref().and_then(|channel| match &channel.by {
+            Carried::Bridge(bridged) => Some(bridged.platform),
+            Carried::Token { .. } => None,
+        });
         Ok(Self {
             of,
             chat: Some(standing),
+            platform,
             allows_once: channel.is_some_and(|channel| channel.allow_once),
         })
     }
@@ -297,6 +311,79 @@ impl Surface {
             begun_by == Some(BegunBy::Standing(chat))
         })
     }
+
+    /// Whether one message there holds all that a card asks. What stands
+    /// below that goes with it where there is room. The home's own page has
+    /// room for any.
+    fn holds(self, asked: (&str, Option<&str>), facts: &[ShownFact]) -> bool {
+        let on = |platform: Platform| platform.holds_card(asked, &facts_of(facts));
+        self.platform.is_none_or(on)
+    }
+
+    /// As many of `facts` as one message there holds beside the word that
+    /// there is more, where it is answered and `link`, with no text among
+    /// them that is cut.
+    fn told(
+        self,
+        asked: (&str, Option<&str>),
+        mut facts: Vec<ShownFact>,
+        link: Option<&str>,
+    ) -> Vec<ShownFact> {
+        let mut told = Vec::new();
+        while let Some(first) = facts.first() {
+            // The pieces of one text have one label, and stand together.
+            let label = first.label.clone();
+            let rest = facts.iter().position(|it| it.label != label);
+            let rest = facts.split_off(rest.unwrap_or(facts.len()));
+            let next = [&told[..], &facts, &[longer()]].concat();
+            let on = |platform: Platform| {
+                let text = platform.card(asked, &facts_of(&next), (false, link));
+                text.is_whole
+            };
+            if !self.platform.is_none_or(on) {
+                break;
+            }
+            told.append(&mut facts);
+            facts = rest;
+        }
+        told.push(longer());
+        told
+    }
+}
+
+/// `facts` as a chat's card is made of them.
+fn facts_of(facts: &[ShownFact]) -> Vec<CardFact<'_>> {
+    let each = facts.iter().map(|fact| CardFact {
+        label: &fact.label,
+        value: &fact.value,
+        untrusted: fact.untrusted,
+    });
+    each.collect()
+}
+
+/// What a chat is told in place of what one message has no room for.
+fn longer() -> ShownFact {
+    ShownFact {
+        label: "More".to_owned(),
+        value: "It is longer than a message here holds. Read all of it in CYFR.".to_owned(),
+        untrusted: false,
+    }
+}
+
+/// Whether `surface` is told all that `row` asks, which nobody allows from
+/// anywhere else: a chat that takes more than one message for it may be left
+/// with the buttons and a part of what they answer. It is of the card alone,
+/// which its revision names: neither what the chat may answer nor where its
+/// person is signed in, and so where it is led to, makes another of it. One
+/// that is told nothing of it, or whose person signs, is not asked about here.
+fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, Refusal> {
+    let asks = matches!(row.kind, CardKind::Line | CardKind::Ask);
+    if !asks || !surface.is_told(row) {
+        return Ok(true);
+    }
+    let shown = shown_of(row)?;
+    let asked = (&*shown.title, sentence_of_line(&core.catalog, row));
+    Ok(surface.holds(asked, &shown.facts))
 }
 
 /// What stands in the line of an operation in the place of its digest's kind,
@@ -341,21 +428,32 @@ fn reduces(catalog: &Catalog, row: &CardRow) -> bool {
 }
 
 /// What is so as `surface` answers `row`, with the home's storage as it was
-/// last found. Nobody allows from a chat what the chat is not told.
-fn circumstances(core: &Core, row: &CardRow, surface: Surface) -> authority::Circumstances {
-    authority::Circumstances {
-        channel_allows_once: surface.allows_once && surface.is_told(row),
+/// last found. Nobody allows from a chat what the chat is not told, or not in
+/// one message.
+fn circumstances(
+    core: &Core,
+    row: &CardRow,
+    surface: Surface,
+) -> Result<authority::Circumstances, Refusal> {
+    let allows_once =
+        surface.allows_once && surface.is_told(row) && is_told_whole(core, row, surface)?;
+    Ok(authority::Circumstances {
+        channel_allows_once: allows_once,
         depleted: core.store.reserve() == ReserveState::Depleted,
         reduces_authority: reduces(&core.catalog, row),
-    }
+    })
 }
 
 /// Every verdict `surface` may give the waiting card `row` now, as
 /// `contracts/authority.json` lists them. One that is not here is refused,
 /// whoever sends it.
-pub(crate) fn verdicts(core: &Core, row: &CardRow, surface: Surface) -> Vec<Verdict> {
-    let now = circumstances(core, row, surface);
-    authority::tables().verdicts(answered_as(&core.catalog, row), surface.of, now)
+pub(crate) fn verdicts(
+    core: &Core,
+    row: &CardRow,
+    surface: Surface,
+) -> Result<Vec<Verdict>, Refusal> {
+    let so = circumstances(core, row, surface)?;
+    Ok(authority::tables().verdicts(answered_as(&core.catalog, row), surface.of, so))
 }
 
 /// What a person is told of the change a signed record is for: its
@@ -704,16 +802,29 @@ pub(crate) fn item(
         CardState::Withdrawn => system::CardState::Withdrawn,
     };
     let may = if waiting {
-        verdicts(core, row, surface)
+        verdicts(core, row, surface)?
     } else {
         Vec::new()
+    };
+    let link = if waiting {
+        link(core, rows, now, row, &may)?
+    } else {
+        None
     };
     let catalog = &core.catalog;
     let mut payload = None;
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
-            let shown = shown_of(row)?;
+            let mut shown = shown_of(row)?;
+            let sentence = sentence_of_line(catalog, row);
+            if waiting && surface.is_told(row) {
+                let asked = (&*shown.title, sentence);
+                if !surface.holds(asked, &shown.facts) {
+                    shown.facts = surface.told(asked, shown.facts, link.as_deref());
+                    shown.payload = None;
+                }
+            }
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
                 label: fact.label,
                 untrusted: fact.untrusted,
@@ -725,7 +836,7 @@ pub(crate) fn item(
                 facts.extend(always.about.into_iter().map(|it| fact("Always allows", it)));
             }
             payload = shown.payload.filter(|_| waiting);
-            let sentence = sentence_of_line(catalog, row).map(str::to_owned);
+            let sentence = sentence.map(str::to_owned);
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
                 CardKind::RestoreChecklist => system::CardKind::RestoreChecklist,
@@ -757,11 +868,6 @@ pub(crate) fn item(
         facts.retain(|fact| fact.label == ASKED_FROM && !fact.untrusted);
         payload = None;
     }
-    let link = if waiting {
-        link(core, rows, now, row, &may)?
-    } else {
-        None
-    };
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     Ok(system::Card {
         card: row.id,
@@ -811,7 +917,7 @@ fn link(
     row: &CardRow,
     may: &[Verdict],
 ) -> Result<Option<String>, Refusal> {
-    let kernels = verdicts(core, row, Surface::KERNEL);
+    let kernels = verdicts(core, row, Surface::KERNEL)?;
     if kernels.iter().all(|verdict| may.contains(verdict)) {
         return Ok(None);
     }
@@ -2313,7 +2419,7 @@ fn shown(
     };
     // One more for each thing that allowing it always would allow.
     if facts.len() + best.about.len() > MAX_FACTS || !facts.iter().all(bounded) {
-        return Err(UNSHOWN);
+        return Err(MORE_THAN_A_CARD);
     }
     let bound = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let about = best.about.iter();
@@ -2545,7 +2651,7 @@ pub(crate) fn waiting(
     let own = |row: &CardRow| row.athanor == found.athanor;
     let row = row.filter(own).ok_or(NOT_FOUND)?;
     let surface = Surface::of(rows, found.via)?;
-    let so = circumstances(core, &row, surface);
+    let so = circumstances(core, &row, surface)?;
     let (tables, card) = (authority::tables(), answered_as(&core.catalog, &row));
     if !tables.settles(card, surface.of, settlement.verdict, so) {
         // What the surface may give and a depleted home does not take is

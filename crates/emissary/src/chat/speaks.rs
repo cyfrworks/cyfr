@@ -358,7 +358,8 @@ impl Round {
     /// blocked the bot: what is owed waits until they write.
     async fn tells(&self, voice: &Voice, said: What, out: &Outbound, mut owed: Owed) -> Next {
         let (_one, before) = (self.chat.sends.clone(), owed);
-        let digest = Digest::of(out.text().as_bytes());
+        let platform = self.voice.bridge.platform();
+        let digest = Digest::of(platform.text(&out.body, out.link.as_deref()).as_bytes());
         let until = || {
             let now = self.voice.home.sanctum.store().now().0;
             let within = self.voice.bridge.reports_within()?;
@@ -523,7 +524,9 @@ impl Round {
                 Next::Later(owed)
             } else {
                 let chat = self.chat.paired.chat.clone();
-                let (said, out) = (What::Card(card.card), card.shown(self.voice.channel, chat));
+                let platform = self.voice.bridge.platform();
+                let out = card.shown(platform, self.voice.channel, chat);
+                let said = What::Card(card.card);
                 self.tells(&self.voice, said, &out, owed).await
             };
             match next {

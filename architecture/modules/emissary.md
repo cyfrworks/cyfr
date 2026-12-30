@@ -285,7 +285,7 @@ All of this is written down and nothing of it is remembered, so the next opening
 | Channel setting | What the bridge renders for a system card |
 |---|---|
 | `link_only` (**Default**) | The server's preview, a link to Prism's system surface, and Deny (or Cancel on a `FreshConfirmation`) |
-| `allow_once` (opt-in per channel) | The same, plus Allow once on an eligible non-secret `Line` |
+| `allow_once` (opt-in per channel) | The same, plus Allow once on an eligible non-secret `Line` that one message of the platform shows whole |
 
 Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above the ceiling. Pressing a button submits `system.settle` naming the card, whereas typed text that looks like an approval is treated strictly as ordinary message text.
 

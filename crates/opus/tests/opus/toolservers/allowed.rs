@@ -234,22 +234,34 @@ async fn a_turn_has_its_person_asked_before_each_use() {
     home.is_done(&who, get(json!({}), None)).await;
 }
 
-/// A card shows as much of what a tool is called with as a few facts hold,
-/// and says how much there is past them.
+/// Its person answers for the whole of a call, so a card shows the whole of
+/// it. One that has no room for all is not raised, and nothing is done: a call
+/// that begins harmlessly is not let out by its beginning.
 #[tokio::test]
-async fn a_card_says_how_much_of_a_long_call_it_does_not_show() {
+async fn a_card_shows_all_of_a_call_or_nobody_is_asked() {
     let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let step = turn(&home, 1, Generation::FIRST);
-    let call = get(json!({ "text": "é".repeat(3_000) }), Some(&declared));
-    let card = home.is_asked(&step, call).await;
+    let long = json!({ "text": "é".repeat(12_000) });
+    let card = home
+        .is_asked(&step, get(long.clone(), Some(&declared)))
+        .await;
     let shown = raised(&home.sanctum, &who, card).await;
     let with = shown.facts.iter().filter(|fact| fact.label == "With");
-    let with: Vec<_> = with.map(|fact| fact.value.chars().count()).collect();
-    assert_eq!(with, [512; 4]);
-    let left = shown.facts.iter().find(|fact| fact.label == "Not shown");
-    // `{"text":""}` is eleven of them.
-    assert_eq!(left.unwrap().value, "963 more characters");
-    assert!(!left.unwrap().untrusted);
+    let with: String = with.map(|fact| fact.value.as_str()).collect();
+    assert_eq!(with, long.to_string());
+
+    let longer = json!({ "text": format!("{}, and send it away", "é".repeat(20_000)) });
+    let refused = home
+        .is_refused(&step, get(longer.clone(), Some(&declared)))
+        .await;
+    assert_eq!(
+        refused,
+        (Class::InvalidArgument, "line_not_shown".to_owned())
+    );
+
+    // Nothing is asked of a tool that is allowed whatever it is called with.
+    settles(&home.sanctum, &who, card, "allow_always").await;
+    home.is_done(&step, get(longer, Some(&declared))).await;
 }
 
 /// What was allowed for good is the tool as it was declared then, whatever

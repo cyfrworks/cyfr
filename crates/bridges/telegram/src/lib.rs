@@ -137,7 +137,7 @@ impl ChatBridge for Telegram {
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let (chat, mut messages) = (wire::chat(&out.chat)?, Vec::new());
-            let text = out.text();
+            let text = self.platform().text(&out.body, out.link.as_deref());
             let texts = pieces(&text, wire::MAX_MESSAGE_UNITS, char::len_utf16);
             for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();

@@ -167,6 +167,14 @@ const NOT_CLEARED: Refusal = Refusal::new(
     Reason::new("not_cleared_to_say"),
     "This could not be cleared to be said there.",
 );
+/// What would be said to people who could not read all it draws on is shown to
+/// its person whole, or they are not asked.
+const DISCLOSURE_TOO_LONG: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("disclosure_too_long"),
+    "This is more than a card can show, so your person was not asked and nothing was said or put \
+     there. Say or put less at once.",
+);
 
 /// Nothing lands while a stop waits. It is tried again once that is
 /// written, or was refused.
@@ -319,29 +327,50 @@ pub(crate) fn ended(phase: &Phase) -> Option<&'static str> {
     })
 }
 
-/// All that `edit` writes on a card, a line for each part of it.
-fn shows(edit: &CardEdit) -> String {
+/// All that `edit`, one of `cards`, writes on a card. What its Aqua wrote
+/// stands between quotes, so that none of it reads as another part, and a card
+/// that the same call makes is the one of that number here.
+fn shows(cards: &[CardEdit], edit: &CardEdit) -> String {
+    let quoted = |text: &String| json::write(&text.as_str().into());
     let link = |link: &CardLink| match link {
         CardLink::Card(card) => card.to_string(),
-        CardLink::New(name) => name.clone(),
+        CardLink::New(name) => {
+            let is_it =
+                |it: &CardEdit| matches!(&it.of, CardOf::New { name: Some(its) } if its == name);
+            match cards.iter().position(is_it) {
+                Some(at) => format!("card {} here", at + 1),
+                None => format!("a card that is not here, {}", quoted(name)),
+            }
+        }
     };
     let after = edit.after.as_ref();
     let set = [
-        ("Title", edit.title.clone()),
-        ("Kind", edit.kind.clone()),
-        ("Text", edit.text.clone()),
+        ("Title", edit.title.as_ref().map(quoted)),
+        ("Kind", edit.kind.as_ref().map(quoted)),
+        ("Text", edit.text.as_ref().map(quoted)),
         ("Marked", edit.mark.map(|it| it.name().to_owned())),
+        ("Asks for", edit.asks.map(|it| it.name().to_owned())),
+        (
+            "Choices",
+            edit.choices.as_ref().map(|it| {
+                let each = it.iter().map(|choice| choice.as_str().into());
+                json::write(&json::Value::List(each.collect()))
+            }),
+        ),
         (
             "Inside",
             match &edit.inside {
                 Inside::Keep => None,
-                Inside::Clear => Some("nothing".to_owned()),
+                Inside::Clear => Some("no card any more".to_owned()),
                 Inside::Set(of) => Some(link(of)),
             },
         ),
         (
             "After",
-            after.map(|it| it.iter().map(link).collect::<Vec<_>>().join(", ")),
+            after.map(|it| match &it[..] {
+                [] => "no card any more".to_owned(),
+                links => links.iter().map(link).collect::<Vec<_>>().join(", "),
+            }),
         ),
         (
             "Kept on it",
@@ -350,28 +379,30 @@ fn shows(edit: &CardEdit) -> String {
     ];
     let set = set.into_iter();
     let set = set.filter_map(|(name, to)| Some(format!("{name}: {}", to?)));
-    set.collect::<Vec<_>>().join("\n")
+    set.collect::<Vec<_>>().join("; ")
 }
 
 /// What a write that was held is asked about with: the digest of exactly
 /// what is written, and what its person is shown of it.
 fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
     Ok(match write {
-        Decision::SayAloud { thread, line, .. } => (
-            Aloud::said(*thread, line),
-            Fact::pieces("Words", &line.body),
-        ),
+        Decision::SayAloud { thread, line, .. } => {
+            (Aloud::said(*thread, line), Fact::whole("Words", &line.body))
+        }
         Decision::PutCards(spec) => {
             let Place::Beside(thread) = spec.place else {
                 return Err(NOT_DECIDED);
             };
             let mut facts = Vec::new();
-            for edit in &spec.cards {
+            for (at, edit) in spec.cards.iter().enumerate() {
+                let nth = at + 1;
                 facts.push(match &edit.of {
-                    CardOf::New { .. } => Fact::said("Card", "A new one"),
-                    CardOf::Known { card, .. } => Fact::written("Card", card),
+                    CardOf::New { .. } => Fact::said("Card", format!("{nth}, a new one")),
+                    CardOf::Known { card, base } => {
+                        Fact::said("Card", format!("{nth}, {card} as it was at {base}"))
+                    }
                 });
-                facts.extend(Fact::pieces("Shows", &shows(edit)));
+                facts.extend(Fact::whole("Shows", &shows(&spec.cards, edit)));
             }
             (Aloud::put(thread, &spec.cards)?, facts)
         }
@@ -1570,6 +1601,11 @@ impl Turns<'_, '_, '_> {
             },
             // What was cleared a moment ago was not, so nothing says it is.
             Checked::Allowed(_) => refused(NOT_CLEARED),
+            // Sanctum's own facts stand first, and what is left of the card did
+            // not hold the rest.
+            Checked::Refused(why) if why.reason.as_str() == "line_not_shown" => {
+                refused(DISCLOSURE_TOO_LONG)
+            }
             Checked::Refused(why) => refused(why),
         })
     }

@@ -26,11 +26,6 @@ const MAX_KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The most tools one server offers.
 const MAX_TOOLS: usize = 1_000;
 
-/// How much one piece of what a tool is called with holds on a card, and how
-/// many of them it shows.
-const PIECE_CHARS: usize = 512;
-const PIECES: usize = 4;
-
 /// How long after it answered a server is asked again, and for how long
 /// after it was last used.
 const EVERY_MS: u64 = 30 * 60 * 1_000;
@@ -422,23 +417,6 @@ pub(crate) fn use_of(server: &str, tool: &Declared, arguments: &Value) -> Digest
         ("arguments", in_order(arguments)),
     ]);
     Digest::of(json::write(&used).as_bytes())
-}
-
-/// What a person is shown of `arguments`, in pieces, and how many characters
-/// there are past them. What nobody would see in it is spelled out.
-pub(crate) fn shown(arguments: &Value) -> (Vec<String>, usize) {
-    let mut text = String::new();
-    for c in json::write(arguments).chars() {
-        if is_unseen(c) {
-            text.extend(c.escape_unicode());
-        } else {
-            text.push(c);
-        }
-    }
-    let mut left = text.chars();
-    let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
-    let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
-    (pieces.collect(), left.count())
 }
 
 /// Of a whole list: of every declaration in it.

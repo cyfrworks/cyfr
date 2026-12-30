@@ -380,7 +380,7 @@ fn nothing_that_is_said_is_taken_for_markup() {
             r"\[your bank](https://a.example)",
         ),
     ] {
-        assert_eq!(wire::escaped(text), sent, "{text}");
+        assert_eq!(Platform::Discord.text(text, None), sent, "{text}");
     }
 }
 
