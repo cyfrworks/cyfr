@@ -158,26 +158,27 @@ impl ChatBridge for Slack {
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
-            let mut taken = Vec::new();
+            let mut messages = Vec::new();
             let is_card = !out.buttons.is_empty() || out.link.is_some();
             let texts = if is_card {
                 pieces(&out.body, wire::MAX_BLOCK_CHARS, |_| 1)
             } else {
                 pieces(&out.body, wire::MAX_MESSAGE_CHARS, wire::escaped_len)
             };
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let with = (is_card && nth + 1 == texts.len()).then_some(&out);
                 let message = wire::message(&out.chat, text, with);
                 let bot = (SAYS, Credential::Bot);
                 let sent = self.call(cx, bot, Some(&message)).await;
                 match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => taken.push(message),
-                    Err(why) => return Delivered::of(taken, Some(why)),
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
                 }
             }
-            Delivered::of(taken, None)
+            Delivered::of(messages, None)
         })
     }
 }

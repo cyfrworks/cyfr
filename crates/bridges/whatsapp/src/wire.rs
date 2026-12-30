@@ -30,7 +30,7 @@ pub(crate) fn parties(chat: &str) -> Option<(&str, &str)> {
 }
 
 /// Everything in one delivery that is for a chat, in its order: whatever a
-/// person wrote or pressed, and what did not reach them after all. A delivery
+/// person wrote or pressed, and what became of what they were sent. A delivery
 /// has as many as Meta likes, of any kind, and one nobody here knows holds
 /// none of the others back.
 pub(crate) fn pushed(body: &[u8]) -> Result<Vec<Pushed>, BridgeError> {
@@ -60,7 +60,7 @@ pub(crate) fn pushed(body: &[u8]) -> Result<Vec<Pushed>, BridgeError> {
                 pushed.extend(said.filter_map(|it| said_to(number, &it)).map(Pushed::Said));
             }
             let statuses = each(value, "statuses").into_iter();
-            pushed.extend(statuses.filter_map(|it| undelivered(&it)));
+            pushed.extend(statuses.filter_map(|it| became(&it)));
         }
     }
     Ok(pushed)
@@ -92,16 +92,21 @@ fn said_to(number: &str, message: &Value) -> Option<Inbound> {
     })
 }
 
-/// A message Meta had taken and did not deliver. It will once the person
-/// writes again, where that is why, and never for any other reason.
-fn undelivered(status: &Value) -> Option<Pushed> {
-    (status.get("status")?.as_text()? == "failed").then_some(())?;
+/// What became of a message Meta had taken: it arrived, or it did not. Meta
+/// delivers it once the person writes again, where that is why, and never for
+/// any other reason. None for one that is on its way still.
+fn became(status: &Value) -> Option<Pushed> {
+    let id = status.get("id")?.as_text()?.to_owned();
+    match status.get("status")?.as_text()? {
+        "delivered" | "read" => return Some(Pushed::Arrived(id)),
+        "failed" => {}
+        _ => return None,
+    }
     let too_long_ago = |why: &Value| {
         let code = why.get("code").and_then(Value::as_integer);
         code == Some(WROTE_TOO_LONG_AGO)
     };
     let errors = status.get("errors").and_then(Value::as_list);
-    let id = status.get("id")?.as_text()?.to_owned();
     Some(if errors.unwrap_or_default().iter().any(too_long_ago) {
         Pushed::Undelivered(id)
     } else {

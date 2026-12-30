@@ -487,6 +487,120 @@ async fn a_lost_part_of_an_answer_is_not_silent() {
     }
 }
 
+/// A platform may say so days later, however much was said since and whichever
+/// opening of the home hears it.
+#[tokio::test]
+async fn a_message_is_known_for_as_long_as_it_may_be_lost() {
+    for (opens_again, said_since) in [(false, 40), (true, 1)] {
+        for (lost, wanted) in [("lost sent-2", NOT_TAKEN), ("sent-2", "First.")] {
+            let mut chats = Chats::posted(|custody| custody).await;
+            let channel = chats.paired_by_post().await;
+            assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+            let thread = chats.house.thread.clone();
+            thread.aqua_says("First.");
+            assert_eq!(chats.hears().await.1, "First.");
+            for n in 0..said_since {
+                let since = format!("Since then {n}.");
+                thread.aqua_says(&since);
+                assert_eq!(chats.hears().await.1, since);
+            }
+            chats.hears_nothing().await;
+            if opens_again {
+                chats.closes().await;
+                chats.opens_again();
+                thread.aqua_says("Here again.");
+                assert_eq!(chats.hears().await.1, "Here again.");
+            }
+            for _ in 0..2 {
+                chats.reports(channel, lost).await;
+            }
+            // Where it is not known by this opening that its person may not
+            // be written to, that is for the platform to say.
+            if lost == "sent-2" && !opens_again {
+                chats.hears_nothing().await;
+                assert_eq!(chats.posts(channel, "77 m3 Back").await.status, 200);
+            }
+            assert_eq!(chats.hears().await.1, wanted, "{opens_again}");
+            thread.aqua_says("Next.");
+            assert_eq!(chats.hears().await.1, "Next.");
+            chats.hears_nothing().await;
+        }
+    }
+}
+
+/// The parts of an answer are known to the next opening each by itself.
+#[tokio::test]
+async fn the_parts_of_an_answer_outlast_the_home() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    chats.takes_in_parts(2, None);
+    chats.house.thread.aqua_says("Long.");
+    assert_eq!(chats.hears().await.1, "Long.");
+    chats.hears_nothing().await;
+    chats.closes().await;
+    chats.opens_again();
+    chats.house.thread.aqua_says("Here again.");
+    assert_eq!(chats.hears().await.1, "Here again.");
+    chats.reports(channel, "lost sent-3").await;
+    assert_eq!(chats.hears().await.1, NOT_TAKEN);
+    chats.reports(channel, "lost sent-2").await;
+    chats.hears_nothing().await;
+}
+
+/// What arrived is lost no more, and is not said again with another part.
+#[tokio::test]
+async fn what_arrived_is_not_owed() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    chats.takes_in_parts(2, None);
+    chats.house.thread.aqua_says("Long.");
+    assert_eq!(chats.hears().await.1, "Long.");
+    chats.hears_nothing().await;
+    for said in ["there sent-2", "there sent-2", "lost sent-2"] {
+        chats.reports(channel, said).await;
+        chats.hears_nothing().await;
+    }
+    chats.reports(channel, "sent-3").await;
+    assert_eq!(chats.posts(channel, "77 m3 Back").await.status, 200);
+    assert_eq!(chats.hears().await.1, NOT_TAKEN);
+    chats.hears_nothing().await;
+}
+
+/// A thread is sent again only so far back. An answer that is owed and lies
+/// further ends with the notice, and holds up nothing that comes after,
+/// whether there is any such already or not.
+#[tokio::test]
+async fn an_owed_answer_that_can_be_read_no_more_is_not_silent() {
+    for (opens_again, is_last) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let channel = chats.paired_by_post().await;
+        assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+        let thread = chats.house.thread.clone();
+        let gone = thread.aqua_says("Long ago.");
+        assert_eq!(chats.hears().await.1, "Long ago.");
+        if !is_last {
+            thread.aqua_says("Known.");
+            assert_eq!(chats.hears().await.1, "Known.");
+        }
+        chats.hears_nothing().await;
+        thread.forgets(gone);
+        chats.reports(channel, "sent-2").await;
+        chats.hears_nothing().await;
+        if opens_again {
+            chats.closes().await;
+            chats.opens_again();
+        } else {
+            assert_eq!(chats.posts(channel, "77 m3 Back").await.status, 200);
+        }
+        assert_eq!(chats.hears().await.1, NOT_TAKEN, "{opens_again} {is_last}");
+        thread.aqua_says("Next.");
+        assert_eq!(chats.hears().await.1, "Next.");
+        chats.hears_nothing().await;
+    }
+}
+
 /// Which message is on its way is not known until its platform took it. What
 /// is said of one that nobody knows meanwhile is to be said again.
 #[tokio::test]

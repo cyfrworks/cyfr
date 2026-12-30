@@ -85,6 +85,7 @@ impl ChatBridge for Sockets {
         &'a self,
         _cx: &'a BridgeCx,
         _out: Outbound,
+        _taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async { Err(BridgeError::Malformed) })
     }

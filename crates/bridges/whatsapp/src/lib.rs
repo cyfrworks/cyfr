@@ -11,6 +11,8 @@
 
 mod wire;
 
+use std::time::Duration;
+
 use prima::chat::{
     Base, BridgeCx, BridgeError, BridgeRequest, ChatBridge, Credential, Delivered, InboundSink,
     Need, Outbound, Platform, Pushed, RawPush, Signed, Transport, pieces,
@@ -25,6 +27,10 @@ pub const API: &str = "https://graph.facebook.com/";
 
 /// The version of it this bridge speaks.
 const VERSION: &str = "v27.0";
+
+/// How long Meta tries to deliver a message, and for how long it then posts
+/// what became of it again to a home that does not answer.
+const REPORTS_WITHIN: Duration = Duration::from_secs((30 + 7) * 24 * 60 * 60);
 
 /// How Meta signs what it posts, with the app's own secret.
 const SIGNED: Signed = Signed {
@@ -63,6 +69,10 @@ impl ChatBridge for WhatsApp {
         }]
     }
 
+    fn reports_within(&self) -> Option<Duration> {
+        Some(REPORTS_WITHIN)
+    }
+
     /// There is nothing to ask for: Meta posts it.
     fn run<'a>(
         &'a self,
@@ -84,12 +94,13 @@ impl ChatBridge for WhatsApp {
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let (number, whom) = wire::parties(&out.chat).ok_or(BridgeError::Refused)?;
             let template = Template::parse("Bearer {}").map_err(|_| BridgeError::Malformed)?;
             let url = self.base.at(&format!("{VERSION}/{number}/messages"));
-            let mut taken = Vec::new();
+            let mut messages = Vec::new();
             let most = if out.buttons.is_empty() {
                 wire::MAX_MESSAGE_CHARS
             } else {
@@ -97,7 +108,7 @@ impl ChatBridge for WhatsApp {
             };
             let text = out.text();
             let texts = pieces(&text, most, |_| 1);
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();
                 let buttons = if is_last { &out.buttons[..] } else { &[] };
                 let message = wire::message(whom, text, buttons);
@@ -114,11 +125,11 @@ impl ChatBridge for WhatsApp {
                 };
                 let sent = cx.send(request).await;
                 match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => taken.push(message),
-                    Err(why) => return Delivered::of(taken, Some(why)),
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
                 }
             }
-            Delivered::of(taken, None)
+            Delivered::of(messages, None)
         })
     }
 }

@@ -133,12 +133,13 @@ impl ChatBridge for Telegram {
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
-            let (chat, mut taken) = (wire::chat(&out.chat)?, Vec::new());
+            let (chat, mut messages) = (wire::chat(&out.chat)?, Vec::new());
             let text = out.text();
             let texts = pieces(&text, wire::MAX_MESSAGE_UNITS, char::len_utf16);
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();
                 let message = object([
                     ("chat_id", chat.clone()),
@@ -154,11 +155,11 @@ impl ChatBridge for Telegram {
                 let message = wire::with(message, "reply_markup", buttons);
                 let sent = self.call(cx, "sendMessage", &message).await;
                 match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => taken.push(message),
-                    Err(why) => return Delivered::of(taken, Some(why)),
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
                 }
             }
-            Delivered::of(taken, None)
+            Delivered::of(messages, None)
         })
     }
 }

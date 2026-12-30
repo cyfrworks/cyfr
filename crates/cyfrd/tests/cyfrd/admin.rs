@@ -375,7 +375,8 @@ fn a_home_of_this_release_or_an_earlier_one_is_checked_as_it_was_made() {
     for earlier in [false, true] {
         if earlier {
             by_hand(
-                "DROP TABLE emissary_bridge_owed; DROP TABLE emissary_bridge_cursors; \
+                "DROP TABLE emissary_bridge_sent; DROP TABLE emissary_bridge_owed; \
+                 DROP TABLE emissary_bridge_cursors; \
                  DROP TABLE emissary_bot_cursors; \
                  DELETE FROM migrations WHERE domain = 'emissary_'",
             );

@@ -551,3 +551,117 @@ async fn an_answer_whose_rest_is_not_known_is_left_at_that() {
         chats.hears_nothing().await;
     }
 }
+
+/// What came while a chat took nothing may be further back than its thread is
+/// sent again by the time its person writes. They are told once that there was
+/// something, and hear what comes after.
+#[tokio::test]
+async fn what_waited_too_long_to_be_read_is_not_silent() {
+    for opens_again in [false, true] {
+        let mut chats = Chats::new().await;
+        chats.paired().await;
+        assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+        let thread = chats.house.thread.clone();
+        chats.refuses([BridgeError::CannotWriteNow]);
+        thread.aqua_says("One.");
+        chats.hears_nothing().await;
+        let gone = thread.aqua_says("Two.");
+        thread.forgets(gone);
+        chats.hears_nothing().await;
+        if opens_again {
+            chats.closes().await;
+            chats.opens_again();
+        } else {
+            assert_eq!(chats.writes("77", "I am back").await, Ok(()));
+            // It was read before.
+            assert_eq!(chats.hears().await, said("One."));
+        }
+        assert_eq!(chats.hears().await, said(NOT_TAKEN), "{opens_again}");
+        thread.aqua_says("Three.");
+        assert_eq!(chats.hears().await, said("Three."));
+        chats.hears_nothing().await;
+    }
+}
+
+/// What a chat was shown of a card is known to the next opening: it is not
+/// shown again, and nor is one that may have gone out. One that was not is.
+#[tokio::test]
+async fn a_card_that_went_out_is_not_shown_by_the_next_opening() {
+    use BridgeError::{CannotWriteNow, Uncertain};
+    for (why, again) in [(None, 0), (Some(Uncertain), 0), (Some(CannotWriteNow), 1)] {
+        let mut chats = Chats::new().await;
+        let channel = chats.paired().await;
+        chats.house.begins_by(BegunBy::Standing(channel));
+        if let Some(why) = why {
+            chats.takes_in_parts(0, Some(why));
+        }
+        let card = chats.house.asks_leave(&chats.cookie, "one.example").await;
+        assert!(chats.hears().await.1.contains("one.example"));
+        chats.hears_nothing().await;
+        chats.closes().await;
+        chats.opens_again();
+        for _ in 0..again {
+            assert!(chats.hears().await.1.contains("one.example"), "{why:?}");
+        }
+        chats.hears_nothing().await;
+        assert!(chats.waits(card).await);
+    }
+}
+
+/// A card that went out in part is owed by its parts. The rest of it goes out
+/// once that may, by whichever opening, and no part goes twice.
+#[tokio::test]
+async fn the_rest_of_a_card_is_sent_and_no_part_twice() {
+    use BridgeError::{CannotWriteNow, Unavailable};
+    for (stopped, opens_again) in [
+        (Unavailable, false),
+        (CannotWriteNow, false),
+        (CannotWriteNow, true),
+    ] {
+        let mut chats = Chats::new().await;
+        let channel = chats.paired().await;
+        chats.house.begins_by(BegunBy::Standing(channel));
+        chats.takes_in_parts(2, Some(stopped));
+        chats.house.asks_leave(&chats.cookie, "one.example").await;
+        let first = chats.is_sent().await;
+        assert_eq!(chats.had(), 0);
+        if stopped == CannotWriteNow {
+            chats.hears_nothing().await;
+            if opens_again {
+                chats.closes().await;
+                chats.opens_again();
+            } else {
+                assert_eq!(chats.writes("77", "I am back").await, Ok(()));
+            }
+        }
+        let rest = chats.is_sent().await;
+        assert_eq!((&rest, chats.had()), (&first, 2), "{stopped:?}");
+        chats.hears_nothing().await;
+        chats.closes().await;
+        chats.opens_again();
+        chats.hears_nothing().await;
+    }
+}
+
+/// Where the rest of it is refused the notice is owed, and by the next
+/// opening too it is all that is.
+#[tokio::test]
+async fn a_card_whose_rest_is_refused_is_owed_its_notice() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
+    chats.takes_in_parts(1, Some(BridgeError::Refused));
+    chats.takes_in_parts(0, Some(BridgeError::Refused));
+    chats.house.asks_leave(&chats.cookie, "one.example").await;
+    assert!(chats.hears().await.1.contains("one.example"));
+    assert_eq!(chats.hears().await, said(NOT_TAKEN));
+    chats.hears_nothing().await;
+    for heard in [Some(NOT_TAKEN), None] {
+        chats.closes().await;
+        chats.opens_again();
+        if let Some(heard) = heard {
+            assert_eq!(chats.hears().await, said(heard));
+        }
+        chats.hears_nothing().await;
+    }
+}

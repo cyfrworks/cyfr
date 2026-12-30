@@ -392,6 +392,12 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
     let all: Vec<_> = (0..texts.len()).map(|nth| nth.to_string()).collect();
     assert_eq!((sent.messages, sent.missing), (all, None));
     played.is_over();
+    let whole = steps(&bodies);
+    let rest = serde_json::json!(whole.as_array().unwrap()[2..]);
+    let played = Transcript::of_steps("the rest", &rest).plays();
+    let sent = played.sends_after(1, &bridge(), out.clone()).unwrap();
+    assert_eq!((sent.messages.len(), sent.missing), (texts.len() - 1, None));
+    played.is_over();
     // What stops the second leaves the first where it is, and says why.
     let mut stopped = steps(&bodies[..2]);
     stopped[3]["http"] = serde_json::json!({

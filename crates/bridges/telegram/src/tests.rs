@@ -267,19 +267,24 @@ fn what_telegram_refuses_is_told_apart() {
             link: None,
         };
         let api = Api::of([answer.clone()]);
-        let sent = done(bridge().send(&cx(&api, None), out));
+        let sent = done(bridge().send(&cx(&api, None), out, 0));
         assert_eq!(sent, Err(why), "{answer:?}");
     }
 }
 
 fn sends(api: &Arc<Api>, body: &str) -> Result<Delivered, BridgeError> {
+    sends_after(0, api, body)
+}
+
+/// The same but for the first `taken` parts of it.
+fn sends_after(taken: usize, api: &Arc<Api>, body: &str) -> Result<Delivered, BridgeError> {
     let out = Outbound {
         chat: "77".to_owned(),
         body: body.to_owned(),
         buttons: Vec::new(),
         link: None,
     };
-    done(bridge().send(&cx(api, None), out))
+    done(bridge().send(&cx(api, None), out, taken))
 }
 
 #[test]
@@ -309,6 +314,9 @@ fn one_too_long_for_telegram_goes_in_pieces_and_never_twice() {
     let delivered = sends(&api, &long).unwrap();
     let all: Vec<_> = (1..=pieces.len()).map(|id| id.to_string()).collect();
     assert_eq!((delivered.messages, delivered.missing), (all, None));
+    let (all, api) = (api.asked(), Api::of((2..=9).map(sent)));
+    sends_after(1, &api, &long).unwrap();
+    assert_eq!(api.asked(), all[1..]);
     // What stops the second leaves the first where it is, and says why.
     for (status, why) in [(500, BridgeError::Unavailable), (400, BridgeError::Refused)] {
         let api = Api::of([sent(1), failed(status), sent(3)]);

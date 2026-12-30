@@ -255,14 +255,16 @@ impl fmt::Debug for Outbound {
 /// it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivered {
-    /// Its own id of each part it took, in their order. It took one at least.
+    /// Its own id of each part it took now, in their order. It took one at
+    /// least.
     pub messages: Vec<String>,
     /// Why the parts after those did not go, where there are any.
     pub missing: Option<BridgeError>,
 }
 
 impl Delivered {
-    /// What came of a message of which the platform took the parts `messages`,
+    /// What came of a message of which the platform took the parts `messages`
+    /// now,
     /// until it was whole or `missing` stopped the rest. One with nothing in
     /// it is no message, and is refused.
     pub fn of(messages: Vec<String>, missing: Option<BridgeError>) -> Result<Self, BridgeError> {
@@ -296,6 +298,8 @@ pub enum Pushed {
     /// It did not deliver a message it had taken, and will not, however often
     /// it is asked: its own id of that.
     Refused(String),
+    /// A message it had taken arrived: its own id of that.
+    Arrived(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -527,6 +531,11 @@ pub trait ChatBridge: Send + Sync {
     /// Where it sends the tokens of a channel. Nobody pairs a chat by one
     /// that may not go there.
     fn needs(&self) -> Vec<Need>;
+    /// For how long after it took a message the platform may still say that
+    /// it did not deliver it. None for one that never does.
+    fn reports_within(&self) -> Option<Duration> {
+        None
+    }
     /// Carries in what is written to the bot of a channel, in whichever of
     /// its chats, until that channel ends. A platform keeps one queue for a
     /// bot, so there is one of these for it at a time. Never asked of a
@@ -539,10 +548,13 @@ pub trait ChatBridge: Send + Sync {
     /// Everything in what the platform posted, in its order. Asked of one
     /// that posts alone.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError>;
+    /// Sends `out` but for its first `taken` parts, which the platform has. The
+    /// same message is always the same parts.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
 }
 

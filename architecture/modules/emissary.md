@@ -236,11 +236,12 @@ pub trait ChatBridge: Send + Sync {
     fn transport(&self) -> Transport;                       // Poll | Socket | Webhook
     fn run<'a>(&'a self, cx: &'a BridgeCx, sink: InboundSink) -> BoxFuture<'a, Result<(), BridgeError>>;
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError>;
-    fn send<'a>(&'a self, cx: &'a BridgeCx, out: Outbound) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
+    fn reports_within(&self) -> Option<Duration>;           // how long it may still report a message lost
+    fn send<'a>(&'a self, cx: &'a BridgeCx, out: Outbound, taken: usize) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
 }
 ```
 
-`Inbound` carries a chat, user, message ID, and body; `Outbound` carries a chat and body. `Delivered` carries the platform's ID of every part it took, and why the rest did not go; `Pushed` is an `Inbound`, or the ID of a message the platform took and then did not deliver. `BridgeCx` wraps an object-safe sender implemented by the gateway. All of these types live in `prima::chat` ([prima.md](prima.md)).
+`Inbound` carries a chat, user, message ID, and body; `Outbound` carries a chat and body. `Delivered` carries the platform's ID of every part it took, and why the rest did not go; `taken` is how many parts it has already. `Pushed` is an `Inbound`, or the ID of a message the platform took and what became of it. `BridgeCx` wraps an object-safe sender implemented by the gateway. All of these types live in `prima::chat` ([prima.md](prima.md)).
 
 Emissary integrates four first-party chat platform bridges:
 
@@ -255,17 +256,18 @@ A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends th
 
 - **Pairing.** `channel.pair` (under a fresh confirmation) creates an unpaired standing and a one-use code valid for ten minutes (up to 5 tries). The person sends that code to the bot, and the gateway calls Sanctum's redeem endpoint with the platform, account, external user, chat, message ID, and code (`ChannelPairing`), committing the binding and redeeming message ID atomically so replaying the pairing update never starts an Aqua turn. Unpaired senders receive one fixed, rate-limited reply.
 - **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). The gateway passes the platform's message ID as `idem` so the message's owner deduplicates it; Emissary stores only the transport offset and per-channel cursor.
-- **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`, which only ever goes on. A card is marked shown only after delivery succeeds (so an interrupted round retries unsent cards rather than dropping them). What went out is never sent again, and what became of a message decides what the chat is still owed:
+- **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`, which only ever goes on. A card counts as shown once it went out. What went out is never sent again, and what became of a message decides what the chat is still owed:
 
 | What the platform said, at once or in a later callback | What follows |
 |---|---|
 | It takes nothing until the person writes again (`CannotWriteNow`, `Undelivered`), and no part of the message arrived | Delivery pauses, and the message is sent once they write |
 | It will not take the message (`Refused`) | One fixed notice in its place, that there is something to read in CYFR |
-| It took a part, and not the rest, or lost a part | The notice, and never the message |
+| It took a part of an answer, and not the rest, or lost a part of anything | The notice, and never the message |
+| It took a part of a card, and may take the rest later | The rest, in which the buttons are. The notice once the card reads otherwise, or the rest is refused |
 | It refuses the notice too, as for a person who blocked the bot | Delivery pauses; what is owed is said once they write, the message itself only where no part of it was ever taken |
 | Nothing that reads, or a 2xx its interface does not name (`Uncertain`, `Malformed`) | The outcome is unknown: nothing is sent again or said to be missing |
 
-What is owed of an item the cursor has passed is a row of `emissary_bridge_owed`, so it outlasts a restart. The platform's IDs of the last 32 things a chat was told are kept in memory to match callbacks; a callback about an ID nobody knows while a message is on its way is answered 503, and the platform reports it again.
+All of this is written down and nothing of it is remembered, so the next opening of the home goes on where the last one stood. What is owed is a row of `emissary_bridge_owed`, which a card has for as long as it waits. An owed answer that lies further back than its thread's replay, and whatever came behind it while delivery was paused, ends with the notice. The IDs a platform may still report on are rows of `emissary_bridge_sent`, for as long as the bridge says (`reports_within`) or until the platform reports that the message arrived. For WhatsApp that is 37 days: Meta tries for 30 and repeats a report for 7. A callback about an ID nobody knows while a message is on its way is answered 503, and the platform reports it again. A home that ends without closing may say once more what it was sending at that moment.
 - **System cards in chat.** The gateway, bridges, and Emissary impose no ceiling of their own; Sanctum's ceiling is fixed and authoritative. A channel may always Deny or Cancel any card its person could—including secret lines and `FreshConfirmation` cards—exactly as listed in `contracts/authority.json`. For positive verdicts, a channel may grant Allow once only on an eligible `Line` that is neither `secret` nor `once_only`, and only when enabled on that channel's row; it can never approve an `Ask`, never grant Always, and never give a positive verdict on a secret line or a `FreshConfirmation` (those require Prism). Rendering and tests derive from `contracts/authority.json`, never from a duplicate table in Emissary:
 
 | Channel setting | What the bridge renders for a system card |

@@ -1118,6 +1118,21 @@ impl Cards {
         deck::withdraw(&self.core, tx, asker, why)
     }
 
+    /// Those of `cards` that wait for no answer any more.
+    pub async fn over(&self, cards: Vec<CardId>) -> Result<Vec<CardId>, Refusal> {
+        let core = self.core.clone();
+        let over = self.core.store.read(move |tx| {
+            let (rows, mut over) = (core.rows(tx), Vec::new());
+            for card in cards {
+                if !rows.card(card)?.as_ref().is_some_and(deck::waits) {
+                    over.push(card);
+                }
+            }
+            Ok(over)
+        });
+        over.await
+    }
+
     /// What a chat's own pairing allows: one request to its platform with
     /// its bot's token.
     pub async fn channel(&self, channel: StandingId) -> Result<Allowed, Refusal> {

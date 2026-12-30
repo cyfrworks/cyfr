@@ -13,7 +13,7 @@ use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 
 use super::sends::Attached;
-use super::{Backoff, Rights, Windows};
+use super::{Backoff, FIRST_RETRY, Rights, Windows};
 use crate::Home;
 
 /// The most that goes on beside what a bot reads: replies, and answers to its
@@ -69,8 +69,8 @@ pub(super) enum Rest {
     Out,
     /// It may have taken more.
     Unknown,
-    /// It did not take them.
-    Missing,
+    /// It did not take them, for this reason.
+    Missing(BridgeError),
 }
 
 /// A message of text alone.
@@ -113,7 +113,9 @@ impl Voice {
         let (this, one) = (self.clone(), self.home.opened());
         let work = async move {
             let says = async {
-                while this.may_write().await && matches!(this.delivers(&out).await, Went::Later) {}
+                while this.may_write().await && matches!(this.delivers(&out, 0).await, Went::Later)
+                {
+                }
             };
             let _ = timeout(REPLIED_WITHIN, says).await;
             drop((aside, one));
@@ -137,10 +139,19 @@ impl Voice {
         }
     }
 
-    /// Has the platform take `out`, trying again while it took none of it and
-    /// may. What is on its way is let go of as soon as the channel's right has
+    /// Waits a moment, before what failed is tried again. False once nothing
+    /// more is to be said.
+    pub(super) async fn waits(&self) -> bool {
+        tokio::select! {
+            () = self.over.cancelled() => false,
+            () = sleep(FIRST_RETRY) => true,
+        }
+    }
+
+    /// Has the platform take `out` but for its first `taken` parts, which it
+    /// has, trying again while it took none of that and may. What is on its way is let go of as soon as the channel's right has
     /// ended. A home that closes waits for it.
-    pub(super) async fn delivers(&self, out: &Outbound) -> Went {
+    pub(super) async fn delivers(&self, out: &Outbound, taken: usize) -> Went {
         let mut backoff = Backoff::new();
         let right = self.rights.of(self.channel);
         while !self.over.is_cancelled() {
@@ -149,7 +160,7 @@ impl Voice {
             let sent = tokio::select! {
                 biased;
                 () = right.cancelled() => return Went::Over,
-                sent = self.bridge.send(&cx, out.clone()) => sent,
+                sent = self.bridge.send(&cx, out.clone(), taken) => sent,
             };
             let wait = match sent {
                 Ok(Delivered { messages, missing }) => {
@@ -159,7 +170,7 @@ impl Voice {
                     let rest = match missing {
                         None => Rest::Out,
                         Some(BridgeError::Malformed | BridgeError::Uncertain) => Rest::Unknown,
-                        Some(_) => Rest::Missing,
+                        Some(why) => Rest::Missing(why),
                     };
                     return Went::Out {
                         messages,

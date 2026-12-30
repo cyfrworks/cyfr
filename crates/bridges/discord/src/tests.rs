@@ -429,6 +429,10 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
     let sent = played.sends(&bridge(), out.clone()).unwrap();
     assert_eq!((sent.messages.concat(), sent.missing), ("123".into(), None));
     played.is_over();
+    let played = Transcript::of_steps("the rest", &json!(steps[4..])).plays();
+    let sent = played.sends_after(2, &bridge(), out.clone()).unwrap();
+    assert_eq!((sent.messages.concat(), sent.missing), ("3".into(), None));
+    played.is_over();
     // What stops the second leaves the first where it is, and says why.
     for (status, why) in [
         (500, BridgeError::Unavailable),

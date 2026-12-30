@@ -62,6 +62,8 @@ struct Side {
     queue: tokio::sync::Mutex<mpsc::UnboundedReceiver<(Inbound, String)>>,
     /// How much it took.
     sent: AtomicUsize,
+    /// How many parts of what it was sent last it had by then.
+    had: AtomicUsize,
     /// Where each bridge that began was told to go on from.
     began: Mutex<Vec<Option<String>>>,
     /// What became of each message that was delivered.
@@ -105,6 +107,11 @@ impl ChatBridge for Platforms {
         Vec::new()
     }
 
+    fn reports_within(&self) -> Option<Duration> {
+        let posts = self.0.platform == Platform::WhatsApp;
+        posts.then_some(Duration::from_secs(60 * 60))
+    }
+
     fn run<'a>(
         &'a self,
         cx: &'a BridgeCx,
@@ -129,11 +136,13 @@ impl ChatBridge for Platforms {
     }
 
     /// A line for each: a chat, an id and what was written there, or an id
-    /// alone of what did not reach anyone. One that is `lost` never will.
+    /// alone of what did not reach anyone. One that is `lost` never will, and
+    /// one that is `there` did.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
         let text = std::str::from_utf8(&raw.body).map_err(|_| BridgeError::Malformed)?;
         let read = |line: &str| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
             [chat, message, body] => Pushed::Said(wrote(chat, message, body)),
+            ["there", message] => Pushed::Arrived(message.to_owned()),
             ["lost", message] => Pushed::Refused(message.to_owned()),
             _ => Pushed::Undelivered(line.to_owned()),
         };
@@ -144,6 +153,7 @@ impl ChatBridge for Platforms {
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             if let Some(base) = self.0.base {
@@ -154,6 +164,7 @@ impl ChatBridge for Platforms {
             if let Some(why) = self.0.refuses.lock().unwrap().pop_front() {
                 return Err(why);
             }
+            self.0.had.store(taken, Ordering::Relaxed);
             self.0.said.send(out).unwrap();
             let held = self.0.holds.lock().unwrap().take();
             if let Some(why) = held {
@@ -256,6 +267,7 @@ impl Chats {
             refuses: Mutex::default(),
             parts: Mutex::default(),
             sent: AtomicUsize::new(0),
+            had: AtomicUsize::new(0),
             queue: tokio::sync::Mutex::new(queue),
             began: Mutex::default(),
             took: takes,
@@ -399,6 +411,11 @@ impl Chats {
         (out.chat, out.body)
     }
 
+    /// How many parts of what was sent last the platform had by then.
+    pub fn had(&self) -> usize {
+        self.platforms.0.had.load(Ordering::Relaxed)
+    }
+
     pub async fn hears_nothing(&mut self) {
         let wait = tokio::time::timeout(Duration::from_millis(80), self.said.recv());
         if let Ok(said) = wait.await {
@@ -423,10 +440,14 @@ impl Chats {
             self.house.opus.clone(),
             vec![Box::new(self.platforms.clone())],
             Arc::new(crate::support::Spawned::default()),
-            crate::support::unreached(),
+            emissary::Site {
+                hosts: vec![(prima::Ingress::Proxy, vec!["proxied.example".to_owned()])],
+                ..crate::support::unreached()
+            },
             crate::support::BUILT,
         ));
         self.carries = carries(&emissary);
+        self.house.emissary = emissary;
     }
 
     /// How often a reader of the bot's queue began.

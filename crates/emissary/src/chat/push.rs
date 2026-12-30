@@ -14,7 +14,7 @@ use prima::{Class, Refusal, StandingId};
 use sanctum::{Client, MacScheme, PresentedMac};
 
 use super::bot::Bot;
-use super::speaks::Lost;
+use super::speaks::Became;
 use super::{Gateway, lock, may_pass};
 use crate::serve::surface;
 use crate::site::only;
@@ -179,28 +179,29 @@ impl Gateway {
         // What this bridge does not know is none the better for coming again.
         let pushed = bridge.parse_push(&RawPush { body }).unwrap_or_default();
         for each in pushed {
-            let (message, lost) = match each {
+            let (message, became) = match each {
                 Pushed::Said(message) => {
                     let taken = bot.takes(message, Some(&posted)).await;
                     taken.map_err(|_| LATER)?;
                     continue;
                 }
-                Pushed::Undelivered(message) => (message, Lost::ForNow),
-                Pushed::Refused(message) => (message, Lost::ForGood),
+                Pushed::Undelivered(message) => (message, Became::LostForNow),
+                Pushed::Refused(message) => (message, Became::LostForGood),
+                Pushed::Arrived(message) => (message, Became::Arrived),
             };
             let channels = sanctum.channels();
             let takes = channels.takes_more_than_a_code(&posted).await;
             takes.map_err(|why| refused(&why))?;
-            self.loses(&bot, &message, lost).await?;
+            self.became(&bot, &message, became).await?;
         }
         Ok(())
     }
 
-    /// Has whichever chat of `bot` was sent `message` be told what it is owed
-    /// of that, now that it was lost. Another bot's messages may have the
-    /// same ids, and are none of this one's to speak of. One that is of no
-    /// chat may be on its way to one still: its platform says so again.
-    async fn loses(&self, bot: &Bot, message: &str, lost: Lost) -> Result<(), Refusal> {
+    /// Has whichever chat of `bot` was sent `message` know what became of it.
+    /// Another bot's messages may have the same ids, and are none of this
+    /// one's to speak of. One that is of no chat may be on its way to one
+    /// still: that it is lost is to be said again.
+    async fn became(&self, bot: &Bot, message: &str, became: Became) -> Result<(), Refusal> {
         let chats: Vec<_> = {
             let chats = lock(&self.chats);
             let its = chats
@@ -212,11 +213,15 @@ impl Gateway {
         let mut is_on_its_way = false;
         for chat in chats {
             is_on_its_way |= chat.sends();
-            if chat.loses(message, lost).await.map_err(|_| LATER)? {
+            let known = chat.became(message, became).await;
+            if known.map_err(|_| LATER)? {
                 return Ok(());
             }
         }
-        if is_on_its_way { Err(LATER) } else { Ok(()) }
+        if is_on_its_way && became != Became::Arrived {
+            return Err(LATER);
+        }
+        Ok(())
     }
 }
 

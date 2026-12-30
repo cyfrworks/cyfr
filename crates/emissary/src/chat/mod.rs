@@ -85,10 +85,11 @@ type BotId = (Platform, EntryId);
 
 impl Gateway {
     pub(crate) fn new(home: Arc<Home>, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+        let windows = Arc::new(Windows::new(home.sanctum.store().now().0));
         Self {
             home,
             bridges: bridges.into_iter().map(Arc::from).collect(),
-            windows: Arc::default(),
+            windows,
             rights: Arc::default(),
             bots: Mutex::default(),
             chats: Mutex::default(),
@@ -266,10 +267,14 @@ impl Rights {
 /// Whether a bot may write in each chat now. A platform may let it only for
 /// a while after its person wrote: what is to be said past that waits here
 /// until they do.
-#[derive(Default)]
-struct Windows(watch::Sender<HashMap<StandingId, Window>>);
+struct Windows {
+    of: watch::Sender<HashMap<StandingId, Window>>,
+    /// What each count begins with: the time of this opening. So no count of
+    /// an earlier one, which outlasts it with a message, is one of this.
+    began: u64,
+}
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Window {
     /// How often its person wrote, as far as anyone counted.
     wrote: u64,
@@ -277,22 +282,37 @@ struct Window {
 }
 
 impl Windows {
+    fn new(began: u64) -> Self {
+        Self {
+            of: watch::Sender::default(),
+            began,
+        }
+    }
+
+    const fn begun(&self) -> Window {
+        Window {
+            wrote: self.began,
+            is_shut: false,
+        }
+    }
+
     /// Forgets every chat but those that are `there`.
     fn keeps(&self, there: impl Fn(&StandingId) -> bool) {
-        self.0.send_if_modified(|all| {
+        self.of.send_if_modified(|all| {
             all.retain(|channel, _| there(channel));
             false
         });
     }
 
     fn of(&self, channel: StandingId) -> Window {
-        self.0.borrow().get(&channel).copied().unwrap_or_default()
+        let of = self.of.borrow().get(&channel).copied();
+        of.unwrap_or(self.begun())
     }
 
     /// The person of `channel` wrote there.
     fn opens(&self, channel: StandingId) {
-        self.0.send_modify(|all| {
-            let window = all.entry(channel).or_default();
+        self.of.send_modify(|all| {
+            let window = all.entry(channel).or_insert(self.begun());
             window.wrote += 1;
             window.is_shut = false;
         });
@@ -301,15 +321,15 @@ impl Windows {
     /// The platform took no message there that was sent when its person had
     /// written `wrote` times. If they wrote since, that says nothing of now.
     fn shuts(&self, channel: StandingId, wrote: u64) {
-        self.0.send_modify(|all| {
-            let window = all.entry(channel).or_default();
+        self.of.send_modify(|all| {
+            let window = all.entry(channel).or_insert(self.begun());
             window.is_shut |= window.wrote == wrote;
         });
     }
 
     /// Waits until a bot may write in `channel`.
     async fn opened(&self, channel: StandingId) {
-        let mut all = self.0.subscribe();
+        let mut all = self.of.subscribe();
         let is_open = |all: &HashMap<_, Window>| !all.get(&channel).is_some_and(|it| it.is_shut);
         // It ends with the gateway alone, which whoever waits here has.
         let _ = all.wait_for(is_open).await;

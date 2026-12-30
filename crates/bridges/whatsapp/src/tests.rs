@@ -48,6 +48,10 @@ fn wrote(whom: &str, message: u32, text: &str) -> Pushed {
     said(whom, message, Said::Text(text.to_owned()))
 }
 
+fn arrived(message: u32) -> Pushed {
+    Pushed::Arrived(format!("wamid.MADEUP{message:023}"))
+}
+
 /// What each transcript that has a delivery hands on, of all of them.
 fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
     let water = || wrote(ROBIN, 5, "Remind me to water the plants");
@@ -72,6 +76,7 @@ fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
                 wrote(ROBIN, 9, "First this"),
                 wrote(ROBIN, 10, "and then this"),
                 wrote(KIM, 12, "Is the café open? ☕"),
+                arrived(103),
             ],
         ),
         ("signed-push", vec![wrote(ROBIN, 14, "Meet at 5")]),
@@ -83,7 +88,7 @@ fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
             "refused-undeliverable",
             vec![Pushed::Refused(format!("wamid.MADEUP{:023}", 130))],
         ),
-        ("only-delivery-statuses", vec![]),
+        ("only-delivery-statuses", vec![arrived(103), arrived(103)]),
         ("ignored-another-field", vec![]),
         ("ignored-changed-number", vec![]),
         ("ignored-deleted-message", vec![]),
@@ -315,7 +320,7 @@ fn a_failure_is_told_apart_by_its_number() {
 }
 
 /// Whatever Meta says it failed for, it failed: its person is told, or gets it
-/// once they write. What it says of one that went is nothing to do.
+/// once they write. One that was delivered or read arrived.
 #[test]
 fn a_failure_that_is_told_later_is_told_apart_as_well() {
     let read = |status: &str| {
@@ -326,7 +331,8 @@ fn a_failure_that_is_told_later_is_told_apart_as_well() {
         let body = body.into_bytes();
         bridge().parse_push(&RawPush { body }).unwrap()
     };
-    let (undelivered, refused) = (
+    let (arrived, undelivered, refused) = (
+        vec![Pushed::Arrived("w".to_owned())],
         vec![Pushed::Undelivered("w".to_owned())],
         vec![Pushed::Refused("w".to_owned())],
     );
@@ -345,7 +351,9 @@ fn a_failure_that_is_told_later_is_told_apart_as_well() {
         ),
         (r#"{"id":"w","status":"failed","errors":[]}"#, &refused),
         (r#"{"id":"w","status":"failed"}"#, &refused),
-        (r#"{"id":"w","status":"delivered"}"#, &vec![]),
+        (r#"{"id":"w","status":"delivered"}"#, &arrived),
+        (r#"{"id":"w","status":"read"}"#, &arrived),
+        (r#"{"id":"w","status":"sent"}"#, &vec![]),
         (r#"{"status":"failed"}"#, &vec![]),
     ] {
         assert_eq!(&read(status), wanted, "{status}");
@@ -375,11 +383,13 @@ fn one_too_long_goes_in_parts_that_are_each_known() {
     let taken =
         |id: &str| serde_json::json!({ "status": 200, "body": { "messages": [{ "id": id }] } });
     let refused = serde_json::json!({ "status": 400, "body": { "error": { "code": 131_026 } } });
-    for (second, messages, missing) in [
-        (taken("w2"), &["w1", "w2"][..], None),
-        (refused, &["w1"], Some(BridgeError::Refused)),
+    for (had, second, messages, missing) in [
+        (0, taken("w2"), &["w1", "w2"][..], None),
+        (0, refused, &["w1"], Some(BridgeError::Refused)),
+        (1, taken("w2"), &["w2"], None),
     ] {
         let steps = [sent(0, taken("w1")), sent(1, second)].concat();
+        let steps = &steps[had * 2..];
         let played = Transcript::of_steps("long", &serde_json::json!(steps)).plays();
         let out = Outbound {
             chat: format!("100000000000002:{ROBIN}"),
@@ -387,7 +397,7 @@ fn one_too_long_goes_in_parts_that_are_each_known() {
             buttons: Vec::new(),
             link: None,
         };
-        let sent = played.sends(&bridge(), out).unwrap();
+        let sent = played.sends_after(had, &bridge(), out).unwrap();
         assert_eq!(sent.messages, messages);
         assert_eq!(sent.missing, missing);
         played.is_over();

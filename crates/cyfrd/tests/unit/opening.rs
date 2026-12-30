@@ -245,6 +245,7 @@ fn how_far_a_bot_was_read_and_what_a_chat_was_told_is_the_homes_own_to_keep() {
         "emissary_bot_cursors",
         "emissary_bridge_cursors",
         "emissary_bridge_owed",
+        "emissary_bridge_sent",
     ];
     assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
 }

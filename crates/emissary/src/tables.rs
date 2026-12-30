@@ -2,11 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Emissary's tables, of the home's own rows: how far each bot's queue was
-//! taken, how far each chat was told, and what it is still owed of that. No
-//! other domain reads them.
+//! taken, how far each chat was told, what it is still owed of that, and which
+//! messages of it may not have arrived. No other domain reads them.
 
 use arca::{Head, Lane, Record, Row, Store, StoreError, Value};
-use prima::{EntryId, Seq, StandingId, ThreadRef};
+use prima::digest::Digest;
+use prima::{CardId, EntryId, Seq, StandingId, ThreadRef};
 
 /// Marks a statement as Emissary's.
 pub(crate) enum EmissaryTables {}
@@ -18,6 +19,7 @@ arca::domain! {
         emissary_bot_cursors: Home,
         emissary_bridge_cursors: Home,
         emissary_bridge_owed: Home,
+        emissary_bridge_sent: Home,
     }
 }
 
@@ -29,7 +31,9 @@ arca::statements! { EmissaryTables;
     FORGET_BOT = delete emissary_bot_cursors where "bot = :bot";
 
     TOLD = query "SELECT c.thread, c.seq FROM emissary_bridge_cursors c WHERE c.channel = :channel";
-    CHANNELS = query "SELECT c.channel FROM emissary_bridge_cursors c ORDER BY c.channel";
+    CHANNELS = query "SELECT c.channel FROM emissary_bridge_cursors c
+        UNION SELECT o.channel FROM emissary_bridge_owed o
+        UNION SELECT s.channel FROM emissary_bridge_sent s ORDER BY channel";
     FOLLOWS_FIRST = insert emissary_bridge_cursors (channel, thread, seq);
     FOLLOWS = update emissary_bridge_cursors
         set "thread = :thread, seq = :seq" where "channel = :channel";
@@ -37,14 +41,27 @@ arca::statements! { EmissaryTables;
         set "seq = :seq" where "channel = :channel AND thread = :thread AND seq < :seq";
     FORGET_CHANNEL = delete emissary_bridge_cursors where "channel = :channel";
 
-    OWED = query "SELECT o.thread, o.seq, o.is_whole FROM emissary_bridge_owed o
-        WHERE o.channel = :channel ORDER BY o.thread, o.seq";
-    OWES_FIRST = insert emissary_bridge_owed (channel, thread, seq, is_whole);
-    OWES = update emissary_bridge_owed set "is_whole = :is_whole"
-        where "channel = :channel AND thread = :thread AND seq = :seq";
-    OWES_NOTHING = delete emissary_bridge_owed
-        where "channel = :channel AND thread = :thread AND seq = :seq";
+    OWED = query "SELECT o.said, o.seq, o.owed, o.taken, o.text FROM emissary_bridge_owed o
+        WHERE o.channel = :channel ORDER BY o.said, o.seq";
+    OWES_FIRST = insert emissary_bridge_owed (channel, said, seq, owed, taken, text);
+    OWES_NO_MORE = delete emissary_bridge_owed
+        where "channel = :channel AND said = :said AND seq = :seq";
     FORGET_OWED = delete emissary_bridge_owed where "channel = :channel";
+
+    SENT = query "SELECT s.message, s.said, s.seq, s.is_whole, s.is_notice, s.wrote
+        FROM emissary_bridge_sent s WHERE s.channel = :channel AND s.message = :message";
+    SENT_OF = query "SELECT s.message, s.said, s.seq, s.is_whole, s.is_notice, s.wrote
+        FROM emissary_bridge_sent s
+        WHERE s.channel = :channel AND s.said = :said AND s.seq = :seq";
+    SENDS = insert emissary_bridge_sent
+        (channel, message, said, seq, is_whole, is_notice, wrote, until);
+    IS_NOT_WHOLE = update emissary_bridge_sent set "is_whole = 0"
+        where "channel = :channel AND said = :said AND seq = :seq";
+    ENDS = delete emissary_bridge_sent where "channel = :channel AND message = :message";
+    ENDS_OF = delete emissary_bridge_sent
+        where "channel = :channel AND said = :said AND seq = :seq";
+    ENDS_PAST = delete emissary_bridge_sent where "channel = :channel AND until < :now";
+    FORGET_SENT = delete emissary_bridge_sent where "channel = :channel";
 }
 
 /// Rises when a chat goes on in another thread (`follows`).
@@ -108,26 +125,125 @@ impl Record for Told {
     }
 }
 
+/// What a chat is told of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum What {
+    /// An item of a thread.
+    Item(Told),
+    Card(CardId),
+}
+
+impl What {
+    /// It as its rows name it.
+    fn named(self) -> Result<(String, i64), StoreError> {
+        match self {
+            Self::Item(Told { thread, seq }) => Ok((thread.to_string(), number(seq)?)),
+            Self::Card(card) => Ok((card.to_string(), 0)),
+        }
+    }
+
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let (said, seq) = (row.text("said")?, row.integer("seq")?);
+        if let Ok(card) = CardId::parse(said) {
+            return Ok(Self::Card(card));
+        }
+        let read = ThreadRef::parse(said).ok().zip(u64::try_from(seq).ok());
+        let (thread, seq) = read.ok_or(corrupt("emissary_bridge_owed"))?;
+        Ok(Self::Item(Told {
+            thread,
+            seq: Seq(seq),
+        }))
+    }
+}
+
 /// What a chat is still to be told of something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owed {
     /// All of it: none of it reached anyone.
     Whole,
+    /// What comes after the parts its platform took of the message whose
+    /// digest this is.
+    Rest { taken: usize, text: Digest },
     /// That it is there to be read in CYFR, and no more.
     Notice,
 }
 
-struct Owes(Told, Owed);
+impl Owed {
+    const fn word(owed: Option<Self>) -> &'static str {
+        match owed {
+            None => "nothing",
+            Some(Self::Whole) => "whole",
+            Some(Self::Rest { .. }) => "rest",
+            Some(Self::Notice) => "notice",
+        }
+    }
+}
+
+struct Owes(What, Option<Owed>);
 
 impl Record for Owes {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let owed = match row.integer("is_whole")? {
-            1 => Owed::Whole,
-            0 => Owed::Notice,
-            _ => return Err(corrupt("emissary_bridge_owed")),
+        const CORRUPT: StoreError = corrupt("emissary_bridge_owed");
+        let owed = match row.text("owed")? {
+            "nothing" => None,
+            "whole" => Some(Owed::Whole),
+            "notice" => Some(Owed::Notice),
+            "rest" => Some(Owed::Rest {
+                taken: usize::try_from(row.integer("taken")?).map_err(|_| CORRUPT)?,
+                text: Digest::parse(row.text("text")?).map_err(|_| CORRUPT)?,
+            }),
+            _ => return Err(CORRUPT),
         };
-        Ok(Self(Told::read(row)?, owed))
+        Ok(Self(What::read(row)?, owed))
     }
+}
+
+/// The messages that something went out in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sent {
+    /// The platform's own ids of them.
+    pub(crate) messages: Vec<String>,
+    /// Whether nothing of it reached anyone if none of all its messages did,
+    /// and it can be said again.
+    pub(crate) is_whole: bool,
+    /// Whether it was the notice in its place.
+    pub(crate) is_notice: bool,
+    /// Whether they come after others of the same message.
+    pub(crate) goes_on: bool,
+    /// How often the chat's person had written by then.
+    pub(crate) wrote: u64,
+    /// Until when the platform may say that it did not deliver them. None for
+    /// one that never does.
+    pub(crate) until: Option<u64>,
+}
+
+/// One message, as its row has it.
+struct Message {
+    id: String,
+    said: What,
+    is_whole: bool,
+    is_notice: bool,
+    wrote: u64,
+}
+
+impl Record for Message {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let wrote = u64::try_from(row.integer("wrote")?);
+        Ok(Self {
+            id: row.text("message")?.to_owned(),
+            said: What::read(row)?,
+            is_whole: row.integer("is_whole")? == 1,
+            is_notice: row.integer("is_notice")? == 1,
+            wrote: wrote.map_err(|_| corrupt("emissary_bridge_sent"))?,
+        })
+    }
+}
+
+/// A message that did not arrive after all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Loss {
+    pub(crate) is_notice: bool,
+    pub(crate) wrote: u64,
 }
 
 /// How far the queue of `bot` was taken. None before its first message.
@@ -191,53 +307,221 @@ pub(crate) async fn follows(
     follows.await
 }
 
-/// Keeps that the chat of `channel` was told the item `told`, but for what it
-/// is still `owed` of it. How far it was told only ever goes on, and only in
-/// the thread it goes on in.
+type Rows<'t, 'x> = arca::HomeTx<'t, 'x, EmissaryTables>;
+
+/// What names the rows of one thing that `channel` was told of.
+const fn place<'a>(channel: &'a str, said: &'a str, seq: i64) -> [(&'static str, Value<'a>); 3] {
+    [
+        ("channel", Value::Text(channel)),
+        ("said", Value::Text(said)),
+        ("seq", Value::Integer(seq)),
+    ]
+}
+
+/// Has `said` be owed to the chat of `channel` as far as `owed` says. An item
+/// that is owed nothing has no row, and nor has a card it was never told of,
+/// which is one that all of is owed.
+fn owes(
+    rows: &Rows<'_, '_>,
+    channel: &str,
+    said: What,
+    owed: Option<Owed>,
+) -> Result<(), StoreError> {
+    let (name, seq) = said.named()?;
+    let of = place(channel, &name, seq);
+    rows.run(OWES_NO_MORE, of)?;
+    let has_none = match said {
+        What::Item(_) => owed.is_none(),
+        What::Card(_) => owed == Some(Owed::Whole),
+    };
+    if has_none {
+        return Ok(());
+    }
+    let (taken, text) = match owed {
+        Some(Owed::Rest { taken, text }) => (taken, text.to_string()),
+        _ => (0, String::new()),
+    };
+    let taken = i64::try_from(taken).map_err(|_| corrupt("emissary_bridge_owed"))?;
+    let [channel, said, seq] = of;
+    let row = [
+        channel,
+        said,
+        seq,
+        ("owed", Value::Text(Owed::word(owed))),
+        ("taken", Value::Integer(taken)),
+        ("text", Value::Text(&text)),
+    ];
+    rows.run(OWES_FIRST, row).map(drop)
+}
+
+/// Keeps that the chat of `channel` was told of `said`, but for what it is
+/// still `owed` of it, and what it was `sent`. How far it was told of a thread
+/// only ever goes on, and only in the one it goes on in.
 pub(crate) async fn tells(
     store: &Store,
     channel: StandingId,
-    told: Told,
+    said: What,
     owed: Option<Owed>,
+    sent: Option<Sent>,
 ) -> Result<(), StoreError> {
     let tells = store.write(Lane::Normal, move |tx| {
-        let rows = tx.home::<EmissaryTables>();
-        let (channel, thread) = (channel.to_string(), told.thread.to_string());
-        let item = [
-            ("channel", Value::Text(&channel)),
-            ("thread", Value::Text(&thread)),
-            ("seq", Value::Integer(number(told.seq)?)),
-        ];
-        rows.run(TELLS, item)?;
-        let Some(owed) = owed else {
-            return rows.run(OWES_NOTHING, item).map(drop);
+        let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
+        let (name, seq) = said.named()?;
+        if let What::Item(_) = said {
+            let item = [
+                ("channel", Value::Text(&channel)),
+                ("thread", Value::Text(&name)),
+                ("seq", Value::Integer(seq)),
+            ];
+            rows.run(TELLS, item)?;
+        }
+        owes(&rows, &channel, said, owed)?;
+
+        let of = place(&channel, &name, seq);
+        // Whatever becomes of what went out of it before, there is no more to
+        // do about that, unless this is the rest of it.
+        if !sent.as_ref().is_some_and(|sent| sent.goes_on) {
+            rows.run(ENDS_OF, of)?;
+        }
+        let Some(sent) = sent else { return Ok(()) };
+        if !sent.is_whole {
+            rows.run(IS_NOT_WHOLE, of)?;
+        }
+        let Some(until) = sent.until else {
+            return Ok(());
         };
-        let [channel, thread, seq] = item;
-        let is_whole = Value::Integer((owed == Owed::Whole).into());
-        let owes = [channel, thread, seq, ("is_whole", is_whole)];
-        if rows.run(OWES, owes)?.0 == 0 {
-            rows.run(OWES_FIRST, owes)?;
+        let now = i64::try_from(tx.now().0).map_err(|_| StoreError::Internal)?;
+        let until = i64::try_from(until).map_err(|_| StoreError::Internal)?;
+        let wrote = i64::try_from(sent.wrote).map_err(|_| StoreError::Internal)?;
+        let past = [
+            ("channel", Value::Text(&channel)),
+            ("now", Value::Integer(now)),
+        ];
+        rows.run(ENDS_PAST, past)?;
+        let [channel, said, seq] = of;
+        for message in &sent.messages {
+            let message = ("message", Value::Text(message));
+            rows.run(ENDS, [channel, message])?;
+            let row = [
+                channel,
+                message,
+                said,
+                seq,
+                ("is_whole", Value::Integer(sent.is_whole.into())),
+                ("is_notice", Value::Integer(sent.is_notice.into())),
+                ("wrote", Value::Integer(wrote)),
+                ("until", Value::Integer(until)),
+            ];
+            rows.run(SENDS, row)?;
         }
         Ok(())
     });
     tells.await
 }
 
-/// What the chat of `channel` is still to be told of what it was told, in its
-/// order.
+/// Keeps that `message` did not arrive in the chat of `channel` after all:
+/// `for_now`, as long as its person does not write, or for good. All of what
+/// it was of is owed where nothing of that arrived and it can be said again,
+/// and else the notice. None where the chat was sent no such message, or that
+/// is known already: a platform may say so twice, and late.
+pub(crate) async fn loses(
+    store: &Store,
+    channel: StandingId,
+    message: String,
+    for_now: bool,
+) -> Result<Option<Loss>, StoreError> {
+    let loses = store.write(Lane::Normal, move |tx| {
+        let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
+        let this = [
+            ("channel", Value::Text(&channel)),
+            ("message", Value::Text(&message)),
+        ];
+        let Some(lost) = rows.one::<Message>(SENT, this)? else {
+            return Ok(None);
+        };
+        rows.run(ENDS, this)?;
+        let (name, seq) = lost.said.named()?;
+        let of = place(&channel, &name, seq);
+        let is_whole = lost.is_whole && for_now;
+        if !is_whole {
+            rows.run(IS_NOT_WHOLE, of)?;
+        }
+        let others: Vec<Message> = rows.many(SENT_OF, of)?;
+        let owed = if is_whole && others.is_empty() {
+            Owed::Whole
+        } else {
+            Owed::Notice
+        };
+        owes(&rows, &channel, lost.said, Some(owed))?;
+        Ok(Some(Loss {
+            is_notice: lost.is_notice,
+            wrote: lost.wrote,
+        }))
+    });
+    loses.await
+}
+
+/// Keeps that `message` arrived in the chat of `channel`: it is not lost any
+/// more, and what it was a part of is not said again as a whole. False where
+/// the chat was sent no such message.
+pub(crate) async fn arrives(
+    store: &Store,
+    channel: StandingId,
+    message: String,
+) -> Result<bool, StoreError> {
+    let arrives = store.write(Lane::Normal, move |tx| {
+        let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
+        let this = [
+            ("channel", Value::Text(&channel)),
+            ("message", Value::Text(&message)),
+        ];
+        let Some(arrived) = rows.one::<Message>(SENT, this)? else {
+            return Ok(false);
+        };
+        rows.run(ENDS, this)?;
+        let (name, seq) = arrived.said.named()?;
+        let of = place(&channel, &name, seq);
+        rows.run(IS_NOT_WHOLE, of)?;
+        Ok(true)
+    });
+    arrives.await
+}
+
+/// What the chat of `channel` is still owed of what it was told of, the items
+/// of each thread in their order. Of a card it may be nothing.
 pub(crate) async fn owed(
     store: &Store,
     channel: StandingId,
-) -> Result<Vec<(Told, Owed)>, StoreError> {
+) -> Result<Vec<(What, Option<Owed>)>, StoreError> {
     let owed = store.read(move |tx| {
         let rows = tx.home::<EmissaryTables>();
         let owed: Vec<Owes> = rows.many(OWED, [("channel", Value::Text(&channel.to_string()))])?;
         Ok(owed
             .into_iter()
-            .map(|Owes(told, owed)| (told, owed))
+            .map(|Owes(said, owed)| (said, owed))
             .collect())
     });
     owed.await
+}
+
+/// Drops all that is kept of `cards`, which wait no more, for the chat of
+/// `channel`.
+pub(crate) async fn forget_cards(
+    store: &Store,
+    channel: StandingId,
+    cards: Vec<CardId>,
+) -> Result<(), StoreError> {
+    let forgotten = store.write(Lane::Normal, move |tx| {
+        let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
+        for card in cards {
+            let (name, seq) = What::Card(card).named()?;
+            let of = place(&channel, &name, seq);
+            rows.run(OWES_NO_MORE, of)?;
+            rows.run(ENDS_OF, of)?;
+        }
+        Ok(())
+    });
+    forgotten.await
 }
 
 /// Drops what is kept of every bot but `bots` and every chat but `channels`.
@@ -257,6 +541,7 @@ pub(crate) async fn forget_all_but(
             let gone = gone.to_string();
             rows.run(FORGET_CHANNEL, [("channel", Value::Text(&gone))])?;
             rows.run(FORGET_OWED, [("channel", Value::Text(&gone))])?;
+            rows.run(FORGET_SENT, [("channel", Value::Text(&gone))])?;
         }
         Ok(())
     });
@@ -296,10 +581,14 @@ mod tests {
 
         follows(&store, one, at("8798", 4)).await.unwrap();
         assert!(rose());
-        tells(&store, one, at("8798", 9), None).await.unwrap();
+        tells(&store, one, What::Item(at("8798", 9)), None, None)
+            .await
+            .unwrap();
         // Neither what was told before, nor what is written there again,
         // takes it back.
-        tells(&store, one, at("8798", 7), None).await.unwrap();
+        tells(&store, one, What::Item(at("8798", 7)), None, None)
+            .await
+            .unwrap();
         follows(&store, one, at("8798", 5)).await.unwrap();
         assert!(!rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 9))));
@@ -307,7 +596,9 @@ mod tests {
         // Another thread counts anew, and the last one is told of no more.
         follows(&store, one, at("8799", 1)).await.unwrap();
         assert!(rose());
-        tells(&store, one, at("8798", 12), None).await.unwrap();
+        tells(&store, one, What::Item(at("8798", 12)), None, None)
+            .await
+            .unwrap();
         assert_eq!(told(&store, one).await, Ok(Some(at("8799", 1))));
         assert_eq!(told(&store, other).await, Ok(None));
     }
@@ -322,20 +613,116 @@ mod tests {
             thread: ThreadRef::parse("thr_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
             seq: Seq(seq),
         };
+        let tells = async |seq, owed| {
+            let said = What::Item(at(seq));
+            tells(&store, one, said, owed, None).await.unwrap();
+        };
+        let owed = async |of| owed(&store, of).await.unwrap();
         follows(&store, one, at(1)).await.unwrap();
         // It is told on past what it is owed.
-        tells(&store, one, at(5), Some(Owed::Notice)).await.unwrap();
-        tells(&store, one, at(6), None).await.unwrap();
-        tells(&store, one, at(3), Some(Owed::Whole)).await.unwrap();
+        tells(5, Some(Owed::Notice)).await;
+        tells(6, None).await;
+        tells(3, Some(Owed::Whole)).await;
         assert_eq!(told(&store, one).await, Ok(Some(at(6))));
-        let all = vec![(at(3), Owed::Whole), (at(5), Owed::Notice)];
-        assert_eq!(owed(&store, one).await, Ok(all));
-        assert_eq!(owed(&store, other).await, Ok(vec![]));
+        let (third, fifth) = (What::Item(at(3)), What::Item(at(5)));
+        let all = [(third, Some(Owed::Whole)), (fifth, Some(Owed::Notice))];
+        assert_eq!(owed(one).await, all);
+        assert_eq!(owed(other).await, []);
 
-        tells(&store, one, at(5), Some(Owed::Whole)).await.unwrap();
-        tells(&store, one, at(3), None).await.unwrap();
-        assert_eq!(owed(&store, one).await, Ok(vec![(at(5), Owed::Whole)]));
+        tells(5, Some(Owed::Whole)).await;
+        tells(3, None).await;
+        assert_eq!(owed(one).await, [(fifth, Some(Owed::Whole))]);
         assert_eq!(told(&store, one).await, Ok(Some(at(6))));
+    }
+
+    fn sent(messages: &[&str], goes_on: bool, until: Option<u64>) -> Option<Sent> {
+        Some(Sent {
+            messages: messages.iter().map(|it| (*it).to_owned()).collect(),
+            is_whole: true,
+            is_notice: false,
+            goes_on,
+            wrote: 7,
+            until,
+        })
+    }
+
+    /// A card is kept for as long as it waits, with nothing owed of it too,
+    /// and as long as nothing of it is there it is none it was told of.
+    #[tokio::test]
+    async fn a_card_is_owed_by_its_parts() {
+        let (store, channel) = (store(), StandingId::mint(1, [1; 10]));
+        let [one, other] = [1, 2].map(|n| CardId::mint(1, [n; 10]));
+        let rest = Owed::Rest {
+            taken: 1,
+            text: Digest::of(b"a card"),
+        };
+        let said = What::Card(one);
+        let owed = async || owed(&store, channel).await.unwrap();
+        let first = sent(&["a"], false, Some(u64::MAX >> 1));
+        let tells = async |owed, sent| tells(&store, channel, said, owed, sent).await.unwrap();
+        tells(Some(rest), first.clone()).await;
+        assert_eq!(owed().await, [(said, Some(rest))]);
+        tells(None, sent(&["b"], true, Some(u64::MAX >> 1))).await;
+        assert_eq!(owed().await, [(said, None)]);
+        // Both of its parts are known, and it is whole again once neither
+        // is there.
+        let loses = async |message: &str| {
+            let lost = loses(&store, channel, message.to_owned(), true).await;
+            lost.unwrap().map(|loss| loss.wrote)
+        };
+        assert_eq!(loses("b").await, Some(7));
+        assert_eq!(owed().await, [(said, Some(Owed::Notice))]);
+        assert_eq!(loses("a").await, Some(7));
+        assert_eq!(owed().await, []);
+        assert_eq!(loses("a").await, None);
+
+        // One that was answered is owed nothing, whatever is said of it.
+        tells(None, first).await;
+        forget_cards(&store, channel, vec![other]).await.unwrap();
+        assert_eq!(owed().await, [(said, None)]);
+        forget_cards(&store, channel, vec![one]).await.unwrap();
+        assert_eq!(owed().await, []);
+        assert_eq!(loses("a").await, None);
+    }
+
+    /// A message is known until its platform says that it arrived, or can say
+    /// nothing of it any more, and by the chat it went to alone.
+    #[tokio::test]
+    async fn a_message_is_known_for_as_long_as_it_may_be_lost() {
+        let store = store();
+        let [one, other] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
+        let now = store.now().0;
+        let at = |seq| {
+            What::Item(Told {
+                thread: ThreadRef::parse("thr_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
+                seq: Seq(seq),
+            })
+        };
+        for (seq, messages, until) in [
+            (1, &["past"][..], Some(now - 1)),
+            (2, &["never"], None),
+            (3, &["a", "b"], Some(now + 1)),
+            (4, &["c"], Some(now + 1)),
+        ] {
+            let sent = sent(messages, false, until);
+            tells(&store, one, at(seq), None, sent).await.unwrap();
+        }
+        for message in ["past", "never", "d"] {
+            let lost = loses(&store, one, message.to_owned(), false).await;
+            assert_eq!(lost, Ok(None), "{message}");
+            assert_eq!(arrives(&store, one, message.to_owned()).await, Ok(false));
+        }
+        assert_eq!(loses(&store, other, "c".to_owned(), true).await, Ok(None));
+
+        // A part that arrived is not said again with the other.
+        assert_eq!(arrives(&store, one, "a".to_owned()).await, Ok(true));
+        assert_eq!(arrives(&store, one, "a".to_owned()).await, Ok(false));
+        for message in ["b", "c"] {
+            let lost = loses(&store, one, message.to_owned(), true).await;
+            assert!(lost.unwrap().is_some());
+        }
+        let is_owed = [(at(3), Some(Owed::Notice)), (at(4), Some(Owed::Whole))];
+        assert_eq!(owed(&store, one).await.unwrap(), is_owed);
     }
 
     #[tokio::test]
@@ -354,8 +741,15 @@ mod tests {
             }
         }
         follows(&store, channel, on).await.unwrap();
-        tells(&store, channel, on, Some(Owed::Whole)).await.unwrap();
-        let is_owed = vec![(on, Owed::Whole)];
+        // One is told of a card before anything is written there.
+        let [card, unwritten] = [CardId::mint(1, [1; 10]), CardId::mint(1, [2; 10])];
+        let new = StandingId::mint(1, [2; 10]);
+        for (channel, card) in [(channel, card), (new, unwritten)] {
+            let sent = sent(&["a"], false, Some(u64::MAX >> 1));
+            let said = What::Card(card);
+            tells(&store, channel, said, None, sent).await.unwrap();
+        }
+        let is_owed = vec![(What::Card(card), None)];
 
         forget_all_but(&store, vec![bot], vec![channel])
             .await
@@ -364,9 +758,12 @@ mod tests {
         assert_eq!(taken(&store, gone).await, Ok(None));
         assert_eq!(told(&store, channel).await, Ok(Some(on)));
         assert_eq!(owed(&store, channel).await, Ok(is_owed));
+        assert_eq!(owed(&store, new).await, Ok(vec![]));
+        assert_eq!(loses(&store, new, "a".to_owned(), true).await, Ok(None));
         forget_all_but(&store, vec![], vec![]).await.unwrap();
         assert_eq!(taken(&store, bot).await, Ok(None));
         assert_eq!(told(&store, channel).await, Ok(None));
         assert_eq!(owed(&store, channel).await, Ok(vec![]));
+        assert_eq!(loses(&store, channel, "a".to_owned(), true).await, Ok(None));
     }
 }

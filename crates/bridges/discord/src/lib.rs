@@ -246,13 +246,14 @@ impl ChatBridge for Discord {
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let path = format!("channels/{}/messages", out.chat);
-            let mut taken = Vec::new();
+            let mut messages = Vec::new();
             let text = wire::escaped(&out.text());
             let texts = pieces(&text, wire::MAX_MESSAGE_CHARS, |_| 1);
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();
                 let buttons = if is_last { &out.buttons[..] } else { &[] };
                 let sent = match self.request(&path, &wire::message(text, buttons)) {
@@ -260,11 +261,11 @@ impl ChatBridge for Discord {
                     Err(why) => Err(why),
                 };
                 match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => taken.push(message),
-                    Err(why) => return Delivered::of(taken, Some(why)),
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
                 }
             }
-            Delivered::of(taken, None)
+            Delivered::of(messages, None)
         })
     }
 }
