@@ -126,6 +126,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
+- **Help** opens this guide, at the part about the page you are on.
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you.
 

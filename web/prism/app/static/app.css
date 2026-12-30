@@ -1184,7 +1184,7 @@ summary::-webkit-details-marker { display: none; }
   .drawer .glyph { display: none; }
   /* It takes a press as tall as the head. */
   .drawer::before { content: ""; position: absolute; inset: -6px 0; }
-  .rail { grid-area: rail; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 2px var(--space-1) max(2px, env(safe-area-inset-bottom)); background: var(--surface-shell); }
+  .rail { grid-area: rail; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 2px var(--space-1) max(2px, env(safe-area-inset-bottom)); background: var(--surface-shell); }
   .rail button { flex-direction: column; justify-content: center; gap: 2px; min-height: 48px; padding-inline: 2px; font-size: 11px; line-height: 1.15; }
   .rail .glyph { width: 20px; height: 20px; }
   .threads { grid-area: page; z-index: 6; display: none; width: min(18rem, 100% - 44px); padding: var(--space-3) var(--space-3) var(--space-4); border-inline-end: 1px solid var(--border-default); background: var(--surface-shell); box-shadow: var(--overlay-shadow); }

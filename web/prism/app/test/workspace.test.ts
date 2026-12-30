@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { checkedCall } from "../../test/checked-calls.ts";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { type Home, portTransport } from "../src/bridge.ts";
@@ -142,6 +143,22 @@ test("each page is a press away, and what one read is read no more once another 
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
   const shown = THREAD.replace("8798", "8799");
   assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.events", shown]]);
+});
+
+test("help is a press away on every page, and opens the guide where it is about that page", async () => {
+  const { posted, press, body } = await opened();
+  const rail = body.classed("rail")[0] as Page;
+  const opens = async () => {
+    await press("Help", rail);
+    return posted.findLast(({ act }) => act === "open_link")?.arg;
+  };
+  const guide = readFileSync(new URL("../../../../README.md", import.meta.url), "utf8");
+  const headings = new Set([...guide.matchAll(/^#+ (.+)$/gm)].map(([, heading]) => heading?.toLowerCase().replace(/[^a-z0-9 -]/g, "").replaceAll(" ", "-")));
+  for (const [label, heading] of [["Threads", "in-prism"], ["Entries", "reagents"], ["Automation", "programs"], ["Files", "in-prism"], ["Settings", "4-give-aqua-a-model"], ["Devices", "reaching-it-from-other-devices"], ["Appearance", "in-prism"], ["People", "letting-people-in"]] as const) {
+    await press(label, label === "Devices" || label === "Appearance" || label === "People" ? body.classed("page")[0] : rail);
+    assert.equal(await opens(), `https://github.com/cyfrworks/cyfr/blob/main/README.md#${heading}`, label);
+    assert.ok(headings.has(heading), `the guide has no heading ${heading}`);
+  }
 });
 
 test("that a card is open is said, with how many wait, and nothing of what it says", async () => {
