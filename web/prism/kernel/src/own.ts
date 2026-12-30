@@ -13,7 +13,8 @@ import { el } from "./dom.ts";
 import { CHATS, type Filled, type Forms } from "./forms.ts";
 import { isObject } from "./wire/port.ts";
 
-type Act = [label: string, op: string, args: Record<string, unknown>];
+/** Something its person can do about one thing here. One that `takes` something away, or refuses it, is done whoever the line says is signed in; anything else waits for that. */
+type Act = [label: string, op: string, args: Record<string, unknown>, takes?: "takes"];
 
 /** How a chat that does not reach its Aqua stands, by why it is suspended. */
 const SUSPENDED = new Map<unknown, string>([
@@ -26,7 +27,7 @@ const SUSPENDED = new Map<unknown, string>([
 
 /** What stops a chat, or has it reach its Aqua again. `paired` is whether it is known who writes there: a bridge's chat is once it sent its code. */
 function turns(channel: unknown, state: unknown, reason: unknown, paired: boolean): Act[] {
-  if (state === "active") return [["Pause", "channel.update", { channel, paused: true }]];
+  if (state === "active") return [["Pause", "channel.update", { channel, paused: true }, "takes"]];
   // Only its code has a chat act that never sent it, whatever it is suspended for.
   if (!paired || reason === "unpaired") return [];
   // What a restore suspended is given back under a signature.
@@ -38,12 +39,12 @@ const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [
 
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
 export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
-  /** A button that gives something to somebody: a press that was on its way before the page was there gives nobody anything. */
-  const gives = (label: string, run: () => unknown) => forms.guard.button(label, () => void run());
+  /** A button that changes something: a press that was on its way before the page was there changes nothing, and neither does one before the kernel's line says who is signed in, but where it only takes something away. */
+  const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
   /** One thing, how it stands, and what its person can do about it. */
   const row = (what: unknown, stands: string, ...acts: Act[]): HTMLElement => {
     const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, String(what)), ` ${stands}`));
-    for (const [label, op, args] of acts) {
+    for (const [label, op, args, takes] of acts) {
       const does = gives(label, async () => {
         does.disabled = true;
         const outcome = await calls.call(op, args);
@@ -53,7 +54,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
         if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, `${what}: done.`));
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
-      });
+      }, takes);
       made.append(does);
     }
     return made;
@@ -71,8 +72,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   /** A device by the name its person let it in by, and by what it calls itself since. */
   const goesBy = (name: unknown, since: unknown) => (since ? `${name}, which calls itself ${since} now,` : name);
   const devices = [
-    ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
-    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "put out by a restore, and waits for you", ["Remove", "pairing.remove", { device }], ["Let back in", "pairing.readmit", { device }])),
+    ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
+    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "put out by a restore, and waits for you", ["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "removed", ["Let back in", "pairing.readmit", { device }])),
   ];
   const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
@@ -80,7 +81,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, ["Forget", "system.forget", { answer }], ...broaden);
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
-    const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
+    const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
     const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
     return row(label ?? CHATS[String(platform)]?.[0] ?? "Another chat app", [chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", "), once, ...turns(channel, state, reason, platform === "external" || Boolean(chat)));
   });

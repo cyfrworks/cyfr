@@ -112,8 +112,16 @@ interface Shareable {
   thread: readonly Choice[];
 }
 
+/** What the forms have of the page they are in. */
+export interface Host {
+  /** Takes the application down, so that nothing of it is there while a secret is typed. */
+  alone(): void;
+  /** A form is shown, now: who is signed in is read anew for it. */
+  shown(): void;
+}
+
 export class Forms {
-  readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
+  readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title", "aria-describedby": "form-whose" });
   readonly #confirmations: Confirmations;
   /** Whether a card waits for its person: nothing is opened over one. */
   readonly asked: () => boolean;
@@ -121,15 +129,16 @@ export class Forms {
   readonly status = el("p", { class: "status", role: "status" });
   /** What the kernel says of itself while a form is open: nothing of what the form asked. */
   readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
+  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a form says. */
+  readonly whose = el("div", { class: "whose", id: "form-whose", role: "status" });
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  /** Takes the application down, so that nothing of it is there while a secret is typed. */
-  readonly #alone: () => void;
+  readonly #host: Host;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, alone: () => void) {
-    [this.#confirmations, this.asked, this.guard, this.#alone] = [confirmations, asked, guard, alone];
+  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
+    [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -149,7 +158,7 @@ export class Forms {
       if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, called);
       held = said as Held;
     }
-    this.#alone();
+    this.#host.alone();
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
@@ -177,12 +186,12 @@ export class Forms {
         bundled = bundled.filter((it) => it !== one);
         row.remove();
         more.disabled = false;
-      }, {}, true);
+      }, {}, "nothing");
       const row = el("div", {}, field("Name of this secret", key), field("Secret", value), ...(bundled.length > 1 ? [away] : []));
       more.before(row);
       more.disabled = bundled.length === BUNDLED;
     };
-    const more = this.guard.button("Add another", another, {}, true);
+    const more = this.guard.button("Add another", another, {}, "nothing");
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
@@ -483,9 +492,9 @@ export class Forms {
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
-    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, true);
+    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, "nothing");
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const more = next ? [this.guard.button(...next, { class: "approve" }, true)] : submit && fields.length > 0 ? [send] : [];
+    const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
@@ -508,11 +517,12 @@ export class Forms {
         if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
         this.status.textContent = outcome.refusal.message;
       });
-    }, false, form);
-    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
+    }, "all", form);
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
-    // Where there is nothing to fill in, a key that was on its way presses nothing but this.
-    if (!submit) close.focus();
+    this.#host.shown();
+    // Where there is nothing to fill in, a key that was on its way presses nothing but this. It is not scrolled to: the form is read from its beginning.
+    if (!submit) close.focus({ preventScroll: true });
     return new Promise((resolve) => void (this.#open = { form, resolve }));
   }
 

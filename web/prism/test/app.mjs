@@ -639,6 +639,24 @@ await proof(async (keep) => {
   await page.call(KERNEL, click, "button", "Security");
   await page.waitFor(KERNEL, "the kernel's own page", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
   assert.equal(await page.call(KERNEL, () => document.activeElement.textContent), "Close");
+  // In a hand the page is longer than its window. The kernel's own line, which says whose it is, is in sight as it opens and wherever it is scrolled to, and a screen reader is told it with the dialog.
+  await page.resize(360, 640);
+  const inSight = () => {
+    const [dialog, whose] = [document.querySelector("dialog.form"), document.querySelector("dialog.form .whose")];
+    const [box, line] = [dialog.getBoundingClientRect(), whose.getBoundingClientRect()];
+    return [dialog.scrollHeight > dialog.clientHeight, line.top >= box.top && line.top >= 0 && line.bottom <= innerHeight, dialog.getAttribute("aria-describedby") === whose.id, whose.textContent];
+  };
+  const whose = [true, true, true, `${home.origin} @me (…8701)`];
+  assert.deepEqual(await page.call(KERNEL, inSight), whose, "as the page opens");
+  await page.call(KERNEL, () => void (document.querySelector("dialog.form").scrollTop = 1e6));
+  assert.deepEqual(await page.call(KERNEL, inSight), whose, "scrolled to its end");
+  // What gets the focus going back up the page stands below the line, and not behind it.
+  const behind = await page.call(KERNEL, () => {
+    const line = document.querySelector("dialog.form .whose").getBoundingClientRect();
+    return [...document.querySelectorAll("dialog.form button")].reverse().filter((made) => (made.focus(), made.getBoundingClientRect().top < line.bottom)).map((made) => made.textContent);
+  });
+  assert.deepEqual(behind, [], "no control that has the focus is behind the kernel's line");
+  await page.resize(1280, 860);
   await page.call(KERNEL, click, "dialog.form button", "Close");
   await page.call(KERNEL, click, "button", "Sign out");
   await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));

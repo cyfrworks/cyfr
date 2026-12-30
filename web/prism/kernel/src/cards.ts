@@ -83,8 +83,17 @@ interface Press {
 /** What a press on a control or anywhere within it does. */
 interface Pressed {
   control: HTMLElement;
-  free: boolean;
+  waits: Waits;
 }
+
+/**
+ * What a control waits for before a press of it counts. Whatever says yes,
+ * sends or changes something waits for `all`: the guard, and the kernel's
+ * line saying who is signed in. What says no or sets something aside waits
+ * for the `guard` alone. What closes, looks, or changes only what is typed
+ * waits for `nothing`, and needs a press whole.
+ */
+export type Waits = "all" | "guard" | "nothing";
 
 /**
  * What holds every answer, in a card, a form, the bar and the kernel's own
@@ -107,6 +116,8 @@ export class Guard {
   readonly #pressed = new WeakMap<object, Pressed>();
   /** What a key presses now, as it comes up: the one click that is taken whole. */
   #pressing: HTMLElement | undefined;
+  /** Whether the kernel's line says who is signed in. */
+  #sure = false;
   /** Where Enter is down for a way of writing, as it takes a word of it: what a browser makes of that key there is no press. */
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
@@ -121,6 +132,12 @@ export class Guard {
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
     this.#press = this.#up = undefined;
+  }
+
+  /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
+  sure(is: boolean): void {
+    if (is) this.arm();
+    this.#sure = is;
   }
 
   get holds(): boolean {
@@ -146,9 +163,9 @@ export class Guard {
       return undefined;
     };
     /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. */
-    const begins = (by: string, on: EventTarget | null, { control, free }: Pressed, button?: number) => {
+    const begins = (by: string, on: EventTarget | null, { control, waits }: Pressed, button?: number) => {
       this.#up = undefined;
-      this.#press = this.#press ? undefined : { by, on, presses: control, armed: free || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
+      this.#press = this.#press ? undefined : { by, on, presses: control, armed: waits === "nothing" || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
     };
     page.addEventListener("keydown", (event) => {
       const { key, code, repeat, target, isComposing, keyCode } = event as KeyboardEvent;
@@ -181,7 +198,7 @@ export class Guard {
     }, true);
     page.addEventListener("pointerdown", (event) => {
       const { pointerId, button, target } = event as PointerEvent;
-      begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, free: false }, button);
+      begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, waits: "all" }, button);
     }, true);
     // A mouse tells of its second button by no pointer of its own: it ends the press as any second thing does.
     page.addEventListener("mousedown", (event) => {
@@ -217,31 +234,35 @@ export class Guard {
   /**
    * Has `control` do `pressed` when it is pressed, and nothing when it is
    * clicked any other way: a link is not followed then, and a form is not
-   * sent. One that is `free` gives nothing to anybody and answers no card:
-   * it needs a press whole, and waits for nothing. Enter presses it from
+   * sent. What it waits for is said by `waits`, and is everything where
+   * nothing is said: whatever says yes, sends or changes something is
+   * pressed only once it has stood for the guard and the kernel's line says
+   * who is signed in. Enter presses it from
    * anywhere in `within`: a form's key is pressed in its fields. A link is
    * followed by the middle button as by the left, and nothing else is
    * pressed by it.
    */
-  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, free = false, within: Node = control): Control {
+  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, waits: Waits = "all", within: Node = control): Control {
     const heard = (event: Event) => {
       if (event.type === "auxclick" && (event as MouseEvent).button !== 1) return;
-      if (this.#counts(event, control, free, within)) pressed(event);
+      if (this.#counts(event, control, waits, within)) pressed(event);
       else event.preventDefault();
     };
-    this.#pressed.set(within, { control, free });
+    this.#pressed.set(within, { control, waits });
     control.addEventListener("click", heard);
     if (control.tagName.toLowerCase() === "a") control.addEventListener("auxclick", heard);
     return control;
   }
 
   /** A button that does `pressed`, and is no form's to send unless it says so. */
-  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, free = false): HTMLButtonElement {
-    return this.on(el("button", { type: "button", ...attributes }, label), pressed, free);
+  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, waits: Waits = "all"): HTMLButtonElement {
+    return this.on(el("button", { type: "button", ...attributes }, label), pressed, waits);
   }
 
   /** Whether the click that is heard now on `control`, whose press may begin `within`, presses it. */
-  #counts(event: Event, control: HTMLElement, free: boolean, within: Node): boolean {
+  #counts(event: Event, control: HTMLElement, waits: Waits, within: Node): boolean {
+    if (waits === "all" && !this.#sure) return false;
+    const free = waits === "nothing";
     if (this.#pressing === control) return true;
     // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole: but for the one a browser makes of Enter as it takes a word in a field, which is that field's.
     if (!((event as MouseEvent).detail > 0)) return !(this.#writing && within.contains(this.#writing as Node)) && (free || !this.holds);
@@ -295,12 +316,16 @@ export interface Answers {
   /** Whether a card is open, and how many wait, that one among them. Never what one says. */
   state(open: boolean, waiting: number): void;
   guard: Guard;
+  /** A card is shown, now: who is signed in is read anew for it. */
+  shown(): void;
 }
 
 export class SystemLayer {
-  readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-sentence" });
+  readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-whose card-sentence" });
   /** What the kernel says of itself while a card is asked: not the card's words, and none of an answer's. */
   readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
+  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a card says. */
+  readonly whose = el("div", { class: "whose", id: "card-whose", role: "status" });
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
@@ -356,6 +381,7 @@ export class SystemLayer {
       this.dialog.showModal();
     }
     this.dialog.replaceChildren(...this.#made);
+    this.#answers.shown();
     this.#answers.guard.arm();
     (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
     const put = () => void (this.dialog.scrollTop = this.#at);
@@ -396,11 +422,13 @@ export class SystemLayer {
 
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
-    const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
+    // What approves waits until its person can see who is signed in. What says no does not.
+    const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     if (first.asked_at !== undefined) facts.push(el("dt", {}, "Asked at"), el("dd", {}, new Date(first.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.#made = [
+      this.whose,
       el("h2", { id: "card-title" }, first.title),
       el("p", { id: "card-sentence" }, first.sentence ?? ""),
       ...(this.#answers.isAgain(first) ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),

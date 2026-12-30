@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
-import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, keeps, settle, watchedBy, wired, wiredWithMalformedCalls } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, keeps, settle, watchedBy, wired, wiredWithMalformedCalls, known } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
 const CARD = vectors.confirm.card as string;
@@ -80,7 +80,7 @@ function layered(...malformedCalls: string[]) {
   const day = { now: MINTED };
   const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), (card) => layer.anew(card), () => day.now);
   confirmations.session(SESSION);
-  const guard = new Guard(() => now);
+  const guard = known(new Guard(() => now));
   /** The kernel's window, and whether it has the focus. */
   const page = document.createElement("window");
   const window = watchedBy(page);
@@ -89,6 +89,7 @@ function layered(...malformedCalls: string[]) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    shown() {},
     state: (open, waiting) => void states.push([open, waiting]),
     guard,
   });
@@ -101,8 +102,10 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   const { layer, dialog, document } = layered();
   layer.take(line);
   assert.equal(dialog.open, true);
-  assert.deepEqual([dialog.getAttribute("aria-labelledby"), dialog.getAttribute("aria-describedby")], ["card-title", "card-sentence"]);
-  const [title, sentence, facts, , answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  assert.deepEqual([dialog.getAttribute("aria-labelledby"), dialog.getAttribute("aria-describedby")], ["card-title", "card-whose card-sentence"]);
+  const [whose, title, sentence, facts, , answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  // The kernel's own line stands above all a card says.
+  assert.equal(whose, layer.whose as unknown as FakeElement);
   assert.deepEqual([title.getAttribute("id"), title.textContent], ["card-title", "Send your OpenAI key?"]);
   assert.deepEqual([sentence.getAttribute("id"), sentence.textContent], ["card-sentence", "Your Aqua asks a model to answer."]);
 

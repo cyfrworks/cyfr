@@ -23,7 +23,7 @@ import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
 import { Confirmations } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Sync } from "../kernel/src/sync.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, until, send } from "../kernel/test/fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, until, send, known } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
 import { OTHER_PERSON } from "../kernel/test/stub-roster.ts";
@@ -97,13 +97,14 @@ function rings(store = new FakeStore()) {
   );
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
-  const guard = new Guard(() => now);
+  const guard = known(new Guard(() => now));
   stands.push(() => void (now += GUARD_MS));
-  const forms = new Forms(confirmations, () => layer.open, guard, () => {});
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {} });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    shown() {},
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });

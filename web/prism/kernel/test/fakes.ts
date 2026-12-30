@@ -6,6 +6,7 @@
 // of a document as the kernel touches.
 
 import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
+import type { Guard } from "../src/cards.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
@@ -49,6 +50,8 @@ export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
 export class FakeHome {
   readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean; refused: Set<number> }[] = [];
   readonly #malformedCalls: readonly string[];
+  /** Who this home says is signed in, to whoever asks who they are. A test that leaves it unset answers that itself. */
+  who: Json | undefined;
 
   constructor(malformedCalls: readonly string[] = []) {
     this.#malformedCalls = malformedCalls;
@@ -78,6 +81,9 @@ export class FakeHome {
         if (refusal) {
           socket.refused.add(frame.id);
           queueMicrotask(() => heard.message(JSON.stringify({ t: "ret", id: frame.id, refusal })));
+        } else if (frame.op === "athanor.get" && this.who) {
+          const athanor = this.who;
+          queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ok: { athanor } })));
         }
       },
       close: () => void (socket.closed = true),
@@ -151,6 +157,14 @@ export const unguarded = () => {
   let now = 0;
   return () => (now += 1000);
 };
+
+/** Whoever a fake home says is signed in, where a test says nobody else. */
+export const SAM = { person: "usr_01a09fee-045b-770b-b745-a62792bb87f3", name: "sam", name_read: true, administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb87f3", state: "live", bytes: 0 };
+/** What the kernel's own line says of them, at the origin a fake document has. */
+export const WHOSE = "https://home.example @sam (…87f3)";
+
+/** `guard`, with who is signed in said: what approves and sends waits for that. */
+export const known = (guard: Guard): Guard => (guard.sure(true), guard);
 
 /** Lets every promise that is ready run. */
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));

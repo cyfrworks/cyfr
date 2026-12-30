@@ -9,6 +9,7 @@ use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 
 use crate::door::{administrator, administrator_again, erase};
+use crate::names::Name;
 use crate::ops::athanor::AthanorGetAthanorState;
 use crate::ops::{AthanorErase, AthanorEraseAnswer, AthanorGet, AthanorGetAnswer, AthanorHandlers};
 use crate::rows::AthanorState;
@@ -37,6 +38,8 @@ impl AthanorHandlers for Sanctum {
                 administrator: person.administrator,
                 athanor: athanor.id,
                 bytes: rows.stored(athanor.id)?,
+                name: rows.name(person.id)?.map(Name::into_text),
+                name_read: rows.name_answered(person.id)?,
                 person: person.id,
                 state,
             })
