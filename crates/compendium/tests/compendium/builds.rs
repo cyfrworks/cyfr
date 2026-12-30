@@ -788,8 +788,8 @@ async fn a_build_that_lapsed_ends_as_its_person_is_let_in_again() {
     let of = FakeBuilds::sources(&sources(MANIFEST));
     let made = FakeBuilds::default().builds(of, Ok(output("built")));
     let builds = Arc::new(Counts(Arc::new(made), AtomicUsize::new(0)));
-    let home = Home::of(builds.clone(), Home::parts());
-    testing::resident(&home.sanctum, me()).await;
+    let home = Home::live(builds.clone(), Home::parts());
+    testing::known(&home.sanctum, &[&home.me]).await;
     let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
     home.write("r:local.made", 0, &files).await.unwrap();
     compile(&home, "r:local.made", &[]).await.unwrap();
