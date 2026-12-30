@@ -169,7 +169,7 @@ export async function attempt(doc, button, errorId, action, holds = () => [butto
     await action()
   } catch (error) {
     tell(doc, errorId, error)
-    button.hidden = Boolean(error.detail?.request)
+    if (error.detail?.request) button.hidden = true
     if (button.offsetParent === null) focusOn($(doc, errorId))
     holdFor(doc, holds(), errorId, error)
   } finally {

@@ -1792,6 +1792,51 @@ describe("a server asked too often", () => {
     assert.equal(await opens(made), true)
   })
 
+  test("a new recovery code whose change another tab overtook during the wait is refused for good, and the page gives another that works", async (t) => {
+    for (const first of ["add-code", "replace"]) {
+      for (const then of ["add-code", "replace"]) {
+        await waiting(t, async (pass) => {
+          const what = `${first}, then ${then}`
+          const net = world()
+          const {env, at, opens, code, append, identifier} = await recovering(net)
+          const entries = () => net.logs.get(identifier).length
+          await at("enter-code").click()
+          await at(first).click()
+          const overtaken = codeOn(at)
+          net.refuseOnce(append, 60)
+          at("saved").click()
+          await until(() => !at("retry").hidden)
+
+          const other = documentFor("recover")
+          const there = (id) => other.getElementById(id)
+          await recoveryRun(other, env)
+          there("code-input").value = code
+          await there("enter-code").click()
+          await there("add-code").click()
+          const theirs = codeOn(there)
+          there("saved").click()
+          await until(() => entries() === 3 && !there("add-code").disabled)
+
+          pass(60)
+          at("retry").focus()
+          await at("retry").click()
+          const shown = () => [at("account-error").textContent, at("code-note").textContent, at("retry").hidden]
+          assert.deepEqual(shown(), ["Your account changed meanwhile. Start again.", "Your new recovery code does not work. Make another.", true], what)
+          assert.deepEqual([await opens(overtaken), await opens(theirs), entries()], ["code_replaced", true, 3], what)
+          assert.deepEqual(["add-code", "replace", "add-passkey"].map((id) => [at(id).disabled, at(id)["aria-disabled"]]), Array(3).fill([false, undefined]), what)
+
+          await at(then).click()
+          assert.equal(at("show-code").hidden, false, `${what}: another code is given`)
+          const made = codeOn(at)
+          at("saved").click()
+          await until(() => entries() === 4 && !at("add-code").disabled)
+          assert.deepEqual(shown(), ["", "", true], what)
+          assert.deepEqual([await opens(made), await opens(theirs)], [true, then === "add-code" ? true : "code_replaced"], `${what}: and works`)
+        })
+      }
+    }
+  })
+
   test("a recovery code typed while it waits stays typed, is refused with a word, and opens the account after", async (t) => {
     await waiting(t, async (pass) => {
       const net = world()
