@@ -11,10 +11,13 @@ import { type Ground, type Page, asks, fills, part, row, several } from "../part
 /** Whether CYFR picks one of several such credentials by itself, so that one of them can be used first: any other is named by what uses it. */
 const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefined }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
 
-/** Where a credential goes, in a few words. One that says no place in a request goes with none, until its person gives it again. */
-function goes({ kind, hosts, placement }: { kind: string; hosts: readonly string[]; placement?: string | undefined }): string {
-  if (!placement && kind !== "oauth_client") return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
-  return `sent to ${hosts.join(", ")}`;
+/** The kinds that go in requests, each in the one place it says. */
+const PLACED = ["api_key", "oauth", "registry", "chat"];
+
+/** Where a credential goes, in a few words, or nothing for one of a kind that is sent nowhere. One that has to say a place in a request and says none goes with none, until its person gives it again. */
+function goes({ kind, hosts, placement }: { kind: string; hosts: readonly string[]; placement?: string | undefined }): string | false {
+  if (PLACED.includes(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
+  return (PLACED.includes(kind) || kind === "oauth_client") && `sent to ${hosts.join(", ")}`;
 }
 
 export function credentials(ground: Ground, page: Page): void {
@@ -30,7 +33,7 @@ export function credentials(ground: Ground, page: Page): void {
     ({ entry, name, kind, hosts, placement, state, default: first, disclosable, provider }, again) =>
       row(
         name,
-        [kind.replace("_", " "), provider, state !== "live" && state, hosts.length > 0 && goes({ kind, hosts, placement }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
+        [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
         button("Change", () => change(entry, again)),
         state !== "revoked" && button(kind === "oauth" ? "Connect again" : "Replace", () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, again),
