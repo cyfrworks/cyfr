@@ -226,6 +226,7 @@ func TestANodeSendsNoHomeButItsOwn(t *testing.T) {
 	bucket, a, b, home := two(t)
 	third := at(t, bucket, hosttest.Root(t, ""), nil)
 	trusts(t, third, b)
+	third.stops() // It would end what is said in its name, and that it began nothing of.
 	for what, one := range map[string]struct{ id, home string }{"another's": {drawn(), home}, "nobody's": {drawn(), "abcdefghijklmnop"}} {
 		bucket.Put("group/transfers/"+one.id+"/"+prepare, signed(t, third.key, identity.Message{From: third.key.ID(), To: b.key.ID(), Of: "transfer", Kind: prepare, About: one.id}, said{Home: one.home, Host: host}))
 		eventually(t, what+" is refused", func() bool { return bucket.Get("group/transfers/"+one.id+"/"+refused) != nil }, b)

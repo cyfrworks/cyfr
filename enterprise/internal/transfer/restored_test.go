@@ -1337,3 +1337,23 @@ func TestAHomeThatWasDeclinedIsSignedOverToTheNext(t *testing.T) {
 		t.Errorf("the one that never had it: %v", err)
 	}
 }
+
+// A node finds a transfer that it is to have begun, of a home of which it has nothing, and that is
+// another's by its claim. It has nobody to ask: that is over, and the node that it was to go to
+// hears so.
+func TestATransferOfAHomeThatIsNotHereIsOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	c := third(t, bucket, a, b)
+	id := drawn()
+	speaks(t, bucket, c, b.key.ID(), id, prepare, said{Home: home, Host: host})
+	c.comes(id, store.TransferAbandoned)
+	if is := c.why(id); !strings.Contains(is, "nothing of the home is here") {
+		t.Errorf("it is over since %q", is)
+	}
+	eventually(t, "it is over there", func() bool { return b.transfer(id).State == store.TransferAbandoned }, b)
+	if all, err := c.rows.Transfers(); err != nil || len(all) != 1 {
+		t.Errorf("there is %+v, %v", all, err)
+	}
+	a.is(host)
+}
