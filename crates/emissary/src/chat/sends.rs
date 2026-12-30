@@ -67,7 +67,8 @@ fn at(url: &Uri) -> Result<(&str, u16), BridgeError> {
 
 impl Attached {
     /// The leave of `channel` to have a token of its go out. Asked for each
-    /// time: once the chat has ended none does.
+    /// time, and last, once all there is to look up was looked up: a chat that
+    /// ended meanwhile, or a token that was revoked, has nothing go out.
     async fn allowed(&self, channel: StandingId, with: Credential) -> Result<Allowed, BridgeError> {
         let cards = self.home.sanctum.cards();
         let allowed = match with {
@@ -96,11 +97,11 @@ impl Attached {
             credential,
             placement,
         } = request;
-        let allowed = self.allowed(channel, credential).await?;
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
         let (host, port) = at(&target)?;
         let address = self.home.site.addresses.pin(host, port).await;
         let address = address.map_err(|_| BridgeError::Unavailable)?;
+        let allowed = self.allowed(channel, credential).await?;
         let attach = Attach {
             // A chat's leave is for its channel, and names no one request.
             line: allowed.line(),
@@ -137,7 +138,6 @@ impl Attached {
         url: &str,
         message: Template,
     ) -> Result<Open, BridgeError> {
-        let allowed = self.allowed(channel, Credential::Bot).await?;
         let rest = url.strip_prefix("wss://").ok_or(BridgeError::Malformed)?;
         let url = format!("https://{rest}");
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
@@ -155,6 +155,7 @@ impl Attached {
             message,
             timeout_ms: OPENED_WITHIN.as_millis() as u64,
         };
+        let allowed = self.allowed(channel, Credential::Bot).await?;
         let custody = self.home.sanctum.custody();
         let relayed = custody.socket(allowed, upgrade).await;
         Open::relayed(relayed.map_err(|refused| why(&refused))?, &key)
@@ -169,11 +170,11 @@ impl Attached {
         url: &str,
         near: &Base,
     ) -> Result<Open, BridgeError> {
-        // The right to the bot is what lets any of this go out.
-        drop(self.allowed(channel, Credential::Opener).await?);
         let (host, port, target) = socket::address(url, near).ok_or(BridgeError::Malformed)?;
         let address = self.home.site.addresses.pin(&host, port).await;
         let address = address.map_err(|_| BridgeError::Unavailable)?;
+        // The right to the bot is what lets any of this go out.
+        drop(self.allowed(channel, Credential::Opener).await?);
         let opened = async {
             let stream = self.home.site.dials.dial(&host, address).await;
             let stream = stream.map_err(|_| BridgeError::Unavailable)?;

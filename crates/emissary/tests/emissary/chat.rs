@@ -751,6 +751,52 @@ async fn a_bridges_request_goes_out_with_its_bots_token_and_only_while_it_is_pai
     assert_eq!(chats.house.custody.asked().len(), before);
 }
 
+/// Where a platform is takes a moment to find out. A bot whose token is
+/// revoked in that moment says nothing more, though its chat is still paired.
+#[tokio::test]
+async fn a_token_that_is_revoked_while_its_platform_is_looked_up_does_not_go_out() {
+    let whole = || {
+        Ok(Answer::Head {
+            status: 200,
+            headers: Vec::new(),
+        })
+    };
+    let body = || vec![b"whole".to_vec()];
+    let mut chats = Chats::with(Some("https://149.154.167.220/"), false, |custody| {
+        custody
+            .answers_with(whole(), body())
+            .answers_with(whole(), body())
+    })
+    .await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let sends = |chats: &Chats| {
+        let asked = chats.house.custody.asked();
+        let sends = asked
+            .iter()
+            .filter(|(job, _)| matches!(job, Job::Send { .. }));
+        sends.count()
+    };
+    let (before, looked_up) = (sends(&chats), chats.house.pinned.asked().len());
+    let goes_on = chats.house.pinned.holds_the_next();
+    chats.house.thread.aqua_says("Hello.");
+    let asks = async {
+        while chats.house.pinned.asked().len() == looked_up {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    tokio::time::timeout(WITHIN, asks).await.unwrap();
+    let revokes = json!({ "entry": BOT });
+    let revoked = chats
+        .house
+        .calls(&chats.cookie, "vault.revoke", &revokes)
+        .await;
+    assert_eq!(revoked.status, 200, "{revoked:?}");
+    goes_on.cancel();
+    chats.hears_nothing().await;
+    assert_eq!(sends(&chats), before);
+}
+
 /// The teller gives a message up, and then answers whatever is asked next:
 /// how often the message was sent, and what the platform's side says of it.
 async fn given_up(why: TellerRefusal, sent: bool) -> (usize, Option<(String, String)>) {
