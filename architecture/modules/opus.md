@@ -228,7 +228,7 @@ Any call outside the manifest's declarations is refused without prompting and re
 
 ### 4.5 Egress
 
-- Opus resolves a hostname only after policy permits it, and pins the resolved IP address. Every HTTP redirect triggers a fresh policy check and a fresh address pin.
+- Opus resolves a hostname only after policy permits it, and pins the resolved IP address. What is known of a host as it is written, that it is an address itself or `localhost`, is judged before its person is asked: nobody is asked about a request that is refused all the same. Every HTTP redirect triggers a fresh policy check and a fresh address pin.
 - Resolved addresses are judged by Prima's single pure function, `net::judge`, exactly as specified in [prima.md](prima.md) §4 and [SECURITY.md](../SECURITY.md). Unspecified, loopback, link-local, multicast, broadcast, documentation, cloud metadata, and the home's own control-plane ranges are **always refused** before any allow rule: neither a manifest nor a person's answer can admit them. Private or unique-local addresses pass only when listed in the operator's policy (`CYFR_PRIVATE_EGRESS_TARGETS`); user approvals never widen that list.
 
 ### 4.6 Credentials and masking

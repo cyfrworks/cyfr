@@ -406,7 +406,7 @@ impl Home {
         let card = waits.unwrap_err().card().unwrap();
         let shown = self.signatures.preview(card).unwrap();
         let labels = shown.labels.into_iter();
-        let first = labels.take_while(|(_, label)| !label.starts_with("At: "));
+        let first = labels.take_while(|(_, label)| label != "Called");
         let lines = |(name, label): (String, String)| match &shown.details[&name] {
             Detail::Text(text) => vec![(label, text.clone())],
             Detail::List(items) => items.iter().map(|it| (label.clone(), it.clone())).collect(),
@@ -891,12 +891,27 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
         said.iter().map(owned).collect()
     };
     const EVERY: (&str, &str) = ("Tools", "Every tool it offers");
-    const ALONE: (&str, &str) = ("The credential is sent", "Alone, with nothing around it");
+    // Where it is, and all that is sent there, each called what it is.
+    let place = |at: &Value| -> Vec<(String, String)> {
+        let mut said = vec![("Address", at["url"]["url"].as_str().unwrap())];
+        if let Some(entry) = at["url"]["attached"]["entry"].as_str() {
+            let template = at["url"]["attached"]["template"].as_str();
+            let around = template.filter(|it| *it != "{}");
+            said.extend([
+                ("Credential", entry),
+                ("Sent in the header", "X-Key"),
+                ("Sent as", around.unwrap_or("Alone, with nothing around it")),
+            ]);
+        }
+        facts(&said)
+    };
     let made = json!({ "server": "github", "at": plain(URL) });
-    assert_eq!(home.shows_first(&made).await, facts(&[EVERY]));
+    let expected = [facts(&[EVERY]), place(&made["at"])].concat();
+    assert_eq!(home.shows_first(&made).await, expected);
     let mut named = made.clone();
     named["tools"] = json!(["get"]);
-    assert_eq!(home.shows_first(&named).await, facts(&[("Tool", "“get”")]));
+    let expected = [facts(&[("Tool", "“get”")]), place(&made["at"])].concat();
+    assert_eq!(home.shows_first(&named).await, expected);
 
     home.connects(named).await.unwrap();
     let long: Vec<String> = (10..34)
@@ -950,10 +965,9 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
                 ("New tool", "“get”"),
                 ("Tools until now", &shortened),
                 ("Credential until now", "None"),
-                ALONE,
             ],
         ),
-        (with(key, None), get(), vec![("Tool", "“get”"), ALONE]),
+        (with(key, None), get(), vec![("Tool", "“get”")]),
         (
             with(other, Some("{}")),
             get(),
@@ -969,7 +983,7 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             get(),
             vec![
                 ("Tool", "“get”"),
-                ("At until now", URL),
+                ("Address until now", URL),
                 ("Credential until now", &bearer),
                 ("Credential", "None"),
             ],
@@ -980,7 +994,12 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
         if let Some(tools) = tools {
             args["tools"] = tools;
         }
-        assert_eq!(home.shows_first(&args).await, facts(&said), "{args}");
+        // Where it is stands behind its tools, and how it was behind that.
+        let of_tools = |(label, _): &&(&str, &str)| label.contains("ool");
+        let tools = said.iter().take_while(of_tools).count();
+        let (tools, was) = said.split_at(tools);
+        let expected = [facts(tools), place(&args["at"]), facts(was)].concat();
+        assert_eq!(home.shows_first(&args).await, expected, "{args}");
         home.changes(args).await.unwrap();
     }
     // Nobody signs for a change of a server that is another by now.

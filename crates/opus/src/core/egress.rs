@@ -4,7 +4,7 @@
 //! Whether a request may be pinned at all, before its person is asked and
 //! before anything is looked up, and which address it is pinned to.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use ipnet::IpNet;
 use prima::locus::authority::Egress;
@@ -38,6 +38,21 @@ impl EgressPolicy {
         };
         let judge = |address| (address, net::judge(address, reach));
         addresses.into_iter().map(judge).collect()
+    }
+
+    /// The same of the addresses that `host` is known to be at before anyone
+    /// looks it up: it is one itself, or a name of this machine's
+    /// own (RFC 6761 §6.3). None for any other.
+    pub(crate) fn known(&self, host: &str) -> Option<Vec<(IpAddr, Verdict)>> {
+        let is_here = |name: &str| name == "localhost" || name.ends_with(".localhost");
+        let addresses = match host.parse() {
+            Ok(address) => vec![address],
+            Err(_) if is_here(host.strip_suffix('.').unwrap_or(host)) => {
+                vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]
+            }
+            Err(_) => return None,
+        };
+        Some(self.judge(host, addresses))
     }
 
     /// The one of the `addresses` of `host` that a request there is sent

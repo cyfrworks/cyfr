@@ -36,7 +36,7 @@ use prima::json;
 use prima::placement::Placement;
 use prima::task::{Canceller, Token};
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
-use sanctum::cards::{self, Confirmed, Defined, Defining};
+use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
@@ -344,25 +344,13 @@ pub(crate) fn shows(
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
     let every = || text("tools", "Tools", "Every tool it offers");
-    // One that is written as it stands is shown so with the other arguments.
-    let alone = |at: &At| {
-        let (_, attached) = reached(at);
-        let alone = attached.is_some_and(|it| it.template.is_none());
-        alone.then(|| {
-            text(
-                "sent",
-                "The credential is sent",
-                "Alone, with nothing around it",
-            )
-        })
-    };
     if *operation == ToolserverCreate::NAME {
         let args: ToolserverCreateArgs = said(args)?;
         let mut shown = match &args.tools {
             None => vec![every()],
             Some(patterns) => tools(patterns, &|_| true),
         };
-        shown.extend(alone(&args.at));
+        shown.extend(place(&args.at));
         return Ok(Some(gives(&args.at, shown)));
     }
     if *operation != ToolserverUpdate::NAME {
@@ -384,9 +372,10 @@ pub(crate) fn shows(
         let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
         shown.push(text("until_now_tools", "Tools until now", &was));
     }
-    let ((place, attached), (place_was, attached_was)) = (reached(&args.at), reached(&was.at));
-    if place != place_was {
-        shown.push(text("until_now_at", "At until now", &place_was));
+    shown.extend(place(&args.at));
+    let ((at, attached), (at_was, attached_was)) = (reached(&args.at), reached(&was.at));
+    if at != at_was {
+        shown.push(text("until_now_at", at_was.until_now, at_was.named));
     }
     let (is, before) = (placement(attached), placement(attached_was));
     let again = match (attached, attached_was, was.as_signed()?) {
@@ -405,16 +394,57 @@ pub(crate) fn shows(
     if attached.is_none() && attached_was.is_some() {
         shown.push(text("sent", "Credential", "None"));
     }
-    shown.extend(alone(&args.at));
     Ok(Some(gives(&args.at, shown)))
 }
 
-/// Where a server is, for its person to read, and what it is given.
-fn reached(at: &At) -> (String, Option<&Attached>) {
+/// Where a server is, for its person to read.
+#[derive(PartialEq, Eq)]
+struct Reached<'a> {
+    label: &'static str,
+    until_now: &'static str,
+    named: &'a str,
+}
+
+/// Where the server at `at` is, and what it is given.
+fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
     match at {
-        At::Program(program) => (format!("The program {program}"), None),
-        At::Url(Address { url, attached }) => (url.clone(), attached.as_ref()),
+        At::Program(program) => {
+            let at = Reached {
+                label: "Program",
+                until_now: "Program until now",
+                named: program,
+            };
+            (at, None)
+        }
+        At::Url(Address { url, attached }) => {
+            let at = Reached {
+                label: "Address",
+                until_now: "Address until now",
+                named: url,
+            };
+            (at, attached.as_ref())
+        }
     }
+}
+
+/// All that the argument `at` says, each part of it under a name of its own
+/// that begins with the argument's.
+fn place(at: &At) -> Vec<Also> {
+    let (reached, attached) = reached(at);
+    let mut shown = vec![text("at", reached.label, reached.named)];
+    if let Some(it) = attached {
+        // The argument is said here alone, so nothing it has is left out.
+        let Attached {
+            entry,
+            header,
+            template: _,
+        } = it;
+        let around = surrounds(it).unwrap_or("Alone, with nothing around it");
+        shown.push(text("at_entry", "Credential", &entry.to_string()));
+        shown.push(text("at_header", "Sent in the header", header));
+        shown.push(text("at_template", "Sent as", around));
+    }
+    shown
 }
 
 /// What stands around a credential in its header. None where nothing does.

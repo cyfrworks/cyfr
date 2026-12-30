@@ -454,6 +454,29 @@ async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
     assert_eq!(unread.await.refused().0, "malformed");
 }
 
+/// Nobody is asked about a request that is refused all the same, where that is
+/// known before anything is looked up. Of a name it is not, and its person is
+/// asked first.
+#[tokio::test]
+async fn nobody_is_asked_about_an_address_that_is_refused_as_it_is_written() {
+    let lines = vec![LineAnswer::Ask(card())];
+    let (home, mut worker) = home(lines, FakeCustody::default()).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    for (ask_no, url, refused) in [
+        (1, "http://localhost:11434/", "denied"),
+        (2, "http://LOCALHOST./", "denied"),
+        (3, "http://api.localhost/", "denied"),
+        (4, "http://127.0.0.1/", "denied"),
+        (5, "http://192.168.1.1/", "denied"),
+        (6, "http://[::1]:8080/", "denied"),
+        (7, "http://169.254.169.254/latest", "metadata"),
+        (8, "http://unlisted.test/", "asked"),
+    ] {
+        let answer = runner.call(Callback::EgressPin, &pin(ask_no, url)).await;
+        assert_eq!(answer.refused().0, refused, "{url}");
+    }
+}
+
 /// However the Gate would decide of it by then: a no is its number's for good.
 #[tokio::test]
 async fn a_request_its_person_denies_is_not_pinned() {
