@@ -391,7 +391,7 @@ awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
 ### Verifying the browser kernel a CYFR serves
 
 1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `VERSION` to that release tag and run the `cosign verify-blob` command above, ending at `checksums.txt`. Continue only if the signature verifies.
-2. Fetch your CYFR's home page and read its HTML as text. Copy the script's `/_k/<hash>.js` path from the page, then fetch that path from the same CYFR and save it as `prism-kernel.js`.
+2. Fetch the first page of your CYFR and read its HTML as text. Copy the script's `/_k/<hash>.js` path from the page, then fetch that path from the same CYFR and save it as `prism-kernel.js`.
 3. Check the SHA-256 of the downloaded script against the verified release entry.
 
    ```bash
