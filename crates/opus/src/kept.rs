@@ -7,7 +7,8 @@
 //! The home's own list has every tree (`opus_trees`), and says when each is
 //! looked at next. One that is over lets go of what it worked with and waits
 //! until nobody has its end to read any more, however long the home was off
-//! meanwhile. It is kept from then on for its time. Then nobody is told of it,
+//! meanwhile. It is kept from then on for its time, and where somebody has it
+//! to read again by the end of that, it waits as before. Then nobody is told of it,
 //! and it is deleted in pieces, each a commit of its own: whatever ends one
 //! early, the next goes on from there.
 //!
@@ -312,8 +313,9 @@ impl Opus {
                 Ok(stands(home, root, Stage::Read, now + KEPT_MS)?)
             }
             Stage::Read => {
+                // Its whole time begins anew once they have.
                 if unread()? {
-                    return Ok(stands(home, root, Stage::Read, now + UNREAD_MS)?);
+                    return Ok(stands(home, root, Stage::Over, now + UNREAD_MS)?);
                 }
                 // What a schedule came to at a time goes with the run it
                 // started then.
@@ -425,20 +427,26 @@ impl Opus {
     /// Looks after the runs that are over, for as long as one round may. It
     /// only gives back, and is done though the disk is nearly full.
     pub(crate) async fn looks_after_runs(&self) -> Result<(), Refusal> {
-        // No tree is kept longer from now on than one that was read now.
-        let ahead = self.sanctum.store().write(Lane::Control, |tx| {
-            let most = [("most", stored(tx.now().0 + KEPT_MS))];
-            tx.home::<OpusTables>().run(TREES_AHEAD, most)?;
-            Ok::<_, Refusal>(())
-        });
-        ahead.await?;
         let until = Instant::now() + WORKS_FOR;
-        while self.tends_next().await? {
-            if Instant::now() >= until {
-                break;
+        loop {
+            // What is due goes on whatever a clock did to the rest.
+            let any = self.tends_next().await?;
+            if !(self.sets_back().await? || any) || Instant::now() >= until {
+                return Ok(());
             }
         }
-        Ok(())
+    }
+
+    /// Takes back so many of the times a clock that was ahead gave: no tree is
+    /// kept longer from now on than one that was read now. Says whether there
+    /// may be more.
+    async fn sets_back(&self) -> Result<bool, Refusal> {
+        let set = self.sanctum.store().write(Lane::Control, |tx| {
+            let latest = ("latest", stored(tx.now().0 + KEPT_MS));
+            let home = tx.home::<OpusTables>();
+            Ok::<_, Refusal>(home.run(TREES_AHEAD, [latest, ("most", stored(ROWS))])?.0)
+        });
+        Ok(set.await? == ROWS)
     }
 }
 

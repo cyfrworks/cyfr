@@ -333,8 +333,14 @@ async fn a_run_that_a_turn_waits_for_is_kept_until_the_turn_has_it() {
     kept.clock.advance_ms(KEPT_MS);
     kept.looks().await;
     assert!(kept.is_told(root).await);
+    // Once the turn has it, it is kept for its whole time as any other is.
     waits.0.store(false, Ordering::SeqCst);
     kept.clock.advance_ms(UNREAD_MS);
+    kept.looks().await;
+    kept.clock.advance_ms(KEPT_MS - 1);
+    kept.looks().await;
+    assert!(kept.is_told(root).await);
+    kept.clock.advance_ms(1);
     kept.looks().await;
     assert!(!kept.is_told(root).await);
 }
@@ -455,6 +461,37 @@ async fn a_clock_that_is_set_back_makes_no_deadline_later() {
     kept.clock.advance_ms(KEPT_MS);
     kept.looks().await;
     assert!(!kept.is_told(before).await && !kept.is_told(after).await);
+}
+
+/// However many trees such a clock gave their time, so many are set right in
+/// one commit, and what is due by now goes meanwhile.
+#[tokio::test]
+async fn what_is_due_goes_while_a_clock_s_mistake_is_mended() {
+    let kept = Kept::open().await;
+    let due = kept.begins().await;
+    kept.ends(due).await;
+    kept.heard().await;
+    kept.looks().await;
+    let (athanor, many) = (kept.home.athanor(), 3 * ROWS);
+    let ahead = kept.clock.now().0 + 100 * DAY_MS;
+    let trees = format!(
+        "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < {many})
+         INSERT INTO opus_trees (root_id, athanor_id, said, state, due_at)
+         SELECT 'tree ' || n, '{athanor}', 0, 'read', {ahead} FROM n"
+    );
+    let kept = kept.off_for(KEPT_MS, &[trees]).await;
+    let late = |kept: &Kept| {
+        let latest = kept.clock.now().0 + KEPT_MS;
+        let sql = format!("SELECT count(*) FROM opus_trees WHERE due_at > {latest}");
+        kept.asked(&sql)[0][0].parse::<u64>().unwrap()
+    };
+    assert_eq!(late(&kept), many);
+    assert!(kept.home.opus.sets_back().await.unwrap());
+    assert_eq!(late(&kept), many - ROWS);
+    assert!(kept.is_told(due).await);
+    kept.looks().await;
+    assert_eq!(late(&kept), 0);
+    assert_eq!(kept.stage(due), None);
 }
 
 /// Whichever run of a tree says what is past the last byte, the tree ends

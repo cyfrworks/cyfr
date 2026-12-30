@@ -242,8 +242,9 @@ arca::statements! { OpusTables;
     DUE_TREE = query "SELECT t.root_id, t.athanor_id, t.state, a.person_id
         FROM opus_trees t LEFT JOIN opus_usage_athanors a ON a.athanor_id = t.athanor_id
         WHERE t.due_at <= :now ORDER BY t.due_at LIMIT 1";
-    // A time that a clock which was ahead gave.
-    TREES_AHEAD = update opus_trees set "due_at = :most" where "due_at > :most";
+    // So many of the times that a clock which was ahead gave.
+    TREES_AHEAD = update opus_trees set "due_at = :latest" where "rowid IN
+        (SELECT t.rowid FROM opus_trees t WHERE t.due_at > :latest LIMIT :most)";
     DUE_HISTORY = query "SELECT a.athanor_id, a.person_id, a.history FROM opus_usage_athanors a
         WHERE a.history IS NOT NULL AND a.history_at <= :now ORDER BY a.history_at LIMIT 1";
     HISTORY_STANDS = update opus_usage_athanors set "history = :history" where "athanor_id = :athanor_id";

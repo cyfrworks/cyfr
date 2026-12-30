@@ -991,6 +991,32 @@ async fn a_stop_ends_the_run_its_turn_waits_for() {
     assert_eq!(home.runs.started().len(), 2);
 }
 
+/// Whoever looks after what is kept of runs asks which of them a turn has
+/// still to read.
+#[tokio::test]
+async fn a_run_is_waited_for_while_its_turn_goes_on_and_no_longer() {
+    let script = Scripted::default()
+        .then(ended(&reads_a_page()))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waits = async |at: usize| {
+        let run = home.run(at);
+        let read = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            opus::ports::RunReaders::waits(&aqua::ports::Readers, &tx.athanor(&grant), run)
+        });
+        read.await.unwrap()
+    };
+    // The brain's own run is over and read, and the page's is not.
+    assert_eq!((waits(0).await, waits(1).await), (false, true));
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!((waits(0).await, waits(1).await), (false, false));
+    assert_eq!(carried.await, Exit::Done);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_turn_deadline_ends_the_run_it_waits_for() {
     let hour = std::time::Duration::from_secs(60 * 60);
