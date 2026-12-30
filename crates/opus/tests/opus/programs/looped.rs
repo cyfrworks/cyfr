@@ -8,7 +8,7 @@
 use opus::testkit::programs::brain::FakeBrain;
 
 use super::brain::{starting, thinker};
-use super::server::Told;
+use super::server::{Told, server};
 use super::*;
 use crate::support::Folder;
 
