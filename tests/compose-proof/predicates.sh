@@ -45,7 +45,7 @@ BASE_SERVICES = ["cyfrd", "locus", "locus-guard", "teller"]
 problems = []
 derived = set()
 for v in json.load(open(vectors))["derive"]:
-    if v.get("target", {}).get("hops") or v.get("target", {}).get("cidrs"):
+    if v.get("target", {}).get("hops"):
         continue
     derived |= set(v.get("assignments", {})) | set(v.get("removals", []))
 if derived != set(FIELDS.values()) | {"CYFR_LINK"}:

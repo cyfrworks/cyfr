@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -30,9 +29,8 @@ import (
 	"github.com/cyfr/codex/internal/version"
 )
 
-// The update ends on the command that goes back and what that costs, what is
-// left to do where the app on another computer is behind, and, as its last line, the release that runs. The stop's
-// timings are said once, as each service stopped, and not again.
+// The update ends on the command that goes back and what that costs, and, as
+// its last line, the release that runs. The stop's timings are said once, as each service stopped, and not again.
 func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	out, err := s.run(context.Background())
@@ -43,7 +41,6 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 	want := "To go back to release 0.8.0, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
 		filepath.Dir(s.snapshotDir()) + " holds 1 copy (1 MiB). No update removes it, so remove it once you do not need it.\n" +
-		"Where the CYFR app on another computer is behind, press Update app at the bottom of its window.\n" +
 		"CYFR is running on release 0.9.0.\n"
 	if !done || end != want {
 		t.Errorf("after \"Updated to release 0.9.0.\" the update ended on %q, want %q", end, want)
@@ -898,11 +895,11 @@ func TestUpdateWaitsUnderTheHeadItStarted(t *testing.T) {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	env := envAssignments(filepath.Join(s.project, ".env"))
-	b, err := access.ResolveBoot(access.BootInput{File: env, Process: env, Release: true})
-	if err != nil || b.Head.Port != 4100 {
-		t.Fatalf("the switched .env's head is %+v (error %v), want one on port 4100", b.Head, err)
+	head, err := access.ReadHead(env)
+	if err != nil || head.Port != 4100 {
+		t.Fatalf("the switched .env's head is %+v (error %v), want one on port 4100", head, err)
 	}
-	started := strings.Join(composePrefixArgs(access.ProjectName(s.project), b.Head), " ") + " "
+	started := strings.Join(composePrefixArgs(access.ProjectName(s.project), head), " ") + " "
 	log := s.log()
 	for _, call := range []string{started + "up -d", started + "config --services", started + "ps --format json", started + "stop"} {
 		if !slices.Contains(log, call) {
@@ -1363,11 +1360,6 @@ func TestUpdateRefusesAnInvalidPlannedEnvBeforeTheOffer(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.examples = map[string]string{"0.8.0": c.old, testVersion: c.next}
 			s.edit(".env", scenarioEnv+c.env)
-			var offered bytes.Buffer
-			err := runHomeUpdate(t.Context(), &offered, &offered, updateOptions{offer: true})
-			if err == nil || !strings.Contains(err.Error(), ".env would be invalid after the update") {
-				t.Fatalf("offer answered %v\n%s", err, offered.String())
-			}
 			if _, err := s.run(t.Context()); err == nil || !strings.Contains(err.Error(), ".env would be invalid after the update") {
 				t.Fatalf("update answered %v", err)
 			}
@@ -1630,113 +1622,6 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 	}
 }
 
-// The CYFR app asks the change --offer answers, which
-// makes none, with its confirmation: the folder, the exact release and
-// the compose file's bytes as the offer read them. A run confirmed with
-// it makes the change with no terminal and no --yes where it reads the
-// same three itself; a compose file rewritten since, even where the change
-// it words is the same, and the same file in another folder are refused
-// before anything stops. A home on its release already is answered as
-// current.
-func TestTheAppsConfirmedChangeIsMadeOnlyAsItWasRead(t *testing.T) {
-	compose := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld)
-	askWith(t, false, strings.NewReader(""))
-	var out bytes.Buffer
-	lastLine := func() []byte {
-		return []byte(out.String()[strings.LastIndex(strings.TrimSuffix(out.String(), "\n"), "\n")+1:])
-	}
-	offer := func() shownChange {
-		t.Helper()
-		out.Reset()
-		if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-			t.Fatalf("the offer answered %v:\n%s", err, out.String())
-		}
-		var shown shownChange
-		if err := json.Unmarshal(lastLine(), &shown); err != nil || shown.Current != "" || shown.Confirmation == "" ||
-			!strings.Contains(shown.Change, "This CYFR is on release 0.8.0; this cyfr is release 0.9.0.\n") {
-			t.Fatalf("the offer is %q (%v)", out.String(), err)
-		}
-		return shown
-	}
-	refused := func(confirmation string) {
-		t.Helper()
-		out.Reset()
-		err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: confirmation})
-		if err == nil || err.Error() != "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now" {
-			t.Fatalf("a change other than the one read answered %v:\n%s", err, out.String())
-		}
-	}
-
-	s := newUpdateScenario(t, []byte(compose), nil)
-	shown := offer()
-	s.onlyReadTheSchema()
-	s.composeUnchanged()
-	// The same change in words, from a file that is not the one read.
-	if err := os.WriteFile("docker-compose.yml", []byte(compose+"# edited after the offer\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	refused(shown.Confirmation)
-	if err := os.WriteFile("docker-compose.yml", []byte(compose), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out.Reset()
-	if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: shown.Confirmation}); err != nil ||
-		!strings.Contains(out.String(), "Updated to release 0.9.0.") || strings.Contains(out.String(), "Update this CYFR?") {
-		t.Fatalf("the change read, confirmed, answered %v:\n%s", err, out.String())
-	}
-	if got := read(t, filepath.Join(s.project, "docker-compose.yml")); got != string(switched([]byte(compose))) {
-		t.Errorf("the confirmed change left docker-compose.yml as:\n%s", got)
-	}
-
-	// The same file in another folder.
-	s = newUpdateScenario(t, []byte(compose), nil)
-	refused(shown.Confirmation)
-	s.onlyReadTheSchema()
-	s.composeUnchanged()
-
-	s = newUpdateScenario(t, switched(shippedCompose(t)), nil)
-	out.Reset()
-	shown = shownChange{}
-	if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil ||
-		json.Unmarshal(lastLine(), &shown) != nil || shown.Change != "" || shown.Confirmation != "" || !strings.HasPrefix(shown.Current, "This CYFR is on release 0.9.0 already") {
-		t.Fatalf("a home on its release is offered %q (%v)", out.String(), err)
-	}
-	s.composeUnchanged()
-}
-
-// The CYFR app's page is the question a changed compose file is asked at:
-// its offer shows the file's differences, no environment value among
-// them, and a change confirmed with that offer's confirmation replaces the
-// file, the person's kept in the snapshot, as a yes at a terminal does.
-func TestTheAppsOfferShowsAChangedComposeFileAndItsConfirmationReplacesIt(t *testing.T) {
-	edited := strings.Replace(string(shippedCompose(t)), "    environment:\n", "    environment:\n      - CYFR_MINE=secret-in-compose\n", 1)
-	askWith(t, false, strings.NewReader(""))
-	s := newUpdateScenario(t, []byte(edited), nil)
-	var out bytes.Buffer
-	if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-		t.Fatalf("the offer answered %v:\n%s", err, out.String())
-	}
-	text := strings.TrimSuffix(out.String(), "\n")
-	var shown shownChange
-	if err := json.Unmarshal([]byte(text[strings.LastIndex(text, "\n")+1:]), &shown); err != nil || shown.Confirmation == "" ||
-		!strings.Contains(shown.Change, editedOffer+"  +       - CYFR_MINE=…\n") ||
-		!strings.Contains(shown.Change, "Going on writes release 0.9.0's docker-compose.yml in its place") {
-		t.Fatalf("the offer of a changed compose file is %q (%v)", out.String(), err)
-	}
-	if strings.Contains(out.String(), "secret-in-compose") {
-		t.Errorf("the offer printed an environment value:\n%s", out.String())
-	}
-	s.composeUnchanged()
-	out.Reset()
-	if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: shown.Confirmation}); err != nil ||
-		!strings.Contains(out.String(), "Updated to release 0.9.0.") || strings.Contains(out.String(), "(yes/no)") {
-		t.Fatalf("the confirmed change answered %v:\n%s", err, out.String())
-	}
-	if got := read(t, filepath.Join(s.project, "docker-compose.yml")); got != string(switched(shippedCompose(t))) {
-		t.Errorf("the confirmed change left docker-compose.yml as:\n%s", got)
-	}
-}
-
 // The schema read's refusal is said with .env's values blanked, as the
 // engine redacts what docker says: a diagnostic of docker's can quote
 // them.
@@ -1802,70 +1687,6 @@ func TestUpdateGoesOnToTheHome(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(s.log(), "\n"), " up -d"); n != 1 {
 		t.Errorf("the stack was switched %d times", n)
-	}
-}
-
-// The cyfr an update installed writes the folder's screen files again
-// where this machine's screen unit names the folder: an earlier release's
-// launcher, which calls a command this program does not have, ends as this
-// program writes it, with the rest of the files, and one line says so. On
-// a machine with no screen unit, or one whose unit names another folder,
-// it writes none and says nothing.
-func TestUpdateRewritesTheScreensFiles(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		unit     func(dir string) ([]byte, error)
-		rewrites bool
-	}{
-		{"the unit names this folder", func(dir string) ([]byte, error) {
-			return []byte("[Service]\nUser=alice\nWorkingDirectory=" + dir + "\nExecStart=" + dir + "/.cyfr/screen/session.sh\n"), nil
-		}, true},
-		{"no screen unit", func(string) ([]byte, error) { return nil, fs.ErrNotExist }, false},
-		{"the unit names another folder", func(string) ([]byte, error) {
-			return []byte("[Service]\nUser=alice\nWorkingDirectory=/home/alice/other\n"), nil
-		}, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newUpdateScenario(t, shippedCompose(t), nil)
-			savedLatest, savedUnit := latestRelease, readScreenUnit
-			t.Cleanup(func() { latestRelease, readScreenUnit = savedLatest, savedUnit })
-			latestRelease = func(context.Context) (string, error) { return testVersion, nil }
-			readScreenUnit = func() ([]byte, error) { return c.unit(s.project) }
-			if err := os.MkdirAll(screenDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			launcher := filepath.Join(screenDir, "launcher.sh")
-			earlier := "#!/bin/sh\nwhile :; do\n    /opt/cyfr/resources/cyfr screen app " + s.project + "\n    sleep 1\ndone\n"
-			if err := os.WriteFile(launcher, []byte(earlier), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			if err := runUpdate(context.Background(), &out, &out, updateOptions{yes: true}); err != nil {
-				t.Fatalf("cyfr update --yes: %v\n%s", err, out.String())
-			}
-			said := strings.Count(out.String(), "Rewrote what shows CYFR on this machine's screen for release "+testVersion+"; the screen takes it at its next start, which 'sudo systemctl restart cyfr-screen' makes now.\n")
-			entries, _ := os.ReadDir(screenDir)
-			if !c.rewrites {
-				if got := read(t, launcher); got != earlier || len(entries) != 1 || said != 0 {
-					t.Errorf("wrote the screen's files (%d of them, the launcher %q) or said so %d times:\n%s", len(entries), got, said, out.String())
-				}
-				return
-			}
-			fresh := t.TempDir()
-			t.Chdir(fresh)
-			if _, err := writeScreenFiles(s.project, "alice"); err != nil {
-				t.Fatal(err)
-			}
-			want, _ := os.ReadDir(screenDir)
-			if len(entries) != len(want) || said != 1 {
-				t.Errorf("the update left %d screen files of %d, saying so %d times:\n%s", len(entries), len(want), said, out.String())
-			}
-			for _, e := range want {
-				if got, wrote := read(t, filepath.Join(s.project, screenDir, e.Name())), read(t, filepath.Join(screenDir, e.Name())); got != wrote {
-					t.Errorf("the update left %s as\n%s\nwant\n%s", e.Name(), got, wrote)
-				}
-			}
-		})
 	}
 }
 
