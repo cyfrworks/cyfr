@@ -1311,7 +1311,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   assert.deepEqual([first?.textContent, put(), heading.textContent, seats(), body.value], ["@bobhello", "@bob’s Aqua", "@bob", ["You", "@bob"], "half a thought"]);
 
   // It stays between the two: nobody is added to it, and nothing offers to.
-  assert.equal(manage.tagged("button").some(({ textContent }) => textContent === "Add someone"), false);
+  assert.equal(manage.classed("acts").find(({ textContent }) => textContent === "Add someone")?.hidden, true);
   assert.ok(manage.textContent.includes("This thread is between the two of you, and stays so."));
 
   // What two people's thread is called by is no title: it has none to send until someone writes one.
@@ -1323,7 +1323,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   // Whatever it is titled, it says under its title that it is two people's, and with whom.
   const kind = made.classed("with")[0] as Page;
   assert.deepEqual([kind.textContent, kind.getAttribute("class")], ["With @bob", "quiet with pair"]);
-  view.rename("Plans");
+  view.stands({ with: OTHER_PERSON, title: "Plans" });
   assert.deepEqual([heading.textContent, kind.textContent], ["Plans", "With @bob"]);
   view.end?.();
 });

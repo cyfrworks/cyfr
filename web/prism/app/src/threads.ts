@@ -156,6 +156,7 @@ export class Threads {
     if (gone) this.#shared.delete(thread);
     const shared = this.#shared.get(thread);
     if (shared) this.#shared.set(thread, { ...shared, ...is });
+    this.#own = this.#own.map((one) => (one.id === thread ? { ...one, ...is } : one));
     // One that is brought back is seen among those in use.
     if (is.archived === false) this.#turn(false);
     void this.read();
@@ -246,9 +247,10 @@ export class Threads {
         }
         if (whom !== undefined && kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          // One the two have already keeps what they titled it, and is put away where it was.
-          this.#shared.set(paired.thread, { archived: false, ...this.#shared.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
-          return open(paired.thread);
+          // One the two have already keeps what they titled it, and whether it is put away: the list says that.
+          this.#shared.set(paired.thread, { ...this.#shared.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
+          open(paired.thread);
+          return void this.read();
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: crew.value.trim() } : {}) });
         await this.read();

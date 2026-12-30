@@ -5,7 +5,7 @@
 
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
-import { type ThreadView, threadView } from "./thread-view.ts";
+import { type Stands, type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
 import { entries, entry } from "./entries.ts";
@@ -44,6 +44,8 @@ export function workspace(transport: Transport): void {
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
   let threadShown: ThreadView | undefined;
+  /** Which thread that is, once it has a name. */
+  let threadHere: string | undefined;
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, restarted }) {
@@ -109,7 +111,7 @@ export function workspace(transport: Transport): void {
   function go(place: Place, focus = false): void {
     shown?.end?.();
     today = undefined;
-    threadShown = undefined;
+    threadShown = threadHere = undefined;
     trouble.textContent = "";
     drawer(false);
     listed.hidden = place.page !== "thread";
@@ -127,7 +129,7 @@ export function workspace(transport: Transport): void {
   function view(place: Place): View {
     switch (place.page) {
       case "thread":
-        return (threadShown = thread(place.thread ?? threads.today, place.fresh));
+        return (threadShown = thread((threadHere = place.thread ?? threads.today), place.fresh));
       case "entries":
         return place.entry ? entry(ground, place.entry) : entries(ground);
       case "automation":
@@ -139,23 +141,25 @@ export function workspace(transport: Transport): void {
     }
   }
 
+  /** How `named` stands in the list, or nothing where the list does not say. */
+  function stands(named: string | undefined): Stands | undefined {
+    const [listed, sits] = [threads.listed(named), threads.shared(named)];
+    if (listed) return { listed, archived: listed.archived };
+    return sits?.kind && { kind: sits.kind, ...(sits.title !== undefined && { title: sits.title }), ...(sits.with !== undefined && { with: sits.with }), ...(sits.archived !== undefined && { archived: sits.archived }) };
+  }
+
   function thread(named: string | undefined, fresh?: true): ThreadView {
-    const [of, sits] = [threads.listed(named), threads.shared(named)];
     const made = threadView(
       ground,
       {
-        ...(of ? { listed: of } : {}),
+        ...stands(named),
         ...(fresh && { fresh }),
-        ...(sits?.title !== undefined && { title: sits.title }),
-        ...(sits?.with !== undefined && { with: sits.with }),
-        ...(sits?.kind !== undefined && { kind: sits.kind }),
-        archived: (of ?? sits)?.archived === true,
         known: () => void threads.read(),
         changed(change) {
           if (!named) return;
           threads.change(named, change);
           if (change.gone || change.archived) go({ page: "thread" });
-          else if (change.title !== undefined) made.rename(change.title);
+          else tells();
         },
       },
       named,
@@ -177,10 +181,17 @@ export function workspace(transport: Transport): void {
     return made;
   }
 
-  /** The list of threads was read: today's may be among them. */
+  /** The list of threads was read: today's may be among them, and the one that is open. */
   function known(): void {
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
+    tells();
+  }
+
+  /** Has the thread that is open say how the list has it. What the list does not say of it stays as it was. */
+  function tells(): void {
+    const now = stands(threadHere);
+    if (now) threadShown?.stands(now);
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */

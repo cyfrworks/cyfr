@@ -413,9 +413,44 @@ test("a second press while a thread is being brought back asks for nothing, and 
   back.click();
   await turns();
   assert.deepEqual([back.disabled, back.textContent], [true, "Bring back"]);
+  attic.archived = false;
   answered.resolve({ updated: { thread: SHARED } });
   await turns();
   assert.deepEqual([asked("shared_thread.update"), heading(), back.textContent, back.disabled], [[{ thread: SHARED, archived: false }], "Attic", "Put away", false]);
+});
+
+test("a thread that was opened before the list was read says its title and how it stands once it is, and keeps what somebody types as its title", async () => {
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const attic = { thread: SHARED, kind: "pair", title: "Attic", seated: 2, others: [bob], archived: true, aqua_listens: false };
+  const answers: Record<string, unknown> = {
+    "shared_thread.pair": { paired: { thread: SHARED } },
+    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false } },
+    "shared_thread.update": { updated: { thread: SHARED } },
+  };
+  for (const typed of [undefined, "Loft"]) {
+    const listed = later<unknown>();
+    const { body, press, heading, turns, asked } = await opened(1200, { ...answers, "shared_thread.list": listed.promise });
+    const folded = body.classed("new-thread")[0] as Page & { open: boolean };
+    folded.open = true;
+    folded.dispatch("toggle");
+    await turns();
+    const [kind, whom] = [folded.tagged("select")[0], folded.tagged("select").find((made) => made.getAttribute("aria-label") === "With whom")] as [Page, Page];
+    kind.value = "pair";
+    kind.dispatch("change");
+    whom.value = bob;
+    whom.dispatch("change");
+    await press("New thread", folded);
+    const manage = body.classed("manage")[0] as Page;
+    const title = manage.tagged("input")[0] as Page;
+    const button = () => manage.tagged("button").find(({ textContent }) => textContent === "Put away" || textContent === "Bring back") as Page;
+    // Whether it is put away is not known: nothing can be asked of that yet.
+    assert.deepEqual([heading(), title.value, button().disabled], ["@bob", "", true]);
+    if (typed !== undefined) title.value = typed;
+    listed.resolve({ threads: { threads: [attic], more: false } });
+    await turns();
+    assert.deepEqual([heading(), title.value, button().textContent, button().disabled], ["Attic", typed ?? "Attic", "Bring back", false]);
+    assert.deepEqual(asked("shared_thread.update"), []);
+  }
 });
 
 test("a shared thread that is open and not read yet is in the list with no part of its id, and is called by its title once it was read", async () => {
