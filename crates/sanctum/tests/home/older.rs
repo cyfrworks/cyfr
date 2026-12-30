@@ -159,7 +159,9 @@ async fn a_home_whose_owners_left_their_threads_ends_what_they_shared_there() {
 #[tokio::test]
 async fn a_home_with_a_closed_account_knows_that_all_there_was_came_before() {
     let (folder, clock) = (Folder::new(), clock());
-    opens(&folder, &clock, before(8, &[])).await;
+    let says = |it: &arca::Migration| it.sql.contains("ADD COLUMN closed_after");
+    let had = sanctum::DOMAIN.migrations.iter().position(says).unwrap();
+    opens(&folder, &clock, before(had, &[])).await;
     let people = "INSERT INTO sanctum_people VALUES
         ('gone', 'hers', 0, 'admitted', 1, '', 0, 2),
         ('late', 'his', 0, 'admitted', 1, '', 5, 2),
