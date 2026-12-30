@@ -139,7 +139,7 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [entry, revision, name, provider, destination]
+      required: [entry, revision, name, provider, destination, returns]
       properties:
         entry: { $ref: "#/$defs/EntryId" }
         revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
@@ -150,6 +150,7 @@ operations:
           type: array
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 255 }
+        returns: { $ref: "#/$defs/Returns" }
     answers:
       authorizing:
         type: object
@@ -326,6 +327,10 @@ $defs:
   # The same, and an account its person signed in to at a provider.
   EntryKind:
     { type: string, enum: [api_key, bundle, oauth, oauth_client, registry, chat, signing] }
+  # The host whose session asks for a grant, which its person comes back to
+  # from the provider's page: the home's page posts what they bring for a
+  # browser, and hands it to the app for a native one.
+  Returns: { type: string, enum: [browser, native] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
   # An entry in a list: where it goes by its hosts alone.

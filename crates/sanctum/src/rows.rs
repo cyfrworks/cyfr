@@ -395,6 +395,9 @@ pub(crate) struct AskedGrant {
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
+    /// The session that asked, which alone may bring what they come back
+    /// with.
+    pub(crate) session: SessionId,
 }
 
 /// What is known of a credential. Its secret is in its envelopes.

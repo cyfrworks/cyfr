@@ -8,6 +8,7 @@
 //! and a home is who decided.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -25,8 +26,8 @@ use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
-    Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
-    MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
+    Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, GrantCode,
+    Held, Job, MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
@@ -1766,17 +1767,6 @@ impl Kept for FakeKept {
         Box::pin(async { Ok(self.client.clone()) })
     }
 
-    fn attempt(&self, _of: EntryId, _state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
-        Box::pin(async {
-            Ok(Attempt {
-                client: self.client.clone(),
-                envelope: self.attempt.clone(),
-                redirect_uri: self.redirect_uri.clone(),
-                account: self.account.binding.clone(),
-            })
-        })
-    }
-
     fn renewal(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
         Box::pin(async {
             Ok(Renewal {
@@ -1866,6 +1856,32 @@ pub mod custody {
         custody.rewrap(generation, held, narrower).await
     }
 
+    fn answered(granted: Granted) -> (Answer, Option<Binding>) {
+        let answer = Answer::Granted {
+            envelope: granted.account.envelope,
+            expires_at: granted.expires_at,
+            scopes: granted.scopes,
+        };
+        (answer, Some(*granted.account.binding))
+    }
+
+    /// Trades `code` in the attempt that `kept` has. What comes of it is said
+    /// as `exchange` does.
+    pub async fn trade(
+        custody: &Custody,
+        kept: &FakeKept,
+        code: GrantCode,
+        address: SocketAddr,
+    ) -> Result<(Answer, Option<Binding>), Refusal> {
+        let attempt = Attempt {
+            client: kept.client.clone(),
+            envelope: kept.attempt.clone(),
+            redirect_uri: kept.redirect_uri.clone(),
+            account: kept.account.binding.clone(),
+        };
+        custody.trade(attempt, code, address).await.map(answered)
+    }
+
     /// What a step of a grant came to, as the teller answered it, beside the
     /// binding the account's tokens are now sealed for.
     pub async fn exchange(
@@ -1877,18 +1893,7 @@ pub mod custody {
             Exchanged::Begun(Begun { attempt, challenge }) => {
                 (Answer::Begun { attempt, challenge }, None)
             }
-            Exchanged::Granted(Granted {
-                account,
-                expires_at,
-                scopes,
-            }) => {
-                let answer = Answer::Granted {
-                    envelope: account.envelope,
-                    expires_at,
-                    scopes,
-                };
-                (answer, Some(*account.binding))
-            }
+            Exchanged::Granted(granted) => answered(granted),
         })
     }
 }

@@ -477,6 +477,7 @@ fn args(name: &str, of: &Things) -> Value {
                 members.remove(left_out);
             }
             members.insert("provider".to_owned(), json!("example"));
+            members.insert("returns".to_owned(), json!("browser"));
             asked
         }
         "vault.put" => entry(EntryId::mint(5, numbered(number)), format!("New {number}")),

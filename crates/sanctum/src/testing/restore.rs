@@ -306,6 +306,7 @@ fn things(
                 },
                 scopes: Vec::new(),
                 redirect_uri: format!("{HOME}/back"),
+                session: SessionId::mint(1, [1; 10]),
             },
             expires_at: 1 << 50,
         }),

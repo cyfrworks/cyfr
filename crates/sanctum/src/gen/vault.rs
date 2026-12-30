@@ -13,6 +13,7 @@ pub mod vault {
         pub entry: ::prima::EntryId,
         pub name: String,
         pub provider: String,
+        pub returns: Returns,
         pub revision: u64,
         #[serde(
             default,
@@ -773,6 +774,23 @@ pub mod vault {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Returns {
+        #[serde(rename = "browser")]
+        Browser,
+        #[serde(rename = "native")]
+        Native,
+    }
+    ::prima::name_only!(Returns);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Sealed {
