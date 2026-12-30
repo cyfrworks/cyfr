@@ -96,6 +96,17 @@ impl Home {
             tasks: tasks.clone(),
             ..parts
         };
+        Self::started_by(tasks, builds, parts, sanctum)
+    }
+
+    /// The same, where `parts` have who starts its tasks. `tasks` are those a
+    /// test awaits.
+    pub fn started_by(
+        tasks: Arc<Inline>,
+        builds: Arc<dyn BuildRunner>,
+        parts: Parts,
+        sanctum: impl FnOnce(Parts) -> Sanctum,
+    ) -> Self {
         let parts = parts.with_domains(&[compendium::DOMAIN, HEARD]);
         let sanctum = Arc::new(sanctum(parts));
         let quota = Arc::new(NoQuota);

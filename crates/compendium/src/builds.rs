@@ -996,8 +996,9 @@ async fn made(core: &Core, begun: &Begun) -> Result<Came, Refusal> {
             EntryKind::Scroll => Content::Scroll(files),
             _ => Content::Tincture(files),
         };
-        let version = Version::of(planned.manifest, content)?;
-        return Ok(Came::Version(Box::new(version), None, String::new()));
+        let version = core.computes(move || Version::of(planned.manifest, content));
+        let version = Box::new(version.await?);
+        return Ok(Came::Version(version, None, String::new()));
     }
     let mut libraries = Vec::new();
     for (embedded, blob, wit) in &begun.libraries {
@@ -1022,9 +1023,14 @@ async fn made(core: &Core, begun: &Begun) -> Result<Came, Refusal> {
         Err(why) => Ok(Came::Nothing(why.word().to_owned(), String::new())),
         Ok(output) => {
             let (toolchain, log) = (output.toolchain, output.log.clone());
-            let content = content(entry.kind, files, output, &row.libraries);
-            match content.and_then(|content| Version::of(planned.manifest, content)) {
+            let (kind, libraries) = (entry.kind, row.libraries.clone());
+            let checked = core.computes(move || {
+                let content = content(kind, files, output, &libraries)?;
+                Version::of(planned.manifest, content)
+            });
+            match checked.await {
                 Ok(version) => Ok(Came::Version(Box::new(version), toolchain, log)),
+                Err(why) if why.class == Class::Unavailable => Err(why),
                 Err(why) => Ok(Came::Nothing(why.reason.as_str().to_owned(), log)),
             }
         }

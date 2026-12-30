@@ -504,27 +504,37 @@ pub(crate) async fn pull(
     let version = match image.reagent {
         None if entry.kind == EntryKind::Scroll => {
             let packed = client.part(image.content, SCROLL_BOUNDS.archive()).await?;
-            let files = bundle::unpack(&packed, SCROLL_BOUNDS.archive())?;
-            let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
-            Version::of(manifest, content)?
+            let checks = move || {
+                let files = bundle::unpack(&packed, SCROLL_BOUNDS.archive())?;
+                let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
+                Version::of(manifest, content)
+            };
+            core.computes(checks).await?
         }
         None => {
             let most = TINCTURE_BOUNDS.archive();
             let packed = client.part(image.content, TINCTURE_BOUNDS.bytes).await?;
-            let files = bundle::unpack(&packed, most)?;
-            let content = Content::Tincture(tincture_files(&files)?);
-            Version::of(manifest, content)?
+            let checks = move || {
+                let files = bundle::unpack(&packed, most)?;
+                let content = Content::Tincture(tincture_files(&files)?);
+                Version::of(manifest, content)
+            };
+            core.computes(checks).await?
         }
         Some((functions, wit)) => {
             let functions = client.part(functions, MAX_FUNCTIONS_BYTES).await?;
             let wit = client.part(wit, WIT_BOUNDS.bytes).await?;
-            let wit = bundle::read(&bundle::unpack(&wit, WIT_BOUNDS.archive())?, WIT_BOUNDS)?;
             let component = client.part(image.content, MAX_REAGENT_BYTES).await?;
-            let version = Version::of(manifest, Content::Reagent { component, wit })?;
-            // What its publisher says it does is what its bytes do.
-            let made = version.functions.as_ref().ok_or(CORRUPT)?;
-            component::same_functions(&functions, made)?;
-            version
+            let checks = move || {
+                let wit = bundle::unpack(&wit, WIT_BOUNDS.archive())?;
+                let wit = bundle::read(&wit, WIT_BOUNDS)?;
+                let version = Version::of(manifest, Content::Reagent { component, wit })?;
+                // What its publisher says it does is what its bytes do.
+                let made = version.functions.as_ref().ok_or(CORRUPT)?;
+                component::same_functions(&functions, made)?;
+                Ok(version)
+            };
+            core.computes(checks).await?
         }
     };
     let provenance = Provenance::Pulled {
@@ -643,7 +653,8 @@ pub(crate) async fn publish(
         return Err(NOT_YOURS);
     }
     let place = place(core, &op, &entry, op.args().registry.clone()).await?;
-    let Release { parts, image } = release(&held, core.bytes(&blob).await?)?;
+    let released = core.opens(&blob, move |artifact| release(&held, artifact));
+    let Release { parts, image } = released.await?;
     let digest = Digest::of(&image);
     let registry = place.address.to_string();
     if op.args().public != Some(true) {

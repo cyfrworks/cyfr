@@ -333,7 +333,7 @@ async fn inspect(
             let digest = archive.digest.to_string();
             let wanted = path.clone();
             let read = core.opens(&archive, move |archive| {
-                let bytes = bundle::file(archive, SCROLL_BOUNDS, &wanted)?;
+                let bytes = bundle::file(&archive, SCROLL_BOUNDS, &wanted)?;
                 content(&bytes.ok_or(CORRUPT)?, from)
             });
             let (content, next) = read.await?;
