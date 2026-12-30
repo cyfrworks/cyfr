@@ -598,6 +598,22 @@ test("no two choices read alike, whatever people and threads are called and when
   assert.equal(kernel.asked("file.offers").length, 1);
 });
 
+test("a choice keeps apart from others however any of them is called, a number of the picker's own among them", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  const made = picker("Thread", choices, { optional: true }).element as unknown as Page;
+  const shows = () => made.tagged("option").map((option) => option.textContent);
+  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"]];
+  await choices.offer(Promise.resolve(listed));
+  const words = shows();
+  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim())).size], [7, 7]);
+  // Each is called the same whatever order they come in.
+  const called = Object.fromEntries(listed.map(([of], nth) => [of, words[nth + 1]]));
+  await choices.offer(Promise.resolve([...listed].reverse()));
+  assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
+  assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
+});
+
 test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {
   let come: (answer: unknown) => void = () => {};
   const { ground: on, kernel } = await ground({

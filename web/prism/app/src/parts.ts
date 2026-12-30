@@ -58,14 +58,29 @@ type Filled = Record<string, any>;
 /** One of the things to choose from: the value that is sent for it, and what it is called. */
 export type Choice = [value: string, words: string];
 
-/** `choices`, of which no two read alike: what still does is numbered, in an order that does not change with the list's. */
+/** What a picker says of itself where a choice stands: none of its choices reads as one of these. */
+const SAYS = { none: "None", choose: "Choose one", unfound: "None is called that", gone: "Not in this list any more" };
+/** `choices` as they are shown, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
 function apart(choices: readonly Choice[]): readonly Choice[] {
+  // A browser shows any space in an option as one.
+  const read = choices.map(([of, words]): Choice => [of, words.trim().replace(/\s+/g, " ")]);
   const alike = new Map<string, string[]>();
-  for (const [of, words] of choices) alike.set(words, [...(alike.get(words) ?? []), of].sort());
-  return choices.map(([of, words]) => {
-    const all = alike.get(words) ?? [];
-    return all.length > 1 ? [of, `${words} (${all.indexOf(of) + 1} of ${all.length})`] : [of, words];
-  });
+  for (const [of, words] of read) alike.set(words, [...(alike.get(words) ?? []), of].sort());
+  const own = new Set<string>(Object.values(SAYS));
+  /** Every label there is: a number is given only where nobody else is called just that. */
+  const taken = new Set([...own, ...alike.keys()]);
+  const shown = new Map<string, string>();
+  for (const [words, all] of [...alike].sort(([one], [other]) => (one < other ? -1 : 1))) {
+    if (all.length === 1 && !own.has(words)) continue;
+    all.forEach((of, nth) => {
+      const numbered = `${words} (${nth + 1} of ${all.length})`;
+      let label = numbered;
+      for (let more = 2; taken.has(label); more++) label = `${numbered} (${more})`;
+      taken.add(label);
+      shown.set(of, label);
+    });
+  }
+  return read.map(([of, words]) => [of, shown.get(of) ?? words]);
 }
 
 /** What a person of this page can choose from, for every picker that is given it. The page hands it over as it reads it. A choice is of the list it was made from: another list, and none is made yet. */
@@ -534,8 +549,8 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     const isListed = now.some(([of]) => of === value);
     const asked = now.length > MANY ? find.value.trim().toLowerCase() : "";
     const found = now.filter(([of, words]) => of === value || words.toLowerCase().includes(asked));
-    const nothing = says || (found.length === 0 ? "None is called that" : optional ? "None" : "Choose one");
-    const began: Choice[] = value !== "" && !isListed ? [[value, known ? "Not in this list any more" : says]] : [];
+    const nothing = says || (found.length === 0 ? SAYS.unfound : optional ? SAYS.none : SAYS.choose);
+    const began: Choice[] = value !== "" && !isListed ? [[value, known ? SAYS.gone : says]] : [];
     select.replaceChildren(...[["", nothing] as Choice, ...began, ...found].map(([of, words]) => el("option", { value: of }, words)));
     select.value = value;
     const isMany = now.length > MANY;
