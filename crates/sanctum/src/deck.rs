@@ -1337,6 +1337,7 @@ fn named(
             on,
             entry,
             registry,
+            sends_to,
         } => {
             let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
             let address = registry.as_ref().map(|it| it.address.as_str());
@@ -1359,14 +1360,27 @@ fn named(
             // Another credential is another answer's, also one that is kept
             // for the same registry.
             let credential = registry.as_ref().map(|it| it.credential);
-            let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
+            let said = (on, address, credential);
+            let said = if sends_to.is_empty() {
+                serde_json::to_string(&said)
+            } else {
+                serde_json::to_string(&(said, sends_to))
+            };
+            let said = said.map_err(|_| UNSHOWN)?;
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
+            let to = match &sends_to[..] {
+                [] => String::new(),
+                places => format!(
+                    ", sending to {}",
+                    shortened(&places.join(", "), MAX_VALUE_CHARS)
+                ),
+            };
             let said = Digest::of(said.as_bytes());
             let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
                 line: format!("operation:{operation}:{said}:{}", entry.unwrap_or_default()),
                 offer,
-                about: vec![format!("{}: {on}{at}", decl.title)],
+                about: vec![format!("{}: {on}{at}{to}", decl.title)],
             }])
         }
     }
@@ -1833,6 +1847,7 @@ fn shown(
             on,
             entry: _,
             registry,
+            sends_to: _,
         } => {
             let decl = asked_about(catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
             // What it is done to is called what its catalog file calls it.

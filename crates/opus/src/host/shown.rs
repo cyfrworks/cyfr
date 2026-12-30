@@ -120,9 +120,11 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             on,
             entry: _,
             registry,
+            sends_to,
         } => {
             let registry = registry.iter().map(|it| it.address.clone());
-            std::iter::once(on.clone()).chain(registry).collect()
+            let said = std::iter::once(on.clone()).chain(registry);
+            said.chain(sends_to.iter().cloned()).collect()
         }
         // Who reads it is not its words, which are its facts.
         LineKind::Aloud { widening: _ } => Vec::new(),

@@ -875,23 +875,35 @@ const fn table(name: &'static str, scope: TableScope) -> Table {
 }
 
 /// Compendium's domain as the first migration leaves a home, with `more`
-/// statements beside those of what is there no longer.
+/// statements beside those of what is there no longer. Without any it has none
+/// of the tables that a later migration makes.
 fn first(more: &[arca::Statement]) -> DomainSpec {
     let now = compendium::DOMAIN;
+    let is_there = |table: &&Table| !more.is_empty() || table.name != LATER_TABLE.0;
+    let tables: Vec<Table> = now.tables.iter().filter(is_there).cloned().collect();
     DomainSpec {
         migrations: First::MIGRATIONS,
-        tables: [now.tables, First::TABLES].concat().leak(),
+        tables: [&tables[..], First::TABLES].concat().leak(),
         blobs: [now.blobs, First::BLOBS].concat().leak(),
         statements: [more, First::ALL].concat().leak(),
         ..now
     }
 }
 
+/// The table that a later migration makes, and what is in it.
+const LATER_TABLE: (&str, &str) = (
+    "compendium_changes",
+    "athanor_id TEXT NOT NULL, entry TEXT NOT NULL, changes TEXT NOT NULL,
+     source_scopes TEXT NOT NULL, PRIMARY KEY (athanor_id, entry)",
+);
+
+/// The column that a later migration takes from a table of the first.
+const GONE: (&str, &str) = ("compendium_activations", "changes");
+
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
-const LATER: [(&str, &str); 3] = [
+const LATER: [(&str, &str); 2] = [
     ("compendium_versions", "scroll_files TEXT"),
-    ("compendium_entries", "changes TEXT"),
     ("compendium_entries", "activation_revision INTEGER"),
 ];
 
@@ -913,7 +925,7 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     };
     let shipped = ships(&["r:local.a:1.0.0", "t:local.c:1.0.0"]);
     // Its rows are written by the statements there are now, for which it has
-    // the later columns until it is closed.
+    // the later columns and table, and none that is gone, until it is closed.
     let now = compendium::DOMAIN.statements;
     place.opens_with(first(&[]), &[]).closes().await;
     for (table, column) in LATER {
@@ -922,6 +934,12 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
             &format!("ALTER TABLE {table} ADD COLUMN {column}"),
         );
     }
+    let ((table, columns), (of, gone)) = (LATER_TABLE, GONE);
+    by_hand(
+        &place.0,
+        &format!("CREATE TABLE {table} ({columns}) STRICT"),
+    );
+    by_hand(&place.0, &format!("ALTER TABLE {of} DROP COLUMN {gone}"));
     let open = place.opens_with(first(now), &shipped);
     let alice = open.alice().await;
     assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
@@ -973,6 +991,15 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
             &format!("ALTER TABLE {table} DROP COLUMN {named}"),
         );
     }
+    by_hand(&place.0, &format!("DROP TABLE {table}"));
+    by_hand(
+        &place.0,
+        &format!("ALTER TABLE {of} ADD COLUMN {gone} TEXT"),
+    );
+    // What was changed of an entry's defaults is kept.
+    let changes = r#"{"days":5}"#;
+    let changed = format!("UPDATE {of} SET {gone} = '{changes}' WHERE entry = 'r:local.a'");
+    by_hand(&place.0, &changed);
 
     let (open, _) = place.followed(&shipped).await;
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
@@ -982,4 +1009,6 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     open.closes().await;
     assert_eq!(there(), 0);
     assert_eq!(place.written(), entries);
+    let kept = format!("SELECT count(*) FROM {table} WHERE changes = '{changes}'");
+    assert_eq!(place.count(&kept), 1);
 }

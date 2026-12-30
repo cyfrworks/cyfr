@@ -5,10 +5,11 @@
 
 use opus::ops::{RunGet, RunGetAnswer, RunHandlers};
 use prima::locus::authority::Authority;
+use prima::{ScopeId, SharedThreadId};
 use sanctum::RawCall;
 use serde_json::value::to_raw_value;
 
-use super::children::{CHILD, PARENT, asks_for, family};
+use super::children::{CHILD, PARENT, asks_for, child, family};
 use super::*;
 
 const ASKS: &str = "r:local.asks";
@@ -139,6 +140,104 @@ async fn a_changed_address_that_no_credential_is_for_is_named() {
     }
     assert_eq!(said, [false, true]);
     assert!(home.custody.asked().is_empty());
+}
+
+/// Nor is it named to whoever lacks a credential that goes there anyway.
+#[tokio::test]
+async fn a_need_that_goes_there_by_itself_blames_no_change() {
+    let reason = prima::Reason::new("no_credential_fits");
+    let why = prima::Refusal::new(Class::NotFound, reason, "No credential fits.");
+    let (home, mut worker) = home(vec![LineAnswer::Refuse(why)], FakeCustody::default()).await;
+    let mut asks = addressed();
+    asks["caps"]["egress"]["domains"] = json!(["*"]);
+    asks["needs"]["key"]["hosts"] = json!(["example.com"]);
+    asks["needs"]["other"] = addressed()["needs"]["key"].clone();
+    home.holds_reagent("asks", asks).await;
+    home.changes(
+        "r:local.asks:1.0.0",
+        json!({ "at": "https://example.com/v1" }),
+    )
+    .await;
+    let (_, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+    let refused = runner
+        .call(Callback::AttachedFetch, &asking(1, CALL_ONE, "example.com"))
+        .await;
+    let (_, fields) = refused.refused();
+    assert!(fields.contains("No credential fits.\""), "{fields}");
+}
+
+/// A run is of the build it began with. Its name may be another's by the time
+/// it calls, though its version and its manifest read the same.
+#[tokio::test]
+async fn a_run_goes_on_with_nothing_made_since_by_the_same_name() {
+    let of = |at: &str| {
+        let mut asks = addressed();
+        asks["defaults"]["at"] = json!(at);
+        asks
+    };
+    let (ships, other) = ("https://api.openai.com/v1", "https://example.com/v1");
+    for (says, bytes) in [
+        (of(other), b"\0asm\x0d\0\x01\0".to_vec()),
+        (of(ships), OTHER_BYTES.to_vec()),
+    ] {
+        let (home, mut worker) = family(vec![LineAnswer::Allow]).await;
+        home.holds_reagent("asks", of(ships)).await;
+        home.holds_reagent(
+            "asker",
+            json!({ "dependencies": { "static": ["r:local.asks:1.0.0"] } }),
+        )
+        .await;
+        let (_, _, mut above) = attached(&home, &mut worker, "r:local.asker", "api#go").await;
+        let asks = asks_for("ck_1", "r:local.asks:1.0.0");
+        let admitted = above.call(Callback::AdmitChild, &asks).await.ok();
+        let (_, mut below) = above.child(&admitted);
+        let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+
+        home.makes_anew("asks", says, &bytes).await;
+        let again = above.call(Callback::AdmitChild, &asks).await;
+        assert_eq!(again.refused().0, "unavailable");
+        for (runner, call) in [(&mut runner, CALL_ONE), (&mut below, CALL_TWO)] {
+            for host in ["api.openai.com", "example.com"] {
+                let sent = runner
+                    .call(Callback::AttachedFetch, &asking(1, call, host))
+                    .await;
+                assert_eq!(sent.refused().0, "unavailable", "{host}");
+            }
+        }
+        assert!(home.custody.asked().is_empty());
+        // One that begins by now begins with what is there.
+        assert!(home.run(run).await.is_some());
+        attached(&home, &mut worker, ASKS, "api#go").await;
+    }
+}
+
+/// A component with a custom section of no name, which does nothing either.
+const OTHER_BYTES: &[u8] = b"\0asm\x0d\0\x01\0\0\x01\0";
+
+/// Whoever starts with a default that was written from what others said has
+/// read that, and so has all that it starts, and whoever is told of it later.
+#[tokio::test]
+async fn a_run_has_read_what_its_defaults_were_written_from() {
+    let (home, mut worker) = family(vec![]).await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let own = ScopeId::Athanor(home.athanor);
+    home.changed_from(CHILD, json!({ "n": 2 }), &[own, shared])
+        .await;
+    let has_read = async |run| home.run(run).await.unwrap().read_scopes.contains(&shared);
+
+    let root = home.start(CHILD, "api#go", json!({})).await;
+    worker.started.recv().await.unwrap();
+    assert!(has_read(root).await);
+    let (parent, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    assert!(!has_read(parent).await);
+    let (child, _, _) = child(&mut runner, "ck_1", CHILD).await;
+    assert!(has_read(child).await);
+
+    // It is so of these for good, and of none that begins without it.
+    home.changes(CHILD, json!({})).await;
+    assert!(has_read(root).await && has_read(child).await);
+    let after = home.start(CHILD, "api#go", json!({})).await;
+    assert!(!has_read(after).await);
 }
 
 /// What was changed is of whichever version runs. One that cannot be so is not

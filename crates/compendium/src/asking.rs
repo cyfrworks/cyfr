@@ -53,6 +53,7 @@ pub(crate) fn about(
             on,
             entry: Some(entry),
             registry,
+            sends_to: Vec::new(),
         },
         facts,
     })

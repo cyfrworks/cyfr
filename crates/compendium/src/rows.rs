@@ -9,7 +9,7 @@ use arca::{
     Value,
 };
 use prima::digest::Digest;
-use prima::{Class, EntryRef, Reason, Refusal, Revision};
+use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
 
 use crate::activation::{Active, Follows};
 use crate::events::{
@@ -18,9 +18,9 @@ use crate::events::{
 use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
 use crate::tables::{
-    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED, ADD_VERSION,
-    CompendiumTables, DIGESTS, DROP_ACTIVATION, ENTRIES, ENTRY, SEEDED, SET_ACTIVATION, SET_ASIDE,
-    SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
+    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_CHANGES, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED,
+    ADD_VERSION, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES, ENTRIES, ENTRY, SEEDED,
+    SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version, wit_text};
 
@@ -422,14 +422,36 @@ pub(crate) fn text_or_null(text: Option<&str>) -> Value<'_> {
 
 /// The version of an entry that runs, with what its person changed of its
 /// defaults.
+#[derive(Clone)]
 pub(crate) struct Activated {
     pub(crate) active: Active,
-    pub(crate) changes: Option<String>,
+    pub(crate) changes: Option<Changes>,
+}
+
+/// What was changed of an entry's defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Changes {
+    /// As RFC 8785 writes it.
+    pub(crate) text: String,
+    /// What it was written from: every scope that a turn which wrote it had
+    /// read, and none for what its person wrote.
+    pub(crate) sources: ScopeSet,
+}
+
+impl Changes {
+    fn read(row: &Row<'_>) -> Result<Option<Self>, StoreError> {
+        let Some(text) = row.maybe("changes")? else {
+            return Ok(None);
+        };
+        let sources = serde_json::from_str(row.text("source_scopes")?);
+        let sources = sources.map_err(|_| CORRUPT)?;
+        Ok(Some(Self { text, sources }))
+    }
 }
 
 impl Record for Activated {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let changes = row.maybe("changes")?;
+        let changes = Changes::read(row)?;
         Ok(Self {
             active: Active {
                 version: row.text("version")?.to_owned(),
@@ -455,14 +477,14 @@ pub(crate) fn activated(
 /// defaults.
 pub(crate) struct Last {
     pub(crate) revision: Revision,
-    pub(crate) changes: Option<String>,
+    pub(crate) changes: Option<Changes>,
 }
 
 impl Record for Last {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             revision: Revision(row.count("activation_revision")?),
-            changes: row.maybe("changes")?,
+            changes: Changes::read(row)?,
         })
     }
 }
@@ -503,16 +525,47 @@ pub(crate) fn deactivate(
         entry: entry.unversioned(),
         manifest: ran.ok_or(CORRUPT)?.manifest,
     };
-    let changes = ("changes", text_or_null(before.changes.as_deref()));
     let revision = before.active.revision;
     let stood = ("activation_revision", Value::Integer(number(revision.0)?));
-    rows.run(SETS_ASIDE, [at, changes, stood])?;
+    rows.run(SETS_ASIDE, [at, stood])?;
     rows.run(DROP_ACTIVATION, [at])?;
     owe(rows, ENTRY_DEACTIVATED, &name, revision, &deactivated)
 }
 
+/// Has what was changed of the defaults of `entry` be `next`, where it is
+/// `stood` until now, whichever version runs.
+pub(crate) fn change(
+    rows: &impl ScopedTx,
+    entry: &EntryRef,
+    stood: Option<&Changes>,
+    next: Option<&Changes>,
+) -> Result<(), Refusal> {
+    let name = entry.unversioned().to_string();
+    let at = ("entry", Value::Text(&name));
+    let Some(next) = next else {
+        rows.run(DROP_CHANGES, [at])?;
+        return Ok(());
+    };
+    if stood != Some(next) {
+        let sources = serde_json::to_string(&next.sources).map_err(|_| CORRUPT)?;
+        let row = [
+            at,
+            ("changes", Value::Text(&next.text)),
+            ("source_scopes", Value::Text(&sources)),
+        ];
+        let change = if stood.is_some() {
+            SET_CHANGES
+        } else {
+            ADD_CHANGES
+        };
+        rows.run(change, row)?;
+    }
+    Ok(())
+}
+
 /// Has `version`, which `rows` hold, run as `next` says, in place of
-/// `before`. Whoever answered for another version is owed word of it.
+/// `before`. Whoever answered for another version is owed word of it. What was
+/// changed of the defaults stays as it is (`change`).
 pub(crate) fn activate(
     rows: &impl ScopedTx,
     version: &Manifest,
@@ -524,7 +577,6 @@ pub(crate) fn activate(
         ("entry", Value::Text(&name)),
         ("version", Value::Text(&next.active.version)),
         ("follows", Value::Text(next.active.follows.word())),
-        ("changes", text_or_null(next.changes.as_deref())),
         ("revision", Value::Integer(number(next.active.revision.0)?)),
     ];
     let change = if before.is_some() {

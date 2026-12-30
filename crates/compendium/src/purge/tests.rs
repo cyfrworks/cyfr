@@ -159,7 +159,6 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                     ("entry", Value::Text(&entry)),
                     ("version", Value::Text(named.version().unwrap())),
                     ("follows", Value::Text("release")),
-                    ("changes", Value::Null),
                     ("revision", Value::Integer(1)),
                 ];
                 rows.run(ADD_ACTIVATION, runs)?;

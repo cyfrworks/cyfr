@@ -22,7 +22,10 @@ use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::op::TurnApproval;
 use prima::teller::{CredentialKind, Job};
-use prima::{CardId, Catalog, EntryId, GateRejection, Generation, Refusal, Seq, TurnId};
+use prima::{
+    CardId, Catalog, EntryId, GateRejection, Generation, Refusal, ScopeId, ScopeSet, Seq,
+    SharedThreadId, TurnId,
+};
 use sanctum::ops::{
     SystemAnswers, SystemCards, SystemForget, SystemHandlers, SystemSettle, system,
 };
@@ -48,6 +51,14 @@ impl ExecutionFences for Fences {
             Execution::Run { .. } => compendium::ports::Fences.holds(rows, execution),
             Execution::Turn { .. } => self.0.holds(rows, execution),
         }
+    }
+
+    fn read_scopes(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        self.0.read_scopes(rows, execution)
     }
 }
 
@@ -109,6 +120,9 @@ struct Turned {
     me: Caller,
     turn: Caller,
     custody: FakeCustody,
+    /// The step the turn is at.
+    open: testing::Fences,
+    step: Execution,
 }
 
 impl Turned {
@@ -127,11 +141,14 @@ impl Turned {
         let caller = person(me());
         testing::known(&home.sanctum, &[&caller]).await;
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
-        open.open(me(), Execution::Turn { turn, fence });
+        let step = Execution::Turn { turn, fence };
+        open.open(me(), step);
         let turned = Self {
             me: caller,
             turn: Caller::Turn(TurnClaim::new(turn, fence, me(), None)),
             custody,
+            open,
+            step,
             clock,
             home,
         };
@@ -222,6 +239,30 @@ impl Turned {
         args: Value,
         key: String,
     ) -> Result<Value, Refusal> {
+        let answered = self.answers(who, named, args, key).await?;
+        Ok(serde_json::from_str(answered.get()).unwrap())
+    }
+
+    /// Their turn has read `scope` too.
+    fn has_read(&self, scope: ScopeId) {
+        let read = ScopeSet::from_iter([scope]);
+        self.open.reads(me(), self.step, &read);
+    }
+
+    /// What their turn has read by being answered.
+    async fn reads(&self, named: &str, args: &Value) -> ScopeSet {
+        let key = "reads".to_owned();
+        let answered = self.answers(&self.turn, named, args.clone(), key).await;
+        answered.unwrap().read
+    }
+
+    async fn answers(
+        &self,
+        who: &Caller,
+        named: &str,
+        args: Value,
+        key: String,
+    ) -> Result<sanctum::Answered, Refusal> {
         let raw = RawCall {
             idem: Some(key),
             ..RawCall::new(to_raw_value(&args).unwrap().into())
@@ -260,8 +301,7 @@ impl Turned {
             "source.write" => answer!(SourceWrite, SourceHandlers::write),
             _ => panic!("{named} is called by no test"),
         };
-        let answered = answered.map_err(|why: GateRejection| why.refusal().clone())?;
-        Ok(serde_json::from_str(answered.get()).unwrap())
+        answered.map_err(|why: GateRejection| why.refusal().clone())
     }
 
     /// Its person does it themselves, whom nobody asks.
@@ -911,70 +951,271 @@ async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
     assert_eq!(of("Not shown").len(), 4);
 }
 
-/// Where an entry sends requests is its person's to say, and a turn that
-/// would have it send them to another host than now says so on its card,
-/// whichever of the version and the defaults makes it so.
-#[tokio::test]
-async fn a_card_says_which_other_host_an_entry_would_send_to() {
-    let home = Turned::new().await;
-    let addressed = |at: &str, host: &str| {
-        json!({
-            "caps": { "egress": { "domains": [host] } },
-            "needs": { "key": {
-                "type": "api_key:a", "reason": "r", "hosts": [host],
-                "attach": { "in": "header", "name": "Authorization", "template": "{value}" },
-            } },
-            "defaults": { "at": at },
-        })
-    };
-    // The first version names its one host itself, and offers what it does
-    // not use.
-    for (version, more) in [
-        ("1.0.0", addressed("https://a.example", "a.example")),
-        ("1.1.0", addressed("https://a.example", "{at}")),
-        ("1.2.0", addressed("https://b.example", "{at}")),
-    ] {
+/// What `r:local.sends` says at a version that sends a key to `hosts`, and
+/// leaves its person the default `name`, `at` as it ships.
+fn sending(hosts: &[&str], name: &str, at: &str) -> Value {
+    json!({
+        "caps": { "egress": { "domains": hosts } },
+        "needs": { "key": {
+            "type": "api_key:a", "reason": "r", "hosts": hosts,
+            "attach": { "in": "header", "name": "Authorization", "template": "{value}" },
+        } },
+        "defaults": { name: at },
+    })
+}
+
+impl Turned {
+    async fn ships_sending(&self, version: &str, says: &Value) {
         let named = entry(&format!("r:local.sends:{version}"));
-        let more = more.to_string();
-        let more = format!(",{}", &more[1..more.len() - 1]);
+        let says = says.to_string();
+        let more = format!(",{}", &says[1..says.len() - 1]);
         let shipped = Shipped::read(&release("sends", "sends", version, &more), &named).unwrap();
-        let filled = home.home.fill(athanor_of(me()), &[shipped]).await;
+        let filled = self.home.fill(athanor_of(me()), &[shipped]).await;
         filled.unwrap();
     }
-    let sends = |version: &str, at: Option<&str>| {
-        let entry = format!("r:local.sends:{version}");
-        match at {
-            Some("") => json!({ "entry": entry, "changes": {} }),
-            Some(at) => json!({ "entry": entry, "changes": { "at": at } }),
-            None => json!({ "entry": entry }),
-        }
-    };
-    home.does("entry.activate", sends("1.0.0", Some("https://gw.example")))
-        .await;
-    let key = "Goes there only if you allowed it for that host";
-    let steps = [
-        // What was changed while it did nothing does something from now on.
-        (sends("1.1.0", None), Some(("gw.example", "a.example"))),
-        // Another path of the host it sends to is no other host.
-        (sends("1.1.0", Some("https://gw.example/v1")), None),
-        (sends("1.2.0", None), None),
-        // So is going back.
-        (sends("1.2.0", Some("")), Some(("b.example", "gw.example"))),
-        (sends("1.1.0", None), Some(("a.example", "b.example"))),
-    ];
-    for (args, elsewhere) in steps {
-        let card = home.asked("entry.activate", &args).await;
-        let (_, _, facts) = home.shown(card).await;
-        let of = |label: &str| {
-            let fact = facts.iter().find(|(it, _)| it == label);
-            fact.map(|(_, value)| value.as_str())
+
+    /// What a card says of where its entry would send: the new places, those
+    /// it has no more, and whether a key goes with it.
+    async fn says_of_places(&self, card: CardId) -> (Vec<String>, Vec<String>, bool) {
+        let (_, _, facts) = self.shown(card).await;
+        let of = |labels: &[&str]| {
+            let named = facts.iter().filter(|(it, _)| labels.contains(&it.as_str()));
+            named.map(|(_, value)| value.clone()).collect::<Vec<_>>()
         };
-        let shown = of("Sends requests to?").zip(of("Instead of?"));
-        assert_eq!(shown, elsewhere, "{args}");
-        assert_eq!(of("Your key"), elsewhere.map(|_| key), "{args}");
-        home.says(card, "allow_once").await.unwrap();
-        home.goes("entry.activate", &args).await;
+        (
+            of(&["Sends requests to?"]),
+            of(&["Instead of?", "No longer sends to?"]),
+            !of(&["Your key"]).is_empty(),
+        )
     }
+}
+
+fn sends(version: &str, at: Option<Value>) -> Value {
+    let entry = format!("r:local.sends:{version}");
+    match at {
+        Some(changes) => json!({ "entry": entry, "changes": changes }),
+        None => json!({ "entry": entry }),
+    }
+}
+
+/// A turn that would have an entry send somewhere else than now says so on its
+/// card, whichever of the version and the defaults makes it so, and however
+/// each of the two versions names the place.
+#[tokio::test]
+async fn a_card_says_every_other_place_an_entry_would_send_to() {
+    const A: &str = "https://a.example";
+    const B: &str = "https://b.example";
+    const GW: &str = "https://gw.example/x";
+    let versions = [
+        ("1.0.0", sending(&["a.example"], "at", A)),
+        ("1.1.0", sending(&["{at}"], "at", A)),
+        ("1.2.0", sending(&["{at}"], "at", B)),
+        ("1.3.0", sending(&["{to}"], "to", B)),
+        ("1.4.0", sending(&["c.example"], "at", A)),
+        ("1.5.0", sending(&["{at}", "c.example"], "at", A)),
+    ];
+    let at = |at: &str| Some(json!({ "at": at }));
+    let (to, none) = (Some(json!({ "to": GW })), Some(json!({})));
+    let cases = [
+        // A host by its name, and the same as an address, as each ships.
+        (sends("1.0.0", None), sends("1.1.0", None), vec![], vec![]),
+        (sends("1.1.0", None), sends("1.0.0", None), vec![], vec![]),
+        // A host by its name, and an address of another.
+        (
+            sends("1.0.0", None),
+            sends("1.2.0", None),
+            vec![B],
+            vec!["a.example"],
+        ),
+        (
+            sends("1.2.0", None),
+            sends("1.0.0", None),
+            vec!["a.example"],
+            vec![B],
+        ),
+        (
+            sends("1.0.0", None),
+            sends("1.4.0", None),
+            vec!["c.example"],
+            vec!["a.example"],
+        ),
+        // What was changed while it did nothing does something from then on.
+        (
+            sends("1.0.0", at(GW)),
+            sends("1.1.0", None),
+            vec![GW],
+            vec!["a.example"],
+        ),
+        (
+            sends("1.1.0", at(GW)),
+            sends("1.0.0", None),
+            vec!["a.example"],
+            vec![GW],
+        ),
+        // A default of another name.
+        (sends("1.2.0", None), sends("1.3.0", None), vec![], vec![]),
+        (sends("1.1.0", None), sends("1.3.0", to), vec![GW], vec![A]),
+        (
+            sends("1.1.0", at(GW)),
+            sends("1.3.0", none.clone()),
+            vec![B],
+            vec![GW],
+        ),
+        // The same default, which another version ships elsewhere.
+        (sends("1.1.0", None), sends("1.2.0", None), vec![B], vec![A]),
+        (sends("1.1.0", at(GW)), sends("1.2.0", None), vec![], vec![]),
+        // Another path of one host may be somebody else's, also where the
+        // version before it named the host.
+        (
+            sends("1.1.0", at(GW)),
+            sends("1.1.0", at("https://gw.example/y")),
+            vec!["https://gw.example/y"],
+            vec![GW],
+        ),
+        (
+            sends("1.0.0", None),
+            sends("1.1.0", at("https://a.example/y")),
+            vec!["https://a.example/y"],
+            vec!["a.example"],
+        ),
+        (
+            sends("1.1.0", at(GW)),
+            sends("1.1.0", none),
+            vec![A],
+            vec![GW],
+        ),
+        // One more place, and one fewer.
+        (
+            sends("1.1.0", None),
+            sends("1.5.0", None),
+            vec!["c.example"],
+            vec![],
+        ),
+        (
+            sends("1.5.0", None),
+            sends("1.1.0", None),
+            vec![],
+            vec!["c.example"],
+        ),
+    ];
+    let home = Turned::new().await;
+    for (version, says) in &versions {
+        home.ships_sending(version, says).await;
+    }
+    for (first, next, to, from) in cases {
+        home.does("entry.activate", first.clone()).await;
+        let card = home.asked("entry.activate", &next).await;
+        let of = (to.clone(), from, !to.is_empty());
+        let of = (
+            of.0.iter().map(|it| (*it).to_owned()).collect(),
+            of.1.iter().map(|it| (*it).to_owned()).collect(),
+            of.2,
+        );
+        assert_eq!(home.says_of_places(card).await, of, "{first} {next}");
+        home.says(card, "deny").await.unwrap();
+        home.does("entry.remove", json!({ "entry": "r:local.sends" }))
+            .await;
+        for (version, says) in &versions {
+            home.ships_sending(version, says).await;
+        }
+    }
+}
+
+/// A yes for good is to what was shown with it. It goes on for what sends
+/// where the entry sends already, and says nothing of any other place.
+#[tokio::test]
+async fn what_was_allowed_for_good_is_asked_again_where_it_would_send_elsewhere() {
+    let home = Turned::new().await;
+    let addressed = sending(&["{at}"], "at", "https://a.example");
+    for version in ["1.0.0", "1.1.0"] {
+        home.ships_sending(version, &addressed).await;
+    }
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    let at = |version: &str, at: &str| sends(version, Some(json!({ "at": at })));
+    let card = home.asked("entry.activate", &sends("1.1.0", None)).await;
+    home.says(card, "allow_always").await.unwrap();
+    home.goes("entry.activate", &sends("1.1.0", None)).await;
+    home.goes("entry.activate", &sends("1.0.0", None)).await;
+
+    let (one, other) = ("https://gw.example/team-a", "https://gw.example/team-b");
+    let card = home.asked("entry.activate", &at("1.0.0", one)).await;
+    assert_eq!(home.says_of_places(card).await.0, [one]);
+    home.says(card, "allow_always").await.unwrap();
+    home.goes("entry.activate", &at("1.0.0", one)).await;
+    // The host is the same one, and the path another.
+    let card = home.asked("entry.activate", &at("1.0.0", other)).await;
+    assert_eq!(home.says_of_places(card).await.0, [other]);
+    home.says(card, "deny").await.unwrap();
+    // It goes on for the place it was given for, by whichever version.
+    home.does("entry.activate", sends("1.0.0", Some(json!({}))))
+        .await;
+    home.goes("entry.activate", &at("1.1.0", one)).await;
+
+    // What was allowed of one place goes with the rest as it is switched off.
+    home.does("entry.deactivate", json!({ "entry": "r:local.sends" }))
+        .await;
+    home.asked("entry.activate", &sends("1.1.0", None)).await;
+}
+
+/// What a turn writes into a default it wrote from all it had read, and that
+/// is said of it wherever it lies, to whoever reads it or runs with it.
+#[tokio::test]
+async fn a_changed_default_says_what_it_was_written_from() {
+    let home = Turned::new().await;
+    home.ships_sending("1.0.0", &sending(&["{at}"], "at", "https://a.example"))
+        .await;
+    home.ships_sending("1.1.0", &sending(&["{at}"], "at", "https://a.example"))
+        .await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    home.has_read(shared);
+    let sources = async || {
+        let shared = shared;
+        let read = home.home.read(athanor_of(me()), move |compendium, rows| {
+            let runs = compendium
+                .entries()
+                .runnable(rows, &entry("r:local.sends:1.0.0"))?;
+            Ok(runs.sources.contains(&shared))
+        });
+        read.await.unwrap()
+    };
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    assert!(!sources().await);
+    let writes = sends("1.0.0", Some(json!({ "at": "https://gw.example" })));
+    let card = home.asked("entry.activate", &writes).await;
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("entry.activate", &writes).await;
+    assert!(sources().await);
+    let inspects = json!({ "entry": "r:local.sends" });
+    assert!(
+        home.reads("entry.inspect", &inspects)
+            .await
+            .contains(&shared)
+    );
+
+    // Its person has another version run and says nothing of the defaults,
+    // and switches the entry off and on.
+    home.does("entry.activate", sends("1.1.0", None)).await;
+    assert!(sources().await);
+    home.does("entry.deactivate", json!({ "entry": "r:local.sends" }))
+        .await;
+    assert!(sources().await);
+    assert!(
+        home.reads("entry.inspect", &inspects)
+            .await
+            .contains(&shared)
+    );
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    assert!(sources().await);
+    // What they write themselves is theirs.
+    let own = sends("1.0.0", Some(json!({ "at": "https://own.example" })));
+    home.does("entry.activate", own).await;
+    assert!(!sources().await);
+    assert!(
+        !home
+            .reads("entry.inspect", &inspects)
+            .await
+            .contains(&shared)
+    );
 }
 
 /// What was allowed for good that would have an entry run again is over once

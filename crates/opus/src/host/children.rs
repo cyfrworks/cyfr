@@ -195,12 +195,14 @@ impl Opus {
         // called with.
         let mut read_scopes = run.read_scopes.clone();
         read_scopes.insert(live.rows.scope());
+        read_scopes.absorb(&runnable.sources);
         rows::admit(
             &live.rows,
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                artifact: runnable.artifact.digest,
                 changes: runnable.changes.as_deref(),
                 function,
                 origin: run.origin,

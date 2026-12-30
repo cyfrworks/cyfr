@@ -527,22 +527,28 @@ impl Home {
 
     /// The same at the version named.
     pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
-        let root = Folder::new();
-        let version = root.join("entries/local/r").join(name).join(number);
-        std::fs::create_dir_all(&version).unwrap();
-        let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
-        let said = declares.as_object().unwrap().clone();
-        manifest.as_object_mut().unwrap().extend(said);
-        std::fs::write(version.join("cyfr-manifest.json"), manifest.to_string()).unwrap();
-        // It is a component that does nothing, and its WIT says so.
-        std::fs::write(version.join("reagent.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
-        std::fs::create_dir_all(version.join("wit")).unwrap();
-        let wit = "package local:empty;\nworld empty {}\n";
-        std::fs::write(version.join("wit/world.wit"), wit).unwrap();
-        let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
-        let shipped = [Shipped::read(&root, &entry).unwrap()];
+        // A component that does nothing, and its WIT says so.
+        let nothing = b"\0asm\x0d\0\x01\0";
+        let shipped = [shipped(name, number, declares, nothing)];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
+    }
+
+    /// `r:local.<name>:1.0.0` is removed, and another is made by its name.
+    pub async fn makes_anew(&self, name: &str, declares: serde_json::Value, bytes: &[u8]) {
+        let made = shipped(name, "1.0.0", declares, bytes);
+        let made = compendium::testkit::made_anew(&self.compendium, self.athanor, made);
+        made.await.unwrap();
+    }
+
+    /// A turn that had read `sources` made `changes` of the entry's defaults.
+    pub async fn changed_from(&self, entry: &str, changes: serde_json::Value, sources: &[ScopeId]) {
+        let entry = prima::EntryRef::parse(entry).unwrap();
+        let sources = sources.iter().copied().collect();
+        let changes = changes.to_string();
+        let of = (&self.compendium, self.athanor);
+        let changed = compendium::testkit::changed(of.0, of.1, &entry, &changes, sources);
+        changed.await.unwrap();
     }
 
     /// `entry.activate` by the home's first person, who makes `changes` of the
@@ -574,6 +580,24 @@ impl Home {
         });
         stopped.await.unwrap();
     }
+}
+
+/// `r:local.<name>` at `number`, of these bytes, whose manifest says
+/// `declares` beside its name.
+fn shipped(name: &str, number: &str, declares: serde_json::Value, bytes: &[u8]) -> Shipped {
+    let root = Folder::new();
+    let version = root.join("entries/local/r").join(name).join(number);
+    std::fs::create_dir_all(&version).unwrap();
+    let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
+    let said = declares.as_object().unwrap().clone();
+    manifest.as_object_mut().unwrap().extend(said);
+    std::fs::write(version.join("cyfr-manifest.json"), manifest.to_string()).unwrap();
+    std::fs::write(version.join("reagent.wasm"), bytes).unwrap();
+    std::fs::create_dir_all(version.join("wit")).unwrap();
+    let wit = "package local:empty;\nworld empty {}\n";
+    std::fs::write(version.join("wit/world.wit"), wit).unwrap();
+    let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
+    Shipped::read(&root, &entry).unwrap()
 }
 
 /// What the operator said of egress: these hosts are private ones it

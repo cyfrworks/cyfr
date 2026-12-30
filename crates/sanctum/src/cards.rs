@@ -109,6 +109,9 @@ pub enum LineKind {
         /// standing answer of it stands (`Cards::forgets`).
         entry: Option<EntryRef>,
         registry: Option<Registry>,
+        /// Where it would have that send which does not now, which a standing
+        /// answer is for too.
+        sends_to: Vec<String>,
     },
     /// What a run or a turn is about to say where others read, which drew
     /// on what some of them could not have read.

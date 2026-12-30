@@ -863,6 +863,7 @@ fn every_kind() -> Vec<LineKind> {
             on: "r:local.reporter".to_owned(),
             entry: None,
             registry: None,
+            sends_to: Vec::new(),
         },
         LineKind::Aloud {
             widening: Widening {

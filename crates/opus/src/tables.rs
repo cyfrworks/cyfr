@@ -111,12 +111,12 @@ arca::statements! { OpusTables;
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open.
-    RUN = query "SELECT r.run_id, r.entry, r.changes, r.function, r.origin, r.standing_id, r.parent_id, r.root_id,
+    RUN = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.function, r.origin, r.standing_id, r.parent_id, r.root_id,
         r.depth, r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id";
-    RUNS = query "SELECT r.run_id, r.entry, r.changes, r.function, r.origin, r.standing_id, r.parent_id, r.root_id,
+    RUNS = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.function, r.origin, r.standing_id, r.parent_id, r.root_id,
         r.depth, r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
@@ -131,7 +131,7 @@ arca::statements! { OpusTables;
                 WHEN substr(r.output, 1, 7) = '{\"err\":' THEN 'err' END AS answered
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
-    ADD_RUN = insert opus_runs (run_id, entry, manifest, changes, function, origin, standing_id, parent_id,
+    ADD_RUN = insert opus_runs (run_id, entry, manifest, artifact, changes, function, origin, standing_id, parent_id,
         root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
         output, ended_at);
     // The first end stands.

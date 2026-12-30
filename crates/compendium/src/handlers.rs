@@ -9,7 +9,7 @@ use arca::ScopedRead;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, b64};
+use prima::{Class, Reason, Refusal, ScopeSet, b64};
 use sanctum::{Admitted, Repeat};
 
 use crate::activation::Follows;
@@ -140,12 +140,13 @@ impl From<BuildView> for build::Build {
 }
 
 /// What `entry.inspect` describes, as far as rows say, and the source whose
-/// files are still to be listed.
+/// files are still to be listed, and what was read in what it says of the
+/// changed defaults.
 fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
-) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
+) -> Result<(EntryInspectAnswer, Option<sources::Tree>, ScopeSet), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
     let held = match core.held(rows, asked) {
@@ -160,6 +161,7 @@ fn described(
     }
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
+    let changes = rows::last(rows, &name, activated.as_ref())?.changes;
     let describe = |held: rows::Held| {
         Ok::<_, Refusal>(entry::Described {
             digest: held.manifest.digest.to_string(),
@@ -170,8 +172,8 @@ fn described(
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
-        changes: match rows::last(rows, &name, activated.as_ref())?.changes {
-            Some(changes) => Some(document(&changes)?),
+        changes: match &changes {
+            Some(changes) => Some(document(&changes.text)?),
             None => None,
         },
         follows: active.map(|it| it.follows.into()),
@@ -191,7 +193,8 @@ fn described(
             })
             .collect(),
     };
-    Ok((answer, source))
+    let sources = changes.map(|it| it.sources).unwrap_or_default();
+    Ok((answer, source, sources))
 }
 
 async fn inspect(
@@ -218,7 +221,10 @@ async fn inspect(
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
-        let (answer, source) = described(&of, &rows, asked)?;
+        let (answer, source, written_from) = described(&of, &rows, asked)?;
+        for scope in written_from.iter() {
+            call.drew_on(*scope);
+        }
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {

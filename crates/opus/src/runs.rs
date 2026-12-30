@@ -707,12 +707,17 @@ impl Opus {
             return Err(INPUT_TOO_LARGE);
         }
         let id = RunId::mint(now_ms(), random()?);
+        // Whatever its person has of their own is theirs to give it, and what
+        // it starts with says what that was written from.
+        let mut read_scopes = runnable.sources.clone();
+        read_scopes.insert(rows.scope());
         rows::admit(
             rows,
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                artifact: runnable.artifact.digest,
                 changes: runnable.changes.as_deref(),
                 function: new.function,
                 origin: new.origin,
@@ -721,8 +726,7 @@ impl Opus {
                 under: None,
                 key: new.key,
                 called: None,
-                // Whatever its person has of their own is theirs to give it.
-                read_scopes: &ScopeSet::from_iter([rows.scope()]),
+                read_scopes: &read_scopes,
                 opening: &self.sanctum.store().activation().to_string(),
                 claim_until: rows.now().0 + CLAIM_MS,
             },
@@ -1215,6 +1219,7 @@ mod tests {
                 id: run,
                 entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
                 manifest: Digest::of(b"its manifest"),
+                artifact: Digest::of(b"its bytes"),
                 changes: None,
                 function: "api#fetch",
                 origin: Origin::Interactive,

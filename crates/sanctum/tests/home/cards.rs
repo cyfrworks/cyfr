@@ -123,6 +123,7 @@ fn fetches(entry: &str) -> LineKind {
         on: entry.to_owned(),
         entry: EntryRef::parse(entry).ok(),
         registry: None,
+        sends_to: Vec::new(),
     }
 }
 

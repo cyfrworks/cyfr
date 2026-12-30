@@ -447,7 +447,16 @@ fn a_line_is_asked_on_its_card() {
     assert_eq!(rows("lines").len(), LineName::ALL.len());
     for line in LineName::ALL {
         let (card, names): (Card, &[&str]) = match line {
-            LineName::Operation => (Card::Line, &["operation", "resource", "registry", "caller"]),
+            LineName::Operation => (
+                Card::Line,
+                &[
+                    "operation",
+                    "resource",
+                    "registry",
+                    "new_addresses",
+                    "caller",
+                ],
+            ),
             LineName::Http => (Card::Line, &["host", "caller", "manifest"]),
             LineName::Credential => (Card::Line, &["entry_or_share", "destination", "caller"]),
             LineName::Storage => (Card::Line, &["path_prefix", "action", "caller"]),
