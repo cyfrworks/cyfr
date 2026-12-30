@@ -588,14 +588,11 @@ pub(crate) fn settle(
         let (end, how) = if is_it {
             (end, how)
         } else {
-            let ending = Ending::HERE;
-            (
-                &RunEnd::Stopped,
-                Ending {
-                    kill: false,
-                    ..ending
-                },
-            )
+            let how = Ending {
+                kill: false,
+                ..Ending::HERE
+            };
+            (&RunEnd::Stopped, how)
         };
         let first = rows::first_end(rows, id)?;
         writes(rows, id, first.as_ref().unwrap_or(end), how)?;
