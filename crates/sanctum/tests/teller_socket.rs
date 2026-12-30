@@ -833,7 +833,7 @@ async fn a_secret_is_sealed_and_sealed_again_for_less() {
     assert_eq!(envelope.await, Ok(Envelope("sealed".to_owned())));
     let asked = Job::Seal {
         generation,
-        binding: (*kept.binding).clone(),
+        binding: kept.binding.clone(),
         sealed: sealing,
     };
     assert_eq!(served.await.unwrap(), asked);

@@ -679,7 +679,7 @@ impl dyn Courier {
     ) -> Result<Envelope, Refusal> {
         let job = Job::Seal {
             generation,
-            binding,
+            binding: Box::new(binding),
             sealed,
         };
         match self.answered(job).await? {

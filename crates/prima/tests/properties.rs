@@ -437,11 +437,12 @@ fn binding() -> BoxedStrategy<Binding> {
 }
 
 fn placement() -> impl Strategy<Value = Placement> {
-    ("[a-z]{1,8}", "[A-Za-z]{0,8}", "[a-z]{0,8}", 0..3u8).prop_map(
+    ("[a-z]{1,8}", "[A-Za-z]{0,8}", "[a-z]{0,8}", 0..4u8).prop_map(
         |(name, before, after, place)| {
             let text = match place {
                 0 => format!("x-{name}: {before}{{}}{after}"),
                 1 => format!("?{name}={before}{{}}{after}"),
+                2 => format!("socket /{name} + x-{name}: {before}{{}}{after}"),
                 _ => format!("/{before}{{}}{after}"),
             };
             Placement::parse(&text).unwrap()
@@ -469,7 +470,7 @@ fn job() -> impl Strategy<Value = Job> {
     let seal =
         (generation(), binding(), sealed).prop_map(|(generation, binding, sealed)| Job::Seal {
             generation,
-            binding,
+            binding: Box::new(binding),
             sealed,
         });
     let head = (select(METHODS.to_vec()), said(), headers()).prop_map(|(method, url, headers)| {
@@ -495,25 +496,16 @@ fn job() -> impl Strategy<Value = Job> {
             response_bytes: response,
             timeout_ms,
         });
-    let send = (
-        generation(),
-        binding(),
-        said(),
-        head,
-        address,
-        (proptest::option::of(said()), limits),
-    )
-        .prop_map(
-            |(generation, binding, envelope, head, address, (field, limits))| Job::Send {
-                generation,
-                binding: Box::new(binding),
-                envelope: Envelope(envelope),
-                head,
-                address,
-                field,
-                limits,
-            },
-        );
+    let send = (generation(), binding(), said(), head, address, limits).prop_map(
+        |(generation, binding, envelope, head, address, limits)| Job::Send {
+            generation,
+            binding: Box::new(binding),
+            envelope: Envelope(envelope),
+            head,
+            address,
+            limits,
+        },
+    );
     // On the heap: nested by value, all of them outgrow a test's stack.
     prop_oneof![hello.boxed(), seal.boxed(), send.boxed(), held_job()]
 }

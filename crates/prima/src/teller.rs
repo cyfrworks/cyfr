@@ -450,7 +450,7 @@ pub enum Job {
     /// Seals what a browser sealed, for keeping.
     Seal {
         generation: Generation,
-        binding: Binding,
+        binding: Box<Binding>,
         sealed: Sealed,
     },
     /// Sends one request with the credential in the place its binding says.

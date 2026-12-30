@@ -835,7 +835,7 @@ async fn a_mask_is_of_every_revision_that_was_shown() {
     let sealed: Vec<_> = asked
         .iter()
         .filter_map(|(job, _)| match job {
-            Job::Seal { binding, .. } => Some((binding.clone(), SEALED)),
+            Job::Seal { binding, .. } => Some(((**binding).clone(), SEALED)),
             Job::Rewrap { narrower, .. } => Some(((**narrower).clone(), "narrower")),
             _ => None,
         })

@@ -319,7 +319,7 @@ impl Rig {
     async fn seal(&self, binding: &Binding, sealed: Sealed) -> Answer {
         self.ask(Job::Seal {
             generation: opening(1),
-            binding: binding.clone(),
+            binding: Box::new(binding.clone()),
             sealed,
         })
         .await
