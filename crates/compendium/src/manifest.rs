@@ -974,7 +974,7 @@ mod tests {
         let manifest =
             format!(r#"{SMALL},"defaults":{{"base_url":"https://a.example","days":3}}}}"#);
         let manifest = read("r:local.a:1.0.0", &manifest).unwrap();
-        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap());
+        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap(), None);
         assert_eq!(changed(r#"{ "days": 5 }"#).unwrap(), r#"{"days":5}"#);
         for wrong in [r#"{"days":"5"}"#, r#"{"weeks":1}"#, "[]"] {
             assert_eq!(
