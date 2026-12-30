@@ -47,6 +47,7 @@ use prima::{Activation, AthanorId, Class, Reason, Refusal, ScopeId};
 use crate::engine::Engine;
 use crate::error::StoreError;
 use crate::objects::{Object, Objects};
+use crate::storage::StorageAllowance;
 use crate::store::{Lane, OpeningId, Store};
 
 /// How much one person may store. Sanctum answers it, and Arca adds up what
@@ -100,6 +101,10 @@ impl Depot {
     /// The stagings somebody has.
     pub(crate) fn stagings(&self) -> Vec<String> {
         lock(&self.stagings).iter().cloned().collect()
+    }
+
+    pub(crate) fn promised(&self, payer: AthanorId) -> u64 {
+        lock(&self.owed).by_payer.get(&payer).copied().unwrap_or(0)
     }
 
     /// Charges `payer` for `bytes` if they are no more than `room`, beside
@@ -323,7 +328,7 @@ const UNCHARGED: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
-const OVER_QUOTA: Refusal = Refusal::new(
+pub(crate) const OVER_QUOTA: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("storage_quota_reached"),
     "There is no room left in this person's storage.",
@@ -368,16 +373,21 @@ pub struct Blobs {
 }
 
 impl Blobs {
+    /// Reads the payer's storage ceiling before a transaction writes rows.
+    /// The writer checks their usage when it applies the change.
+    pub async fn allowance(&self, payer: AthanorId) -> Result<StorageAllowance, Refusal> {
+        let ceiling = self.quota.ceiling(payer).await?;
+        Ok(StorageAllowance::new(self.store.opening(), payer, ceiling))
+    }
+
     /// Charges `payer` for `bytes`, or refuses before any arrives. What they
     /// store and what they were charged for besides both count, and so does
     /// what the disk has free and was promised for.
     pub async fn charge(&self, payer: AthanorId, bytes: u64) -> Result<Charge, Refusal> {
-        let ceiling = self.quota.ceiling(payer).await?;
-        let limit = match ceiling {
-            CapacityCeiling::Unlimited => None,
-            CapacityCeiling::At(0) => return Err(OVER_QUOTA),
-            CapacityCeiling::At(limit) => Some(limit),
-        };
+        let limit = self.allowance(payer).await?.limit();
+        if limit == Some(0) {
+            return Err(OVER_QUOTA);
+        }
         // The writer adds it up, so that two that come at once are one after
         // the other, and each sees the other's. What it answers with is the
         // charge itself: whoever stopped waiting has it given back.

@@ -91,15 +91,7 @@ impl Engine {
     ) -> Result<Option<Charge>, StoreError> {
         self.transact(Point::Charge, Lane::Normal, |_| {
             let room = limit.map_or(Ok(u64::MAX), |limit| {
-                let had = self.had();
-                let stored = self.own("blobs", |db| {
-                    let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
-                               WHERE charged_to = ?1 AND state IN ('staged', 'live') \
-                               AND (state = 'live' \
-                               OR instr(?2, char(10) || held_by || char(10)) > 0)";
-                    db.row(sum, params![payer.to_string(), had], |row| unsigned(row, 0))
-                });
-                Ok(limit.saturating_sub(stored?.unwrap_or(0)))
+                Ok(limit.saturating_sub(self.stored_bytes(payer, Some(&self.had()))?))
             })?;
             let free = self.reserve.free().unwrap_or(0);
             let free = free.saturating_sub(self.reserve.marks.mark);
@@ -307,7 +299,7 @@ impl Engine {
 
     /// Every staging somebody has, each on a line of its own, and a line
     /// before the first.
-    fn had(&self) -> String {
+    pub(crate) fn had(&self) -> String {
         let had = self.depot.stagings().into_iter();
         let had = had.map(|staging| staging + "\n");
         ["\n".to_owned()].into_iter().chain(had).collect()
@@ -561,6 +553,7 @@ mod tests {
                 digest: "kept",
                 holder: "by",
             }],
+            row_bytes: &[],
             search: &[],
             statements: &[],
             emits: &[],

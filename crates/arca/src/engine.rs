@@ -329,7 +329,7 @@ impl Engine {
     ) -> Result<(), StoreError> {
         self.takes(lane)?;
         self.begin("BEGIN IMMEDIATE")?;
-        let tx = WriteTx::begin(self);
+        let tx = WriteTx::begin(self, lane);
         let worked = || {
             let keep = work(&tx);
             // The disk may have filled up since it began.
