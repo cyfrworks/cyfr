@@ -7,6 +7,7 @@ import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el } from "./dom.ts";
 import type { Made, Program, ProgramCreateArgs } from "./gen/program.ts";
 import { type Ground, type Listing, type Page, metadata, part, row, several } from "./parts.ts";
+import { reading } from "./reading.ts";
 
 /** Where each provider is asked, unless its key is one of another address. */
 const PROVIDERS: Record<string, string> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com/v1", xai: "https://api.x.ai/v1" };
@@ -82,7 +83,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
     const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });
-    const reads = new TextDecoder();
+    let reads = new TextDecoder();
     const act = (act: object) => page.does(() => kernel.call("program.session", { program, act: act as never }));
     typed.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.isComposing) return;
@@ -98,21 +99,38 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       shown.textContent = `${shown.textContent}${plain(whole.slice(0, whole.length - begun.length))}`.slice(-200_000);
       shown.scrollTop = shown.scrollHeight;
     };
-    const stop = kernel.follow("program.output", { program, session }, {
+    let over = false;
+    /** Whether the home says its output anew. What is shown goes as the first of that comes: of a session that is over it holds none, and says the end alone. */
+    let anew = false;
+    const output = reading(kernel, "this terminal", "program.output", { program, session }, {
       item(written) {
+        if (anew && !("ended" in written)) {
+          shown.textContent = begun = "";
+          reads = new TextDecoder();
+        }
+        anew = false;
         if ("base64" in written) write(reads.decode(fromBase64(written.base64), { stream: true }));
         else if ("missed" in written) write(`\n[${written.missed} bytes were written too fast to show]\n`);
-        else write(`\n[It ended${written.ended.reason ? `: ${written.ended.reason}` : ""}]\n`);
+        else {
+          write(`\n[It ended${written.ended.reason ? `: ${written.ended.reason}` : ""}]\n`);
+          over = typed.disabled = true;
+          void list.again();
+        }
       },
-      reread() {},
-      end() {},
+      reread() {
+        anew = true;
+      },
+      over: () => over,
+      live(is) {
+        typed.disabled = !is;
+      },
     });
     close = () => {
-      stop();
+      output.end();
       terminal.replaceChildren();
       close = () => {};
     };
-    terminal.replaceChildren(el("h3", {}, program), shown, typed, el("div", { class: "acts" }, button("Stop watching", () => close()), button("Close this terminal", async () => (await act({ close: { session } })) && (close(), list.again()))));
+    terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, el("div", { class: "acts" }, button("Stop watching", () => close()), button("Close this terminal", async () => (await act({ close: { session } })) && (close(), list.again()))));
   }
   return part("Programs", list.element, changing, terminal, add);
 }

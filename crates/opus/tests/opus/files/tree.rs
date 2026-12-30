@@ -275,6 +275,67 @@ async fn nothing_is_a_file_and_a_folder_and_nothing_is_moved_over_another() {
     assert_eq!(home.used(me).await, 15);
 }
 
+/// Its person is told what is in a folder, and says yes to that: another that
+/// stands in its place by then, or one more file in it, does not go for it.
+#[tokio::test]
+async fn a_folder_is_deleted_as_it_was_seen_and_not_as_another_in_its_place() {
+    let home = Home::new().await;
+    let me = home.sender;
+    for path in ["data/a/one", "data/a/b/two", "data/other/three"] {
+        home.writes(me, path, path).await;
+    }
+    let looks = async |folder: &str| {
+        let args = json!({ "folder": folder, "whole": true });
+        home.ask(me, "list", args).await["files"]["whole"].take()
+    };
+    let whole = looks("data/a/").await;
+    assert_eq!((&whole["files"], &whole["size"]), (&json!(2), &json!(22)));
+    assert_eq!(looks("data/none/").await, Value::Null);
+    let listed = home.ask(me, "list", json!({ "folder": "data/a/" })).await;
+    assert_eq!(listed["files"]["whole"], Value::Null);
+
+    // It is its person's own to look at and to delete by, and no turn's.
+    for (named, args) in [
+        ("list", json!({ "folder": "data/a/", "whole": true })),
+        (
+            "delete",
+            json!({ "path": "data/a/", "whole": whole["digest"] }),
+        ),
+    ] {
+        let refused = home.asks_in_a_turn(me, named, args).await;
+        assert_eq!(super::why(refused), "whole_is_a_persons", "{named}");
+    }
+
+    // It went, and another took its place.
+    let delete = json!({ "path": "data/a/", "whole": whole["digest"] });
+    let moves = async |path: &str, to: &str| {
+        home.ask(me, "move", json!({ "path": path, "to": to }))
+            .await
+    };
+    moves("data/a/", "data/kept/").await;
+    moves("data/other/", "data/a/").await;
+    let refused = home.refused(me, "delete", delete.clone()).await;
+    assert_eq!(refused, "folder_changed");
+    assert_eq!(home.everything(me).await.len(), 3);
+
+    // What was seen came back, with one more in it.
+    moves("data/a/", "data/other/").await;
+    moves("data/kept/", "data/a/").await;
+    home.writes(me, "data/a/new", "").await;
+    let refused = home.refused(me, "delete", delete.clone()).await;
+    assert_eq!(refused, "folder_changed");
+    let gone = home.ask(me, "delete", json!({ "path": "data/a/new" }));
+    assert_eq!(gone.await, json!({ "deleted": { "files": 1 } }));
+
+    // And it goes as it was seen. Asked again, there is none to go.
+    for files in [2, 0] {
+        let deleted = home.ask(me, "delete", delete.clone()).await;
+        assert_eq!(deleted, json!({ "deleted": { "files": files } }));
+    }
+    let file = json!({ "path": "data/other/three", "whole": whole["digest"] });
+    assert_eq!(home.refused(me, "delete", file).await, "file_is_no_folder");
+}
+
 #[tokio::test]
 async fn a_folder_is_listed_a_page_at_a_time_without_what_is_deeper() {
     let home = Home::new().await;

@@ -479,7 +479,8 @@
                 1024
               ]
             },
-            "seen": 9007199254740991
+            "seen": 9007199254740991,
+            "whole": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -500,7 +501,8 @@
                 1024
               ]
             },
-            9007199254740991
+            9007199254740991,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -601,6 +603,53 @@
           },
           "expect": "refused",
           "why": "seen a text"
+        },
+        {
+          "args": {
+            "path": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "whole left out"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "whole": null
+          },
+          "expect": "refused",
+          "why": "whole null"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "whole": ""
+          },
+          "expect": "refused",
+          "why": "whole empty"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "whole": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "whole one character past its most"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "whole": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "whole at its most"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "whole": 1
+          },
+          "expect": "refused",
+          "why": "whole a number"
         }
       ]
     },
@@ -629,7 +678,12 @@
                   200
                 ]
               },
-              "next": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              "next": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "whole": {
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "files": 9007199254740991,
+                "size": 9007199254740991
+              }
             }
           }
         }
@@ -650,7 +704,8 @@
                 "a",
                 1024
               ]
-            }
+            },
+            "whole": true
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -671,7 +726,8 @@
                 "a",
                 1024
               ]
-            }
+            },
+            true
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -772,6 +828,29 @@
           },
           "expect": "refused",
           "why": "folder a number"
+        },
+        {
+          "args": {
+            "folder": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "whole left out"
+        },
+        {
+          "args": {
+            "folder": "aaaaa",
+            "whole": null
+          },
+          "expect": "refused",
+          "why": "whole null"
+        },
+        {
+          "args": {
+            "folder": "aaaaa",
+            "whole": "true"
+          },
+          "expect": "refused",
+          "why": "whole a text"
         }
       ]
     },

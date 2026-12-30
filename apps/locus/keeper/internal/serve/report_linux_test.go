@@ -41,7 +41,7 @@ func (r *poolRole) spawnIn(t *testing.T, s *server, id string) *spawn {
 // answers the `reported`, which must be nothing more.
 func (r *poolRole) report(t *testing.T, after uint64) protocol.Reported {
 	t.Helper()
-	r.write(t, fmt.Sprintf(`{"v":17,"type":"report","id":"rp","after":%d}`, after))
+	r.write(t, fmt.Sprintf(`{"v":18,"type":"report","id":"rp","after":%d}`, after))
 	line, _, err := r.channel.Next()
 	if err != nil {
 		t.Fatalf("role %s's report: %v", r.c.role.spec.Name, err)
@@ -154,11 +154,11 @@ func TestARolesNextStartReportsItsCountersOnAtTheSameBoot(t *testing.T) {
 	// Its end releases its spawn with its place, as endClient's retirement
 	// of each does, and its next start is another client of the role.
 	s.mu.Lock()
-	backends.c.ended = true
+	backends.c.endBegins()
 	s.leave(sp, true, removal{})
 	s.mu.Unlock()
 	next := served(t, s, "backends-again", func(channel *os.File) *client {
-		return &client{role: backends.c.role, id: randomHex(16), channel: channel, places: map[string]*place{}, wake: make(chan struct{}, 1)}
+		return &client{role: backends.c.role, id: randomHex(16), channel: channel, places: map[string]*place{}, wake: make(chan struct{}, 1), gone: make(chan struct{})}
 	})
 
 	left := protocol.Counter{Rev: 2, Day: "2026-11-26", Athanor: "ath_a", Kind: protocol.KindProgram, Subject: "mcp_1", PeakBytes: 100 * mibs}
@@ -264,7 +264,7 @@ func TestAReportCountsEachPersonsComputerUnderThemAlone(t *testing.T) {
 	}
 	k.s.read()()
 	k.s.read()()
-	req, perr := protocol.ParseRequest([]byte(`{"v":17,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":18,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}

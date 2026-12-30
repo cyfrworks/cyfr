@@ -6,6 +6,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use arca::DomainSpec;
+use arca::testkit::{by_hand, opening_in, read_by_hand};
+use canvas::ops::canvas::ModelFacts;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Class, ThreadRef};
 use sanctum::Caller;
@@ -218,6 +221,48 @@ async fn a_model_is_told_by_its_facts_its_parts_and_its_movements() {
         let told = (&read["parts"], &read["plays"]);
         assert_eq!(told, (&expected["parts"], &expected["plays"]));
     }
+}
+
+#[tokio::test]
+async fn an_existing_models_facts_are_read_after_opening() {
+    let folder = Folder::new();
+    let clock = arca::testkit::clock();
+    let old_canvas = DomainSpec {
+        migrations: &canvas::DOMAIN.migrations[..1],
+        ..canvas::DOMAIN
+    };
+    opening_in(&folder.0, None, &[sanctum::DOMAIN, old_canvas], &clock)
+        .unwrap()
+        .lease
+        .release()
+        .await
+        .unwrap();
+
+    by_hand(
+        &folder.0,
+        r#"INSERT INTO canvas_assets (scope_id, thread_id, asset, digest, holder, media, size,
+                texture_bytes, model, person_id, source_scopes, at, names)
+            VALUES ('owner', 'thread', 'plate', 'digest', 'holder', 'glb', 688, 0,
+                '{"facts":{"triangles":2,"vertices":4,"geometry_bytes":108,"max_texture_edge":0,
+                    "nodes":1,"parts":1,"plays":0,"joints":0,"morphs":0,"surfaces":false,
+                    "low":{"x":0,"y":0,"z":0},"high":{"x":1000000,"y":1000000,"z":0}},"parts":[1]}',
+                'person', '[]', 0, '{}');"#,
+    );
+
+    let opened = opening_in(&folder.0, None, &[sanctum::DOMAIN, canvas::DOMAIN], &clock).unwrap();
+    let rows = read_by_hand(
+        &folder.0,
+        "SELECT model FROM canvas_assets WHERE asset = 'plate'",
+    );
+    let model: Json = serde_json::from_str(&rows[0][0].1).unwrap();
+    let facts: ModelFacts = serde_json::from_value(model["facts"].clone()).unwrap();
+    assert_eq!(
+        (facts.drawn, facts.vertices, facts.geometry_bytes),
+        (4, 4, 108)
+    );
+    assert_eq!(model["parts"], json!([1]));
+    assert_eq!(facts.high.x, 1_000_000);
+    opened.lease.release().await.unwrap();
 }
 
 /// The model `glb` with a movement of each of these names, which all move as

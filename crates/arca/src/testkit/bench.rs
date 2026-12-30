@@ -337,6 +337,7 @@ mod tests {
         }],
         exports: &[],
         blobs: &[],
+        row_bytes: &[],
         search: &[],
         statements: &[query("ROWS", "SELECT t.seq FROM own_try_rows t")],
         emits: &[],

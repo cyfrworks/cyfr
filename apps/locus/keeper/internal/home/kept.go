@@ -62,17 +62,17 @@ func ParseKept(value string) (Kept, error) {
 		return Kept{}, fmt.Errorf("kept-homes root %q must be a clean absolute path other than /", root)
 	}
 	a, b, ok := strings.Cut(ids, "-")
-	first, errA := strconv.Atoi(a)
-	last, errB := strconv.Atoi(b)
+	first, errA := strconv.ParseInt(a, 10, 32)
+	last, errB := strconv.ParseInt(b, 10, 32)
 	switch {
-	case !ok || errA != nil || errB != nil:
+	case !ok || errors.Is(errA, strconv.ErrSyntax) || errors.Is(errB, strconv.ErrSyntax):
 		return Kept{}, fmt.Errorf("kept-home uids %q are not <first>-<last>", ids)
-	case first < 1 || last >= 1<<31 || first > last:
-		return Kept{}, fmt.Errorf("kept-home uids %d-%d must rise from 1 to below 2^31", first, last)
+	case errA != nil || errB != nil || first < 1 || first > last:
+		return Kept{}, fmt.Errorf("kept-home uids %s must rise from 1 to below 2^31", ids)
 	case last-first+1 > MaxKeptUIDs:
 		return Kept{}, fmt.Errorf("kept-home uids %d-%d name more than %d", first, last, MaxKeptUIDs)
 	}
-	return Kept{Root: root, First: first, Last: last}, nil
+	return Kept{Root: root, First: int(first), Last: int(last)}, nil
 }
 
 // Contains reports whether uid is in the range.
