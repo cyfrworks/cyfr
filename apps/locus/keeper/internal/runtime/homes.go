@@ -66,24 +66,35 @@ type Homes struct {
 	mu        sync.Mutex
 	homes     map[string]*home
 	strangers []*stranger // in the order they came
+	// chosen, a test's, is told of each stranger chosen to give its place up,
+	// before it does.
+	chosen func(*stranger)
 	// untaken are the refusals the log was told of, by when each was last
 	// met, and unnamed that it was told there are more than it names.
 	untaken map[refusal]time.Duration
 	unnamed bool
 }
 
-// stranger is a connection from an address whose hello was not taken yet, silent
-// until anything of its handshake has come.
+// stranger is a connection from an address whose hello was not taken yet.
 type stranger struct {
 	net.Conn
-	from  string
-	heard atomic.Bool
+	from string
+	is   atomic.Int32
 }
+
+// What a stranger is: silent until anything of its handshake has come, and from
+// then on heard; or put out while it was silent. Each is so for good, whichever of
+// the two came first.
+const (
+	silent int32 = iota
+	heard
+	putOut
+)
 
 func (it *stranger) Read(b []byte) (int, error) {
 	n, err := it.Conn.Read(b)
-	if n > 0 {
-		it.heard.Store(true)
+	if n > 0 && !it.is.CompareAndSwap(silent, heard) && it.is.Load() == putOut {
+		return 0, net.ErrClosed
 	}
 	return n, err
 }
@@ -177,38 +188,55 @@ func hostOf(c net.Conn) string {
 // share one address, so where all of its places are taken, or all there are, a
 // silent one gives its own up: of the same address, or of the one that has most
 // silent ones, and there the one that came first. Whoever holds places and says
-// nothing so keeps no home out, however slowly that one says who it is.
+// nothing so keeps no home out, however slowly that one says who it is. One that is
+// heard as it is chosen keeps its place, and another is chosen.
 func (h *Homes) enters(conn net.Conn) *stranger {
 	it := &stranger{Conn: conn, from: hostOf(conn)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	here, silent := 0, map[string]int{}
+	here := 0
 	for _, other := range h.strangers {
 		if other.from == it.from {
 			here++
 		}
-		if !other.heard.Load() {
-			silent[other.from]++
-		}
 	}
-	if here >= maxOfOneHost || len(h.strangers) >= maxStrangers {
-		gives := -1
-		for i, other := range h.strangers {
-			if other.heard.Load() || here >= maxOfOneHost && other.from != it.from {
-				continue
-			}
-			if gives < 0 || silent[other.from] > silent[h.strangers[gives].from] {
-				gives = i
-			}
+	if full := here >= maxOfOneHost; full || len(h.strangers) >= maxStrangers {
+		gives := h.silentest(full, it.from)
+		for gives != nil && !gives.is.CompareAndSwap(silent, putOut) {
+			gives = h.silentest(full, it.from)
 		}
-		if gives < 0 {
+		if gives == nil {
 			return nil
 		}
-		_ = h.strangers[gives].Close()
-		h.strangers = slices.Delete(h.strangers, gives, gives+1)
+		_ = gives.Close()
+		h.strangers = slices.DeleteFunc(h.strangers, func(other *stranger) bool { return other == gives })
 	}
 	h.strangers = append(h.strangers, it)
 	return it
+}
+
+// silentest is who gives its place up, with h.mu held: of from's silent strangers
+// where of says so and else of all of them, the first of the address that has the
+// most; nil where none is silent.
+func (h *Homes) silentest(of bool, from string) *stranger {
+	var are []*stranger
+	each := map[string]int{}
+	for _, it := range h.strangers {
+		if it.is.Load() == silent && (!of || it.from == from) {
+			are = append(are, it)
+			each[it.from]++
+		}
+	}
+	var gives *stranger
+	for _, it := range are {
+		if gives == nil || each[it.from] > each[gives.from] {
+			gives = it
+		}
+	}
+	if gives != nil && h.chosen != nil {
+		h.chosen(gives)
+	}
+	return gives
 }
 
 // entered is that it is a stranger no more.

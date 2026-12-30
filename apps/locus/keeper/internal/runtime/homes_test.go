@@ -955,15 +955,15 @@ func TestAStrangerIsHungUpOn(t *testing.T) {
 
 // strangers are how many connections have a place whose hello was not taken yet,
 // and how many of them something was heard of.
-func (r *serviceRig) strangers() (all, heard int) {
+func (r *serviceRig) strangers() (all, spoke int) {
 	r.homes.mu.Lock()
 	defer r.homes.mu.Unlock()
 	for _, it := range r.homes.strangers {
-		if it.heard.Load() {
-			heard++
+		if it.is.Load() == heard {
+			spoke++
 		}
 	}
-	return len(r.homes.strangers), heard
+	return len(r.homes.strangers), spoke
 }
 
 // connects is n connections from an address, one after another, each of which
@@ -1072,6 +1072,50 @@ func TestASlowHomeKeepsItsPlaceBesideSilentOnes(t *testing.T) {
 				t.Fatalf("the home was put out: %v", err)
 			}
 		})
+	}
+}
+
+// A connection that is heard just as it is chosen to give its place up keeps it, and
+// the next silent one gives its own.
+func TestAStrangerHeardAsItIsChosenKeepsItsPlace(t *testing.T) {
+	r := startServiceAlone(t, runtimetest.Start(t))
+	first := r.connects(1, "127.0.0.1", "")[0]
+	r.waitUntil("the first taken", func() bool { all, _ := r.strangers(); return all == 1 })
+	var chosen []*stranger
+	r.homes.mu.Lock()
+	r.homes.chosen = func(it *stranger) {
+		if chosen = append(chosen, it); len(chosen) > 1 {
+			return
+		}
+		if _, err := io.WriteString(first, "\x16"); err != nil {
+			t.Error(err)
+		}
+		for deadline := time.Now().Add(bounded); it.is.Load() == silent && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond) // sleep-ok: a bounded condition's poll
+		}
+	}
+	r.homes.mu.Unlock()
+	others := r.connects(maxOfOneHost, "127.0.0.1", "")
+	if !closedWithin(others[0], 2*time.Second) {
+		t.Fatal("the next silent one kept its place")
+	}
+	if all, spoke := r.strangers(); all != maxOfOneHost || spoke != 1 || len(chosen) != 2 || chosen[0] == chosen[1] {
+		t.Fatalf("%d strangers are here, %d of them heard, and %d were chosen", all, spoke, len(chosen))
+	}
+	if closedWithin(first, 100*time.Millisecond) {
+		t.Fatal("the one that was heard was put out")
+	}
+}
+
+// What was put out while it was silent is heard no more, whatever had come of it.
+func TestWhatIsPutOutIsNotHeard(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	it := &stranger{Conn: near}
+	go func() { _, _ = io.WriteString(far, "\x16") }()
+	it.is.Store(putOut)
+	if n, err := it.Read(make([]byte, 1)); n != 0 || !errors.Is(err, net.ErrClosed) || it.is.Load() != putOut {
+		t.Fatalf("it read %d bytes, %v", n, err)
 	}
 }
 
