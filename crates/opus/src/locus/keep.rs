@@ -95,8 +95,10 @@ impl Opus {
         let (least, most) = AGAIN_AFTER_MS;
         let mut wait = least;
         // What its runners had as the stream before was over, and when that
-        // was.
-        let (mut held, mut over) = (Vec::new(), Instant::now());
+        // was. On a node the client before this one may have left some, by a
+        // secret that the home is known by no more.
+        let mut held = self.held_there(locus).await.unwrap_or_default();
+        let mut over = Instant::now();
         loop {
             let greeted = timeout(GREETED_WITHIN, self.arrives(endpoint)).await;
             let greeted = greeted.unwrap_or(Err(NoLocus::Silent));
@@ -130,7 +132,10 @@ impl Opus {
                         wait = least;
                     }
                 }
-                Err(_) => {
+                Err(why) => {
+                    if let NoLocus::Refused(Unwelcome::UnknownHome | Unwelcome::BadMac) = why {
+                        locus.doubt().arises();
+                    }
                     locus.is(At::Nowhere);
                     // Whether or not it is there, it has ended them by now.
                     if over.elapsed() > ENDS_AFTER {

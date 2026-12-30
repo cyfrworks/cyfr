@@ -524,6 +524,12 @@ pub mod thread {
             skip_serializing_if = "Option::is_none"
         )]
         pub member: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub retired: Option<bool>,
         pub title: String,
     }
     ::prima::object_only!(Thread);
@@ -605,6 +611,12 @@ pub mod thread {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct TurnChange {
         pub id: ::prima::TurnId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub member: Option<String>,
         pub state: TurnChangeState,
         #[serde(
             default,
@@ -622,6 +634,9 @@ pub mod thread {
     impl ::prima::op::Bounded for TurnChange {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("id", &self.id, 41, 41)?;
+            if let Some(value) = &self.member {
+                ::prima::op::check_text("member", value, 1, 64)?;
+            }
             Ok(())
         }
     }

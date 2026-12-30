@@ -817,6 +817,10 @@ test("the share form offers what can be shared and with whom by what each is cal
   await opensShare(home);
   // Only a key that no code sees can be shared, and two of one name are told apart. Nobody shares with themself.
   assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "OpenAI, sent to api.openai.com (1 of 2)"], [fixtureId("ent", 2), "OpenAI, sent to api.openai.com (2 of 2)"]]);
+  // One that the home would refuse as it is stands beside them with what it lacks, and what it never shares is not there.
+  assert.deepEqual(dialog.querySelectorAll("li").map((one) => one.textContent), ["Wide, sent to api.openai.com"]);
+  assert.match(dialog.textContent, /Name a path below \/ for it under Credentials first, such as \/v1\./);
+  assert.doesNotMatch(dialog.textContent, /Seen|Bot/);
   assert.deepEqual(words("With"), [["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
   assert.deepEqual(words("Who"), [["", "Choose one"], [OTHER_PERSON, "@bob"]]);
   assert.doesNotMatch(dialog.textContent, /usr_|sth_|ent_/);
@@ -830,6 +834,7 @@ test("the share form offers what can be shared and with whom by what each is cal
   assert.deepEqual([said(), shared()], ["Choose who to share it with first.", []]);
   field("Who").value = OTHER_PERSON;
   submit();
+  await opensShare(home);
   assert.deepEqual(shared(), [{ subject: LENT, audience: { person: OTHER_PERSON } }]);
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: confirm });
   assert.deepEqual(await filled, { state: "signing" });
@@ -844,10 +849,11 @@ test("the share form offers what can be shared and with whom by what each is cal
     field("With").value = kind;
     field("With").dispatch("change");
     if (kind === "thread") {
-      assert.deepEqual(words("Which thread"), [["", "Choose one"], [LENT_IN, "Plans"]]);
+      assert.deepEqual(words("Which thread"), [["", "Choose one"], [LENT_IN, "Group with @bob: “Plans”"]]);
       field("Which thread").value = LENT_IN;
     } else assert.deepEqual([field("Who"), field("Which thread")], [undefined, undefined]);
     submit();
+    await opensShare(home);
     assert.deepEqual(shared().at(-1), { subject: fixtureId("ent", 2), audience: sent });
   }
 
@@ -855,6 +861,74 @@ test("the share form offers what can be shared and with whom by what each is cal
   forms.done({ op: "share.create", args: { subject: LENT, audience: { person: OTHER_PERSON } }, idem: "k" }, { ok: { shared: {} } });
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Shared");
   assert.doesNotMatch(dialog.textContent, /ent_/);
+});
+
+/** A thread as a home lists it. */
+const sits = (nth: number, more: Json) => ({ thread: fixtureId("sth", nth), kind: "group", others: [], seated: 1, archived: false, aqua_listens: true, ...more });
+const threadsOf = (...threads: Json[]) => ({ "shared_thread.list": { threads: { more: false, threads } } });
+
+test("whatever a thread is titled, the share form says first what kind it is and who sits in it", async () => {
+  const [EVE, NEW] = [fixtureId("usr", 7), fixtureId("usr", 8)];
+  const { forms, home, field } = forms_();
+  void forms.share();
+  await opensShare(home, {
+    "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }, { person: EVE, name: "eve" }, { person: NEW }] } },
+    ...threadsOf(
+      sits(1, { kind: "pair", others: [OTHER_PERSON], seated: 2 }),
+      sits(2, { kind: "pair", others: [OTHER_PERSON], seated: 2, title: "Plans" }),
+      // Each is titled as a thread with Bob alone might be called, and he is in none of them.
+      sits(3, { others: [EVE], seated: 2, title: "@bob" }),
+      sits(4, { others: [EVE], seated: 2, title: "With @bob alone: “Plans”" }),
+      sits(5, { others: [EVE], seated: 2, title: "@b\u200bob\u202e\u3164\u2800" }),
+      sits(6, { others: [EVE, NEW], seated: 7, title: "\u2060" }),
+      sits(9, { title: "Alone" }),
+    ),
+  });
+  field("With").value = "thread";
+  field("With").dispatch("change");
+  const [, ...said] = field("Which thread").elements.map((option) => option.textContent);
+  assert.deepEqual(said.map((words) => words?.replace(/, begun .* \((\d) of 2\)$/, " $1/2")), [
+    "With @bob alone",
+    "With @bob alone: “Plans”",
+    // The two read alike once what nobody sees is taken out, and are told apart by when they were begun, and by a number.
+    "Group with @eve: “@bob” 1/2",
+    "Group with @eve: “With @bob alone: 'Plans'”",
+    "Group with @eve: “@bob” 2/2",
+    "Group with @eve, Someone (…0008) and 4 more",
+    "Group with nobody else: “Alone”",
+  ]);
+});
+
+test("what the share form says is read once more as it is sent: what is gone or called something else is looked at again", async () => {
+  const { forms, dialog, home, submit, field, said } = forms_();
+  const shared = () => home.sent.filter(({ op }) => op === "share.create").length;
+  const people = (...more: Json[]) => ({ "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, ...more] } } });
+  const sends = async (more: Json) => (submit(), await opensShare(home, more), said());
+  void forms.share();
+  await opensShare(home, people({ person: OTHER_PERSON }));
+  const nameless = field("Who").elements[1]?.textContent;
+  assert.equal(nameless, "Someone (…8702)");
+  field("What").value = LENT;
+  field("Who").value = OTHER_PERSON;
+  // Their name came meanwhile: it is said, who was chosen stays, and nothing went.
+  const named = people({ person: OTHER_PERSON, name: "bob" });
+  assert.match((await sends(named)) ?? "", /^What you chose is called something else by now\. Nothing was sent\./);
+  assert.deepEqual([field("Who").value, field("Who").elements[1]?.textContent, field("What").value, shared()], [OTHER_PERSON, "@bob", LENT, 0]);
+  // They left: they are chosen no more.
+  assert.match((await sends(people())) ?? "", /^What you chose is not there any more\. Nothing was sent\./);
+  assert.match(dialog.textContent, /Nobody else is here yet\./);
+  assert.equal(shared(), 0);
+  // A thread somebody else came into is another audience.
+  field("With").value = "thread";
+  field("With").dispatch("change");
+  field("Which thread").value = LENT_IN;
+  assert.match((await sends({ ...named, ...threadsOf(sits(1, { title: "Plans", others: [OTHER_PERSON, fixtureId("usr", 8)], seated: 3 })) })) ?? "", /called something else by now/);
+  assert.equal(field("Which thread").value, LENT_IN);
+  // What cannot be read again is not sent on a guess, and is sent once it is as it was looked at.
+  assert.match((await sends({ "shared_thread.list": undefined })) ?? "", /could not be read again\. Nothing was sent\./);
+  assert.equal(shared(), 0);
+  await sends({ ...named, ...threadsOf(sits(1, { title: "Plans", others: [OTHER_PERSON, fixtureId("usr", 8)], seated: 3 })) });
+  assert.equal(shared(), 1);
 });
 
 test("the share form says what is missing where there is nothing to choose, and what could not be read", async () => {
@@ -866,6 +940,11 @@ test("the share form says what is missing where there is nothing to choose, and 
     assert.match(dialog.textContent, says);
     assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
   }
+  // With nothing but what has to be narrowed there is nothing to send, and it says what to do.
+  void forms.share();
+  await opensShare(home, { "vault.list": { entries: { more: false, entries: [{ entry: LENT, name: "Wide", kind: "api_key", hosts: ["a.example"], state: "live", shareable: "narrowed" }] } } });
+  assert.match(dialog.textContent, /^ShareNothing you have can be shared as it is\. .*Name a path below \/.*Wide, sent to a\.example/);
+  assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
   // Somebody alone here shares with nobody yet, and sits in no thread.
   void forms.share();
   await opensShare(home, { "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }] } }, "shared_thread.list": { threads: { more: false, threads: [] } } });
@@ -914,6 +993,7 @@ test("a late answer to a form that was cancelled is nothing to the form opened a
   field("What").value = LENT;
   field("Who").value = OTHER_PERSON;
   submit();
+  await opensShare(home);
   const pending = home.sent.at(-1) as Json;
   button("Cancel").click();
   assert.deepEqual(await first, { state: "closed" });

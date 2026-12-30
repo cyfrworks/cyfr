@@ -11,29 +11,32 @@ import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
 
-const whoeverSitsIn = (called: string | undefined) => `whoever sits in ${called === undefined ? "a thread you are not in" : `the thread “${called}”`}`;
-
 export function shares(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
   /** What this person's credentials are called, and the threads they sit in, as they were when the list was read. */
-  const names = new Map<string, string>();
-  let threads: () => Choice[] = () => [];
-  const read = async () => {
-    // A share is listed and can be ended whether or not what it names could be read.
-    threads = await sharedChoices(ground, true).catch(() => threads);
+  let names: Map<string, string> | undefined;
+  let threads: (() => Choice[]) | undefined;
+  const credentials = async () => {
+    const found = new Map<string, string>();
     for (let after: string | undefined, more = true; more; ) {
-      const answer = await kernel.call("vault.list", after ? { after } : {}).catch(() => undefined);
-      if (!answer || !("entries" in answer)) return;
-      const { entries, more: next } = answer.entries;
-      for (const { entry, name } of entries) names.set(entry, name);
-      after = entries.at(-1)?.entry;
-      more = next && after !== undefined;
+      const answer = await kernel.call("vault.list", after ? { after } : {});
+      if (!("entries" in answer)) break;
+      for (const { entry, name } of answer.entries.entries) found.set(entry, name);
+      after = answer.entries.entries.at(-1)?.entry;
+      more = answer.entries.more && after !== undefined;
     }
+    return found;
   };
-  /** Those who sit in `thread`, by what it is called now. */
+  const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Not all of what these shares name could be read. Each can be ended all the same."), button("Read again", () => void list.again()));
+  const read = async () => {
+    // A share is listed and can be ended whether or not what it names could be read. What an earlier reading had is not said for this one.
+    [names, threads] = await Promise.all([credentials().catch(() => undefined), sharedChoices(ground, true).catch(() => undefined)]);
+    unread.hidden = names !== undefined && threads !== undefined;
+  };
+  /** Those who sit in `thread`, by who they are and what it is called now. */
   const sitters = (thread: string) => {
     const shown = el("span", {});
-    people.says(shown, () => void (shown.textContent = whoeverSitsIn(threads().find(([of]) => of === thread)?.[1])));
+    people.says(shown, () => void (shown.textContent = threads === undefined ? "a thread that could not be read" : (threads().find(([of]) => of === thread)?.[1] ?? "a thread you are not in")));
     return shown;
   };
   const whom = (audience: Audience) => ("person" in audience ? people.shows(audience.person) : "thread" in audience ? sitters(audience.thread) : "everyone here");
@@ -60,12 +63,12 @@ export function shares(ground: Ground, page: Page): void {
     },
     ({ share, subject, audience, state, used_today }, again) =>
       row(
-        names.get(subject) ?? "A credential that could not be read",
+        names === undefined ? "A credential that could not be read" : (names.get(subject) ?? "A credential you do not have any more"),
         el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${usesToday(used_today)}`),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),
     "You haven’t shared anything yet.",
   );
-  page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", list.element), uses, part("Shared with you", offered));
+  page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", unread, list.element), uses, part("Shared with you", offered));
 }

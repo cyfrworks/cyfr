@@ -259,6 +259,7 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
         seq: row.seq,
         data: ThreadEvent::Turn(TurnChange {
             id: row.turn,
+            member: row.member.clone(),
             state,
             why,
         }),

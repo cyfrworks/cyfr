@@ -425,16 +425,18 @@ impl Held {
     }
 
     /// The service at its start `boot` is there no more, and every session that
-    /// ran on it is over with it.
-    pub(super) fn restarted(&self, boot: &str) {
+    /// ran on it is over with it. `is_its` says of an athanor whether its programs
+    /// are at that service.
+    pub(super) fn restarted(&self, boot: &str, is_its: impl Fn(AthanorId) -> bool) {
         let over: Vec<Arc<Live>> = {
             let mut known = self.known();
-            known.owners.retain(|_, owner| owner.of.boot != boot);
+            let ran_on = |of: &SessionOwner| of.boot == boot && is_its(of.athanor);
+            known.owners.retain(|_, owner| !ran_on(&owner.of));
             // Whatever it kept is there still, and may be nobody's.
             known.sweeps = true;
             let ran = |live: &&Arc<Live>| {
                 let asked = live.asked();
-                live.named.initialized() && asked.is_some_and(|it| it.owner.of.boot == boot)
+                live.named.initialized() && asked.is_some_and(|it| ran_on(&it.owner.of))
             };
             known.live.values().filter(ran).cloned().collect()
         };

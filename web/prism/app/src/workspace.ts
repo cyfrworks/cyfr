@@ -49,6 +49,7 @@ export function workspace(transport: Transport): void {
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, restarted }) {
+      const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
       brand.setAttribute("title", home.name);
@@ -58,6 +59,8 @@ export function workspace(transport: Transport): void {
       appearance.reach(live, restarted);
       if (live) void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
+      // While it was out of reach whoever answers may have become another.
+      if (live && !wasLive) void threads.look();
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
         else keptDraft = draft;
@@ -148,6 +151,7 @@ export function workspace(transport: Transport): void {
         ...threads.stands(named),
         ...(fresh && { fresh }),
         known: () => void threads.read(),
+        stale: () => void threads.look(),
         async update(change) {
           if (!named) return;
           await threads.change(named, change);

@@ -123,12 +123,12 @@ func TestEnvWriterChangesOnlyTheHeadsKeys(t *testing.T) {
 	}
 }
 
-// A .env that names any COMPOSE_* setting, compose's way of writing it
+// A .env that names any COMPOSE_* setting but the project's name, compose's way of writing it
 // included, is refused by the first in byte order, before any docker
 // call: by Start, the head's read and the stack check alike. The project
 // still opens, so recovery can stop the stack.
 func TestComposeSettingsInEnvAreRefused(t *testing.T) {
-	for _, line := range []string{"COMPOSE_PROFILES=domain,tailnet", "COMPOSE_PROFILES: domain", "  export COMPOSE_FILE = x.yml\nCOMPOSE_PROFILES=domain", "COMPOSE_PROJECT_NAME"} {
+	for _, line := range []string{"COMPOSE_PROFILES=domain,tailnet", "COMPOSE_PROFILES: domain", "  export COMPOSE_FILE = x.yml\nCOMPOSE_PROFILES=domain"} {
 		dir := filepath.Join(t.TempDir(), "home")
 		os.Mkdir(dir, 0o755)
 		writeFile(t, filepath.Join(dir, ".env"), append(withLink(repotest.File(t, ".env.example")), []byte(line+"\n")...))
@@ -197,7 +197,7 @@ func TestCheckEnvFile(t *testing.T) {
 		name, extra, code, sentence string
 	}{
 		{"coherent", "", "", ""},
-		{"colon form", "COMPOSE_PROFILES: domain\n", "compose_env_refused", "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
+		{"colon form", "COMPOSE_PROFILES: domain\n", "compose_env_refused", "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
 		{"export form", "export COMPOSE_FILE=x.yml\nCYFR_BROWSER=sideways\n", "compose_env_refused", ""},
 		{"later assignment", "CYFR_BROWSER=sideways\n", "access_unknown_browser", "CYFR_BROWSER is `sideways`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."},
 		{"later assignment restores", "CYFR_BROWSER=sideways\nCYFR_BROWSER=none\n", "", ""},

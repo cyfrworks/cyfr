@@ -119,7 +119,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 			if out, err := r.restore(true); err != nil {
 				t.Fatalf("the restore run at last answered %v\n%s", err, out)
 			}
-			if _, barred := restoreBarred(".env"); barred || read(t, ".env") != string(r.env) || read(t, blob) != "blob" {
+			if _, barred := restoreBarred(".env"); barred || read(t, ".env") != ofFolder(r.project, string(r.env)) || read(t, blob) != "blob" {
 				t.Errorf("the declared restore left a bar (%t), or .env as %q", barred, read(t, ".env"))
 			}
 		})

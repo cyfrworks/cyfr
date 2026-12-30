@@ -912,7 +912,13 @@ async fn a_path_that_is_named_as_asked_is_enough_to_share() {
         let change = json!({ "entry": KEY, "destination": to });
         answer(home.update(&me, change).await)["updated"]["revision"].take()
     };
+    // Its owner is told the same before they choose it.
+    let said = async || {
+        let mut listed = answer(home.vault_list(&me, json!({})).await);
+        listed["entries"]["entries"][0]["shareable"].take()
+    };
     for _ in 0..2 {
+        assert_eq!(said().await, "narrowed");
         // Nobody is asked to sign for what cannot be shared.
         let refused = why(home.share_call(&me, raw(args())).await);
         assert_eq!(
@@ -922,6 +928,7 @@ async fn a_path_that_is_named_as_asked_is_enough_to_share() {
         assert_eq!(names(json!(["/"])).await, 1);
     }
     assert_eq!(names(json!(["/v1"])).await, 2);
+    assert_eq!(said().await, "now");
     let card = asked(home.share_call(&me, raw(args())).await);
     answer(home.signs(&me, &alice(), card).await);
     answer(home.share_call(&me, with(card, args())).await);

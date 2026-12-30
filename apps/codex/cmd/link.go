@@ -257,6 +257,9 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 			return err
 		}
 	}
+	if err := e.Take(ctx); err != nil {
+		return engineFailure(err)
+	}
 	running := stackRuns(ctx, e, endpointService, "link")
 	if running {
 		if err := e.Hold(rotateCause); err != nil {
