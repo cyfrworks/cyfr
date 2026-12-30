@@ -14,6 +14,8 @@ mod cards;
 mod children;
 #[path = "host/crash.rs"]
 mod crash;
+#[path = "host/defaults.rs"]
+mod defaults;
 #[path = "host/ends.rs"]
 mod ends;
 #[path = "host/events.rs"]
@@ -788,6 +790,54 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
     assert_eq!(answered.1, r#"{"v":5,"error":"lost"}"#);
 }
 
+/// It is told that nothing was done for the call, under its own keys, and
+/// whoever else calls waits for none of its calls.
+#[tokio::test]
+async fn a_run_that_calls_without_end_holds_up_itself_and_no_other() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (_, _, mut busy) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let (_, _, mut other) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let rate = r#"{"bucket":"b"}"#;
+    busy.has_called_without_end();
+    let kept = busy.calls_kept();
+    let refused = busy.call(Callback::TakeRate, rate).await.refused();
+    assert_eq!(refused, ("unavailable".to_owned(), "{}".to_owned()));
+    assert_eq!(busy.calls_kept(), kept);
+    assert_eq!(
+        other.call(Callback::TakeRate, rate).await.ok(),
+        value("true")
+    );
+    // It keeps its lease all the same, and ends as it ended.
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, busy.attempt.attempt);
+    busy.call(Callback::Renew, &renew).await.ok();
+    let outcome = completed(&busy, 200);
+    let output = value(r#"{"ok":{"status":200}}"#);
+    assert_eq!(busy.call(Callback::Complete, &outcome).await.ok(), output);
+}
+
+/// Whoever still has the keys of a run that ended takes nothing of the home's
+/// by calling, and hears again what its end was answered.
+#[tokio::test]
+async fn nothing_is_kept_of_the_calls_of_a_run_that_ended() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let outcome = completed(&runner, 200);
+    let output = value(r#"{"ok":{"status":200}}"#);
+    assert_eq!(runner.call(Callback::Complete, &outcome).await.ok(), output);
+    let kept = runner.calls_kept();
+    let rate = r#"{"bucket":"b"}"#;
+    for _ in 0..3 {
+        let refused = runner.call(Callback::TakeRate, rate).await.refused();
+        assert_eq!(refused.0, "ended");
+    }
+    let once = runner.fields();
+    for _ in 0..2 {
+        let again = runner.call_as(Callback::Complete, &outcome, once.clone(), |_| {});
+        assert_eq!(again.await.ok(), output);
+    }
+    assert_eq!(runner.calls_kept(), kept);
+}
+
 /// A run whose runner the keeper refused, or that ended for memory, ends at once and
 /// says so to whoever looks at it.
 #[tokio::test]
@@ -1141,7 +1191,7 @@ async fn a_request_with_a_credential_is_one_of_the_run_s_rate() {
     let function = "model:chat/chat@1.0.0#models";
     let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     // The keeper counts a request without a credential in the same bucket.
-    let rate = r#"{"bucket":"http:r:local.openai:2.0.3"}"#;
+    let rate = r#"{"bucket":"http:r:local.openai:2.1.0"}"#;
     assert_eq!(
         runner.call(Callback::TakeRate, rate).await.ok(),
         value("true")

@@ -165,7 +165,7 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
         ("aqua", 0, true)
     );
 
-    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let model = json!({ "model": { "reagent": "r:local.openrouter", "model": "m-1" } });
     let ada = json!({
         "name": "ada", "seen": 0, "text": "You are Ada. You count.", "tools": ["note.add"],
         "brain": model,
@@ -208,7 +208,7 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
     home.send(&caller, "k1", said).await.unwrap();
     home.carry().await;
     let asked = &home.runs.started()[0];
-    assert_eq!(asked.entry.to_string(), "r:local.openrouter:2.0.4");
+    assert_eq!(asked.entry.to_string(), "r:local.openrouter");
     let told = prima::json::write(&asked.input);
     assert!(
         told.contains("You count twice.") && told.contains(r#""model":"m-1""#),
@@ -381,6 +381,49 @@ async fn what_is_attached_is_kept_with_its_message_and_told_of() {
     let said = json!({ "body": "And this", "attachments": [bad] });
     let refused = home.send(&person(me()), "k2", said).await.unwrap_err();
     assert_eq!(refused.class(), Class::InvalidArgument);
+}
+
+#[tokio::test]
+async fn a_message_needs_words_or_an_attachment() {
+    let home = home(Scripted::default().then(ended(&says("I got it."))));
+    let caller = person(me());
+    for (key, args) in [
+        ("empty", json!({ "body": "" })),
+        ("blank", json!({ "body": " \n\t", "attachments": [] })),
+        ("invisible", json!({ "body": "\u{feff}\u{85}\u{200b}" })),
+    ] {
+        let why = home.send(&caller, key, args).await.unwrap_err();
+        assert_eq!(why.refusal().reason.as_str(), "message_empty");
+        assert_eq!(why.stage(), prima::Stage::Shaped);
+    }
+    assert!(home.begun().is_none());
+
+    let png = include_bytes!("../../../../tests/fixtures/canvas_assets/orange.png");
+    let attachment = json!({ "name": "orange.png", "media_type": "image/png", "base64": prima::b64::encode(png) });
+    let invisible = "\u{feff}\u{85}";
+    let args = json!({ "body": invisible, "attachments": [attachment] });
+    let MessageSendAnswer::Sent {
+        thread, message, ..
+    } = home.send(&caller, "picture", args).await.unwrap();
+    let mut events = home.events(&caller, thread, None).await.unwrap();
+    let aqua::ops::thread::ThreadEvent::Message(posted) = events.next().await.unwrap().data else {
+        panic!("a message")
+    };
+    assert_eq!(posted.body, invisible);
+    assert_eq!(posted.attachments.unwrap()[0].name, "orange.png");
+    assert_eq!(
+        pieces(&home, &caller, (thread, message, 0)).await[0]
+            .0
+            .as_slice(),
+        png.as_slice()
+    );
+
+    home.carry().await;
+    let asked = home.asked_for(prima::model::CHAT);
+    assert_eq!(
+        asked[0]["request"]["messages"][0]["content"][0]["text"],
+        "Attached file: \"orange.png\"."
+    );
 }
 
 /// As many bytes as one attached file has at most.
@@ -1257,7 +1300,7 @@ async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_wi
     home.send(&person(me()), "k1", asks).await.unwrap();
     home.carry().await;
     let card = super::cards::list(&home, thread, json!({})).await.remove(0);
-    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card } }] });
+    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card, "seen": card.revision, "holds": card.holds } }] });
     let acted = op!(&home, CardHandlers::act, CardAct, "a1", drops);
     assert!(matches!(acted, CardActAnswer::Acted { .. }));
     let sources = written_from(&home, thread).await;

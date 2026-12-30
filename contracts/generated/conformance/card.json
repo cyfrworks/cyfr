@@ -66,7 +66,9 @@
                 [
                   {
                     "dismiss": {
-                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "holds": "aaaaaaaaaaaaaaaa",
+                      "seen": 9007199254740991
                     }
                   }
                 ],
@@ -101,7 +103,9 @@
                 [
                   {
                     "dismiss": {
-                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "holds": "aaaaaaaaaaaaaaaa",
+                      "seen": 9007199254740991
                     }
                   }
                 ],
@@ -270,7 +274,9 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 9007199254740991
                 }
               }
             ],
@@ -1526,6 +1532,8 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1,
                   "x_unknown": 1
                 }
               }
@@ -1540,7 +1548,9 @@
             "acts": [
               {
                 "dismiss": [
-                  "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                  "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "aaaaaaaaaaaaaaaa",
+                  9007199254740991
                 ]
               }
             ],
@@ -1553,7 +1563,10 @@
           "args": {
             "acts": [
               {
-                "dismiss": {}
+                "dismiss": {
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
+                }
               }
             ],
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -1566,7 +1579,9 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": null
+                  "card": null,
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
                 }
               }
             ],
@@ -1580,7 +1595,9 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": ""
+                  "card": "",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
                 }
               }
             ],
@@ -1594,7 +1611,9 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  "card": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
                 }
               }
             ],
@@ -1608,7 +1627,9 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798a"
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798a",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
                 }
               }
             ],
@@ -1622,7 +1643,9 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "x"
+                  "card": "x",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
                 }
               }
             ],
@@ -1636,7 +1659,9 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": 1
+                  "card": 1,
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
                 }
               }
             ],
@@ -1644,6 +1669,196 @@
           },
           "expect": "refused",
           "why": "acts with an item dismiss card a number"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds left out"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": null,
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds null"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds empty"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaaa",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds one character past its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "acts with an item dismiss holds at its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": 1,
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds a number"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen left out"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": null
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen null"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 0
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen one below its least"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 9007199254740992
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen one past its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1.5
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen a fraction"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": "1"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen a text"
         },
         {
           "args": {
@@ -1803,6 +2018,7 @@
                         }
                       },
                       "asks": "words",
+                      "by": "usr_01a09fee-045b-770b-b745-a62792bb8798",
                       "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
                       "card_kind": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "choices": {
@@ -1815,6 +2031,7 @@
                       },
                       "closed_at": 9007199254740991,
                       "cut": true,
+                      "holds": "aaaaaaaaaaaaaaaa",
                       "inside": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
                       "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "made_at": 9007199254740991,
@@ -1825,6 +2042,7 @@
                           4096
                         ]
                       },
+                      "question": "aaaaaaaaaaaaaaaa",
                       "revision": 9007199254740991,
                       "stands": "dropped",
                       "text": {
@@ -1856,6 +2074,7 @@
             "after": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "closed": true,
+            "inside": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
@@ -1873,6 +2092,7 @@
             "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             true,
+            "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "thr_01a09fee-045b-770b-b745-a62792bb8798"
           ],
           "expect": "refused",
@@ -1990,6 +2210,53 @@
           },
           "expect": "refused",
           "why": "closed a text"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "inside left out"
+        },
+        {
+          "args": {
+            "inside": null
+          },
+          "expect": "refused",
+          "why": "inside null"
+        },
+        {
+          "args": {
+            "inside": ""
+          },
+          "expect": "refused",
+          "why": "inside empty"
+        },
+        {
+          "args": {
+            "inside": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "inside one character past its most"
+        },
+        {
+          "args": {
+            "inside": "tcd_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "inside its example drawn out past its most"
+        },
+        {
+          "args": {
+            "inside": "x"
+          },
+          "expect": "refused",
+          "why": "inside of another kind"
+        },
+        {
+          "args": {
+            "inside": 1
+          },
+          "expect": "refused",
+          "why": "inside a number"
         },
         {
           "args": {},

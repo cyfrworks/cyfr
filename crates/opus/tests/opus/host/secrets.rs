@@ -8,7 +8,7 @@ use prima::dest::Destination;
 use prima::json::{self, Value};
 use prima::locus::recipient::Disclosed;
 use prima::teller::{CredentialKind, Recipient};
-use prima::{EntryId, RunId};
+use prima::{EntryId, Reason, Refusal, RunId};
 use sanctum::testing::{card_state, disclosed, renews, sealed as sealed_for, settle, store};
 use sanctum::{Reader, VaultEntry};
 
@@ -227,6 +227,103 @@ fn json_of(json: serde_json::Value) -> Value {
     value(&json.to_string())
 }
 
+/// Where the home cannot come to decide whether a credential is shown, nothing
+/// was begun and nothing used up: that is a refusal, and the same number is
+/// as it was. Once it is used up the same outage has failed.
+#[tokio::test]
+async fn an_outage_is_refused_until_a_yes_is_used_up() {
+    // The teller cannot be reached at all, and at first there is no place left
+    // to ask it from.
+    let (home, mut worker) = home(vec![LineAnswer::Allow], FakeCustody::default()).await;
+    holds_signer(&home).await;
+    let (_, started, mut runner) = attached(&home, &mut worker, SIGNER, "api#go").await;
+    let crowded = std::sync::Arc::new(opus::testkit::with_places(&home.opus, 0, 0));
+    let mut waits = Runner::of(&crowded, &started, "run_one");
+    tokio::time::pause();
+    let busy = waits.call(Callback::SecretGet, &get(1, "value")).await;
+    tokio::time::resume();
+    assert_eq!(busy.refused().0, "unavailable");
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        let answered = runner.call(Callback::SecretGet, &get(1, "value")).await;
+        told.push(answered.refused().0);
+    }
+    assert_eq!(told, ["failed", "spent"]);
+}
+
+/// Once its person's yes is used up nothing is a refusal any more, whoever says
+/// no and why: a provider that renews the account no longer or was cut off as
+/// it did, and a teller that will not show what it keeps. Its guest is told
+/// where the account has to be connected again.
+#[tokio::test]
+async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
+    let refusal = |class, reason, message| Err(Refusal::new(class, Reason::new(reason), message));
+    let cut_off = || refusal(Class::Uncertain, "teller_lost", "Nobody can say.");
+    let (key, account) = (
+        (Callback::SecretGet, get(1, "value")),
+        (Callback::OauthToken, token(1, "github.com")),
+    );
+    let again = "The account no longer allows this. Connect it again.";
+    let absent = "The credential has no such part, or needs one named.";
+    let unshown = "The credential is not shown to whoever asked for it.";
+    for ((callback, args), answers_so, told) in [
+        (
+            &account,
+            vec![refusal(Class::SetupRequired, "grant_refused", again)],
+            again,
+        ),
+        // It is asked once more what that came to.
+        (
+            &account,
+            vec![cut_off(), cut_off()],
+            "The account's provider did not finish this. Connect the account again.",
+        ),
+        (
+            &key,
+            vec![refusal(Class::InvalidArgument, "field_absent", absent)],
+            absent,
+        ),
+        (
+            &key,
+            vec![refusal(Class::Forbidden, "recipient_refused", unshown)],
+            unshown,
+        ),
+    ] {
+        let mut worker = Worker::serve();
+        let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+        let custody = answers_so.into_iter().fold(custody, FakeCustody::answers);
+        let teller = custody.unkept();
+        let (home, browser) =
+            Home::open_with(&worker.runtime, hosts, listed(&[]), custody, teller).await;
+        holds_signer(&home).await;
+        let soon = home.sanctum.store().now().0 + 1_000;
+        for (n, kind, name, expires_at) in [
+            (5, CredentialKind::ApiKey, "service.test", None),
+            (2, CredentialKind::OauthClient, "client", None),
+            (7, CredentialKind::Oauth, "github.com", Some(soon)),
+        ] {
+            let entry = kept(EntryId::mint(1, [n; 10]), name, expires_at);
+            store(&home.sanctum, home.me, kind, entry).await;
+        }
+        let run = home.start_as(&browser, None, SIGNER, "api#go", json!({}));
+        let run = run.await.unwrap();
+        let started = worker.started.recv().await.unwrap();
+        let mut runner = Runner::of(&home.opus, &started, "run_one");
+        runner.attach(&started).await.ok();
+        assert_eq!(runner.call(*callback, args).await.refused().0, "asked");
+        let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+            panic!("it waits at a card")
+        };
+        answers(&home, &browser, (card, 0), "allow_once").await;
+        home.settle(card, true).await;
+        let failed = runner.call(*callback, args).await.refused();
+        let message = json!({ "message": told }).to_string();
+        assert_eq!((failed.0.as_str(), failed.1), ("failed", message));
+        assert_eq!(runner.call(*callback, args).await.refused().0, "spent");
+        assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+    }
+}
+
 #[tokio::test]
 async fn a_run_that_was_shown_a_credential_starts_nothing_and_calls_nothing() {
     let call = r#"{"action":"call","args":{"arguments":{},"server":"notes","tool":"add"},"name":"toolserver"}"#;
@@ -245,7 +342,11 @@ async fn a_run_that_was_shown_a_credential_starts_nothing_and_calls_nothing() {
         let started = asks_for("ck_1", "r:local.http:2.0.4");
         runner.call(Callback::AdmitChild, &started).await.ok();
         let answered = runner.call(Callback::SecretGet, &get(1, "value")).await;
-        assert_eq!(matches!(answered, Reply::Ok(_)), shown);
+        match answered {
+            Reply::Ok(_) => assert!(shown),
+            // What its person allowed is used up by then.
+            answered => assert_eq!((answered.refused().0.as_str(), shown), ("failed", false)),
+        }
 
         let another = asks_for("ck_2", "r:local.http:2.0.4");
         let child = runner.call(Callback::AdmitChild, &another).await;
@@ -273,6 +374,26 @@ pub(super) struct Shown {
 /// The one credential there is.
 fn key() -> EntryId {
     EntryId::mint(1, [5; 10])
+}
+
+/// A credential code may see, for the one host there is.
+fn kept(entry: EntryId, name: &str, expires_at: Option<u64>) -> VaultEntry {
+    VaultEntry {
+        entry,
+        revision: 1,
+        name: name.to_owned(),
+        destination: Destination {
+            hosts: vec![HostPattern::parse("api.service.test").unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: vec![Method::Get],
+            paths: Vec::new(),
+        },
+        disclosable: true,
+        live: true,
+        entered: 1,
+        expires_at,
+    }
 }
 
 /// A run of the reagent that its person lets read it.
@@ -348,23 +469,7 @@ impl Shown {
 
     async fn of(home: Home, browser: sanctum::Caller, mut worker: Worker, teller: Teller) -> Self {
         holds_signer(&home).await;
-        let destination = Destination {
-            hosts: vec![HostPattern::parse("api.service.test").unwrap()],
-            scheme: Scheme::Https,
-            port: 443,
-            methods: vec![Method::Get],
-            paths: Vec::new(),
-        };
-        let entry = VaultEntry {
-            entry: key(),
-            revision: 1,
-            name: "service.test".to_owned(),
-            destination,
-            disclosable: true,
-            live: true,
-            entered: 1,
-            expires_at: None,
-        };
+        let entry = kept(key(), "service.test", None);
         store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
         let (run, runner) = reads(&home, &mut worker, &browser, "run_one").await;
         Self {

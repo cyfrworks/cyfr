@@ -373,6 +373,9 @@ func TestARestoreRefusesAFileTheSnapshotHasNot(t *testing.T) {
 	for _, name := range ownerFiles {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				if name == caddyfile {
+					s.lose(name)
+				}
 				if name == "compose.override.yml" {
 					s.edit("docker-compose.override.yml", savedOverride)
 				}

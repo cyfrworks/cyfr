@@ -173,6 +173,7 @@ async fn no_card_above_a_chats_ceiling_is_allowed_from_it() {
         on: "std_01a09fee-07cc-791f-a598-e7f90608c9e2".to_owned(),
         entry: None,
         registry: None,
+        elsewhere: false,
     };
     for kind in [
         LineKind::Storage {

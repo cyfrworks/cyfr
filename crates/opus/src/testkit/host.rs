@@ -17,7 +17,7 @@ use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
 use crate::files::run::Kept;
-use crate::host::storage::{By, Found, Puts, Room, Tree};
+use crate::host::storage::{By, Found, NotBrought, Puts, Room, Tree};
 use crate::host::tools::Declares;
 use crate::places::Places;
 use crate::runs::NewRun;
@@ -197,7 +197,7 @@ impl Tree for Papers {
         act: Act,
         contents: Vec<u8>,
         _room: Room,
-    ) -> BoxFuture<'a, Result<Puts, Refusal>> {
+    ) -> BoxFuture<'a, Result<Puts, NotBrought>> {
         Box::pin(async move {
             self.allowed(act.name(), path).await;
             let (papers, path) = (self.clone(), path.to_owned());
@@ -339,6 +339,7 @@ pub async fn starts(
             entry: &entry,
             function,
             input: &object([]),
+            drew_on: &ScopeSet::new(),
             key: None,
         };
         of.begin(&tx.athanor(&grant), new)

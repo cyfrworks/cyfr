@@ -15,13 +15,14 @@ use arca::{HomeTx, Lane, Record, Row, StoreError, Value};
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, OfferId, PersonId, Reason, Refusal, Revision, RunId, ScopeId};
 
-use super::offers::ends;
+use super::offers::is_over;
 use super::receipts::{CLAIM_MS, NOT_YOURS};
 use super::{CORRUPT, Files, Transfers, id, natural, stored};
 use crate::Opus;
-use crate::core::files::OfferState;
 use crate::rows::optional;
-use crate::tables::{ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, OFFERS_BEFORE, OpusTables, PUT_OFF};
+use crate::tables::{
+    ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, END_OFFER, OFFERS_BEFORE, OpusTables, PUT_OFF,
+};
 
 /// How often the list is looked at.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -187,18 +188,23 @@ pub(super) fn offers_before(
 }
 
 impl Opus {
-    /// Sees to every transfer whose time has come, now and every so often,
-    /// until its token is cancelled.
+    /// Sees to every transfer whose time has come, and to the runs that are
+    /// over, now and every so often, until its token is
+    /// cancelled.
     pub(crate) fn sweeps(&self) -> Work {
         let opus = self.clone();
         Box::new(move |token| {
             let opus = opus.clone();
             Box::pin(async move {
+                // Whose runs were looked after last.
+                let mut last = None;
                 loop {
-                    let swept = opus.files().sweep().await;
-                    // Another process has the home, and sees to it.
-                    if swept.is_err_and(|why| why.class == Class::NotOwner) {
-                        return Exit::Done;
+                    let files = opus.files().sweep().await;
+                    for swept in [files, opus.looks_after_runs(&mut last).await] {
+                        // Another process has the home, and sees to it.
+                        if swept.is_err_and(|why| why.class == Class::NotOwner) {
+                            return Exit::Done;
+                        }
                     }
                     let waits = tokio::time::timeout(SWEEP_EVERY, token.cancelled());
                     if waits.await.is_ok() {
@@ -251,9 +257,13 @@ impl Files<'_> {
         let (sender, offer) = (due.person, due.offer);
         let sanctum = self.opus.sanctum.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
-            let left = sanctum.shared_threads().left(tx, thread, sender)?;
-            // It is open: whatever ends one takes it off the list.
-            ends(tx, &left.ok_or(NOT_ITS_PLACE)?, offer, OfferState::Ended)
+            let whose = (thread, sender);
+            let threads = sanctum.shared_threads();
+            // It is open and due by its own rows too: whatever ends one takes
+            // it off the list.
+            let due = threads.due(tx, END_OFFER, whose, &offer.to_string())?;
+            tx.end(due.ok_or(NOT_ITS_PLACE)?)?;
+            is_over(tx, offer)
         });
         ended.await
     }

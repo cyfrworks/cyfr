@@ -100,7 +100,7 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    fn scope(self) -> Option<ScopeId> {
+    pub(crate) fn scope(self) -> Option<ScopeId> {
         match self {
             Self::Athanor(scope) | Self::Shared(scope, _) => Some(scope),
             Self::Home | Self::Security => None,

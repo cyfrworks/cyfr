@@ -38,6 +38,8 @@ case "${3:-}" in
 esac
 
 refuse() { echo "build-fixture.sh needs $1" >&2; exit 69; }
+# The crate is built outside the repository, where no rust-toolchain.toml is.
+export RUSTUP_TOOLCHAIN="$rustc_version"
 case "$(rustc --version 2>/dev/null)" in
   "rustc $rustc_version "*) ;;
   *) refuse "rustc $rustc_version" ;;

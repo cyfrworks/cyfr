@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"bytes"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -291,6 +290,7 @@ type earlyRoots struct {
 	out, errOut io.Writer
 	snap        *snapshotFiles
 	made        []string
+	change      *fileChange
 }
 
 // put puts the file there. The caller holds the stack's lock.
@@ -304,7 +304,7 @@ func (e *earlyRoots) put(snap *snapshotFiles) error {
 		return nil
 	}
 	e.snap, e.made = snap, absentDirs(filepath.Dir(here))
-	if err := putRoots(snap); err != nil {
+	if e.change, err = putRoots(snap, folderFile{gone: true}); err != nil {
 		return access.NewRedactor(snap.at).Err(fmt.Errorf("%v; nothing else was changed", err))
 	}
 	if snap.rootsPlain {
@@ -315,54 +315,53 @@ func (e *earlyRoots) put(snap *snapshotFiles) error {
 	return nil
 }
 
-func (e *earlyRoots) stay() { e.snap = nil }
+func (e *earlyRoots) stay() { e.change, e.made = nil, nil }
 
 // takeBack takes the file away again where it stays no longer, once, and leaves
-// one that is another by now.
+// one that somebody changed since.
 func (e *earlyRoots) takeBack() {
-	snap := e.snap
-	if snap == nil {
-		return
-	}
-	e.snap = nil
-	here := snap.rootsHere()
-	err := plainPlace(here)
-	if err == nil {
-		var now folderFile
-		if now, err = (folderFile{name: here}).read(); err == nil && !now.gone {
-			if !bytes.Equal(now.data, snap.rootsHeld) {
-				return
-			}
-			if err = (folderFile{name: here, gone: true}).put(); err == nil {
-				fmt.Fprintf(e.out, "Took the certificates %s names away again: they were not there before.\n", access.RootsVar)
-			}
+	if e.change != nil {
+		undone, err := e.change.undo()
+		switch {
+		case err != nil:
+			fmt.Fprintf(e.errOut, "Warning: the certificates %s names, which were not there before the restore, could not be taken away again (%v).\n", access.RootsVar, e.snap.rootsQuiet(err))
+		case undone:
+			fmt.Fprintf(e.out, "Took the certificates %s names away again: they were not there before.\n", access.RootsVar)
+		default:
+			fmt.Fprintf(e.out, "The certificates %s names, which were not there before, are left as they are: somebody changed them since.\n", access.RootsVar)
 		}
 	}
 	for _, dir := range slices.Backward(e.made) {
 		os.Remove(dir)
 	}
-	if err != nil {
-		fmt.Fprintf(e.errOut, "Warning: the certificates %s names, which were not there before the restore, could not be taken away again (%v).\n", access.RootsVar, snap.rootsQuiet(err))
-	}
+	e.stay()
 }
 
-// putRoots puts the snapshot's file of certificates where its .env names it in
-// CYFR's folder, this account's alone unless somebody had shut it to others than
-// that.
-func putRoots(snap *snapshotFiles) error {
-	here := snap.rootsHere()
+// rootsFile is the snapshot's file of certificates as a restore puts it where its
+// .env names it in CYFR's folder, nil for none there: this account's alone unless
+// somebody had shut it to others than that.
+func (s *snapshotFiles) rootsFile() (*folderFile, error) {
+	here := s.rootsHere()
 	if here == "" {
-		return nil
+		return nil, nil
 	}
-	data, err := os.ReadFile(snap.path(rootsPart))
-	if err == nil {
-		err = plainPlace(here)
-	}
-	if err == nil {
-		err = folderFile{name: here, data: data, mode: 0o600, list: snap.list(rootsPart, 0o600), saved: true}.put()
-	}
+	data, err := os.ReadFile(s.path(rootsPart))
 	if err != nil {
-		return fmt.Errorf("put the certificates %s names in %s: %w", access.RootsVar, snap.rootsSaid(here), snap.rootsQuiet(err))
+		return nil, fmt.Errorf("its %s does not read (%w)", rootsPart, err)
 	}
-	return nil
+	return &folderFile{name: here, data: data, mode: 0o600, list: s.list(rootsPart, 0o600), saved: true, plain: true, said: s.rootsSaid(here)}, nil
+}
+
+// putRoots puts that file in the place of the one that is held, and answers the
+// change (replace).
+func putRoots(snap *snapshotFiles, held folderFile) (*fileChange, error) {
+	f, err := snap.rootsFile()
+	if err != nil || f == nil {
+		return nil, err
+	}
+	change, err := f.replace(held)
+	if err != nil {
+		err = fmt.Errorf("put the certificates %s names in %s: %w", access.RootsVar, f.says(), snap.rootsQuiet(err))
+	}
+	return change, err
 }

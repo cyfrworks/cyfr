@@ -6,7 +6,8 @@
 import { words } from "../catalog.ts";
 import { button, el } from "../dom.ts";
 import type { Brain, Member } from "../gen/crew.ts";
-import { type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, several, when } from "../parts.ts";
+import { type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
+import { byWords } from "../../../shared/src/lists.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
@@ -19,7 +20,7 @@ const LETS_GO = "They think with the one you choose here, and with the other no 
 /** What someone thinks with, field by field: a model or a program, and never both. */
 const thinking = (brain?: Brain): Field[] => [
   { name: "thinks", kind: "choice", label: "Thinks with", options: [...(brain ? [] : [["", NOBODYS] as [string, string]]), ["model", "A model"], ["program", "A program of yours"]], value: brain ? ("model" in brain ? "model" : "program") : "", optional: true },
-  { name: "reagent", label: "For a model: the reagent that asks it", optional: true, like: "r:local.openai:2.0.3", ...(brain && "model" in brain ? { value: brain.model.reagent } : {}) },
+  { name: "reagent", label: "For a model: the reagent that asks it", optional: true, like: "r:local.openai", ...(brain && "model" in brain ? { value: brain.model.reagent } : {}) },
   { name: "model", label: "Which model", optional: true, ...(brain ? { value: ("model" in brain ? brain.model.model : brain.program.model) ?? "" } : {}) },
   { name: "program", label: "For a program: its name", optional: true, like: "claude", ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
 ];
@@ -81,6 +82,23 @@ export function aqua(ground: Ground, page: Page): void {
     }
     throw new Error("not in the crew");
   };
+  /** Says of a member who names one version of a reagent that a later one is here, and what to change to go by the one in use, whichever that comes to be. Their choice stays until its person changes it. */
+  const later = ({ name, brain }: Member): Node => {
+    const at = el("p", { class: "quiet", hidden: "" });
+    const [kind, named, version] = "model" in brain ? brain.model.reagent.split(":") : [];
+    if (version === undefined) return at;
+    const reagent = `${kind}:${named}`;
+    void kernel.call("entry.inspect", { entry: reagent }).then((answer) => {
+      if (!("entry" in answer)) return;
+      const { active, versions } = answer.entry;
+      // The latest is first, and one that is here no more is told of when it is asked.
+      if (versions.findIndex((it) => it.version === version) < 1) return;
+      const goes = active === undefined ? "" : ` To have them go by the version in use (${active}), press Change and take the version out of the reagent: ${reagent}.`;
+      at.textContent = `${name} thinks by version ${version} of ${reagent}, and by no other. Version ${versions[0]?.version} is here.${goes}`;
+      at.hidden = false;
+    }, () => {});
+    return at;
+  };
   const changing = el("div", { class: "setting-detail" });
   const crew = page.list(
     async (after) => {
@@ -95,7 +113,7 @@ export function aqua(ground: Ground, page: Page): void {
         const form = page.form(
           "crew.set",
           [{ name: "text", kind: "long", value: text }, { name: "tools", optional: true, value: tools.join(", ") }, ...thinking(brain), { name: "retired", kind: "check", value: retired }],
-          (filled, over = revision, now: Member = member) => ({ name, seen: over, text: filled.text, ...changed(several(filled.tools ?? "")), ...chosen(filled, brain, now.brain), retired: filled.retired }),
+          (filled, over = revision, now: Member = member) => ({ name, seen: over, text: filled.text, ...changed(byWords.read(filled.tools ?? "")), ...chosen(filled, brain, now.brain), retired: filled.retired }),
           () => (changing.replaceChildren(), again()),
           `Change ${name}`,
           LETS_GO,
@@ -104,11 +122,11 @@ export function aqua(ground: Ground, page: Page): void {
         form.setAttribute("open", "");
         changing.replaceChildren(form);
       };
-      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(brain)), button("Change", change));
+      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(brain)), button("Change", change), later(member));
     },
     "There is no crew.",
   );
-  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, ...thinking()], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...(filled.tools ? { tools: several(filled.tools) } : {}), ...chosen(filled) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
+  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, ...thinking()], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}), ...chosen(filled) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});

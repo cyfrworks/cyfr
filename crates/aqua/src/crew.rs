@@ -21,7 +21,9 @@ use crate::tables::{
 pub const SOUL: &str = "aqua";
 /// The name of what every one of the crew is told besides.
 pub const RULES: &str = "rules";
-const REAGENT: &str = "r:local.openai:2.0.3";
+/// The one Aqua begins with, at whichever version its person uses: a release
+/// that ships another changes nothing here.
+const REAGENT: &str = "r:local.openai";
 const MODEL: &str = "gpt-5.2";
 
 const AS_SHIPPED: &str = "You are Aqua, the assistant of one person. You answer them, and nobody \
@@ -260,6 +262,18 @@ fn said_tools(row: &CrewRow) -> Result<Option<Vec<String>>, Refusal> {
 fn said_brain(row: &CrewRow) -> Result<Option<Brain>, Refusal> {
     let brain = row.brain.as_deref().map(serde_json::from_str);
     brain.transpose().map_err(|_| UNREADABLE)
+}
+
+/// The digest of what the row says. `content` is of what it said as it was
+/// written.
+fn says(row: &CrewRow) -> Result<Digest, Refusal> {
+    let (tools, brain) = (said_tools(row)?, said_brain(row)?);
+    let content = Content {
+        text: &row.text,
+        tools: tools.as_deref(),
+        brain: brain.as_ref(),
+    };
+    content.digest()
 }
 
 fn member(row: &CrewRow) -> Result<Member, Refusal> {
@@ -504,9 +518,7 @@ impl Crew {
         // To say what is so already makes no revision of it.
         let digest = content.digest()?;
         let as_it_is = match &stands {
-            Some(row) if row.retired == retired && row.content == digest.to_string() => {
-                Some(member(row)?)
-            }
+            Some(row) if row.retired == retired && says(row)? == digest => Some(member(row)?),
             None if name == SOUL && digest == Content::told(AS_SHIPPED).digest()? => {
                 Some(unwritten())
             }

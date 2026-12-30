@@ -98,7 +98,7 @@ pub mod message {
             Some(args.thread)
         }
     }
-    /// Say something in a thread. In your own, your Aqua answers.
+    /// Send words, attachments, or both to a thread. In your own, your Aqua answers.
     pub struct MessageSend;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -135,6 +135,44 @@ pub mod message {
             f.write_str("MessageSendArgs")
         }
     }
+    impl MessageSendArgs {
+        pub fn has_words(text: &str) -> bool {
+            ::prima::op::has_words(
+                text,
+                &[
+                    [0, 32],
+                    [127, 160],
+                    [173, 173],
+                    [847, 847],
+                    [1536, 1541],
+                    [1564, 1564],
+                    [1757, 1757],
+                    [1807, 1807],
+                    [2192, 2193],
+                    [2274, 2274],
+                    [4447, 4448],
+                    [5760, 5760],
+                    [6068, 6069],
+                    [6155, 6159],
+                    [8192, 8207],
+                    [8232, 8239],
+                    [8287, 8303],
+                    [12288, 12288],
+                    [12644, 12644],
+                    [65024, 65039],
+                    [65279, 65279],
+                    [65440, 65440],
+                    [65520, 65531],
+                    [69821, 69821],
+                    [69837, 69837],
+                    [78896, 78911],
+                    [113824, 113827],
+                    [119155, 119162],
+                    [917504, 921599],
+                ],
+            )
+        }
+    }
     impl ::prima::op::Bounded for MessageSendArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.attachments {
@@ -148,13 +186,18 @@ pub mod message {
                     },
                 )?;
             }
-            ::prima::op::check_text("body", &self.body, 1, 32768)?;
+            ::prima::op::check_text("body", &self.body, 0, 32768)?;
             if let Some(value) = &self.pointing {
                 ::prima::op::check_within("pointing", value)?;
             }
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;
             }
+            ::prima::op::check_message_content(
+                "body",
+                Self::has_words(&self.body),
+                self.attachments.as_ref().is_some_and(|files| !files.is_empty()),
+            )?;
             Ok(())
         }
     }
@@ -194,10 +237,10 @@ pub mod message {
                 ("pointing", "Pointing at"),
                 ("thread", "Thread"),
             ],
-            summary: "Say something in a thread. In your own, your Aqua answers.",
+            summary: "Send words, attachments, or both to a thread. In your own, your Aqua answers.",
             args_schema: None,
             title: "Send a message",
-            sentence: None,
+            sentence: Some("Write a message, attach a file, or do both."),
         };
         type Args = MessageSendArgs;
         type Answer = MessageSendAnswer;
@@ -241,7 +284,7 @@ pub mod message {
             '_,
             Result<MessageAttachmentAnswer, ::prima::Refusal>,
         >;
-        /// Say something in a thread. In your own, your Aqua answers.
+        /// Send words, attachments, or both to a thread. In your own, your Aqua answers.
         fn send(
             &self,
             call: ::sanctum::Admitted<MessageSend>,

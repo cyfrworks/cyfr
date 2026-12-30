@@ -13,6 +13,7 @@
 #   said     how it goes, a line each time
 #   branch, own, run   what it pushed and GitHub started
 #   starting           that GitHub was asked to, and what it answered is not known
+#   goes-on            that it was to be stopped, and could not be
 #   out      what the command said, or what there is of the log
 #   status   how it ended, last of all
 # One that is started on a folder whose run was started already goes on with
@@ -59,10 +60,11 @@ within=()
 ! command -v timeout >/dev/null 2>&1 || within=(timeout "$ANSWER")
 gh() { ${within[@]+"${within[@]}"} "$(type -P gh)" "$@"; }
 push() { ${within[@]+"${within[@]}"} git push --quiet origin "$1"; }
-# Leaves how it ended, with nothing of it left at GitHub or in the order.
+# Leaves how it ended, with nothing of it left at GitHub or in the order, but the
+# branch of a start of which it is not known whether there is a run.
 end() { # STATUS [WHY]
   [ -z "${2:-}" ] || tell "$2"
-  if [ -n "$branch" ]; then
+  if [ -n "$branch" ] && [ ! -e "$at/starting" ]; then
     push ":refs/heads/$branch" 2>"$at/heard" ||
       push ":refs/heads/$branch" 2>"$at/heard" ||
       grep -q 'remote ref does not exist' "$at/heard" ||
@@ -103,10 +105,23 @@ opened() {
   ! $said || waited=true
 }
 waited=false
+# Whether there is a run is known before it is stopped: one that may have been
+# started is found first.
 stopped() {
-  [ -e "$at/stop" ] || return 0
-  opened
-  [ -z "$run" ] || gh api --silent -X POST "$actions/runs/$run/cancel" 2>/dev/null
+  [ -e "$at/stop" ] && [ ! -e "$at/starting" ] || return 0
+  local tries=0
+  while [ -n "$run" ] && [ "$tries" -lt 3 ]; do
+    pause $((tries * 4))
+    opened
+    if gh api -i -X POST "$actions/runs/$run/cancel" >"$at/answer" 2>"$at/heard"; then break; fi
+    # It has ended.
+    [[ $(head -n 1 "$at/answer") != *' 409 '* ]] || break
+    refused || tries=$((tries + 1))
+  done
+  if [ "$tries" = 3 ]; then
+    : >"$at/goes-on"
+    end 125 "the run $run could not be stopped, and may go on: $(cat "$at/heard")"
+  fi
   end 125 'the run is stopped'
 }
 
@@ -195,10 +210,10 @@ if [ -z "$branch" ]; then
 fi
 
 # GitHub answers with the run it started. That it is asked to is noted before,
-# and the note goes when it says no: while it stands, by a lost answer or because
-# what followed the run before this was killed, there may be a run, and none is
-# started beside it. It is then looked for by the branch, which no other of this
-# workflow's is of, and there is none only where GitHub has said so for a minute.
+# and the note goes when it says no. While it stands, by a lost answer or because
+# what followed the run before this was killed, there may be a run: it is looked
+# for by the branch, which no other of this workflow's is of, and never asked for
+# again. Where GitHub lists none for a minute, that is said, and it is over.
 own=$(cat "$at/own")
 # A workflow from before there was a choice takes no word of it.
 machine=()
@@ -210,27 +225,32 @@ started() {
   tell "$ref ($commit) runs at $url"
   echo "$id" >"$at/run.new" && mv "$at/run.new" "$at/run"
   run=$id
+  rm -f "$at/starting"
+}
+unknown() {
+  local stop=''
+  [ ! -e "$at/stop" ] || { stop=', so it could not be stopped'; : >"$at/goes-on"; }
+  end 125 "GitHub did not say whether it started the run, and lists none$stop: it may be running, or start yet. It would be of the branch $branch, which is left there for it: gh run list --branch $branch"
 }
 asked=0 absent=0 since=$SECONDS why=''
 while [ -z "$run" ]; do
   stopped
   opened
   if [ -e "$at/starting" ]; then
-    [ $((SECONDS - since)) -lt 3600 ] || end 125 "GitHub does not say whether it started the run: $why"
+    [ "$absent" -lt 6 ] && [ $((SECONDS - since)) -lt 3600 ] || unknown
     pause $((absent * 4))
-    gh api -i "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
-      -q '.workflow_runs[0]|select(.)|"run \(.id) \(.html_url)"' >"$at/answer" 2>"$at/heard"
-    if started || refused; then continue; fi
-    case $(head -n 1 "$at/answer") in
-      *' 200 '*) absent=$((absent + 1)) ;;
-      *) pause 10 ;;
-    esac
-    [ "$absent" -lt 6 ] || rm -f "$at/starting"
+    if gh api -i "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
+      -q '.workflow_runs[0]|select(.)|"run \(.id) \(.html_url)"' >"$at/answer" 2>"$at/heard"; then
+      started || absent=$((absent + 1))
+    elif ! refused; then
+      # No answer says nothing of the run.
+      pause 10
+    fi
     continue
   fi
   [ "$asked" -lt 3 ] || end 125 "the run could not be started: $why"
   pause $((asked * 4))
-  asked=$((asked + 1)) absent=0
+  asked=$((asked + 1))
   if ! push "$own:refs/heads/$branch" 2>"$at/heard"; then
     why=$(cat "$at/heard")
     continue
@@ -243,7 +263,8 @@ while [ -z "$run" ]; do
   if refused; then
     asked=0
     rm -f "$at/starting"
-  elif [[ $(head -n 1 "$at/answer") =~ ^HTTP/[0-9.]+\ 4 ]]; then
+  # Its own no, and not that it waited too long for what it was asked.
+  elif [[ $(head -n 1 "$at/answer") =~ ^HTTP/[0-9.]+\ 4(0[0-79]|[1-9][0-9]) ]]; then
     rm -f "$at/starting"
   fi
 done

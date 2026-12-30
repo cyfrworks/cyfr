@@ -9,14 +9,16 @@ use arca::ScopedRead;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, b64};
+use prima::{Class, Reason, Refusal, ScopeSet, b64};
 use sanctum::{Admitted, Repeat};
+use serde::de::DeserializeOwned;
 
 use crate::activation::Follows;
 use crate::asking::Acted;
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::bundle;
 use crate::entries;
+use crate::manifest::Manifest;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
@@ -29,7 +31,7 @@ use crate::ops::{
     SourceWriteAnswer, build, entry, registry,
 };
 use crate::registry::{Changed, Published, Stands};
-use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
+use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
 use crate::version::Origin;
@@ -155,13 +157,22 @@ impl From<Origin> for entry::Origin {
     }
 }
 
+/// Why a build made nothing, by the name its row has, if it is one of those
+/// that everybody is told.
+fn known<W: DeserializeOwned>(why: &str) -> Option<W> {
+    serde_json::from_value(serde_json::Value::from(why)).ok()
+}
+
 impl From<BuildView> for entry::Build {
     fn from(view: BuildView) -> Self {
         let (state, reason) = match view.state {
             BuildState::Queued => (entry::BuildState::Queued, None),
             BuildState::Running => (entry::BuildState::Running, None),
             BuildState::Built => (entry::BuildState::Built, None),
-            BuildState::Refused(why) => (entry::BuildState::Refused, Some(why)),
+            BuildState::Refused(why) => {
+                let why = known(&why).unwrap_or(entry::Why::Other);
+                (entry::BuildState::Refused, Some(why))
+            }
         };
         Self {
             build: view.build,
@@ -178,7 +189,10 @@ impl From<BuildView> for build::Build {
             BuildState::Queued => (build::BuildState::Queued, None),
             BuildState::Running => (build::BuildState::Running, None),
             BuildState::Built => (build::BuildState::Built, None),
-            BuildState::Refused(why) => (build::BuildState::Refused, Some(why)),
+            BuildState::Refused(why) => {
+                let why = known(&why).unwrap_or(build::Why::Other);
+                (build::BuildState::Refused, Some(why))
+            }
         };
         Self {
             build: view.build,
@@ -205,19 +219,20 @@ fn files_of<'h>(
 }
 
 /// What `entry.inspect` describes, as far as rows say, and the source whose
-/// files are still to be listed.
+/// files are still to be listed, and what was read in what it says of the
+/// changed defaults.
 fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
     (after, digest): (Option<&str>, Option<&str>),
-) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
+) -> Result<(EntryInspectAnswer, Option<sources::Tree>, ScopeSet), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
     let held = match core.held(rows, asked) {
         Ok(held) => Some(held),
         // It may be written and not built, or run at no version.
-        Err(why) if why == NOT_FOUND && asked.version().is_none() => None,
+        Err(why) if (why == NOT_FOUND || why == NOT_ACTIVE) && asked.version().is_none() => None,
         Err(why) => return Err(why),
     };
     let versions = rows::versions(rows, &name)?;
@@ -226,6 +241,7 @@ fn described(
     }
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
+    let changes = rows::last(rows, &name, activated.as_ref())?.changes;
     // Without a version, the page is of the source.
     let after = after.filter(|_| asked.version().is_some());
     let describe = |held: Held| {
@@ -248,11 +264,20 @@ fn described(
             version: held.manifest.entry.version().unwrap_or_default().to_owned(),
         })
     };
+    let unused = match (&activated, &changes) {
+        (Some(activated), Some(changes)) => {
+            let versions = rows::manifests(rows, &name)?;
+            let uses = |it: &&Manifest| it.entry.version() == Some(&*activated.active.version);
+            let uses = versions.iter().find(uses).ok_or(CORRUPT)?;
+            uses.unused(&versions, &changes.text)?
+        }
+        _ => Vec::new(),
+    };
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
-        changes: match rows::last(rows, &name, activated.as_ref())?.changes {
-            Some(changes) => Some(document(&changes)?),
+        changes: match &changes {
+            Some(changes) => Some(document(&changes.text)?),
             None => None,
         },
         follows: active.map(|it| it.follows.into()),
@@ -260,6 +285,7 @@ fn described(
         origin: rows::origin(rows, &name)?.map(Into::into),
         described: held.map(describe).transpose()?,
         source: None,
+        unused: (!unused.is_empty()).then_some(unused),
         entry: name,
         versions: versions
             .into_iter()
@@ -272,7 +298,8 @@ fn described(
             })
             .collect(),
     };
-    Ok((answer, source))
+    let sources = changes.map(|it| it.sources).unwrap_or_default();
+    Ok((answer, source, sources))
 }
 
 async fn inspect(
@@ -314,7 +341,10 @@ async fn inspect(
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
-        let (answer, source) = described(&of, &rows, asked, page)?;
+        let (answer, source, written_from) = described(&of, &rows, asked, page)?;
+        for scope in written_from.iter() {
+            call.drew_on(*scope);
+        }
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {
@@ -419,7 +449,7 @@ impl EntryHandlers for Compendium {
                     description: it.description,
                     entry: it.entry,
                     follows: follows.map(Into::into),
-                    origin: it.origin.into(),
+                    origin: it.origin.map(Into::into),
                 }
             });
             Ok(EntrySearchAnswer::Entries {
@@ -559,24 +589,29 @@ impl BuildHandlers for Compendium {
         Box::pin(async move {
             let entry = call.args().entry.unversioned();
             let (named, core) = (entry.clone(), self.core.clone());
-            let tree = core.store().read(move |tx| {
+            let read = core.store().read(move |tx| {
                 let rows = tx.athanor(&call.enter(tx)?);
-                sources::needed(&rows, &named)
+                let tree = sources::needed(&rows, &named)?;
+                Ok::<_, Refusal>((tree, rows::versions(&rows, &named)?))
             });
-            let tree = tree.await?;
+            let (tree, versions) = read.await?;
+            let is_stored = |entry: &prima::EntryRef| {
+                let mut versions = versions.iter();
+                versions.any(|it| Some(it.version.as_str()) == entry.version())
+            };
+            let invalid = |why: &Refusal| BuildValidateAnswer::Invalid {
+                message: why.message.to_string(),
+                reason: why.reason.as_str().to_owned(),
+            };
             match self.builds().validate(&entry, &tree.files).await {
+                Ok(plan) if is_stored(plan.entry()) => Ok(invalid(&builds::VERSION_STORED)),
                 Ok(plan) => Ok(BuildValidateAnswer::Valid {
                     entry: plan.entry().clone(),
                     toolchain: plan.toolchain.to_owned(),
                 }),
                 // What is wrong with the source is the answer. Anything else
                 // is why there is none.
-                Err(why) if why.class == Class::InvalidArgument => {
-                    Ok(BuildValidateAnswer::Invalid {
-                        message: why.message.to_string(),
-                        reason: why.reason.as_str().to_owned(),
-                    })
-                }
+                Err(why) if why.class == Class::InvalidArgument => Ok(invalid(&why)),
                 Err(why) => Err(why),
             }
         })

@@ -334,6 +334,23 @@ async fn a_turn_asked_by_a_chat_is_none_of_the_browsers() {
 }
 
 #[tokio::test]
+async fn an_empty_chat_message_is_asked_for_in_words() {
+    let (home, teller) = live(Scripted::default());
+    let (me, _) = signs_in(&home, &alice()).await;
+    let (_, chat) = chat(&home, &teller, &me).await;
+    let why = home
+        .send(&chat, "empty", json!({ "body": "" }))
+        .await
+        .unwrap_err();
+    assert_eq!(why.refusal().reason.as_str(), "message_empty");
+    assert_eq!(
+        why.refusal().message,
+        "Write something to send in this chat."
+    );
+    assert!(home.begun().is_none());
+}
+
+#[tokio::test]
 async fn the_next_turn_goes_by_whoever_asked_what_it_answers() {
     let script = Scripted::default()
         .then(Ok(RunState::Running))
@@ -846,6 +863,51 @@ async fn what_a_chat_asked_waits_alone_until_it_may_be_answered_or_never_is() {
         hears(&home, "aqua.next").await;
         assert!(home.begun().is_none());
     }
+}
+
+#[tokio::test]
+async fn an_oversized_chat_queue_still_waits_for_each_batch_after_a_newer_answer() {
+    let (home, teller) = live(
+        Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Page answered.")))
+            .then(ended(&says("First chat group.")))
+            .then(ended(&says("Second chat group."))),
+    );
+    let (me, _) = signs_in(&home, &alice()).await;
+    let (_, chat) = chat(&home, &teller, &me).await;
+    let thread = say(&home, &me, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let text = "a".repeat(29_980);
+    for n in 1..=9 {
+        let body = format!("Chat waiting {n}: {text}");
+        home.send(
+            &chat,
+            &format!("chat-{n}"),
+            json!({ "body": body, "thread": thread }),
+        )
+        .await
+        .unwrap();
+    }
+    say(&home, &me, "And tidy up").await;
+    let person = me.person().unwrap();
+    testing::pauses_from_outside(&home.sanctum, person).await;
+    answers(&home, &says("Hello."), carried).await;
+    home.carry().await;
+    assert_eq!(home.runs.started().len(), 2);
+
+    testing::resumes(&home.sanctum, person).await;
+    hears(&home, "aqua.next").await;
+    home.carry().await;
+    let runs = home.runs.started();
+    assert_eq!(runs.len(), 4);
+    let first = prima::json::write(&runs[2].input);
+    let rest = prima::json::write(&runs[3].input);
+    let order = (1..=8).map(|n| first.find(&format!("Chat waiting {n}:")).unwrap());
+    assert!(order.is_sorted());
+    assert!(!first.contains("Chat waiting 9:"));
+    assert!(rest.contains("Chat waiting 9:"));
 }
 
 /// Her stop holds back what waited while she was answered too: it is told to

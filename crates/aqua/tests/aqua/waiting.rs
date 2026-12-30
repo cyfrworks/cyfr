@@ -101,6 +101,60 @@ async fn a_schedule_that_fires_ends_no_turn_that_waits_and_is_answered_after_it(
 }
 
 #[tokio::test]
+async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
+    use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
+
+    let script = Scripted::default()
+        .then(keeps_a_note())
+        .then(ended(&says("Kept.")))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let (thread, _) = waits_at(&home, card(5)).await;
+    let schedule = schedule(&home, thread, "A scheduled note").await;
+    let text = "花".repeat(3_974);
+    for n in 1..=22 {
+        let note = format!("Scheduled pending {n:02}: {text}");
+        let settings = json!({
+            "schedule": schedule,
+            "title": "Say it",
+            "when": { "at": 4_102_444_800_000_u64 },
+            "starts": { "thread": { "thread": thread, "note": note } },
+        });
+        let call = super::assistant::admitted::<ScheduleSet>(
+            &home,
+            me(),
+            &format!("pending-{n}"),
+            &settings,
+        )
+        .await;
+        assert!(matches!(
+            home.opus.set(call).await.unwrap(),
+            ScheduleSetAnswer::Set { schedule: current, .. } if current == schedule
+        ));
+        fires(&home, schedule, thread, n).await;
+    }
+    assert!(home.begun().is_none());
+    keeps(&home);
+    settles(&home, card(5), true).await;
+    home.carry().await;
+
+    let requests = home.asked_for(prima::model::CHAT);
+    assert_eq!(requests.len(), 4);
+    let first = requests[2].to_string();
+    let rest = requests[3].to_string();
+    let marker = |n: usize| format!("Scheduled pending {n:02}:");
+    let count = (1..=22).take_while(|n| first.contains(&marker(*n))).count();
+    assert!((1..22).contains(&count));
+    let first_order = (1..=count).map(|n| first.find(&marker(n)).unwrap());
+    assert!(first_order.is_sorted());
+    assert!((count + 1..=22).all(|n| !first.contains(&marker(n))));
+    let rest_order = (count + 1..=22).map(|n| rest.find(&marker(n)).unwrap());
+    assert!(rest_order.is_sorted());
+}
+
+#[tokio::test]
 async fn a_build_that_ends_ends_no_turn_that_waits_and_not_the_one_that_ordered_it() {
     let script = Scripted::default()
         .then(keeps_a_note())
@@ -965,11 +1019,12 @@ mod of_the_homes_own {
     }
 
     /// Such a turn waits as her account is closed and read again. Her no to its
-    /// card then, or a card that is withdrawn, is no new asking: the turn from
-    /// before ends, and her model is not asked again.
+    /// card then, a card that is withdrawn, or one whose credential is no more
+    /// is no new asking: the turn from before ends, and her model is not asked
+    /// again.
     #[tokio::test]
     async fn a_card_that_ends_without_a_yes_takes_up_nothing_from_before_a_closing() {
-        for is_withdrawn in [false, true] {
+        for ends in ["denied", "withdrawn", "gone"] {
             let script = Scripted::default()
                 .then(writes_a_file("notes/list.md"))
                 .then(ended(&says("Then not.")));
@@ -986,7 +1041,11 @@ mod of_the_homes_own {
             let person = me.person().unwrap();
             testing::resumes(&home.sanctum, person).await;
             let (me, _) = signs_in(&home, &alice()).await;
-            if is_withdrawn {
+            if ends == "gone" {
+                let (card, _) = card_of(&home.sanctum, &me).await.expect("it waits");
+                testing::credential_gone(&home.sanctum, person, card).await;
+                hears(&home, "aqua.card").await;
+            } else if ends == "withdrawn" {
                 let sanctum = home.sanctum.clone();
                 let withdrawn = home.sanctum.store().write(Lane::Control, move |tx| {
                     let asker = Actor::Turn { id, person };
@@ -999,10 +1058,12 @@ mod of_the_homes_own {
             }
             hears(&home, "aqua.next").await;
             home.carry().await;
-            let on = format!("withdrawn: {is_withdrawn}");
-            assert!(card_of(&home.sanctum, &me).await.is_none(), "{on}");
-            assert_eq!(last(&home, &me, thread).await, "Stopped", "{on}");
-            assert_eq!(home.runs.started().len(), 1, "{on}");
+            assert_eq!(last(&home, &me, thread).await, "Stopped", "{ends}");
+            assert_eq!(home.runs.started().len(), 1, "{ends}");
+            // The one whose credential is no more is only told of, and its card
+            // stands as it did.
+            let waits = card_of(&home.sanctum, &me).await.is_some();
+            assert_eq!(waits, ends == "gone", "{ends}");
         }
     }
 

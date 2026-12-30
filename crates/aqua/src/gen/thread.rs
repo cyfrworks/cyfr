@@ -673,6 +673,8 @@ pub mod thread {
         NothingSaid,
         #[serde(rename = "reagent_missing")]
         ReagentMissing,
+        #[serde(rename = "reagent_off")]
+        ReagentOff,
         #[serde(rename = "program_missing")]
         ProgramMissing,
         #[serde(rename = "program_not_ready")]

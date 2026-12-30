@@ -9,7 +9,7 @@ type Json = Record<string, any>;
 
 export const ME = "usr_01a09fee-045b-770b-b745-a62792bb8701";
 export const OTHER_PERSON = "usr_01a09fee-045b-770b-b745-a62792bb8702";
-const RUN = "run_01a09fee-045b-770b-b745-a62792bb8798";
+export const RUN = "exec_01a09fee-045b-770b-b745-a62792bb8798";
 const STANDING = "std_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARE = "shr_01a09fee-045b-770b-b745-a62792bb8798";
 const DIGEST = `sha256:${"ab".repeat(32)}`;
@@ -32,7 +32,7 @@ const ENTRY: Json = {
   follows: "release",
   offered: "0.6.0",
   versions: [{ version: "0.5.0", digest: DIGEST, origin: "seed", stored_at: AT }],
-  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE } },
+  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE, defaults: { days: 3 } } },
   source: { revision: 3, more: false, files: [{ path: "index.html", bytes: 120 }] },
 };
 const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed", input: `{"url":"${HOSTILE.replaceAll('"', "'")}"}` };
@@ -85,7 +85,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "program.refusals":
       return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
     case "share.list":
-      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
+      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8791", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8792", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":

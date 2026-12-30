@@ -459,6 +459,7 @@ pub(crate) fn home_with_programs(at: String) -> Home {
             egress,
             outward,
             Arc::new(NoQuota),
+            Arc::new(aqua::ports::Readers),
         )
     };
     let parts = Parts {
@@ -469,6 +470,8 @@ pub(crate) fn home_with_programs(at: String) -> Home {
     let home = home_built(Scripted::default(), parts, open, None, opus);
     // What a program's service starts beside the turn goes on by itself.
     home.tasks.1.store(true, Ordering::Relaxed);
+    let speaks = opus::testkit::speaks(&home.opus);
+    home.tasks.run("opus.programs", speaks);
     home
 }
 
@@ -591,7 +594,7 @@ impl Home {
         who: PersonId,
         thread: ThreadId,
     ) -> Result<ThreadStopAnswer, Refusal> {
-        let call = raw(&json!({ "thread": thread }), "stop");
+        let call = raw(&json!({ "thread": thread }), &format!("stop:{thread}"));
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await
@@ -896,7 +899,7 @@ async fn a_message_is_answered_with_what_a_tool_found() {
         .iter()
         .map(|run| (run.entry.to_string(), run.function.as_str()))
         .collect();
-    let brain = ("r:local.openai:2.0.3".to_owned(), prima::model::CHAT);
+    let brain = ("r:local.openai".to_owned(), prima::model::CHAT);
     let http = ("r:local.http:2.0.4".to_owned(), "api#read");
     assert_eq!(named, [brain.clone(), http, brain]);
     // The brain is told what it said, what it asked for and what that found.
@@ -1047,6 +1050,32 @@ async fn a_stop_ends_the_run_its_turn_waits_for() {
     assert_eq!(home.runs.started().len(), 2);
 }
 
+/// Whoever looks after what is kept of runs asks which of them a turn has
+/// still to read.
+#[tokio::test]
+async fn a_run_is_waited_for_while_its_turn_goes_on_and_no_longer() {
+    let script = Scripted::default()
+        .then(ended(&reads_a_page()))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waits = async |at: usize| {
+        let run = home.run(at);
+        let read = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            opus::ports::RunReaders::waits(&aqua::ports::Readers, &tx.athanor(&grant), run)
+        });
+        read.await.unwrap()
+    };
+    // The brain's own run is over and read, and the page's is not.
+    assert_eq!((waits(0).await, waits(1).await), (false, true));
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!((waits(0).await, waits(1).await), (false, false));
+    assert_eq!(carried.await, Exit::Done);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_turn_deadline_ends_the_run_it_waits_for() {
     let hour = std::time::Duration::from_secs(60 * 60);
@@ -1167,6 +1196,68 @@ async fn what_is_said_while_a_turn_goes_on_is_answered_after_it() {
     let told = json::write(told);
     let order = ["First", "One.", "Second"].map(|said| told.find(said).unwrap());
     assert!(order.is_sorted(), "{told}");
+}
+
+#[tokio::test]
+async fn pending_messages_over_the_model_limit_are_answered_in_order() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    let thread = home.say("first", "Begin.").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    for n in 1..=9 {
+        let body = format!("Pending {n}: {}", "a".repeat(29_980));
+        assert_eq!(home.say(&format!("pending-{n}"), &body).await, thread);
+    }
+    home.answers(0, &says("Begun.")).await;
+    assert_eq!(carried.await, Exit::Done);
+    home.carry().await;
+
+    let started = home.runs.started();
+    assert_eq!(started.len(), 3);
+    let first = json::write(&started[1].input);
+    let rest = json::write(&started[2].input);
+    let order = (1..=8).map(|n| first.find(&format!("Pending {n}:")).unwrap());
+    assert!(order.is_sorted());
+    assert!(!first.contains("Pending 9:"));
+    assert!(rest.contains("Pending 9:"));
+}
+
+#[tokio::test]
+async fn a_turn_says_once_when_older_person_messages_are_left_out() {
+    let mut script = Scripted::default();
+    for _ in 0..8 {
+        script = script.then(ended(&says("Noted.")));
+    }
+    let script = script
+        .then(ended(&reads_a_page()))
+        .then(ended(&json!({ "ok": "A page" })))
+        .then(ended(&says("Checked.")));
+    let home = home(script);
+    let notice = "aqua: I left out some of your earlier messages to fit this request.";
+    let mut thread = home.say("history-0", &"a".repeat(30_000)).await;
+    home.carry().await;
+    for n in 1..8 {
+        thread = home.say(&format!("history-{n}"), &"a".repeat(30_000)).await;
+        home.carry().await;
+    }
+    assert!(
+        !home
+            .read(me(), thread)
+            .await
+            .iter()
+            .any(|(_, body)| body == notice)
+    );
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    home.carry().await;
+
+    let read = home.read(me(), thread).await;
+    assert_eq!(read.iter().filter(|(_, body)| body == notice).count(), 1);
+    assert_eq!(read.last().unwrap().1, "Answered");
+    assert_eq!(home.runs.started().len(), 11);
 }
 
 #[tokio::test]
@@ -1655,6 +1746,10 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         (
             Err(refused(Class::NotFound, "entry_not_found")),
             Unanswered::ReagentMissing,
+        ),
+        (
+            Err(refused(Class::NotFound, "entry_not_active")),
+            Unanswered::ReagentOff,
         ),
     ];
     for (failure, why) in failures {

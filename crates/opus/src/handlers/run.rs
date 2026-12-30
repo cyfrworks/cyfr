@@ -193,11 +193,14 @@ impl RunHandlers for Opus {
             };
             let returned = returned.map(|text| piece(&text, args.from)).transpose()?;
             let (output, next) = returned.unzip();
+            let changes = view.changes.as_deref().map(Document::parse).transpose();
+            let changes = changes.map_err(|_| rows::CORRUPT)?;
             Ok(RunGetAnswer::Run {
                 run: run::Run {
                     input: input.as_deref().map(first),
                     ..view.into()
                 },
+                changes,
                 input,
                 output,
                 next: next.flatten(),

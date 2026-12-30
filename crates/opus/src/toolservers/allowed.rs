@@ -164,7 +164,7 @@ impl Using {
             Execution::Turn { fence, .. } => (fence, asking::aqua(rows.scope()), None),
             Execution::Run { run, attempt } => {
                 let run = crate::rows::run(rows, run)?.ok_or(RUN_GONE)?;
-                let runnable = opus.compendium.entries().runnable(rows, &run.entry)?;
+                let runnable = run.runnable(&opus.compendium.entries(), rows)?;
                 (attempt, runnable.manifest, Some(run))
             }
         };

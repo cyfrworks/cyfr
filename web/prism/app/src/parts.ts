@@ -147,7 +147,11 @@ export interface Over {
   there(filled: Filled, anew: () => Promise<boolean>): Promise<There>;
   /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
   looksFirst?: true;
+  /** What to do about a refusal, by its reason, where the page can say more of it than the home. */
+  refused?(reason: string): string | undefined;
 }
+/** A form, which its page may send as its person does. `before` is said beside what comes of that. */
+export type Form = HTMLElement & { send(before?: string): Promise<void> };
 /** What a form may need beside what it asks for. */
 export interface More<Name extends Operation> {
   /** What it does it to, as the home names that, where there may be such a form for each of several: of the fields that name it, where they do. */
@@ -279,7 +283,7 @@ export class Page implements View {
     title = words(op).title,
     sentence = words(op).sentence,
     { of = () => "", send: label = title, over, ended = () => "It is done." }: More<Name> = {},
-  ): HTMLElement {
+  ): Form {
     const { labels } = words(op);
     const made = fields.map((field) => {
       const label = field.label ?? labels[field.name] ?? field.name;
@@ -337,7 +341,7 @@ export class Page implements View {
       });
       return found;
     };
-    const run = async () => {
+    const run = async (before?: string) => {
       const mine = ++attempt;
       const isOver = () => attempt !== mine || !folded.open || !folded.isConnected;
       isLive = filling.inert = true;
@@ -370,14 +374,22 @@ export class Page implements View {
           const there = await look(filled, over);
           if (isOver()) return undefined;
           if (there.now) return stands(there.now.says, there);
+          stands();
           seen = there;
+        }
+        if (before !== undefined) {
+          current.replaceChildren(el("p", { class: "feedback", role: "status" }, before));
+          current.hidden = false;
         }
         const call = args(filled, seen?.revision, seen?.is);
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);
         sent.waiting.set((sending = key), new Set([tell]));
-        const answer = await kernel.call(op, call);
+        const answer = await kernel.call(op, call).catch((error: unknown) => {
+          const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
+          throw says === undefined ? error : new Missing(says);
+        });
         const isChanged = changed(answer) !== undefined;
         if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
         answered();
@@ -400,7 +412,7 @@ export class Page implements View {
       for (const { clear } of made) clear();
       then(done);
     };
-    const send = button(label, run, { class: "send" });
+    const send = button(label, () => run(), { class: "send" });
     const summary = el("summary", {}, title);
     const ends = () => {
       attempt++;
@@ -453,7 +465,7 @@ export class Page implements View {
       close();
     });
     tell();
-    return folded;
+    return Object.assign(folded, { send: run });
   }
 
   /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. */
@@ -510,16 +522,14 @@ export class Missing extends Refused {
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
 export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
-  button(
-    label,
-    async () => {
-      const filled = await page.does(() => kernel.form(act));
-      if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
-      if (filled?.state === "done") await then.again();
-    },
-    { class: "primary" },
-  );
+  button(label, () => fills(page, () => kernel.form(act), () => then.again()), { class: "primary" });
 
+/** Has the kernel's own form that `opens` filled in, says where it waits for a signature, and goes on with `then` once it is done. */
+export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>, then: () => unknown): Promise<void> {
+  const filled = await page.does(opens);
+  if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
+  if (filled?.state === "done") await then();
+}
 
 /** One thing in a list: what it is, how it stands, and what can be done with it. */
 export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
@@ -562,9 +572,6 @@ export function bytes(count: number): string {
   if (count === 1) return "1 byte";
   return `${at === 0 ? count : (count / 1000 ** at).toFixed(1)} ${units[at]}`;
 }
-
-/** The parts of a list a person typed: by commas, spaces or lines. */
-export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter(Boolean);
 
 /** How many are looked through by eye. Where there are more, some of what one is called finds it. */
 const MANY = 12;
@@ -625,8 +632,11 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
+  // What nobody touched is read as it was given, whatever the control made of it.
+  const shown = element.value;
   const read = (): Value => {
-    const typed = kind === "long" || exact ? element.value : element.value.trim();
+    const isLeft = kind !== "choice" && element.value === shown;
+    const typed = isLeft ? first : kind === "long" || exact ? element.value : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     if (kind !== "json") return typed;

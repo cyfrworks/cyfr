@@ -78,7 +78,9 @@ fn told(transcript: &Transcript, seen: Seen<'_>) -> Vec<Told> {
                 let said = std::iter::once(Block::Text(body.clone()));
                 (Role::User, said.chain(points).collect())
             }
-            Message::Note { body } => (Role::User, vec![Block::Text(body.clone())]),
+            Message::Note { body } | Message::Context { body } => {
+                (Role::User, vec![Block::Text(body.clone())])
+            }
             Message::Aqua { body, calls } => {
                 let said = (!body.is_empty()).then(|| Block::Text(body.clone()));
                 let calls = calls.iter().map(call);
@@ -133,7 +135,10 @@ fn call(call: &ToolCall) -> Block {
 fn named(transcript: &Transcript, id: &CallId) -> String {
     let mut calls = transcript.0.iter().flat_map(|message| match message {
         Message::Aqua { calls, .. } => calls.as_slice(),
-        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
+        Message::Person { .. }
+        | Message::Note { .. }
+        | Message::Context { .. }
+        | Message::Tool { .. } => &[],
     });
     let called = calls.find(|call| call.id == *id);
     called.map_or_else(String::new, |call| to_model(&call.operation))
@@ -188,13 +193,16 @@ fn said(response: Response) -> Vec<TurnEvent> {
     calls
 }
 
+/// Why a model did not answer that no key of its person's fits.
+pub const NO_KEY: &str = "model_key_missing";
+
 /// Why there is no answer, for the person. What the provider itself wrote
 /// may name anything, and is not repeated.
 fn declined_as(kind: DeclineKind) -> Refusal {
     let (class, reason, message) = match kind {
         DeclineKind::SecretDenied => (
             Class::SetupRequired,
-            "model_key_missing",
+            NO_KEY,
             "Connect a key for the model first.",
         ),
         DeclineKind::Authentication => (
@@ -242,6 +250,7 @@ mod tests {
         BrainRequest {
             transcript: Transcript(messages),
             tools: ToolList(vec!["run.start".to_owned()]),
+            history: 0,
         }
     }
 
