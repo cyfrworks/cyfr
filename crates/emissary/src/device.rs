@@ -41,6 +41,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::Home;
 use crate::kernel::{BUSY, NOT_OFFERED};
+use crate::places::Stranger;
 use crate::socket::{self, Broken, Incoming, Reader};
 
 /// Of an answer no message of a channel's holds.
@@ -91,6 +92,8 @@ pub(crate) struct At {
     /// The installation is joining: it says hello, and connects under no
     /// certificate.
     pub(crate) joining: bool,
+    /// The place the channel has until its device is let in.
+    pub(crate) stranger: Option<Stranger>,
 }
 
 /// Why a channel ends: what the device is told, or nothing for one that is
@@ -212,6 +215,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             standing: let_in.standing.clone(),
             greeted,
         });
+        self.at.stranger = None;
         if let Some(tracked) = &self.at.tracked {
             tracked.let_in();
         }
