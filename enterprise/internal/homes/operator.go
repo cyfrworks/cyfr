@@ -331,11 +331,7 @@ func partly(why error) error {
 // machine.
 func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home, disks bool) error {
 	n.unnames(home)
-	err := n.discard(ctx, home, row, disks)
-	if errors.As(err, new(*store.Elses)) {
-		return fmt.Errorf("the home is removed, and not what is kept on this machine: %w", err)
-	}
-	if err != nil {
+	if err := n.discard(ctx, home, row, disks); err != nil {
 		return partly(err)
 	}
 	return nil

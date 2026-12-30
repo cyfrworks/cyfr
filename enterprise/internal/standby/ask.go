@@ -15,6 +15,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -142,8 +143,13 @@ func (e *Standbys) begins(id string, there []string) error {
 		e.box.Doubt(id, appoint)
 		return nil
 	}
+	// What is kept here of the home may be by the word of one that had it before.
+	shown, err := e.Book.Handovers(e.ctx, row.Home)
+	if err != nil && !errors.Is(err, places.ErrNoPage) {
+		return err
+	}
 	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Standby, func(home store.Home, kept bool) error {
-		return e.Rows.StandBy(home, kept, row, key)
+		return e.Rows.StandBy(home, kept, shown, row, key)
 	})
 	if no := new(homes.Declined); errors.As(err, &no) {
 		return e.declines(row, no)

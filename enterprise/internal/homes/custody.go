@@ -409,15 +409,6 @@ func (h *Host) Free(root string) (int64, error) {
 	return int64(is.Bavail) * is.Bsize, nil
 }
 
-// Disks fails, by *store.Elses, where what is kept on this machine under the home's id is
-// not the home's.
-func (h *Host) Disks(row store.Home) error {
-	if h.Locus == nil {
-		return nil
-	}
-	return h.Locus.Owned(row)
-}
-
 // Programs is whether the home's programs keep something on this machine. Of a
 // home that is closed, nothing of its Locus is left that could keep more.
 func (h *Host) Programs(ctx context.Context, row store.Home, closed bool) (bool, error) {

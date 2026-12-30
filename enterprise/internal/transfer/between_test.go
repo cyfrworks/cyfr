@@ -45,9 +45,9 @@ func (r between) Send(t store.Transfer, to ed25519.PublicKey) error {
 	return r.Rows.Send(t, to)
 }
 
-func (r between) Expect(home store.Home, kept bool, t store.Transfer, from ed25519.PublicKey) error {
+func (r between) Expect(home store.Home, kept bool, shown [][]byte, t store.Transfer, from ed25519.PublicKey) error {
 	r.begins()
-	return r.Rows.Expect(home, kept, t, from)
+	return r.Rows.Expect(home, kept, shown, t, from)
 }
 
 func (r between) MoveTransfer(t store.Transfer) error {

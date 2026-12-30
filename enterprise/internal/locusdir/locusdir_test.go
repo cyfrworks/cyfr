@@ -28,7 +28,7 @@ var one, other = store.Home{ID: "abcdefghijklmnop"}, store.Home{ID: "qrstuvwxyz2
 func of(t *testing.T) (*Locus, *bytes.Buffer) {
 	t.Helper()
 	wrote := new(bytes.Buffer)
-	l := &Locus{At: "locus.example", Folder: filepath.Join(t.TempDir(), "locus"), Log: slog.New(slog.NewTextHandler(wrote, nil)), Whose: func(string) error { return nil }}
+	l := &Locus{At: "locus.example", Folder: filepath.Join(t.TempDir(), "locus"), Log: slog.New(slog.NewTextHandler(wrote, nil))}
 	if err := l.Make(); err != nil {
 		t.Fatal(err)
 	}
@@ -442,40 +442,6 @@ func TestWhatAHomeKeepsIsSureOnceItsLocusHasEndedIt(t *testing.T) {
 	}
 	if kept, err := (&Locus{Folder: filepath.Join(t.TempDir(), "none")}).Kept(t.Context(), one); err != nil || kept != "" {
 		t.Errorf("where there never was a Locus: %q, %v", kept, err)
-	}
-}
-
-// What is kept under a home's id is given to the home, and deleted with it, only where it is
-// written down that it is the home's. Else it stays, the home opens without a Locus, and
-// what is known here of whoever has it is not touched.
-func TestWhatIsNotAHomesIsNeitherGivenToItNorDeletedWithIt(t *testing.T) {
-	l, wrote := of(t)
-	l.keep(t, one, "0a/note")
-	for _, whose := range []func(string) error{nil, func(home string) error { return &store.Elses{Home: home, By: "another"} }} {
-		if l.Whose = nil; l.Admit(one) != nil || there(l.credential(one.ID)) || !strings.Contains(wrote.String(), "node rebind") {
-			t.Errorf("it is given a credential, or nobody is told what to do\n%s", wrote)
-		}
-		l.Whose = whose
-		if err := l.Give(one.ID, strings.Repeat("0a", 32)); err != nil {
-			t.Fatal(err)
-		}
-		if err := l.Forget(t.Context(), one); !errors.As(err, new(*store.Elses)) || !there(l.kept(one)) || !there(l.credential(one.ID)) {
-			t.Errorf("it is deleted, or known no more: %v", err)
-		}
-		if err := l.Take(one.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Where nothing is kept there is nothing to ask of.
-	if l.Admit(other) == nil {
-		t.Error("a home that keeps nothing has no Locus")
-	}
-	l.Whose = func(string) error { return nil }
-	if l.Admit(one) == nil {
-		t.Error("a home that keeps what is its own has no Locus")
-	}
-	if err := l.Forget(t.Context(), one); err != nil || there(l.kept(one)) {
-		t.Errorf("it is there still: %v", err)
 	}
 }
 

@@ -392,6 +392,9 @@ func (g *Group) Forget(ctx context.Context, home string) error {
 	}
 	deleting, done := context.WithTimeout(ctx, smallWithin)
 	defer done()
+	if is := g.pages().Delete(deleting, home); is != Done {
+		return failed("deleting where the home kept something", is)
+	}
 	if is := own.Delete(deleting, claimKey); is != Done {
 		return failed("deleting the home's claim", is)
 	}

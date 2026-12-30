@@ -18,6 +18,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 )
 
 const whom = `{"loci":{"loc_c56becd6b425f543725007c8c3d3440c":{"tls_key":"c9ESyzLpV0TyUnPEBMv_HP4gHOGtD2edoJwFZSjguy4"}},"v":1}`
@@ -302,4 +303,119 @@ func TestWhatAHomeHasAtAnotherNodeIsKnownAndGoesWithIt(t *testing.T) {
 	if said += runs.ends(runs.terminate); strings.Contains(said, "h_1") {
 		t.Errorf("what is a home's alone is written down\n%s", said)
 	}
+}
+
+const asksPlace = `{"op":"place","handle":"h_1","memory_bytes":1073741824,"processors":1}`
+
+// runsMachines is a node that runs virtual machines for others, whose Locus says who it is.
+// It is started with no object storage.
+func runsMachines(t *testing.T, root, at string) *daemon {
+	t.Helper()
+	d := must(t, root, "--locus", "10.0.0.2", "--kvm-host", "kvm-1.example", "--kvm-listen", at)
+	if err := os.WriteFile(filepath.Join(root, "locus/public/locus.json"), []byte(whom), 0o444); err != nil && !errors.Is(err, fs.ErrPermission) {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// A home of three daemons' moves while the one that keeps its people's disks is away, and the
+// node that it left is gone by the time that one is back. The disks are there for the node
+// that has the home, and go with the home at its word, by no operator's. Of a home that did
+// not move they are nobody's once its node is trusted no more, and that is said.
+func TestAHomesDisksOnAnotherNodeGoWhereTheHomeGoes(t *testing.T) {
+	machine(t)
+	bucket, first, second, keeper := replicatest.New(t), daemons(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	k := runsMachines(t, keeper, "127.0.0.1:0")
+	at := k.kvm
+	a, b := must(t, first, append(args, "--place")...), must(t, second, append(others, "--place")...)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	idA, idK := knows(t, keeper, first), ""
+	knows(t, keeper, second)
+	for _, root := range []string{first, second} {
+		id, key := identityOf(t, keeper)
+		does(t, root, "node", "trust", id, key, "--at", at)
+		idK = id
+	}
+	homes, disks := map[string]string{}, map[string]string{}
+	for _, host := range []string{"home.example", "stays.example"} {
+		id, _ := creates(t, first, host)
+		does(t, first, "home", "replicate", id)
+		eventually(t, "it is placed", func() bool { return a.places(host, asksPlace)["is"] == "placed" })
+		homes[host], disks[host] = id, filepath.Join(keeper, "locus/private/kept", id, "0a.img", "note")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(disks[host]), 0o700), os.WriteFile(disks[host], []byte(host), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is := func(when, host string, there bool) {
+		t.Helper()
+		text, err := os.ReadFile(disks[host])
+		if there && string(text) != host || !there && !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: the disk of %s is %q, %v", when, host, text, err)
+		}
+	}
+	k.kill()
+	id := transfers(t, first, "home.example", to)
+	comes(t, first, id, "done")
+	comes(t, second, id, "done")
+	a.kill()
+	k = runsMachines(t, keeper, at)
+	eventually(t, "it is placed where its disk is", func() bool {
+		return b.places("home.example", strings.TrimSuffix(asksPlace, "}")+`,"node_id":"`+idK+`"}`)["is"] == "placed"
+	})
+	is("once it has moved", "home.example", true)
+	out, said, exit := types(t, keeper, "node", "untrust", idA)
+	if exit != operator.Done || !strings.Contains(said, homes["stays.example"]) || strings.Count(said, "node rebind") != 1 {
+		t.Errorf("it is trusted no more by %d: %q, %s", exit, out, said)
+	}
+	does(t, second, "home", "remove", "home.example", "--yes")
+	is("once it is removed", "home.example", false)
+	is("of another", "stays.example", true)
+	for _, key := range bucket.Keys() {
+		if strings.Contains(key, homes["home.example"]) {
+			t.Errorf("there is still %s", key)
+		}
+	}
+	b.ends(b.terminate)
+	k.ends(k.terminate)
+}
+
+// The machine of a node that was drained is gone for good, and the node is trusted no more: no
+// home that was placed there is held up by that as it is removed.
+func TestANodeThatWasTakenAwayHoldsUpNoHome(t *testing.T) {
+	machine(t)
+	bucket, root, keeper := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, root, bucket)
+	k := runsMachines(t, keeper, "127.0.0.1:0")
+	a := must(t, root, append(args, "--place")...)
+	knows(t, keeper, root)
+	idK, key := identityOf(t, keeper)
+	does(t, root, "node", "trust", idK, key, "--at", k.kvm)
+	id, _ := creates(t, root, "home.example")
+	does(t, root, "home", "replicate", id)
+	eventually(t, "it is placed", func() bool { return a.places("home.example", asksPlace)["is"] == "placed" })
+	does(t, root, "home", "close", id)
+	does(t, keeper, "node", "drain")
+	eventually(t, "it is drained", func() bool { _, _, exit := types(t, keeper, "node", "drained", idK); return exit == operator.Done })
+	does(t, root, "node", "drained", idK)
+	page := "group/places/" + id
+	was := string(bucket.Get(page))
+	// It is not trusted for longer than it takes to write down that nothing is there.
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, page) {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	refuses(t, root, "is trusted still", "node", "untrust", idK)
+	bucket.Breaks(nil)
+	does(t, root, "node", "untrust", idK)
+	if is := string(bucket.Get(page)); is == "" || is == was {
+		t.Errorf("what stands beside its claim is %q", is)
+	}
+	k.kill()
+	does(t, root, "home", "remove", id, "--yes")
+	a.ends(a.terminate)
 }

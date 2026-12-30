@@ -173,16 +173,6 @@ func (n *Node) Holds(ctx context.Context, id string) (is store.Custody, err erro
 	return is, err
 }
 
-// Disks fails, by *store.Elses, where what is kept on this machine under the home's id is
-// not the home's, which it does not get as it opens here.
-func (n *Node) Disks(id string) error {
-	home, err := n.home(id)
-	if err != nil {
-		return err
-	}
-	return n.Machine.Disks(home.row)
-}
-
 // Opening is whether a home that this node stands by for is being opened, by what
 // was begun of taking it over.
 func (n *Node) Opening(id string) bool {

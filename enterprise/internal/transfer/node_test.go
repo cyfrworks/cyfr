@@ -26,7 +26,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -53,6 +53,7 @@ type side struct {
 	key  *identity.Key
 	host homes.Host
 	rows *store.Store
+	book *places.Book
 	// witness is its rollback witness, each time that it starts another.
 	witness *witness.Witness
 	log     *hosttest.Log
@@ -60,6 +61,8 @@ type side struct {
 	change func(*homes.Config, *homes.Host)
 	// wraps has something be done as its rows are written, or is nil.
 	wraps func(Rows) Rows
+	// knows has something be done as where a home keeps something is written down, or is nil.
+	knows func(places.Rows) places.Rows
 	// forgets has nothing be known of how far a home was.
 	forgets bool
 	runs    bool
@@ -121,9 +124,6 @@ func (s *side) starts() {
 	if s.change != nil {
 		s.change(&config, &s.host)
 	}
-	if locus, is := s.host.Locus.(*locusdir.Locus); is {
-		locus.Whose = func(home string) error { return rows.Owns(home, s.key.ID()) }
-	}
 	if s.Node, err = homes.New(s.Context(), config); err != nil {
 		s.Fatal(err)
 	}
@@ -136,7 +136,11 @@ func (s *side) starts() {
 	if s.forgets {
 		kept = forgets{}
 	}
-	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	s.book = &places.Book{Key: s.key, Group: s.host.Group.(*replica.Group), Rows: rows, Log: log}
+	if s.knows != nil {
+		s.book.Rows = s.knows(rows)
+	}
+	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
 	if err != nil {
 		s.Fatal(err)
 	}

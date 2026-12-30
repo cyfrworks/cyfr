@@ -4,23 +4,25 @@
 package store
 
 import (
+	"crypto/ed25519"
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 )
 
 // What the programs of a home keep on a node is found there by the home's id. Whose it is
-// is no matter of that id: it is written down, and asked before a home is given it and
-// before it is deleted.
+// is no matter of that id: it is there by the word of one node (Credential.By), and that is
+// asked before anybody is given it, before it is deleted, and before the home itself comes
+// to be the node's (word).
 //
-// It is there by the word of the node that had the home be known here (Credential.By), or
-// is of a home that was made here, which came by nobody's. A home that comes from another
-// node has what is here by that node's word, which is written down with its row (comes).
-// Nobody else's word changes that for as long as the home has a row.
+// A home that this node has a row of is nobody else's to place here, so whatever is kept
+// under its id is what was found to be the home's as it came, or was made by it since.
 
-// Elses is of what is kept on a node under a home's id and is not that home's, as far as
-// is written down there. By is the node by whose word it is there, or empty where nothing
-// says whose it is.
+// Elses is of what is kept on a node under a home's id and is not there by the word of the
+// node that asks for it. By is the node by whose word it is, or empty where nothing says
+// whose it is.
 type Elses struct{ Home, By string }
 
 func (e *Elses) Error() string {
@@ -28,74 +30,123 @@ func (e *Elses) Error() string {
 	if e.By == "" {
 		return fmt.Sprintf("something is kept under the home's id, and nothing says whose it is: it stays, and the home does not get it. If it is the home's, "+says+" with the node that the home comes from, says so", e.Home)
 	}
-	return fmt.Sprintf("what is kept under the home's id is there by the word of the node %s: it stays, and this home does not get it. That node hands it on where the home is another's by now. Where it cannot, "+says+", says whose it is", e.By, e.Home)
+	return fmt.Sprintf("the home is known there by the word of the node %s, which has not signed it over to the one that asks: what is kept stays, and nobody else gets it. "+says+", says whose it is", e.By, e.Home)
 }
 
 // bound is what is written down of the home at the node, if anything is.
 func bound(tx *sql.Tx, home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = tx.QueryRow("SELECT by_node, epoch, live FROM credentials WHERE home_id = ? AND node_id = ?", home, node).Scan(&c.By, &c.Epoch, &c.Live)
+	err = tx.QueryRow("SELECT by_node, epoch, live, opening FROM credentials WHERE home_id = ? AND node_id = ?", home, node).Scan(&c.By, &c.Epoch, &c.Live, &c.Opening)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
 	return c, err == nil, err
 }
 
-// Whose fails, by *Elses, unless the word of the node by, another one, is what counts at the
-// node, this one, for a home and for what is kept here under its id: it is written down, or
-// nothing is, and nothing is kept.
-func (s *Store) Whose(home, node, by string, kept bool) error {
-	return s.write(func(tx *sql.Tx) error {
-		c, is, err := bound(tx, home, node)
-		if err == nil && (is && c.By != by || !is && kept) {
-			err = &Elses{home, c.By}
+// word fails, by *Elses, unless the word of the node by, another one, is what counts at the
+// node, this one, for the home and for what is kept here under its id: it does already; or
+// nobody's does, and nothing is kept; or the one whose word it is has signed the home over
+// to by, itself or by way of others, as the handovers shown have it. It is what is written
+// down, with the opening that is known of by then, and with no By where that is nobody's.
+//
+// Each handover counts for the one that signed it, whom this node has to trust, and only
+// where nothing of a later opening was heard from that one since.
+func word(tx *sql.Tx, home, node, by string, kept bool, shown [][]byte) (was Credential, err error) {
+	was, is, err := bound(tx, home, node)
+	switch {
+	case err != nil || is && was.By == by:
+		return was, err
+	case !is && kept:
+		return was, &Elses{Home: home}
+	case !is:
+		return was, nil
+	case !kept && !was.Live:
+		// Of one that is trusted no more, and by whose word nothing is here, there is
+		// nothing to hold on to.
+		if err := isNode(tx, was.By); !errors.Is(err, ErrUntrusted) {
+			if err != nil {
+				return was, err
+			}
+			break
 		}
+		was.By = ""
+		return was, nil
+	}
+	signed, err := signedOver(tx, home, shown)
+	if err != nil {
+		return was, err
+	}
+	for now, opening := was.By, was.Opening; ; {
+		next, is := signed[now]
+		if !is || next.Opening < opening {
+			return was, &Elses{home, was.By}
+		}
+		delete(signed, now) // Nobody's is followed twice.
+		if now, opening = next.To, next.Opening; now == by {
+			was.Opening = opening
+			return was, nil
+		}
+	}
+}
+
+// signedOver are the handovers of the home among those shown that a node signed which this
+// one trusts, the last of each.
+func signedOver(tx *sql.Tx, home string, shown [][]byte) (map[string]identity.Handover, error) {
+	signed := map[string]identity.Handover{}
+	if len(shown) > identity.MostHandovers {
+		return signed, nil
+	}
+	for _, text := range shown {
+		var failed error
+		one, err := identity.ReadHandover(text, func(from string) (key ed25519.PublicKey, is bool) {
+			var public []byte
+			err := tx.QueryRow("SELECT public_key FROM nodes WHERE id = ?", from).Scan(&public)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				failed = err
+			}
+			return public, err == nil
+		})
+		if failed != nil {
+			return nil, failed
+		}
+		if err == nil && one.Home == home && one.Opening > signed[one.From].Opening {
+			signed[one.From] = one
+		}
+	}
+	return signed, nil
+}
+
+// Whose fails, by *Elses, unless the word of the node by, another one, is what counts at the
+// node, this one, for a home and for what is kept here under its id, by what is written down
+// and by the handovers that it shows.
+func (s *Store) Whose(home, node, by string, kept bool, shown [][]byte) error {
+	return s.write(func(tx *sql.Tx) error {
+		_, err := word(tx, home, node, by, kept, shown)
 		return err
 	})
 }
 
-// comes writes down that a home comes to the node, this one, from another, by whose word is
-// what it has here from then on. Where another's word is written down it is *Elses, unless
-// nothing is here by that.
-func comes(tx *sql.Tx, home, node, from string, kept bool) error {
-	c, is, err := bound(tx, home, node)
-	switch {
-	case err != nil || is && c.By == from:
+// comes fails, by *Elses, where a home is to come to the node, this one, from another by
+// whose word what is kept here is not. Where that one had it signed over to it, that is
+// written down. Nothing else is: a home that does not come after all leaves whose word
+// counts here as it was.
+func comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]byte) error {
+	was, err := word(tx, home, node, from, kept, shown)
+	if err != nil || was.By == "" || was.By == from {
 		return err
-	case kept || c.Live:
-		return &Elses{home, c.By}
 	}
-	_, err = tx.Exec(written, home, node, from, c.Epoch+1, false)
+	_, err = tx.Exec(written, home, node, from, was.Epoch+1, false, was.Opening)
 	return err
 }
 
-// camefrom is whether the home came to the node, this one, from the other: by a transfer, or
-// by being taken over, or it is to by either.
-const camefrom = `(EXISTS (SELECT 1 FROM transfers WHERE home_id = ?1 AND to_node = ?2 AND from_node = ?3 AND state <> 'abandoned')
-	OR EXISTS (SELECT 1 FROM standbys WHERE home_id = ?1 AND standby_node = ?2 AND primary_node = ?3 AND state <> 'cleared'))`
-
-// Owns fails, by *Elses, unless what is kept at the node, this one, under the id of a home
-// that this one has a row of is the home's: it was made here, and nobody's word is written
-// down, or it came from the node by whose word that is.
-func (s *Store) Owns(home, node string) error {
+// Follows writes down, of a home that this node has a row of and that is the node to's since
+// that opening, that it is known here by to's word once the row is gone. Whoever has the home
+// after that shows it by what to signs. Where the home was never known here by another's word
+// the next is the first, and nothing is written.
+func (s *Store) Follows(home, node, to string, last int64) error {
 	return s.write(func(tx *sql.Tx) error {
-		c, is, err := bound(tx, home, node)
-		if err != nil {
-			return err
-		}
-		asks, values := "SELECT "+camefrom, []any{home, node, c.By}
-		if !is {
-			asks = `SELECT NOT EXISTS (SELECT 1 FROM transfers WHERE home_id = ?1 AND to_node = ?2 AND state <> 'abandoned')
-				AND NOT EXISTS (SELECT 1 FROM standbys WHERE home_id = ?1 AND standby_node = ?2 AND state <> 'cleared')`
-			values = values[:2]
-		}
-		var own bool
-		if err := tx.QueryRow(asks, values...).Scan(&own); err != nil {
-			return err
-		}
-		if !own {
-			return &Elses{home, c.By}
-		}
-		return nil
+		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, live = 0, epoch = epoch + 1, opening = max(opening, ?4)
+			WHERE home_id = ?1 AND node_id = ?2 AND by_node <> ?3 AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
+		return err
 	})
 }

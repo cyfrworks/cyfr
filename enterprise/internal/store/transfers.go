@@ -170,8 +170,9 @@ func isNone(tx *sql.Tx, why error, rows string, values ...any) error {
 // transfer it comes by. Its users, its name and its folder are its own by that,
 // and nobody opens it. The node it comes from is known by the key from, or it is
 // ErrUntrusted. kept is whether something is kept here under its id, which the home has
-// from then on: it is *Elses where that is not by the word of the node it comes from.
-func (s *Store) Expect(h Home, kept bool, t Transfer, from ed25519.PublicKey) error {
+// from then on, and shown are its handovers: it is *Elses where that is not by the word of
+// the node it comes from.
+func (s *Store) Expect(h Home, kept bool, shown [][]byte, t Transfer, from ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isTrusted(tx, t.From, from); err != nil {
 			return err
@@ -179,7 +180,7 @@ func (s *Store) Expect(h Home, kept bool, t Transfer, from ed25519.PublicKey) er
 		if err := add(tx, h); err != nil {
 			return err
 		}
-		if err := comes(tx, h.ID, t.To, t.From, kept); err != nil {
+		if err := comes(tx, h.ID, t.To, t.From, kept, shown); err != nil {
 			return err
 		}
 		return addTransfer(tx, t)
