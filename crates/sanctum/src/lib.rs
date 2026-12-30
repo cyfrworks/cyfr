@@ -114,7 +114,7 @@ pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
 pub use shares::{SHARE_USED_UP, SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
-pub use vault::{Vault, VaultEntry};
+pub use vault::{VAULT, Vault, VaultEntry};
 pub use witness::{Notice, Witness};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of

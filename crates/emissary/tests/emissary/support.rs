@@ -39,7 +39,7 @@ use sanctum::ops::{
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
     PairingSettle, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
     SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
-    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut,
+    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut, VaultRevoke,
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
@@ -449,6 +449,7 @@ impl Handlers for Roster {
                 }
                 "vault.intake" => answers!(VaultIntake, of.sanctum, VaultHandlers::intake),
                 "vault.put" => answers!(VaultPut, of.sanctum, VaultHandlers::put),
+                "vault.revoke" => answers!(VaultRevoke, of.sanctum, VaultHandlers::revoke),
                 "channel.pair" => answers!(ChannelPair, of.sanctum, ChannelHandlers::pair),
                 "channel.create" => answers!(ChannelCreate, of.sanctum, ChannelHandlers::create),
                 "channel.update" => answers!(ChannelUpdate, of.sanctum, ChannelHandlers::update),
@@ -594,7 +595,7 @@ impl sanctum::ExecutionFences for AtWork {
 /// Finds every host at one address, and one that is an address already where
 /// a request may go, and keeps what was asked.
 #[derive(Clone, Default)]
-pub struct Pinned(Arc<Mutex<Vec<String>>>);
+pub struct Pinned(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<Token>>>);
 
 const NOT_REACHED: Refusal = Refusal::new(
     prima::Class::Forbidden,
@@ -605,6 +606,13 @@ const NOT_REACHED: Refusal = Refusal::new(
 impl Pinned {
     pub fn asked(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
+    }
+
+    /// Keeps whoever asks next waiting until what this answers is cancelled.
+    pub fn holds_the_next(&self) -> Canceller {
+        let (goes_on, held) = Token::new();
+        *self.1.lock().unwrap() = Some(held);
+        goes_on
     }
 }
 
@@ -620,7 +628,13 @@ impl Addresses for Pinned {
             Err(_) => Some([192, 0, 2, 7].into()),
         };
         let found = found.map(|address| (address, port).into());
-        Box::pin(async move { found.ok_or(NOT_REACHED) })
+        let held = self.1.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(held) = held {
+                held.cancelled().await;
+            }
+            found.ok_or(NOT_REACHED)
+        })
     }
 }
 
