@@ -1837,8 +1837,19 @@ jobs:
           set -euo pipefail
           old=(--old-image "cyfr:old-$OLD")
           [ "$SAME_LOCUS" = true ] || old+=(--old-locus "cyfr-locus:old-$OLD")
-          tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci "${old[@]}"
+          tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci "${old[@]}" --record "$RUNNER_TEMP/proved-against"
         env:
           OLD: ${{ needs.update-plan.outputs.old }}
           SAME_LOCUS: ${{ needs.update-plan.outputs.same_locus }}
           GH_TOKEN: ${{ github.token }}
+
+      # A release compares it with the last one there is when it signs
+      # (scripts/ci/proved-against.sh). Run again, the proof has another answer.
+      - name: Set out which release that was proved against
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: proved-against
+          path: ${{ runner.temp }}/proved-against
+          if-no-files-found: error
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
+          overwrite: true

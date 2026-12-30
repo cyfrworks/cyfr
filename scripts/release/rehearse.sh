@@ -89,7 +89,7 @@ told=$(python3 -I tests/ci-release-graph.py --manifest "$output/release.json" --
 ok 'what a CYFR is set up from is packed, and release.json is one that cyfr reads'
 
 python3 -I scripts/release/schema-archive.py make . "$version" "$image" "$schema" "$output/cyfr-schema.tar.gz"
-python3 -I scripts/release/schema-archive.py read . "$output/cyfr-schema.tar.gz" "$image"
+python3 -I scripts/release/schema-archive.py read . "$version" "$output/cyfr-schema.tar.gz" "$image"
 ok 'its schema is archived, and a home of it opens'
 
 compiled=()

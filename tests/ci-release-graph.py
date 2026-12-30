@@ -370,6 +370,12 @@ GORELEASER_STEP = {"id": "goreleaser", "uses": "goreleaser/goreleaser-action", "
 PROVENANCE = "slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0"
 
 
+# And whether the release that the suites were proved against is still the last
+# one: GitHub keeps the suites' answer too.
+STILL_LAST = {"env": {"GH_TOKEN": "${{ github.token }}"},
+              "run": 'scripts/ci/proved-against.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/proved/proved-against"'}
+
+
 def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", when=HERE, **more):
     return {**({"needs": needs} if needs else {}), "if": when, "permissions": permissions, "runs-on": runs_on, **more, "steps": steps}
 
@@ -417,7 +423,8 @@ JOBS = {
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
-        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
+        artifact_down("proved-against", "${{ runner.temp }}/proved"),
+        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
         {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
         {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
         {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
@@ -546,6 +553,11 @@ RUNS_NONE = {
     "rings", "update-plan",
     # These two build an older commit's, which is no release's.
     "update-old-home", "update-old-locus"}
+# What the update proof wrote down of the last release, which the release job
+# reads: once it held, and from the last time that it was run.
+PROVED_AGAINST = {"uses": "actions/upload-artifact", "with": {
+    "name": "proved-against", "path": "${{ runner.temp }}/proved-against", "if-no-files-found": "error",
+    "retention-days": "${{ inputs.candidate && 30 || 1 }}", "overwrite": True}}
 # The steps of those jobs that test something and name no image: what they
 # read is no program of ours, or what the step before took out of the image.
 NAMES_NONE = {
@@ -612,6 +624,10 @@ def check_candidate(suites, action):
               for name, job in suites["jobs"].items() for step in job.get("steps", []) if proof in str(step.get("run"))]
     if proofs != [(proof, name, HOSTS) for proof, name in HOSTING_PROOFS.items()]:
         return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
+    its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
+    reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
+    if reason:
+        return f"suites.yml's update does not end by handing on which release it was proved against: {reason}"
     steps = action["runs"]["steps"]
     for step, want in zip(steps, CANDIDATE_STEPS):
         reason = step_differs(step, want)
@@ -2693,6 +2709,11 @@ MUTANTS = [
     ("the manifest signed before its validation", move_step("release", "sign-blob", "--manifest")),
     ("a release that is tried again on the answer of its first try", remove_step("release", "release-commit.sh")),
     ("the commit asked about once the manifest is signed", move_step("release", "release-commit.sh", "release-note.sh")),
+    ("a release that follows one its suites never saw", remove_step("release", "proved-against.sh")),
+    ("the last release asked about once the manifest is signed", move_step("release", "proved-against.sh", "release-note.sh")),
+    ("the last release asked about on the first try alone", put_on("release", "proved-against.sh", if_="github.run_attempt == 1")),
+    ("continue-on-error on the last release's question", put_on("release", "proved-against.sh", **MAY_FAIL)),
+    ("the last release compared with itself", replace_in_step("release", "proved-against.sh", '"$RUNNER_TEMP/proved/proved-against"', '<(scripts/ci/last-schema.sh schema)')),
     ("the commit asked about before the manifest is written", move_step("release", "release-commit.sh", "scaffold.sh")),
     ("the commit asked about again on the first try alone", put_on("release", "release-commit.sh", if_="github.run_attempt == 1")),
     ("continue-on-error on the commit's second proof", put_on("release", "release-commit.sh", **MAY_FAIL)),
@@ -2840,6 +2861,11 @@ CANDIDATE_MUTANTS = [
     ("the hosting machine's image made again for a release", add("homes", {"run": IN_ITS_PLACE[HOSTS]["run"]}, -1)),
     ("the hosting machine's image made for a release, in its place", swap("hosting", lambda s: "hosting-image.sh" in str(s.get("run")), {"run": IN_ITS_PLACE[HOSTS]["run"]})),
     *[(f"the release's hosting image not set out, in {job}", on_suite(job, lambda j: j["steps"].remove(step_of(j, lambda s: HOSTS in str(s.get("with")))))) for job in ("hosting", "homes")],
+    ("which release was proved against not handed on", on_suite("update", lambda j: j["steps"].pop())),
+    ("which release was proved against not written down", on_suite("update", lambda j: j["steps"][-2].update(
+        run=j["steps"][-2]["run"].replace(' --record "$RUNNER_TEMP/proved-against"', "")))),
+    ("which release was proved against handed on though the proof failed", on_suite("update", lambda j: j["steps"][-1].update({"if": "always()"}))),
+    ("which release was proved against gone when the release is tried again", on_suite("update", lambda j: j["steps"][-1]["with"].update({"retention-days": 1}))),
     ("suites that are a release's unless they are not", lambda suites, action: suites["on" if "on" in suites else True]["workflow_call"]["inputs"]["candidate"].update(default=True)),
     ("the candidate by a tag of the registry's", on_candidate(lambda steps: steps[1].update(run='docker pull "ghcr.io/cyfrworks/$IMAGE:latest" && docker tag "ghcr.io/cyfrworks/$IMAGE:latest" "$TAG"'))),
     ("the candidate by amd64's digest on both", on_candidate(lambda steps: steps[0]["with"].update(name="digest-${{ inputs.image }}-amd64"))),

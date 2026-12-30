@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 )
@@ -33,6 +34,8 @@ const (
 	// the binary it holds, each far above what a release ships.
 	maxArchiveSize = 256 << 20
 	maxBinarySize  = 512 << 20
+	// maxAssetSize bounds what WriteAsset takes.
+	maxAssetSize = 64 << 20
 )
 
 // checksumsURLTemplate and downloadURLTemplate are the URLs FetchBinary
@@ -135,6 +138,16 @@ func fetchVerified(ctx context.Context, version, asset string, limit int64) ([]b
 		return nil, fmt.Errorf("%w: %s does not match the release's signed checksums.txt", ErrUnverified, asset)
 	}
 	return data, nil
+}
+
+// WriteAsset writes release version's asset to file, verified as FetchBinary's
+// archive is (fetchVerified). Where it is not, file is left as it was.
+func WriteAsset(ctx context.Context, version, asset, file string) error {
+	data, err := fetchVerified(ctx, version, asset, maxAssetSize)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, data, 0o644)
 }
 
 // extractBinary answers the regular file named BinaryName(goos) at the top

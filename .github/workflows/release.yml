@@ -20,7 +20,8 @@
 #   merge      each image's two digests made one manifest, by its digest alone
 #   release    release.json, which names each image by its digest, checked and
 #              signed, the archive of its schema, and the CLI; right before it
-#              signs, it asks again what `version` asked of the commit
+#              signs, it asks again what `version` asked of the commit, and
+#              whether the last release is still the one the suites opened
 #   provenance  of the CLI
 #   tags       each image's version, and :latest: the last there is, so that
 #              no name leads to an image of a release that was not made
@@ -504,6 +505,12 @@ jobs:
           name: merged-cyfr-locus
           path: ${{ runner.temp }}/merged/cyfr-locus
 
+      - name: Download which release the suites were proved against
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: proved-against
+          path: ${{ runner.temp }}/proved
+
       # What `cyfr up` lays down, whose stack names each image as
       # <version>@<digest>; the script refuses a malformed digest and an
       # image line left unpinned.
@@ -555,6 +562,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/release-commit.sh "$GITHUB_SHA"
+
+      # The suites' answer is kept as well. The update proof in it opened a home
+      # of the release that was the last one then, and is no proof of what was
+      # published since.
+      - name: No other release came between the suites and this
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/proved-against.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/proved/proved-against"
 
       # A keyless signing is safe to repeat: each run signs with a new key
       # and certificate, so it writes a new log entry and a bundle that

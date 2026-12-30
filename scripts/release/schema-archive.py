@@ -4,7 +4,7 @@
 """The schema of a release, kept with it for the ones that come after.
 
     schema-archive.py make TREE VERSION IMAGE FINGERPRINT ARCHIVE
-    schema-archive.py read TREE ARCHIVE IMAGE
+    schema-archive.py read TREE VERSION ARCHIVE IMAGE
 
 ARCHIVE is a .tar.gz of two files:
 
@@ -19,7 +19,8 @@ ARCHIVE is a .tar.gz of two files:
 archive once three say the same: the database, the checkout TREE, and
 FINGERPRINT, which release.json has.
 
-`read` is for a later tree and its image. A migration that shipped never
+`read` is for a later tree and its image, once ARCHIVE is known to be the one of
+the release VERSION (scripts/ci/last-schema.sh). A migration that shipped never
 changes, so each one in ARCHIVE has to be in TREE as it was; and IMAGE's cyfrd
 opens the database, applies what is new and finds it whole, and has the
 migrations then that a home has which it makes itself.
@@ -185,14 +186,16 @@ def make(tree, version, image, wanted, archive):
     print(f"{archive} has the schema {wanted[:12]} of {version}: {len(migrations)} migrations and the database they make")
 
 
-def read(tree, archive, image):
+def read(tree, version, archive, image):
     try:
         with tarfile.open(archive, "r:gz") as tar:
             held = {it.name: tar.extractfile(it).read() for it in tar if it.isfile()}
         if list(held) != NAMES:
             raise Refused(f"it holds {list(held)}, not {NAMES}")
         said = json.loads(held["schema.json"])
-        version, migrations = said["version"], said["migrations"]
+        migrations = said["migrations"]
+        if said["version"] != version:
+            raise Refused(f"{archive} is of the release {said['version']}, not of {version}")
         rows = [(it["domain"], it["number"], f"sha256:{it['sha256']}", version) for it in migrations]
         if said["home_id"] != HOME or fingerprint(migrations) != said["schema_fingerprint"]:
             raise Refused("its migrations do not come to its schema, or its home is another")
@@ -222,7 +225,7 @@ def read(tree, archive, image):
 def main(args):
     if len(args) == 6 and args[0] == "make" and re.fullmatch("[0-9a-f]{64}", args[4]):
         does = make
-    elif len(args) == 4 and args[0] == "read":
+    elif len(args) == 5 and args[0] == "read":
         does = read
     else:
         print(__doc__.split("\n\n")[1], file=sys.stderr)

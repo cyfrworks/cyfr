@@ -8,8 +8,9 @@
 #
 # IMAGE is this tree's home. A stand-in gh has the release. Beside the archive
 # that IMAGE makes there is one of an earlier release, which had not the last
-# domain yet, and each that must be refused. Needs Docker, and takes about half a
-# minute. Exits 0 when every check passed, 1 otherwise, 64 on usage.
+# domain yet, and each that must be refused; and a release whose run failed and is
+# tried again (scripts/ci/proved-against.sh). Needs Docker, Go and jq, and takes
+# about half a minute. Exits 0 when every check passed, 1 otherwise, 64 on usage.
 set -uo pipefail
 
 [ "$#" -eq 1 ] && [ -n "$1" ] || { echo "usage: $0 IMAGE" >&2; exit 64; }
@@ -33,24 +34,27 @@ mkdir -p "$scratch/bin" "$scratch/release" "$scratch/planted"
 cat >"$scratch/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-case "$1 $2" in
-  'api --paginate') [ -e "$RELEASE/published" ] && jq -r "$5" "$RELEASE/published" ;;
-  'release download')
-    [ "$3 $4 $5 $6 $8" = '7.7.7 --repo cyfrworks/cyfr --pattern --dir' ] && cp "$RELEASE/$7" "$9/" ;;
-  *) echo "gh: stand-in does not answer $*" >&2; exit 1 ;;
-esac
+[ "$1 $2" = 'api --paginate' ] && [ -e "$RELEASE/published" ] && jq -r "$5" "$RELEASE/published"
 GH
+# What the real one takes is signed for its tag: apps/codex/internal/release has
+# the tests of that. Here a release has VERSION.tar.gz, or none that is.
+cat >"$scratch/bin/go" <<'GO'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1 $2 $4" = 'run ./internal/release/fetch cyfr-schema.tar.gz' ] || { echo "go: stand-in does not run $*" >&2; exit 1; }
+cp "$RELEASE/$3.tar.gz" "$5"
+GO
 # retry.sh's gaps are not waited.
 printf '#!/bin/sh\n' >"$scratch/bin/sleep"
-chmod +x "$scratch/bin/gh" "$scratch/bin/sleep"
+chmod +x "$scratch/bin/gh" "$scratch/bin/go" "$scratch/bin/sleep"
 export RELEASE=$scratch/release
-published() { jq -n '[$ARGS.positional[] | {draft: false, published_at: "2026-12-01T00:00:00Z", tag_name: .}]' --args "$@" >"$RELEASE/published"; }
-# archives FILE: FILE is the archive of the release, in its checksums.txt.
-archives() {
-  cp "$1" "$RELEASE/cyfr-schema.tar.gz"
-  (cd "$RELEASE" && sha256sum cyfr-schema.tar.gz >checksums.txt && printf '%064d  cyfr-scaffold.tar.gz\n' 0 >>checksums.txt)
+# published [VERSION...]: these are, one after the other.
+published() {
+  jq -n '[$ARGS.positional | to_entries[] | {draft: false, published_at: "2026-12-\(10 + .key)T00:00:00Z", tag_name: .value}]' --args "$@" >"$RELEASE/published"
 }
-reads() { PATH="$scratch/bin:$PATH" "$root/tests/update-proof/archived.sh" "$image" >"$scratch/said" 2>&1; }
+# archives VERSION FILE: FILE is the archive of that release.
+archives() { cp "$2" "$RELEASE/$1.tar.gz"; }
+reads() { PATH="$scratch/bin:$PATH" "$root/tests/update-proof/archived.sh" "$image" "$@" >"$scratch/said" 2>&1; }
 
 # --- made -------------------------------------------------------------------
 
@@ -81,10 +85,10 @@ echo '-- another word' >>"$tree/$last"
 
 # --- read of a tree ---------------------------------------------------------
 
-python3 -I "$archive" read "$tree" "$made" "$image" >"$scratch/said" 2>&1
+python3 -I "$archive" read "$tree" "$version" "$made" "$image" >"$scratch/said" 2>&1
 check 'a tree that changed a migration that shipped is refused' "$?" 1 "$last is not as $version shipped it"
 rm "$tree/$last"
-python3 -I "$archive" read "$tree" "$made" "$image" >"$scratch/said" 2>&1
+python3 -I "$archive" read "$tree" "$version" "$made" "$image" >"$scratch/said" 2>&1
 check 'and one that took it away' "$?" 1 "$last is not as $version shipped it"
 
 # planted NAME CHANGE: an archive NAME of the made one, once CHANGE, Python, was
@@ -121,6 +125,8 @@ planted unmade "$drops"
 planted unsaid 'said["migrations"].pop()'
 planted damaged 'db.execute("PRAGMA writable_schema = ON"); db.execute("UPDATE sqlite_schema SET rootpage = 1 WHERE name = '"'server_meta'"'")'
 
+planted next 'said["version"] = "99.0.0"; db.execute("UPDATE migrations SET release = ?", (said["version"],))'
+
 # --- read of a published release --------------------------------------------
 
 reads
@@ -128,33 +134,65 @@ check 'published releases that cannot be read are not none' "$?" 1 'the publishe
 published
 reads
 check 'where no release is published there is nothing to open, and it is said' "$?" 0 'no release is published'
-published 7.7.7
-archives "$made"
+published 0.0.1 "$version"
+archives "$version" "$made"
 reads
 check 'a home of the last release opens on the tree it was made of' "$?" 0 ', 0 came after, and it is whole'
-archives "$scratch/planted/earlier.tar.gz"
+archives "$version" "$scratch/planted/earlier.tar.gz"
 reads
 check 'and one of an earlier release, which had a migration less, has it then' "$?" 0 ', 1 came after, and it is whole'
-archives "$scratch/planted/unmade.tar.gz"
+archives "$version" "$scratch/planted/unmade.tar.gz"
 reads
 check 'a database that lacks a table its migrations made is not opened' "$?" 1 'docker start ended with'
-archives "$scratch/planted/unsaid.tar.gz"
+archives "$version" "$scratch/planted/unsaid.tar.gz"
 reads
 check 'nor one that had a migration the archive does not say' "$?" 1 'had other migrations than its schema.json says'
-archives "$scratch/planted/damaged.tar.gz"
+archives "$version" "$scratch/planted/damaged.tar.gz"
 reads
 check 'nor one that is not whole' "$?" 1 'the database'
-archives "$made"
-printf 'more\n' >>"$RELEASE/cyfr-schema.tar.gz"
+archives "$version" "$scratch/planted/next.tar.gz"
+reads "$scratch/none"
+check 'an archive of another release than the last is not read' "$?" 1 "is of the release 99.0.0, not of $version"
+[ ! -e "$scratch/none" ] || { echo 'FAIL: what was refused is written down as proved'; failures=$((failures + 1)); }
+rm "$RELEASE/$version.tar.gz"
 reads
-check 'an archive that is not the one in checksums.txt is not read' "$?" 1 'is not the one its checksums.txt names'
-archives "$made"
-sed -i '/cyfr-schema/d' "$RELEASE/checksums.txt"
-reads
-check 'nor one that checksums.txt does not name' "$?" 1 'is not the one its checksums.txt names'
-rm "$RELEASE/cyfr-schema.tar.gz"
-reads
-check 'a release without an archive is refused, and not passed over' "$?" 1 'has no cyfr-schema.tar.gz to be had'
+check 'a release without an archive that is signed for it is refused, and not passed over' "$?" 1 "release $version has no archive of its schema that is signed for it"
+(cd "$root/apps/codex" && go run ./internal/release/fetch 0.9 cyfr-schema.tar.gz "$scratch/none") >"$scratch/said" 2>&1
+check 'the program that fetches one takes these words, and no version that is none' "$?" 1 '"0.9" is not a release version'
+
+# --- a release that fails, and is tried again -------------------------------
+
+# The release 98.0.0: its suites, and then what it asks right before it signs.
+record=$scratch/proved-against
+signs() { PATH="$scratch/bin:$PATH" "$root/scripts/ci/proved-against.sh" 98.0.0 "$record" >"$scratch/said" 2>&1; }
+published
+reads "$record" && signs
+check 'the first release there is follows none' "$?" 0 'ran: none'
+published "$version"
+archives "$version" "$made"
+signs
+check 'and is not signed once another was published' "$?" 1 "was none when the suites of 98.0.0 ran, and is $version "
+reads "$record" && signs
+check 'a release whose suites opened a home of the last one is signed' "$?" 0 "ran: $version "
+# It failed there. Its failed jobs are run again, and the suites are not.
+signs
+check 'it is when it is tried again and nothing came between' "$?" 0 "ran: $version "
+published "$version" 99.0.0
+archives 99.0.0 "$scratch/planted/next.tar.gz"
+signs
+check 'it is not when another was published between' "$?" 1 'run every job of this run again (gh run rerun), and not the failed ones alone'
+reads "$record" && signs
+check 'and it is again once the suites opened a home of that one' "$?" 0 'ran: 99.0.0 '
+archives 99.0.0 "$scratch/planted/earlier.tar.gz"
+signs
+check 'the same release with another archive is another' "$?" 1 'run every job of this run again'
+rm "$RELEASE/99.0.0.tar.gz"
+signs
+check 'and one that cannot be read is none that is the same' "$?" 1 'has no archive of its schema that is signed for it'
+published "$version" 99.0.0 98.0.0
+archives 98.0.0 "$made"
+signs
+check 'a release that is out already is not made again' "$?" 1 '98.0.0 is published already'
 
 [ "$failures" = 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo 'every check passed'

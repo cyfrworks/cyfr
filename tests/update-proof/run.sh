@@ -26,7 +26,8 @@
 # `cyfr` is built to read releases from a folder (cmd/release_proof.go). A
 # pull of their images, which are in no registry, is answered from Docker's
 # own store. Before that a home of the last published release is opened on this
-# tree, whatever its schema (archived.sh). Both releases must say, by `cyfrd admin schema`, that they are of
+# tree, whatever its schema (archived.sh), and --record is given which release
+# that was. Both releases must say, by `cyfrd admin schema`, that they are of
 # one schema: `cyfr` updates between no others.
 #
 # The install is the shipped stack, but for its network: the shipped one is
@@ -93,8 +94,8 @@ ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source=tests/update-proof/lib.sh
 . "$HERE/lib.sh"
 
-usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--old-image IMAGE] [--old-locus IMAGE]"
-GIVEN_IMAGE="" GIVEN_LOCUS="" GIVEN_OLD_IMAGE="" GIVEN_OLD_LOCUS=""
+usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--old-image IMAGE] [--old-locus IMAGE] [--record FILE]"
+GIVEN_IMAGE="" GIVEN_LOCUS="" GIVEN_OLD_IMAGE="" GIVEN_OLD_LOCUS="" RECORD=""
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 64; }
   case "$1" in
@@ -102,6 +103,7 @@ while [ "$#" -gt 0 ]; do
     --locus) GIVEN_LOCUS="$2" ;;
     --old-image) GIVEN_OLD_IMAGE="$2" ;;
     --old-locus) GIVEN_OLD_LOCUS="$2" ;;
+    --record) RECORD="$2" ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
   shift 2
@@ -541,7 +543,7 @@ if [ -z "$GIVEN_OLD_IMAGE" ]; then
   GIVEN_OLD_IMAGE="$RUN:old"
 fi
 step "a home of the last published release, by the schema it archived"
-"$HERE/archived.sh" "$GIVEN_IMAGE" || fail "a home of the last release does not open on this tree"
+"$HERE/archived.sh" "$GIVEN_IMAGE" ${RECORD:+"$RECORD"} || fail "a home of the last release does not open on this tree"
 NET="$(free_net "$(network_subnets) $(ip -4 route 2>/dev/null || true)")" || missing "$NET"
 makes_release old "$OLD_TREE" "$OLD_VERSION" "$GIVEN_OLD_IMAGE" "$old_locus" "$OLD_CYFR"
 old_schema="$SIDE_SCHEMA" old_says="$SIDE_SAYS"
