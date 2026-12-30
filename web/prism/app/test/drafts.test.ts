@@ -83,6 +83,32 @@ test("what did not go is as old as when it was written: coming back late, it tak
   assert.deepEqual([held(), desk.draft.text[0], desk.unsent.length], [newer, "b", 1]);
 });
 
+test("a draft is as old as its words: files that come for it, whom it is for and that it is sent take the place of nothing newer", async () => {
+  const older = words("a".repeat(30));
+  const files = [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }];
+  const again = (more: Partial<Draft>) => (drafts: Drafts) => drafts.at("one").write({ ...older, ...more });
+  for (const does of [
+    (drafts: Drafts) => drafts.at("one").picks(async () => ({ files })),
+    again({ aside: true }),
+    again({ pointing: { revision: 1, nodes: ["bracket"] } }),
+    async (drafts: Drafts) => {
+      again({})(drafts);
+      await drafts.at("one").send(async () => ({ why: "Wait a moment." }));
+    },
+  ]) {
+    const { drafts, held } = host(60);
+    drafts.at("one").write(older);
+    drafts.at("two").write(words("b".repeat(30)));
+    const newer = JSON.stringify([["two", "b".repeat(30), false]]);
+    assert.equal(held(), newer);
+    await does(drafts);
+    assert.deepEqual([held(), drafts.at("one").draft.text], [newer, older.text]);
+    // Other words are newer.
+    drafts.at("one").write(words("c".repeat(30)));
+    assert.equal(held(), JSON.stringify([["one", "c".repeat(30), false]]));
+  }
+});
+
 test("files are of the draft they were asked for from then on: it goes with them or is let go without them, and no other has them", async () => {
   const desk = host().drafts.at("one");
   const waits: ((chosen: { files: typeof files; why?: string }) => void)[] = [];

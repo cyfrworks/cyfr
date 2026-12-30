@@ -461,7 +461,7 @@ async fn an_account_signs_in_so_often_and_nobody_is_told_whether_it_is_known() {
     let not_admitted = not_so(
         Class::Forbidden,
         "not_admitted",
-        "This home does not let this account in.",
+        "This CYFR does not let this account in.",
     );
     let mut refused = Vec::new();
     for (account, before) in [(alice(), None), (bob(), Some(not_admitted))] {
