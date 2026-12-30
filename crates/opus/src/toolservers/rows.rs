@@ -468,6 +468,10 @@ pub(super) struct Ask {
     pub(super) due_at: Option<u64>,
     /// How often in a row it did not answer as it should.
     pub(super) failed: u32,
+    /// The number of the last time it was asked, or that is under way.
+    pub(super) looks: u64,
+    /// The number of the last time of which anything was kept.
+    pub(super) heard: u64,
 }
 
 impl Record for Ask {
@@ -480,6 +484,8 @@ impl Record for Ask {
             asked_at: time(row, "asked_at")?,
             due_at: time(row, "due_at")?,
             failed: u32::try_from(count(row, "failed")?).map_err(|_| CORRUPT)?,
+            looks: count(row, "looks")?,
+            heard: count(row, "heard")?,
         })
     }
 }
@@ -495,19 +501,21 @@ impl Record for Next {
 
 type Home<'t, 'x> = HomeTx<'t, 'x, OpusTables>;
 
-fn times(ask: &Ask) -> [(&'static str, Value<'static>); 5] {
+fn times(ask: &Ask) -> [(&'static str, Value<'static>); 7] {
     [
         ("revision", number(ask.revision)),
         ("used_at", number(ask.used_at)),
         ("asked_at", ask.asked_at.map_or(Value::Null, number)),
         ("due_at", ask.due_at.map_or(Value::Null, number)),
         ("failed", number(ask.failed.into())),
+        ("looks", number(ask.looks)),
+        ("heard", number(ask.heard)),
     ]
 }
 
 pub(super) fn add_ask(home: &Home<'_, '_>, of: AthanorId, ask: &Ask) -> Result<(), StoreError> {
     let (id, of, person) = (ask.id.to_string(), of.to_string(), ask.person.to_string());
-    let [revision, used_at, asked_at, due_at, failed] = times(ask);
+    let [revision, used_at, asked_at, due_at, failed, looks, heard] = times(ask);
     let row = [
         ("ask_id", Value::Text(&id)),
         ("athanor_id", Value::Text(&of)),
@@ -517,12 +525,21 @@ pub(super) fn add_ask(home: &Home<'_, '_>, of: AthanorId, ask: &Ask) -> Result<(
         asked_at,
         due_at,
         failed,
+        looks,
+        heard,
     ];
     home.run(ADD_TOOL_ASK, row).map(drop)
 }
 
 pub(super) fn ask(home: &Home<'_, '_>, id: RunId) -> Result<Option<Ask>, StoreError> {
     home.one(TOOL_ASK, [("ask_id", Value::Text(&id.to_string()))])
+}
+
+/// The number of the last time that the server asked by `id` was asked and
+/// anything of it was kept.
+pub(super) fn heard(home: &HomeRead<'_, '_, OpusTables>, id: RunId) -> Result<u64, StoreError> {
+    let ask: Option<Ask> = home.one(TOOL_ASK, [("ask_id", Value::Text(&id.to_string()))])?;
+    Ok(ask.map_or(0, |ask| ask.heard))
 }
 
 /// Changes when a server is asked, if it is there still.
@@ -536,7 +553,7 @@ pub(super) fn change_ask(
     };
     change(&mut ask);
     let id = id.to_string();
-    let [revision, used_at, asked_at, due_at, failed] = times(&ask);
+    let [revision, used_at, asked_at, due_at, failed, looks, heard] = times(&ask);
     let row = [
         ("ask_id", Value::Text(&id)),
         revision,
@@ -544,6 +561,8 @@ pub(super) fn change_ask(
         asked_at,
         due_at,
         failed,
+        looks,
+        heard,
     ];
     home.run(SET_TOOL_ASK, row).map(drop)
 }

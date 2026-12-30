@@ -34,11 +34,10 @@ use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::placement::Placement;
-use prima::task::{Canceller, Token};
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
-use tokio::time::{Instant, timeout};
+use tokio::time::Instant;
 
 use crate::card::{Listed, Stands, said, text};
 use crate::core::Url;
@@ -177,19 +176,7 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 pub(crate) struct Links {
     greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
-    looks: Mutex<BTreeMap<RunId, Looks>>,
     numbers: AtomicU64,
-}
-
-/// The times that a server was asked what it offers, of the one it is at one
-/// revision.
-struct Looks {
-    revision: u64,
-    /// The number of the last, and what is cancelled as that is over.
-    last: u64,
-    over: Token,
-    /// The number of the last that something came of which was kept.
-    kept: u64,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -207,68 +194,20 @@ impl Links {
         lock(&self.greeted).insert(server.ask, (server.revision, greeted));
     }
 
-    fn forgets(&self, ask: RunId) {
-        lock(&self.greeted).remove(&ask);
+    /// `server`, as it is at its revision, is greeted anew by whoever is next.
+    fn forgets(&self, server: &Server) {
+        let mut held = lock(&self.greeted);
+        if held
+            .get(&server.ask)
+            .is_some_and(|it| it.0 == server.revision)
+        {
+            held.remove(&server.ask);
+        }
     }
 
     /// Nobody has this server any more.
     fn drops(&self, ask: RunId) {
-        self.forgets(ask);
-        lock(&self.looks).remove(&ask);
-    }
-
-    /// The server that is asked by `ask` is asked what it offers as it is at
-    /// `revision`, from here on and for as long as this is held. None where it
-    /// was asked at a later one: whoever comes for what it was takes the place
-    /// of nobody who asks what it is.
-    fn looks(self: &Arc<Self>, ask: RunId, revision: u64) -> Option<Look> {
-        let (ends, over) = Token::new();
-        let mut looks = lock(&self.looks);
-        let before = looks.get(&ask);
-        if before.is_some_and(|before| before.revision > revision) {
-            return None;
-        }
-        let (last, kept) = before.map_or((0, 0), |before| (before.last, before.kept));
-        let number = last + 1;
-        let now = Looks {
-            revision,
-            last: number,
-            over,
-            kept,
-        };
-        looks.insert(ask, now);
-        Some(Look {
-            links: self.clone(),
-            ask,
-            number,
-            ends,
-        })
-    }
-
-    /// Whether what came of the look `number` of the server that is asked by
-    /// `ask`, as it is at `revision`, or of a later one of the same, is kept.
-    /// Where neither is yet, and another took its place, that one is waited for
-    /// as long as a server has to answer. What is asked of the server at another
-    /// revision is waited for by nobody here.
-    async fn is_known(&self, ask: RunId, revision: u64, number: u64) -> bool {
-        let known = async {
-            loop {
-                let over = {
-                    let looks = lock(&self.looks);
-                    let looks = looks.get(&ask).filter(|looks| looks.revision == revision);
-                    match looks {
-                        None => return false,
-                        Some(looks) if looks.kept >= number => return true,
-                        Some(looks) => looks.over.clone(),
-                    }
-                };
-                if over.is_cancelled() {
-                    return false;
-                }
-                over.cancelled().await;
-            }
-        };
-        timeout(ASK_WITHIN, known).await.unwrap_or(false)
+        lock(&self.greeted).remove(&ask);
     }
 
     fn begins(self: &Arc<Self>, ask: RunId) -> Result<AtWork, Refusal> {
@@ -280,36 +219,6 @@ impl Links {
         *uses += 1;
         let links = self.clone();
         Ok(AtWork { links, ask })
-    }
-}
-
-/// One time that a server is asked what it offers. Of several at once the one
-/// that began last is heard, and what came of any other changes nothing.
-struct Look {
-    links: Arc<Links>,
-    ask: RunId,
-    number: u64,
-    ends: Canceller,
-}
-
-impl Look {
-    fn is_last(&self) -> bool {
-        let looks = lock(&self.links.looks);
-        let last = looks.get(&self.ask).map(|looks| looks.last);
-        last == Some(self.number)
-    }
-
-    /// What came of it was kept.
-    fn is_kept(&self) {
-        if let Some(looks) = lock(&self.links.looks).get_mut(&self.ask) {
-            looks.kept = looks.kept.max(self.number);
-        }
-    }
-}
-
-impl Drop for Look {
-    fn drop(&mut self) {
-        self.ends.cancel();
     }
 }
 
@@ -519,6 +428,8 @@ impl ToolServers<'_> {
                 asked_at: None,
                 due_at: Some(now),
                 failed: 0,
+                looks: 0,
+                heard: 0,
             };
             rows::add_ask(&home, owner.athanor(), &ask)?;
             home.signal(ASKS);
@@ -948,7 +859,7 @@ impl ToolServers<'_> {
             if used != Err(Unanswered::Forgotten) {
                 break;
             }
-            links.forgets(server.ask);
+            links.forgets(server);
             if let At::Url(_) = server.at {
                 return Err(SESSION_OVER);
             }

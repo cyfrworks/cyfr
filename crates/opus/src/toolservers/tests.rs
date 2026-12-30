@@ -53,6 +53,8 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
                 asked_at: None,
                 due_at: Some(1),
                 failed: 0,
+                looks: 0,
+                heard: 0,
             };
             rows::add_ask(&home, grant.athanor(), &ask)
         });
@@ -90,43 +92,4 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
     let (left, due) = left.await.unwrap();
     assert_eq!(left, [Ok((false, 0)), Ok((true, 7))]);
     assert_eq!(due, [owners[1]]);
-}
-
-/// Of the times a server is asked at once the last is heard, of the one it is
-/// now, and what is said to be known is what was kept.
-#[tokio::test(start_paused = true)]
-async fn an_asking_is_of_a_server_as_it_is_and_known_once_something_of_it_is_kept() {
-    let (links, ask) = (Arc::new(Links::default()), RunId::mint(1, [1; 10]));
-    let first = links.looks(ask, 2).unwrap();
-    assert!(links.looks(ask, 1).is_none() && first.is_last());
-    let second = links.looks(ask, 2).unwrap();
-    assert!(second.is_last() && !first.is_last());
-    drop(second);
-    // The one that took its place came to nothing.
-    assert!(!links.is_known(ask, 2, first.number).await);
-    let third = links.looks(ask, 2).unwrap();
-    let (known, ()) = tokio::join!(links.is_known(ask, 2, first.number), async {
-        tokio::task::yield_now().await;
-        third.is_kept();
-        drop(third);
-    });
-    assert!(known);
-
-    // What is kept is known at once, whoever asks it again meanwhile.
-    let began = Instant::now();
-    let later = links.looks(ask, 2).unwrap();
-    assert!(links.is_known(ask, 2, first.number).await);
-    assert_eq!(began.elapsed(), Duration::ZERO);
-    // One that does not end is waited for no longer than a server has.
-    assert!(!links.is_known(ask, 2, later.number).await);
-    assert_eq!(began.elapsed(), ASK_WITHIN);
-
-    // Of a server that was changed nothing is waited for.
-    let changed = links.looks(ask, 3).unwrap();
-    assert!(links.looks(ask, 2).is_none() && changed.is_last());
-    let began = Instant::now();
-    assert!(!links.is_known(ask, 2, later.number).await);
-    assert_eq!(began.elapsed(), Duration::ZERO);
-    changed.is_kept();
-    assert!(links.is_known(ask, 3, changed.number).await);
 }

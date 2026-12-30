@@ -268,6 +268,8 @@ A single MCP client serves every external tool server, whether connected over a 
 - **Revisions.** An athanor gives each revision once, to one program or server (`opus_definitions`). One that is removed and made anew under its name is at another, so nothing that was opened or signed for the first changes the second.
 - **What the card shows** (`sanctum::Definitions`): each tool the change lets in, whole, between quotes and as a fact of its own, before those that were let in already; "Every tool it offers" where none is named; that a credential is sent alone where nothing stands around it; and the tools, the address or program, and the credential with its header and template as they were until now, each where the change makes it another. A credential that is given again after its person took it back says so.
 
+- **Asking what it offers.** Each time a server is asked has a number in its rows (`opus_tool_asks`). Of several at once the one that began last is kept, by its number, and only of the server and the program that were asked. `toolserver.check` goes by those rows alone: it reads them each second and before any refusal, and answers once its own asking or a later one was kept, or as `server_changed` once the server is another. A later one is waited for 15 seconds at most.
+
 Disconnecting a server takes back every answer about its tools with it, withdraws the cards that wait on them, and ends what was allowed once and not used (`Cards::removed`). Whatever is connected by that name later is asked about as any. What runs of the program behind a server, for its tools, ends once no other server is that program, whether the server was disconnected or is somewhere else now. The program stays, with its folder.
 
 ### 4.10 Programs
