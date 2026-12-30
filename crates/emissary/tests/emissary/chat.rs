@@ -654,7 +654,11 @@ async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
         assert_eq!(chats.writes("77", "/stop").await, Ok(()));
         let stopped = chats.house.thread.stopped.lock().unwrap().clone();
         assert_eq!(stopped, vec![TOMORROW; nth]);
-        assert_eq!(chats.hears().await.1, "Stopped.");
+        // The day before's thread is read on beside today's, and every thread
+        // here says the same. A chat that is given back reads its own alone.
+        for _ in 0..if paused { 1 } else { 2 } {
+            assert_eq!(chats.hears().await.1, "Stopped.");
+        }
     }
     assert_eq!(chats.sent(), ["Hi", "Good morning"]);
     // What they write there now is where it goes on.
