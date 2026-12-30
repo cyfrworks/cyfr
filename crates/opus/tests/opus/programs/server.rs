@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use opus::ops::{
     ProgramErrors, ToolserverCall, ToolserverCreate, ToolserverDelete, ToolserverHandlers,
-    ToolserverList,
+    ToolserverInspect, ToolserverList, ToolserverUpdate,
 };
 use opus::testkit::locus::backends::{Code, Operation};
 
@@ -245,6 +245,27 @@ impl Home {
         answered.await.unwrap();
     }
 
+    /// Has `server` be `program`, whatever it was.
+    async fn moves(&self, server: &str, program: &str) {
+        let first = self.opus.clone();
+        let listed = self.sanctum.gate().answer::<ToolserverInspect>(
+            &self.who,
+            raw(&json!({ "server": server })),
+            |call| Box::pin(async move { ToolserverHandlers::inspect(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        let seen = read(listed.await.unwrap().get())["server"]["revision"].take();
+        let first = self.opus.clone();
+        let args = json!({ "server": server, "seen": seen, "at": { "program": program } });
+        let moved = self.sanctum.gate().answer::<ToolserverUpdate>(
+            &self.who,
+            raw(&args),
+            |call| Box::pin(async move { ToolserverHandlers::update(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        moved.await.unwrap();
+    }
+
     async fn errors_of(&self, program: &str) -> Value {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ProgramErrors>(
@@ -317,6 +338,22 @@ async fn a_server_that_is_disconnected_stops_its_program() {
     home.uses(json!({ "a": 1 })).await.unwrap();
 }
 
+/// So does one that is another program from then on.
+#[tokio::test]
+async fn a_server_that_is_somewhere_else_now_stops_the_program_it_was() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    let mut other = server();
+    other["program"] = "others".into();
+    home.creates(&other).await.unwrap();
+    home.uses(json!({})).await.unwrap();
+    home.moves("mine", "tools").await;
+    assert_eq!(home.backends.running().len(), 1, "it is where it was");
+    home.moves("mine", "others").await;
+    home.backends.until_running(0).await;
+    assert_eq!(home.lists().await.len(), 2);
+}
+
 /// Its person ends whatever runs of a program, also what is at no terminal.
 #[tokio::test]
 async fn a_session_of_a_server_of_tools_is_ended_by_its_person() {
@@ -343,6 +380,16 @@ async fn a_program_that_crashed_says_why_in_its_own_words() {
     home.uses(json!({ "do": "crash" })).await.unwrap_err();
     let said = home.errors_of("tools").await;
     assert_eq!(said["said"]["text"], "boom: no such file\n");
+    // It is of the process that ended, whatever begins of the program after
+    // it or goes on beside it.
+    home.clock.advance_ms(4_000);
+    home.uses(json!({})).await.unwrap();
+    assert_eq!(home.errors_of("tools").await, said);
+    home.opens("tools").await.unwrap();
+    home.uses(json!({ "do": "crash" })).await.unwrap_err();
+    let again = home.errors_of("tools").await;
+    assert_eq!(again["said"]["text"], said["said"]["text"]);
+    assert_ne!(again["said"]["at"], said["said"]["at"]);
     home.deletes("tools").await.unwrap();
     home.creates(&server()).await.unwrap();
     assert_eq!(home.errors_of("tools").await, nothing);

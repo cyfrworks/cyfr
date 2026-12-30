@@ -451,6 +451,9 @@ impl ToolServers<'_> {
                 op.takes_away(tx)?;
             }
             servers.gives(tx, &op, (&owner, signed), &definition)?;
+            if definition.at != server.at {
+                servers.leaves(tx, &rows, &server.at)?;
+            }
             let now = tx.now().0;
             let home = tx.home::<OpusTables>();
             rows::change_ask(&home, server.ask, |ask| {
@@ -466,6 +469,23 @@ impl ToolServers<'_> {
         changed.await
     }
 
+    /// A server is at `at` no more: a program that no other server is any more
+    /// is used by nobody as one.
+    fn leaves(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &arca::AthanorTx<'_, '_>,
+        at: &At,
+    ) -> Result<(), Refusal> {
+        let At::Program(program) = at else {
+            return Ok(());
+        };
+        if rows::servers(rows)?.iter().all(|other| other.at != *at) {
+            self.opus.programs().serves_nobody(tx, rows, program)?;
+        }
+        Ok(())
+    }
+
     /// Disconnects a server: what it offered is offered no more.
     pub async fn delete(&self, op: Admitted<ToolserverDelete>) -> Result<String, Refusal> {
         // It only takes away, and is done though the disk is nearly full.
@@ -479,12 +499,7 @@ impl ToolServers<'_> {
             opus.sanctum
                 .cards()
                 .removed(tx, &owner, given, &server.name)?;
-            if let At::Program(program) = &server.at {
-                let others = rows::servers(&rows)?;
-                if others.iter().all(|other| other.at != server.at) {
-                    opus.programs().serves_nobody(tx, &rows, program)?;
-                }
-            }
+            opus.tool_servers().leaves(tx, &rows, &server.at)?;
             rows::remove_ask(&tx.home::<OpusTables>(), server.ask)?;
             Ok::<_, Refusal>(server)
         });

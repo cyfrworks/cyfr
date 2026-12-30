@@ -592,6 +592,9 @@ impl State {
         running.ended = Ended {
             exit_code: exit.code,
             ended_by: exit.memory,
+            errors: running
+                .output
+                .errors(running.start.process.home_id.is_some()),
         };
         let said = |it: Option<String>| it.unwrap_or_else(|| "null".to_owned());
         let code = exit.code.map(|it| it.to_string());
@@ -1034,6 +1037,7 @@ impl State {
             ended: Ended {
                 exit_code: None,
                 ended_by: None,
+                errors: None,
             },
             output,
             plays: part(&program.command),

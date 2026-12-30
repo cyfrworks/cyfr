@@ -376,7 +376,10 @@ type Line struct {
 
 // RecvAnswer answers a recv. RefusedHosts are the hosts its process asked for
 // by name so far and did not reach, empty when absent. ExitCode is nil when absent, and present only
-// once Running is false; EndedBy is as SessionStatus's.
+// once Running is false; EndedBy is as SessionStatus's. Then it also says what
+// that process wrote of its errors: of a scratch program StderrTail, their end,
+// masked, and of a kept one StderrBytes, how many there were, each absent for a
+// process that wrote none.
 type RecvAnswer struct {
 	Lines        []Line                 `json:"lines"`
 	Dropped      uint64                 `json:"dropped"`
@@ -384,6 +387,8 @@ type RecvAnswer struct {
 	Running      bool                   `json:"running"`
 	ExitCode     *int                   `json:"exit_code"`
 	EndedBy      string                 `json:"ended_by"`
+	StderrTail   string                 `json:"stderr_tail"`
+	StderrBytes  uint64                 `json:"stderr_bytes"`
 }
 
 // Chunk is one buffered chunk of a terminal's bytes, by its sequence
@@ -480,6 +485,17 @@ func WriteRecv(a RecvAnswer) ([]byte, error) {
 	m := map[string]any{"lines": lines}
 	c.refusedHosts(m, a.RefusedHosts)
 	c.ended(m, a.Dropped, a.Running, a.ExitCode, a.EndedBy)
+	if tail := a.StderrTail; tail != "" && (a.Running || len(tail) > StderrEndBytes) {
+		c.fail("invalid_field", "stderr_tail")
+	}
+	optionalText(m, "stderr_tail", a.StderrTail)
+	if n := a.StderrBytes; n > 0 {
+		if a.Running || a.StderrTail != "" {
+			c.fail("invalid_field", "stderr_bytes")
+		}
+		c.wantCount(n, "stderr_bytes")
+		m["stderr_bytes"] = n
+	}
 	return c.write(m, "session", MaxSessionBytes)
 }
 

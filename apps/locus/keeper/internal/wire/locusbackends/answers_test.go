@@ -61,7 +61,7 @@ func TestEverySessionAnswerIsWrittenAsItsBytes(t *testing.T) {
 	for _, answer := range []string{v.Send.Answer, v.Send.AnswerMemory, v.Input.Answer, v.Resize.Answer} {
 		writesAs(t, answer, WriteSessionStatus)
 	}
-	for _, answer := range []string{v.Recv.Answer, v.Recv.AnswerEnded, v.Recv.AnswerMemory} {
+	for _, answer := range []string{v.Recv.Answer, v.Recv.AnswerEnded, v.Recv.AnswerErrors, v.Recv.AnswerErrorsKept, v.Recv.AnswerMemory} {
 		writesAs(t, answer, WriteRecv)
 	}
 	for _, answer := range []string{v.Output.Answer, v.Output.AnswerEnded, v.Output.AnswerMemory} {

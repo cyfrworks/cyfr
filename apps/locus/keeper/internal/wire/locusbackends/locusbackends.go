@@ -101,6 +101,7 @@ const (
 	NonceWindowMs        = WindowMs
 	StderrTailBytes      = 65_536
 	StderrTailSlackBytes = 4_096
+	StderrEndBytes       = 8_192
 	CrashWindowMs        = 600_000
 	MaxCrashes           = 5
 	MaxLeaseMs           = 60_000

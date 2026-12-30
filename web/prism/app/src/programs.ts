@@ -48,6 +48,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const { kernel } = ground;
   const terminal = el("div", { class: "terminal" });
   let close = () => {};
+  /** Which look at a program was asked for last: what comes late for another shows and ends nothing of this one. */
+  let looks = 0;
   ends.push(() => close());
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
   /** Ends a session of a program that is at no terminal. */
@@ -56,12 +58,13 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   });
   /** What a server of tools wrote of its errors, as its own words. */
   async function wrote(program: string): Promise<void> {
-    const answer = await page.does(() => kernel.call("program.errors", { program }));
-    if (!answer) return;
+    const mine = ++looks;
+    const answer = await page.does(() => kernel.call("program.errors", { program }), undefined, (sentence) => void (mine === looks && page.say(sentence)));
+    if (!answer || mine !== looks) return;
     close();
     const says =
       "said" in answer ? [el("p", { class: "quiet" }, `The end of its errors, ${when(answer.said.at)}:`), el("pre", { class: "log", tabindex: "0" }, answer.said.text)]
-      : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown: it keeps a folder, and they may be of what you signed in with there. Set its folder to 0 megabytes to see them.`)]
+      : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown and not kept: it has a folder of its own, and they may be of what you signed in with there.`)]
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
@@ -135,6 +138,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     void list.again();
   }
   function watch(program: string, session: string): void {
+    looks++;
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
     const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });
@@ -182,11 +186,12 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         typed.disabled = !is;
       },
     });
-    close = () => {
+    const leaves = () => {
       output.end();
       terminal.replaceChildren();
       close = () => {};
     };
+    close = leaves;
     const ends = button("Close this terminal", async () => {
       ends.disabled = true;
       ends.textContent = "Closing…";
@@ -194,7 +199,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       ends.disabled = false;
       ends.textContent = "Close this terminal";
       if (!done) return;
-      close();
+      if (close === leaves) leaves();
       void list.again();
     });
     terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, trouble, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));

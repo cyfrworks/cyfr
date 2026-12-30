@@ -177,6 +177,7 @@ fn every_bound_is_the_vectors() {
         ("max_status_owners", MAX_STATUS_OWNERS as u64),
         ("nonce_window_ms", WINDOW_MS),
         ("remove_disk_wait_ms", REMOVE_DISK_WAIT_MS),
+        ("stderr_end_bytes", STDERR_END_BYTES as u64),
         ("stderr_tail_bytes", bounds::STDERR_TAIL_BYTES as u64),
         (
             "stderr_tail_slack_bytes",
@@ -452,6 +453,18 @@ fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
             Say::Recv { .. } => {
                 let reading = reads::<String>(case);
                 assert_eq!((reading.entries[0].seq, reading.dropped), (2, 1));
+                let errors = |answer: &str| {
+                    let ended = answers::<Reading<String>>(&case[answer]).ended;
+                    ended.unwrap().errors
+                };
+                let stderr_tail = "token [REDACTED] refused\n".to_owned();
+                let kept = Reported::Kept { stderr_bytes: 26 };
+                assert_eq!(errors("answer_ended"), None);
+                assert_eq!(
+                    errors("answer_errors"),
+                    Some(Reported::Scratch { stderr_tail })
+                );
+                assert_eq!(errors("answer_errors_kept"), Some(kept));
             }
             Say::Output { .. } => {
                 let reading = reads::<Vec<u8>>(case);

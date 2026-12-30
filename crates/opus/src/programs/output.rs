@@ -193,7 +193,12 @@ impl Pulls {
         let entries = reading.entries.into_iter();
         came.next
             .extend(entries.map(|entry| Next::Wrote(bytes(entry.of))));
-        if let Some(ended) = reading.ended {
+        if let Some(mut ended) = reading.ended {
+            let errors = ended.errors.take();
+            // Whoever ends a session finds that first.
+            if self.live.over().is_none() {
+                self.opus.held.errors.wrote(&self.live, errors, now);
+            }
             came.next.push_back(Next::Over(ended_by(ended)));
         }
     }

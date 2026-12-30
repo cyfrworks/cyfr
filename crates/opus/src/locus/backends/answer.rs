@@ -20,7 +20,7 @@ use super::message::{
 };
 use super::{
     Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_REFUSED_HOSTS,
-    MAX_SESSION_BYTES, MAX_STATUS_ANSWER_BYTES, MAX_STATUS_OWNERS, OwnerVersion,
+    MAX_SESSION_BYTES, MAX_STATUS_ANSWER_BYTES, MAX_STATUS_OWNERS, OwnerVersion, STDERR_END_BYTES,
 };
 
 type Read<T> = Result<T, Unread>;
@@ -554,11 +554,27 @@ impl Answer for Written {
 }
 
 /// How a process ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     /// The status it ended itself with, where it did.
     pub exit_code: Option<u8>,
     pub ended_by: Option<EndedBy>,
+    /// What it wrote of its errors, of one that is spoken to in lines. None
+    /// where it wrote none.
+    pub errors: Option<Reported>,
+}
+
+/// What an answer that says how a process ended says of its errors.
+fn errors(fields: Fields<'_>, is_running: bool) -> Read<Option<Reported>> {
+    let tail = |tail: &Value| {
+        let tail = text(tail).filter(|it| it.len() <= STDERR_END_BYTES);
+        tail.filter(|it| !it.is_empty() && !is_running)
+    };
+    let tail = fields.may("stderr_tail", tail)?;
+    let bytes = |bytes: &Value| positive(bytes).filter(|_| !is_running && tail.is_none());
+    let bytes = fields.may("stderr_bytes", bytes)?;
+    let kept = bytes.map(|stderr_bytes| Reported::Kept { stderr_bytes });
+    Ok(kept.or(tail.map(|stderr_tail| Reported::Scratch { stderr_tail })))
 }
 
 named! {
@@ -639,6 +655,7 @@ impl<T> Reading<T> {
             code.filter(|_| !is_running)
         })?;
         let ended_by = ended_by(fields, is_running)?;
+        let errors = errors(fields, is_running)?;
         Ok(Self {
             entries,
             dropped,
@@ -646,6 +663,7 @@ impl<T> Reading<T> {
             ended: (!is_running).then_some(Ended {
                 exit_code,
                 ended_by,
+                errors,
             }),
         })
     }
@@ -683,7 +701,13 @@ fn refused_hosts(fields: Fields<'_>) -> Read<Vec<RefusedHost>> {
 impl Answer for Reading<String> {
     const KIND: Kind = Kind::Session;
     const NAMES: &'static [&'static str] = &["lines", "dropped", "running"];
-    const OPTIONAL: &'static [&'static str] = &["refused_hosts", "exit_code", "ended_by"];
+    const OPTIONAL: &'static [&'static str] = &[
+        "refused_hosts",
+        "exit_code",
+        "ended_by",
+        "stderr_tail",
+        "stderr_bytes",
+    ];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         let line = |line: &Value| text(line).filter(|line| line.len() <= MAX_LINE_BYTES);

@@ -98,19 +98,21 @@ type invalidBody struct {
 // codecCase is one message's section: its body and its answers. Its
 // signature is taken whole.
 type codecCase struct {
-	Body           string          `json:"body"`
-	Answer         string          `json:"answer"`
-	AnswerEnded    string          `json:"answer_ended" wire:"optional"`
-	AnswerMemory   string          `json:"answer_memory" wire:"optional"`
-	AnswerKept     string          `json:"answer_kept" wire:"optional"`
-	AnswerHeld     string          `json:"answer_held" wire:"optional"`
-	AnswerVM       string          `json:"answer_vm" wire:"optional"`
-	InvalidAnswers json.RawMessage `json:"invalid_answers" wire:"optional"`
-	Canonical      json.RawMessage `json:"canonical"`
-	Fields         json.RawMessage `json:"fields"`
-	Header         json.RawMessage `json:"header"`
-	MAC            json.RawMessage `json:"mac"`
-	Ts             json.RawMessage `json:"ts" wire:"optional"`
+	Body             string          `json:"body"`
+	Answer           string          `json:"answer"`
+	AnswerEnded      string          `json:"answer_ended" wire:"optional"`
+	AnswerMemory     string          `json:"answer_memory" wire:"optional"`
+	AnswerErrors     string          `json:"answer_errors" wire:"optional"`
+	AnswerErrorsKept string          `json:"answer_errors_kept" wire:"optional"`
+	AnswerKept       string          `json:"answer_kept" wire:"optional"`
+	AnswerHeld       string          `json:"answer_held" wire:"optional"`
+	AnswerVM         string          `json:"answer_vm" wire:"optional"`
+	InvalidAnswers   json.RawMessage `json:"invalid_answers" wire:"optional"`
+	Canonical        json.RawMessage `json:"canonical"`
+	Fields           json.RawMessage `json:"fields"`
+	Header           json.RawMessage `json:"header"`
+	MAC              json.RawMessage `json:"mac"`
+	Ts               json.RawMessage `json:"ts" wire:"optional"`
 }
 
 func loadCodec(t *testing.T) codecVectors {

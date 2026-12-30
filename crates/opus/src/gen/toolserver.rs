@@ -235,7 +235,7 @@ pub mod toolserver {
             args_schema: None,
             title: "Disconnect this server",
             sentence: Some(
-                "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that it is stops, and stays under Programs with its folder.",
+                "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that no other server is stops serving, and stays under Programs with its folder.",
             ),
         };
         type Args = ToolserverDeleteArgs;

@@ -245,6 +245,7 @@
       8000,
       16000
     ],
+    "stderr_end_bytes": 8192,
     "stderr_tail_bytes": 65536,
     "stderr_tail_slack_bytes": 4096,
     "stop_grace_ms": 2000
@@ -6727,6 +6728,8 @@
   "recv": {
     "answer": "{\"dropped\":1,\"lines\":[{\"seq\":2,\"text\":\"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"result\\\":{\\\"tools\\\":[]}}\"}],\"running\":true,\"version\":14}",
     "answer_ended": "{\"dropped\":0,\"exit_code\":0,\"lines\":[{\"seq\":3,\"text\":\"Login successful.\"}],\"running\":false,\"version\":14}",
+    "answer_errors": "{\"dropped\":0,\"exit_code\":1,\"lines\":[],\"running\":false,\"stderr_tail\":\"token [REDACTED] refused\\n\",\"version\":14}",
+    "answer_errors_kept": "{\"dropped\":0,\"exit_code\":1,\"lines\":[],\"running\":false,\"stderr_bytes\":26,\"version\":14}",
     "body": "{\"after\":0,\"e\":7,\"max_wait_ms\":25000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"session\":\"ss_5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"type\":\"recv\",\"version\":14}",
     "canonical": "cyfr-locus/v1/backends/invoke\nabcdefghijklmnop\nath_01a09fee-045b-770b-b745-a62792bb8798\nmcp_01a09fee-07cc-791f-a598-e7f90608c9e2\n3\n7\nbb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e\n1789305249604\nn_recv_7d3e9a\nbd161314aed6917d930149949830eeb98d2ad057d5f299df2bcb24cfa4e7ec29",
     "fields": {
