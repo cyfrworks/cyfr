@@ -24,6 +24,7 @@ use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
+use prima::op::CameTo;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, GrantCode,
@@ -71,6 +72,7 @@ mod conformance;
 mod consumers;
 mod devices;
 mod flow;
+mod outside;
 mod rates;
 mod reactions;
 pub mod recipient;
@@ -98,6 +100,7 @@ pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision
 pub use devices::{connected, has_device};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
+pub use outside::Outside;
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
 pub use shares::{
@@ -743,9 +746,9 @@ impl Judge for Allow {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.keep(core, met, ended);
+        self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})
     }
 
@@ -951,9 +954,9 @@ impl Judge for Refuse {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.keep(core, met, ended);
+        self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})
     }
 
@@ -1156,7 +1159,7 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
 }
 
 /// The home lets `person` in again, as an administrator's change does to
-/// their row. What was denied them meanwhile stays so.
+/// their row, with the record of it. What was denied them meanwhile stays so.
 pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
     let let_in = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -1165,6 +1168,9 @@ pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
             row.admitted = true;
             row.rev += 1;
             rows.set_person(&row)?;
+            if let Some(athanor) = rows.athanor_of(person)? {
+                crate::door::place_changed(&rows, &row, athanor.id, StandingChange::Reenabled)?;
+            }
         }
         Ok::<_, Refusal>(())
     });

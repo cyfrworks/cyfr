@@ -480,6 +480,11 @@ impl FakeBackends {
         self.service().lets_go(operation, Ok(()));
     }
 
+    /// Answers a held operation with the named refusal.
+    pub fn refuses_held(&self, operation: Operation, code: Code) {
+        self.service().lets_go(operation, Err(code.into()));
+    }
+
     /// The next `operation` is done, and its answer never comes.
     pub fn loses(&self, operation: Operation) {
         self.service().state().loses.push(operation);

@@ -268,6 +268,7 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
             "door",
             "invitation",
             "registry.defaults",
+            "registry.offer",
             "settings"
         ]
     );

@@ -74,6 +74,15 @@ pub mod feed {
         };
         type Args = FeedDeleteArgs;
         type Answer = FeedDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FeedDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -302,6 +311,15 @@ pub mod feed {
         };
         type Args = FeedPauseArgs;
         type Answer = FeedPauseAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedPauseAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FeedPauseAnswer::Paused { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -378,6 +396,15 @@ pub mod feed {
         };
         type Args = FeedResumeArgs;
         type Answer = FeedResumeAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedResumeAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FeedResumeAnswer::Resumed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -494,6 +521,15 @@ pub mod feed {
         };
         type Args = FeedSetArgs;
         type Answer = FeedSetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedSetAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FeedSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

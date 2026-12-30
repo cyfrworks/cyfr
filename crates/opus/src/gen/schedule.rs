@@ -69,6 +69,15 @@ pub mod schedule {
         };
         type Args = ScheduleDeleteArgs;
         type Answer = ScheduleDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ScheduleDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    ScheduleDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -293,6 +302,15 @@ pub mod schedule {
         };
         type Args = SchedulePauseArgs;
         type Answer = SchedulePauseAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    SchedulePauseAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    SchedulePauseAnswer::Paused { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -377,6 +395,15 @@ pub mod schedule {
         };
         type Args = ScheduleResumeArgs;
         type Answer = ScheduleResumeAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ScheduleResumeAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    ScheduleResumeAnswer::Resumed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -492,6 +519,15 @@ pub mod schedule {
         };
         type Args = ScheduleSetArgs;
         type Answer = ScheduleSetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ScheduleSetAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    ScheduleSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

@@ -50,6 +50,8 @@ export interface Field {
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
+  /** What it does, for whoever does not know the word. */
+  about?: string;
   /** What such a thing looks like. */
   like?: string;
   /** Its text is read to the letter: the spaces at its ends are its own. */
@@ -141,10 +143,15 @@ export interface There {
 }
 /** How a form looks at what is there. */
 export interface Over {
-  there(filled: Filled): Promise<There>;
+  /** `anew` has it looked at once more, where what is shown of it turned out to be of another or gone. It resolves to whether that was still shown: what was asked about since is left as it is. */
+  there(filled: Filled, anew: () => Promise<boolean>): Promise<There>;
   /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
   looksFirst?: true;
+  /** What to do about a refusal, by its reason, where the page can say more of it than the home. */
+  refused?(reason: string): string | undefined;
 }
+/** A form, which its page may send as its person does. `before` is said beside what comes of that. */
+export type Form = HTMLElement & { send(before?: string): Promise<void> };
 /** What a form may need beside what it asks for. */
 export interface More<Name extends Operation> {
   /** What it does it to, as the home names that, where there may be such a form for each of several: of the fields that name it, where they do. */
@@ -174,6 +181,8 @@ const sends = new WeakMap<Kernel, Sent>();
 const ENDINGS = 50;
 
 const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
+const GONE = "What was here is gone. Nothing was saved, and what you filled in is still here.";
+const OPEN_AGAIN = "Open the page again to see it as it is now.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
 const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
 
@@ -252,7 +261,7 @@ export class Page implements View {
       const answer = await this.does(() => this.ground.kernel.call(op, args));
       made.disabled = false;
       if (answer === undefined) return;
-      if (changed(answer)) this.say("This was changed elsewhere since this page read it, and nothing was done. Open the page again to see it as it is now.");
+      if (changed(answer)) this.say(`This was changed elsewhere since this page read it, and nothing was done. ${OPEN_AGAIN}`);
       else then(answer as Done<Name>);
     };
     const made = ENDS.test(op) ? sure(label, run) : button(label, run);
@@ -281,7 +290,7 @@ export class Page implements View {
     title = words(op).title,
     sentence = words(op).sentence,
     { of = () => "", send: label = title, over, ended = () => "It is done." }: More<Name> = {},
-  ): HTMLElement {
+  ): Form {
     const { labels } = words(op);
     const made = fields.map((field) => {
       const label = field.label ?? labels[field.name] ?? field.name;
@@ -318,15 +327,28 @@ export class Page implements View {
       return { key, isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
     };
     let shown: number | undefined;
+    /** What is asked about, or nothing any more: another name, another look, or a form that was closed ends it. */
+    let asked: There | undefined;
     /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
     const stands = (says = "", there?: There) => {
+      asked = there;
       shown = there?.now?.send === undefined ? undefined : there.revision;
       trouble.textContent = says;
       send.textContent = there?.now?.send ?? label;
       current.replaceChildren(...(there?.now?.shown ?? []));
       current.hidden = current.children.length === 0;
     };
-    const run = async () => {
+    const look = async (filled: Filled, over: Over): Promise<There> => {
+      const found: There = await over.there(filled, async () => {
+        if (asked !== found) return false;
+        const now = await look(filled, over).catch(() => undefined);
+        if (asked !== found) return false;
+        stands(now?.now?.says ?? (now ? GONE : CHANGED), now);
+        return true;
+      });
+      return found;
+    };
+    const run = async (before?: string) => {
       const mine = ++attempt;
       const isOver = () => attempt !== mine || !folded.open || !folded.isConnected;
       isLive = filling.inert = true;
@@ -356,26 +378,34 @@ export class Page implements View {
         const key = keyOf(filled);
         let seen = shown;
         if (seen === undefined && over?.looksFirst) {
-          const there = await over.there(filled);
+          const there = await look(filled, over);
           if (isOver()) return undefined;
           if (there.now) return stands(there.now.says, there);
+          stands();
           seen = there.revision;
+        }
+        if (before !== undefined) {
+          current.replaceChildren(el("p", { class: "feedback", role: "status" }, before));
+          current.hidden = false;
         }
         const asking = args(filled, seen);
         // Sent as it is pressed, unless something is looked at first.
-        const asked = asking instanceof Promise ? await asking : asking;
+        const call = asking instanceof Promise ? await asking : asking;
         if (isOver()) return undefined;
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);
         sent.waiting.set((sending = key), new Set([tell]));
-        const answer = await kernel.call(op, asked);
+        const answer = await kernel.call(op, call).catch((error: unknown) => {
+          const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
+          throw says === undefined ? error : new Missing(says);
+        });
         const isChanged = changed(answer) !== undefined;
         if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
         answered();
         if (!isChanged) return answer as Done<Name>;
-        stands(CHANGED);
-        const there = await over?.there(filled).catch(() => undefined);
+        stands(over ? CHANGED : `${CHANGED} ${OPEN_AGAIN}`);
+        const there = over && (await look(filled, over).catch(() => undefined));
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);
         else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
@@ -392,7 +422,7 @@ export class Page implements View {
       for (const { clear } of made) clear();
       then(done);
     };
-    const send = button(label, run, { class: "send" });
+    const send = button(label, () => run(), { class: "send" });
     const summary = el("summary", {}, title);
     const ends = () => {
       attempt++;
@@ -407,8 +437,10 @@ export class Page implements View {
       summary.focus();
     };
     // No form element: a sandboxed page submits none.
-    const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) =>
-      field.make ? el("fieldset", {}, el("legend", {}, label), element) : el("label", {}, el("span", {}, label), element)));
+    const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => {
+      const about = field.about !== undefined && el("small", {}, field.about);
+      return field.make ? el("fieldset", {}, el("legend", {}, label), about, element) : el("label", {}, el("span", {}, label), about, element);
+    }));
     const folded = el(
       "details",
       { class: "form" },
@@ -426,7 +458,7 @@ export class Page implements View {
     for (const { field, element } of made) {
       if (!field.names) continue;
       element.addEventListener("input", () => {
-        if (shown !== undefined) stands();
+        if (asked) stands();
         tell();
       });
     }
@@ -443,7 +475,7 @@ export class Page implements View {
       close();
     });
     tell();
-    return folded;
+    return Object.assign(folded, { send: run });
   }
 
   /** A place for what is chosen of a list. What still comes for what was chosen before is neither shown nor said. */

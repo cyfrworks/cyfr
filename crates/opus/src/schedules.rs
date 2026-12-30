@@ -93,7 +93,7 @@ pub(crate) struct Schedule {
     /// When its row has it due: none for one that is over, and nothing of one
     /// that is paused (`Schedule::next`).
     pub(crate) next: Option<u64>,
-    last: Option<Last>,
+    pub(crate) last: Option<Last>,
 }
 
 impl Record for Schedule {

@@ -164,7 +164,12 @@ pub fn seal_attempt_keys(
     keys: &AttemptKeys,
     iv: &[u8; IV_BYTES],
 ) -> Result<String, InvalidField> {
-    let plain = Zeroizing::new([*keys.call.expose_secret(), *keys.seal.expose_secret()].concat());
+    // Both are borrowed: an array of them would be a copy on this stack.
+    let both = [
+        keys.call.expose_secret().as_slice(),
+        keys.seal.expose_secret(),
+    ];
+    let plain = Zeroizing::new(both.concat());
     let sealed = seal::seal(dispatch_seal, ATTEMPT_KEYS, &attempt.fields(), &plain, iv)?;
     let named = json::write(&attempt.to_json());
     Ok(format!("{}.{sealed}", b64::encode_url(named.as_bytes())))

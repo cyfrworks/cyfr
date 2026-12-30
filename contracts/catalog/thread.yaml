@@ -65,6 +65,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/ThreadId" }
+    comes_to: { created: done }
     words:
       title: New thread
       labels: { title: Title, member: With }
@@ -95,6 +96,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/Thread" }
+    comes_to: { updated: done }
     words:
       title: Change this thread
       labels: { thread: Thread, title: Title, archived: Put away }
@@ -126,6 +128,7 @@ operations:
       # Nothing was going on, or the answer had already landed. What was said
       # there by now is held back all the same.
       idle: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { stopped: done, idle: nothing }
     words:
       title: Stop
       labels: { thread: Thread }

@@ -77,7 +77,7 @@ export interface FileWriteArgs {
   path: Path;
   seen?: Revision;
 }
-export type FileWriteAnswer = { asked: { card: CardId } } | { changed: { revision: Revision; size: Bytes } } | { written: { revision: Revision; size: Bytes } };
+export type FileWriteAnswer = { asked: { card: CardId } } | { changed: { revision: Revision; size: Bytes } } | { written: { already?: boolean; revision: Revision; size: Bytes } };
 
 export type Bytes = number;
 
