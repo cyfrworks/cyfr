@@ -626,7 +626,7 @@ impl AthanorTx<'_, '_> {
         let write = || engine.declared(D::PREFIX, statement, place, &params, &mut |_| Ok(()));
         match quota {
             RowQuota::Within(allowance) if allowance.covers(engine.opening, payer) => {
-                let limit = allowance.limit(&self.tx.read_only())?;
+                let limit = allowance.limit(self.tx)?;
                 engine.within_bytes(payer, limit, write)
             }
             RowQuota::Ending if self.tx.lane == Lane::Control => write(),

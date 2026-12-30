@@ -91,7 +91,7 @@ impl Engine {
         allowance: &StorageAllowance,
     ) -> Result<Charge, StoreError> {
         self.transact(Point::Charge, Lane::Normal, |tx| {
-            let room = match allowance.limit(&tx.read_only())? {
+            let room = match allowance.limit(tx)? {
                 Some(limit) => limit.saturating_sub(self.stored_bytes(payer, &self.had())?),
                 None => u64::MAX,
             };

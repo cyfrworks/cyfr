@@ -15,7 +15,7 @@ use crate::engine::{Engine, unsigned};
 use crate::error::StoreError;
 use crate::sql;
 use crate::store::OpeningId;
-use crate::tx::ReadTx;
+use crate::tx::{ReadTx, WriteTx};
 
 type ReadCeiling = dyn Fn(&ReadTx<'_>) -> Result<CapacityCeiling, StoreError> + Send + Sync;
 
@@ -58,12 +58,19 @@ impl StorageAllowance {
         self.opening == opening && self.payer == payer
     }
 
-    pub(crate) fn limit(&self, tx: &ReadTx<'_>) -> Result<Option<u64>, StoreError> {
-        match (self.ceiling.0)(tx)? {
-            CapacityCeiling::Unlimited => Ok(None),
-            CapacityCeiling::At(0) => Err(StoreError::StorageQuota),
-            CapacityCeiling::At(limit) => Ok(Some(limit)),
-        }
+    pub(crate) fn limit(&self, tx: &WriteTx<'_>) -> Result<Option<u64>, StoreError> {
+        (self.ceiling.0)(&tx.read_only())
+            .and_then(|ceiling| match ceiling {
+                CapacityCeiling::Unlimited => Ok(None),
+                CapacityCeiling::At(0) => Err(StoreError::StorageQuota),
+                CapacityCeiling::At(limit) => Ok(Some(limit)),
+            })
+            .inspect_err(|why| {
+                if *why == StoreError::StorageQuota {
+                    // Earlier changes in this transaction cannot commit.
+                    tx.engine().broken.borrow_mut().get_or_insert(why.clone());
+                }
+            })
     }
 }
 
