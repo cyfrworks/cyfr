@@ -7,8 +7,8 @@ use sanctum::{Admitted, Event, Grant, Source};
 
 use crate::Opus;
 use crate::ops::{
-    FeedDelete, FeedDeleteAnswer, FeedHandlers, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer,
-    FeedValues, feed,
+    FeedDelete, FeedDeleteAnswer, FeedHandlers, FeedInspect, FeedInspectAnswer, FeedList,
+    FeedListAnswer, FeedSet, FeedSetAnswer, FeedValues, feed,
 };
 
 impl FeedHandlers for Opus {
@@ -17,6 +17,13 @@ impl FeedHandlers for Opus {
         call: Admitted<FeedDelete>,
     ) -> BoxFuture<'_, Result<FeedDeleteAnswer, Refusal>> {
         Box::pin(async move { self.feeds().delete(call).await })
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<FeedInspect>,
+    ) -> BoxFuture<'_, Result<FeedInspectAnswer, Refusal>> {
+        Box::pin(async move { self.feeds().inspect(call).await })
     }
 
     fn list(&self, call: Admitted<FeedList>) -> BoxFuture<'_, Result<FeedListAnswer, Refusal>> {

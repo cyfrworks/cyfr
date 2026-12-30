@@ -73,6 +73,76 @@ pub mod schedule {
             None
         }
     }
+    /// When a schedule of yours starts something, what, and what that is given.
+    pub struct ScheduleInspect;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ScheduleInspectArgs {
+        pub schedule: ::prima::StandingId,
+    }
+    ::prima::object_only!(ScheduleInspectArgs);
+    impl ::std::fmt::Debug for ScheduleInspectArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ScheduleInspectArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ScheduleInspectArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("schedule", &self.schedule, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ScheduleInspectAnswer {
+        #[serde(rename = "schedule")]
+        Schedule {
+            revision: u64,
+            schedule: ::prima::StandingId,
+            starts: Starts,
+            state: ScheduleState,
+            title: String,
+            when: When,
+        },
+    }
+    ::prima::object_only!(ScheduleInspectAnswer);
+    impl ::std::fmt::Debug for ScheduleInspectAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ScheduleInspectAnswer")
+        }
+    }
+    impl ::prima::Operation for ScheduleInspect {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("schedule.inspect");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "schedule",
+                kind: "schedule",
+            }),
+            labels: &[("schedule", "Schedule")],
+            summary: "When a schedule of yours starts something, what, and what that is given.",
+            args_schema: None,
+            title: "How this schedule is set up",
+            sentence: None,
+        };
+        type Args = ScheduleInspectArgs;
+        type Answer = ScheduleInspectAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// What starts at a time for you.
     pub struct ScheduleList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -167,6 +237,12 @@ pub mod schedule {
             skip_serializing_if = "Option::is_none"
         )]
         pub schedule: Option<::prima::StandingId>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub seen: Option<u64>,
         pub starts: Starts,
         pub title: String,
         pub when: When,
@@ -181,6 +257,14 @@ pub mod schedule {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.schedule {
                 ::prima::op::check_written("schedule", value, 40, 40)?;
+            }
+            if let Some(value) = &self.seen {
+                ::prima::op::check_integer(
+                    "seen",
+                    i128::from(*value),
+                    1,
+                    9007199254740991,
+                )?;
             }
             ::prima::op::Bounded::check(&self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
@@ -201,6 +285,7 @@ pub mod schedule {
                 skip_serializing_if = "Option::is_none"
             )]
             next: Option<u64>,
+            revision: u64,
             schedule: ::prima::StandingId,
         },
     }
@@ -230,13 +315,14 @@ pub mod schedule {
             labels: &[
                 ("paused", "Paused"),
                 ("schedule", "Schedule"),
+                ("seen", "The revision it is changed from"),
                 ("starts", "Starts"),
                 ("title", "Called"),
                 ("when", "When"),
             ],
             summary: "Start something at a time, or change when and what.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"paused\":{\"description\":\"Paused\",\"type\":\"boolean\"},\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\",\"thread\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"paused\":{\"description\":\"Paused\",\"type\":\"boolean\"},\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\",\"thread\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
             ),
             title: "Schedule this",
             sentence: Some(
@@ -335,25 +421,6 @@ pub mod schedule {
             Ok(())
         }
     }
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        PartialEq,
-        ::serde::Deserialize,
-        ::serde::Serialize
-    )]
-    #[serde(remote = "Self")]
-    pub enum ScheduleState {
-        #[serde(rename = "active")]
-        Active,
-        #[serde(rename = "paused")]
-        Paused,
-        #[serde(rename = "over")]
-        Over,
-    }
-    ::prima::name_only!(ScheduleState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Schedule {
@@ -369,6 +436,7 @@ pub mod schedule {
             skip_serializing_if = "Option::is_none"
         )]
         pub next: Option<u64>,
+        pub revision: u64,
         pub schedule: ::prima::StandingId,
         pub starts: Started,
         pub state: ScheduleState,
@@ -394,6 +462,12 @@ pub mod schedule {
                     9007199254740991,
                 )?;
             }
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                1,
+                9007199254740991,
+            )?;
             ::prima::op::check_written("schedule", &self.schedule, 40, 40)?;
             ::prima::op::Bounded::check(&self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
@@ -401,6 +475,25 @@ pub mod schedule {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum ScheduleState {
+        #[serde(rename = "active")]
+        Active,
+        #[serde(rename = "paused")]
+        Paused,
+        #[serde(rename = "over")]
+        Over,
+    }
+    ::prima::name_only!(ScheduleState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum Started {
@@ -497,6 +590,14 @@ pub mod schedule {
             '_,
             Result<ScheduleDeleteAnswer, ::prima::Refusal>,
         >;
+        /// When a schedule of yours starts something, what, and what that is given.
+        fn inspect(
+            &self,
+            call: ::sanctum::Admitted<ScheduleInspect>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ScheduleInspectAnswer, ::prima::Refusal>,
+        >;
         /// What starts at a time for you.
         fn list(
             &self,
@@ -515,11 +616,15 @@ pub mod schedule {
     }
     /// Adds every operation and stream of `schedule`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<ScheduleDelete>().with::<ScheduleList>().with::<ScheduleSet>()
+        catalog
+            .with::<ScheduleDelete>()
+            .with::<ScheduleInspect>()
+            .with::<ScheduleList>()
+            .with::<ScheduleSet>()
     }
 }
 pub use schedule::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleDeleteArgs, ScheduleHandlers,
-    ScheduleList, ScheduleListAnswer, ScheduleListArgs, ScheduleSet, ScheduleSetAnswer,
-    ScheduleSetArgs,
+    ScheduleInspect, ScheduleInspectAnswer, ScheduleInspectArgs, ScheduleList,
+    ScheduleListAnswer, ScheduleListArgs, ScheduleSet, ScheduleSetAnswer, ScheduleSetArgs,
 };

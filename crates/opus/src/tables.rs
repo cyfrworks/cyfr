@@ -258,16 +258,16 @@ arca::statements! { OpusTables;
     OPEN_OF = query "SELECT l.run_id FROM opus_live l
         WHERE l.athanor_id = :athanor_id AND l.ended IS NULL ORDER BY l.run_id";
 
-    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
+    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at, s.last_run, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id = :standing_id";
-    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
+    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at, s.last_run, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
     // Every one there is: no person has more of them than they may
     // (`triggers::has_room`).
-    STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run,
+    STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at, s.last_run,
             s.run_count, s.error_count, s.revision, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         ORDER BY s.standing_id";
@@ -282,6 +282,7 @@ arca::statements! { OpusTables;
             WHERE r.run_id = :run_id AND r.origin = 'schedule' AND r.parent_id IS NULL)";
     SET_SCHEDULE = update opus_schedules set "title = :title, due = :due, starts = :starts, entry = :entry"
         where "standing_id = :standing_id";
+    SCHEDULE_DEFINED = update opus_schedules set "defined = :defined" where "standing_id = :standing_id";
     SCHEDULE_CAME_DUE = update opus_schedules
         set "last_at = :last_at, last_run = :last_run, run_count = run_count + 1,
             error_count = error_count + :failed, revision = max(revision + 1, :now)"
@@ -311,13 +312,13 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name > :after ORDER BY f.name LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name = :name";
     // The last result of each, or of the one named, in the order they came.
@@ -327,6 +328,7 @@ arca::statements! { OpusTables;
     ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at, last_at, last_run);
     SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
         where "standing_id = :standing_id";
+    FEED_DEFINED = update opus_feeds set "defined = :defined" where "standing_id = :standing_id";
     KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
         where "standing_id = :standing_id";
     FEED_STARTED = update opus_feeds set "last_at = :last_at, last_run = :last_run"

@@ -10,6 +10,7 @@ pub mod feed {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct FeedDeleteArgs {
         pub name: String,
+        pub seen: u64,
     }
     ::prima::object_only!(FeedDeleteArgs);
     impl ::std::fmt::Debug for FeedDeleteArgs {
@@ -20,6 +21,12 @@ pub mod feed {
     impl ::prima::op::Bounded for FeedDeleteArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("name", &self.name, 1, 64)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -57,16 +64,90 @@ pub mod feed {
                 arg: "name",
                 kind: "feed",
             }),
-            labels: &[("name", "Feed")],
+            labels: &[("name", "Feed"), ("seen", "The revision it is at")],
             summary: "End a feed for good.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"name\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
             ),
             title: "End this feed",
             sentence: Some("It runs no more, and its pages have nothing of it to read."),
         };
         type Args = FeedDeleteArgs;
         type Answer = FeedDeleteAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// What a feed of yours runs, what that is given, and what its result has to be.
+    pub struct FeedInspect;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FeedInspectArgs {
+        pub name: String,
+    }
+    ::prima::object_only!(FeedInspectArgs);
+    impl ::std::fmt::Debug for FeedInspectArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FeedInspectArgs")
+        }
+    }
+    impl ::prima::op::Bounded for FeedInspectArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("name", &self.name, 1, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum FeedInspectAnswer {
+        #[serde(rename = "feed")]
+        Feed {
+            entry: ::prima::EntryRef,
+            every_minutes: u64,
+            feed: ::prima::StandingId,
+            function: String,
+            input: ::prima::json::Document,
+            label: String,
+            name: String,
+            revision: u64,
+            shape: ::prima::json::Document,
+            state: FeedState,
+        },
+    }
+    ::prima::object_only!(FeedInspectAnswer);
+    impl ::std::fmt::Debug for FeedInspectAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FeedInspectAnswer")
+        }
+    }
+    impl ::prima::Operation for FeedInspect {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("feed.inspect");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "name",
+                kind: "feed",
+            }),
+            labels: &[("name", "Feed")],
+            summary: "What a feed of yours runs, what that is given, and what its result has to be.",
+            args_schema: None,
+            title: "How this feed is set up",
+            sentence: None,
+        };
+        type Args = FeedInspectArgs;
+        type Answer = FeedInspectAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -159,6 +240,18 @@ pub mod feed {
         pub input: ::prima::json::Document,
         pub label: String,
         pub name: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub paused: Option<bool>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub seen: Option<u64>,
         pub shape: ::prima::json::Document,
     }
     ::prima::object_only!(FeedSetArgs);
@@ -180,6 +273,14 @@ pub mod feed {
             ::prima::op::check_document("input", &self.input, 4096)?;
             ::prima::op::check_text("label", &self.label, 1, 120)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
+            if let Some(value) = &self.seen {
+                ::prima::op::check_integer(
+                    "seen",
+                    i128::from(*value),
+                    1,
+                    9007199254740991,
+                )?;
+            }
             ::prima::op::check_document("shape", &self.shape, 16384)?;
             Ok(())
         }
@@ -190,7 +291,7 @@ pub mod feed {
         #[serde(rename = "asked")]
         Asked { card: ::prima::CardId },
         #[serde(rename = "set")]
-        Set { feed: ::prima::StandingId, name: String },
+        Set { feed: ::prima::StandingId, name: String, revision: u64 },
     }
     ::prima::object_only!(FeedSetAnswer);
     impl ::std::fmt::Debug for FeedSetAnswer {
@@ -225,11 +326,13 @@ pub mod feed {
                 ("input", "With"),
                 ("label", "Shown as"),
                 ("name", "Called"),
+                ("paused", "Paused"),
+                ("seen", "The revision it is changed from"),
                 ("shape", "Holds to"),
             ],
             summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"paused\":{\"description\":\"Paused\",\"type\":\"boolean\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
             ),
             title: "Keep this fresh",
             sentence: Some(
@@ -287,23 +390,6 @@ pub mod feed {
             None
         }
     }
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        PartialEq,
-        ::serde::Deserialize,
-        ::serde::Serialize
-    )]
-    #[serde(remote = "Self")]
-    pub enum FeedState {
-        #[serde(rename = "active")]
-        Active,
-        #[serde(rename = "paused")]
-        Paused,
-    }
-    ::prima::name_only!(FeedState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Feed {
@@ -325,6 +411,7 @@ pub mod feed {
             skip_serializing_if = "Option::is_none"
         )]
         pub next: Option<u64>,
+        pub revision: u64,
         pub state: FeedState,
     }
     ::prima::object_only!(Feed);
@@ -357,9 +444,32 @@ pub mod feed {
                     9007199254740991,
                 )?;
             }
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum FeedState {
+        #[serde(rename = "active")]
+        Active,
+        #[serde(rename = "paused")]
+        Paused,
+    }
+    ::prima::name_only!(FeedState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Last {
@@ -425,6 +535,11 @@ pub mod feed {
             &self,
             call: ::sanctum::Admitted<FeedDelete>,
         ) -> ::prima::task::BoxFuture<'_, Result<FeedDeleteAnswer, ::prima::Refusal>>;
+        /// What a feed of yours runs, what that is given, and what its result has to be.
+        fn inspect(
+            &self,
+            call: ::sanctum::Admitted<FeedInspect>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FeedInspectAnswer, ::prima::Refusal>>;
         /// What is kept fresh for your pages.
         fn list(
             &self,
@@ -449,12 +564,14 @@ pub mod feed {
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
         catalog
             .with::<FeedDelete>()
+            .with::<FeedInspect>()
             .with::<FeedList>()
             .with::<FeedSet>()
             .with_stream::<FeedValues>()
     }
 }
 pub use feed::{
-    FeedDelete, FeedDeleteAnswer, FeedDeleteArgs, FeedHandlers, FeedList, FeedListAnswer,
-    FeedListArgs, FeedSet, FeedSetAnswer, FeedSetArgs, FeedValues, FeedValuesSubject,
+    FeedDelete, FeedDeleteAnswer, FeedDeleteArgs, FeedHandlers, FeedInspect,
+    FeedInspectAnswer, FeedInspectArgs, FeedList, FeedListAnswer, FeedListArgs, FeedSet,
+    FeedSetAnswer, FeedSetArgs, FeedValues, FeedValuesSubject,
 };

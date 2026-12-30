@@ -23,8 +23,10 @@ operations:
       additionalProperties: false
       required: [title, when, starts]
       properties:
-        # The one to change, whole. Without it, a new one is made.
+        # The one to change, whole, and the revision it is changed from.
+        # Without both, a new one is made.
         schedule: { $ref: "#/$defs/StandingId" }
+        seen: { $ref: "#/$defs/Revision" }
         title: { $ref: "#/$defs/Title" }
         when: { $ref: "#/$defs/When" }
         starts: { $ref: "#/$defs/Starts" }
@@ -35,9 +37,10 @@ operations:
       set:
         type: object
         additionalProperties: false
-        required: [schedule]
+        required: [schedule, revision]
         properties:
           schedule: { $ref: "#/$defs/StandingId" }
+          revision: { $ref: "#/$defs/Revision" }
           # When it next starts something, unless it is paused or over.
           next: { $ref: "#/$defs/Time" }
       # For a turn: nothing was set, and its person is asked. It asks for the
@@ -52,7 +55,42 @@ operations:
     words:
       title: Schedule this
       sentence: It goes on under your name until you end it, whether you are here or not.
-      labels: { schedule: Schedule, title: Called, when: When, starts: Starts, paused: Paused }
+      labels: { schedule: Schedule, seen: The revision it is changed from, title: Called, when: When, starts: Starts, paused: Paused }
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`.
+  schedule.inspect:
+    summary: When a schedule of yours starts something, what, and what that is given.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: schedule, kind: schedule }
+    args:
+      type: object
+      additionalProperties: false
+      required: [schedule]
+      properties:
+        schedule: { $ref: "#/$defs/StandingId" }
+    answers:
+      schedule:
+        type: object
+        additionalProperties: false
+        required: [schedule, revision, title, when, starts, state]
+        properties:
+          schedule: { $ref: "#/$defs/StandingId" }
+          revision: { $ref: "#/$defs/Revision" }
+          title: { $ref: "#/$defs/Title" }
+          when: { $ref: "#/$defs/When" }
+          starts: { $ref: "#/$defs/Starts" }
+          state: { $ref: "#/$defs/ScheduleState" }
+    words:
+      title: How this schedule is set up
+      labels: { schedule: Schedule }
 
   schedule.list:
     summary: What starts at a time for you.
@@ -157,6 +195,11 @@ $defs:
     x-rust: prima::EntryRef
     examples: ["r:local.http"]
   Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  # Of its definition. No other has it, nor this one once it was changed.
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  # One that is paused was paused by you, by a restore, or because what it
+  # starts was removed. One that is over has no time ahead.
+  ScheduleState: { type: string, enum: [active, paused, over] }
   Title: { type: string, minLength: 1, maxLength: 120 }
   When:
     oneOf:
@@ -208,13 +251,12 @@ $defs:
   Schedule:
     type: object
     additionalProperties: false
-    required: [schedule, title, state, starts, when]
+    required: [schedule, revision, title, state, starts, when]
     properties:
       schedule: { $ref: "#/$defs/StandingId" }
+      revision: { $ref: "#/$defs/Revision" }
       title: { $ref: "#/$defs/Title" }
-      # One that is paused was paused by you, by a restore, or because what
-      # it starts was removed. One that is over has no time ahead.
-      state: { type: string, enum: [active, paused, over] }
+      state: { $ref: "#/$defs/ScheduleState" }
       starts: { $ref: "#/$defs/Started" }
       when: { $ref: "#/$defs/When" }
       next: { $ref: "#/$defs/Time" }

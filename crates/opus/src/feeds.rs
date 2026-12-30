@@ -24,8 +24,8 @@ use crate::core::shape::Wrong;
 use crate::ops::feed::{self, FeedState};
 use crate::ops::schedule::{self, When};
 use crate::ops::{
-    FeedDelete, FeedDeleteAnswer, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer, FeedSetArgs,
-    FeedValues,
+    FeedDelete, FeedDeleteAnswer, FeedInspect, FeedInspectAnswer, FeedList, FeedListAnswer,
+    FeedSet, FeedSetAnswer, FeedSetArgs, FeedValues,
 };
 use crate::runs::{Begun, Origin, RunEnd};
 use crate::tables::{
@@ -45,6 +45,17 @@ const NOT_FOUND: Refusal = Refusal::new(
     "You have no feed of that name.",
 );
 
+const CHANGED_SINCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("feed_changed"),
+    "The feed was changed meanwhile. Look at it again.",
+);
+const TAKEN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("feed_exists"),
+    "You have a feed of that name. Change that one, or choose another name.",
+);
+
 /// The most results one look finds.
 const AT_ONCE: u64 = 16;
 /// The most characters of where a binding is wrong that are said.
@@ -56,6 +67,8 @@ pub(crate) struct Feed {
     pub(crate) binding: Binding,
     /// Its reagent at the version it runs.
     pub(crate) version: EntryRef,
+    /// The revision its person set it at, or paused it.
+    pub(crate) revision: u64,
     /// When it runs next. None for one that is paused.
     pub(crate) next: Option<u64>,
     /// The five fields of its interval, and when they have it run.
@@ -84,12 +97,20 @@ impl Record for Feed {
             last: triggers::last(row)?,
             binding,
             version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
+            revision: triggers::number(row, "defined")?.ok_or(triggers::CORRUPT)?,
             next: triggers::number(row, "due_at")?,
         })
     }
 }
 
 impl Feed {
+    fn state(&self) -> FeedState {
+        match self.next {
+            Some(_) => FeedState::Active,
+            None => FeedState::Paused,
+        }
+    }
+
     /// What a turn's person is asked before it is ended.
     fn ending(&self) -> Result<About, arca::StoreError> {
         let of = (self.id, self.binding.name.clone());
@@ -107,8 +128,8 @@ impl Feed {
 /// its name, at `version` of its reagent, in the place of what was `before`.
 /// An answer for good is for the name and the reagent.
 fn setting(
-    binding: &Binding,
-    version: &EntryRef,
+    (binding, version): (&Binding, &EntryRef),
+    is_paused: bool,
     before: Option<(&Feed, Stands)>,
 ) -> Result<About, arca::StoreError> {
     let was = before.map(|(it, stands)| (it.id, it.so(), stands != Stands::Paused));
@@ -125,8 +146,15 @@ fn setting(
     facts.push(Fact::written("Starts", binding.starts(version)));
     facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
     facts.extend(Fact::pieces("With", &json::write(&binding.args)));
+    if is_paused {
+        facts.push(Fact::said("Paused", "It runs no more until it goes on"));
+    }
     let on = format!("{}, from {}", binding.name, binding.reference);
-    let so = (json::write(&binding.write()), version.to_string());
+    let so = (
+        json::write(&binding.write()),
+        version.to_string(),
+        is_paused,
+    );
     let of = Some(binding.reference.clone());
     triggers::about(on, of, (was, so), facts)
 }
@@ -162,7 +190,7 @@ pub(crate) fn find(
 }
 
 /// The feed a page reads by `name`.
-fn named(rows: &impl ScopedRead, name: &str) -> Result<Option<Feed>, arca::StoreError> {
+pub(crate) fn named(rows: &impl ScopedRead, name: &str) -> Result<Option<Feed>, arca::StoreError> {
     rows.one(FEED_NAMED, [("name", Value::Text(name))])
 }
 
@@ -287,14 +315,23 @@ pub struct Feeds<'o> {
 }
 
 impl Feeds<'_> {
-    /// Sets the feed of a name. One that is set so already goes on as it is,
+    /// Sets the feed of a name. One that is set so already stays as it is,
     /// and one that is set otherwise is another feed under the same
-    /// standing: what it was at stops, and it runs at once. The person of a
-    /// turn is asked first, wherever something would change.
+    /// standing: what it was at stops, and it runs at once unless it is
+    /// paused. One there is, is changed from the revision its person saw. The
+    /// person of a turn is asked first, wherever something would change.
     pub(crate) async fn set(&self, op: Admitted<FeedSet>) -> Result<FeedSetAnswer, Refusal> {
         let binding = bound(op.args())?;
         let opus = self.opus.clone();
-        let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+        let is_paused = op.args().paused.unwrap_or_default();
+        // One there is runs no more from then on: it is paused though the disk
+        // is nearly full.
+        let lane = if is_paused && op.args().seen.is_some() {
+            Lane::Control
+        } else {
+            Lane::Normal
+        };
+        let set = self.opus.sanctum.store().write(lane, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
             let function = triggers::function(&opus, &rows, &args.entry, &args.function);
@@ -309,29 +346,40 @@ impl Feeds<'_> {
             let is_same = before.as_ref().is_some_and(|(it, _)| same(it));
             let (text, entry) = (json::write(&binding.write()), binding.reference.to_string());
             let at_version = version.to_string();
-            let said = [
-                ("binding", Value::Text(&text)),
-                ("entry", Value::Text(&entry)),
-                ("version", Value::Text(&at_version)),
-            ];
+            let so = match is_paused {
+                true => Stands::Paused,
+                false => Stands::Decided,
+            };
             if let Some((before, _)) = before
                 .as_ref()
-                .filter(|(_, stands)| is_same && *stands == Stands::Decided)
+                .filter(|(_, stands)| is_same && *stands == so)
             {
-                let feed = before.id;
-                return Ok(FeedSetAnswer::Set { feed, name });
+                return Ok(FeedSetAnswer::Set {
+                    feed: before.id,
+                    name,
+                    revision: before.revision,
+                });
             }
-            if before.is_none() {
-                triggers::has_room(&rows)?;
+            match (&before, args.seen) {
+                (Some((before, _)), Some(seen)) if before.revision == seen => {}
+                (Some(_), Some(_)) => return Err(CHANGED_SINCE),
+                (Some(_), None) => return Err(TAKEN),
+                (None, Some(_)) => return Err(NOT_FOUND),
+                (None, None) => triggers::has_room(&rows)?,
             }
             let about = setting(
-                &binding,
-                &version,
+                (&binding, &version),
+                is_paused,
                 before.as_ref().map(|(it, stands)| (it, *stands)),
             )?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedSetAnswer::Asked { card });
             }
+            let said = [
+                ("binding", Value::Text(&text)),
+                ("entry", Value::Text(&entry)),
+                ("version", Value::Text(&at_version)),
+            ];
             let id = match before {
                 Some((before, _)) => {
                     if !is_same {
@@ -364,9 +412,21 @@ impl Feeds<'_> {
                     id
                 }
             };
-            let by = triggers::given_back(&opus, tx, &grant, id)?;
-            triggers::due_at(&rows, (id, by), Kind::Feed, Some(rows.now().0))?;
-            Ok(FeedSetAnswer::Set { feed: id, name })
+            let revision = if is_paused {
+                if args.seen.is_some() {
+                    op.takes_away(tx)?;
+                }
+                triggers::pause(&opus, tx, &grant, id)?
+            } else {
+                let by = triggers::given_back(&opus, tx, &grant, id)?;
+                triggers::due_at(&rows, (id, by), Kind::Feed, Some(rows.now().0))?;
+                triggers::defined(&rows, id)?
+            };
+            Ok(FeedSetAnswer::Set {
+                feed: id,
+                name,
+                revision,
+            })
         });
         set.await
     }
@@ -378,10 +438,8 @@ impl Feeds<'_> {
             let (found, more) = triggers::page(triggers::after(&rows, FEEDS, after)?);
             let shown = |it: Feed| feed::Feed {
                 feed: it.id,
-                state: match it.next {
-                    Some(_) => FeedState::Active,
-                    None => FeedState::Paused,
-                },
+                revision: it.revision,
+                state: it.state(),
                 name: it.binding.name,
                 label: it.binding.label,
                 entry: it.version,
@@ -397,6 +455,35 @@ impl Feeds<'_> {
         listed.await
     }
 
+    /// The whole of a feed, as `set` takes it: what its person changes begins
+    /// from this.
+    pub(crate) async fn inspect(
+        &self,
+        op: Admitted<FeedInspect>,
+    ) -> Result<FeedInspectAnswer, Refusal> {
+        let inspected = self.opus.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let it = named(&rows, &op.args().name)?.ok_or(NOT_FOUND)?;
+            let document = |of: &json::Value| {
+                let read = Document::parse(&json::write(of));
+                read.map_err(|_| Refusal::from(triggers::CORRUPT))
+            };
+            Ok(FeedInspectAnswer::Feed {
+                feed: it.id,
+                revision: it.revision,
+                state: it.state(),
+                input: document(&it.binding.args)?,
+                shape: document(&it.binding.shape.write())?,
+                name: it.binding.name,
+                label: it.binding.label,
+                entry: it.version,
+                function: it.binding.function,
+                every_minutes: it.binding.minutes,
+            })
+        });
+        inspected.await
+    }
+
     /// Ends a feed for good, with what it last returned, and stops its run.
     /// The person of a turn is asked first.
     pub(crate) async fn delete(
@@ -407,6 +494,9 @@ impl Feeds<'_> {
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, name) = (op.enter(tx)?, op.args().name.clone());
             let feed = named(&tx.athanor(&grant), &name)?.ok_or(NOT_FOUND)?;
+            if feed.revision != op.args().seen {
+                return Err(CHANGED_SINCE);
+            }
             let about = feed.ending()?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedDeleteAnswer::Asked { card });

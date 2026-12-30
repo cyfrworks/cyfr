@@ -6,8 +6,15 @@
 /** End a feed for good. */
 export interface FeedDeleteArgs {
   name: Name;
+  seen: Revision;
 }
 export type FeedDeleteAnswer = { asked: { card: CardId } } | { deleted: { name: Name } };
+
+/** What a feed of yours runs, what that is given, and what its result has to be. */
+export interface FeedInspectArgs {
+  name: Name;
+}
+export type FeedInspectAnswer = { feed: { entry: string; every_minutes: number; feed: StandingId; function: string; input: Record<string, unknown>; label: string; name: Name; revision: Revision; shape: Record<string, unknown>; state: FeedState } };
 
 /** What is kept fresh for your pages. */
 export interface FeedListArgs {
@@ -23,9 +30,11 @@ export interface FeedSetArgs {
   input: Record<string, unknown>;
   label: string;
   name: Name;
+  paused?: boolean;
+  seen?: Revision;
   shape: Record<string, unknown>;
 }
-export type FeedSetAnswer = { asked: { card: CardId } } | { set: { feed: StandingId; name: Name } };
+export type FeedSetAnswer = { asked: { card: CardId } } | { set: { feed: StandingId; name: Name; revision: Revision } };
 
 /** What your feeds last returned, and each new result. */
 export interface FeedValuesSubject {
@@ -43,8 +52,11 @@ export interface Feed {
   last?: Last;
   name: Name;
   next?: number;
-  state: "active" | "paused";
+  revision: Revision;
+  state: FeedState;
 }
+
+export type FeedState = "active" | "paused";
 
 export interface Last {
   at: number;
@@ -52,6 +64,8 @@ export interface Last {
 }
 
 export type Name = string;
+
+export type Revision = number;
 
 export type RunId = string;
 
@@ -68,6 +82,7 @@ export interface Value {
 
 export interface Operations {
   "feed.delete": { args: FeedDeleteArgs; answer: FeedDeleteAnswer };
+  "feed.inspect": { args: FeedInspectArgs; answer: FeedInspectAnswer };
   "feed.list": { args: FeedListArgs; answer: FeedListAnswer };
   "feed.set": { args: FeedSetArgs; answer: FeedSetAnswer };
 }
@@ -81,10 +96,20 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
-        "name": "Feed"
+        "name": "Feed",
+        "seen": "The revision it is at"
       },
       "sentence": "It runs no more, and its pages have nothing of it to read.",
       "title": "End this feed"
+    }
+  },
+  "feed.inspect": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "name": "Feed"
+      },
+      "title": "How this feed is set up"
     }
   },
   "feed.list": {
@@ -106,6 +131,8 @@ export const operations = {
         "input": "With",
         "label": "Shown as",
         "name": "Called",
+        "paused": "Paused",
+        "seen": "The revision it is changed from",
         "shape": "Holds to"
       },
       "sentence": "It runs under your name until you end it, whether you are here or not.",

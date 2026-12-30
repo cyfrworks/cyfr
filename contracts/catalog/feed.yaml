@@ -24,8 +24,11 @@ operations:
       additionalProperties: false
       required: [name, label, entry, function, input, shape, every_minutes]
       properties:
-        # What a page reads it by. One you have of this name is replaced.
+        # What a page reads it by.
         name: { $ref: "#/$defs/Name" }
+        # The revision the one of this name is changed from, whole. Without
+        # it, a new one is made.
+        seen: { $ref: "#/$defs/Revision" }
         label: { type: string, minLength: 1, maxLength: 120 }
         # At the version that is active now, or the one named.
         entry:
@@ -42,14 +45,18 @@ operations:
         shape: { x-document: { maxBytes: 16384 } }
         # A whole part of an hour.
         every_minutes: { type: integer, minimum: 1, maximum: 60 }
+        # It runs no more, and its pages keep what it last returned. Without
+        # it, one that was paused goes on.
+        paused: { type: boolean }
     answers:
       set:
         type: object
         additionalProperties: false
-        required: [feed, name]
+        required: [feed, name, revision]
         properties:
           feed: { $ref: "#/$defs/StandingId" }
           name: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
       # For a turn: nothing was set, and its person is asked. It asks for the
       # same once more after they said yes, which is good for that one time
       # unless they allowed it for good.
@@ -64,12 +71,59 @@ operations:
       sentence: It runs under your name until you end it, whether you are here or not.
       labels:
         name: Called
+        seen: The revision it is changed from
         label: Shown as
         entry: Reagent
         function: Function
         input: With
         shape: Holds to
         every_minutes: Every so many minutes
+        paused: Paused
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`.
+  feed.inspect:
+    summary: What a feed of yours runs, what that is given, and what its result has to be.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/$defs/Name" }
+    answers:
+      feed:
+        type: object
+        additionalProperties: false
+        required: [feed, name, revision, label, entry, function, input, shape, every_minutes, state]
+        properties:
+          feed: { $ref: "#/$defs/StandingId" }
+          name: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
+          label: { type: string, minLength: 1, maxLength: 120 }
+          # At the version it runs.
+          entry:
+            type: string
+            minLength: 5
+            maxLength: 200
+            x-rust: prima::EntryRef
+            examples: ["r:local.http:2.0.4"]
+          function: { type: string, minLength: 1, maxLength: 200 }
+          input: { x-document: { maxBytes: 4096 } }
+          shape: { x-document: { maxBytes: 16384 } }
+          every_minutes: { type: integer, minimum: 1, maximum: 60 }
+          state: { $ref: "#/$defs/FeedState" }
+    words:
+      title: How this feed is set up
+      labels: { name: Feed }
 
   feed.list:
     summary: What is kept fresh for your pages.
@@ -119,9 +173,12 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [name]
+      required: [name, seen]
       properties:
         name: { $ref: "#/$defs/Name" }
+        # The revision it was at when it was looked at: no other of its name is
+        # ended in its place.
+        seen: { $ref: "#/$defs/Revision" }
     answers:
       deleted:
         type: object
@@ -140,7 +197,7 @@ operations:
     words:
       title: End this feed
       sentence: It runs no more, and its pages have nothing of it to read.
-      labels: { name: Feed }
+      labels: { name: Feed, seen: The revision it is at }
 
 streams:
   # The last result each feed kept, and each one after it.
@@ -175,6 +232,11 @@ $defs:
     x-rust: prima::StandingId
     examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
   Name: { type: string, minLength: 1, maxLength: 64 }
+  # Of its definition. No other has it, nor this one once it was changed.
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  # One that is paused was paused by you, by a restore, or because its reagent
+  # was removed.
+  FeedState: { type: string, enum: [active, paused] }
   Value:
     type: object
     additionalProperties: false
@@ -191,14 +253,13 @@ $defs:
   Feed:
     type: object
     additionalProperties: false
-    required: [feed, name, label, state, entry, function, every_minutes]
+    required: [feed, name, revision, label, state, entry, function, every_minutes]
     properties:
       feed: { $ref: "#/$defs/StandingId" }
       name: { $ref: "#/$defs/Name" }
+      revision: { $ref: "#/$defs/Revision" }
       label: { type: string, minLength: 1, maxLength: 120 }
-      # One that is paused was paused by you, by a restore, or because its
-      # reagent was removed.
-      state: { type: string, enum: [active, paused] }
+      state: { $ref: "#/$defs/FeedState" }
       # At the version it runs.
       entry:
         type: string

@@ -13,13 +13,13 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use compendium::ports::Facts;
 use opus::ops::{
-    FeedDelete, FeedList, FeedSet, FeedValues, FileAccept, FileDecline, FileDelete, FileList,
-    FileLook, FileMove, FileOffer, FileOffers, FileRead, FileWithdraw, FileWrite, ProgramCreate,
-    ProgramDelete, ProgramList, ProgramOutput, ProgramRefusals, ProgramSession, ProgramUpdate,
-    RunEvents, RunGet, RunList, RunStart, RunStop, RunsChanges, ScheduleDelete, ScheduleList,
-    ScheduleRunsChanges, ScheduleSet, SchedulesChanges, ToolserverCall, ToolserverCreate,
-    ToolserverDelete, ToolserverInspect, ToolserverList, ToolserverUpdate, UsageRead,
-    WebhookCreate, WebhookDelete, WebhookList,
+    FeedDelete, FeedInspect, FeedList, FeedSet, FeedValues, FileAccept, FileDecline, FileDelete,
+    FileList, FileLook, FileMove, FileOffer, FileOffers, FileRead, FileWithdraw, FileWrite,
+    ProgramCreate, ProgramDelete, ProgramList, ProgramOutput, ProgramRefusals, ProgramSession,
+    ProgramUpdate, RunEvents, RunGet, RunList, RunStart, RunStop, RunsChanges, ScheduleDelete,
+    ScheduleInspect, ScheduleList, ScheduleRunsChanges, ScheduleSet, SchedulesChanges,
+    ToolserverCall, ToolserverCreate, ToolserverDelete, ToolserverInspect, ToolserverList,
+    ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
 };
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
 use prima::testkit::contracts_json;
@@ -293,6 +293,8 @@ async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller(
     homes.operation::<ToolserverCall>().await;
     homes.operation::<ToolserverCreate>().await;
     homes.operation::<ToolserverDelete>().await;
+    homes.operation::<FeedInspect>().await;
+    homes.operation::<ScheduleInspect>().await;
     homes.operation::<ToolserverInspect>().await;
     homes.operation::<ToolserverList>().await;
     homes.operation::<ToolserverUpdate>().await;
@@ -397,7 +399,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 37);
+    assert_eq!(operations.len(), 39);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -451,6 +453,7 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
     assert_eq!(
         named(&|decl| !decl.planes.contains(&Plane::Turn)),
         these(&[
+            "feed.inspect",
             "file.accept",
             "file.decline",
             "program.create",
@@ -458,6 +461,7 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
             "program.refusals",
             "program.session",
             "program.update",
+            "schedule.inspect",
             "toolserver.create",
             "toolserver.delete",
             "toolserver.inspect",

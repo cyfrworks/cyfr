@@ -108,6 +108,133 @@
         }
       ]
     },
+    "schedule.inspect": {
+      "answers": {
+        "schedule": {
+          "least": {
+            "schedule": {
+              "revision": 1,
+              "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+              "starts": {
+                "reagent": {
+                  "entry": "r:local.http",
+                  "function": "a",
+                  "input": {}
+                }
+              },
+              "state": "active",
+              "title": "a",
+              "when": {
+                "cron": {
+                  "expression": "aaaaaaaaa",
+                  "zone": -840
+                }
+              }
+            }
+          },
+          "most": {
+            "schedule": {
+              "revision": 9007199254740991,
+              "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+              "starts": {
+                "thread": {
+                  "note": {
+                    "$repeat": [
+                      "a",
+                      4096
+                    ]
+                  },
+                  "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                }
+              },
+              "state": "over",
+              "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "when": {
+                "at": 9007199254740991
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "schedule left out"
+        },
+        {
+          "args": {
+            "schedule": null
+          },
+          "expect": "refused",
+          "why": "schedule null"
+        },
+        {
+          "args": {
+            "schedule": ""
+          },
+          "expect": "refused",
+          "why": "schedule empty"
+        },
+        {
+          "args": {
+            "schedule": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "schedule one character past its most"
+        },
+        {
+          "args": {
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2a"
+          },
+          "expect": "refused",
+          "why": "schedule its example drawn out past its most"
+        },
+        {
+          "args": {
+            "schedule": "x"
+          },
+          "expect": "refused",
+          "why": "schedule of another kind"
+        },
+        {
+          "args": {
+            "schedule": 1
+          },
+          "expect": "refused",
+          "why": "schedule a number"
+        }
+      ]
+    },
     "schedule.list": {
       "answers": {
         "schedules": {
@@ -128,6 +255,7 @@
                         "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
                       },
                       "next": 9007199254740991,
+                      "revision": 9007199254740991,
                       "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "starts": {
                         "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -239,12 +367,14 @@
         "set": {
           "least": {
             "set": {
+              "revision": 1,
               "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
             }
           },
           "most": {
             "set": {
               "next": 9007199254740991,
+              "revision": 9007199254740991,
               "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
             }
           }
@@ -275,6 +405,7 @@
           "args": {
             "paused": true,
             "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "seen": 9007199254740991,
             "starts": {
               "thread": {
                 "note": {
@@ -319,6 +450,7 @@
           "args": [
             true,
             "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            9007199254740991,
             {
               "thread": {
                 "note": {
@@ -545,6 +677,131 @@
           },
           "expect": "refused",
           "why": "schedule a number"
+        },
+        {
+          "args": {
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "accepted",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "seen": null,
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "seen": 0,
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "seen": 9007199254740992,
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "seen": 1.5,
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "seen": "1",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "seen a text"
         },
         {
           "args": {

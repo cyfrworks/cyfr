@@ -36,10 +36,10 @@ use crate::schedules::SCHEDULE_CHANGED;
 use crate::tables::{
     ADD_ARMED, ADD_DUE, ADD_FIRES, ADD_NOTE, ADD_SLUG, AHEAD, ARMED, DROP_ARMED, DROP_DELIVERIES,
     DROP_DUE, DROP_FEED, DROP_FIRES, DROP_NOTE, DROP_NOTES_BEFORE, DROP_OCCURRENCES, DROP_SCHEDULE,
-    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT, FIRES_BEFORE, FIRES_GO_ON, NOTE,
-    OPEN_OF, OpusTables, SET_ARMED, TRIGGERS,
+    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FEED_DEFINED, FIRES_ABOUT, FIRES_BEFORE,
+    FIRES_GO_ON, NOTE, OPEN_OF, OpusTables, SCHEDULE_DEFINED, SET_ARMED, TRIGGERS,
 };
-use crate::{Opus, feeds, schedules, webhooks};
+use crate::{Opus, feeds, revisions, schedules, webhooks};
 
 /// Rises when something is due at another time than it was.
 pub(crate) const DUE_CHANGED: Head = Head::new("opus.due.changed");
@@ -380,20 +380,38 @@ pub(crate) fn acting<'x>(
     }
 }
 
+/// Has the schedule or the feed `id` be at a revision of its own, now that it
+/// is set otherwise, or paused or not: whoever looked at it before changes
+/// nothing by what they saw. Says which.
+pub(crate) fn defined(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<u64> {
+    let (id, revision) = (id.to_string(), revisions::next(rows)?);
+    for one in [SCHEDULE_DEFINED, FEED_DEFINED] {
+        let at = [
+            ("defined", stored(revision)),
+            ("standing_id", Value::Text(&id)),
+        ];
+        ScopedTx::run(rows, one, at)?;
+    }
+    Ok(revision)
+}
+
 /// Pauses `id`, as its person does. One that does not act stays as it is,
 /// for the reason it has. Whether its person waits for their account is not
-/// asked: this only takes away.
+/// asked: this only takes away. Says at which revision it is since.
 pub(crate) fn pause<'x>(
     opus: &Opus,
     tx: &WriteTx<'x>,
     owner: &AthanorGrant<'x>,
     id: StandingId,
-) -> Result<(), Refusal> {
+) -> Result<u64, Refusal> {
     match opus.sanctum.standings().suspend(tx, owner, id) {
         Err(why) if why.class != Class::Conflict => Err(why),
         Ok(()) | Err(_) => {
             silence(&tx.home::<OpusTables>(), id)?;
-            Ok(schedules::moved(&tx.athanor(owner), id)?)
+            let rows = &tx.athanor(owner);
+            let revision = defined(rows, id)?;
+            schedules::moved(rows, id)?;
+            Ok(revision)
         }
     }
 }
@@ -492,7 +510,7 @@ pub(crate) fn wake<'x>(
     } else {
         return Ok(());
     }
-    pause(opus, tx, owner, id)
+    pause(opus, tx, owner, id).map(drop)
 }
 
 /// Stops some of the runs `open` of this athanor. Whether there are more.

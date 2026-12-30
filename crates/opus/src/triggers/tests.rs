@@ -181,11 +181,17 @@ impl Home {
         gate.admit(&me, RawCall::new(args.into())).await.unwrap()
     }
 
-    /// Sets a schedule, and says which it is and when it is due next.
+    /// Sets a schedule, one there is as its person has just looked at it, and
+    /// says which it is and when it is due next.
     pub(crate) async fn sets(
         &self,
-        args: serde_json::Value,
+        mut args: serde_json::Value,
     ) -> Result<(StandingId, Option<u64>), Refusal> {
+        if let Some(id) = args.get("schedule") {
+            let id = StandingId::parse(id.as_str().unwrap()).unwrap();
+            let there = self.among(move |rows| Ok(schedules::find(rows, id)?)).await;
+            args["seen"] = json!(there.unwrap().revision);
+        }
         let call = self.admits::<ScheduleSet>(args).await;
         match self.opus.schedules().set(call).await? {
             ScheduleSetAnswer::Set { schedule, next } => Ok((schedule, next)),
@@ -193,12 +199,25 @@ impl Home {
         }
     }
 
-    async fn feeds(&self, args: serde_json::Value) -> Result<StandingId, Refusal> {
+    /// Sets the feed of a name, one there is as its person has just looked at
+    /// it.
+    async fn feeds(&self, mut args: serde_json::Value) -> Result<StandingId, Refusal> {
+        let name = args["name"].as_str().unwrap().to_owned();
+        if let Some(seen) = self.feed(&name).await {
+            args["seen"] = json!(seen);
+        }
         let call = self.admits::<FeedSet>(args).await;
         match self.opus.feeds().set(call).await? {
             FeedSetAnswer::Set { feed, .. } => Ok(feed),
             FeedSetAnswer::Asked { card } => panic!("{card} is asked"),
         }
+    }
+
+    /// At which revision the feed `name` is, if there is one.
+    async fn feed(&self, name: &str) -> Option<u64> {
+        let name = name.to_owned();
+        let there = self.among(move |rows| Ok(feeds::named(rows, &name)?)).await;
+        there.map(|feed| feed.revision)
     }
 
     /// `f` in a transaction that holds the rows of its person.
@@ -1784,7 +1803,8 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
     };
     home.returns(fifth, json!({ "n": 5 })).await;
     assert_eq!(kept(&home).await[0].0, 3);
-    let call = home.admits::<FeedDelete>(json!({ "name": "many" })).await;
+    let gone = json!({ "name": "many", "seen": home.feed("many").await });
+    let call = home.admits::<FeedDelete>(gone).await;
     home.opus.feeds().delete(call).await.unwrap();
     let again = home.feeds(counts("many", 5)).await.unwrap();
     assert_ne!(again, feed);

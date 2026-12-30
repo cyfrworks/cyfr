@@ -7,8 +7,8 @@ use sanctum::{Admitted, Repeat};
 
 use crate::Opus;
 use crate::ops::{
-    ScheduleDelete, ScheduleDeleteAnswer, ScheduleHandlers, ScheduleList, ScheduleListAnswer,
-    ScheduleSet, ScheduleSetAnswer,
+    ScheduleDelete, ScheduleDeleteAnswer, ScheduleHandlers, ScheduleInspect, ScheduleInspectAnswer,
+    ScheduleList, ScheduleListAnswer, ScheduleSet, ScheduleSetAnswer,
 };
 
 impl ScheduleHandlers for Opus {
@@ -17,6 +17,13 @@ impl ScheduleHandlers for Opus {
         call: Admitted<ScheduleDelete>,
     ) -> BoxFuture<'_, Result<ScheduleDeleteAnswer, Refusal>> {
         Box::pin(async move { self.schedules().delete(call).await })
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<ScheduleInspect>,
+    ) -> BoxFuture<'_, Result<ScheduleInspectAnswer, Refusal>> {
+        Box::pin(async move { self.schedules().inspect(call).await })
     }
 
     fn list(

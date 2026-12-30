@@ -9,6 +9,12 @@ export interface ScheduleDeleteArgs {
 }
 export type ScheduleDeleteAnswer = { asked: { card: CardId } } | { deleted: { schedule: StandingId } };
 
+/** When a schedule of yours starts something, what, and what that is given. */
+export interface ScheduleInspectArgs {
+  schedule: StandingId;
+}
+export type ScheduleInspectAnswer = { schedule: { revision: Revision; schedule: StandingId; starts: Starts; state: ScheduleState; title: Title; when: When } };
+
 /** What starts at a time for you. */
 export interface ScheduleListArgs {
   after?: StandingId;
@@ -19,11 +25,12 @@ export type ScheduleListAnswer = { schedules: { next?: StandingId; schedules: Ar
 export interface ScheduleSetArgs {
   paused?: boolean;
   schedule?: StandingId;
+  seen?: Revision;
   starts: Starts;
   title: Title;
   when: When;
 }
-export type ScheduleSetAnswer = { asked: { card: CardId } } | { set: { next?: Time; schedule: StandingId } };
+export type ScheduleSetAnswer = { asked: { card: CardId } } | { set: { next?: Time; revision: Revision; schedule: StandingId } };
 
 export type CardId = string;
 
@@ -50,17 +57,22 @@ export interface Reagent {
   input: Record<string, unknown>;
 }
 
+export type Revision = number;
+
 export type RunId = string;
 
 export interface Schedule {
   last?: Last;
   next?: Time;
+  revision: Revision;
   schedule: StandingId;
   starts: Started;
-  state: "active" | "paused" | "over";
+  state: ScheduleState;
   title: Title;
   when: When;
 }
+
+export type ScheduleState = "active" | "paused" | "over";
 
 export type StandingId = string;
 
@@ -78,6 +90,7 @@ export type When = { cron: Cron } | { at: Time };
 
 export interface Operations {
   "schedule.delete": { args: ScheduleDeleteArgs; answer: ScheduleDeleteAnswer };
+  "schedule.inspect": { args: ScheduleInspectArgs; answer: ScheduleInspectAnswer };
   "schedule.list": { args: ScheduleListArgs; answer: ScheduleListAnswer };
   "schedule.set": { args: ScheduleSetArgs; answer: ScheduleSetAnswer };
 }
@@ -96,6 +109,15 @@ export const operations = {
       "title": "End this schedule"
     }
   },
+  "schedule.inspect": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "schedule": "Schedule"
+      },
+      "title": "How this schedule is set up"
+    }
+  },
   "schedule.list": {
     "replay": "safe",
     "words": {
@@ -111,6 +133,7 @@ export const operations = {
       "labels": {
         "paused": "Paused",
         "schedule": "Schedule",
+        "seen": "The revision it is changed from",
         "starts": "Starts",
         "title": "Called",
         "when": "When"

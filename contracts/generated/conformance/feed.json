@@ -32,6 +32,169 @@
       "calls": [
         {
           "args": {
+            "name": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 9007199254740991
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 1,
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            9007199254740991
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name left out"
+        },
+        {
+          "args": {
+            "name": null,
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name null"
+        },
+        {
+          "args": {
+            "name": "",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name empty"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name one character past its most"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "name at its most"
+        },
+        {
+          "args": {
+            "name": 1,
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name a number"
+        },
+        {
+          "args": {
+            "name": "a"
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 1.5
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": "1"
+          },
+          "expect": "refused",
+          "why": "seen a text"
+        }
+      ]
+    },
+    "feed.inspect": {
+      "answers": {
+        "feed": {
+          "least": {
+            "feed": {
+              "entry": "r:local.http:2.0.4",
+              "every_minutes": 1,
+              "feed": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+              "function": "a",
+              "input": {},
+              "label": "a",
+              "name": "a",
+              "revision": 1,
+              "shape": {},
+              "state": "active"
+            }
+          },
+          "most": {
+            "feed": {
+              "entry": "r:local.http:2.0.4",
+              "every_minutes": 60,
+              "feed": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+              "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "input": {},
+              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "revision": 9007199254740991,
+              "shape": {},
+              "state": "paused"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
             "name": "a"
           },
           "expect": "accepted",
@@ -126,6 +289,7 @@
                       },
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "next": 9007199254740991,
+                      "revision": 9007199254740991,
                       "state": "paused"
                     }
                   ],
@@ -224,13 +388,15 @@
           "least": {
             "set": {
               "feed": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
-              "name": "a"
+              "name": "a",
+              "revision": 1
             }
           },
           "most": {
             "set": {
               "feed": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
-              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "revision": 9007199254740991
             }
           }
         }
@@ -257,6 +423,8 @@
             "input": {},
             "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "paused": true,
+            "seen": 9007199254740991,
             "shape": {}
           },
           "expect": "accepted",
@@ -284,6 +452,8 @@
             {},
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            true,
+            9007199254740991,
             {}
           ],
           "expect": "refused",
@@ -757,6 +927,130 @@
           },
           "expect": "refused",
           "why": "name a number"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "shape": {}
+          },
+          "expect": "accepted",
+          "why": "paused left out"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "paused": null,
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "paused null"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "paused": "true",
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "paused a text"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "shape": {}
+          },
+          "expect": "accepted",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "seen": null,
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "seen": 0,
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "seen": 9007199254740992,
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "seen": 1.5,
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "seen": "1",
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "seen a text"
         },
         {
           "args": {
