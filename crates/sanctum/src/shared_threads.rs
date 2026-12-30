@@ -263,15 +263,20 @@ impl SharedThreads {
     }
 
     /// What `person`, who sits in `thread`, knows it by: its title, or of two
-    /// people's the other one.
+    /// people's the name the other one holds, where the home has read one.
     pub fn title<'x>(
         &self,
         tx: &impl Tx<'x>,
         thread: SharedThreadId,
         person: PersonId,
     ) -> Result<String, Refusal> {
-        let sits = self.core.judge.how(&self.core.rows(tx), thread, person)?;
-        let other = sits.with.map(|other| other.account);
+        let rows = self.core.rows(tx);
+        let sits = self.core.judge.how(&rows, thread, person)?;
+        let other = match sits.with {
+            Some(other) if sits.title.is_none() => rows.named(other)?.and_then(|row| row.name),
+            _ => None,
+        };
+        let other = other.map(|name| format!("@{name}"));
         Ok(sits.title.or(other).unwrap_or_default())
     }
 
