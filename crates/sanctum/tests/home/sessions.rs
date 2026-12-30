@@ -4,6 +4,7 @@
 //! Sessions and devices in a home: how a device is let in, what it unlocks
 //! and locks, and what ends with it.
 
+use prima::SessionId;
 use prima::device::Id;
 use prima::device::cert::Certificate;
 use prima::device::proof::{Binding, Challenge, Proof};

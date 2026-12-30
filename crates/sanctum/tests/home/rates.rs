@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use arca::testkit::read_by_hand;
 use prima::confirm::Reference;
 use prima::teller::CredentialKind;
-use prima::{EntryId, Reason, ShareId, SharedThreadId};
+use prima::{EntryId, Reason, SessionId, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelCreate, ChannelList, ChannelRevoke, ChannelUpdate,
