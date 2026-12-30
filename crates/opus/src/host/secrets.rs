@@ -149,8 +149,11 @@ impl Opus {
             }
         };
         let shown = place.discloses(vec![allowed], to).await;
-        // Sealed for one call and answered to nobody, it was shown to nobody.
-        self.came(&of, post, Known::Answered).await;
+        // Sealed for one call and answered to nobody, it was shown to nobody:
+        // it is answered once it is written down that it was.
+        if let Err(unwritten) = self.written_down(&of, post, Known::Answered).await {
+            return unwritten;
+        }
         match shown {
             Ok(shown) => Answer::Ok(object([
                 ("ciphertext", shown.ciphertext.as_str().into()),

@@ -16,6 +16,8 @@ mod activation;
 mod asked;
 #[path = "compendium/builds.rs"]
 mod builds;
+#[path = "compendium/computing.rs"]
+mod computing;
 #[path = "compendium/doubles.rs"]
 mod doubles;
 #[path = "compendium/entries.rs"]

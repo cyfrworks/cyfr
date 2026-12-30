@@ -1627,6 +1627,12 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
     found
 }
 
+/// `key` as HMAC pads it for its inner and for its outer hash: whoever finds
+/// either has the key.
+pub fn padded(key: &[u8; 32]) -> [[u8; 32]; 2] {
+    [0x36, 0x5c].map(|pad| key.map(|byte| byte ^ pad))
+}
+
 /// The AES-256 key schedule of `key` as the cipher holds it: its 15
 /// encryption round keys, then the 13 decryption round keys between the
 /// first and the last (InvMixColumns of each). Two consecutive round keys

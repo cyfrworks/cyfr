@@ -108,11 +108,12 @@ fn sequence(text: &str) -> usize {
     };
     match bytes.get(1) {
         Some(b'[') => final_byte(past(2, |byte| (0x20..=0x3f).contains(byte)), 0x40..=0x7e),
+        // It is looked for once, and no further than its end: a text can be
+        // one such sequence after another.
         Some(b']') => {
-            let bell = text.find('\u{7}').map(|at| at + 1);
-            let ended = text[1..].find("\u{1b}\\").map(|at| at + 3);
-            let end = [bell, ended].into_iter().flatten().min();
-            end.unwrap_or(text.len())
+            let ends = |at: &usize| bytes[*at] == 0x07 || bytes[*at..].starts_with(b"\x1b\\");
+            let end = (2..bytes.len()).find(ends);
+            end.map_or(bytes.len(), |at| at + if bytes[at] == 0x07 { 1 } else { 2 })
         }
         _ => final_byte(past(1, |byte| (0x20..=0x2f).contains(byte)), 0x30..=0x7e),
     }
@@ -132,6 +133,15 @@ mod tests {
             reason("It failed", said, 2_048),
             format!("It failed: {expected}")
         );
+        // Each ends where it first does, whatever follows.
+        for (said, expected) in [
+            ("\u{1b}]\u{7}a\u{1b}\\b", "ab"),
+            ("\u{1b}]t\u{1b}\\a\u{7}b", "ab"),
+            ("\u{1b}]\u{1b}]\u{7}a", "a"),
+            ("\u{1b}]é\u{7}é", "é"),
+        ] {
+            assert_eq!(plain(said), expected, "{said:?}");
+        }
         // A sequence that does not end takes the rest with it.
         for unended in [
             "a\u{1b}",
