@@ -76,14 +76,18 @@ type Service struct {
 
 // NewService initializes the builds service and probes the image's toolchains for
 // its health replies.
-func NewService(o ServiceOptions) *Service {
+func NewService(ctx context.Context, o ServiceOptions) (*Service, error) {
+	toolchains, err := probeToolchains(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
 	if o.Bodies == nil {
 		o.Bodies = count.Shared(int64(*locusroles.Builds.Memory.Bodies), int64(*locusroles.Builds.Memory.BodiesShare))
 	}
-	return &Service{o: o, slots: slots{cap: o.Cap}, toolchains: probeToolchains()}
+	return &Service{o: o, slots: slots{cap: o.Cap}, toolchains: toolchains}, nil
 }
 
 // poolKey is the pool key of home here, as the keeper knows it now.

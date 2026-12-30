@@ -190,7 +190,10 @@ func TestJavaScriptNeedsNodeAndNpmAndOtherLanguagesHaveNone(t *testing.T) {
 // its command and description, and the health line takes them.
 func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	stubs(t, "exit 0\n", "node", "npm")
-	got := probeToolchains()
+	got, err := probeToolchains(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Equal(slices.Sorted(maps.Keys(got)), []string{"javascript", "rust"}) {
 		t.Fatalf("languages %v", slices.Sorted(maps.Keys(got)))
 	}
@@ -206,15 +209,13 @@ func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	}
 }
 
-func TestStartupProbeTimeoutLeavesJavaScriptAvailable(t *testing.T) {
-	stubs(t, "exec /bin/sleep 30\n", "rustc", "cargo", "node", "npm")
-	start := time.Now()
-	got := probeToolchains()
-	if took := time.Since(start); took > startupProbeTimeout+probePipeWait+2*time.Second {
-		t.Fatalf("the startup probe took %v", took)
-	}
-	if got["rust"].Available || !got["javascript"].Available {
-		t.Fatalf("%+v, want Rust unavailable and JavaScript available", got)
+func TestStartupProbeTimeoutDoesNotReportRustMissing(t *testing.T) {
+	stubs(t, "exec /bin/sleep 30\n", "rustc", "cargo")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	service, err := NewService(ctx, ServiceOptions{})
+	if service != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("startup returned service %v, error %v, want a failed start", service != nil, err)
 	}
 }
 
