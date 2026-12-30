@@ -7,10 +7,11 @@
 // from when the file was made ready, where at rest the points are that each
 // joint carries. Where a patch can be now follows from where its joints
 // are, so that a ray looks at the points of those few patches alone that it
-// may meet, however the part has moved. A ray writes nothing on the part:
-// what the renderer reads of it is the renderer's own.
+// may meet, however the part has moved. Whether the part is in the picture,
+// and so drawn, goes by the same: what is drawn and what a ray meets are
+// both told by where the joints are now, and by nothing kept from before.
 
-import { Box3, type BufferAttribute, type BufferGeometry, FrontSide, type Intersection, type Material, Matrix3, Matrix4, type Ray, type Raycaster, SkinnedMesh, Triangle, Vector3, Vector4 } from "three";
+import { type Bone, Box3, type BufferAttribute, type BufferGeometry, FrontSide, type Frustum, type FrustumArray, type Intersection, type Material, Matrix3, Matrix4, type Ray, type Raycaster, SkinnedMesh, Triangle, Vector3, Vector4 } from "three";
 
 /** The most triangles in a patch that is not parted further. */
 const FEW = 64;
@@ -113,13 +114,20 @@ export function patchesOf(shape: BufferGeometry): Patches {
   return { whole: patch(Uint32Array.from({ length: count }, (_, nth) => nth)), morphs };
 }
 
-/** A skinned part, which a ray meets where its joints have it now. */
+/** What a patch's box is worked out with. It is asked for each part at every frame, and makes none of these anew. */
+const [carry, stretch, moved, wider, middle, half, end] = [new Matrix4(), new Matrix3(), new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+
+/** A skinned part, which is drawn and is met by a ray where its joints have it now. */
 export class SkinnedPart extends SkinnedMesh {
   readonly #patches: Patches;
 
   constructor(shape: BufferGeometry, material: Material, patches: Patches) {
     super(shape, material);
     this.#patches = patches;
+  }
+
+  override intersectsFrustum(frustum: Frustum | FrustumArray): boolean {
+    return frustum.intersectsBox(this.#around(this.#patches.whole));
   }
 
   override raycast({ ray, near, far }: Raycaster, met: Intersection[]): void {
@@ -136,40 +144,41 @@ export class SkinnedPart extends SkinnedMesh {
     }
   }
 
-  /** The triangles a ray may meet: those of the patches whose points, wherever in their boxes they are, can be carried to where it goes. */
+  /** The triangles a ray may meet: those of the patches that can be where it goes. */
   *#near(ray: Ray): Generator<number> {
-    const { bones, boneInverses } = this.skeleton;
-    const carries = bones.map((bone, nth) => {
-      const carry = new Matrix4().multiplyMatrices(bone.matrixWorld, boneInverses[nth] as Matrix4).multiply(this.bindMatrix);
-      const stretch = new Matrix3().setFromMatrix4(carry);
-      stretch.elements.forEach((by, place) => (stretch.elements[place] = Math.abs(by)));
-      return { carry, stretch };
-    });
-    // Its morphs move a point before its joints carry it: at most so far, and no further.
-    const [moved, wider] = [new Vector3(), new Vector3()];
-    for (const [nth, { middle, half }] of this.#patches.morphs.entries()) {
-      const much = this.morphTargetInfluences?.[nth] ?? 0;
-      moved.addScaledVector(middle, much);
-      wider.addScaledVector(half, Math.abs(much));
-    }
-    const [around, middle, half, end] = [new Box3(), new Vector3(), new Vector3(), new Vector3()];
     const waiting = [this.#patches.whole];
     for (let patch = waiting.pop(); patch; patch = waiting.pop()) {
-      around.makeEmpty();
-      for (const [joint, box] of patch.carried) {
-        const { carry, stretch } = carries[joint] as (typeof carries)[number];
-        box.getCenter(middle).add(moved).applyMatrix4(carry);
-        box.getSize(half).multiplyScalar(0.5).add(wider).applyMatrix3(stretch);
-        around.expandByPoint(end.subVectors(middle, half)).expandByPoint(end.addVectors(middle, half));
-      }
-      // A point is the sum of where each joint carries it, by their weights: it lies about the middle of all those places times what its weights come to, and no further off than their size allows.
-      around.getCenter(middle);
-      around.getSize(half).multiplyScalar(patch.size / 2);
-      around.makeEmpty();
-      for (const sum of [patch.least, patch.most]) around.expandByPoint(end.copy(middle).multiplyScalar(sum).sub(half)).expandByPoint(end.copy(middle).multiplyScalar(sum).add(half));
-      if (!ray.intersectsBox(around)) continue;
+      if (!ray.intersectsBox(this.#around(patch))) continue;
       if (patch.of instanceof Uint32Array) yield* patch.of;
       else waiting.push(...patch.of);
     }
+  }
+
+  /** The box in the scene that a patch is within now, wherever in their own boxes its points are. */
+  #around(patch: Patch): Box3 {
+    // Its morphs move a point before its joints carry it: at most so far, and no further.
+    moved.set(0, 0, 0);
+    wider.set(0, 0, 0);
+    for (const [nth, by] of this.#patches.morphs.entries()) {
+      const much = this.morphTargetInfluences?.[nth] ?? 0;
+      moved.addScaledVector(by.middle, much);
+      wider.addScaledVector(by.half, Math.abs(much));
+    }
+    const { bones, boneInverses } = this.skeleton;
+    const around = new Box3();
+    for (const [joint, box] of patch.carried) {
+      carry.multiplyMatrices((bones[joint] as Bone).matrixWorld, boneInverses[joint] as Matrix4).multiply(this.bindMatrix);
+      stretch.setFromMatrix4(carry);
+      stretch.elements.forEach((by, place) => (stretch.elements[place] = Math.abs(by)));
+      box.getCenter(middle).add(moved).applyMatrix4(carry);
+      box.getSize(half).multiplyScalar(0.5).add(wider).applyMatrix3(stretch);
+      around.expandByPoint(end.subVectors(middle, half)).expandByPoint(end.addVectors(middle, half));
+    }
+    // A point is the sum of where each joint carries it, by their weights: it lies about the middle of all those places times what its weights come to, and no further off than their size allows.
+    around.getCenter(middle);
+    around.getSize(half).multiplyScalar(patch.size / 2);
+    around.makeEmpty();
+    for (const sum of [patch.least, patch.most]) around.expandByPoint(end.copy(middle).multiplyScalar(sum).sub(half)).expandByPoint(end.copy(middle).multiplyScalar(sum).add(half));
+    return around;
   }
 }

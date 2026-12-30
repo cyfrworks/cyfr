@@ -145,6 +145,43 @@ test("a skinned part that is carried into the picture is drawn there, whatever m
   assert.deepEqual(drawnAt(built, 5), [true]);
 });
 
+test("a press meets a skinned part where it is drawn, and what stands behind it where it is not", async () => {
+  // A crate stands three metres along X, in the picture. The plate begins at the scene's middle, out of it, and is carried three metres to stand before the crate.
+  const crate = within("crate", { solid: { form: "cuboid", size: { x: 1_000_000, y: 1_000_000, z: 1_000_000 }, pose: { at: { x: 3_500_000, y: 500_000, z: -1_000_000 } } } });
+  const model = (more: object) => within("bracket", { model: { asset: "bracket_r4", ...more } });
+  const ways = {
+    "a movement": () => scene([crate, model({ plays: "Carry" })], plate(carry)),
+    "an avatar's own runtime": () => {
+      let past = 0;
+      return scene([crate, model({})], plate(carry), true, (_, { nodes }) => ({ update: (seconds) => void nodes[1]?.position.setX((4 * (past += seconds)) % 4), dispose: () => {} }));
+    },
+  };
+  for (const [by, make] of Object.entries(ways)) {
+    for (const first of ["drawn", "pressed"]) {
+      const { built, pick } = await make();
+      const seen = () => {
+        const press = () => pick([3.75, 0.25, 5])?.node;
+        if (first === "drawn") return { drawn: drawnAt(built, 3), met: press() };
+        const met = press();
+        return { drawn: drawnAt(built, 3), met };
+      };
+      const on = (seconds: number) => {
+        for (const avatar of built.avatars) avatar.update(seconds);
+        play(built, seconds);
+        return seen();
+      };
+      const [away, before] = [{ drawn: [false], met: "crate" }, { drawn: [true], met: "bracket" }];
+      assert.deepEqual([seen(), on(0.75), on(0.25), on(0.75)], [away, before, away, before], `carried by ${by}, ${first} first`);
+    }
+  }
+
+  // One that nothing moves is drawn and met where it stands, and so is the crate where the plate does not stand before it.
+  for (const [at, expected] of [[0, { drawn: [false], met: "crate" }], [3_000_000, { drawn: [true], met: "bracket" }]] as const) {
+    const { built, pick } = await scene([crate, model({ pose: { at: { x: at, y: 0, z: 0 } } })], plate(carry));
+    assert.deepEqual({ met: pick([3.75, 0.25, 5])?.node, drawn: drawnAt(built, 3) }, expected);
+  }
+});
+
 test("a skinned part that nothing moves is drawn in the picture, and skipped out of it", async () => {
   const still = await scene([bracket()], plate(carry));
   assert.deepEqual([drawnAt(still.built, 2), drawnAt(still.built, 5)], [[true], [false]]);
