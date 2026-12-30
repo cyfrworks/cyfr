@@ -807,7 +807,7 @@ async fn each_version_of_a_scroll_is_asked_about_for_itself() {
 #[tokio::test]
 async fn a_card_shows_what_of_a_scroll_would_run() {
     let skill: (&str, &[u8]) = ("skills/a/SKILL.md", b"---\nname: a\n---\nRead b.");
-    let runs: [(&str, &[u8]); 7] = [
+    let runs: [(&str, &[u8]); 8] = [
         (
             ".claude-plugin/plugin.json",
             br#"{"name":"a","hooks":{},"mcpServers":{}}"#,
@@ -816,11 +816,15 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
         ("hooks/hooks.json", b"{}"),
         ("hooks/pre.sh", b"#!/bin/sh\n"),
         skill,
+        (
+            "skills/a/agents/openai.yaml",
+            b"dependencies:\n  tools:\n    - type: mcp\n      value: a\n",
+        ),
         ("skills/a/go.py", b"print()"),
         ("skills/a/broken.json", b"{"),
     ];
     let bytes: usize = runs.iter().map(|(_, bytes)| bytes.len()).sum();
-    let all = format!("7, {bytes} bytes in all");
+    let all = format!("8, {bytes} bytes in all");
     let one = format!("1, {} bytes in all", skill.1.len());
     let cases = [
         (
@@ -832,8 +836,11 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
                     "Hooks?",
                     ".claude-plugin/plugin.json, hooks/hooks.json, hooks/pre.sh",
                 ),
-                ("MCP servers", "2"),
-                ("MCP servers?", ".claude-plugin/plugin.json, .mcp.json"),
+                ("MCP servers", "3"),
+                (
+                    "MCP servers?",
+                    ".claude-plugin/plugin.json, .mcp.json, skills/a/agents/openai.yaml",
+                ),
                 ("Scripts", "2"),
                 ("Scripts?", "hooks/pre.sh, skills/a/go.py"),
                 ("Settings CYFR cannot read", "1"),

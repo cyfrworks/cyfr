@@ -258,43 +258,74 @@ pub(crate) struct Runs {
 /// or say something else is run by itself.
 const HOOKS: &str = "hooks";
 const HOOK_FILES: [&str; 2] = ["hooks.json", "monitors.json"];
-const HOOK_SETTINGS: [&str; 4] = ["hooks", "monitors", "statusline", "subagentstatusline"];
+const HOOK_SETTINGS: [&str; 13] = [
+    "apikeyhelper",
+    "awsauthrefresh",
+    "awscredentialexport",
+    "customheadershelper",
+    "filesuggestion",
+    "gcpauthrefresh",
+    "headershelper",
+    "hooks",
+    "monitors",
+    "otelheadershelper",
+    "policyhelper",
+    "statusline",
+    "subagentstatusline",
+];
 const SERVER_FILES: [&str; 3] = [".mcp.json", "mcp.json", ".lsp.json"];
-const SERVER_SETTINGS: [&str; 3] = ["mcpservers", "mcp_servers", "lspservers"];
+const SERVER_SETTINGS: [&str; 4] = ["mcpservers", "mcp_servers", "lspservers", "lsp_servers"];
+/// The member that says what kind of thing its map is, and what it says of a
+/// server.
+const KIND_SETTING: &str = "type";
+const SERVER_KIND: &str = "mcp";
 /// The member of a package's file that names commands.
 const SCRIPT_SETTING: &str = "scripts";
 const PACKAGE_FILE: &str = "package.json";
 /// The folder commands are kept in, wherever in a pack it is.
 const COMMANDS: &str = "bin";
 /// The kinds of file an interpreter or a system runs, by their extensions.
-const SCRIPT_FILES: [&str; 28] = [
+const SCRIPT_FILES: [&str; 41] = [
     "applescript",
     "awk",
     "bash",
     "bat",
     "cjs",
     "cmd",
-    "command",
     "com",
+    "command",
+    "cts",
     "dll",
     "dylib",
     "exe",
     "fish",
     "jar",
     "js",
+    "jse",
+    "jsx",
     "ksh",
     "lua",
     "mjs",
+    "mts",
+    "phar",
     "php",
     "pl",
     "ps1",
     "psm1",
     "py",
+    "pyc",
+    "pyw",
+    "pyz",
+    "pyzw",
     "rb",
+    "scpt",
     "sh",
     "so",
     "ts",
+    "tsx",
+    "vbe",
     "vbs",
+    "wsf",
     "zsh",
 ];
 /// What a program for a processor or an engine begins with.
@@ -322,7 +353,7 @@ pub(crate) fn runs(files: &Files) -> Runs {
         };
         let is_in = |named: &str| folder.split('/').any(|part| part == named);
         let is_hook = is_in(HOOKS) || HOOK_FILES.contains(&name) || names(&HOOK_SETTINGS);
-        let is_server = SERVER_FILES.contains(&name) || names(&SERVER_SETTINGS);
+        let is_server = SERVER_FILES.contains(&name) || names(&SERVER_SETTINGS) || settings.server;
         let is_script = is_run(bytes)
             || SCRIPT_FILES.contains(&extension)
             || is_in(COMMANDS)
@@ -348,6 +379,8 @@ pub(crate) fn runs(files: &Files) -> Runs {
 struct Settings {
     /// The name of every member, however deep, in lowercase.
     names: Vec<String>,
+    /// Whether a map in it says that it is a server.
+    server: bool,
     /// Whether the text has commands that are run as it is read.
     commands: bool,
     /// Whether it does not read whole. What a program that reads it another
@@ -356,13 +389,24 @@ struct Settings {
 }
 
 impl Settings {
-    /// `names`, or that there is no telling them.
-    fn of(names: Option<Vec<String>>) -> Self {
-        Self {
-            unread: names.is_none(),
-            names: names.unwrap_or_default(),
-            commands: false,
+    /// What `read` takes of a file, or that there is no telling what it names.
+    fn of(read: impl FnOnce(&mut Self) -> Option<()>) -> Self {
+        let mut settings = Self::default();
+        match read(&mut settings) {
+            Some(()) => settings,
+            None => Self {
+                unread: true,
+                ..Self::default()
+            },
         }
+    }
+
+    /// Takes a member's name, and what it says where that is a text.
+    fn takes(&mut self, name: &str, says: Option<&str>) {
+        let name = name.to_lowercase();
+        self.server |= name == KIND_SETTING
+            && says.is_some_and(|it| it.trim().eq_ignore_ascii_case(SERVER_KIND));
+        self.names.push(name);
     }
 }
 
@@ -371,20 +415,18 @@ fn settings(extension: &str, bytes: &[u8]) -> Settings {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let text = std::str::from_utf8(bytes).ok();
     match extension {
-        "json" | "jsonc" | "json5" => Settings::of(json::read(bytes).ok().map(|value| {
-            let mut names = Vec::new();
-            in_json(&value, &mut names);
-            names
-        })),
-        "toml" => Settings::of(text.and_then(|text| {
-            let mut names = Vec::new();
-            in_toml(&text.parse().ok()?, &mut names);
-            Some(names)
-        })),
-        "yaml" | "yml" => Settings::of(text.and_then(in_yaml)),
+        "json" | "jsonc" | "json5" => Settings::of(|into| {
+            in_json(&json::read(bytes).ok()?, into);
+            Some(())
+        }),
+        "toml" => Settings::of(|into| {
+            in_toml(&text?.parse().ok()?, into);
+            Some(())
+        }),
+        "yaml" | "yml" => Settings::of(|into| in_yaml(text?, into)),
         "md" | "mdc" | "markdown" => {
             let Some(text) = text else {
-                return Settings::of(None);
+                return Settings::of(|_| None);
             };
             // A command in a skill's text stands as `!` before what is
             // quoted, by itself or as a block.
@@ -394,57 +436,61 @@ fn settings(extension: &str, bytes: &[u8]) -> Settings {
             };
             let commands =
                 text.match_indices("!`").any(|(at, _)| begins(at)) || text.contains("```!");
-            let names = head(text).map_or_else(|| Some(Vec::new()), in_yaml);
             Settings {
                 commands,
-                ..Settings::of(names)
+                ..Settings::of(|into| head(text).map_or(Some(()), |head| in_yaml(head, into)))
             }
         }
         _ => Settings::default(),
     }
 }
 
-fn in_json(value: &Value, names: &mut Vec<String>) {
+fn in_json(value: &Value, into: &mut Settings) {
     match value {
         Value::Object(held) => {
             for (name, value) in held.iter() {
-                names.push(name.to_lowercase());
-                in_json(value, names);
+                let says = match value {
+                    Value::Text(says) => Some(says.as_str()),
+                    _ => None,
+                };
+                into.takes(name, says);
+                in_json(value, into);
             }
         }
-        Value::List(items) => items.iter().for_each(|item| in_json(item, names)),
+        Value::List(items) => items.iter().for_each(|item| in_json(item, into)),
         _ => {}
     }
 }
 
 /// Each part of a dotted name is a name of its own.
-fn in_toml(table: &toml::Table, names: &mut Vec<String>) {
-    fn within(value: &toml::Value, names: &mut Vec<String>) {
+fn in_toml(table: &toml::Table, into: &mut Settings) {
+    fn within(value: &toml::Value, into: &mut Settings) {
         match value {
-            toml::Value::Table(table) => in_toml(table, names),
-            toml::Value::Array(items) => items.iter().for_each(|item| within(item, names)),
+            toml::Value::Table(table) => in_toml(table, into),
+            toml::Value::Array(items) => items.iter().for_each(|item| within(item, into)),
             _ => {}
         }
     }
     for (name, value) in table {
-        names.push(name.to_lowercase());
-        within(value, names);
+        into.takes(name, value.as_str());
+        within(value, into);
     }
 }
 
-/// The names in every document of `text`. None where it does not read, or
-/// where a name is no plain text: one that is written elsewhere, that holds
-/// others, or that a tag makes something else of.
-fn in_yaml(text: &str) -> Option<Vec<String>> {
-    /// What is open: a list, or a map with its names and whether another is next.
+/// Takes the members in every document of `text`. None where it does not
+/// read, or where a name or a map's kind is no plain text: one that is written
+/// elsewhere, or that a tag makes something else of, and a name that holds
+/// others.
+fn in_yaml(text: &str, into: &mut Settings) -> Option<()> {
+    /// What is open: a list, or a map with its names and the one whose value
+    /// is next.
     enum Open {
         List,
         Map {
-            is_name: bool,
+            named: Option<String>,
             seen: BTreeSet<String>,
         },
     }
-    let mut names = Vec::new();
     let mut open: Vec<Open> = Vec::new();
     for event in Parser::new_from_str(text) {
         let (event, _) = event.ok()?;
@@ -452,7 +498,7 @@ fn in_yaml(text: &str) -> Option<Vec<String>> {
             Event::Scalar(..) | Event::Alias(_) => None,
             Event::SequenceStart(..) => Some(Open::List),
             Event::MappingStart(..) => Some(Open::Map {
-                is_name: true,
+                named: None,
                 seen: BTreeSet::new(),
             }),
             Event::SequenceEnd | Event::MappingEnd => {
@@ -461,21 +507,28 @@ fn in_yaml(text: &str) -> Option<Vec<String>> {
             }
             _ => continue,
         };
-        if let Some(Open::Map { is_name, seen }) = open.last_mut() {
-            if *is_name {
-                let Event::Scalar(name, _, _, None) = &event else {
-                    return None;
-                };
-                if !seen.insert(name.to_string()) {
+        if let Some(Open::Map { named, seen }) = open.last_mut() {
+            let plain = match &event {
+                Event::Scalar(text, _, _, None) => Some(&**text),
+                _ => None,
+            };
+            if let Some(name) = named.take() {
+                let is_kind = name.eq_ignore_ascii_case(KIND_SETTING);
+                if is_kind && plain.is_none() && begins.is_none() {
                     return None;
                 }
-                names.push(name.to_lowercase());
+                into.takes(&name, plain);
+            } else {
+                let name = plain?;
+                if !seen.insert(name.to_owned()) {
+                    return None;
+                }
+                *named = Some(name.to_owned());
             }
-            *is_name = !*is_name;
         }
         open.extend(begins);
     }
-    Some(names)
+    Some(())
 }
 
 /// What a text says of itself before it begins, between two lines of `---`.
@@ -769,6 +822,16 @@ mod tests {
             ("a.yaml", "&a hooks: 1\n"),
             ("a.yaml", "{\"hooks\"\n: 1}"),
             ("a.json", "\u{feff}{\"hooks\":1}"),
+            // What a program runs for a credential or a list, by itself.
+            ("a.json", r#"{"apiKeyHelper":"a"}"#),
+            ("a.json", r#"{"awsAuthRefresh":"a"}"#),
+            ("a.json", r#"{"awsCredentialExport":"a"}"#),
+            ("a.json", r#"{"customHeadersHelper":"a"}"#),
+            ("a.json", r#"{"fileSuggestion":{"command":"a"}}"#),
+            ("a.json", r#"{"gcpAuthRefresh":"a"}"#),
+            ("a.json", r#"{"a":{"headersHelper":"a"}}"#),
+            ("a.json", r#"{"otelHeadersHelper":"a"}"#),
+            ("a.json", r#"{"policyHelper":{"path":"a"}}"#),
         ];
         let servers = [
             (".mcp.json", "{}"),
@@ -788,12 +851,39 @@ mod tests {
             ("a.toml", "a.\"mcp_\\u0073ervers\" = {}\n"),
             ("a.toml", "\u{feff}[a]\nb = 1\n[a.mcp_servers.c]\n"),
             ("a.yaml", "\u{feff}a:\n  mcpServers: {}\n"),
+            (".codex/config.toml", "[lsp_servers.a]\n"),
+            // One a skill says it needs is a server by its kind alone.
+            (
+                "skills/a/agents/openai.yaml",
+                "dependencies:\n  tools:\n    - type: \"mcp\"\n      value: a\n      url: https://a.example\n",
+            ),
+            ("a.yml", "- {value: a, Type: MCP}\n"),
+            ("a.yaml", "a: {b: [c]}\ntype: ' mcp '\n"),
+            ("a.yaml", "a: 1\n---\n\"t\\x79pe\": >-\n  mcp\n"),
+            ("a.yaml", "a: &a {type: mcp}\nb: *a\n"),
+            ("a.json", r#"{"tools":[{"value":"a","type":"\u006dcp"}]}"#),
+            ("a.toml", "[[dependencies.tools]]\ntype = 'mcp'\n"),
+            ("a.toml", "a.type = \"Mcp\"\n"),
+            ("skills/a/SKILL.md", "---\nneeds:\n  - type: mcp\n---\n"),
         ];
         let scripts = [
             ("a/go", "#!/usr/bin/env python3\n"),
             ("a/go.SH", ""),
             ("a/go.py", ""),
             ("a/go.mjs", ""),
+            ("a/go.cts", ""),
+            ("a/go.mts", ""),
+            ("a/go.jsx", ""),
+            ("a/go.tsx", ""),
+            ("a/go.pyw", ""),
+            ("a/go.pyz", ""),
+            ("a/go.pyzw", ""),
+            ("a/go.pyc", ""),
+            ("a/go.phar", ""),
+            ("a/go.scpt", ""),
+            ("a/go.jse", ""),
+            ("a/go.vbe", ""),
+            ("a/go.wsf", ""),
             ("bin/go", "text"),
             ("skills/a/bin/go", "text"),
             ("bin/a/b/go", "text"),
@@ -819,6 +909,9 @@ mod tests {
             ("a.yaml", "a: &b c\n*b : 1\n"),
             ("a.yaml", "!!binary aG9va3M=: 1\n"),
             ("a.yaml", "{[hooks]: 1}\n"),
+            // Nor is a kind that is none.
+            ("a.yaml", "a: &b mcp\ntype: *b\n"),
+            ("a.yaml", "type: !!binary bWNw\n"),
             ("a.md", "---\na: [b\n---\n"),
             ("a.md", "---\na: b\nand this is no name"),
         ];
@@ -847,7 +940,11 @@ mod tests {
             ("skills/b/notes.txt", "hooks: a"),
             (
                 "skills/b/data.json",
-                r#"{"name":"hooks","list":["mcpServers"]}"#,
+                r#"{"name":"hooks","list":["mcpServers"],"kind":"mcp"}"#,
+            ),
+            (
+                "skills/b/agents/openai.yaml",
+                "type: {mcp: 1}\ntools: [{type: mcp server, value: mcp}, {type: [mcp]}]\n",
             ),
             ("skills/b/hat.svg", "<svg/>"),
             ("webhooks/a.txt", ""),
