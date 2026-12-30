@@ -1995,15 +1995,18 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
     if ways.is_empty() {
         // What a card asked about is no more, or none ever was.
         let why = match &line.kind {
-            LineKind::Credential { placement, .. } => Refusal {
+            // Nobody was asked, since they have none. What would fit is said,
+            // and nothing of what they have: it may be code that is told.
+            LineKind::Credential { placement, .. } if asked.is_none() => Refusal {
                 message: format!(
-                    "No credential here may be sent there as {placement}. Under Credentials in \
-                     Settings, add one that may, or enter or connect yours again."
+                    "{} It needs one that is sent as {placement}. Under Credentials in \
+                     Settings, add one, or enter or connect yours again.",
+                    NO_CREDENTIAL.message
                 )
                 .into(),
                 ..NO_CREDENTIAL
             },
-            LineKind::Secret { .. } => NO_CREDENTIAL,
+            LineKind::Credential { .. } | LineKind::Secret { .. } => NO_CREDENTIAL,
             _ => ANOTHER,
         };
         return Err(why.into());

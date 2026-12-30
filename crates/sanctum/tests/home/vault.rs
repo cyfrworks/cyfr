@@ -281,7 +281,7 @@ async fn a_credential_fits_only_what_has_it_where_it_is_bound_to_go() {
     };
     assert_eq!(why.reason.as_str(), "no_credential_fits");
     // Its person is told what is needed, and where they add it.
-    for said in ["sent there as x-note: {}", "Credentials in Settings"] {
+    for said in ["sent as x-note: {}", "Credentials in Settings"] {
         assert!(why.message.contains(said), "{}", why.message);
     }
 }

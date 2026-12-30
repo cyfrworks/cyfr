@@ -38,7 +38,9 @@ async function forgets({ session }) {
   assert.equal(more.length, 0);
   await session.call("system.forget", { answer });
 }
+/** What a run is told once the credential its card named is not its person's to use any more, and what one is told whose person has none that fits. */
 const NONE = "No credential here fits this request.";
+const NEEDS = `${NONE} It needs one that is sent as authorization: Bearer {}. Under Credentials in Settings, add one, or enter or connect yours again.`;
 /** What a run is told of a use past a cap, which is nobody's no. The reagent passes on what was said and not of what kind it is. */
 const USED_UP = "This was used as often as its owner allows in a day.";
 /** One use more of `runner`'s, and again, is refused for the cap, asks nobody, sends nothing and counts nothing. */
@@ -135,11 +137,11 @@ try {
   // What she always allowed ended with the share it was of.
   await ana.runs("allow_always");
   assert.deepEqual(called(), ["other"]);
-  assert.equal((await bea.runs()).why, NONE);
+  assert.equal((await bea.runs()).why, NEEDS);
   assert.equal(await refusedFor(() => admin.call("share.audience", { share: narrow, audience: { person: beaId } })), "confirmation_required");
   await admin.confirmed("share.audience", { share: narrow, audience: { person: beaId } });
   assert.deepEqual([await offers(ana), await offers(bea)], [[], [narrow]]);
-  assert.equal((await ana.runs()).why, NONE);
+  assert.equal((await ana.runs()).why, NEEDS);
   await bea.runs("allow_always");
   assert.deepEqual(called(), ["other"]);
   step("audience: shared with those of a thread it is theirs alone, and moved to one person it is out of everyone else's reach, whatever they always allowed");
@@ -150,7 +152,7 @@ try {
   await ana.runs();
   assert.deepEqual(called(), ["other"]);
   await ana.session.call("shared_thread.remove", { thread, person: anaId });
-  assert.deepEqual([await offers(ana), (await ana.runs()).why, called()], [[], NONE, []]);
+  assert.deepEqual([await offers(ana), (await ana.runs()).why, called()], [[], NEEDS, []]);
   step("seat: whoever leaves the thread it is shared with uses it no more");
 
   // revoked, while a card that names it waits
