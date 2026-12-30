@@ -11,10 +11,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use arca::Lane;
-use opus::PROGRAMS_CHANGED;
 use opus::testkit::programs::brain::FakeBrain;
+use opus::{BrainStart, PROGRAMS_CHANGED};
 
-use super::brain::{going_on, hears, saying, starting, thinker};
+use super::brain::{going_on, hears, saying, starting, thinker, thread};
 use super::*;
 
 /// What `work` comes to, unless it waits more than `waits` times: it is let
@@ -155,12 +155,23 @@ async fn a_brain_a_stopped_turn_asked_for_is_not_open() {
 /// all the same.
 #[tokio::test]
 async fn what_was_let_go_of_counts_for_nothing() {
+    const MOST: u8 = 16;
     let home = Home::with_each().await;
-    for n in 1..=16 {
-        drop(home.thinks(&home.turn(n, 1), starting()).await.unwrap());
+    let thinks = async |n| {
+        let start = BrainStart {
+            thread: thread(n),
+            ..starting()
+        };
+        home.thinks(&home.turn(n, 1), start).await.unwrap()
+    };
+    let mut open = Vec::new();
+    for n in 1..=MOST {
+        open.push(thinks(n).await);
     }
-    assert_eq!(home.sessions_open().await, 16, "as many as it may have");
-    home.thinks(&home.turn(17, 1), starting()).await.unwrap();
+    drop(open);
+    assert_eq!(home.sessions_open().await, usize::from(MOST));
+    let _next = thinks(MOST + 1).await;
+    assert_eq!(home.sessions_open().await, 1, "the others are over");
 }
 
 #[tokio::test]

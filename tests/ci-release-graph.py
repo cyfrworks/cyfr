@@ -270,6 +270,9 @@ IS_PUSHED = {
     "run": 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\nmkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\n'}
 BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "LOADED": LOADED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$LOADED"'}
 
+NAMESAKES = {"if": IS_LOCUS, "env": {"LOADED": LOADED},
+             "run": 'python3 tests/locus-backends-image/kept_home.py --namesakes "$LOADED"'}
+
 
 def artifact_up(name, path):
     return {"uses": "actions/upload-artifact", "with": {
@@ -350,7 +353,7 @@ JOBS = {
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
-        SCAN, IS_PUSHED, BOOTS, HAND_ON,
+        SCAN, IS_PUSHED, BOOTS, NAMESAKES, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
@@ -2589,6 +2592,8 @@ MUTANTS = [
     ("an APT_REFRESH step after the build", move_step("images", KEY, None)),
     ("an exit before the APT_REFRESH key", replace_in_step("images", KEY, "apt_key=", "exit 0\napt_key=")),
     ("the APT_REFRESH key overwritten after it", replace_in_step("images", KEY, '"$GITHUB_OUTPUT"', '"$GITHUB_OUTPUT"\necho "key=2026-01-01" >> "$GITHUB_OUTPUT"')),
+    ("whose programs run in Locus unproved", remove_step("images", "kept_home.py")),
+    ("whose programs run in Locus proved on arm64 alone", put_on("images", "kept_home.py", if_=IS_LOCUS + " && matrix.arch == 'arm64'")),
     # The hosting machine's image.
     ("the hosting machine's image beside the home's", needs_dropped("hosting", "images")),
     ("the hosting machine's image on the home's of another release",

@@ -24,6 +24,9 @@ requests signed as CYFR signs them (harness.py):
   is on the PATH of their others and of no one else's: another person's
   program has a /work of its own, empty of it, under another uid, and finds
   neither the person's home nor their disk.
+- A `node` of the person's own runs in place of the image's, and a
+  `cyfr-stub` of theirs never in place of CYFR's; `--namesakes` proves this
+  alone, on an image of either architecture.
 - No session reaches the kept homes' root: on what the kernel holds (the
   session's own mount table), the kept volume is in its space only as its
   own home, at that home's path, and its disk's work folder, at /work;
@@ -53,7 +56,7 @@ requests signed as CYFR signs them (harness.py):
   resize reaches the process, the person's typed line (ending in a carriage
   return) reaches the command, and the session ends with it.
 
-Prerequisites: harness.py's. Usage: tests/locus-backends-image/kept_home.py IMAGE
+Prerequisites: harness.py's. Usage: tests/locus-backends-image/kept_home.py [--namesakes] IMAGE
 """
 
 import json
@@ -82,6 +85,8 @@ OWN, APART = (f"mcp_kept-{name}" for name in ("own", "apart"))
 # A profile as Chrome keeps one: its cookies and its storage, in the home's folder.
 PROFILE = ('mkdir -p "$HOME/profile/Default/Local Storage" && echo {name}-cookie > "$HOME/profile/Default/Cookies" '
            '&& echo {name}-store > "$HOME/profile/Default/Local Storage/leveldb" && echo done')
+# A row whose home holds programs of the person's own by the names of the image's.
+NAMESAKES = "mcp_kept-namesakes"
 CAP = 8 * 1024 * 1024
 # What the measure may let through past the cap: what ten seconds write.
 MEASURE_S = 10
@@ -136,11 +141,27 @@ def whoami(c, owner, program="probe", key="mcp", home_id=None):
     return json.loads(result["content"][0]["text"])
 
 
+def namesakes(c):
+    """A person's own `node` runs in place of the image's, and their own `cyfr-stub` never in place of CYFR's."""
+    # The session's own program is the image's node, and runs before there is another.
+    ran = sh(c, OWNER, 'mkdir -p "$HOME/.local/bin" && cd "$HOME/.local/bin" && for t in node cyfr-stub; do '
+                       'printf "#!/bin/sh\\necho own-$t\\n" > $t && chmod 0755 $t || exit 1; done; '
+                       'node; command -v node; cyfr-stub --socket none </dev/null && command -v cyfr-stub',
+             key="namesakes", home_id=NAMESAKES)
+    expect(ran["stdout"] == f"own-node\n{home_of(OWNER, NAMESAKES)}/.local/bin/node\n/opt/cyfr/bin/cyfr-stub\n",
+           "a kept program finds and runs the person's own node, and CYFR's cyfr-stub though they have one too", ran)
+    c.close(OWNER, c.mcp(OWNER, "probe", key="namesakes", home_id=NAMESAKES).session)
+
+
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: kept_home.py IMAGE")
+    args = sys.argv[1:]
+    only_namesakes = args[:1] == ["--namesakes"]
+    if only_namesakes:
+        args = args[1:]
+    if len(args) != 1:
+        sys.exit("usage: kept_home.py [--namesakes] IMAGE")
     require_docker()
-    stack = Stack("locus-backends-kept-home", sys.argv[1])
+    stack = Stack("locus-backends-kept-home", args[0])
     try:
         stack.up()
         c = stack.controller()
@@ -149,6 +170,9 @@ def main():
         expect(status == 200, "an owner of three kept programs is synced", answer)
         status, answer, _ = c.sync(NEIGHBOUR, NEIGHBOUR_PROGRAMS)
         expect(status == 200, "a neighbour with a scratch program and a kept one is synced", answer)
+        if only_namesakes:
+            namesakes(c)
+            return
         pool = c.hello()[1]["pool"]
 
         # ————— a home of its own, on the person's disk, under its uid —————
@@ -246,6 +270,9 @@ def main():
         expect(owned.stdout == f"{a['uid']} 700\n{a['uid']} 700\n0 700\n0 600\n",
                "the disk and its work folder are the person's uid's, 0700; the records' folder and the person's "
                "record are the keeper's alone", owned.stdout + owned.stderr)
+
+        # ————— what a person has by the name of one of the image's —————
+        namesakes(c)
 
         # ————— two rows of one program: nothing crosses their homes —————
         own = whoami(c, OWNER, key="own", home_id=OWN)
@@ -362,7 +389,7 @@ def main():
                [survivor, kept])
 
         # ————— a disk with no row keeps /work and its uid through the sweeps and a restart —————
-        for row in [SHARED, OWN, APART, CAPPED, SIGNED]:
+        for row in [SHARED, OWN, APART, NAMESAKES, CAPPED, SIGNED]:
             status, retired, _ = c.home(OWNER["athanor"], row, "retire")
             expect((status, retired["state"]) == (200, "absent"), f"{row}'s home is retired", retired)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once every row is retired")

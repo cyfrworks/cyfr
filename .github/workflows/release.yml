@@ -241,6 +241,12 @@ jobs:
           LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
         run: scripts/ci/image-boots.sh "$IMAGE" "$LOADED"
 
+      - name: A person's own node runs in Locus, and never a cyfr-stub of theirs
+        if: matrix.image == 'cyfr-locus'
+        env:
+          LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
+        run: python3 tests/locus-backends-image/kept_home.py --namesakes "$LOADED"
+
       - &image-digest
         name: Upload the digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

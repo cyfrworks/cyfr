@@ -6,8 +6,9 @@ name: Locus image on arm64
 # The Locus image built and proved natively on arm64 in a pull request that
 # changes what the image carries: Dockerfile.locus and the archive key's
 # guard its upgrade layer runs (scripts/apt-key.sh), the keeper and the
-# drivers it builds (apps/locus/keeper), the check that it boots
-# (scripts/ci/image-boots.sh) and this build's own definition. suites.yml builds and proves the
+# drivers it builds (apps/locus/keeper), the checks that it boots
+# (scripts/ci/image-boots.sh) and whose programs run in it
+# (tests/locus-backends-image/kept_home.py) and this build's own definition. suites.yml builds and proves the
 # image on amd64, and release.yml again on both architectures before it
 # publishes; this job publishes nothing and writes no cache.
 
@@ -18,6 +19,7 @@ on:
       - 'scripts/apt-key.sh'
       - 'apps/locus/keeper/**'
       - 'scripts/ci/image-boots.sh'
+      - 'tests/locus-backends-image/kept_home.py'
       - '.github/actions/image-build/**'
       - '.github/workflows/locus-arm64.yml'
 
@@ -46,6 +48,8 @@ jobs:
           write: 'false'
       - name: The image boots
         run: scripts/ci/image-boots.sh cyfr-locus cyfr-locus:ci
+      - name: A person's own node runs, and never a cyfr-stub of theirs
+        run: python3 tests/locus-backends-image/kept_home.py --namesakes cyfr-locus:ci
       # What the image holds on arm64, and the last release's image beside
       # it when the registry answers: read only, nothing is pushed.
       - name: What the image holds
