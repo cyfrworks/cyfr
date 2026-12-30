@@ -27,7 +27,8 @@ use zeroize::Zeroizing;
 
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
-    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_DOWNLOAD_BYTES, Payload, Refused, Reply,
+    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_DOWNLOAD_BYTES, PageName, Payload,
+    Refused, Reply,
 };
 use crate::catalog::Catalog;
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -218,6 +219,8 @@ struct Enrolled {
     /// Counts the home's sessions here.
     epoch: u64,
     draft: Option<String>,
+    /// The page of the application its person is on, as it last said.
+    page: Option<PageName>,
     errands: BTreeMap<u64, (Errands, Call)>,
     held: BTreeMap<CardId, Held>,
 }
@@ -445,6 +448,7 @@ impl Homes {
             session: None,
             epoch: 0,
             draft: None,
+            page: None,
             errands: BTreeMap::new(),
             held: BTreeMap::new(),
         });
@@ -1434,8 +1438,10 @@ impl Homes {
         if let (Some(at), Some(state)) = (at, state) {
             let enrolled = &self.homes[at];
             let says = says(enrolled, state);
-            realm.told[0] = realm.bridge.home(&says, None).json;
-            let first = realm.bridge.home(&says, enrolled.draft.as_deref());
+            realm.told[0] = realm.bridge.home(&says, None, None).json;
+            let first = realm
+                .bridge
+                .home(&says, enrolled.draft.as_deref(), enrolled.page);
             realm.says([first], &mut acts);
         }
         self.tell(&mut acts);
@@ -1510,6 +1516,10 @@ impl Homes {
             }
             FromApp::Draft(draft) => {
                 self.homes[at].draft = Some(draft.0);
+                Vec::new()
+            }
+            FromApp::Page(page) => {
+                self.homes[at].page = Some(page);
                 Vec::new()
             }
             FromApp::Host { id, act } => {
@@ -1716,7 +1726,7 @@ impl Homes {
         if !realm.listens {
             return;
         }
-        let home = realm.bridge.home(&says(enrolled, state), None);
+        let home = realm.bridge.home(&says(enrolled, state), None, None);
         for (told, payload) in [home, asking].into_iter().enumerate() {
             if realm.told[told] != payload.json {
                 realm.told[told].clone_from(&payload.json);

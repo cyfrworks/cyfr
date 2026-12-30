@@ -38,6 +38,8 @@ export interface Card {
   sentence?: string;
   facts: Fact[];
   verdicts: Verdict[];
+  /** Until when it may be answered, in milliseconds since 1970. */
+  deadline?: number;
   /** What it was answered with, once it was. */
   verdict?: Verdict;
   /** What the account's pages sign, with `sign` among the verdicts. */
@@ -258,7 +260,7 @@ const CHANGED = "Something changed since you signed, so nothing was done. This s
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, signing, line, payload } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -268,6 +270,7 @@ export function readCard(value: unknown): Card | undefined {
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
     [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
+    (deadline === undefined || Number.isSafeInteger(deadline)) &&
     Array.isArray(offered) &&
     offered.every((verdict) => may.includes(verdict)) &&
     // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done.
@@ -293,6 +296,8 @@ export interface Answers {
 
 export class SystemLayer {
   readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-sentence" });
+  /** What the kernel says of itself while a card is asked: not the card's words, and none of an answer's. */
+  readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
@@ -399,6 +404,7 @@ export class SystemLayer {
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,
       el("div", { class: "answers" }, ...buttons),
+      this.notice,
     ];
     // A card longer than its window is read from its beginning.
     this.#show(0);

@@ -785,6 +785,10 @@ figure { margin: var(--space-2) 0 0; }
 .row-meta { font-size: 13px; }
 .row .acts { margin-inline-start: auto; font-size: 13px; }
 .row button { min-height: 32px; }
+/* What goes with a row and has more to say than fits beside it. */
+.row-below, .row-below > [role="group"] { display: grid; gap: var(--space-2); }
+.row-below { flex: 1 0 100%; font-size: 13px; }
+.row-below .acts { margin-inline-start: 0; }
 .metadata, .setting-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .metadata-detail { flex-basis: 100%; }
 .numeric, .num { font-variant-numeric: tabular-nums; }
@@ -852,15 +856,19 @@ select + .filled { margin-block-start: var(--space-2); }
 .filled-row { display: flex; flex-wrap: wrap; gap: var(--space-2); width: 100%; }
 .filled-row :is(input, textarea), .filled-row > .picker { flex: 1 1 8rem; min-width: 0; }
 .filled-row > p { flex-basis: 100%; margin: 0; }
+.row-trouble { margin: 0; color: var(--status-bad); }
+.row-trouble:empty { display: none; }
 .filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
+.picker .unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }
 .new-thread { margin-block: var(--space-2) 0; }
 .new-thread > summary { width: 100%; background: var(--surface-raised); }
 .new-thread > summary::after { margin-inline-start: auto; }
 .new-thread .form-panel { padding: var(--space-2); }
 .new-thread :is(select, input, button) { width: 100%; }
+.new-thread .chosen button { width: auto; }
 .manage > summary.icon { justify-content: center; width: var(--control-height); padding: 0; }
 .manage > summary.icon::after { content: none; }
 .page-actions .form-panel, .manage .form-panel {

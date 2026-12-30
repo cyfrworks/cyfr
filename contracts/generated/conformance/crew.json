@@ -315,6 +315,7 @@
                 "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               }
             },
+            "in_use": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "release": 9007199254740991,
             "retired": true,
@@ -356,6 +357,7 @@
                 "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               }
             },
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             9007199254740991,
             true,
@@ -1051,6 +1053,59 @@
           },
           "expect": "refused",
           "why": "brain program a text"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "in_use left out"
+        },
+        {
+          "args": {
+            "in_use": null,
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "in_use null"
+        },
+        {
+          "args": {
+            "in_use": "",
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "in_use empty"
+        },
+        {
+          "args": {
+            "in_use": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "in_use one character past its most"
+        },
+        {
+          "args": {
+            "in_use": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "in_use at its most"
+        },
+        {
+          "args": {
+            "in_use": 1,
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "in_use a number"
         },
         {
           "args": {

@@ -89,6 +89,41 @@ pub enum Saved {
     },
 }
 
+/// The application's pages, each by its name. A host holds the one its
+/// person is on, and never anything of what the page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageName {
+    Thread,
+    Entries,
+    Automation,
+    Files,
+    Settings,
+}
+
+impl PageName {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Thread => "thread",
+            Self::Entries => "entries",
+            Self::Automation => "automation",
+            Self::Files => "files",
+            Self::Settings => "settings",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Thread,
+            Self::Entries,
+            Self::Automation,
+            Self::Files,
+            Self::Settings,
+        ]
+        .into_iter()
+        .find(|it| it.name() == name)
+    }
+}
+
 /// What the application asks of the host itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAct {
@@ -127,6 +162,8 @@ pub enum FromApp {
         id: u64,
     },
     Draft(Text),
+    /// Which of its pages its person is on.
+    Page(PageName),
     Host {
         id: u64,
         act: HostAct,
@@ -312,8 +349,15 @@ impl Bridge {
         }
     }
 
-    /// What the realm's home is now, whenever anything of it changes.
-    pub fn home(&self, home: &HomeSays<'_>, draft: Option<&str>) -> Payload {
+    /// What the realm's home is now, whenever anything of it changes. The
+    /// first word alone carries what the host held for the application: a
+    /// draft, and the page its person was on.
+    pub fn home(
+        &self,
+        home: &HomeSays<'_>,
+        draft: Option<&str>,
+        page: Option<PageName>,
+    ) -> Payload {
         let mut said = json!({"t": "home", "home": {
             "origin": home.origin,
             "name": home.name,
@@ -323,6 +367,9 @@ impl Bridge {
         }});
         if let Some(draft) = draft {
             said["draft"] = draft.into();
+        }
+        if let Some(page) = page {
+            said["page"] = page.name().into();
         }
         Payload {
             json: said.to_string(),
@@ -441,6 +488,7 @@ impl Bridge {
                 return Err(Refused::Message(Fault::TooLarge));
             }
             Message::Draft { draft } => return Ok(Some(FromApp::Draft(Text(draft.clone())))),
+            Message::Page { page } => return Ok(Some(FromApp::Page(*page))),
             Message::Op { id, call } => (*id, Request::Call, call.args.as_str().len()),
             Message::Sub { id, reading } => (*id, Request::Stream, reading.args.as_str().len()),
             Message::Asset { id, .. } | Message::Host { id, .. } => (*id, Request::Waits, 0),
@@ -505,7 +553,8 @@ impl Bridge {
             Message::Unsub { .. }
             | Message::Credit { .. }
             | Message::Cancel { .. }
-            | Message::Draft { .. } => Err(Refused::Message(Fault::Malformed)),
+            | Message::Draft { .. }
+            | Message::Page { .. } => Err(Refused::Message(Fault::Malformed)),
         }
     }
 }
@@ -565,6 +614,9 @@ enum Message {
     },
     Draft {
         draft: String,
+    },
+    Page {
+        page: PageName,
     },
     Host {
         id: u64,
@@ -655,6 +707,12 @@ impl Message {
                 only(&["t", "draft"], &[])?;
                 Self::Draft {
                     draft: fields.need("draft", Value::as_text)?.to_owned(),
+                }
+            }
+            "page" => {
+                only(&["t", "page"], &[])?;
+                Self::Page {
+                    page: fields.need("page", |it| PageName::parse(it.as_text()?))?,
                 }
             }
             "host" => {

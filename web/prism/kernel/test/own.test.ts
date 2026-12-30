@@ -50,7 +50,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, new Guard(() => performance.now()));
+  const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {});
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */

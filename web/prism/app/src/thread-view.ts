@@ -16,12 +16,14 @@ import { type View, button, copyButton, el, floating, icon, sure } from "./dom.t
 import { aquaFace, brew, symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/thread.ts";
+import { Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
-import { type Ground, bytes, facts, row, when } from "./parts.ts";
+import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
 import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import type { Answers } from "./threads.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { UNANSWERED } from "./unanswered.ts";
+import { titled as asTitled } from "../../shared/src/names.ts";
 
 /** The most files a message carries. */
 const FILES = 2;
@@ -536,7 +538,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     panes,
   );
   function rename(title: string): void {
-    titled = title;
+    titled = asTitled(title);
     head();
   }
 
@@ -582,10 +584,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     adopt: (of) => thread.adopt(of),
     relist({ listed, title, with: other, kind: which }, now) {
       // One that was opened by its address is called by its title once it is read.
-      if (listed && !kept.listed) titled = listed.title;
+      if (listed && !kept.listed) titled = asTitled(listed.title);
       if (listed) kept.listed = listed;
       if (which !== undefined) {
-        titled = title;
+        titled = asTitled(title);
         Object.assign(kept, { with: other, kind: which });
       }
       head();
@@ -621,6 +623,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   };
 }
 
+const AWAY = new Refused({ class: "unavailable", reason: "out_of_reach", message: "Your CYFR is out of reach.", stage: "surface" });
+
 /** How a thread is kept: its name, whether it is put away, and who sits in it. */
 function manage(ground: Ground, kept: Kept, thread: string, title: string, presence: HTMLElement, live: boolean) {
   const { kernel, people } = ground;
@@ -652,38 +656,82 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   people.says(presence, whoSits);
   let reading = 0;
   const seatStatus = el("p", { class: "quiet", role: "status" });
-  async function read(): Promise<void> {
-    if (!live) return;
+  const again = button("Try again", () => read(), { hidden: "" });
+  /** Whether it is two people's, by what is known now: one that was opened by its address says so only once the list of threads was read. */
+  const isPair = () => kept.with !== undefined || kept.kind === "pair";
+  /** Each who sits here, and the way to end their seat, which two people's thread has not: it stays theirs. */
+  function drawSeats(): void {
+    seats.replaceChildren(
+      ...seated.map((person) => {
+        const isMe = person === people.me?.person;
+        const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : (read(), kept.changed({}))));
+        const who = el("span", {});
+        people.says(who, () => void (who.textContent = people.name(person)));
+        return row(who, "", !isPair() && sure(isMe ? "Leave" : "Remove", leaves));
+      }),
+    );
+  }
+  /** Reads who sits here. It fails where that is not read whole, or where another reading or the loss of the home overtook it. */
+  async function reads(): Promise<void> {
+    if (!live) throw AWAY;
     const mine = ++reading;
+    again.hidden = true;
     const here: string[] = [];
     seatStatus.textContent = "Reading seats…";
     try {
       for (let more = true; more; ) {
         const after = here.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
-        if (mine !== reading) return;
+        if (mine !== reading) throw AWAY;
         here.push(...page.people);
         more = page.more && page.people.length > 0;
       }
       seated = here;
       presence.hidden = false;
-      seats.replaceChildren(
-        ...seated.map((person) => {
-          const isMe = person === people.me?.person;
-          const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : (void read(), kept.changed({}))));
-          const who = el("span", {});
-          people.says(who, () => void (who.textContent = people.name(person)));
-          return row(who, "", sure(isMe ? "Leave" : "Remove", leaves));
-        }),
-      );
+      drawSeats();
       whoSits();
       seatStatus.textContent = "";
     } catch (error) {
-      if (mine === reading) seatStatus.textContent = why(error, "Seats could not be read.");
+      if (mine === reading) {
+        seatStatus.textContent = why(error, "Seats could not be read.");
+        again.hidden = false;
+      }
+      throw error;
     }
   }
-  const person = el("input", { "aria-label": "Who to seat, by their id here", placeholder: "usr_…" });
-  const add = button("Add someone", () => person.value.trim() !== "" && does(() => kernel.call("shared_thread.add", { thread, person: person.value.trim() }), () => (void read(), kept.changed({}), void (person.value = ""))));
+  /** Reads who sits here, and, where someone may be added, who else is here with it: nobody is chosen before both are whole. */
+  function read(): void {
+    if (isPair() || !folded.open) return void reads().catch(() => {});
+    void others.again(async () => {
+      const [left] = await Promise.all([people.others(() => seated), reads()]);
+      return left;
+    });
+  }
+  const others = new Choices("Nobody is left to add.", { ofPeople: true });
+  const seat = picker("Who to add", others);
+  const add = button("Add someone", () => {
+    // Nobody is seated beside two people. The list may have said that it is theirs since this was drawn.
+    if (isPair()) return shows();
+    const person = seat.read();
+    if (person === undefined) return void (trouble.textContent = seat.wants() ?? "Choose who to add first.");
+    return does(() => kernel.call("shared_thread.add", { thread, person }), () => (read(), kept.changed({}), seat.clear()));
+  });
+  others.watch(() => void (add.disabled = others.state !== "whole"));
+  add.disabled = true;
+  const stands = el("p", { class: "quiet" });
+  const [retry, adding] = [el("div", { class: "filling" }), el("div", { class: "filling" })];
+  /** What it was last shown as: two people's, or a group's. */
+  let shownAs: boolean | undefined;
+  /** Shows what can be done with who sits here, by what is known of it now. What does not change is left as it is, with a press that waits for its second. */
+  function shows(): void {
+    if (shownAs === isPair()) return;
+    shownAs = isPair();
+    stands.textContent = shownAs ? "This thread is between the two of you, and stays so. Either of you can rename it." : "Anyone seated here can rename the thread, add someone, or remove a seat.";
+    // In a group the list of who can be added has the seats read again with it.
+    retry.replaceChildren(...(shownAs ? [again] : []));
+    adding.replaceChildren(...(shownAs ? [] : [el("label", {}, el("span", {}, "Who to add"), seat.element), el("div", { class: "acts" }, add)]));
+    drawSeats();
+  }
   const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
   const called = shared ? "People and settings" : "Thread settings";
   const folded = floating(el(
@@ -694,19 +742,20 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       el("label", {}, el("span", {}, "Thread title"), name),
       el("div", { class: "acts" }, rename, putAway),
       ...(shared ? [
-        el("p", { class: "quiet" }, "Anyone seated here can rename the thread, add someone, or remove a seat."),
-        seatStatus,
+        stands,
+        seatStatus, retry,
         seats,
-        el("label", {}, el("span", {}, "Person ID"), person),
-        el("div", { class: "acts" }, add),
+        adding,
         el("div", { class: "acts" }, listens(true), listens(false)),
       ] : []),
       trouble, feedback,
     ),
   ));
   if (shared) {
-    void read();
-    folded.addEventListener("toggle", () => folded.open && void read());
+    shows();
+    read();
+    people.says(folded, () => void ((folded.open || others.state === "whole") && others.anew()));
+    folded.addEventListener("toggle", () => folded.open && read());
   }
   return {
     element: folded,
@@ -718,13 +767,15 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       archived = kept.listed?.archived === true;
       putAway.textContent = archived ? "Bring back" : "Put away";
       whoSits();
+      if (shared) shows();
     },
     reach(reached: boolean, restarted: boolean): void {
       if (!shared || (live === reached && !restarted)) return;
       live = reached;
       reading++;
-      if (live) void read();
-      else seatStatus.textContent = "Seats are out of reach.";
+      if (live) return read();
+      seatStatus.textContent = "Seats are out of reach.";
+      others.lost(AWAY.message);
     },
   };
 }

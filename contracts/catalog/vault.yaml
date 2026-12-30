@@ -348,6 +348,9 @@ $defs:
   Returns: { type: string, enum: [browser, native] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
+  # Whether others can be let use it by a share: as it is, or once it names a
+  # path below the root.
+  Shareable: { type: string, enum: [now, narrowed] }
   # An entry in a list: where it goes by its hosts and its place in a request.
   Listed:
     type: object
@@ -368,6 +371,8 @@ $defs:
       disclosable: { type: boolean }
       default: { type: boolean }
       state: { $ref: "#/$defs/EntryState" }
+      # None for one that is not shared, whatever it names.
+      shareable: { $ref: "#/$defs/Shareable" }
   Entry:
     type: object
     additionalProperties: false

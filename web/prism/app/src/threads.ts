@@ -8,15 +8,23 @@
 import { button, el, floating } from "./dom.ts";
 import type { Thread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
-import { type Choice, type Ground, asRead } from "./parts.ts";
+import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
+import { type Choice, begun, sharedThreads, titled, told, untitled } from "../../shared/src/names.ts";
 
 const DAY_MS = 86_400_000;
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
 /** A shared thread as the list has it: what someone titled it, if anyone did, and of a pair who the other one is. The two are never one field. */
 export type Shared = { title?: string; with?: string; kind?: "group" | "pair"; others?: string[]; seated?: number };
+/** A title as a thread has it here, where anything of it can be seen. */
+const named = (title: string | undefined): { title?: string } => {
+  const seen = titled(title);
+  return seen === undefined ? {} : { title: seen };
+};
+/** One of the person's own, by its title as it is shown. */
+const shownAs = (thread: Thread): Thread => ({ ...thread, title: titled(thread.title) ?? "" });
 /** The name right after `thread`'s, whether or not a thread has it: what was made before that begins with this one. */
 function after(thread: string): string {
   const digits = [...thread];
@@ -28,29 +36,20 @@ function after(thread: string): string {
   }
   return digits.join("");
 }
-const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
-/** Every shared thread the person sits in, as the home has it: the list of them and whoever chooses among them read this. */
-async function shared({ kernel }: Ground, archived = false): Promise<Map<string, Shared>> {
+/** Every shared thread the person sits in, as the home has it: those put away, those that are not, or all where neither is said. The list of them and whoever chooses among them read this. */
+async function shared({ kernel }: Ground, archived?: boolean): Promise<Map<string, Shared>> {
   const sits = new Map<string, Shared>();
   for (let after: string | undefined, more = true; more; ) {
     const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
     for (const { thread, title, others, seated, ...how } of page.threads) {
       const other = how.kind === "pair" ? others[0] : undefined;
-      if (how.archived === archived) sits.set(thread, { kind: how.kind, others, seated, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
+      if (archived === undefined || how.archived === archived) sits.set(thread, { kind: how.kind, others, seated, ...named(title), ...(other !== undefined && { with: other }) });
     }
     after = page.threads.at(-1)?.thread;
     more = page.more && after !== undefined;
   }
   return sits;
-}
-
-/** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
-const begun = (id: string) => new Date(parseInt(id.slice(id.indexOf("_") + 1).replaceAll("-", "").slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
-
-/** Adds what `more` says to each of `these` that reads as another does. */
-function told<One extends { words: string }>(these: One[], more: (one: One) => string): void {
-  for (const one of these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1)) one.words += more(one);
 }
 
 /** Who else sits in `thread` to choose among, by what each is called as that is asked. */
@@ -62,7 +61,9 @@ export async function seated({ kernel, people }: Ground, thread: string): Promis
     after = page.people.at(-1);
     more = page.more && after !== undefined;
   }
-  return () => found.map((person) => [person, people.name(person)]);
+  // Whoever came in since is told from one who left: each is here, or is no choice. Where who is here cannot be read, nobody is taken for gone.
+  if (!found.every((person) => people.has(person))) await people.others();
+  return () => found.filter((person) => people.has(person)).map((person) => [person, people.name(person)]);
 }
 
 /** The threads of a person's own to choose among, the newest first, and which of them is with whom of the crew. A Daily one is of its day alone, and what goes on is said in none. */
@@ -71,7 +72,8 @@ export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
   for (let before: string | undefined, more = true; more; more = before !== undefined) {
     const { threads: page } = await kernel.call("thread.list", before ? { before } : {});
     for (const { id, kind, title, member } of page.threads) {
-      if (kind !== "daily") found.push({ thread: id, words: member ? `${title}, with ${member}` : title });
+      const called = titled(title) ?? "No title";
+      if (kind !== "daily") found.push({ thread: id, words: member ? `${called}, with ${member}` : called });
     }
     before = page.next;
   }
@@ -79,19 +81,10 @@ export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
   return found.map(({ thread, words }) => [thread, words]);
 }
 
-/** The shared threads to choose among, by what each is called as that is asked: by its title, and two people's with whom. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
-export async function sharedChoices(ground: Ground): Promise<() => Choice[]> {
-  const { people } = ground;
-  const sits = [...(await shared(ground))];
-  return () => {
-    const threads = sits.map(([thread, { title, with: other, others = [], seated = 1 }]) => {
-      const seat = other === undefined ? undefined : people.name(other);
-      return { thread, some: people.among(others, seated - 1), words: title === undefined ? (seat ?? unnamed(thread)) : seat === undefined ? title : `${title}, with ${seat}` };
-    });
-    told(threads, ({ some }) => (some === undefined ? "" : `, with ${some}`));
-    told(threads, ({ thread }) => `, begun ${begun(thread)}`);
-    return threads.map(({ thread, words }) => [thread, words]);
-  };
+/** The shared threads to choose among, and those put away too where `all` are wanted, by what each is called as that is asked. */
+export async function sharedChoices(ground: Ground, all = false): Promise<() => Choice[]> {
+  const threads = [...(await shared(ground, all ? undefined : false))].map(([thread, sits]) => ({ thread, ...sits }));
+  return () => sharedThreads(threads, (person) => ground.people.name(person));
 }
 
 export class Threads {
@@ -178,7 +171,7 @@ export class Threads {
     for (const away of [archived, !archived]) {
       const { threads } = await this.#ground.kernel.call("thread.list", { ...(away ? { archived: true } : {}), before: after(thread) });
       const now = threads.threads.find(({ id }) => id === thread);
-      if (now) return now;
+      if (now) return shownAs(now);
     }
   }
 
@@ -207,7 +200,8 @@ export class Threads {
       if (reading !== this.#reading) return;
       this.#shared = sits;
       this.#names();
-      this.#own = on ? [...this.#own, ...threads.threads] : threads.threads;
+      const read = threads.threads.map(shownAs);
+      this.#own = on ? [...this.#own, ...read] : read;
       this.#next = threads.next;
       if (reading <= this.#openedAt) this.#keepOpened();
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
@@ -238,7 +232,10 @@ export class Threads {
   change(thread: string, { title, gone }: { title?: string; gone?: true }): void {
     if (gone) this.#shared.delete(thread);
     const shared = this.#shared.get(thread);
-    if (shared && title !== undefined) this.#shared.set(thread, { ...shared, title });
+    if (shared && title !== undefined) {
+      const { title: _, ...sits } = shared;
+      this.#shared.set(thread, { ...sits, ...named(title) });
+    }
     void this.read();
   }
 
@@ -268,7 +265,7 @@ export class Threads {
     // A group says who else sits there, so that two of one title are told apart.
     const shared = (id: string, { title, with: other, others = [], seated = 1 }: Shared) => {
       const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
-      return open(title ?? seat ?? unnamed(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
+      return open(title ?? seat ?? untitled(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
     };
     const daily = open("Today", { page: "thread" }, "today");
     const today = this.today;
@@ -278,8 +275,8 @@ export class Threads {
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
     const more = this.#next !== undefined && button("Older", () => this.read(true), { class: "thread-history" });
     const groups = [
-      group("Your threads", of("workspace").map(({ id, title }) => open(title, { page: "thread", thread: id }, "threads"))),
-      group("With your crew", of("crew").map(({ id, title, member }) => open(member ? `${title} (${member})` : title, { page: "thread", thread: id }, "threads"))),
+      group("Your threads", of("workspace").map(({ id, title }) => open(title || "No title", { page: "thread", thread: id }, "threads"))),
+      group("With your crew", of("crew").map(({ id, title, member }) => open(member ? `${title || "No title"} (${member})` : title || "No title", { page: "thread", thread: id }, "threads"))),
       group("Shared threads", [...this.#shared].map(([id, sits]) => shared(id, sits))),
       group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }, "today"))),
     ];
@@ -296,32 +293,42 @@ export class Threads {
     const kind = el("select", { "aria-label": "What kind of thread" }, ...[["own", "For some work"], ["crew", "With one of your crew"], ["shared", "To share"], ["pair", "With one person"]].map(([value, label]) => el("option", { value }, label)));
     kind.value = "own";
     const title = el("input", { "aria-label": "Title", maxlength: "120" });
-    const who = el("input", { "aria-label": "With whom" });
+    const crew = el("input", { "aria-label": "With whom", placeholder: "Which of your crew" });
+    const others = new Choices("Nobody else is here yet.", { ofPeople: true });
+    const [one, several] = [picker("With whom", others), pickers("People to seat", others)];
     const titleField = el("label", {}, el("span", {}, "Title"), title);
-    const whoField = el("label", { hidden: "" }, el("span", {}, "With whom"), who);
-    kind.addEventListener("change", () => {
+    const crewField = el("label", { hidden: "" }, el("span", {}, "With whom"), crew);
+    const oneField = el("label", { hidden: "" }, el("span", {}, "With whom"), one.element);
+    const severalField = el("fieldset", { hidden: "" }, el("legend", {}, "People (optional)"), several.element);
+    const shows = () => {
       titleField.hidden = kind.value === "pair";
-      whoField.hidden = kind.value === "own" || kind.value === "shared";
-      who.placeholder = kind.value === "pair" ? "Their id here: usr_…" : "Which of your crew";
-    });
+      crewField.hidden = kind.value !== "crew";
+      oneField.hidden = kind.value !== "pair";
+      severalField.hidden = kind.value !== "shared";
+    };
+    kind.addEventListener("change", shows);
     const trouble = el("p", { class: "trouble", role: "alert" });
     const begin = button("New thread", async () => {
-      begin.disabled = true;
-      const [called, whom] = [title.value.trim(), who.value.trim()];
+      const called = title.value.trim();
       trouble.textContent = "";
+      const whom = one.read();
+      const wants = kind.value === "pair" ? (one.wants() ?? (whom === undefined ? "Choose who it is with first." : undefined)) : kind.value === "shared" ? several.wants() : undefined;
+      if (wants !== undefined) return void (trouble.textContent = wants);
+      begin.disabled = true;
       try {
         if (kind.value === "shared") {
-          const { created } = await kernel.call("shared_thread.create", { title: called });
-          this.#shared.set(created.thread, { kind: "group", title: called });
+          const people = several.read();
+          const { created } = await kernel.call("shared_thread.create", { title: called, ...(people.length > 0 && { people }) });
+          this.#shared.set(created.thread, { kind: "group", ...named(called), others: people, seated: 1 + people.length });
           return open(created.thread, true);
         }
-        if (kind.value === "pair") {
+        if (whom !== undefined && kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
           // One the two have already keeps what they titled it.
-          this.#shared.set(paired.thread, { ...this.#shared.get(paired.thread), kind: "pair", with: whom });
+          this.#shared.set(paired.thread, { ...this.#shared.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
           return open(paired.thread);
         }
-        const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: whom } : {}) });
+        const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: crew.value.trim() } : {}) });
         await this.read();
         return open(created.thread, true);
       } catch (error) {
@@ -333,11 +340,14 @@ export class Threads {
     begin.classList.add("primary");
     const folded = floating(el("details", { class: "form new-thread" },
       el("summary", {}, symbol("plus"), "Begin a thread"),
-      el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, whoField, trouble, begin),
+      el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, crewField, oneField, severalField, trouble, begin),
     ));
+    offersPeople(this.#ground, others, folded);
     function open(thread: string, fresh?: true): void {
       folded.open = false;
-      title.value = who.value = "";
+      title.value = crew.value = "";
+      one.clear();
+      several.clear();
       go({ page: "thread", thread, ...(fresh && { fresh }) });
     }
     return folded;

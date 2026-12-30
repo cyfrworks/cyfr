@@ -401,8 +401,10 @@ impl CrewHandlers for Aqua {
     fn set(&self, call: Admitted<CrewSet>) -> BoxFuture<'_, Result<CrewSetAnswer, Refusal>> {
         let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&call.enter(tx)?);
-            let set = Crew::set(&rows, call.args())?;
+            let grant = call.enter(tx)?;
+            let rows = tx.athanor(&grant);
+            let used = |entry: &_| engine.sanctum.in_use(&tx.read_athanor(&grant), entry);
+            let set = Crew::set(&rows, call.args(), used)?;
             // What waited for somebody who did not read may begin.
             let next = engine.turns(tx, &rows).looks_again()?;
             engine.starts_after(tx, next);
@@ -1068,6 +1070,7 @@ mod tests {
         let CrewInspectAnswer::Crew { crew } = CrewHandlers::inspect(aqua, looks).await.unwrap();
         let args = crate::ops::CrewSetArgs {
             brain: Some(brain),
+            in_use: None,
             name,
             release: None,
             retired: None,

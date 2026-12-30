@@ -8,12 +8,13 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import { type Asked, type Confirmations, NOT_KEPT, cardOf } from "./confirm.ts";
+import { type Asked, type Confirmations, DONE_ELSEWHERE, NOT_KEPT, OVER, cardOf } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
+import { type Choice, type Names, type Sits, apart, called as calledHere, sharedThreads, titled } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -61,9 +62,25 @@ const BUNDLED = 16;
 
 /** A chat app this CYFR has no bridge to, as `channel.list` calls it: its person's own script or app, which calls with a token. */
 const OWN = "external";
+const NOTHING = "You have nothing to share yet. What can be shared is an API key that code may not see: store one under Credentials first.";
+const NARROW = "Whoever uses one could reach everything at its address. Name a path below / for it under Credentials first, such as /v1.";
+const CHOOSE = "Choose one";
 const NO_BOT = "Add your bot's token as a credential first.";
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
+
+/** What an answer says became of what was signed for, by the answer's own name. */
+const BECAME: Record<string, string> = {
+  created: "It is there now.",
+  updated: "It was changed.",
+  removed: "It was removed.",
+  promoted: "They are an administrator now.",
+  readmitted: "It was let back in.",
+  broadened: "It is allowed for any reagent now.",
+  reenabled: "It is in use again.",
+  shared: "Who it is shared with was changed.",
+  erasing: "Erasing has begun.",
+};
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -75,6 +92,25 @@ const line = (attributes: Record<string, string> = {}) => el("input", { autocomp
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
 const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
 const choice = (options: [value: string, label: string][]) => el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
+/** Has `select` offer `options` by what each is called: none is chosen for its person, and what they chose stays while it is there. */
+function offers(select: HTMLSelectElement, options: readonly Choice[]): void {
+  const chosen = select.value;
+  select.replaceChildren(...[["", CHOOSE] as Choice, ...options].map(([value, label]) => el("option", { value }, label)));
+  select.value = options.some(([of]) => of === chosen) ? chosen : "";
+}
+/** A choice of one among what a home lists. */
+const among = (options: readonly Choice[]) => {
+  const made = el("select", { required: "" });
+  offers(made, options);
+  return made;
+};
+/** What a share is made of, as its home lists it: `wide` is what has to be narrowed before it is shared. */
+interface Shareable {
+  what: readonly Choice[];
+  wide: readonly Choice[];
+  person: readonly Choice[];
+  thread: readonly Choice[];
+}
 
 export class Forms {
   readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
@@ -83,12 +119,17 @@ export class Forms {
   readonly asked: () => boolean;
   /** What became of the last thing the open form asked. */
   readonly status = el("p", { class: "status", role: "status" });
+  /** What the kernel says of itself while a form is open: nothing of what the form asked. */
+  readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard) {
-    [this.#confirmations, this.asked, this.guard] = [confirmations, asked, guard];
+  /** Takes the application down, so that nothing of it is there while a secret is typed. */
+  readonly #alone: () => void;
+
+  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, alone: () => void) {
+    [this.#confirmations, this.asked, this.guard, this.#alone] = [confirmations, asked, guard, alone];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -96,7 +137,7 @@ export class Forms {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
   }
 
-  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. */
+  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
   async secret(called?: AbortSignal, entry?: string): Promise<Filled> {
     let held: Held | undefined;
     if (entry !== undefined) {
@@ -108,6 +149,7 @@ export class Forms {
       if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, called);
       held = said as Held;
     }
+    this.#alone();
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
@@ -258,20 +300,82 @@ export class Forms {
     if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
   }
 
-  /** Asks what to share and who may use it: one person, a shared thread's members, or everyone here. */
-  share(called?: AbortSignal): Promise<Filled> {
-    const what = el("input", { required: "", maxlength: "200", autocomplete: "off" });
+  /** What can be shared, who is here and which threads its person sits in, each by what it is called now, or nothing where not all of it was read. */
+  async #shareable(): Promise<Shareable | undefined> {
+    const calls = this.#confirmations;
+    const [entries, own, everyone, threads] = await Promise.all([
+      calls.list("vault.list", "entries", "entry"),
+      calls.call("athanor.get", {}),
+      calls.list("shared_thread.everyone", "everyone", "person", "people"),
+      calls.list("shared_thread.list", "threads", "thread"),
+    ]);
+    const mine = "ok" in own && isObject(own.ok) && isObject(own.ok.athanor) ? own.ok.athanor.person : undefined;
+    if (!entries || !everyone || !threads || typeof mine !== "string") return undefined;
+    const names: Names = new Map(everyone.map(({ person, name }) => [String(person), typeof name === "string" ? name : undefined]));
+    const name = (person: string) => calledHere(person, names, mine);
+    // The home says of each whether it can be shared. One that has to be narrowed first is shown with that, and is no choice.
+    const offered = apart(entries.filter(({ shareable }) => shareable !== undefined).map(({ entry, name, hosts }) => [String(entry), `${titled(String(name)) ?? "No name"}, sent to ${(hosts as string[]).join(", ")}`]), [CHOOSE]);
+    const isWide = (of: string) => entries.some(({ entry, shareable }) => entry === of && shareable !== "now");
+    return {
+      what: offered.filter(([of]) => !isWide(of)),
+      wide: offered.filter(([of]) => isWide(of)),
+      person: apart([...names.keys()].filter((person) => person !== mine).map((person): Choice => [person, name(person)]).sort(([, one], [, other]) => one.localeCompare(other)), [CHOOSE]),
+      thread: apart(sharedThreads(threads as unknown as Sits[], name), [CHOOSE]),
+    };
+  }
+
+  /**
+   * Asks which credential to share and who may use it: one person, a shared
+   * thread's members, or everyone here. Each is chosen by what it is called.
+   * All of it is read once more as the form is sent: where what was chosen is
+   * gone, or is called something else by now, nothing is sent, and its person
+   * looks again.
+   */
+  async share(called?: AbortSignal): Promise<Filled> {
+    const before = this.#open;
+    let held = await this.#shareable();
+    // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
+    if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
+    if (!held) return this.ask("Share", "What you have and who is here could not be read. Close this and try again.", [], undefined, called);
+    const narrowed = ({ wide }: Shareable) => wide.map(([, words]) => el("li", {}, words));
+    if (held.what.length === 0) return this.ask("Share", held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, called);
+    const [what, person, thread] = [among(held.what), among(held.person), among(held.thread)];
     const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
-    const who = el("input", { required: "", maxlength: "200", autocomplete: "off" });
-    audience.addEventListener("change", () => void (who.disabled = audience.value === "everyone"));
+    const [who, wide] = [el("div"), el("div")];
+    const chosen = () => {
+      const of = audience.value;
+      this.status.textContent = "";
+      if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
+      else if (of === "thread") who.replaceChildren(held?.thread.length ? field("Which thread", thread) : el("p", {}, "You sit in no shared thread."));
+      else who.replaceChildren();
+    };
+    const shows = (now: Shareable) => {
+      for (const [select, options] of [[what, now.what], [person, now.person], [thread, now.thread]] as const) offers(select, options);
+      wide.replaceChildren(...(now.wide.length > 0 ? [el("p", {}, `Not to be shared as they are. ${NARROW}`), el("ul", {}, ...narrowed(now))] : []));
+      chosen();
+    };
+    audience.addEventListener("change", chosen);
+    shows(held);
+    const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       "Share",
       "They can use it and never see what it holds. You can end the share at any time.",
-      [field("What", what), field("With", audience), field("Who, or which thread", who)],
-      () => {
-        const named = who.value.trim();
-        const whom = audience.value === "everyone" ? { everyone: {} } : audience.value === "thread" ? { thread: named } : { person: named };
-        return this.#confirmations.call("share.create", { subject: what.value.trim(), audience: whom });
+      [field("What", what), field("With", audience), who, wide],
+      async (live) => {
+        const of = audience.value;
+        const to = of === "person" ? person : of === "thread" ? thread : undefined;
+        // Where nobody is there to choose, the form has no field that asks for one.
+        if (to && !to.value) return missing("Choose who to share it with first.");
+        const words = ({ what: whats, person, thread }: Shareable) => [whats.find(([one]) => one === what.value)?.[1], to && (of === "person" ? person : thread).find(([one]) => one === to.value)?.[1]];
+        const [was, now] = [words(held as Shareable), await this.#shareable()];
+        if (!live()) return missing("Nothing was sent.");
+        if (!now) return missing("What you have and who is here could not be read again. Nothing was sent. Try again.");
+        const is = words(now);
+        held = now;
+        shows(now);
+        if (is[0] === undefined || (to && is[1] === undefined)) return missing("What you chose is not there any more. Nothing was sent. Choose again.");
+        if (is[0] !== was[0] || is[1] !== was[1]) return missing("What you chose is called something else by now. Nothing was sent. Look at it again, and then continue.");
+        return this.#confirmations.call("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } });
       },
       called,
     );
@@ -318,8 +422,8 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it. */
-  done(asked: Asked | undefined, outcome: Outcome): void {
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
+  done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
     const card = cardOf(outcome);
     if (card !== undefined && this.#confirmations.holds(card)) return;
@@ -328,6 +432,8 @@ export class Forms {
       const isLost = outcome.refusal.class === "uncertain";
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
+      // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
+      if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
       return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
@@ -338,12 +444,13 @@ export class Forms {
     }
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
-      "share.create": ["Shared", asked?.args.subject],
+      "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
-    const [title, what] = said[asked?.op ?? ""] ?? [];
+    const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
+    const [title, what] = said[asked?.op ?? ""] ?? [signed, BECAME[became ?? ""]];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word, token } = given;
     const posts = word
@@ -402,7 +509,7 @@ export class Forms {
         this.status.textContent = outcome.refusal.message;
       });
     }, false, form);
-    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
+    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
     if (!submit) close.focus();

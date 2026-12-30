@@ -47,7 +47,7 @@ export function workspace(transport: Transport): void {
   let threadShown: ThreadView | undefined;
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
-    home(home, { draft, restarted }) {
+    home(home, { draft, page, restarted }) {
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -56,11 +56,15 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       appearance.reach(live, restarted);
-      if (live) void (people.me ? people.refresh() : begin());
+      if (!live) people.lost();
+      else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
       if (shown !== threadShown) shown?.reach?.(live, restarted);
       // While it was out of reach whoever answers may have become another.
       if (live && !wasLive) void threads.look();
+      // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
+      const was = PAGES.find(([, , place]) => place.page === page)?.[2];
+      if (was) first = was;
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
         else keptDraft = draft;
@@ -121,6 +125,7 @@ export function workspace(transport: Transport): void {
     drawer(false);
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
+    kernel.page(place.page);
     shown = view(place);
     main.replaceChildren(shown.element);
     // What the page that was left said of anyone is let go of, with the page.
@@ -215,6 +220,8 @@ export function workspace(transport: Transport): void {
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
   let beginning = false;
+  /** The page the workspace opens on: the one its person was on, where the host says one. */
+  let first: Place = { page: "thread" };
   /**
    * Opens the workspace, once, when the home has said who this page's person
    * is: nothing is shown as anybody's before, and nothing in the strip is
@@ -234,7 +241,7 @@ export function workspace(transport: Transport): void {
       beginning = false;
     }
     strip.inert = false;
-    go({ page: "thread" });
+    go(first);
     void threads.read();
     void people.refresh();
   }

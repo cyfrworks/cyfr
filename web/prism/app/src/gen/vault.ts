@@ -77,6 +77,7 @@ export interface Listed {
   placement?: Placement;
   provider?: Provider;
   revision: number;
+  shareable?: Shareable;
   state: EntryState;
 }
 
@@ -89,6 +90,8 @@ export interface ProviderHere {
 }
 
 export type Scopes = Array<string>;
+
+export type Shareable = "now" | "narrowed";
 
 export interface Operations {
   "vault.list": { args: VaultListArgs; answer: VaultListAnswer };

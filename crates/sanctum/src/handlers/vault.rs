@@ -107,7 +107,7 @@ const fn state_said(state: EntryState) -> Option<State> {
 /// A credential as a list says it, with its hosts and its place in a request
 /// of where it goes.
 fn listed(row: EntryRow) -> Option<Listed> {
-    let state = state_said(row.state)?;
+    let (state, shareable) = (state_said(row.state)?, shares::shareable(&row));
     let hosts = row.destination.hosts.iter();
     Some(Listed {
         entry: row.id,
@@ -120,6 +120,7 @@ fn listed(row: EntryRow) -> Option<Listed> {
         disclosable: row.disclosable,
         default: row.preferred,
         state,
+        shareable,
     })
 }
 

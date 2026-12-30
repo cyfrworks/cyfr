@@ -9,6 +9,8 @@ import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
+import { OTHER_PERSON, reads } from "./stub-roster.ts";
 
 export type Json = Record<string, any>;
 
@@ -135,6 +137,9 @@ export class FakeStore {
   removeItem = (key: string) => void this.held.delete(key);
 }
 
+/** Whether the tab keeps a call for `card`, to make again once the card is signed. */
+export const keeps = (store: FakeStore, card: string): boolean => Object.hasOwn(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), card);
+
 /** Sends the form open in `dialog` as its person does: by a press of its key. */
 export function send(dialog: FakeElement): void {
   const key = dialog.querySelectorAll("button").find((made) => made.getAttribute("type") === "submit");
@@ -154,6 +159,27 @@ export const settle = () => new Promise<void>((resolve) => setImmediate(resolve)
 export async function until(check: () => boolean): Promise<void> {
   for (let tries = 0; tries < 2000 && !check(); tries++) await new Promise((resolve) => setTimeout(resolve, 1));
   if (!check()) throw new Error("it never came true");
+}
+
+/** What a home holds that the share form chooses from: two keys of one name, one that it does not share, a bot's, one that has to be narrowed first, somebody else, and a thread with them. */
+export const LENT = fixtureId("ent", 1);
+export const LENT_IN = fixtureId("sth", 1);
+const key = (nth: number, more: Json) => ({ entry: fixtureId("ent", nth), revision: 1, kind: "api_key", hosts: ["api.openai.com"], disclosable: false, default: false, state: "live", shareable: "now", ...more });
+const SHAREABLE: Json = {
+  "vault.list": { entries: { more: false, entries: [key(1, { name: "OpenAI" }), key(2, { name: "OpenAI" }), key(3, { name: "Seen", disclosable: true, shareable: undefined }), key(4, { name: "Bot", kind: "chat", shareable: undefined }), key(5, { name: "Wide", shareable: "narrowed" })] } },
+  "athanor.get": reads("athanor.get", {}),
+  "shared_thread.everyone": reads("shared_thread.everyone", {}),
+  "shared_thread.list": { threads: { more: false, threads: [{ thread: LENT_IN, kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2, archived: false, aqua_listens: true }] } },
+};
+
+/** Answers what the share form asked last, before it opens or as it is sent, once each, with `more` in place of what is there. */
+export async function opensShare(home: FakeHome, more: Json = {}): Promise<void> {
+  const held: Json = { ...SHAREABLE, ...more };
+  for (const op of Object.keys(held)) {
+    const asked = home.sent.findLast((frame) => frame.op === op);
+    if (asked) home.say({ t: "ret", id: asked.id, ...(held[op] === undefined ? { refusal: { class: "unavailable", reason: "unavailable", message: "No.", stage: "handler" } } : { ok: held[op] }) });
+  }
+  await settle();
 }
 
 // ── a document ───────────────────────────────────────────────
@@ -317,6 +343,15 @@ export class FakeElement {
 
 export class FakeDocument {
   activeElement: FakeElement | undefined;
+  /** Whether the window has the focus: the page, or a frame of the page's. */
+  focused = true;
+  hasFocus = () => this.focused;
+  /** What listens to the window itself. */
+  readonly heard: [type: string, run: Listener][] = [];
+  /** Tells the window's listeners of something of the window's own. */
+  tell(type: string): void {
+    for (const [heard, run] of this.heard) if (heard === type) run({ type, target: globalThis });
+  }
   readonly body = new FakeElement(this, "body");
   /** Every element ever made, mounted or not. */
   readonly made: FakeElement[] = [];
@@ -391,6 +426,7 @@ export function fakeDocument(): FakeDocument {
   const document = new FakeDocument();
   (globalThis as Json).location = { origin: "https://home.example" };
   (globalThis as Json).document = document;
+  (globalThis as Json).addEventListener = (type: string, run: Listener) => void document.heard.push([type, run]);
   (globalThis as Json).requestAnimationFrame = (run: () => void) => setImmediate(run);
   return document;
 }

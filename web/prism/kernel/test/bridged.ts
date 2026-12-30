@@ -10,7 +10,7 @@ import { Forms } from "../src/forms.ts";
 import type { Posted } from "../src/sync.ts";
 import type { FromHost, ToApp } from "../src/wire/port.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wiredWithMalformedCalls } from "./fakes.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, SESSION, fakeDocument, settle, wiredWithMalformedCalls } from "./fakes.ts";
 import "./gathered.ts";
 
 /** A door for a call that answers each piece it is asked for as a test says. */
@@ -48,7 +48,8 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
   const guard = new Guard(() => performance.now());
   const card = { waits: false };
   const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(confirmations, () => card.waits, guard);
+  confirmations.session(SESSION);
+  const forms = new Forms(confirmations, () => card.waits, guard, () => {});
   const bar = new Bar(guard, () => card.waits || forms.dialog.open);
   const door = new Door();
   const assets = new Assets(door.post, clock, 1_000_000);
@@ -68,6 +69,7 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
       if ("epoch" in message) told.push(message.msg);
     },
     draft: (draft) => void drafts.push(draft),
+    page() {},
   });
   if (agreed) {
     bridge.raise(1);

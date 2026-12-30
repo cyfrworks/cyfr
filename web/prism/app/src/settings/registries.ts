@@ -8,10 +8,12 @@
 import { el } from "../dom.ts";
 import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/registry.ts";
 import type { Listed } from "../gen/vault.ts";
-import { Choices, type Field, type Ground, type Page, empty, part, pill, row } from "../parts.ts";
-import { fitting, goesTo, hostOf, listed } from "./credentials.ts";
+import { Choices, type Field, type Ground, Missing, type Page, empty, part, picker, pill, row, turns } from "../parts.ts";
+import { fitting, goesTo, hostOf, listed, misfit, whole } from "./credentials.ts";
 
-const NONE_NEEDED = "What is public needs none.";
+/** What stands for no credential, which is a choice of its own. */
+const NONE = "none";
+const NONE_NEEDED = "None: what is public needs none";
 /** How every registry reads its credential in a request (`registry::client::bearer`). */
 const READ_AS = "authorization: Bearer {}";
 const LET_GO = "No registry of its own, and no key";
@@ -33,21 +35,58 @@ export function registries(ground: Ground, page: Page): void {
       const name = credentials.find(({ entry, kind, state }) => entry === credential && kind === "registry" && state === "live")?.name;
       return name === undefined ? pill("Its credential can no longer be used", "warn") : pill(`Uses ${name}`);
     };
-    /** What a registry at `address` takes, of what its person keeps for one: chosen by what it is called and where it goes. */
-    const taken = (name: string, address: () => string, stood?: string): { field: Field; follows(): void } => {
-      const host = () => hostOf(address());
-      const fits = ({ kind, placement, hosts }: Listed) => kind === "registry" && placement === READ_AS && goesTo(hosts, host() ?? "");
-      const choices = new Choices("You keep none that goes there. Add one under Settings, Credentials.");
-      void choices.offer(Promise.resolve(() => (host() === undefined ? fitting(credentials, ({ kind }) => kind === "registry", stood) : fitting(credentials, fits, stood))));
-      return { field: { name, kind: "pick", optional: true, label: "Credential", about: NONE_NEEDED, choices, value: stood ?? "" }, follows: () => choices.anew() };
+    /**
+     * What a registry at `address` is asked with, of what its person keeps for one: chosen by what it is called and
+     * where it goes, or none. What was chosen for another address is chosen no more. The one that `stood` stays.
+     */
+    const taken = (name: string, address: () => string, stood?: string): { field: Field; follows(): void; sent(chosen: string): Promise<string | undefined> } => {
+      const fits = ({ kind, placement, hosts }: Listed) => kind === "registry" && placement === READ_AS && goesTo(hosts, hostOf(address()) ?? "");
+      const now = () => fitting(credentials, hostOf(address()) === undefined ? ({ kind }) => kind === "registry" : fits, stood);
+      const choices = new Choices("");
+      void choices.offer(async () => () => [[NONE, NONE_NEEDED], ...now()]);
+      const why = el("p", { class: "quiet", role: "status", hidden: "" });
+      const trouble = el("p", { class: "row-trouble", role: "alert" });
+      /** Why the registry cannot be asked with `chosen`: everything of one is read, and below its own address. */
+      const wrong = async (chosen: string) => {
+        if (chosen === stood || chosen === NONE) return undefined;
+        const held = await whole(ground, chosen);
+        return held && misfit(held, { url: address(), methods: ["GET", "HEAD"], path: "/v2/" });
+      };
+      const isLast = turns();
+      const shows = async () => {
+        const isMine = isLast();
+        why.textContent = `You keep none that goes to ${hostOf(address())}. Add one under Settings, Credentials.`;
+        why.hidden = now().length > 0;
+        trouble.textContent = "";
+        const says = await wrong(one.read() ?? NONE);
+        if (isMine()) trouble.textContent = says ?? "";
+      };
+      const one = picker("Credential", choices, { value: stood ?? NONE, chose: () => void shows() });
+      const follows = () => {
+        choices.anew();
+        const chosen = one.read();
+        if (choices.state === "whole" && chosen !== stood && !choices.now.some(([of]) => of === chosen)) one.empties();
+        void shows();
+      };
+      void shows();
+      return {
+        field: { name, label: "Credential", make: () => ({ element: el("div", {}, one.element, why, trouble), read: one.read, wants: () => (one.read() === undefined ? "What was chosen does not go to this address. Choose another credential, or none." : undefined), clear: () => (one.clear(), void shows()) }) },
+        follows,
+        async sent(chosen) {
+          const says = await wrong(chosen);
+          if (says !== undefined) throw new Missing(says);
+          return chosen === NONE ? undefined : chosen;
+        },
+      };
     };
-    const choose = (address: string, credential?: string) => page.form(
-      "registry.set",
-      [taken("credential", () => address, credential).field],
-      ({ credential }) => own({ registries: registries.map((one) => (one.address === address ? { address, ...(credential ? { credential } : {}) } : one)) }),
-      read,
-      "Choose its credential",
-    );
+    const choose = (address: string, stood?: string) => {
+      const its = taken("credential", () => address, stood);
+      const sent = async (chosen: string) => {
+        const credential = await its.sent(chosen);
+        return own({ registries: registries.map((one) => (one.address === address ? { address, ...(credential ? { credential } : {}) } : one)) });
+      };
+      return page.form("registry.set", [its.field], ({ credential }) => sent(credential), read, "Choose its credential");
+    };
     const rows = registries.map((registry, at) => {
       const { address, credential } = registry;
       const others = registries.filter((one) => one !== registry);
@@ -69,7 +108,10 @@ export function registries(ground: Ground, page: Page): void {
     const add = page.form(
       "registry.add",
       [{ name: "address", label: "Address", like: "https://registry.example", typed: (text) => ((typed = text.trim()), its.follows()) }, its.field],
-      ({ address, entry }) => ({ address, ...(entry ? { entry } : {}) }),
+      async ({ address, entry: chosen }) => {
+        const entry = await its.sent(chosen);
+        return { address, ...(entry ? { entry } : {}) };
+      },
       read,
     );
 

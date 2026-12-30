@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What people and the threads they share are called wherever one is chosen
+// or named, for the kernel's forms and the application's alike: a person by
+// the name they hold, a thread by who sits in it and its title, and two that
+// read alike told apart. No id is said whole.
+
+/** Everyone of a home by their id, each with the name they hold, or with none. */
+export type Names = ReadonlyMap<string, string | undefined>;
+/** One of the things to choose from: the value that is sent for it, and what it is called. */
+export type Choice = [value: string, words: string];
+/** A shared thread as its home lists it: `others` are the first of whoever else sits there, of the `seated`. */
+export interface Sits {
+  thread: string;
+  kind?: "group" | "pair" | undefined;
+  title?: string | undefined;
+  others?: readonly string[] | undefined;
+  seated?: number | undefined;
+}
+
+/** The fewest letters of an id that tell apart two people nothing else does. */
+const TAIL = 4;
+/** How many of those who sit somewhere one line names before it counts the rest. */
+const FEW = 3;
+
+const letters = (id: string) => id.replace(/^[a-z]+_/, "").replaceAll("-", "");
+/** The end of `id` that none of `others` ends with, of `TAIL` letters at the least and never the whole of it. */
+function tail(id: string, others: string[]): string {
+  const [its, theirs] = [letters(id), others.map(letters)];
+  for (let length = TAIL; length < its.length; length++) {
+    const end = its.slice(-length);
+    if (!theirs.some((other) => other.endsWith(end))) return end;
+  }
+  return its.slice(1);
+}
+
+/** What `person` is called among everyone `names` has. Whoever reads it is `mine`, and is taken for nobody else. */
+export function called(person: string, names: Names, mine?: string): string {
+  const name = names.get(person);
+  const alike = [...names].filter(([other, theirs]) => other !== person && other !== mine && theirs === name).map(([other]) => other);
+  const said = name === undefined ? "Someone" : `@${name}`;
+  return name !== undefined && alike.length === 0 ? said : `${said} (…${tail(person, alike)})`;
+}
+
+/** Of the `all` others who sit somewhere, the first few of `some` and how many more there are, as one line: none where nobody else does. */
+export function among(some: readonly string[], all: number, name: (person: string) => string): string | undefined {
+  if (some.length === 0) return undefined;
+  const few = some.slice(0, FEW);
+  const named = few.map(name).join(", ");
+  return all > few.length ? `${named} and ${all - few.length} more` : named;
+}
+
+/** What a shared thread is called that has no title, and whose others are not known. */
+export const untitled = (thread: string): string => `Shared thread (…${thread.slice(-TAIL)})`;
+
+/** `words` as they are read on a screen: a browser shows any space in an option as one, and a letter looks the same however its accent is spelled. */
+export const asRead = (words: string): string => words.trim().replace(/\s+/g, " ").normalize("NFC");
+
+/** What nobody sees in a text, or what turns it around: control and format characters, what a screen draws nothing for, and the blank of Braille. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+/** A title somebody wrote, as it is compared and shown everywhere: on one line, and nothing in it that nobody sees. None where nothing is left. */
+export const titled = (title: string | undefined): string | undefined => (title === undefined ? undefined : asRead(title.replace(/[\s\u2028\u2029]/g, " ").replace(UNSEEN, "")) || undefined);
+
+/** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
+export const begun = (id: string): string => new Date(parseInt(letters(id).slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+/** Adds what `more` says to each of `these` that reads as another does. */
+export function told<One extends { words: string }>(these: One[], more: (one: One) => string): void {
+  for (const one of these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1)) one.words += more(one);
+}
+
+/**
+ * `threads` to choose among. Each says first what kind it is and who else sits
+ * in it, as the home has them, and then its title, as a title: whatever
+ * somebody wrote there is taken for no person. Those that read alike say when
+ * they were begun.
+ */
+export function sharedThreads(threads: readonly Sits[], name: (person: string) => string): Choice[] {
+  const these = threads.map(({ thread, kind, title, others = [], seated = 1 }) => {
+    const who = among(others, seated - 1, name);
+    const sits = kind === "pair" ? `With ${who ?? "one person"} alone` : `Group with ${who ?? "nobody else"}`;
+    // The marks around a title are in none.
+    const called = titled(title)?.replace(/[“”„‟"]/g, "'");
+    return { thread, words: called === undefined ? sits : `${sits}: “${called}”` };
+  });
+  told(these, ({ thread }) => `, begun ${begun(thread)}`);
+  return these.map(({ thread, words }) => [thread, words]);
+}
+
+/** `choices` as they are shown beside what a picker says of itself, `own`, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
+export function apart(choices: readonly Choice[], own: readonly string[]): readonly Choice[] {
+  const read = choices.map(([of, words]): Choice => [of, asRead(words)]);
+  const alike = new Map<string, string[]>();
+  for (const [of, words] of read) alike.set(words, [...(alike.get(words) ?? []), of].sort());
+  /** Every label there is: a number is given only where nobody else is called just that. */
+  const taken = new Set([...own, ...alike.keys()]);
+  const shown = new Map<string, string>();
+  for (const [words, all] of [...alike].sort(([one], [other]) => (one < other ? -1 : 1))) {
+    if (all.length === 1 && !own.includes(words)) continue;
+    all.forEach((of, nth) => {
+      const numbered = `${words} (${nth + 1} of ${all.length})`;
+      let label = numbered;
+      for (let more = 2; taken.has(label); more++) label = `${numbered} (${more})`;
+      taken.add(label);
+      shown.set(of, label);
+    });
+  }
+  return read.map(([of, words]) => [of, shown.get(of) ?? words]);
+}

@@ -60,7 +60,8 @@ web/prism/
   kernel/      Zero runtime dependencies. Browser entry: main.ts (the kernel document);
                system.ts (the native system document) is Not built yet.
   app/         The application. src/gen/ (generated client), src/canvas/ (renderer), test/.
-  shared/      What both read from: how a list is typed into a field and read again.
+  shared/      What both read from: how a list is typed into a field and read again,
+               and what people and the threads they share are called, with two that read alike told apart.
 ```
 
 | Package | May depend on | Never depends on |
@@ -97,7 +98,7 @@ The application's only way out is the `Kernel` class (`web/prism/app/src/kernel.
 type FromApp  = { epoch: number; msg: ToHost };
 type FromHost =
   | { epoch: number; msg: ToApp }
-  | { t: "home"; home: Home; draft?: string }           // this realm's home, whenever anything of it changes; `draft` in the first alone
+  | { t: "home"; home: Home; draft?: string; page?: Page } // this realm's home, whenever anything of it changes; `draft` and `page` in the first alone
   | { t: "sys_state"; open: boolean; waiting: number }; // that the host is asking, never what; `waiting` counts this home's cards
 
 type Home = {
@@ -116,6 +117,7 @@ type ToHost =
   | { t: "asset"; id: number; thread: string; blob: string }
   | { t: "cancel"; id: number }                          // an `asset` or `host` request still waiting
   | { t: "draft"; draft: string }                        // what the person has not sent yet, for the host to hold (§4.12)
+  | { t: "page"; page: Page }                            // which page the person is on, by its name alone, for the host to hold
   | { t: "host"; id: number; act: "secret_form"; arg?: string }   // with a credential's ID: for what it holds instead
   | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
@@ -140,6 +142,7 @@ type ToApp =
 - **A new session** for a home raises its `epoch`. The host then ends every stream of the old epoch (`end`, `session`), answers its waiting requests `uncertain`, and delivers nothing more under it. A message naming an epoch that is over is refused.
 - **A new activation** under the same session means the home restarted (§4.4). The host ends every stream of that home (`end`, `activation_changed`) before it sends `home` with the new `activation`, and resumes none from a cursor. Whatever the application was reading, it reads again from the start; an answer that arrives for a reading begun under the earlier activation is dropped by its reader.
 - **`draft`** is opaque to the host, at most 64 KiB, and answered by nothing; the newest replaces the one before.
+- **`page`** is one of `thread`, `entries`, `automation`, `files`, and `settings`, and answered by nothing; the newest replaces the one before. It names the page and nothing the page shows. A host gives it back in the first `home` message, so an application that is loaded anew, after a signature in a browser or a WebView that died, opens where its person was. A browser host keeps it in the tab's session storage, over the visit to the account's pages too.
 - Switching away from a home, and removing it, ends its realm (§4.12).
 
 **Requests and their answers.**
@@ -358,6 +361,7 @@ The system surface is where CYFR itself asks the person something: every system 
 - **Plain text only.** Card copy comes verbatim from the stored record and is written as text. The system document composes no prose, accepts no HTML, and runs under Trusted Types, so any HTML sink throws.
 - **No decision logic.** Cards show one at a time in stream order with only the verdicts their record offers this surface. The application learns `sys_state` and never a card's content.
 - **One thing at a time.** Nothing opens over what is presented. A host request from the application meanwhile is refused (`card_open`, `form_open`, or `question_open`).
+- **The keyboard is the surface's.** While a card or a page is presented, what is typed goes to it alone. No browser engine keeps a frame that its person has pressed in from taking the focus by a script, whatever its parent sets on it and whether it is drawn or not. So the browser host decides as its page loses the focus: where its window still has it, only the application can have taken it, and the application's frame is taken down at once, whoever has the focus a moment later. An engine that reports only a moment later that its window kept the focus is asked once more then. The host also looks every 50 ms, for a frame that had the focus before anything was presented. The focus goes back to where it was, the dialog itself says what happened, and the application is loaded anew when the last dialog closes. A page that a secret is typed into takes no such chance: the application is taken down by that page itself before it is drawn, whoever opens it, and is loaded anew afterwards on the page its person was on.
 
 **Android** *(Not built yet)* requires API 31. The surface's window hides non-system overlay windows (`setHideOverlayWindows`), so no other app draws over a card. Two backstops remain for anything the system still lets through: a touch delivered while the window is fully obscured is filtered, and one flagged as partially obscured is dropped by the host. A secret page adds `FLAG_SECURE`.
 
@@ -523,11 +527,12 @@ pub trait Presence: Send + Sync {
 
 **In a browser** the account pages sign, so the kernel's document is replaced on the way:
 
-- **What is kept.** Before leaving, the kernel writes `{op, args, idem, session_id, deadline}` under the card's ID in its own tab's session storage. `args` are exactly what was sent: for a secret, the sealed message. No plaintext, signature, or cookie is kept, and none of it is logged.
-- **On return** the kernel clears the fragment, then requires that this tab holds an entry for the card the signed fragment names, that `ready` names the same `session_id`, and that the card's deadline has not passed. It settles with `signed`, then repeats the call with its `idem` and the card.
+- **What is kept.** The kernel writes `{op, args, idem, session_id, deadline, title}` under the card's ID in its own tab's session storage: the call, the session that made it, and, once the card is heard of, the card's own deadline and title. `args` are exactly what was sent: for a secret, the sealed message. No plaintext, signature, or cookie is kept, and none of it is logged.
+- **On return** the kernel clears the fragment, then requires that this tab holds an entry for the card the signed fragment names and that `ready` names the same `session_id`. Whether the signature is late is the home's to say, by the home's clock: the kernel holds no time of its own against it. It settles with `signed`, then repeats the call with its `idem` and the card, and says what came of it: what the call gave where that is something to pass on, otherwise the card's title with what its answer says became of it. A return that fails a requirement settles nothing, makes no call, and says why. So does one whose card was over before its signature came: it ran out, was withdrawn, or was answered elsewhere. The home's words for what became of the card are shown alone, the call is not repeated, since the home would raise a new card for a change whose card ended unsigned, and the entry is dropped.
+- **Two windows, one card.** The home answers the same change by the same person with the same card, so two windows may each hold a call for it. The home takes the signature once, for whichever window repeats its call first. A window that hears on the stream that the card was signed repeats its call too, is told `confirmation_used`, says only that it was done in another window, and drops its call: it is never made a second time, and no second signature is asked for. A window that comes back with a signature of its own after the card was settled says what the home said of the card and makes no call: the window that settled it does.
 - **Another card for the same call.** Whatever answers a repeated call with a card has it kept under that card, to the letter, and under none before it: back from the account pages, and where the card was signed on another screen while an application's call waits. The card says that something changed since its person signed, and shows how it stands now. The call is done once, by the card that was signed last.
 - **Ownership.** Only the tab that made the call signs and settles its card. Any other tab shows the card, says where it waits, and offers *cancel*.
-- **The entry ends** when the card is settled or cancelled, at its deadline, on `revoke`, and when the session changes.
+- **The entry ends** when the card is settled, cancelled, withdrawn, or expired, when the home refuses its signature for what it is, on `revoke`, and when the session changes. A card may end while no page is open. So when the cards are read from their start, at a page's load and after a gap in the stream, an entry whose card's deadline has passed is thrown away, and so is one whose card is not among those that wait once all of them were told. The entry a page came back to sign for is left to the home.
 
 A browser session alone signs nothing.
 
