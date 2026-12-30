@@ -83,7 +83,7 @@ pub mod usage {
             recorded: false,
             resource: None,
             labels: &[("days", "Days"), ("until", "Until")],
-            documents: &[],
+            as_written: &[],
             summary: "How much memory what you ran took, day by day.",
             args_schema: None,
             title: "Memory used",

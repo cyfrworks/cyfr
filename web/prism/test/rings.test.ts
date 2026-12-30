@@ -104,11 +104,14 @@ function rings(store = new FakeStore()) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    own: ({ card }) => confirmations.holds(card),
     shown() {},
+    later() {},
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
   const bridge = new Bridge({
+    app: "app1",
     sync, calls: confirmations, forms, bar: new Bar(guard, () => layer.open || forms.dialog.open), assets, host: { copy: async () => {}, save() {} },
     tell(message, bytes = []) {
       kernelEnd.postMessage(message, bytes);
@@ -376,7 +379,7 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   await answer("Send an email", "Always allow");
   assert.equal(await asked, "allow_always");
   await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "Your CYFR was restored");
-  assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss"]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss", "Later"]);
   await answer("Your CYFR was restored", "Dismiss");
   assert.equal(await restored, "dismiss");
   await until(() => !dialog.open);

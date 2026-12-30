@@ -5,8 +5,10 @@
 //! with no file behind them.
 
 mod bench;
+mod sources;
 mod storage;
 
+use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::PoisonError;
@@ -14,14 +16,15 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use prima::{
-    AthanorId, Generation, HomeId, Mark, PersonId, RestoreId, Revision, ScopeId, Seq,
+    AthanorId, Generation, HomeId, Mark, PersonId, Refusal, RestoreId, Revision, ScopeId, Seq,
     SharedThreadId,
 };
 
 use crate::aside::{self, Holder};
 use crate::domain::{DomainSpec, Statements, TableScope};
 use crate::engine::Machine;
-use crate::event::{Consumer, Delivered, OutboxRecord};
+use crate::error::StoreError;
+use crate::event::{Consumer, ConsumerSpec, Delivered, Delivery, OutboxRecord, Reaction};
 use crate::open::{self, Terms};
 use crate::points::ending;
 use crate::replica::{Pace, Replica};
@@ -409,13 +412,43 @@ pub fn seated<'x>(tx: &impl Tx<'x>, thread: SharedThreadId, person: PersonId) ->
     SeatCheck::mint(&SecurityCap::of(tx.opening()), tx, thread, person, REV)
 }
 
-/// `record` as its consumer is handed it in `tx`: the home's first.
+/// `record` as its consumer is handed it in `tx`: the one after all that the
+/// home has.
 pub fn delivered<'x>(
     tx: &WriteTx<'x>,
     scope: Option<ScopeId>,
     record: OutboxRecord,
 ) -> Delivered<'x> {
-    Delivered::of(tx, Seq(1), scope, record)
+    let last = tx
+        .engine()
+        .last_record()
+        .unwrap_or_else(|why| panic!("{why:?}"));
+    Delivered::of(tx, Seq(last.0 + 1), scope, record)
+}
+
+/// `C`, which fails at whatever it is handed.
+struct Failing<C>(PhantomData<fn() -> C>);
+
+impl<C: Consumer> Consumer for Failing<C> {
+    type Domain = C::Domain;
+    const SPEC: ConsumerSpec = C::SPEC;
+    const REDUCES_AUTHORITY: bool = C::REDUCES_AUTHORITY;
+
+    fn react<'x>(&self, _: &WriteTx<'x>, _: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        Err(StoreError::Internal.into())
+    }
+}
+
+/// Has `C` give up on the next record it is owed, and answers which that is.
+pub async fn gives_up<C: Consumer>(store: &Store) -> Seq {
+    let failing = Arc::new(Failing::<C>(PhantomData));
+    loop {
+        match store.deliver(&failing).await {
+            Ok(Delivery::Failed(..)) => {}
+            Ok(Delivery::Parked(seq)) => return seq,
+            other => panic!("it is owed none that it could give up on: {other:?}"),
+        }
+    }
 }
 
 /// Fails unless `C`'s two tables are its domain's own, and the home's.
@@ -443,7 +476,9 @@ pub fn check_consumer<C: Consumer>() {
 /// Every statement `D` declared is run in one scope of a home that has two
 /// athanors and two shared threads, all with the same rows, and again in the
 /// same scope of a home that has no other. Both must come to the same, and
-/// the others' rows stay as they were. Then the scope is purged.
+/// the others' rows stay as they were. Then the scope is purged. And each
+/// tenant's table says what the words in it were written from, or why it need
+/// not (`Domain::SOURCES`).
 pub fn check<D: Statements>() {
     check_above::<D>(&[]);
 }
@@ -451,6 +486,24 @@ pub fn check<D: Statements>() {
 /// The same for a domain whose statements read what domains below it export:
 /// `below` are those, in layer order, and all they come after.
 pub fn check_above<D: Statements>(below: &[DomainSpec]) {
+    let said = sources::Said {
+        tables: D::TABLES,
+        sources: D::SOURCES,
+        sourceless: D::SOURCELESS,
+        statements: D::ALL,
+    };
+    let domains: Vec<_> = below
+        .iter()
+        .copied()
+        .chain([DomainSpec::of::<D>()])
+        .collect();
+    let home = bench::opens(&domains).unwrap_or_else(|why| panic!("{why}"));
+    let holds = |table: &str, column: &str| {
+        sources::holds_sources(&home.db, table, column).expect("the table is there")
+    };
+    if let Err(why) = sources::are_said(&said, holds) {
+        panic!("{why}");
+    }
     if let Err(why) = bench::compare(below, DomainSpec::of::<D>(), "") {
         panic!("{why}");
     }

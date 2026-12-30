@@ -43,7 +43,8 @@ use crate::opening::Stop;
 
 const USAGE: &str = "usage: cyfrd serve --description <path or fd:N>, or cyfrd admin <holders, \
                      roster, dump, link-text, restore-declare, setup-link or check> \
-                     --description <path or fd:N>, or cyfrd admin schema";
+                     --description <path or fd:N>, or cyfrd admin <retry or dismiss> \
+                     --description <path or fd:N> --record <number>, or cyfrd admin schema";
 
 fn main() -> ExitCode {
     process::say_where_a_panic_was();

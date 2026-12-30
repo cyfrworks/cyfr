@@ -581,7 +581,17 @@ impl fmt::Debug for ProgramKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryField {
     pub entry: EntryId,
-    pub field: String,
+    /// The field as it was named. Of a credential that has one value it need
+    /// not be.
+    pub named: Option<String>,
+}
+
+impl EntryField {
+    /// The field that is shown: where none was named, the one that whatever is
+    /// no bundle is disclosed by.
+    pub fn field(&self) -> &str {
+        self.named.as_deref().unwrap_or("value")
+    }
 }
 
 /// Which one, and never where it is or what it holds.
@@ -736,7 +746,7 @@ pub(crate) fn preview(
     let mut labels = Vec::new();
     let words = Words {
         labels: decl.labels,
-        documents: decl.documents,
+        as_written: decl.as_written,
         called,
     };
     let named = |arg: &str| words.says(arg, args.get(arg)?);
@@ -792,8 +802,8 @@ struct Words<'a> {
     /// The catalog's label of each argument, and of what one holds by its path:
     /// `destination.paths`.
     labels: &'a [(&'static str, &'static str)],
-    /// What is a document of its caller's, by its path.
-    documents: &'a [&'static str],
+    /// What is said as JSON writes it, by its path.
+    as_written: &'a [&'static str],
     called: &'a Called,
 }
 
@@ -837,8 +847,8 @@ impl Words<'_> {
         details: &mut BTreeMap<String, Detail>,
         labels: &mut Vec<(String, String)>,
     ) {
-        if self.documents.contains(&at.path.as_str()) {
-            return document(at, value, details, labels);
+        if self.as_written.contains(&at.path.as_str()) {
+            return written(at, value, details, labels);
         }
         let Some(value) = self.says(&at.path, value) else {
             return;
@@ -849,12 +859,12 @@ impl Words<'_> {
             Value::Object(members) => {
                 for (member, value) in members.iter() {
                     let held = self.within(at, member);
-                    let is_document = self.documents.contains(&held.path.as_str());
+                    let is_written = self.as_written.contains(&held.path.as_str());
                     match value {
                         // A case that holds nothing says all it has to by its
                         // name: `everyone`.
                         Value::Object(nothing)
-                            if !is_document && nothing.iter().next().is_none() =>
+                            if !is_written && nothing.iter().next().is_none() =>
                         {
                             details.insert(held.name(), Detail::Text(member.to_owned()));
                             labels.push((held.name(), at.label.clone()));
@@ -878,12 +888,12 @@ impl Words<'_> {
     }
 }
 
-/// Shows the document `value`, which stands `at`: every member under its name
+/// Shows `value`, which stands `at`, as it is written: every member under its name
 /// after what holds it, and whatever holds no other as JSON writes it, so that
 /// nothing at all, an empty one, a yes and the text of one each read as what
 /// they are. Two that a card could not tell apart have one name in its preview,
 /// which does not read.
-fn document(
+fn written(
     at: &At,
     value: &Value,
     details: &mut BTreeMap<String, Detail>,
@@ -906,7 +916,7 @@ fn document(
             path: format!("{}.{member}", at.path),
             label: format!("{}: {name}", at.label),
         };
-        document(&held, value, details, labels);
+        written(&held, value, details, labels);
     }
 }
 
@@ -1439,6 +1449,15 @@ pub(crate) trait Asking: Send + Sync {
         definition: &Definition,
     ) -> Result<(), Refusal>;
 
+    /// Fails unless a tool server or a program may be given every credential
+    /// that it names (`Cards::define`).
+    fn fits(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<(), Refusal>;
+
     /// The credentials a tool server or a program was signed for with and is
     /// not given any more.
     fn lost(
@@ -1601,6 +1620,15 @@ impl Asking for Live {
         definition: &Definition,
     ) -> Result<(), Refusal> {
         deck::define(core, tx, athanor, admission, &signed, definition)
+    }
+
+    fn fits(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<(), Refusal> {
+        deck::given_to(rows, athanor, definition).map(drop)
     }
 
     fn lost(

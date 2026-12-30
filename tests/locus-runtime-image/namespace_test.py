@@ -247,7 +247,7 @@ def keeper(sock, requests, marks):
                 send({"v": V, "type": "measured", "id": request["id"], **owner, "bytes": (180 << 20) + (64 << 20) * holding(),
                       "lesser": False, "cpu_us": 41_250, "age_ms": 412})
             if releasing:
-                send({"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": None, "signal": "SIGTERM", "memory": None})
+                send({"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": None, "signal": "SIGTERM", "memory": None, "retired": False})
                 send({"v": V, "type": "released", "spawn_id": SPAWN_ID})
                 releasing, free = False, True
 
@@ -365,7 +365,7 @@ class PlacesClient(unittest.TestCase):
         self.fails(self.edited("reused", lambda got: [{**reply, "bytes": 0} for reply in got]), "reused for another run")
 
     def test_a_runner_that_ended_before_its_release_fails(self):
-        exited = {"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": 1, "signal": None, "memory": None}
+        exited = {"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": 1, "signal": None, "memory": None, "retired": False}
         self.fails(self.edited("warm", lambda got: [exited] + got), "back at rest")
 
     def test_a_reading_answered_only_after_released_fails(self):
@@ -386,7 +386,7 @@ class AfterPlaced(unittest.TestCase):
 
     def ran(self, memtotal_kb, placed):
         stdout = (f"memtotal:{memtotal_kb}\nreply:{json.dumps(placed)}\n"
-                  + 'reply:{"v": 20, "type": "spawned", "id": "1", "spawn_id": "x", "uid": 1, "pid": 2}\n')
+                  + 'reply:{"v": 21, "type": "spawned", "id": "1", "spawn_id": "x", "uid": 1, "pid": 2}\n')
         return subprocess.CompletedProcess([], 0, stdout, "")
 
     def test_the_place_placed_with_half_the_machine_passes_and_the_rest_is_answered(self):

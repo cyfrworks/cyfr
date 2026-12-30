@@ -4,38 +4,36 @@
 //! Feeds: what a reagent's function last returned, kept fresh under a name.
 //!
 //! A feed runs one at a time. What a run of it returned is kept if it holds
-//! to the shape the feed was set with, in the transaction that hears that
-//! the run ended; the result before it stays otherwise.
+//! to the shape the feed was set with, in the transaction that ends the run;
+//! the result before it stays otherwise.
 
 use std::sync::Arc;
 
-use arca::{
-    AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, Reaction, ReadTx, Record, Row,
-    ScopedRead, ScopedTx, Value, WriteTx,
-};
+use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value};
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
-use prima::{Class, EntryRef, Reason, Refusal, RunId, Seq, StandingId};
+use prima::{Class, EntryRef, Reason, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::cards::Fact;
-use sanctum::{Admitted, Entered, Event, Grant, Source};
+use sanctum::{Admitted, Event, Grant, Source};
 
 use crate::core::feed::Binding;
 use crate::core::fire::Due;
 use crate::core::shape::Wrong;
+use crate::files::has_read;
 use crate::ops::feed::{self, FeedState};
 use crate::ops::schedule::{self, When};
 use crate::ops::{
     FeedDelete, FeedDeleteAnswer, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer, FeedSetArgs,
     FeedValues,
 };
-use crate::runs::{Begun, Origin, RUN_ENDS, RunEnd, RunEnded};
+use crate::runs::{Begun, Origin, RunEnd};
 use crate::tables::{
-    ADD_FEED, ADD_RESULT, CURSORS, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, GIVEN_UP,
-    KEEP_RESULT, LAST_RESULT, OpusTables, RESULTS, SET_FEED,
+    ADD_FEED, ADD_RESULT, FEED, FEED_GOES_ON, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS,
+    KEEP_RESULT, LAST_RESULT, RESULTS, SET_FEED,
 };
-use crate::triggers::{self, Acts, Count, Kind, Last, stored};
+use crate::triggers::{self, Acts, Count, Kind, Last, Stands, stored};
 use crate::watch::{Look, watch};
 use crate::{Opus, rows};
 
@@ -66,6 +64,9 @@ pub(crate) struct Feed {
     pub(crate) due: Due,
     /// The last time it ran as it is set now, and its run.
     last: Option<Last>,
+    /// What it was written from: every scope that a turn which set it had
+    /// read. What it keeps of a run, that run says for itself.
+    drew_on: ScopeSet,
 }
 
 fn binding(row: &Row<'_>) -> Result<Binding, arca::StoreError> {
@@ -88,6 +89,7 @@ impl Record for Feed {
             binding,
             version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
             next: triggers::number(row, "due_at")?,
+            drew_on: rows::read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -112,15 +114,15 @@ impl Feed {
 fn setting(
     binding: &Binding,
     version: &EntryRef,
-    before: Option<&Feed>,
+    before: Option<(&Feed, Stands)>,
 ) -> Result<About, arca::StoreError> {
-    let was = before.map(|it| (it.id, it.so(), it.next.is_some()));
+    let was = before.map(|(it, stands)| (it.id, it.so(), stands != Stands::Paused));
     let mut facts = Vec::new();
-    if let Some(before) = before {
+    if let Some((before, stands)) = before {
         facts.push(Fact::written("Replaces", &before.binding.label));
         let starts = before.binding.starts(&before.version);
         facts.push(Fact::written("Starts now", starts));
-        if before.next.is_none() {
+        if stands == Stands::Paused {
             facts.push(Fact::said("Is now", "Paused"));
         }
     }
@@ -185,12 +187,12 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
         return Ok(None);
     }
     acts.moves_on(Kind::Feed, &feed.due)?;
-    if !rows::open(rows, Some(id))?.is_empty() {
+    if !rows::open(rows, id)?.is_empty() {
         return Ok(None);
     }
     let (function, args) = (&feed.binding.function, &feed.binding.args);
     let begun = acts
-        .begins_in_time(Origin::Feed, &feed.version, function, args)?
+        .begins_in_time(Origin::Feed, &feed.version, function, args, &feed.drew_on)?
         .ok();
     acts.fires(&feed.when, &feed.due, due_at)?;
     acts.started(FEED_STARTED, begun.as_ref().map(|begun| begun.id))?;
@@ -222,42 +224,23 @@ fn keep(rows: &AthanorTx<'_, '_>, id: StandingId, result: &str) -> Result<(), Re
     Ok(())
 }
 
-/// Keeps what `run` returned, where it is one that a feed started as it is
-/// set now, and that returned what the feed was set for.
-fn hears(rows: &AthanorTx<'_, '_>, run: RunId) -> Result<(), Refusal> {
-    let ran = rows::run(rows, run)?.filter(|ran| ran.origin == Origin::Feed);
-    let Some((Some(id), Some(RunEnd::Completed(result)))) = ran.map(|ran| (ran.standing, ran.end))
-    else {
+/// Keeps what `run` returned as it ends so, where it is one that a feed
+/// started and that returned what the feed is set for. Whoever sets a feed
+/// otherwise stops the run it has, so one that ends was started as it is set.
+pub(crate) fn ended(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd) -> Result<(), Refusal> {
+    let RunEnd::Completed(result) = end else {
         return Ok(());
     };
-    let last = |feed: &Feed| feed.last.as_ref().and_then(|last| last.run);
-    let feed = find(rows, id)?.filter(|feed| last(feed) == Some(run));
-    let takes = |feed: Feed| feed.binding.takes(&result).is_ok();
-    match document(&result).filter(|_| feed.is_some_and(takes)) {
+    let ran = rows::run(rows, run)?;
+    let ran = ran.filter(|ran| ran.origin == Origin::Feed && ran.root == run);
+    let Some(id) = ran.and_then(|ran| ran.standing) else {
+        return Ok(());
+    };
+    let takes = |feed: Feed| feed.binding.takes(result).is_ok();
+    let feed = find(rows, id)?;
+    match document(result).filter(|_| feed.is_some_and(takes)) {
         Some(result) => keep(rows, id, &result),
         None => Ok(()),
-    }
-}
-
-/// Keeps what each run of a feed returned.
-pub(crate) struct Results(pub(crate) Opus);
-
-impl Consumer for Results {
-    type Domain = OpusTables;
-    const SPEC: ConsumerSpec = ConsumerSpec {
-        name: "opus.feed",
-        subscribes: &[RUN_ENDS],
-        cursors: CURSORS,
-        parked: GIVEN_UP,
-    };
-
-    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        let Self(opus) = self;
-        let RunEnded { run } = record.read()?;
-        if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
-            hears(&tx.athanor(&grant), run)?;
-        }
-        Ok(Reaction::Done)
     }
 }
 
@@ -323,12 +306,21 @@ impl Feeds<'_> {
         let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
-            let function = triggers::function(&opus, &rows, &args.entry, &args.function);
+            // Whether it has that function, or runs at all, says of the entry.
+            has_read(&op, &opus.compendium.entries().drew_on(&rows, &args.entry)?);
+            let function = triggers::function(&rows, &args.entry, &args.function);
             let (version, _) = function?;
             let name = binding.name.clone();
-            let before = named(&rows, &name)?;
+            let before = named(&rows, &name)?.map(|it| {
+                let stands = triggers::stands_now(&opus, tx, &grant, it.id)?;
+                Ok::<_, Refusal>((find(&rows, it.id)?.ok_or(NOT_FOUND)?, stands))
+            });
+            let before = before.transpose()?;
+            if let Some((before, _)) = &before {
+                has_read(&op, &before.drew_on);
+            }
             let same = |it: &Feed| it.binding == binding && it.version == version;
-            let is_same = before.as_ref().is_some_and(same);
+            let is_same = before.as_ref().is_some_and(|(it, _)| same(it));
             let (text, entry) = (json::write(&binding.write()), binding.reference.to_string());
             let at_version = version.to_string();
             let said = [
@@ -336,25 +328,43 @@ impl Feeds<'_> {
                 ("entry", Value::Text(&entry)),
                 ("version", Value::Text(&at_version)),
             ];
-            if let Some(before) = before.as_ref().filter(|it| is_same && it.next.is_some()) {
+            if let Some((before, _)) = before
+                .as_ref()
+                .filter(|(_, stands)| is_same && *stands == Stands::Decided)
+            {
                 let feed = before.id;
                 return Ok(FeedSetAnswer::Set { feed, name });
             }
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            let about = setting(&binding, &version, before.as_ref())?;
+            let about = setting(
+                &binding,
+                &version,
+                before.as_ref().map(|(it, stands)| (it, *stands)),
+            )?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedSetAnswer::Asked { card });
             }
+            // Whatever was said of it before, whoever sets it goes on from
+            // that. A turn may have read on since it was admitted.
+            let mut drew_on = op.read_scopes(tx)?;
+            if let Some((before, _)) = &before {
+                drew_on.absorb(&before.drew_on);
+            }
+            let sources = rows::write_scopes(&drew_on)?;
+            let sources = ("source_scopes", Value::Text(&sources));
             let id = match before {
-                Some(before) => {
-                    if !is_same {
-                        while triggers::stop(&rows, Some(before.id))? {}
-                        let named = before.id.to_string();
-                        let named = ("standing_id", Value::Text(&named));
+                Some((before, _)) => {
+                    let named = before.id.to_string();
+                    let named = ("standing_id", Value::Text(&named));
+                    if is_same {
+                        // It goes on as it was, since they said so.
+                        ScopedTx::run(&rows, FEED_GOES_ON, [sources, named])?;
+                    } else {
+                        while triggers::stop(&rows, &rows::open(&rows, before.id)?)? {}
                         let [binding, entry, version] = said;
-                        ScopedTx::run(&rows, SET_FEED, [binding, entry, version, named])?;
+                        ScopedTx::run(&rows, SET_FEED, [binding, entry, version, sources, named])?;
                     }
                     before.id
                 }
@@ -369,6 +379,7 @@ impl Feeds<'_> {
                         binding,
                         entry,
                         version,
+                        sources,
                         ("result", Value::Null),
                         ("revision", Value::Null),
                         ("result_at", Value::Null),
@@ -379,8 +390,8 @@ impl Feeds<'_> {
                     id
                 }
             };
-            opus.sanctum.standings().reenable(tx, &grant, id, None)?;
-            triggers::due_at(&rows, id, Kind::Feed, Some(rows.now().0))?;
+            let by = triggers::given_back(&opus, tx, &grant, id)?;
+            triggers::due_at(&rows, (id, by), Kind::Feed, Some(rows.now().0))?;
             Ok(FeedSetAnswer::Set { feed: id, name })
         });
         set.await
@@ -390,7 +401,11 @@ impl Feeds<'_> {
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.as_deref().unwrap_or_default();
-            let (found, more) = triggers::page(triggers::after(&rows, FEEDS, after)?);
+            let found = triggers::after(&rows, FEEDS, after)?;
+            // That there is more says that the next one is there too.
+            let found: Vec<Feed> = found;
+            found.iter().for_each(|it| has_read(&op, &it.drew_on));
+            let (found, more) = triggers::page(found);
             let shown = |it: Feed| feed::Feed {
                 feed: it.id,
                 state: match it.next {
@@ -422,6 +437,7 @@ impl Feeds<'_> {
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, name) = (op.enter(tx)?, op.args().name.clone());
             let feed = named(&tx.athanor(&grant), &name)?.ok_or(NOT_FOUND)?;
+            has_read(&op, &feed.drew_on);
             let about = feed.ending()?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedDeleteAnswer::Asked { card });

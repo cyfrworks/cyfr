@@ -113,6 +113,9 @@ const MAX_CONNECTIONS: usize = 65_536;
 /// One home's description. It is read once, whole, and nothing overrides a
 /// field of it.
 pub(crate) struct Description {
+    /// Its path, as it was named. None for one that came by a descriptor, which
+    /// nobody else reads.
+    pub(crate) path: Option<String>,
     pub(crate) home_id: HomeId,
     /// The home's own folder, which no other user reads.
     pub(crate) folder: PathBuf,
@@ -477,8 +480,9 @@ impl Description {
         if bytes.expose_secret().len() as u64 > MAX_BYTES {
             return Err(refused("the description is too large"));
         }
-        let description = Self::of(bytes.expose_secret(), number)?;
+        let mut description = Self::of(bytes.expose_secret(), number)?;
         description.is_the_users_own()?;
+        description.path = number.is_none().then(|| source.to_owned());
         Ok(description)
     }
 
@@ -542,6 +546,7 @@ impl Description {
         places.extend(status_fd.map(|number| ("status_fd".to_owned(), At::Given(number))));
         apart(&places)?;
         let description = Self {
+            path: None,
             home_id,
             folder,
             teller,

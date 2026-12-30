@@ -14,13 +14,13 @@ use arca::{ScopedRead, SharedTx};
 use prima::digest::Digest;
 use prima::{
     Class, Generation, MessageId, PersonId, Reason, Refusal, ScopeId, ScopeSet, SharedThreadId,
-    StandingId, ThreadRef, TurnId,
+    ThreadRef, TurnId,
 };
 use sanctum::Cleared;
 
 use crate::cards::{Cards, Put};
 use crate::messages::{self, By};
-use crate::tables::json as written;
+use crate::tables::{Via, json as written};
 
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -35,7 +35,7 @@ pub struct OpenStep {
     pub(crate) fence: Generation,
     pub(crate) seq: u64,
     pub(crate) person: PersonId,
-    pub(crate) standing: Option<StandingId>,
+    pub(crate) via: Option<Via>,
     pub(crate) member: Option<String>,
     pub(crate) read: ScopeSet,
 }
@@ -80,7 +80,7 @@ impl Aloud {
         let by = By::Aqua {
             person: step.person,
             turn: step.turn,
-            standing: step.standing,
+            via: step.via,
             member: step.member.as_deref(),
             read: &of_thread(thread),
             key: None,
@@ -98,7 +98,7 @@ impl Aloud {
     ) -> Result<Put, Refusal> {
         let thread = clear.thread();
         Self::holds(tx, &clear, step, Self::put(thread, cards)?)?;
-        let by = (step.person, step.turn, step.standing);
+        let by = (step.person, step.turn, step.via.map(|(id, _)| id));
         Cards::put(tx, ThreadRef::Shared(thread), by, cards, &of_thread(thread))
     }
 }

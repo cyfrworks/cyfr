@@ -78,7 +78,9 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   ];
   const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
-    return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, ["Forget", "system.forget", { answer }], ...broaden);
+    // Forgetting a yes only takes it away. Forgetting a no has it asked again, and waits as whatever gives does.
+    const forget: Act = verdict === "allow" ? ["Forget", "system.forget", { answer }, "takes"] : ["Forget", "system.forget", { answer }];
+    return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, forget, ...broaden);
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];

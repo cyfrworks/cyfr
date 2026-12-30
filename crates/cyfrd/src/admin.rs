@@ -2,11 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a home's operator asks of it from its own machine, as its own user:
-//! `cyfrd admin`, and the socket by which three of its commands ask a home
-//! that is open. The socket speaks no HTTP and takes no argument. `roster` and
-//! `dump` are told counts, ids and times, and `link-text` a credential: the
-//! link lets whoever has it reach the home. What each command prints is
-//! `cyfr`'s and `cyfr-hostd`'s to read.
+//! `cyfrd admin`, and the socket by which five of its commands ask a home that
+//! is open. The socket speaks no HTTP. `roster` and `dump` are told counts, ids
+//! and times, the home's own names for why something failed, and `link-text` a
+//! credential: the link lets whoever has it reach the home. `retry` and
+//! `dismiss` see to a record that a consumer gave up on, and take its place
+//! among the home's records, which is a number and all that is ever taken. What
+//! each command prints is `cyfr`'s and `cyfr-hostd`'s to read.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -17,9 +19,9 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use arca::{Holder, Opening, ReserveState, Store, schema_fingerprint};
+use arca::{Holder, Opening, Parked, ReserveState, Store, Unseen, schema_fingerprint};
 use prima::secret::Secret;
-use prima::{Generation, Ingress};
+use prima::{Generation, Ingress, Seq};
 use rustix::process::geteuid;
 use sanctum::{Foundation, Link, Notice};
 use serde::Serialize;
@@ -34,6 +36,7 @@ use crate::description::{At, Description};
 use crate::listen::{ACCEPT_AGAIN, socket};
 use crate::opening::{DOMAINS, Stop, floor};
 use crate::scope::Scope;
+use crate::wiring::GivenUp;
 use crate::{USAGE, process, serve};
 
 /// Which release this is.
@@ -42,12 +45,20 @@ pub(crate) const RELEASE: &str = env!("CARGO_PKG_VERSION");
 /// How long the home takes to tell, and how long whoever asks waits.
 const TELLS_WITHIN: Duration = Duration::from_secs(2);
 const WAITS: Duration = Duration::from_secs(10);
-/// The most that is read of what is asked.
-const MAX_ASKED: u64 = 16;
+/// The most that is read of what is asked: a word, and a number of a record.
+const MAX_ASKED: u64 = 32;
+/// How many records are listed of those that one consumer gave up on, the first
+/// first. It is said how many there are.
+const LISTED: usize = 20;
+
+/// Of one that hung up on whoever asked, as on who waits past `TELLS_WITHIN`.
+const UNANSWERED: &str = "the home did not answer";
 
 const ROSTER: &str = "roster";
 const DUMP: &str = "dump";
 const LINK_TEXT: &str = "link-text";
+const RETRY: &str = "retry";
+const DISMISS: &str = "dismiss";
 
 /// Where a home that has its file is at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -66,6 +77,7 @@ pub(crate) struct View {
     /// Once the home is open.
     link: OnceLock<Link>,
     notices: OnceLock<watch::Receiver<Option<Notice>>>,
+    given_up: OnceLock<watch::Receiver<GivenUp>>,
 }
 
 impl View {
@@ -76,12 +88,19 @@ impl View {
             state: watch::Sender::new(State::Opening),
             link: OnceLock::new(),
             notices: OnceLock::new(),
+            given_up: OnceLock::new(),
         }
     }
 
-    pub(crate) fn opens(&self, link: Link, notices: watch::Receiver<Option<Notice>>) {
+    pub(crate) fn opens(
+        &self,
+        link: Link,
+        notices: watch::Receiver<Option<Notice>>,
+        given_up: watch::Receiver<GivenUp>,
+    ) {
         self.link.get_or_init(|| link);
         self.notices.get_or_init(|| notices);
+        self.given_up.get_or_init(|| given_up);
         self.comes_to(State::Open);
     }
 
@@ -115,6 +134,9 @@ impl View {
         told["queues"] = json!(waits.collect::<BTreeMap<_, _>>());
         told["depleted"] = (self.store.reserve() == ReserveState::Depleted).into();
         told["unwitnessed_since"] = self.unwitnessed_since().into();
+        let given_up = self.given_up.get().map(watch::Receiver::borrow);
+        told["given_up"] = json!(given_up.as_deref().map_or_else(Vec::new, given_up_by));
+        told["seen_to"] = json!(given_up.as_deref().map_or_else(Vec::new, seen_to));
         told["replication"] = self.store.copy_status().map_or(Value::Null, |status| {
             json!({
                 "claim_bytes": status.claim_bytes,
@@ -133,11 +155,99 @@ impl View {
         Some(opus::utc(since.0))
     }
 
+    /// Does what `asked` says about a record that was given up on: a word, and
+    /// the record's place. None where it says no such thing.
+    async fn sees_to(&self, asked: &str) -> Option<Value> {
+        let (what, seq) = asked.split_once(' ')?;
+        let seq = place(seq)?;
+        let done = match what {
+            RETRY => self.store.retry(seq).await,
+            DISMISS => self.store.dismiss(seq).await,
+            _ => return None,
+        };
+        Some(match done {
+            Ok(given) => {
+                let of = given.into_iter();
+                let of = of.map(|it| json!({ "consumer": it.consumer, "undone": it.undone }));
+                json!({ "seen_to": of.collect::<Vec<_>>() })
+            }
+            Err(Unseen::Store(why)) => json!({ "unavailable": why.to_string() }),
+            Err(why) => json!({ "refused": why.to_string() }),
+        })
+    }
+
     /// The link that the link service brought, which lets whoever has it reach
     /// the home: it is told to who asks for it by name, and in nothing else.
     fn link_text(&self) -> Value {
         json!({ "link": self.link.get().and_then(Link::link) })
     }
+}
+
+/// A record's place as it is written: a number, and nothing beside it.
+fn place(text: &str) -> Option<Seq> {
+    let seq = text.parse::<u64>().ok()?;
+    (seq.to_string() == text).then_some(Seq(seq))
+}
+
+/// Which consumers gave up on any, on how many and since when, and the first of
+/// them.
+fn given_up_by(of: &GivenUp) -> Vec<Value> {
+    let mut by = BTreeMap::<&str, Vec<&Parked>>::new();
+    for parked in &of.parked {
+        by.entry(&parked.consumer).or_default().push(parked);
+    }
+    let told = by.into_iter().map(|(consumer, all)| {
+        let listed = all.iter().take(LISTED).map(|it| {
+            json!({
+                "record": it.seq.0,
+                "kind": it.kind,
+                "scope": it.scope.map(|scope| scope.to_string()),
+                "at": opus::utc(it.at.0),
+                "reason": it.reason,
+                "dismissible": !it.erases,
+            })
+        });
+        json!({
+            "consumer": consumer,
+            "records": all.len(),
+            "since": all.iter().map(|it| it.at.0).min().map(opus::utc),
+            "undone": all.first().map(|it| it.undone),
+            "first": listed.collect::<Vec<_>>(),
+        })
+    });
+    told.collect()
+}
+
+/// What was done about them last, and what came of that.
+fn seen_to(of: &GivenUp) -> Vec<Value> {
+    let told = of.seen_to.iter().map(|it| {
+        json!({
+            "record": it.seq.0,
+            "consumer": it.consumer,
+            "kind": it.kind,
+            "scope": it.scope.map(|scope| scope.to_string()),
+            "what": it.what.name(),
+            "at": opus::utc(it.at.0),
+        })
+    });
+    told.collect()
+}
+
+/// Where the image of a release has the home's description, which its container
+/// is started with (`Dockerfile`).
+const IN_THE_IMAGE: &str = "/srv/cyfr/home/home.json";
+
+/// What whoever looks after the home that `d` describes types to read `dump`: in
+/// CYFR's folder, where the home is in the container of a release. None where
+/// nobody can, as of a home that is hosted, whose description only it has read.
+pub(crate) fn dumps(d: &Description) -> Option<String> {
+    let path = d.path.as_deref()?;
+    let within = if path == IN_THE_IMAGE {
+        "docker compose exec cyfrd "
+    } else {
+        ""
+    };
+    Some(format!("{within}cyfrd admin {DUMP} --description {path}"))
 }
 
 /// The home's end of its own socket.
@@ -172,7 +282,10 @@ async fn tells(mut stream: UnixStream, view: &View) -> std::io::Result<()> {
         DUMP => view.dump(),
         LINK_TEXT => view.link_text(),
         // Whatever else is asked is not answered.
-        _ => return Ok(()),
+        asked => match view.sees_to(asked).await {
+            Some(told) => told,
+            None => return Ok(()),
+        },
     };
     stream.write_all(told.to_string().as_bytes()).await?;
     stream.shutdown().await
@@ -185,6 +298,18 @@ pub(crate) fn admin(args: &[&str]) -> Result<(), Stop> {
         // Asked of an image, with no home and nothing there.
         let schema = schema_fingerprint(DOMAINS);
         return says(format_args!("CYFR_SCHEMA={schema}\nCYFR_RELEASE={RELEASE}"));
+    }
+    if let [
+        what @ (RETRY | DISMISS),
+        "--description",
+        source,
+        "--record",
+        seq,
+    ] = args
+    {
+        let seq = place(seq).ok_or_else(usage)?;
+        process::harden()?;
+        return sees_to(&Description::read(source)?, what, seq);
     }
     let [what, "--description", source] = args else {
         return Err(usage());
@@ -243,7 +368,7 @@ fn asks(d: &Description, what: &str) -> Result<Value, Stop> {
         Ok(told)
     };
     let told = asked().map_err(|why| Stop::Unavailable(format!("no home answers here: {why}")))?;
-    let unread = |_| Stop::Unavailable("the home did not answer".to_owned());
+    let unread = |_| Stop::Unavailable(UNANSWERED.to_owned());
     serde_json::from_str(&told).map_err(unread)
 }
 
@@ -259,6 +384,40 @@ fn roster(d: &Description) -> Result<(), Stop> {
 
 fn dump(d: &Description) -> Result<(), Stop> {
     says(format_args!("{}", asks(d, DUMP)?))
+}
+
+/// Has the home that is open here do `what` about the record at `seq`, and says
+/// for whom, and what is not done of one that is let go of.
+fn sees_to(d: &Description, what: &str, seq: Seq) -> Result<(), Stop> {
+    let told = asks(d, &format!("{what} {}", seq.0)).map_err(|why| match why {
+        // It may have been done all the same.
+        Stop::Unavailable(why) if why == UNANSWERED => Stop::Unavailable(format!(
+            "{why}: `cyfrd admin dump` says whether it was done"
+        )),
+        why => why,
+    })?;
+    if let Some(why) = told["refused"].as_str() {
+        return Err(Stop::Refused(why.to_owned()));
+    }
+    let Some(given) = told["seen_to"].as_array() else {
+        let why = told["unavailable"]
+            .as_str()
+            .unwrap_or("it does not say why");
+        return Err(Stop::Unavailable(format!("nothing was done: {why}")));
+    };
+    let mut lines = vec![match what {
+        RETRY => format!("record {} is tried again by:", seq.0),
+        _ => format!("record {} is let go of, and this stays undone:", seq.0),
+    }];
+    lines.extend(given.iter().map(|it| {
+        let consumer = it["consumer"].as_str().unwrap_or_default();
+        if what == RETRY {
+            return format!("  {consumer}");
+        }
+        let undone = it["undone"].as_str().unwrap_or_default();
+        format!("  {consumer}: {undone}")
+    }));
+    says(format_args!("{}", lines.join("\n")))
 }
 
 fn restore_declare(d: &Description) -> Result<(), Stop> {

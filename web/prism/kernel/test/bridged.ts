@@ -57,6 +57,7 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
   const saved: [name: string, bytes: Blob][] = [];
   const host = { refuses: false, copy: async (text: string) => (host.refuses ? Promise.reject(new Error("NotAllowedError")) : void copied.push(text)), save: (name: string, bytes: Blob) => void saved.push([name, bytes]) };
   const bridge = new Bridge({
+    app: "app1",
     sync,
     calls: confirmations,
     forms,

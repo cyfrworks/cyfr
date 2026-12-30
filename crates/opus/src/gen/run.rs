@@ -97,7 +97,7 @@ pub mod run {
                 kind: "run",
             }),
             labels: &[("run", "Run")],
-            documents: &[],
+            as_written: &[],
             summary: "How a run stands, and what it returned.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"from\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"run\":{\"description\":\"Run\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"run\"],\"type\":\"object\"}",
@@ -194,7 +194,7 @@ pub mod run {
                 ("named", "Reagent"),
                 ("open", "Still going"),
             ],
-            documents: &[],
+            as_written: &[],
             summary: "Your runs, the last one started first.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"named\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"open\":{\"description\":\"Still going\",\"type\":\"boolean\"}},\"required\":[],\"type\":\"object\"}",
@@ -264,7 +264,7 @@ pub mod run {
                 kind: "entry",
             }),
             labels: &[("entry", "Reagent"), ("function", "Function"), ("input", "With")],
-            documents: &["input"],
+            as_written: &["input"],
             summary: "Run a reagent.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}",
@@ -346,7 +346,7 @@ pub mod run {
                 kind: "run",
             }),
             labels: &[("run", "Run")],
-            documents: &[],
+            as_written: &[],
             summary: "Stop a run.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"run\":{\"description\":\"Run\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"run\"],\"type\":\"object\"}",

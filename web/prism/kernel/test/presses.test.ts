@@ -40,6 +40,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
   const less = [
     // Calls off what the bar asks.
     ["bar.ts", '"Cancel"', '"nothing"'],
+    // Sets a card aside: it answers nothing, and waits as a no does.
+    ["cards.ts", '"Later"', '"guard"'],
     // An answer of a card's own: a safe one says no, and waits as a no does.
     ["cards.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
     // Changes what is typed in a form, and sends nothing.
@@ -51,6 +53,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["forms.ts", "...next", '"nothing"'],
     // What its person does about one thing on the Security page: what only takes something away waits as a no does.
     ["own.ts", "label", 'takes ? "guard" : "all"'],
+    // Takes up again the cards that were set aside: it answers none of them.
+    ["shell.ts", '""', '"nothing"'],
     // Asks again who is signed in.
     ["shell.ts", '"Try again"', '"nothing"'],
   ];
@@ -86,6 +90,7 @@ test("on the Security page only what takes something away is done before the lin
     ["Let back in", "pairing.readmit", false],
     ["Let back in", "pairing.readmit", false],
     ["Allow for any reagent", "system.broaden", false],
+    ["Forget", "system.forget", true],
     ["Forget", "system.forget", false],
     ["Stop it allowing once", "channel.update", true],
     ["Let it allow once", "channel.update", false],

@@ -70,7 +70,6 @@ const HEARD: &[(&str, &[&str])] = &[
             "aqua.memory",
             "aqua.memory.publish",
             "aqua.work",
-            "opus.feed",
             "sanctum.run",
         ],
     ),

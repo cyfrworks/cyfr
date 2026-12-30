@@ -218,6 +218,46 @@ test("a picture inside a file is sized from its own first bytes, charged, and sc
   assert.deepEqual([basis.pictures[0]?.media, basis.texture_bytes], ["ktx2", 64 * 64 * 16]);
 });
 
+test("a picture's header is read to its last byte and no further", () => {
+  const size = (text: string) => {
+    const read = checked(() => picture(Uint8Array.from(text, (letter) => letter.charCodeAt(0)), DESK, 16));
+    return "ok" in read ? [read.ok.media, read.ok.width, read.ok.height] : read.refused;
+  };
+  const extended = "RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\xff\x07\0\0\0\0";
+  assert.deepEqual(size(extended), ["webp", 2048, 1]);
+  assert.match(String(size(extended.slice(0, -1))), /no kind that is drawn here/);
+  // One pixel, without loss: its size is in the first five bytes of its only chunk.
+  const lossless = "RIFF\x11\0\0\0WEBPVP8L\x05\0\0\0\x2f\0\0\0\0";
+  assert.deepEqual(size(lossless), ["webp", 1, 1]);
+  assert.match(String(size(lossless.replace("\x2f", "\x2e"))), /no kind that is drawn here/);
+});
+
+test("a list of none names no byte, whether or not the file holds any", () => {
+  const empty = { asset: { version: "2.0" }, buffers: [{ byteLength: 0 }], bufferViews: [{ buffer: 0, byteLength: 0 }], accessors: [{ bufferView: 0, componentType: 5126, count: 0, type: "SCALAR" }] };
+  assert.equal(refusedBy(glb(empty)), "");
+  assert.match(refusedBy(glb({ ...empty, accessors: [{ ...empty.accessors[0], count: 1 }] })), /reaches past its end/);
+});
+
+test("the pieces of a mesh morph between as many shapes, none of them left out", () => {
+  const morphing = (...counts: number[]) => square((file) => {
+    const [mesh] = file.json.meshes;
+    const [piece] = mesh.primitives;
+    mesh.primitives = counts.map((count) => ({ ...piece, ...(count > 0 ? { targets: Array(count).fill({ POSITION: piece.attributes.POSITION }) } : {}) }));
+  });
+  for (const counts of [[0, 0], [1, 1], [2, 2]]) assert.equal(refusedBy(morphing(...counts)), "", counts.join());
+  for (const counts of [[1, 0], [0, 1], [1, 2]]) assert.match(refusedBy(morphing(...counts)), /different numbers of shapes/, counts.join());
+});
+
+test("joints and weights each say which set they are, by its number", () => {
+  const skinned = (set: string) => square((file) => {
+    const { attributes } = file.json.meshes[0].primitives[0];
+    Object.assign(attributes, { JOINTS_0: file.list(new Uint8Array(16), "VEC4"), WEIGHTS_0: file.list(new Float32Array(16), "VEC4") });
+    Object.assign(attributes, { [`JOINTS${set}`]: attributes.JOINTS_0, [`WEIGHTS${set}`]: attributes.WEIGHTS_0 });
+  });
+  for (const set of ["_0", "_1", "_12"]) assert.equal(refusedBy(skinned(set)), "", set);
+  for (const set of ["", "_", "_x", "_00", "_01", "_+1", "_-1"]) assert.match(refusedBy(skinned(set)), /which set of them/, set);
+});
+
 const readsKtx2 = (bytes: Uint8Array, edge = 4096) => checked(() => readKtx2(bytes, edge));
 const whyNot = (bytes: Uint8Array, edge = 4096): string => {
   const read = readsKtx2(bytes, edge);
@@ -355,7 +395,7 @@ test("what an asset's facts say it takes is never more than its file comes to, a
           const what = `${width} by ${height}, ${levels} levels, ${budget.posture}, ${block}`;
           assert.equal("ok" in alone && alone.ok.texture_bytes, read.ok.charge, what);
           const whole = inspectGlb(inside, budget, block, EDGE);
-          assert.ok("ok" in model_ && "ok" in whole && model_.ok.texture_bytes <= whole.ok.texture_upload_bytes, what);
+          assert.ok("ok" in model_ && "ok" in whole && model_.ok.texture_bytes <= whole.ok.texture_bytes, what);
         }
       }
     }
@@ -513,23 +553,23 @@ test("a description is held to the form glTF 2.0 gives it before anything is rea
 test("what a model is charged for its shape is each list its file holds, once, and for every part the shapes that part morphs to", () => {
   const charged = (bytes: Uint8Array) => inspected(bytes).geometry_bytes;
   const plain = 4 * 12 + 6 * 2;
-  // A strip of four points draws two triangles, and is charged for the order its file has.
+  // A strip of four points draws two triangles, and is charged for the order its file has and for the one it is written out to.
   const strip = new GlbFile();
   strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
-  assert.deepEqual([inspected(strip.done()).drawn, charged(strip.done())], [4, 4 * 12 + 4 * 2]);
+  assert.deepEqual([inspected(strip.done()).drawn, charged(strip.done())], [4, 4 * 12 + 4 * 2 + 2 * 3 * 2]);
   // Normals are charged where the file has them. So is a list nothing draws by, and one nothing names.
   assert.equal(charged(square((file) => Object.assign(file.json.meshes[0].primitives[0].attributes, { NORMAL: file.list(new Float32Array(12), "VEC3"), _ID: file.list(new Float32Array(4), "SCALAR") }))), plain + 4 * 12 + 4 * 4);
   assert.equal(charged(square((file) => file.list(new Float32Array(9), "VEC3"))), plain + 3 * 12);
   // Two parts that name the same lists hold them once.
   assert.equal(charged(square((file) => file.json.meshes[0].primitives.push({ ...file.json.meshes[0].primitives[0] }))), plain);
-  // A shape is charged as a place for every point, and what only shapes name is not charged again as a list.
-  assert.equal(charged(square((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { POSITION: file.list(new Float32Array(12), "VEC3") }]))), plain + 2 * 4 * 12);
+  // A shape is charged as a texel for the place of every point, and what only shapes name is not charged again as a list.
+  assert.equal(charged(square((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { POSITION: file.list(new Float32Array(12), "VEC3") }]))), plain + 2 * 4 * 16);
   // Two parts that morph by one list each have shapes of their own.
   assert.equal(charged(square((file) => {
     const [mesh] = file.json.meshes;
     mesh.primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }];
     mesh.primitives.push({ ...mesh.primitives[0] });
-  })), plain + 2 * 4 * 12);
+  })), plain + 2 * 4 * 16);
 });
 
 test("a canvas is held to what one holds in all: sixty-four files, two hundred megabytes of them, and eight scenes", () => {

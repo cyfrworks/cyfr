@@ -167,7 +167,7 @@ impl World {
         let base = Foundation::new(opening.store, opening.cap);
         let root = Scope::root(Handle::current());
         let home = Arc::new(home(base, custody, witness(), prepared, &root));
-        home.start();
+        home.start(None);
         Self {
             home,
             root,

@@ -242,7 +242,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
             return unopened.map(drop);
         }
     };
-    view.opens(home.link(), home.notices());
+    view.opens(home.link(), home.notices(), home.given_up());
     status.say(Line::Ready { activation });
 
     let ended = tokio::select! {

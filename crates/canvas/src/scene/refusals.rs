@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Why a batch is refused, in fixed words. A refusal carries nobody's
-//! sources, so none of these says what is on a canvas: not a name, a value, a
-//! count or a revision. What depends on a node that is stored is an answer
+//! Why a batch is refused, in fixed words. None of these says what is on a
+//! canvas, not a name, a value, a count or a revision, but for three: that an
+//! asset has a name already, that one is of another kind than it is to be
+//! shown as, and that a revision is somebody else's. Of the asset a turn is
+//! told with its sources. What depends on a node that is stored is an answer
 //! (`changed`), and never one of these.
 
 use prima::{Class, Reason, Refusal};
@@ -53,6 +55,10 @@ pub(crate) const INCONSISTENT: Refusal = no(
 pub(crate) const WITHOUT: Refusal = no(
     "property_unknown",
     "A node of this kind has nothing of that name to be without.",
+);
+pub(crate) const PART: Refusal = no(
+    "part_unreadable",
+    "A part goes by its place in the model's file, written without a sign or a zero before it: parts.3.",
 );
 pub(crate) const NO_RECTANGLE: Refusal = no(
     "node_has_no_rectangle",
@@ -118,6 +124,7 @@ macro_rules! bounds {
 
 bounds! {
     WRITES, "batch_does_too_much", "One batch changes at most 20,000 nodes, properties and entries of lists.";
+    FILLS, "fills_too_much", "The fills of one batch go over at most 20,000,000 rows of blocks together. Draw fewer or smaller ones at a time.";
     NODES, "too_many_nodes", "A canvas holds at most 5,000 nodes.";
     BYTES, "canvas_too_large", "A canvas holds at most 4 MiB.";
     NODE, "node_too_large", "A node, with the facts of every asset it names, is at most 24 KiB.";

@@ -26,6 +26,7 @@ impl Consumer for Next {
         subscribes: &[ENDED, PERSON_RESUMED, STANDING_CHANGED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What waits in a thread may not be answered before more is said there.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

@@ -218,7 +218,7 @@ test("an application's call that waits for a card is kept, and made again with t
   await settle();
   // The bridge keeps the request open while the trusted card waits.
   assert.deepEqual(told, []);
-  assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), { [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION } });
+  assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), { [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION, from: "app1" } });
   assert.equal(keeps(store, CARD), true);
 
   // A settled card on the trusted stream repeats the call under the same key.

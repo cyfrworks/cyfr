@@ -289,11 +289,14 @@ async fn an_erased_athanor_leaves_nothing_of_its_use() {
 }
 
 /// The record of an athanor says it is there to be counted, and one of a
-/// thread says nothing of anyone.
+/// thread says nothing of anyone. Nothing is written down of an athanor that is
+/// gone by then, or never was.
 #[tokio::test]
 async fn an_athanor_is_counted_from_when_it_is_made() {
-    let store = opening_with_domains(&clock(), &DOMAINS).store;
+    let home = crate::files::home::live_home().await;
+    let (sanctum, store) = (home.opus.sanctum.clone(), home.opus.sanctum.store());
     let [made, other, _] = athanors();
+    let gone = athanor_of(PersonId::mint(9, [9; 10]));
     let thread = SharedThreadId::mint(1, [1; 10]);
     let record = || OutboxRecord {
         kind: ATHANOR_MADE,
@@ -309,16 +312,17 @@ async fn an_athanor_is_counted_from_when_it_is_made() {
             // It is told again when its place was not written down.
             Some(ScopeId::Athanor(made)),
             Some(ScopeId::Athanor(made)),
+            Some(ScopeId::Athanor(gone)),
             Some(ScopeId::Shared(thread)),
             None,
         ] {
-            let done = Counted.react(tx, &delivered(tx, of, record()))?;
+            let done = Counted(sanctum.clone()).react(tx, &delivered(tx, of, record()))?;
             assert_eq!(done, Reaction::Done);
         }
         let home = tx.home();
-        Ok::<_, Refusal>([has(&home, made)?, has(&home, other)?])
+        Ok::<_, Refusal>([has(&home, made)?, has(&home, other)?, has(&home, gone)?])
     });
-    assert_eq!(found.await.unwrap(), [true, false]);
+    assert_eq!(found.await.unwrap(), [true, false, false]);
 }
 
 /// The work Opus starts lets go of old days as it begins and as each day

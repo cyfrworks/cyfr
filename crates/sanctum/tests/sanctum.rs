@@ -220,7 +220,7 @@ impl Operation for Titled {
         name: Self::NAME,
         planes: &[Plane::External, Plane::Turn],
         labels: &[("title", "Called"), ("tags", "Tags")],
-        documents: &[],
+        as_written: &[],
         ..*Posing::DECL
     };
     type Args = Title;

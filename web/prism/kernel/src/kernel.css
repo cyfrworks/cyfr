@@ -31,6 +31,8 @@ aside q { display: block; max-height: 9rem; overflow: auto; }
 aside p, aside q, .row p, dialog p, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
 aside q, dd, pre { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
+/* The cards that were set aside, counted. */
+.aside { white-space: nowrap; }
 .row { gap: 8px; padding: 6px 0; }
 .row p { flex: 1 1 12rem; margin: 0; }
 h3 { margin: 16px 0 4px; font-size: 1rem; }
@@ -49,7 +51,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.55); }
 /* The account has room for two lines from the first, so that nothing under it moves as a long name comes. */
 .whose span { display: block; }
 .whose .who { min-height: 2.9em; }
-.whose button { font-size: inherit; padding: 2px 8px; }
+.whose button { font-size: inherit; padding: 0 8px; margin: -1px 0; }
 h2 { margin: 0 0 8px; font-size: 1.15rem; }
 /* What a fact is called takes two fifths of its line at the most, and wraps there: what it says is what is signed for. */
 dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; }
