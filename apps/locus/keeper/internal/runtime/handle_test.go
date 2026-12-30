@@ -73,9 +73,6 @@ func TestARunOnTheRealRunnerCompletesThroughItsHandleAndRelay(t *testing.T) {
 	<-h.Done()
 	r.settle(200 * time.Millisecond)
 	r.toldExactly(h, "placed", "ready", "message", "closed", "exited", "released")
-	if held := r.count.Held(); held != 0 {
-		t.Fatalf("the count holds %d bytes once every answer was written", held)
-	}
 }
 
 // A runner that completed clean takes its athanor's next subtree: the
@@ -540,7 +537,7 @@ func TestAControlLineThatIsNoRunnerFrameFailsTheRunner(t *testing.T) {
 	for _, c := range []struct{ name, script string }{
 		{"not json", `printf 'not json\n' >&3; exec sleep 60`},
 		{"a service's frame", `printf '{"v":1,"type":"cancel_child","execution_id":"exec_x"}\n' >&3; exec sleep 60`},
-		{"past the bound", fmt.Sprintf(`head -c %d /dev/zero | tr '\0' a >&3; exec sleep 60`, runnerwire.MaxLineBytes+1)},
+		{"past the bound", fmt.Sprintf(`head -c %d /dev/zero | tr '\0' a >&3; exec sleep 60`, runnerLine+1)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)

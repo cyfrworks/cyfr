@@ -85,14 +85,43 @@ pub enum OnceOnly {
     },
 }
 
-/// An operation that is asked about each time where the entry it is done to
-/// is of this kind.
+/// An operation that is asked about each time where it is done to an entry of
+/// this kind, or would have the entry send somewhere else than now.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum OfEntries {
+    Kind(OfKind),
+    Moved(OfMoved),
+}
+
+impl OfEntries {
+    pub fn operation(&self) -> &str {
+        match self {
+            Self::Kind(of) => &of.operation,
+            Self::Moved(of) => &of.operation,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct OfEntries {
+pub struct OfKind {
     pub operation: String,
     /// The kind's letter.
     pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfMoved {
+    pub operation: String,
+    pub elsewhere: Elsewhere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Elsewhere {
+    Sends,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -270,7 +299,7 @@ impl Authority {
     pub fn is_each_time_of_some(&self, name: &str) -> bool {
         self.lines.iter().any(|line| match &line.once_only {
             OnceOnly::These(_) => false,
-            OnceOnly::Declared { entries, .. } => entries.iter().any(|it| it.operation == name),
+            OnceOnly::Declared { entries, .. } => entries.iter().any(|it| it.operation() == name),
         })
     }
 

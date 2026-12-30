@@ -94,6 +94,11 @@ operations:
           offered: { $ref: "#/$defs/Version" }
           # What its person changed of its defaults.
           changes: { x-document: { maxBytes: 65536 } }
+          # What of that the active version makes nothing of.
+          unused:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Unused" }
           described: { $ref: "#/$defs/Described" }
           # The latest of them, the latest first.
           versions:
@@ -394,7 +399,7 @@ operations:
     comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
-      sentence: It is not used until you choose a version again. Every version stays.
+      sentence: It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.
       labels: { entry: Entry }
 
   entry.remove:
@@ -543,6 +548,16 @@ $defs:
         maxItems: 64
         items: { $ref: "#/$defs/File" }
       more: { type: boolean }
+  Unused:
+    type: object
+    additionalProperties: false
+    required: [default, address]
+    properties:
+      default: { type: string, maxLength: 64 }
+      # Whether the version has it, and sends to an address of its own instead.
+      address: { type: boolean }
+      # The latest that uses it, if there is one.
+      version: { $ref: "#/$defs/Version" }
   Stored:
     type: object
     additionalProperties: false

@@ -34,7 +34,7 @@ export interface EntryInspectArgs {
   log?: BuildId;
   webhook?: string;
 }
-export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { digest?: Digest; fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; others: Array<string> } };
+export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; unused?: Array<Unused>; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { digest?: Digest; fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; others: Array<string> } };
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {
@@ -138,6 +138,12 @@ export interface Stored {
   version: Version;
 }
 
+export interface Unused {
+  address: boolean;
+  default: string;
+  version?: Version;
+}
+
 export type Version = string;
 
 export type Why = "failed" | "reagent_invalid" | "reagent_feature_refused" | "reagent_import_refused" | "wit_invalid" | "wit_mismatch" | "tincture_invalid" | "scroll_empty" | "scroll_path_invalid" | "scroll_name_reserved" | "entry_too_large" | "version_immutable" | "library_invalid" | "storage_depleted" | "storage_quota_reached" | "capacity" | "timeout" | "memory" | "no_memory" | "unavailable" | "unauthorized" | "malformed" | "protocol_mismatch" | "output_invalid" | "abandoned" | "other";
@@ -173,7 +179,7 @@ export const operations = {
       "labels": {
         "entry": "Entry"
       },
-      "sentence": "It is not used until you choose a version again. Every version stays.",
+      "sentence": "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
       "title": "Switch this off"
     }
   },
