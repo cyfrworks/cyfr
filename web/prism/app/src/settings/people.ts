@@ -12,6 +12,8 @@
 import { el } from "../dom.ts";
 import type { Member, Rule } from "../gen/door.ts";
 import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
+import type { Me } from "../people.ts";
+import { type Drawn, viewed } from "./viewer.ts";
 import { called } from "../../../shared/src/names.ts";
 
 /** What those of one list are called, by their accounts, each told from everyone else there: a name in it may change as more of the list is read. Where a name is not enough the end of the account says who it is, which the card for a change to them says whole. */
@@ -46,23 +48,18 @@ function stands({ admitted, state }: Member): HTMLElement[] {
   return [pill("Removed", "warn"), ...(left ? [pill(left)] : [])];
 }
 
-export function people(ground: Ground, page: Page, known: Promise<void>): void {
-  const { people: who } = ground;
-  /** Whether its person administers this CYFR still, as the home last said. Whoever does no more is shown how they stand, and nothing of what this page read. */
-  const isTheirs = () => {
-    if (who.me?.administrator) return true;
+export function people(ground: Ground, page: Page, known: Promise<Me>): void {
+  const view = viewed(ground, page, known, (me) => {
+    if (me.administrator) return everyone(ground, page, me, () => view.again());
+    // Whoever administers this CYFR no more is shown how they stand.
     if (page.element.isConnected !== false) ground.go({ page: "settings", section: "home" });
-    return false;
-  };
-  void page.does(() => known).then(() => isTheirs() && everyone(ground, page, isTheirs));
+    return undefined;
+  });
+  page.add(view.element);
 }
 
-function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => boolean): void {
-  /** Whatever was changed, by whichever row: all of the page is read again, who reads it first, and what everyone is called. */
-  const again = async () => {
-    await page.does(() => who.know());
-    if (isTheirs()) await Promise.all([list.again(), others.again(), invitations.again(), who.refresh(true)]);
-  };
+/** All of it, for `me`, who administers this CYFR. Whatever was changed, by whichever row, `again` reads all of it once more, who reads it first. */
+function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: () => Promise<void>): Drawn {
   /** Those whose rows are on the page. */
   let here = new Called();
   const list = page.list(
@@ -70,7 +67,7 @@ function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => b
       const answer = await kernel.call("door.list", { show: "people", ...(after ? { after } : {}) });
       if (!("people" in answer)) return { items: [] };
       const { people, more } = answer.people;
-      const names = (after === undefined ? new Called() : here).add(people, people.find(({ person }) => person === who.me?.person)?.account);
+      const names = (after === undefined ? new Called() : here).add(people, people.find(({ person }) => person === me.person)?.account);
       return { items: people.map((member): [Member, Called] => [member, names]), next: more ? people.at(-1)?.account : undefined };
     },
     ([member, names]) => {
@@ -130,9 +127,12 @@ function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => b
     ({ invitation, label, expires_at }) => row(label, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
     "No invitations are waiting to be used.",
   );
-  page.add(
-    part("Everyone", list.element),
-    part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
-    outside,
-  );
+  return {
+    parts: [
+      part("Everyone", list.element),
+      part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
+      outside,
+    ],
+    again: () => Promise.all([list.again(), others.again(), invitations.again(), who.refresh(true)]),
+  };
 }

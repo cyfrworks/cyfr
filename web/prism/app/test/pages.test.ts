@@ -585,6 +585,43 @@ test("whoever takes their own administration away is shown how they stand, and n
   assert.deepEqual([on.people.me?.administrator, gone], [false, [{ page: "settings", section: "home" }]]);
 });
 
+test("a home that refuses the people, or does not say who asks, leaves nobody's name on the page", async () => {
+  let says: "administers" | "stands" | "nothing" = "administers";
+  const nowhere = () => refusal("not_found", "There is nothing here.", "not_found");
+  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const first = { more: true, people: [{ ...removed, account: "alice", administrator: true, admitted: true, person: ME, name: "alice", state: "live" }, removed] };
+  const { ground: on, gone } = await ground({
+    "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says === "administers")),
+    "door.list": ({ show }: Json) => (says !== "administers" ? nowhere() : { [show]: show === "people" ? first : { more: false, [show]: [] } }),
+    "door.allow": () => (says === "administers" ? { allowed: { account: removed.account } } : nowhere()),
+  });
+  const names = (made: Page) => made.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
+  const troubles = (made: Page) => made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
+  // An action is refused, as is a further piece of the list: each is by whoever administers it no more.
+  for (const does of [async (made: Page) => twice(made.classed("row")[1] as Page, "Let back in"), async (made: Page) => made.button("More").click()]) {
+    says = "administers";
+    gone.length = 0;
+    const made = await shown(settings(on, "people"));
+    assert.deepEqual(names(made), ["You", "@rook"]);
+    says = "stands";
+    await does(made);
+    for (let turn = 0; turn < 4; turn++) await settle();
+    assert.deepEqual([names(made), troubles(made), gone], [[], [], [{ page: "settings", section: "home" }]]);
+  }
+  // The home does not say who it is, as the page is opened or after a refusal: it asks again as they ask it to.
+  says = "administers";
+  const made = await shown(settings(on, "people"));
+  says = "nothing";
+  await twice(made.classed("row")[1] as Page, "Let back in");
+  for (let turn = 0; turn < 4; turn++) await settle();
+  assert.deepEqual([names(made), troubles(made)], [[], ["Try again in a moment."]]);
+  assert.deepEqual(names(await shown(settings(on, "people"))), []);
+  says = "administers";
+  made.button("Try again").click();
+  for (let turn = 0; turn < 4; turn++) await settle();
+  assert.deepEqual([names(made), troubles(made)], [["You", "@rook"], []]);
+});
+
 test("rules for accounts nobody has come in by are found behind those of people who are here", async () => {
   const pages: Json[] = [
     { more: true, rules: [{ account: "a1", person: ME, rule: "allow" }, { account: "a2", person: OTHER_PERSON, rule: "deny" }] },
