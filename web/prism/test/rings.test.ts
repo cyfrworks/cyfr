@@ -248,7 +248,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   const filled = first.app.form("pair_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Telegram bot"]);
+  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");
