@@ -138,6 +138,8 @@ ends() { # STATUS SAID
   [ "$(cat "$S/out")" = "_START=$pid${2:+$'\n'$2}"$'\n'"_EXIT=$pid $1" ] || fail "it said: $(cat "$S/out" "$S/err")"
   [ -z "$(git ls-remote origin)" ] || fail "a branch is left: $(git ls-remote origin)"
 }
+# Whether nothing of any run is left, here or at GitHub.
+gone() { [ -z "$(git ls-remote origin)" ] && [ -z "$(find "$S" -maxdepth 1 -name 'places.line*')$(ls "$S/kept")" ]; }
 exits() { # STATUS COMMAND...
   local want=$1 got=0
   shift
@@ -176,6 +178,51 @@ exits 3 wait "$one"
 ends 3 late
 [ "$(wc -l <"$GH/refused")" -le 1 ] || fail "it goes on asking: $(cat "$GH/refused")"
 echo 0 >"$GH/closed"
+
+begin 'a look at whether a run is followed keeps nothing from following it'
+# A look tries the lock for `true`, and has it here for a tenth of a second; and
+# what follows a run tries it only while somebody looks.
+mkdir "$S/slow"
+cat >"$S/slow/flock" <<STUB
+#!/usr/bin/env bash
+sleep=$(PATH=${PATH#*:} command -v sleep) flock=$(command -v flock) last=\${*: -1}
+if [ "\$last" = true ]; then
+  set -- "\${@:1:\$#-1}" "\$sleep" 0.1
+elif file=\$(readlink "/proc/\$\$/fd/\$last") && [ "\${file##*/}" = follower ]; then
+  for _ in \$(seq 200); do "\$flock" -n -x "\$file" true || break; "\$sleep" 0.01; done
+fi
+exec "\$flock" "\$@"
+STUB
+chmod +x "$S/slow/flock"
+PATH=$S/slow:$PATH exits 3 check -- bash -c 'echo followed; exit 3'
+ends 3 followed
+
+begin 'what comes to follow a run while its result is taken does nothing'
+# A folder goes slowly, and first of it how the run ended and that there was
+# one; and what comes late has the lock a while before it looks.
+mkdir "$S/late"
+cat >"$S/late/flock" <<STUB
+#!/usr/bin/env bash
+$(command -v flock) "\$@" && $(PATH=${PATH#*:} command -v sleep) 0.3
+STUB
+chmod +x "$S/late/flock"
+cat >"$S/slow/rm" <<STUB
+#!/usr/bin/env bash
+last=\${*: -1}
+[ ! -e "\$last/status" ] || { $(command -v rm) -f "\$last"/{status,branch,run}; $(PATH=${PATH#*:} command -v sleep) 2; }
+exec $(command -v rm) "\$@"
+STUB
+chmod +x "$S/slow/rm"
+: >"$GH/calls"
+HOLD=$S/open PATH=$S/slow:$PATH bash "$root/scripts/github-check.sh" -- bash -c 'exit 3' >"$S/out" 2>"$S/err" & one=$!
+for _ in $(seq 2000); do ! grep -qx '==> github-check: running' "$S/err" || break; sleep 1; done
+PATH=$S/late:$PATH bash "$root/scripts/lib/github-run.sh" "$S"/kept/* 2>/dev/null & late=$!
+touch "$S/open"
+exits 3 wait "$one"
+exits 0 wait "$late"
+[ "$(grep -c dispatches "$GH/calls")" = 1 ] || fail 'the run is started again'
+gone || fail "it leaves $(git ls-remote origin; ls "$S" "$S/kept")"
+rm -f "$S/open"
 
 begin 'it runs on the files and the parents of the commit it is asked of, and on a commit of its own'
 echo 'not committed' >file
@@ -238,7 +285,6 @@ held() { # FILE [COMMAND...]
 runs() { grep -qsx '==> github-check: running' "$S/said.$1"; }
 waits() { grep -qsF "==> github-check: queued here, $2 waiting: $3 of ${5:-24} run, $4 of 3 from this worktree" "$S/said.$1"; }
 left_with() { ls "$S"/kept/*/"$1" >/dev/null 2>&1; }
-gone() { [ -z "$(git ls-remote origin)" ] && [ -z "$(find "$S" -maxdepth 1 -name 'places.line*')$(ls "$S/kept")" ]; }
 dispatched() { grep -c dispatches "$GH/calls"; }
 soon() { # COMMAND...
   for _ in $(seq 2000); do ! "$@" || return 0; sleep 1; done

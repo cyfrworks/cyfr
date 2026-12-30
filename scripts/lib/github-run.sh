@@ -38,7 +38,10 @@ LOCK=${GITHUB_CHECK_LOCK:-/tmp/cyfr-github-check.lock}
 # How many seconds one look serves.
 LOOK=${GITHUB_CHECK_LOOK_SECONDS:-15}
 
-exec {held}<>"$at/follower" && flock -n -x "$held" && [ ! -e "$at/status" ] || exit 0
+# Who looks whether a run is followed tries this lock, and has it for a moment:
+# that is waited for, and another that follows the run is not. The run may have
+# ended meanwhile, and its folder be gone.
+exec {held}<>"$at/follower" && flock -w 5 -x "$held" && [ -e "$at/follower" ] && [ ! -e "$at/status" ] || exit 0
 workflow=one-check.yml
 actions='repos/{owner}/{repo}/actions'
 export GIT_TERMINAL_PROMPT=0
@@ -157,7 +160,8 @@ while [ -z "$branch" ]; do
   # Asked after the turn, so that one nobody waits for any more never takes
   # it. Nothing of it is at GitHub yet.
   if exec {asker}<>"$at/asker" && flock -n -x "$asker"; then
-    rm -rf "$at" "$ticket"
+    mv "$at" "${at%.*.*}.new.$$" && rm -rf "${at%.*.*}.new.$$"
+    rm -f "$ticket"
     exit 0
   fi
   exec {asker}>&-

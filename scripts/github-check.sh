@@ -136,6 +136,9 @@ followed() (
   for _ in $(seq 50); do free "$1/follower" && [ ! -e "$1/status" ] || exit 0; sleep 0.2; done
 )
 asker=''
+# Takes the folder $1 away, whole in one step: what comes late to follow its run
+# finds all of it or nothing.
+gone() { mv "$1" "$KEPT.new.$$" && rm -rf "$KEPT.new.$$"; }
 
 if $stop; then
   found=0
@@ -153,7 +156,7 @@ finish() {
   local status=$?
   trap '' HUP INT TERM
   if [ -n "$taken" ]; then
-    rm -rf "$run"
+    gone "$run"
   elif [ -e "$run/branch" ]; then
     tell 'the run goes on: the same command on the same commit takes it over from this worktree, and --stop stops it'
   fi
@@ -177,7 +180,7 @@ for each in "$KEPT".[0-9a-f]*; do
   exec {asker}<>"$each/asker" || continue
   if flock -n -x "$asker" && [ -e "$each/asker" ]; then
     if [ -e "$each/status" ] && { [ "$(cat "$each/status")" = 125 ] || [ -n "$(find "$each/status" -mmin +1440)" ]; }; then
-      rm -rf "$each"
+      gone "$each"
     elif [[ ${each#"$KEPT".} == "$key".* ]] && [ -e "$each/branch" ] && [ ! -e "$each/stop" ]; then
       run=$each
       tell "$ref ($commit) has a run of this command already, which nobody waits for"
