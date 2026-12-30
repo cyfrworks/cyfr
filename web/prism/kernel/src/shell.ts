@@ -586,7 +586,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   }
   // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
   globalThis.addEventListener?.("blur", (event) => {
-    if (event.target !== globalThis) return;
+    // What takes the focus while nothing is asked may have it: a browser gives it back to the application as a dialog closes, and so does the kernel. That is not looked at again under the dialog that opens next.
+    if (event.target !== globalThis || !asked()) return;
     // Not every browser says in the event that its window kept the focus: where it says no, it is asked once more a moment later.
     const seen = taking(true);
     browser.clock.after(0, () => void ((seen || taking(true)) && back()));

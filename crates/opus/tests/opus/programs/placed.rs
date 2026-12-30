@@ -16,7 +16,7 @@ use opus::testkit::programs::brain::FakeBrain;
 use tokio::sync::Notify;
 
 use super::*;
-use crate::support::Folder;
+use crate::support::{Folder, stops};
 
 const ONE: &str = "00000000000000000000000000000001";
 const OTHER: &str = "00000000000000000000000000000002";
@@ -514,8 +514,8 @@ async fn a_program_is_renewed_where_it_was_made_ready() {
         waits.recv().unwrap();
         Ok::<_, Refusal>(())
     }));
-    assert!(dropped::stops(&mut keeps, 0).await.is_none());
-    assert!(dropped::stops(&mut opens, 0).await.is_none());
+    assert!(stops(&mut keeps, 0).await.is_none());
+    assert!(stops(&mut opens, 0).await.is_none());
     lets_go.send(()).unwrap();
     keeps.await.unwrap();
     is_written().await;
