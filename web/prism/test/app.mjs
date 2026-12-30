@@ -638,6 +638,9 @@ await proof(async (keep) => {
   // ── what others do, on a page that nobody pressed ──────────
   const SHARED = "sth_01a09fee-045b-770b-b745-a62792bb8701";
   const saw = (thread) => home.heard.map((frame) => JSON.parse(frame)).filter(({ op, args }) => op === "thread.seen" && args.thread.startsWith(thread)).length;
+  // Without its pictures: whoever leaves a thread calls off those still being read, and a browser does not always say that such a one is over.
+  await page.goto("about:blank");
+  home.canvas = undefined;
   await page.goto(`${home.origin}/`);
   await page.waitFor(APP, "today's thread again", isHeading, "Today");
   // What comes while its person only looks at it is before their eyes: the page has the focus once it is loaded.
@@ -687,6 +690,7 @@ await proof(async (keep) => {
       await page.waitFor(KERNEL, "the tab's title as it was", () => document.title === "CYFR");
     }
   }
+  home.canvas = { revision: 1, nodes, assets };
   await page.resize(1280, 860);
   await press("Today", ".thread-link");
   await page.waitFor(APP, "today's thread", isHeading, "Today");
