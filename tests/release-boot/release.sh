@@ -185,7 +185,7 @@ release_assemble() {
   mkdir -p "$REL/bin" "$REL/share/cyfr/seed"
   cp "$target/$triple/release/cyfrd" "$target/$triple/release/cyfr-teller" "$REL/bin/" &&
     cp -R "$ROOT/web/prism/dist" "$REL/share/cyfr/prism" &&
-    tar --exclude=target --exclude=node_modules --exclude='*.tsbuildinfo' -C "$ROOT/seed" -cf - entries | tar -C "$REL/share/cyfr/seed" -xf - &&
+    tar --exclude=target --exclude=node_modules --exclude='*.tsbuildinfo' --exclude=entries/local/t -C "$ROOT/seed" -cf - entries | tar -C "$REL/share/cyfr/seed" -xf - &&
     cp -R "$ROOT/seed/aqua" "$REL/share/cyfr/seed/aqua" ||
     fail "no release could be put at $REL"
   chmod -R a+rX "$REL"

@@ -287,14 +287,26 @@ async fn reads(
     let started = worker.started.recv().await.unwrap();
     let mut runner = Runner::of(&home.opus, &started, named);
     runner.attach(&started).await.ok();
-    let card = waits(home, run, &mut runner, 1).await;
-    answers(home, browser, (card, 0), "allow_once").await;
-    home.settle(card, true).await;
+    lets_read(home, browser, run, &mut runner, 1).await;
     let (fields, get) = (runner.fields(), get(1, "value"));
     let shown = runner.call_as(Callback::SecretGet, &get, fields.clone(), |_| {});
     let shown = shown.await.ok();
     assert_eq!(runner.opens(&fields, &shown).as_deref(), Some(SECRET));
     (run, runner)
+}
+
+/// Has the person of `run` let it read the credential once, as it asks to
+/// at `ask_no`.
+async fn lets_read(
+    home: &Home,
+    browser: &sanctum::Caller,
+    run: RunId,
+    runner: &mut Runner,
+    ask_no: u64,
+) {
+    let card = waits(home, run, runner, ask_no).await;
+    answers(home, browser, (card, 0), "allow_once").await;
+    home.settle(card, true).await;
 }
 
 /// The card `run` waits at, once it asks for the credential.
@@ -409,6 +421,36 @@ async fn a_shown_secret_is_written_down_as_shown_and_masked_in_all_the_run_says(
     // The same close again is not answered with what was posted.
     let again = shown.runner.call(Callback::Complete, &close).await;
     assert_eq!(again.refused().0, "ended");
+}
+
+/// A credential is answered once it is written down that it was shown. A run
+/// that ended while the teller sealed one is answered that it ended, and is
+/// handed nothing of it.
+#[tokio::test]
+async fn a_credential_is_answered_only_once_it_is_written_down_that_it_was_shown() {
+    let mut shown = Shown::new().await;
+    let (home, teller) = (&shown.home, &shown.teller);
+    lets_read(home, &shown.browser, shown.run, &mut shown.runner, 2).await;
+    let disclosures = || {
+        teller
+            .asked()
+            .iter()
+            .filter(|job| **job == "disclose")
+            .count()
+    };
+    let sealed = disclosures();
+    teller.keeps_back(true);
+    let ends = async {
+        while disclosures() == sealed {
+            tokio::task::yield_now().await;
+        }
+        home.stop(shown.run).await;
+        teller.keeps_back(false);
+    };
+    let value = get(2, "value");
+    let asks = shown.runner.call(Callback::SecretGet, &value);
+    let (answered, ()) = tokio::join!(asks, ends);
+    assert_eq!(answered.refused().0, "ended");
 }
 
 /// In a home as it opens: once a run has ended, the card it waits at is
