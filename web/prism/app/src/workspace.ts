@@ -56,12 +56,12 @@ export function workspace(transport: Transport): void {
   let threadShown: ThreadView | undefined;
   /** Which thread that is, once it has a name. */
   let threadHere: string | undefined;
-  /** The call that was handed back, until the form it was sent from takes it. */
+  /** The call that was handed back, until its person opens it again or lets it go on the page of its form. */
   let handed: Handed | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, page, refused, restarted }) {
       if (draft) drafts.restore(draft);
-      // A call that no form took is of the session it was handed back in, and goes with it.
+      // A call that nobody took up is of the session it was handed back in, and goes with it.
       if (restarted && handed) {
         if (first === FORMS[handed.op]) first = { page: "thread" };
         handed = undefined;
@@ -85,7 +85,7 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = was;
-      // A call that is handed back goes to the form it was sent from: its person is taken there, where it stands open with what they filled in.
+      // A call that is handed back goes to the page of the form it was sent from: its person is taken there, and the page says at its top that it was not made.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
       handed = refused;
@@ -114,10 +114,9 @@ export function workspace(transport: Transport): void {
     },
     go: (place) => go(place, true),
     handed(op) {
-      if (handed?.op !== op) return undefined;
-      const { args } = handed;
-      handed = undefined;
-      return args as never;
+      const kept = handed;
+      if (kept?.op !== op) return undefined;
+      return { args: kept.args as never, why: kept.why, taken: () => void (handed === kept && (handed = undefined)) };
     },
     posture,
   };

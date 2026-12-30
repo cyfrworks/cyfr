@@ -27,8 +27,8 @@ export interface Ground {
   /** What a link and a copy ask the kernel for. */
   asks: Asks;
   go(place: Place): void;
-  /** What its person filled in for `op` and signed for, where the home then refused it: once, for the form it was sent from. */
-  handed<Name extends Operation>(op: Name): Args<Name> | undefined;
+  /** What its person filled in for `op` and signed for, where the home then refused it, and why: kept until it is `taken`, by being opened again or let go. */
+  handed<Name extends Operation>(op: Name): { args: Args<Name>; why: string; taken(): void } | undefined;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
 }
@@ -225,10 +225,6 @@ const sends = new WeakMap<Kernel, Sent>();
 /** How many endings are kept for whoever comes back. */
 const ENDINGS = 50;
 
-/** Said in a form that stands open with what was handed back, over a thing that is another by now. */
-const HANDED_OVER = "Your CYFR did not do this after you signed for it. What you filled in is here again, and what it is of was changed since. Read what it is now before you send this over it.";
-/** Said in a form that stands open with what was handed back. */
-const HANDED = "Your CYFR did not do this after you signed for it. What you filled in is here again: change it, and send it once more.";
 const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
 const GONE = "What was here is gone. Nothing was saved, and what you filled in is still here.";
 const OPEN_AGAIN = "Open the page again to see it as it is now.";
@@ -258,6 +254,8 @@ export class Page implements View {
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
   readonly #help = el("div", { class: "page-help", hidden: "" });
   readonly #body = el("div", { class: "body" });
+  /** Where the page says, before anything else of its own, that a change was signed for and not made. */
+  readonly #handed = el("div", { class: "handed", role: "status", hidden: "" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
   readonly #feedback = el("p", { class: "feedback", role: "status" });
 
@@ -269,6 +267,7 @@ export class Page implements View {
         el("div", { class: "page-title" }, el("h1", {}, title), this.#help, sentence !== "" && el("p", { class: "quiet" }, sentence)),
         this.#actions,
       ),
+      this.#handed,
       this.#trouble,
       this.#feedback,
       this.#body,
@@ -317,24 +316,40 @@ export class Page implements View {
   }
 
   /**
-   * Has `form` stand open, filled in with what was handed back, and says in it why it is there again. Where the thing
-   * it is of is another by now than the one it was sent for, `since` says so and shows what it is now, before what was
-   * filled in can be sent over it. What is said is what the page brings into view: a form may be longer than its window.
+   * Says at the very top of the page that the change to `what` its person signed for was not made, and `why`. It opens
+   * nothing by itself and moves nothing: `open` is what "Open it again" does, and resolves to why it could not just now,
+   * which is said here, or to nothing once the form stands open. Then, and where its person lets it go, it is `taken`.
    */
-  again(form: Form, ...since: (Node | string)[]): Form {
-    const says = el("div", { class: "handed trouble", role: "status" }, el("p", {}, since.length > 0 ? HANDED_OVER : HANDED), ...since);
-    form.setAttribute("open", "");
-    (form.querySelector(".form-panel") ?? form).prepend(says);
-    // It is said until the form is closed, as it is once what it sent was done.
-    form.addEventListener("toggle", () => void ((form as unknown as HTMLDetailsElement).open || says.remove()));
-    queueMicrotask(() => says.scrollIntoView?.({ block: "center" }));
-    return form;
+  handed(what: string, why: string, open: () => Promise<string | undefined>, taken: () => void): void {
+    const said = el("p", {});
+    const ends = (): void => {
+      this.#handed.replaceChildren();
+      this.#handed.hidden = true;
+      taken();
+    };
+    const again = button("Open it again", async () => {
+      said.textContent = "";
+      const unopened = await open().catch((error: unknown) => failure(error, "It could not be read just now."));
+      if (unopened === undefined) ends();
+      else said.textContent = unopened;
+    });
+    this.#handed.replaceChildren(el("p", { class: "trouble" }, `Your change to ${what} was not made${why === "" ? "." : `: ${why}`}`), el("div", { class: "acts" }, again, button("Let it go", ends)), said);
+    this.#handed.hidden = false;
   }
 
-  /** Says, in `at`, that what was handed back for `what` is kept and why it is in no form yet, with a way to try again. */
-  kept(at: HTMLElement, what: string, why: string, again: () => unknown): void {
-    at.replaceChildren(el("div", { class: "handed trouble", role: "status" }, el("p", {}, `Your CYFR did not do what you signed for of ${what}. What you filled in is kept on this page. ${why}`), button("Try again", again)));
-    queueMicrotask(() => at.scrollIntoView?.({ block: "center" }));
+  /**
+   * Has `form` stand open and brings it into view, as its person asked. `sent` is what they sent before, where the form
+   * is not filled in with it: it stands above as text, to take over by hand, until the form is closed.
+   */
+  again(form: Form, sent?: { why: string; was: HTMLElement }): Form {
+    form.setAttribute("open", "");
+    if (sent) {
+      const says = el("div", { class: "handed", role: "status" }, el("p", {}, `${sent.why} Nothing of it is filled in. This is what you sent, to take over by hand:`), sent.was);
+      (form.querySelector(".form-panel") ?? form).prepend(says);
+      form.addEventListener("toggle", () => void ((form as unknown as HTMLDetailsElement).open || says.remove()));
+    }
+    queueMicrotask(() => form.scrollIntoView?.({ block: "nearest" }));
+    return form;
   }
 
   /** A button that does `op`, and then what follows from what it answered. What ends something asks once more first, and so does whatever is told what `comes` of it. */

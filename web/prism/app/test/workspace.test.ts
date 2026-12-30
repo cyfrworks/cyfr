@@ -100,24 +100,32 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   return { body, moves, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
 
-test("a call that is handed back takes its person to the form it was sent from, filled in, once, and what is no call is handed to nobody", async () => {
-  const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } } };
-  const filled = (body: Page) => body.classed("page")[0]?.classed("handed").length;
+test("a call that is handed back takes its person to the page of its form, which says so at its top and fills nothing in by itself, until it is let go, and what is no call is handed to nobody", async () => {
+  const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "You have a server called that already." };
+  const said = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
+  const SAID = "Your change to search was not made: You have a server called that already.Open it againLet it go";
   const typed = (body: Page) => body.classed("page")[0]?.tagged("input").map(({ value }) => value) ?? [];
   // With the first word of the home, as an application that was loaded anew is told it: it opens there.
   const first = await opened(1200, {}, undefined, server);
-  assert.deepEqual([first.heading(), filled(first.body), typed(first.body).includes("https://mcp.example/mcp")], ["Tool servers", 1, true]);
+  assert.deepEqual([first.heading(), said(first.body), typed(first.body).includes("https://mcp.example/mcp")], ["Tool servers", SAID, false]);
   // Later, while its person is elsewhere: they are taken there.
   const later = await opened();
   assert.equal(later.heading(), "Today");
   later.home("live", { refused: server });
   await later.turns();
-  assert.deepEqual([later.heading(), filled(later.body), typed(later.body).includes("search")], ["Tool servers", 1, true]);
-  // Once: the same page opened again has nothing of it, and the home's next word brings nothing back.
+  assert.deepEqual([later.heading(), said(later.body), typed(later.body).includes("search")], ["Tool servers", SAID, false]);
+  // It is kept while nobody took it up: the page opened again says it still, and the home's next word changes nothing of it.
   later.home("live");
   await later.press("Automation");
   await later.press("Settings");
-  assert.equal(later.body.textContent.includes("did not do this after you signed"), false);
+  await later.press("Tool servers");
+  assert.equal(said(later.body), SAID);
+  // Let go, it is gone for good.
+  await later.press("Let it go", later.body.classed("page")[0] as Page);
+  await later.press("Automation");
+  await later.press("Settings");
+  await later.press("Tool servers");
+  assert.deepEqual([later.heading(), said(later.body)], ["Tool servers", undefined]);
   // What names no call, or one no form here sends, takes nobody anywhere.
   for (const none of [{ op: "toolserver.create" }, { args: {} }, "toolserver.create", { op: 7, args: {} }, { op: "message.send", args: { body: "Hello" } }]) {
     const stays = await opened(1200, {}, undefined, none as Json);
@@ -125,23 +133,23 @@ test("a call that is handed back takes its person to the form it was sent from, 
   }
 });
 
-test("a call that was handed back and that no form took goes with its session: the next one's page opens as it ever does", async () => {
+test("a call that was handed back and that nobody took up goes with its session: the next one's page opens as it ever does", async () => {
   const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } } };
-  // The home does not say who is there, so nothing is shown and no form takes what was handed back.
+  // The home does not say who is there, so nothing is shown and nobody takes up what was handed back.
   let isKnown = false;
   const stays = await opened(1200, { "athanor.get": (args: Json) => (isKnown ? reads("athanor.get", args) : undefined) }, undefined, server);
   assert.equal(stays.heading(), undefined);
-  // Asked again in the same session, it is still there for its form.
+  // Asked again in the same session, it is still there for its page.
   isKnown = true;
   await stays.press("Try again", stays.body.classed("page")[0] as Page);
-  assert.deepEqual([stays.heading(), stays.body.classed("handed").length], ["Tool servers", 1]);
+  assert.deepEqual([stays.heading(), stays.body.classed("handed").filter((made) => !made.hidden).length], ["Tool servers", 1]);
   // Another session begins before anybody is known: what was handed back in the last is let go of, and so is where it led.
   isKnown = false;
   const next = await opened(1200, { "athanor.get": (args: Json) => (isKnown ? reads("athanor.get", args) : undefined) }, undefined, server);
   isKnown = true;
   next.home("live", { epoch: 2 });
   await next.turns();
-  assert.deepEqual([next.heading(), next.body.classed("handed").length], ["Today", 0]);
+  assert.deepEqual([next.heading(), next.body.classed("handed").filter((made) => !made.hidden).length], ["Today", 0]);
 });
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {

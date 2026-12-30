@@ -572,7 +572,7 @@ test("a call of the application's that is refused once it was signed for is hand
   };
   // The application that asked hears its home first, and then once more with its own call, as it was sent. The kernel says why it was refused.
   const mine = await returns("app1", "app1", { refusal: no });
-  assert.deepEqual([mine.told(), mine.said], [[undefined, kept], ["That was not done", no.message]]);
+  assert.deepEqual([mine.told(), mine.said], [[undefined, { ...kept, why: no.message }], ["That was not done", no.message]]);
   // An application that takes the focus under the kernel's word of it is taken down, as any is. The call is kept for it all the same: the one that is loaded anew, once that word is closed, hears of it.
   const taken = await (async () => {
     const store = new FakeStore();
@@ -596,14 +596,14 @@ test("a call of the application's that is refused once it was signed for is hand
     await until(() => anew.messages.some(({ refused }) => refused));
     return { kernel, told: anew.messages.flatMap(({ refused }) => (refused ? [refused] : [])) };
   })();
-  assert.deepEqual(taken.told, [kept]);
+  assert.deepEqual(taken.told, [{ ...kept, why: no.message }]);
   taken.kernel.end();
   // It is told once: whatever its home says after says nothing of it, and neither does the tab, loaded anew.
   mine.kernel.home.last.heard.close();
   mine.kernel.clock.advance(250);
   mine.kernel.home.greet("app1");
   await settle();
-  assert.deepEqual([mine.told().filter(Boolean), mine.kernel.store.getItem("cyfr.waiting")], [[kept], "{}"]);
+  assert.deepEqual([mine.told().filter(Boolean), mine.kernel.store.getItem("cyfr.waiting")], [[{ ...kept, why: no.message }], "{}"]);
   mine.kernel.end();
   // Another application than the one that asked is told nothing of it, and neither is any of what the kernel asked for itself.
   for (const [from, app] of [["app1", "app2"], [undefined, "app1"]] as const) {
@@ -1787,7 +1787,7 @@ test("only what the home itself refused is handed back, also where it was too bu
       await settle();
       const returned = seen.messages.flatMap(({ refused }) => refused ? [refused] : []);
       t.diagnostic(JSON.stringify({ kind, count: returned.length, says: kernel.said(), open: kernel.system.open }));
-      assert.deepEqual(returned, ["declined", "busy", "closing"].includes(kind) ? [{ op: repeated.op, args: repeated.args }] : [], kind);
+      assert.deepEqual(returned, ["declined", "busy", "closing"].includes(kind) ? [{ op: repeated.op, args: repeated.args, why: reply.refusal.message }] : [], kind);
       kernel.end();
     });
   }
@@ -1902,7 +1902,7 @@ test("a refused call is handed to the first frame of its application that speaks
   loaded.send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 1 });
   await until(() => loaded.messages.some(m => m.t === "home") && k.status.textContent === "");
   await settle();
-  assert.deepEqual(loaded.messages.filter(m => m.t === "home" && m.refused).map(m => m.refused), [{ op: "pairing.remove", args: { device: "key-1" } }]);
+  assert.deepEqual(loaded.messages.filter(m => m.t === "home" && m.refused).map(m => m.refused), [{ op: "pairing.remove", args: { device: "key-1" }, why: "Correct this." }]);
   k.end();
 });
 
@@ -1939,7 +1939,7 @@ test("a refused call is handed over once the last of the kernel's dialogs has cl
     assert.deepEqual(loaded.messages.filter(m => m.t === "sys_state").at(-1)?.waiting, withCard ? 1 : 0);
     const got = loaded.messages.filter(m => m.refused).map(m => m.refused);
     t.diagnostic(JSON.stringify({ withCard, got, frames: k.fetched() }));
-    assert.deepEqual(got, [call]);
+    assert.deepEqual(got, [{ ...call, why: "Correct this." }]);
     k.end();
   });
 });

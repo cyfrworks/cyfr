@@ -47,7 +47,7 @@ const SHARED = THREAD.replace("thr_", "sth_");
 /** This page's person as their home says who they are. */
 const athanor = (administrator: boolean): Json => ({ athanor: { ...(reads("athanor.get", {}) as Json).athanor, administrator } });
 
-/** What a page stands on, over the stub's roster and `answers`. `back` is a call that was handed back, for the form it was sent from to take once. */
+/** What a page stands on, over the stub's roster and `answers`. `back` is a call that was handed back, kept until its page takes it. */
 async function ground(with_: Record<string, unknown> = {}, back?: { op: string; args: Json }) {
   page();
   const answers: Record<string, unknown> = { "vault.list": { entries: { entries: [], more: false } }, ...with_ };
@@ -58,7 +58,7 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), handed: (op) => (back?.op === op ? ([back] = [undefined, back.args] as [undefined, Json])[1] : undefined), posture: () => "desk" };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk" };
   return { ground: made, kernel, gone };
 }
 async function shown(view: View): Promise<Page> {
@@ -1239,221 +1239,280 @@ test("what there is none of to choose says how to come by one", async () => {
 });
 
 const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-test("a call that the home refused once it was signed for stands in its form again, as it was filled in, and is sent as it was", async () => {
-  const HANDED = "Your CYFR did not do this after you signed for it. What you filled in is here again: change it, and send it once more.";
-  const held = { "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } } };
-  const program = { program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] };
-  const cases: [op: string, title: string, args: Json, opens: (on: Ground) => View, answers: Json, sent?: Json][] = [
-    ["program.create", "Add this program", program, automation, { "program.create": { created: { program: "shell", revision: 1 } } }],
-    ["webhook.create", "New webhook", { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, automation, { "webhook.create": { created: { path: "/h", webhook: "std" } } }],
-    ["toolserver.create", "Connect this server", { server: "search", at: { url: { url: "https://mcp.example/mcp" } }, tools: ["find *"] }, (on) => settings(on, "servers"), { "toolserver.create": { created: { server: "search", revision: 1 } } }],
-    // A change is of the thing as it is by now: what is seen of it is read anew, and what was filled in stands over it.
+const MCP = "https://mcp.example/mcp";
+/** What the home said as it refused a call that is handed back. */
+const NO = "The home's own words.";
+/** The line at the top of a page, of a call that was handed back. */
+const handed = (on: Page) => on.classed("handed").find((made) => !made.hidden && made.tagged("button").some(({ textContent }) => textContent === "Let it go"));
+/** Its person asks for what was handed back to be opened again. */
+async function opensAgain(on: Page): Promise<void> {
+  handed(on)?.button("Open it again").click();
+  for (let turn = 0; turn < 8; turn++) await settle();
+}
+/** What stands above a form that is not filled in with what was sent. */
+const sentAbove = (made: Page | undefined) => made?.classed("handed")[0]?.textContent ?? "";
+const HELD = {
+  "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } },
+  "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } },
+};
+const SHELL = { program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] };
+
+test("a call that the home refused once it was signed for is said at the very top of its page, opens nothing by itself, and opened again where nothing moved stands in its form as it was sent", async () => {
+  const cases: [op: string, title: string, name: string, args: Json, opens: (on: Ground) => View, answers: Json][] = [
+    ["program.create", "Add this program", "shell", SHELL, automation, { "program.create": { created: { program: "shell", revision: 1 } } }],
+    ["webhook.create", "New webhook", "Pushes", { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, automation, { "webhook.create": { created: { path: "/h", webhook: "std" } } }],
+    ["toolserver.create", "Connect this server", "search", { server: "search", at: { url: { url: MCP } }, tools: ["find *"] }, (on) => settings(on, "servers"), { "toolserver.create": { created: { server: "search", revision: 1 } } }],
     [
       "program.update",
       "Change shell",
-      { ...program, way: undefined, program: "shell", seen: 3, command: "bash -l" },
+      "shell",
+      { ...SHELL, way: undefined, program: "shell", seen: 7, command: "bash -l" },
       automation,
       { "program.list": { programs: { programs: [{ program: "shell", way: "terminal", command: "sh", sessions: [], ended: [], folder: { scratch: {} }, revision: 7 }] } }, "program.inspect": { program: { program: "shell", way: "terminal", revision: 7, command: "sh", environment: [], keys: [], folder: { scratch: {} } } }, "program.update": { updated: { program: "shell", revision: 8 } } },
-      { ...program, way: undefined, program: "shell", seen: 7, command: "bash -l" },
     ],
     [
       "toolserver.update",
       "Change search",
-      { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } }, tools: ["find *"] },
-      (on) => settings(on, "servers"),
-      { "toolserver.inspect": { server: { server: "search", revision: 7, at: { url: { url: "https://mcp.example/mcp" } } } }, "toolserver.update": { updated: { server: "search", revision: 8 } } },
+      "search",
       { server: "search", seen: 7, at: { url: { url: "https://other.example/mcp" } }, tools: ["find *"] },
+      (on) => settings(on, "servers"),
+      { "toolserver.inspect": { server: { server: "search", revision: 7, at: { url: { url: MCP } } } }, "toolserver.update": { updated: { server: "search", revision: 8 } } },
     ],
   ];
-  for (const [op, title, args, opens, answers, sent = args] of cases) {
+  for (const [op, title, name, args, opens, answers] of cases) {
     const given = JSON.parse(JSON.stringify(args));
-    const { ground: on, kernel } = await ground({ ...held, ...answers }, { op, args: given });
+    const { ground: on, kernel } = await ground({ ...HELD, ...answers }, { op, args: given });
     const view = opens(on);
     const made = await shown(view);
-    // It stands open, and says why it is there again. A change is of the thing as it stood when it was sent: where that is another by now, the form says so and shows what it is now, before anything can be sent over it.
-    const says = form(made, title)?.classed("handed")[0]?.textContent ?? "";
-    assert.equal(form(made, title)?.getAttribute("open"), "", op);
-    if (!op.endsWith(".update")) assert.equal(says, HANDED, op);
-    else assert.match(says, op === "program.update" ? /^Your CYFR did not do this after you signed for it\. What you filled in is here again, and what it is of was changed since\. Read what it is now before you send this over it\.shell was changed elsewhere since you sent this\. It is this now:usedAt its terminalcommandshenvironmentNothingkeysNonefolderNone keptmay reachEvery public hostWhat you filled in stands below\./ : /search was changed elsewhere since you sent this\. It is this now:reachedhttps:\/\/mcp\.example\/mcpcredentialNonetoolsAll it offersWhat you filled in stands below\./, op);
-    assert.deepEqual(kernel.asked(op), [], op);
-    // Sent as it stands, it is the call that was made: nothing of it was lost or made up.
+    // The first thing on the page says it, and nothing was opened, filled in or sent for it.
+    const sheet = made.classList.contains("sheet") ? made : (made.classed("sheet")[0] as Page);
+    // Under the page's name, before anything else of the page.
+    assert.equal((sheet.children[1] as Page).textContent, `Your change to ${name} was not made: ${NO}Open it againLet it go`, op);
+    assert.deepEqual([form(made, title)?.getAttribute("open") ?? null, kernel.asked(op)], [null, []], op);
+    await opensAgain(made);
+    // Nothing moved: the form is as it was sent, with nothing said above it, and the line at the top is over.
+    assert.deepEqual([form(made, title)?.getAttribute("open"), sentAbove(form(made, title)), handed(made)], ["", "", undefined], op);
     await fill(made, title, {});
-    assert.deepEqual(kernel.asked(op), [JSON.parse(JSON.stringify(sent))], op);
+    assert.deepEqual(kernel.asked(op), [given], op);
     view.end?.();
-    // It was handed over once: the page opened again has its forms as they ever are.
+    // Opened again, it is taken: the page anew says nothing of it.
     const anew = opens(on);
-    const again = await shown(anew);
-    assert.deepEqual([form(again, title)?.getAttribute("open") ?? null, again.classed("handed").length], [null, 0], op);
+    assert.equal(handed(await shown(anew)), undefined, op);
     anew.end?.();
   }
-  // A call of another form's is taken by no form here.
-  const { ground: on, kernel } = await ground(held, { op: "schedule.set", args: {} });
-  const made = await shown(automation(on));
-  assert.deepEqual([made.classed("handed").length, kernel.asked("schedule.set")], [0, []]);
+  // Let go, it is taken too, and nothing was read or sent for it.
+  const { ground: on, kernel } = await ground(HELD, { op: "program.create", args: SHELL });
+  const view = automation(on);
+  const made = await shown(view);
+  handed(made)?.button("Let it go").click();
+  assert.deepEqual([handed(made), on.handed("program.create"), kernel.asked("program.create")], [undefined, undefined, []]);
+  view.end?.();
+  // A call of another form's is said on no page here.
+  const other = await ground(HELD, { op: "schedule.set", args: {} });
+  assert.equal(handed(await shown(automation(other.ground))), undefined);
 });
-
-const MCP = "https://mcp.example/mcp";
 
 for (const isProgram of [true, false]) {
   const op = isProgram ? "program.update" : "toolserver.update";
-  test(`a ${isProgram ? "program's" : "tool server's"} change that was handed back is kept over a first reading that fails, and stands in its form once it is read`, async () => {
-    const fresh = { program: "shell", way: "terminal", revision: 7, command: "sh", keys: [], environment: [], folder: { scratch: {} }, sessions: [], ended: [] };
-    const changes = isProgram ? { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } } : { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } } };
-    const inspect = isProgram ? "program.inspect" : "toolserver.inspect";
-    const read = isProgram ? { program: fresh } : { server: { server: "search", revision: 7, at: { url: { url: MCP } } } };
-    for (const again of ["Change", "Try again"]) {
-      const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [fresh] } }, [inspect]: refusal("busy", "Try again in a moment.") }, { op, args: changes });
-      const view = isProgram ? automation(on) : settings(on, "servers");
-      const made = await shown(view);
-      // Nothing is lost and nothing is sent: the page says that it is kept, and why it is in no form yet.
-      assert.deepEqual([kernel.asked(inspect).length, kernel.asked(op)], [1, []], again);
-      assert.match(made.classed("handed")[0]?.textContent ?? "", new RegExp(`^Your CYFR did not do what you signed for of ${isProgram ? "shell" : "search"}\\. What you filled in is kept on this page\\. .*Try again$`), again);
-      // Asked again from the note, or by opening the thing itself: it is the change that was sent, over what was read now.
-      kernel.answers[inspect] = read;
-      (again === "Change" ? made : (made.classed("handed")[0] as Page)).button(again).click();
-      for (let turn = 0; turn < 5; turn++) await settle();
-      const fields = form(made, isProgram ? "Change shell" : "Change search").tagged("input", "textarea").map((one) => one.value);
-      assert.ok(fields.includes(isProgram ? "bash -l" : "https://other.example/mcp"), `${again}: ${JSON.stringify(fields)}`);
-      assert.deepEqual([kernel.asked(inspect).length, kernel.asked(op), made.classed("handed").length], [2, [], 1], again);
-      view.end?.();
-    }
-  });
-}
+  const [inspect, title, name] = isProgram ? ["program.inspect", "Change shell", "shell"] : ["toolserver.inspect", "Change search", "search"];
+  const lists = { "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [{ program: "shell", way: "terminal", revision: 8, command: "sh", keys: [], environment: [], folder: { scratch: {} }, sessions: [], ended: [] }] } } };
+  /** As it is by now: changed elsewhere since the call was sent, to another credential among the rest. */
+  const now = isProgram
+    ? { program: { program: "shell", way: "terminal", revision: 8, command: "sh", keys: [], environment: [{ name: "KEY", is: { credential: { entry: fixtureId("ent", 1) } } }], folder: { scratch: {} } } }
+    : { server: { server: "search", revision: 8, at: { url: { url: MCP, attached: { entry: fixtureId("ent", 1), header: "authorization" } } } } };
+  const args = isProgram ? { ...SHELL, way: undefined, program: "shell", seen: 7, command: "bash -l" } : { server: "search", seen: 7, at: { url: { url: "https://other.example/mcp", attached: { entry: ENTRY, header: "x-key", template: "Key {}" } } }, tools: ["find *"] };
+  const sent = isProgram ? "commandbash -lenvironmentA = b=c; KEY = weatherkeysNonefolder50 megabytes keptmay reacha.example, b.example" : "reachedhttps://other.example/mcpcredentialweather, in x-key as Key {}toolsfind *";
 
-test("a tool server's change that was handed back goes to that server alone: no list brings it into another's form, and a server that is gone is offered anew", async () => {
-  const row = (server: string) => ({ server, reached: { url: `https://${server}.example/mcp` }, state: "connected", tools: 1, revision: 7 });
-  const args = { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } } };
-  // The server is gone: what was filled in is offered as a new one, and said so.
-  const gone = await ground({ "toolserver.list": { servers: { servers: [row("weather")] } }, "toolserver.inspect": ({ server }: Json) => (server === "search" ? refusal("not_found", "You have no server of this name.", "not_found") : { server: { server, revision: 7, at: { url: row(server).reached } } }) }, { op: "toolserver.update", args });
-  const view = settings(gone.ground, "servers");
-  const made = await shown(view);
-  const offered = form(made, "Connect this server");
-  assert.equal(offered.getAttribute("open"), "");
-  assert.match(offered.classed("handed")[0]?.textContent ?? "", /search is gone by now\. What you filled in is here as a new server: connect it if you still want it\.$/);
-  assert.ok(offered.tagged("input").some(({ value }) => value === "https://other.example/mcp") && offered.tagged("input").some(({ value }) => value === "search"));
-  // Its person changes another server meanwhile. A server of the old name that comes into the list takes nothing from them.
-  made.button("Change").click();
-  await settle();
-  const typed = form(made, "Change weather").tagged("input")[0] as Page;
-  typed.value = "https://weather.example/new";
-  typed.dispatch("input");
-  view.reach?.(false, false);
-  gone.kernel.answers["toolserver.list"] = { servers: { servers: [row("weather"), row("search")] } };
-  view.reach?.(true, false);
-  for (let turn = 0; turn < 5; turn++) await settle();
-  assert.deepEqual([gone.kernel.asked("toolserver.update"), form(made, "Change search"), form(made, "Change weather")?.tagged("input").some((one) => one.value === typed.value)], [[], undefined, true]);
-  view.end?.();
-
-  // A reading that fails while another change is open: what was handed back waits, and takes that change's place at no press.
-  const busy = await ground({ "toolserver.list": { servers: { servers: [row("weather"), row("search")] } }, "toolserver.inspect": ({ server }: Json) => (server === "search" ? refusal("busy", "Try again in a moment.") : { server: { server, revision: 7, at: { url: row(server).reached } } }) }, { op: "toolserver.update", args });
-  const other = settings(busy.ground, "servers");
-  const page = await shown(other);
-  page.tagged("button").filter(({ textContent }) => textContent === "Change")[0]?.click();
-  await settle();
-  const open = form(page, "Change weather").tagged("input")[0] as Page;
-  open.value = "https://weather.example/new";
-  open.dispatch("input");
-  (page.classed("handed")[0] as Page).button("Try again").click();
-  for (let turn = 0; turn < 5; turn++) await settle();
-  assert.match(page.classed("handed")[0]?.textContent ?? "", /Another change is open: send or cancel that first\./);
-  assert.equal(form(page, "Change weather")?.tagged("input").some((one) => one.value === open.value), true);
-  other.end?.();
-});
-
-for (const unread of [false, true]) {
-  test(`what a webhook that was handed back gives its function is sent only as it stands in the form${unread ? ": unread, it is not sent, and is read once more from there" : ""}`, async () => {
-    const entry = "r:local.hook";
-    const starts = { reagent: { entry, function: "api#push", input: { branch: "dev-branch" } } };
-    const args = { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts, digest: fixtureDigest(1) };
-    let isUnread = unread;
-    const { ground: on, kernel } = await ground({
-      "webhook.create": { created: { path: "/h", webhook: "std" } },
-      "vault.list": { entries: { entries: [{ entry: args.signed_with, name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
-      "entry.search": { entries: { more: false, entries: [{ entry, active: "1.2.0", description: "", origin: "own" }] } },
-      "entry.inspect": ({ functions, webhook }: Json) => {
-        if (webhook) return { webhook: { fills: "webhook", is: webhook === "none" ? "unknown" : "takes", others: ["api#push"], digest: fixtureDigest(1) } };
-        if (functions && isUnread) return refusal("busy", "Try again in a moment.");
-        if (functions) return { functions: { version: "1.2.0", digest: fixtureDigest(1), document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }] }] } } };
-        return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
-      },
-    }, { op: "webhook.create", args });
-    const view = automation(on);
+  test(`a ${isProgram ? "program's" : "tool server's"} change that was handed back opens on what is there now, unfilled, where that moved since: what was sent stands above as text, and nothing of it goes out by itself`, async () => {
+    const { ground: on, kernel } = await ground({ ...HELD, ...lists, [inspect]: now, [op]: { updated: { [isProgram ? "program" : "server"]: name, revision: 9 } } }, { op, args });
+    const view = isProgram ? automation(on) : settings(on, "servers");
     const made = await shown(view);
-    const webhook = form(made, "New webhook");
-    const seen = () => webhook.tagged("input", "textarea").some(({ value }) => value.includes("dev-branch"));
-    assert.deepEqual([seen(), kernel.asked("webhook.create")], [!unread, []]);
-    await fill(made, "New webhook", {});
-    if (!unread) return void (assert.deepEqual(kernel.asked("webhook.create"), [args]), view.end?.());
-    // Nothing of it is in the form, so nothing of it goes: the form says why, and reads it once more without choosing the reagent anew.
-    assert.deepEqual(kernel.asked("webhook.create"), []);
-    assert.match(webhook.textContent, /What api#push is given could not be read, so it is not shown here and is not sent\. Try again in a moment\./);
-    isUnread = false;
-    // The one beside the function: the list of reagents has its own.
-    (webhook.classed("target")[0] as Page).tagged("button").filter(({ textContent }) => textContent === "Try again").at(-1)?.click();
-    for (let turn = 0; turn < 5; turn++) await settle();
-    assert.equal(seen(), true);
-    await fill(made, "New webhook", {});
-    assert.deepEqual(kernel.asked("webhook.create"), [args]);
+    await opensAgain(made);
+    assert.equal(sentAbove(form(made, title)), `${name} was changed since you sent this, so the form shows it as it is now. Nothing of it is filled in. This is what you sent, to take over by hand:${sent}`);
+    // The fields are the thing's own, as it was read: none holds what was sent.
+    const fields = form(made, title).tagged("input", "textarea").map((one) => one.value);
+    assert.equal(fields.some((value) => value === "bash -l" || value === "https://other.example/mcp" || value === "x-key"), false, JSON.stringify(fields));
+    await fill(made, title, {});
+    const [went] = kernel.asked(op);
+    assert.deepEqual(isProgram ? [went?.seen, went?.command, went?.environment] : [went?.seen, went?.at], isProgram ? [8, "sh", now.program?.environment] : [8, now.server?.at]);
+    view.end?.();
+  });
+
+  test(`a ${isProgram ? "program's" : "tool server's"} change that was handed back stays at the top of its page over a reading that fails, and opens once it is read`, async () => {
+    const { ground: on, kernel } = await ground({ ...HELD, ...lists, [inspect]: refusal("busy", "Try again in a moment.") }, { op, args });
+    const view = isProgram ? automation(on) : settings(on, "servers");
+    const made = await shown(view);
+    // Nothing is read before its person asks.
+    assert.equal(kernel.asked(inspect).length, 0);
+    await opensAgain(made);
+    assert.match(handed(made)?.textContent ?? "", /Open it againLet it goTry again in a moment\.$/);
+    assert.deepEqual([form(made, title), on.handed(op as never) === undefined, kernel.asked(op)], [undefined, false, []]);
+    kernel.answers[inspect] = now;
+    await opensAgain(made);
+    assert.deepEqual([form(made, title)?.getAttribute("open"), handed(made), on.handed(op as never)], ["", undefined, undefined]);
+    view.end?.();
+  });
+
+  test(`a ${isProgram ? "program" : "tool server"} that is gone by the time its change is opened again is offered as a new one, unfilled, with what was sent above it`, async () => {
+    const { ground: on, kernel } = await ground({ ...HELD, ...lists, [inspect]: refusal("not_found", "You have none of this name.", "not_found") }, { op, args });
+    const view = isProgram ? automation(on) : settings(on, "servers");
+    const made = await shown(view);
+    await opensAgain(made);
+    const anew = form(made, isProgram ? "Add this program" : "Connect this server");
+    assert.equal(anew.getAttribute("open"), "");
+    assert.equal(sentAbove(anew), `${name} is gone, so this is the form for a new ${isProgram ? "program" : "server"}. Nothing of it is filled in. This is what you sent, to take over by hand:${isProgram ? "program" : "server"}${name}${sent}`);
+    assert.equal(anew.tagged("input", "textarea").some(({ value }) => value === name || value === "bash -l" || value === "https://other.example/mcp"), false);
+    assert.deepEqual(kernel.asked(op), []);
+    view.end?.();
+  });
+
+  test(`a ${isProgram ? "program" : "tool server"} that was handed back with a credential that is not there any more is not filled in, and says that the credential cannot be read`, async () => {
+    const create = isProgram ? "program.create" : "toolserver.create";
+    const { seen: _, ...unmade } = args as Json;
+    const { ground: on } = await ground({ ...lists, "vault.list": { entries: { entries: [HELD["vault.list"].entries.entries[0]], more: false } } }, { op: create, args: unmade });
+    const view = isProgram ? automation(on) : settings(on, "servers");
+    const made = await shown(view);
+    await opensAgain(made);
+    const anew = form(made, isProgram ? "Add this program" : "Connect this server");
+    assert.match(sentAbove(anew), isProgram ? /^A credential you gave it is not the same any more\. Nothing of it is filled in\..*KEY = a credential that cannot be read any more/ : /^The credential you gave it is not the same any more\. Nothing of it is filled in\..*credentiala credential that cannot be read any more, in x-key as Key \{\}/);
+    assert.equal(anew.tagged("input", "textarea").some(({ value }) => value === name), false);
     view.end?.();
   });
 }
 
-test("a webhook's reagent that is another at sending than the one the form showed is not sent with the new one's digest", async () => {
-  const entry = "r:local.hook";
-  let digest = fixtureDigest(1);
-  const { ground: on, kernel } = await ground({
-    "webhook.create": { created: { path: "/h", webhook: "std" } },
-    "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
-    "entry.search": { entries: { more: false, entries: [{ entry, active: "1.2.0", description: "", origin: "own" }] } },
-    "entry.inspect": ({ functions, webhook }: Json) => {
-      if (webhook) return { webhook: { fills: "webhook", is: webhook === "none" ? "unknown" : "takes", others: ["api#push"], digest } };
-      if (functions) return { functions: { version: "1.2.0", digest, document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }] }] } } };
-      return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
-    },
-  }, { op: "webhook.create", args: { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { reagent: { entry, function: "api#push", input: { branch: "dev" } } }, digest } });
+test("what was handed back takes the place of no form that stands open: one that was open before, or was opened while it was read, keeps what was typed there", async () => {
+  const row = (server: string) => ({ server, reached: { url: `https://${server}.example/mcp` }, state: "connected", tools: 1, revision: 7 });
+  const args = { server: "search", seen: 7, at: { url: { url: "https://other.example/mcp" } } };
+  const NEW = "https://weather.example/new";
+  /** The page of two servers, with `search` read as `reads` says. */
+  const page = async (reads: () => Json | Promise<Json>, back: { op: string; args: Json } = { op: "toolserver.update", args }) => {
+    const on = await ground({ ...HELD, "toolserver.list": { servers: { servers: [row("weather"), row("search")] } }, "toolserver.inspect": ({ server }: Json) => (server === "search" ? reads() : { server: { server, revision: 7, at: { url: row(server).reached } } }) }, back);
+    const view = settings(on.ground, "servers");
+    const made = await shown(view);
+    const types = async (title: string, press?: string) => {
+      if (press) made.tagged("button").filter(({ textContent }) => textContent === press)[0]?.click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+      const typed = form(made, title).tagged("input")[0] as Page;
+      form(made, title).open = true;
+      form(made, title).setAttribute("open", "");
+      typed.value = NEW;
+      typed.dispatch("input");
+    };
+    const kept = (title: string) => form(made, title)?.tagged("input").some((one) => one.value === NEW);
+    return { ...on, view, made, types, kept };
+  };
+  const is = { server: { server: "search", revision: 7, at: { url: { url: MCP } } } };
+  // A change of another server is open: it is said, and stays.
+  const open = await page(() => is);
+  await open.types("Change weather", "Change");
+  await opensAgain(open.made);
+  assert.match(handed(open.made)?.textContent ?? "", /A change is open, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  assert.deepEqual([open.kept("Change weather"), form(open.made, "Change search")], [true, undefined]);
+  open.view.end?.();
+  // The same where it was opened while the server was being read.
+  let answers: (is: Json) => void = () => {};
+  const late = await page(() => new Promise<Json>((resolve) => (answers = resolve)));
+  handed(late.made)?.button("Open it again").click();
+  await settle();
+  await late.types("Change weather", "Change");
+  answers(is);
+  for (let turn = 0; turn < 8; turn++) await settle();
+  assert.deepEqual([late.kept("Change weather"), form(late.made, "Change search"), handed(late.made) !== undefined], [true, undefined, true]);
+  late.view.end?.();
+  // And the form for a new server, where the old one is gone meanwhile or the call was for a new one.
+  for (const back of [{ op: "toolserver.update", args }, { op: "toolserver.create", args: { server: "search", at: args.at } }]) {
+    const gone = await page(() => refusal("not_found", "You have none of this name.", "not_found"), back);
+    await gone.types("Connect this server");
+    await opensAgain(gone.made);
+    assert.match(handed(gone.made)?.textContent ?? "", /Connect this server is open, and what you filled in there is still there\./, back.op);
+    assert.deepEqual([gone.kept("Connect this server"), sentAbove(form(gone.made, "Connect this server")), gone.kernel.asked(back.op)], [true, "", []], back.op);
+    gone.view.end?.();
+  }
+  // A program's page holds to the same.
+  const shell = { program: "shell", way: "terminal", revision: 7, command: "sh", keys: [], environment: [], folder: { scratch: {} }, sessions: [], ended: [] };
+  const programs = await ground({ ...HELD, "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [shell, { ...shell, program: "other" }] } }, "program.inspect": ({ program }: Json) => ({ program: { ...shell, program } }) }, { op: "program.update", args: { program: "shell", seen: 7, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } } });
+  const view = automation(programs.ground);
+  const made = await shown(view);
+  made.tagged("button").filter(({ textContent }) => textContent === "Change").at(-1)?.click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(form(made, "Change other")?.getAttribute("open"), "");
+  await opensAgain(made);
+  assert.match(handed(made)?.textContent ?? "", /Change is open for other, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  assert.equal(form(made, "Change shell"), undefined);
+  view.end?.();
+});
+
+/** A home with a reagent whose function takes a webhook's delivery, as `is` says it stands. */
+const hooked = (is: () => { digest: string; params?: readonly string[]; unread?: boolean }) => ({
+  "webhook.create": { created: { path: "/h", webhook: "std" } },
+  "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
+  "entry.search": { entries: { more: false, entries: [{ entry: "r:local.hook", active: "1.2.0", description: "", origin: "own" }] } },
+  "entry.inspect": ({ functions, webhook }: Json) => {
+    const { digest, params = ["branch"], unread } = is();
+    if (webhook) return { webhook: { fills: "webhook", is: params.length === 0 ? "unknown" : "takes", others: params.length === 0 ? [] : ["api#push"], digest } };
+    if (functions && unread) return refusal("busy", "Try again in a moment.");
+    if (functions) return { functions: { version: "1.2.0", digest, document: { functions: params.length === 0 ? [] : [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, ...params.map((name) => ({ name, type: "string" }))] }] } } };
+    return { entry: { entry: "r:local.hook", active: "1.2.0", versions: [{ version: "1.2.0" }] } };
+  },
+});
+const PUSHES = { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "dev-branch" } } }, digest: fixtureDigest(1) };
+
+test("a webhook that was handed back is filled in only while its function is the one it was sent for: one that takes something else by now, or is gone, leaves the form empty with what was sent above it", async () => {
+  const SENT = 'titlePushessigned withgithubheaderx-sigdeliveryx-idreagentr:local.hookfunctionapi#pushgiven{"branch":"dev-branch"}';
+  for (const [why, is, isAsSent] of [
+    ["as it was", { digest: fixtureDigest(1) }, true],
+    ["it takes target now", { digest: fixtureDigest(2), params: ["target"] }, false],
+    ["the function is gone", { digest: fixtureDigest(2), params: [] }, false],
+  ] as const) {
+    const { ground: on, kernel } = await ground(hooked(() => is), { op: "webhook.create", args: PUSHES });
+    const view = automation(on);
+    const made = await shown(view);
+    await opensAgain(made);
+    assert.equal(handed(made)?.textContent, undefined, why);
+    const webhook = form(made, "New webhook");
+    const typed = webhook.tagged("input", "textarea").map(({ value }) => value);
+    assert.deepEqual([webhook.getAttribute("open"), typed.some((value) => value.includes("dev-branch")), typed.includes("Pushes")], ["", isAsSent, isAsSent], why);
+    assert.equal(sentAbove(webhook), isAsSent ? "" : `r:local.hook is another by now than when you sent this. Nothing of it is filled in. This is what you sent, to take over by hand:${SENT}`, why);
+    await fill(made, "New webhook", {});
+    // Nothing of before goes out that nobody put in anew.
+    assert.deepEqual(kernel.asked("webhook.create"), isAsSent ? [PUSHES] : [], why);
+    view.end?.();
+  }
+});
+
+test("a webhook that was handed back is not opened while what it chooses from cannot be read, and what its function is given is sent only as it stands in the form", async () => {
+  // The signing secrets cannot be read: the form would show a choice by no name.
+  const unlisted = await ground({ ...hooked(() => ({ digest: fixtureDigest(1) })), "vault.list": refusal("busy", "Try again in a moment.") }, { op: "webhook.create", args: PUSHES });
+  const first = automation(unlisted.ground);
+  const page = await shown(first);
+  await opensAgain(page);
+  assert.match(handed(page)?.textContent ?? "", /Try again in a moment\.$/);
+  assert.deepEqual([form(page, "New webhook").getAttribute("open") ?? null, unlisted.kernel.asked("webhook.create")], [null, []]);
+  first.end?.();
+
+  // Opened as it was sent, and then what the function takes cannot be read: it is not in the form, so it is not sent.
+  const reads = { digest: fixtureDigest(1), unread: false };
+  const { ground: on, kernel } = await ground(hooked(() => reads), { op: "webhook.create", args: PUSHES });
   const view = automation(on);
   const made = await shown(view);
-  digest = fixtureDigest(2);
+  reads.unread = true;
+  await opensAgain(made);
+  const webhook = form(made, "New webhook");
+  const seen = () => webhook.tagged("input", "textarea").some(({ value }) => value.includes("dev-branch"));
+  await fill(made, "New webhook", {});
+  assert.deepEqual([seen(), kernel.asked("webhook.create")], [false, []]);
+  assert.match(webhook.textContent, /What api#push is given could not be read, so it is not shown here and is not sent\. Try again in a moment\./);
+  reads.unread = false;
+  // The one beside the function: the list of reagents has its own.
+  (webhook.classed("target")[0] as Page).tagged("button").filter(({ textContent }) => textContent === "Try again").at(-1)?.click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(seen(), true);
+  // A reagent that is another at sending than the one the form showed is not sent with the new one's digest.
+  reads.digest = fixtureDigest(2);
   await fill(made, "New webhook", {});
   assert.deepEqual(kernel.asked("webhook.create"), []);
-  assert.match(form(made, "New webhook").textContent, /r:local\.hook is another by now than what is shown here\. Choose it again, and look at what its function is given\./);
-  view.end?.();
-});
-
-test("a program's change that was handed back says what the program is by now, where that is another than the one it was sent for", async () => {
-  const restored = async (way: string, revision: number) => {
-    const args = { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } };
-    const { ground: on, kernel } = await ground({
-      "program.list": refusal("busy", "Try again in a moment."),
-      "program.inspect": { program: { program: "shell", way, revision, command: "sh", keys: [], environment: [], folder: { scratch: {} } } },
-      "program.update": refusal("confirmation_required", "Confirm this change first.", "confirmation_required"),
-    }, { op: "program.update", args });
-    const view = automation(on);
-    const made = await shown(view);
-    const says = form(made, "Change shell").classed("handed")[0]?.textContent ?? "";
-    await fill(made, "Change shell", {});
-    view.end?.();
-    return { says, seen: kernel.asked("program.update")[0]?.seen };
-  };
-  // The very program it was sent for: it is said plainly, and goes over that.
-  const same = await restored("terminal", 3);
-  assert.deepEqual([same.seen, same.says.includes("was changed elsewhere")], [3, false]);
-  // One of its name that is used otherwise by now: the form says what it is, its use first, before the change can go over it.
-  const replaced = await restored("mcp", 7);
-  assert.equal(replaced.seen, 7);
-  assert.match(replaced.says, /shell was changed elsewhere since you sent this\. It is this now:usedA server of toolscommandsh/);
-});
-
-test("a program that is gone by the time its change is handed back is offered as a new one, with what was filled in", async () => {
-  const args = { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [{ name: "A", is: { text: "b" } }], folder: { kept: { megabytes: 50 } } };
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [] } }, "program.inspect": refusal("not_found", "You have no program of this name.", "not_found"), "program.create": { created: { program: "shell", revision: 1 } } }, { op: "program.update", args });
-  const view = automation(on);
-  const made = await shown(view);
-  const offered = form(made, "Add this program");
-  assert.equal(offered.getAttribute("open"), "");
-  assert.match(offered.classed("handed")[0]?.textContent ?? "", /shell is gone by now\. What you filled in is here as a new program: say how it is used, and add it if you still want it\.$/);
-  await fill(made, "Add this program", {});
-  assert.deepEqual([kernel.asked("program.update"), kernel.asked("program.create")], [[], [{ program: "shell", way: "terminal", command: "bash -l", keys: [], environment: [{ name: "A", is: { text: "b" } }], folder: { kept: { megabytes: 50 } } }]]);
+  assert.match(webhook.textContent, /r:local\.hook is another by now than what is shown here\. Choose it again, and look at what its function is given\./);
+  reads.digest = fixtureDigest(1);
   view.end?.();
 });
 

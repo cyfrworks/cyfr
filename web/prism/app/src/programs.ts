@@ -9,10 +9,9 @@ import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, 
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, when } from "./parts.ts";
-import { why } from "./thread.ts";
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
-import { Stored, UNREAD, fitting, goesTo, hostOf, misfit } from "./settings/credentials.ts";
+import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
@@ -379,8 +378,6 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
    * revision it is of. Resolves to why the host was put in none, where that is said beside it.
    */
   async function change(program: string, to?: { host: string; of: number }): Promise<string | undefined> {
-    // What was handed back of this very program stands in its form, whoever opens it.
-    if (!to && back?.program === program) return void (await restores());
     const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? changes : undefined;
     if (to && open && open.program !== program) return `Change is open for ${open.program}, and what you filled in there is still there. Send or cancel it, and then add this host.`;
     if (to && open?.revision === to.of) return void adds(to.host);
@@ -407,52 +404,67 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const adding = asks(undefined, filled);
     return page.form("program.create", [{ name: "program", like: "claude", value: filled?.program ?? "" }, { name: "way", kind: "choice", options: ways, value: filled?.way ?? "", typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), undefined, undefined, { ended: ({ created }) => made(created) });
   };
-  const unmade = ground.handed("program.create");
-  const add = el("div", {}, unmade ? page.again(makes(unmade)) : makes());
-  /** A change that was handed back, kept with this page until it stands in a form over the program as it was read. */
-  let back = ground.handed("program.update");
-  /** Where it says what became of that change while it is in no form. */
-  const kept = el("div", {});
-  /** How a program is by now, for whoever is about to send something over it. */
-  const now = (is: Inspected) => ({
-    used: ways.find(([of]) => of === is.way)?.[1] ?? "Can no longer be used",
-    command: is.command,
-    environment: is.environment.map(({ name }) => name).join(", ") || "Nothing",
-    keys: is.keys.map(({ provider }) => provider).join(", ") || "None",
-    folder: "kept" in is.folder ? `${is.folder.kept.megabytes} megabytes kept` : "None kept",
-    may_reach: is.hosts ? is.hosts.join(", ") || "No host" : "Every public host",
-  });
+  /** The form that adds a program, as it stands now. */
+  let adding = makes();
+  const add = el("div", {}, adding);
+  /** What a credential is called, of those `all` there are: one that is not among them cannot be read any more. */
+  const calls = (all: readonly Listed[]) => (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that cannot be read any more";
+  /** What was sent of a program, as text to take over by hand: every credential by what it is called. */
+  const sentOf = ({ way, command, environment = [], keys = [], folder, hosts }: Written, called: (entry: string) => string, program?: string) =>
+    facts({
+      ...(program === undefined ? {} : { program }),
+      ...(way === undefined ? {} : { used: ways.find(([of]) => of === way)?.[1] ?? way }),
+      command,
+      environment: environment.map(({ name, is }) => `${name} = ${"text" in is ? is.text : `${called(is.credential.entry)}${is.credential.field ? `, ${is.credential.field}` : ""}`}`).join("; ") || "Nothing",
+      keys: keys.map(({ provider, entry, url }) => `${provider}: ${called(entry)}, at ${url}`).join("; ") || "None",
+      folder: "kept" in folder ? `${folder.kept.megabytes} megabytes kept` : "None kept",
+      may_reach: hosts ? hosts.join(", ") || "No host" : "Every public host",
+    });
+  /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
+  const unleft = (): string | undefined => {
+    const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? `Change is open for ${changes.program}` : adding.hasAttribute("open") ? "Add this program is open" : undefined;
+    return open && `${open}, and what you filled in there is still there. Send or close it, and then open this again.`;
+  };
   /**
-   * Puts what was handed back into the form of the program it was sent for, read anew. A reading that fails keeps it,
-   * and so does another change that is open: it takes no other's place. A program that is another by now than the one it
-   * was sent for is shown as it is before anything can be sent over it, and one that is gone is offered as a new one.
+   * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
+   * program at the revision it was sent for, and every credential it names still the very same. Anywhere else the form
+   * opens on what is there now, and what was sent stands above it as text. Resolves to why it was not opened.
    */
-  async function restores(): Promise<void> {
-    if (!back) return;
-    const { program, seen, ...filled } = back;
-    const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? changes : undefined;
-    if (open) return page.kept(kept, program, `Change is open for ${open.program}: send or cancel that first.`, restores);
+  async function reopens(sent: Written & { program: string; seen?: number }): Promise<string | undefined> {
+    const { program, seen, ...filled } = sent;
+    const names = [...(filled.environment ?? []).flatMap(({ is }) => ("credential" in is ? [is.credential.entry] : [])), ...(filled.keys ?? []).map(({ entry }) => entry)];
     const isMine = chosen();
-    const inspected = await kernel.call("program.inspect", { program }).catch((error: unknown) => error);
-    if (!isMine() || !back) return;
-    if (inspected instanceof Refused && inspected.refusal.class === "not_found") {
-      back = undefined;
-      kept.replaceChildren();
-      add.replaceChildren(page.again(makes({ ...filled, program }), el("p", {}, `${program} is gone by now. What you filled in is here as a new program: say how it is used, and add it if you still want it.`)));
-      return;
+    const [all, inspected] = await Promise.all([
+      listed(ground),
+      seen === undefined ? undefined : kernel.call("program.inspect", { program }).catch((error: unknown) => (error instanceof Refused && error.refusal.class === "not_found" ? undefined : Promise.reject(error))),
+    ]);
+    // Whatever was opened or typed while that was read stays as it is.
+    const open = unleft();
+    if (open) return open;
+    if (!isMine()) return "Something else was opened meanwhile. Press Open it again.";
+    const called = calls(all);
+    const isHeld = names.every((entry) => all.some((one) => one.entry === entry));
+    const is = inspected && "program" in inspected ? inspected.program : undefined;
+    if (seen !== undefined && inspected && !is) return "It could not be read just now.";
+    if (is) {
+      const isAsSent = is.revision === seen && isHeld;
+      const { fields, sent: sends, reaches } = isAsSent ? asks(is, { ...filled, way: is.way }) : asks(is);
+      const form = page.form("program.update", fields, async (filled) => ({ ...(await sends(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
+      changing.replaceChildren(form);
+      changes = { program, revision: is.revision, form, reaches };
+      page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `A credential you gave ${program} is not the same any more.` : `${program} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
+      return undefined;
     }
-    if (inspected instanceof Error || !("program" in (inspected as object))) return page.kept(kept, program, why(inspected, "It could not be read just now."), restores);
-    const is = (inspected as ProgramInspectAnswer).program;
-    const { fields, sent, reaches } = asks(is, { ...filled, way: is.way });
-    const form = page.form("program.update", fields, async (filled) => ({ ...(await sent(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
-    changing.replaceChildren(form);
-    changes = { program, revision: is.revision, form, reaches };
-    back = undefined;
-    kept.replaceChildren();
-    // It was sent for the program as it stood then. Sent from here it goes over the one that was read now, and shown.
-    page.again(form, ...(is.revision === seen ? [] : [el("p", {}, `${program} was changed elsewhere since you sent this. It is this now:`), facts(now(is)), el("p", {}, "What you filled in stands below. Sending it puts that in the place of what is there now.")]));
+    const isAsSent = seen === undefined && isHeld;
+    adding = isAsSent ? makes({ ...filled, program }) : makes();
+    add.replaceChildren(adding);
+    page.again(adding, isAsSent ? undefined : { why: seen === undefined ? "A credential you gave it is not the same any more." : `${program} is gone, so this is the form for a new program.`, was: sentOf(filled, called, program) });
+    return undefined;
   }
-  void restores();
+  for (const op of ["program.create", "program.update"] as const) {
+    const back = ground.handed(op);
+    if (back) page.handed(back.args.program, back.why, () => reopens(back.args), back.taken);
+  }
 
   async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
     const isMine = turn();
@@ -560,7 +572,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
     owes();
   }
-  return part("Programs", list.element, kept, changing, terminal, add);
+  return part("Programs", list.element, changing, terminal, add);
 }
 
 /** What a terminal is told, without what moves its cursor and colours its letters: this shows lines, and is no terminal. */

@@ -636,7 +636,7 @@ await proof(async (keep) => {
   await today_();
   step("the ways to walk a thread are reached in a hand, and Studio is as it was, with no WebGL context left behind");
 
-  // A form of the application's whose call the home refuses only once it was signed for: its person is back in that form, with what they filled in.
+  // A form of the application's whose call the home refuses only once it was signed for: its page says so before anything else, and opens the form again, as it was sent, once its person asks.
   /** Fills in the form to connect a server, and sends it. */
   const connects = (called, address) => {
     const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
@@ -651,18 +651,21 @@ await proof(async (keep) => {
     tools.dispatchEvent(new Event("change", { bubbles: true }));
     [...form.querySelectorAll("button")].find((made) => made.textContent === "Connect this server").click();
   };
-  /** Whether that form stands open, says that it was handed back, and holds what was filled in. */
-  const connecting = (called, address) => {
+  /** How the form to connect a server stands: whether it is open, and what is filled in. Whether that is as `wanted`, where something is. */
+  const connecting = (wanted) => {
     const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
     const typed = (label) => [...(form?.querySelectorAll("label") ?? [])].find((made) => made.querySelector("span")?.textContent === label)?.querySelector("input")?.value;
-    return Boolean(form?.open && form.querySelector(".handed")) && typed("Called") === called && typed("Its address") === address;
+    const stands = [Boolean(form?.open), typed("Called"), typed("Its address")].join(" ");
+    return wanted === undefined ? stands : stands === wanted;
   };
-  /** Whether what says why the form is open again is all on the screen. */
+  /** What the page says at its top of a change that was not made, once all six servers of its list are there and it is all on the screen with nothing scrolled. */
   const said = () => {
-    const { top, bottom } = document.querySelector(".handed").getBoundingClientRect();
-    return top >= 0 && bottom <= innerHeight;
+    const says = document.querySelector(".sheet > .handed:not([hidden])");
+    if (!says || document.querySelectorAll(".rows .row").length < 6) return "";
+    const { top, bottom } = says.getBoundingClientRect();
+    return top >= 0 && bottom <= innerHeight && document.querySelector(".page").scrollTop === 0 ? says.querySelector("p").textContent : "";
   };
-  // At a desk, and in a hand, where the form is longer than its window.
+  // At a desk, and in a hand, with a list of six on the page.
   for (const [width, height] of [[1280, 860], [360, 640]]) {
     await page.resize(width, height);
     await press("Settings", ".rail button");
@@ -673,12 +676,17 @@ await proof(async (keep) => {
     await sign();
     await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
     await page.call(KERNEL, click, "dialog.form button", "Close");
-    await page.waitFor(APP, "the form, filled in again", connecting, "taken", "https://mcp.example/mcp");
-    await page.waitFor(APP, `what says why it is open, in sight at ${width} wide`, said);
+    await page.waitFor(APP, `what the page says of it, in sight at ${width} wide over a list of six`, said);
+    assert.equal(await page.call(APP, said), "Your change to taken was not made: You have a server called that already.");
+    // Nothing was opened or filled in for it.
+    assert.equal(await page.call(APP, connecting), "false  ");
+    await press("Open it again", ".sheet > .handed button");
+    await page.waitFor(APP, "the form as it was sent", connecting, "true taken https://mcp.example/mcp");
+    await page.waitFor(APP, "that the page says it no more", () => !document.querySelector(".sheet > .handed:not([hidden])"));
   }
   await page.resize(1280, 860);
   await today_();
-  step("a form whose call the home refuses once it was signed for stands open again, with what its person filled in, and what says so is in sight at a desk and in a hand");
+  step("a call the home refuses once it was signed for is said at the top of its page, in sight at a desk and in a hand over a list of six, and its form opens again as it was sent once its person asks");
 
   // ── what others do, on a page that nobody pressed ──────────
   const SHARED = "sth_01a09fee-045b-770b-b745-a62792bb8701";
