@@ -359,7 +359,7 @@ fn unmet<'n>(needs: &'n [Need], with: Credential, token: &EntryRow) -> Option<&'
 /// The token `with` that `carried` goes by, if it is one its bridge can use
 /// as it is now. Its person may have stored another in its place since they
 /// paired the chat.
-pub(crate) fn token(
+pub(crate) fn token_carried(
     chats: &Chats,
     rows: &Rows<'_, '_>,
     carried: &OnItsWay,

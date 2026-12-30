@@ -2743,7 +2743,7 @@ pub(crate) fn channel(
         "This chat is not paired.",
     );
     let carried = channels::carried(rows, standing, now)?.ok_or(ENDED)?;
-    let token = channels::token(&core.chats, rows, &carried, with)?;
+    let token = channels::token_carried(&core.chats, rows, &carried, with)?;
     let line = Digest::of(standing.to_string().as_bytes());
     attaching(core, rows, line, &token.ok_or(ENDED)?)
 }
