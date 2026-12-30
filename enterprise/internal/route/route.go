@@ -190,11 +190,15 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	r.forward.ServeHTTP(taken{w, visit, r.lingers, done}, request.WithContext(context.WithValue(request.Context(), passageKey{}, through)))
 }
 
-// errCrowded is of a client that has as many connections as one may.
-var errCrowded = &homes.Refused{Why: "the client has as many connections to the node as one may", After: time.Second}
+var (
+	// errCrowded is of a client that has as many connections as one may, and
+	// errSockets of a node that has as many WebSockets.
+	errCrowded = &homes.Refused{Why: "the client has as many connections to the node as one may", After: time.Second}
+	errSockets = &homes.Refused{Why: "the node has as many WebSockets as it takes", After: time.Second}
+)
 
-// body is a request's. It comes for as long as it does until the request has its
-// answer. What is left then has so long to come and no longer, whoever reads it.
+// body is a request's. It comes for as long as it does until the home answers, or
+// is gone. What is left then has so long to come and no longer, whoever reads it.
 // No deadline is there once it is whole, since net/http looks by the same
 // connection for a client that has gone.
 type body struct {
@@ -221,13 +225,13 @@ func (b *body) Read(p []byte) (int, error) {
 // Close reads what is left of it, so that the connection may serve another
 // request.
 func (b *body) Close() error {
-	b.answered()
+	b.ends()
 	defer b.isWhole()
 	return b.ReadCloser.Close()
 }
 
-// answered has what is left of it come within its time from the first call on.
-func (b *body) answered() {
+// ends has what is left of it come within its time from the first call on.
+func (b *body) ends() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.whole || b.over {
@@ -402,6 +406,11 @@ type counted struct {
 func (c *counted) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	c.through.out.Add(int64(n))
+	if err != nil {
+		// The home says no more. The transport tells nobody before it has read all
+		// of the request.
+		c.through.asked.ends()
+	}
 	return n, err
 }
 
@@ -471,12 +480,15 @@ func answered(answer *http.Response) error {
 		if err := through.visit.Upgrade(); err != nil {
 			return err
 		}
+		if !seatOf(answer.Request.Context()).upgrade() {
+			return errSockets
+		}
 		through.asked.isOver(time.Time{})
 	} else if answer.Request.ContentLength != 0 {
 		// What is left of the request goes to the home beside its answer, which
 		// does not wait for it.
 		_ = through.asked.conn.EnableFullDuplex()
-		through.asked.answered()
+		through.asked.ends()
 	}
 	through.status = answer.StatusCode
 	if answer.StatusCode == http.StatusMisdirectedRequest {

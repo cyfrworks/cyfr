@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -124,8 +125,9 @@ type inside struct {
 	seats   []*seat
 	answer  func(net.Conn, *bufio.Reader)
 	refused error
-	// left is how many of its visits are over.
-	left atomic.Int64
+	// left is how many of its visits are over, and turnedAway how many it had
+	// none for.
+	left, turnedAway atomic.Int64
 }
 
 func (i *inside) Accept() (net.Conn, error) {
@@ -142,6 +144,7 @@ func (i *inside) Enter(context.Context, string, netip.Addr) (homes.Visit, error)
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.refused != nil {
+		i.turnedAway.Add(1)
 		return homes.Visit{Home: "abcdefghijklmnop"}, i.refused
 	}
 	ours, theirs := net.Pipe()
@@ -150,7 +153,10 @@ func (i *inside) Enter(context.Context, string, netip.Addr) (homes.Visit, error)
 		defer theirs.Close()
 		answer(theirs, bufio.NewReader(theirs))
 	}()
-	return homes.Visit{Home: "abcdefghijklmnop", Conn: ours, Leave: func() { _ = ours.Close(); i.left.Add(1) }}, nil
+	return homes.Visit{
+		Home: "abcdefghijklmnop", Conn: ours, Upgrade: func() error { return nil },
+		Leave: func() { _ = ours.Close(); i.left.Add(1) },
+	}, nil
 }
 
 // is has the home do another thing from now on.
@@ -185,6 +191,16 @@ func within(t *testing.T, most, ofAClient int, left time.Duration) *inside {
 	return i
 }
 
+// eventually waits for what is to be so.
+func (i *inside) eventually(what string, is func() bool) {
+	i.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !is(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			i.Fatalf("never: %s", what)
+		}
+	}
+}
+
 // has waits until the client has so many connections.
 func (i *inside) has(client string, many int) {
 	i.Helper()
@@ -200,11 +216,7 @@ func (i *inside) has(client string, many int) {
 		}
 		return has
 	}
-	for deadline := time.Now().Add(10 * time.Second); count() != many; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			i.Fatalf("%s never has %d connections", client, many)
-		}
-	}
+	i.eventually(fmt.Sprintf("%s has %d connections", client, many), func() bool { return count() == many })
 }
 
 // asker is a connection of the proxy's.
@@ -285,6 +297,7 @@ func TestWhatIsRefusedIsItsClientsUntilItIsOver(t *testing.T) {
 	i.is(nil, &homes.Refused{Why: "it is full", After: time.Second})
 	began := time.Now()
 	first, second := i.connects(crowds, true), i.connects(crowds, true)
+	i.eventually("both are refused", func() bool { return i.turnedAway.Load() == 2 })
 	i.has(crowds, 2)
 	// The home would have it, and it is one too many. Nothing more of it is
 	// waited for.
@@ -355,6 +368,51 @@ func TestAWebSocketIsNoRequestOfItsClients(t *testing.T) {
 	}
 }
 
+// However many homes are open before whoever, all of them leave room at the node
+// for what is asked of any.
+func TestTheWebSocketsOfAllHomesLeaveRoomForRequests(t *testing.T) {
+	const most, ofAClient = 8, 1
+	i := within(t, most, ofAClient, time.Second)
+	i.is(func(conn net.Conn, from *bufio.Reader) {
+		if strings.Contains(head(from), "Upgrade: websocket\r\n") {
+			_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+			_, _ = io.Copy(io.Discard, from)
+			return
+		}
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+	}, nil)
+	opens := func(home int) *asker {
+		conn := dials(t, i, "127.0.0.1")
+		a := &asker{i, conn, bufio.NewReader(conn)}
+		a.says(fmt.Sprintf("GET /sync HTTP/1.1\r\nHost: home-%02d.example\r\nX-Forwarded-For: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", home, crowds))
+		return a
+	}
+	var open []*asker
+	for home := range socketsOf(most) {
+		a := opens(home)
+		if said := head(a.from); !strings.HasPrefix(said, "HTTP/1.1 101 ") {
+			t.Fatalf("the WebSocket of home %d was answered %s", home, said)
+		}
+		open = append(open, a)
+	}
+	over := opens(len(open))
+	over.answered(http.StatusServiceUnavailable)
+	over.Conn.Close()
+	i.has(crowds, 0)
+	for _, client := range []string{crowds, elsewhere} {
+		i.connects(client, false).answered(http.StatusOK)
+	}
+	open[0].Conn.Close()
+	i.eventually("there is a place for one more", func() bool {
+		a := opens(0)
+		if strings.HasPrefix(head(a.from), "HTTP/1.1 101 ") {
+			return true
+		}
+		a.Conn.Close()
+		return false
+	})
+}
+
 func TestAHomeThatTakesNoWebSocketMoreIsAskedAgainLater(t *testing.T) {
 	home, address, _ := serves(t, func(conn net.Conn, from *bufio.Reader) {
 		head(from)
@@ -385,12 +443,20 @@ func TestWhatIsLeftOnceAHomeAnswersMayTakeSoLong(t *testing.T) {
 	}
 	one.ends()
 	i.has(crowds, 0)
-	// So has one of a home that is gone.
-	i.is(func(_ net.Conn, from *bufio.Reader) { head(from) }, nil)
+	// So has one of a home that is gone, which has taken all that there was of it:
+	// nothing that is sent to it fails.
+	i.is(func(_ net.Conn, from *bufio.Reader) {
+		head(from)
+		_, _ = from.ReadByte()
+	}, nil)
+	began = time.Now()
 	one = i.connects(crowds, true)
 	one.answered(http.StatusBadGateway)
 	one.ends()
 	i.has(crowds, 0)
+	if took := time.Since(began); took > 3*left {
+		t.Errorf("a home that is gone is waited for %s", took)
+	}
 	if over := i.left.Load(); over != 2 {
 		t.Errorf("%d places at the home are given back", over)
 	}

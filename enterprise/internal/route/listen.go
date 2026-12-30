@@ -23,11 +23,18 @@ const (
 	mostOfAClient = 512
 )
 
+// socketsOf is how many of so many connections may be WebSockets, which stay
+// for as long as somebody has a home before them. The rest is for requests,
+// whichever homes the WebSockets are of.
+func socketsOf(most int) int { return most * 5 / 8 }
+
 // bounded is a listener that has so many connections at once and no more.
 type bounded struct {
 	net.Listener
 	// room has a place for each connection there is.
 	room chan struct{}
+	// sockets has a place for each that is a WebSocket.
+	sockets chan struct{}
 	// clients counts them by whose they are. direct is whether that is whoever
 	// connected, for as long as they are connected. Else all come from a proxy,
 	// and each is whoever's request it has, for as long as it has it.
@@ -39,7 +46,10 @@ type bounded struct {
 }
 
 func bounds(listener net.Listener, most, ofAClient int, direct bool) *bounded {
-	b := &bounded{Listener: listener, room: make(chan struct{}, most), clients: homes.NewClients(ofAClient), direct: direct, closed: make(chan struct{})}
+	b := &bounded{
+		Listener: listener, room: make(chan struct{}, most), sockets: make(chan struct{}, socketsOf(most)),
+		clients: homes.NewClients(ofAClient), direct: direct, closed: make(chan struct{}),
+	}
 	b.close = sync.OnceValue(func() error {
 		close(b.closed)
 		return listener.Close()
@@ -82,6 +92,8 @@ type seat struct {
 	// taken is whether it is counted, and client for whom.
 	taken  bool
 	client netip.Addr
+	// socket is whether it is a WebSocket, and counted among those.
+	socket bool
 }
 
 // takes is whether the connection is counted, for the client if it was for
@@ -96,11 +108,33 @@ func (s *seat) takes(client netip.Addr) bool {
 	return s.taken
 }
 
+// upgrade has the connection be a WebSocket and no client's, if there is a
+// place for one more.
+func (s *seat) upgrade() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return true
+	}
+	select {
+	case s.of.sockets <- struct{}{}:
+		s.leaves()
+		s.socket = true
+		return true
+	default:
+		return false
+	}
+}
+
 // leaves has it be counted for nobody. It is called with mu.
 func (s *seat) leaves() {
 	if s.taken {
 		s.taken = false
 		s.of.clients.Leaves(s.client)
+	}
+	if s.socket {
+		s.socket = false
+		<-s.of.sockets
 	}
 }
 
@@ -128,12 +162,16 @@ func seated(ctx context.Context, conn net.Conn) context.Context {
 }
 
 // turned has a connection be nobody's any more once a request of a proxy's is
-// over, with all that was left of it, or once it is a WebSocket.
+// over, with all that was left of it. One that was to be a WebSocket and waits
+// for a request is none.
 func turned(conn net.Conn, state http.ConnState) {
 	s := under(conn)
-	if state == http.StateHijacked || state == http.StateIdle && !s.of.direct {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+	if state != http.StateIdle {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.of.direct || s.socket {
 		s.leaves()
 	}
 }
