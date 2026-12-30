@@ -34,6 +34,10 @@ const INVALID: Refusal = Refusal::new(
     "The registry has something under this name that is no entry.",
 );
 
+/// What of these the person of a pull can do something about.
+#[cfg(test)]
+pub(super) const MET: &[Refusal] = &[INVALID];
+
 /// The repository of an entry: `<namespace>/<kind>/<name>`.
 pub(super) fn repository(entry: &EntryRef) -> String {
     format!(

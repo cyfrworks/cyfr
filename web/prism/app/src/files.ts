@@ -9,9 +9,12 @@ import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./b
 import { words } from "./catalog.ts";
 import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
+import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
-import { SHOWN } from "./there.ts";
+import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
+import { SHOWN, there } from "./there.ts";
+import { why } from "./thread.ts";
+import { seated, sharedChoices } from "./threads.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -65,14 +68,74 @@ function folder(ground: Ground, at: string): View {
     },
     "This folder is empty.",
   );
-  let over = false;
+  /** What is called `name` here. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
+  const stood = (name: string, anew: () => Promise<boolean>, says: (size: number) => string) => {
+    const path = `${at}${name}`;
+    return there({
+      piece: async (from) => (await kernel.call("file.read", { path, ...(from > 0 ? { from } : {}) })).piece,
+      says,
+      send: "Replace it",
+      async unshown(why, size, revision) {
+        const written = when(await writtenAt(kernel, path, revision));
+        // The kernel saves whatever is there then. No revision comes back, so what is at this one before and after was this one throughout.
+        const isStill = () => kernel.call("file.read", { path }).then(({ piece }) => piece.revision === revision, isAnother);
+        const save = async () => {
+          const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill());
+          // A prompt that is there no more is asked about no more, whatever became of its file.
+          if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
+        };
+        return {
+          shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button("Download the one that is here", save)],
+          send: "Replace it unseen",
+        };
+      },
+    });
+  };
+  const left = new AbortController();
+  const waiting = el("div", { class: "rows" });
+  /** Keeps `file` in a row of its own, which says why it did not get here and asks what is to become of it. */
+  const waits = (file: Placed, says: string, act: string, ...shown: Node[]) => {
+    const over = (): void => {
+      asked.remove();
+      put.focus();
+    };
+    const asked: HTMLElement = el("div", {}, row(file.name, says, button(act, () => (over(), place(file))), button("Leave it out", over)), ...shown);
+    waiting.append(asked);
+    page.feedback("Not every file was put here: see below.");
+    return asked;
+  };
+  const fails = (file: Placed, error: unknown) => waits(file, `${file.isPart ? "Only a part of it was put here." : "It was not put here."} ${why(error, "")}`.trim(), "Try again");
+  /** Asks whether `file` is to take the place of another, which is there: it is replaced once its person was shown it, and then that very one. */
+  const asks = async (file: Placed): Promise<void> => {
+    let asked: HTMLElement | undefined;
+    const anew = async () => {
+      if (!asked?.isConnected) return false;
+      asked.remove();
+      await asks(file).catch((error) => fails(file, error));
+      return true;
+    };
+    const now = await stood(file.name, anew, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
+    file.seen = now?.revision ?? 0;
+    asked = now?.now ? waits(file, now.now.says, now.now.send ?? "Replace it", ...now.now.shown) : waits(file, "The one that was here is gone, and this one was not put here.", "Put it here");
+  };
+  /** Puts `files` here, each whatever became of the one before. */
+  const place = async (...files: Placed[]): Promise<void> => {
+    page.feedback("");
+    for (const file of files) {
+      try {
+        if (!(await write(kernel, file))) await asks(file);
+      } catch (error) {
+        fails(file, error);
+      }
+    }
+    if (!left.signal.aborted) await list.again();
+  };
   const put = button("Put files here", async () => {
     put.disabled = true;
-    const chosen = await page.does(() => kernel.pick({ accept: [], many: true }), "Files could not be picked.");
-    if (over) return;
-    for (const one of chosen ?? []) if (!(await page.does(() => write(ground, `${at}${one.name}`, one.bytes)))) break;
+    // A question about a page that was left is about nothing any more: it is taken back.
+    const chosen = await page.does(() => kernel.pick({ accept: [], many: true }, left.signal), "Files could not be picked.");
+    if (chosen?.length) await place(...chosen.map(({ name, bytes }) => ({ name, path: `${at}${name}`, content: new Uint8Array(bytes), seen: 0, isPart: false })));
     put.disabled = false;
-    if (!over && chosen?.length) void list.again();
   }, { class: "primary" });
   page.actions(put);
   page.add(
@@ -85,29 +148,67 @@ function folder(ground: Ground, at: string): View {
           at !== ROOT && button("Up", () => go({ page: "files", path: parentOf(at) }), { class: "back-link" }),
           el("code", {}, at),
         ),
+        waiting,
         list.element,
         el(
           "div",
           { class: "part-actions" },
-          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file", undefined, { of: ({ path }) => `${at}${path ?? ""}` }),
+          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path: `${at}${path}`, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
+            of: ({ path }) => `${at}${path ?? ""}`,
+            over: {
+              there: async ({ path }, anew) =>
+                (await stood(path, anew, (size) => `There is a ${path} here already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
+            },
+          }),
           page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),
         ),
       ),
       offers(ground, page, at),
     ),
   );
-  return { element: page.element, end: () => void (over = true) };
+  return { element: page.element, end: () => left.abort() };
 }
 
-/** Writes `from` at `path`, a piece behind the other. Resolves to true once all of it is written. */
-async function write({ kernel }: Ground, path: string, from: ArrayBuffer): Promise<true> {
-  const content = new Uint8Array(from);
-  let seen: number | undefined;
+/** Takes a refusal that a file is gone, was changed as it was read, or ends before where it was to be read on from, for its being another than was asked for. */
+function isAnother(error: unknown): false {
+  if (error instanceof Refused && ["file_not_found", "file_changed", "piece_invalid"].includes(error.refusal.reason)) return false;
+  throw error;
+}
+
+/** When what is at `path` was written, at the revision it was read of. */
+async function writtenAt(kernel: Kernel, path: string, revision: number): Promise<number> {
+  for (let after: string | undefined, more = true; more; more = after !== undefined) {
+    const { files } = await kernel.call("file.list", { folder: parentOf(path), ...(after ? { after } : {}) });
+    for (const listed of files.files) if ("file" in listed && listed.file.name === nameOf(path) && listed.file.revision === revision) return listed.file.written_at;
+    after = files.next;
+  }
+  throw new Error("changed as it was read");
+}
+
+/** A file on its way to its place. */
+interface Placed {
+  name: string;
+  path: string;
+  content: Uint8Array;
+  /** The revision that is there as far as its person was shown, or 0 for none: over another nothing is written. */
+  seen: number;
+  /** What is there is a beginning of it. */
+  isPart: boolean;
+}
+
+/** Writes `file` a piece behind the other, each behind the one this very upload wrote. Resolves to whether all of it is there: where it is not, what is there is another than was seen. */
+async function write(kernel: Kernel, file: Placed): Promise<boolean> {
+  const { path, content } = file;
   for (let behind = 0; behind === 0 || behind < content.length; behind += PIECE) {
+    const isLast = behind + PIECE >= content.length;
     const piece = { base64: toBase64(content.subarray(behind, behind + PIECE)) };
-    const answer = await kernel.call("file.write", { path, content: piece, ...(behind > 0 ? { behind } : {}), ...(seen === undefined ? {} : { seen }) });
-    if (!("written" in answer)) throw new Error("changed");
-    seen = answer.written.revision;
+    const answer = await kernel.call("file.write", { path, seen: file.seen, content: piece, ...(behind > 0 ? { behind } : {}) });
+    const written = "written" in answer ? answer.written : undefined;
+    // What was there already is somebody else's, however alike, unless it is the one that was seen. All of the file at once is the same whoever put it there.
+    const isTheirs = written?.already === true && written.revision !== file.seen && !(isLast && behind === 0);
+    file.isPart = written !== undefined && !isTheirs && !isLast;
+    if (!written || isTheirs) return false;
+    file.seen = written.revision;
   }
   return true;
 }
@@ -169,23 +270,37 @@ type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"]
 /** Copies offered in a shared thread: to someone, and to this person. */
 function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const { kernel, people } = ground;
-  const thread = el("input", { "aria-label": "Shared thread, by its id", placeholder: "sth_…" });
+  const threads = new Choices("You share no threads.");
+  const whom = new Choices("Nobody else sits in this thread.");
+  const thread = picker("Shared thread", threads, {
+    chose: () => {
+      // What is still being read is of the thread that was chosen before.
+      reading++;
+      offer.hidden = thread.read() === undefined;
+      if (offer.hidden) return shown.replaceChildren();
+      void whom.offer(others());
+      return read();
+    },
+  });
+  void threads.offer(sharedChoices(ground));
+  const others = async (): Promise<Choice[]> => (await seated(ground, thread.read() as string)).map(({ person, words }) => [person, words]);
   const shown = el("div", { class: "rows" });
+  let reading = 0;
   const read = async () => {
+    const mine = ++reading;
     const found: Offers = [];
-    const of = { thread: thread.value.trim() };
-    look.disabled = true;
+    const chosen = thread.read();
+    // What was done of a thread that is chosen no more is read of none.
+    if (chosen === undefined) return shown.replaceChildren();
+    const of = { thread: chosen };
     shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Reading the offers…"));
     for (let before: string | undefined, more = true; more; more = before !== undefined) {
       const answer = await page.does(() => kernel.call("file.offers", { ...of, ...(before ? { before } : {}) }));
-      if (!answer) {
-        look.disabled = false;
-        return shown.replaceChildren();
-      }
+      if (mine !== reading) return;
+      if (!answer) return shown.replaceChildren(button("Try again", read));
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
-    look.disabled = false;
     shown.replaceChildren(
       ...found.map(({ offer, files, from, to, state, expires_at }) => {
         const open = state === "offered";
@@ -197,12 +312,10 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
     );
   };
-  const look = button("Look", read);
-  return part(
-    "Offered files",
-    el("p", { class: "quiet" }, "Look up the files offered in a shared thread."),
-    el("div", { class: "acts filter-bar" }, thread, look),
-    shown,
-    page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: several(files) }), () => page.feedback("Offered."), "Offer files to someone"),
-  );
+  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: whom }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: several(files) }), async () => {
+    await read();
+    page.feedback("Offered.");
+  }, "Offer files to someone");
+  offer.hidden = true;
+  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, shown, offer);
 }

@@ -26,7 +26,7 @@ use compendium::{
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit};
 use prima::{AthanorId, Class, Refusal, RunId};
-use sanctum::testing::{self, FakeCustody, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{self, FakeCustody, NoQuota, Outside, Parts, athanor_of, people, person};
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
 use tokio::sync::Notify;
 
@@ -565,7 +565,13 @@ impl BuildRunner for Ends {
 
 /// Another Compendium over the same rows, as the next opening has it.
 fn next(sanctum: &Arc<Sanctum>, builds: Arc<dyn BuildRunner>) -> Compendium {
-    Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new())
+    Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        Vec::new(),
+    )
 }
 
 /// The work that goes on with what is left unended, of whoever started last.
@@ -718,7 +724,13 @@ async fn a_build_whose_version_is_there_by_then_takes_no_room() {
     let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
     home.write("r:local.made", 0, &files).await.unwrap();
     let quota = Arc::new(At(150_000));
-    let held = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+    let held = Compendium::new(
+        home.sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        quota,
+        Vec::new(),
+    );
     let orders = async || {
         clock.advance_ms(1);
         let args = BuildCompileArgs {
@@ -819,6 +831,7 @@ async fn a_build_whose_room_went_as_it_ended_is_not_run_again() {
         let fills = Compendium::new(
             home.sanctum.clone(),
             builds.clone(),
+            Arc::new(Outside::default()),
             quota.clone(),
             Vec::new(),
         );

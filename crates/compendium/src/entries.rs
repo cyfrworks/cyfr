@@ -375,15 +375,12 @@ impl Entries {
             }
         });
         let (held, blob, source) = read.await?;
-        let built = match &source {
-            Some(source) => Some(core.bytes(source).await?),
-            None => None,
-        };
-        let forked = self.core.opens(&blob, move |artifact| {
+        let forks = move |artifact: Vec<u8>, built: Option<Vec<u8>>| -> Result<_, Refusal> {
             let fork = Fork::of(&held, &into, artifact)?;
             let tree = fork.tree(built.as_deref())?;
             Ok((fork, tree.map(|files| bundle::write(&files))))
-        });
+        };
+        let forked = self.core.opens_both(&blob, source.as_ref(), forks);
         let (fork, tree) = forked.await?;
         let fork = Arc::new(fork);
         // The same fork again takes no room, and is asked of nobody.

@@ -1278,7 +1278,7 @@ mod tests {
 
     use prima::Operation;
     use prima::testkit::vectors;
-    use sanctum::testing::{self, Inline, LiveGate, NoQuota, Parts, people, person};
+    use sanctum::testing::{self, Inline, LiveGate, NoQuota, Outside, Parts, people, person};
     use sanctum::{Caller, RawCall, Sanctum};
     use serde::Serialize;
 
@@ -1333,7 +1333,13 @@ mod tests {
         let clock = parts.clock.clone();
         let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[crate::DOMAIN])));
         let builds = Arc::new(FakeBuilds::default());
-        let home = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+        let home = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            Arc::new(NoQuota),
+            Vec::new(),
+        );
         let whose = people().seated[0];
         let me = person(whose);
         testing::known(&sanctum, &[&me]).await;

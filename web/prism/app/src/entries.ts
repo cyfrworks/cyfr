@@ -8,13 +8,17 @@ import { Pictures } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import { replaced, whole } from "./entry-files.ts";
 import { preview } from "./files.ts";
+import type { Origin } from "./gen/entry.ts";
 import { type Ground, Missing, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
+import { published } from "./published.ts";
 import { type Inspected, fileOf, find, source, write } from "./source.ts";
 import { MANIFEST, starter } from "./starters.ts";
 import { starting } from "./starts.ts";
 
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
+/** Where a version of an entry came from. */
+const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "made from another" };
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again, and what starts it by itself is paused. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
 /** What goes with an entry that is removed, and with one of which no version was ever stored. */
@@ -57,7 +61,7 @@ export function entries(ground: Ground): View {
         el("span", { class: "metadata" },
           pill(isScroll(entry) ? "Scroll" : isTincture(entry) ? "Tincture" : "Reagent"),
           origin === undefined ? pill("Not built yet", "warn") : el("span", { class: "numeric" }, active ?? "No active version"),
-          el("span", {}, origin),
+          origin && el("span", {}, CAME[origin]),
           description && el("span", { class: "metadata-detail" }, description),
         ),
         button("Details", () => go({ page: "entries", entry })),
@@ -118,7 +122,10 @@ export function entries(ground: Ground): View {
     el(
       "div",
       { class: "page-columns" },
-      part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+      el("div", {},
+        part("Installed entries", el("p", { class: "quiet" }, "A reagent is a small program that CYFR runs for you. A scroll is a set of instructions that your Aqua and your programs read."), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+        published(page, () => found.again()),
+      ),
       part("Toolchains", toolchains.element),
     ),
   );
@@ -170,20 +177,19 @@ export function entry(ground: Ground, named: string): View {
       version,
       el("span", { class: "metadata" },
         version === active && pill("In use"),
-        el("span", {}, origin),
+        el("span", {}, CAME[origin]),
         el("span", { class: "numeric" }, when(stored_at)),
         el("code", { title: digest }, `${digest.slice(0, 19)}…`),
       ),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
-      page.act("entry.publish", { entry: at(entry, version) }, (done) => ("published" in done ? page.feedback("Published.") : page.say("It was not published."))),
     ));
     // It was written, and never built.
     const isUnbuilt = versions.length === 0 && origin === undefined;
     const parts = isUnbuilt ? [part("Not built yet", el("p", { class: "quiet" }, "It is used once you built it and chose the version. “Build this” is under Source."))] : [
       part(
         "Active version",
-        facts({ version: active ?? "—", newer: offered, follows, origin }),
+        facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
         offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
       ),
       part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),

@@ -9,17 +9,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use compendium::Shipped;
+use compendium::ops::registry::Registry;
 use compendium::ops::{
     BuildCompile, BuildCompileArgs, BuildHandlers, EntryFork, EntryForkArgs, EntryHandlers,
     EntryInspect, EntryInspectArgs,
 };
-use compendium::testkit::FakeBuilds;
+use compendium::testkit::{FakeBuilds, chooses};
 use prima::Refusal;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
-use sanctum::testing::{AllowGate, FakeCustody, Inline, Parts, athanor_of};
+use sanctum::testing::{AllowGate, FakeCustody, Inline, Parts, athanor_of, people, person};
 use tokio::time::timeout;
 
-use crate::registry::{published, pull, settle};
+use crate::registry::{AT, credential, published, pull, pull_as, settle};
 use crate::seed::scroll;
 use crate::support::{Home, entry, me};
 
@@ -224,12 +225,26 @@ async fn what_registries_send_is_held_for_few_at_a_time() {
         ..Home::parts()
     });
     settle(&home, Vec::new()).await;
-    let home = &home;
-    let pulls = || -> Asked<'_> { Box::pin(async move { pull(home, NAMED).await.map(drop) }) };
+    // One person has no more than four open, and the fifth is another's.
+    let other = people().seated[1];
+    let used = Registry {
+        address: AT.to_owned(),
+        credential: Some(credential()),
+    };
+    chooses(&home.compendium, athanor_of(other), vec![used]).await;
+    let (home, other) = (&home, &person(other));
+    let pulls =
+        |who| -> Asked<'_> { Box::pin(async move { pull_as(home, who, NAMED).await.map(drop) }) };
     let mut asked = Vec::new();
     // Each asks for its tag, its image, its manifest and its three layers.
-    for sent in [6, 12, 18, 24, 27] {
-        asked.push(pulls());
+    for (who, sent) in [
+        (&home.me, 6),
+        (&home.me, 12),
+        (&home.me, 18),
+        (&home.me, 24),
+        (other, 27),
+    ] {
+        asked.push(pulls(who));
         held.reaches(&mut asked, || custody.asked().len() >= sent)
             .await;
         assert_eq!(custody.asked().len(), sent);

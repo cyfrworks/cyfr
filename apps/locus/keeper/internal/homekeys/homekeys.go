@@ -14,6 +14,7 @@ package homekeys
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -46,12 +47,25 @@ const (
 // ErrUnknown is a home this Locus has not, or no more.
 var ErrUnknown = errors.New("homekeys: no such home")
 
+// ErrUnread is the ErrUnknown of a home whose file is there and not as it should
+// be: it has not gone, and may be who it was once the file is mended.
+var ErrUnread = fmt.Errorf("%w: its file is not as it should be", ErrUnknown)
+
 // Why a home is known no more (Keys.Until).
 const (
-	Gone    = "the home's file is gone, or not as it should be"
+	Gone    = "the home's file is gone"
+	Unread  = "the home's file is not as it should be"
 	Another = "the home is known by another key"
 	Unsaid  = "nobody could say for too long that the home is known here"
 )
+
+// WhyUnknown is Gone or Unread, for err an ErrUnknown.
+func WhyUnknown(err error) string {
+	if errors.Is(err, ErrUnread) {
+		return Unread
+	}
+	return Gone
+}
 
 // Keeper is what the keys are asked of: a role's client of its keeper.
 type Keeper interface {
@@ -116,6 +130,8 @@ func (k *Keys) ask(ctx context.Context, home string) (Known, error) {
 	switch {
 	case errors.As(err, &refused) && refused.Code == protocol.CodeUnknownHome:
 		return Known{}, ErrUnknown
+	case errors.As(err, &refused) && refused.Code == protocol.CodeUnreadHome:
+		return Known{}, ErrUnread
 	case err != nil:
 		return Known{}, err
 	case ctx.Err() != nil:
@@ -165,7 +181,7 @@ func (k *Keys) Until(ctx context.Context, home string, known Known) string {
 			asking = false
 			switch {
 			case errors.Is(w.err, ErrUnknown):
-				return Gone
+				return WhyUnknown(w.err)
 			case w.err != nil:
 				ask.Reset(k.Again)
 			case !known.Key.Equal(w.known.Key):

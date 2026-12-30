@@ -61,12 +61,12 @@ func TestCutIsTrueOnlyOnceTheClientClosedTheConnectionUnderItsReader(t *testing.
 	}
 }
 
-// blockedWrite starts a stdin write of 8 MiB to a relay that reads none of
+// blockedWrite starts a write of 8 MiB to a relay that reads none of
 // it, so that it waits on a full socket, and answers its end.
-func blockedWrite(t *testing.T, sp *Spawn) <-chan error {
+func blockedWrite(t *testing.T, sp *Spawn, stream byte) <-chan error {
 	t.Helper()
 	wrote := make(chan error, 1)
-	go func() { wrote <- sp.Write(context.Background(), frame.StreamStdin, bytes.Repeat([]byte("s"), 8<<20)) }()
+	go func() { wrote <- sp.Write(context.Background(), stream, bytes.Repeat([]byte("s"), 8<<20)) }()
 	select {
 	case err := <-wrote:
 		t.Fatalf("a write to a relay that reads nothing was answered %v", err)
@@ -97,7 +97,7 @@ func failedShort(t *testing.T, wrote <-chan error) error {
 func TestAWriteThatFailsOnARelayThatEndedIsNoCut(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedProgram(t, c, p)
-	wrote := blockedWrite(t, sp)
+	wrote := blockedWrite(t, sp, frame.StreamStdin)
 	relaySend(t, relay, frame.StreamStdout, "last")
 	if e := next(t, sp); e.Kind != EventData || string(e.Data) != "last" {
 		t.Fatalf("heard %+v", e)
@@ -118,7 +118,7 @@ func TestAWriteThatFailsOnARelayThatEndedIsNoCut(t *testing.T) {
 func TestARelayResetUnderAWriteIsNoCutAndItsLastFrameStillComes(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedProgram(t, c, p)
-	wrote := blockedWrite(t, sp)
+	wrote := blockedWrite(t, sp, frame.StreamStdin)
 	relaySend(t, relay, frame.StreamStdout, "first")
 	if e := next(t, sp); e.Kind != EventData || string(e.Data) != "first" {
 		t.Fatalf("heard %+v", e)
@@ -140,7 +140,7 @@ func TestARelayResetUnderAWriteIsNoCutAndItsLastFrameStillComes(t *testing.T) {
 func TestTheChannelsLossUnderAWriteIsNoCut(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, _ := attachedProgram(t, c, p)
-	wrote := blockedWrite(t, sp)
+	wrote := blockedWrite(t, sp, frame.StreamStdin)
 	p.conn.Close()
 	failedShort(t, wrote)
 	if e := next(t, sp); e.Kind != EventChannelLost {
@@ -151,17 +151,17 @@ func TestTheChannelsLossUnderAWriteIsNoCut(t *testing.T) {
 	}
 }
 
-// A write the relay does not take within WriteBound is the client's own
-// cut: the connection closed under its reader, Cut true.
-func TestAWritePastItsBoundIsTheClientsCut(t *testing.T) {
+// A control write the relay does not take within WriteBound cuts the
+// connection under its reader.
+func TestAControlWritePastItsBoundIsTheClientsCut(t *testing.T) {
 	c, p, _ := newPeer(t)
-	sp, _ := attachedProgram(t, c, p)
-	err := <-blockedWrite(t, sp)
-	if !errors.Is(err, ErrStdinClosed) || !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("the write failed %v", err)
+	sp, _ := attachedSpawn(t, c, p)
+	err := <-blockedWrite(t, sp, frame.StreamControl)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the control write failed %v", err)
 	}
 	if !sp.Cut() {
-		t.Fatal("a write past its bound left the connection uncut")
+		t.Fatal("a control write past its bound left the connection uncut")
 	}
 }
 
