@@ -33,6 +33,8 @@ export class Cards {
   readonly #waiting: string[] = [];
   /** The cards being read, and whether each is to be read once more: what was asked for while it was read may be newer than the answer. */
   readonly #reading = new Map<string, boolean>();
+  /** The revision the home took each card's last act at: nothing read as older than that is the card as it is. */
+  readonly #acted = new Map<string, number>();
   #live: boolean;
   #ended = false;
   /** What ends the hearing of the thread's cards changing. */
@@ -78,6 +80,7 @@ export class Cards {
       if (drawn.size > 0 || this.#drawn.get(card) !== drawn) return;
       this.#drawn.delete(card);
       this.#held.delete(card);
+      this.#acted.delete(card);
     };
   }
 
@@ -136,7 +139,11 @@ export class Cards {
     try {
       const answer = await this.#kernel.call("card.act", { thread: this.thread, acts: [act] });
       if ("refused" in answer) trouble = "This card changed while you looked at it. Read it as it is now.";
-      else if (this.#drawn.has(card)) this.#set(card, { state: "read", card: { ...of, ...settled, waits: false, revision: answer.acted.cards[0]?.revision ?? of.revision } });
+      else if (this.#drawn.has(card)) {
+        const revision = answer.acted.cards[0]?.revision ?? of.revision;
+        this.#acted.set(card, revision);
+        this.#set(card, { state: "read", card: { ...of, ...settled, waits: false, revision } });
+      }
     } catch (error) {
       trouble = why(error, "That could not be done.");
     }
@@ -155,7 +162,7 @@ export class Cards {
         this.#reading.delete(card);
         if (this.#ended) return;
         if (again && this.#live && this.#drawn.has(card)) this.#waiting.push(card);
-        else if (this.#drawn.has(card)) this.#set(card, held);
+        else if (this.#drawn.has(card) && !(held.state === "read" && held.card.revision < (this.#acted.get(card) ?? 0))) this.#set(card, held);
         this.#next();
       });
     }

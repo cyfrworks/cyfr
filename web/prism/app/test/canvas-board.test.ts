@@ -711,7 +711,7 @@ test("a card that shows one of the thread's is read where it stands, says who pu
   assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tc-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
   (whole.tagged("input")[1] as Page).checked = true;
   whole.button("Answer").click();
-  await settle();
+  await settle(8);
   assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: "tcd_1", question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
   // What the home took is final in both drawings.
   assert.deepEqual([shown.classed("pill").length, whole.tagged("input").length], [0, 0]);
