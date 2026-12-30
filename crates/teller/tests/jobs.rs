@@ -17,6 +17,8 @@ mod disclosing;
 mod ending;
 #[path = "jobs/exchange.rs"]
 mod exchange;
+#[path = "jobs/lagging.rs"]
+mod lagging;
 #[path = "jobs/rules.rs"]
 mod rules;
 #[path = "jobs/socket.rs"]

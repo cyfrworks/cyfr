@@ -113,6 +113,41 @@ if (config.action === "setup") {
     literal,
     tools,
   }));
+} else if (config.action === "provider") {
+  const { alice } = accountsIn(config.accounts_file);
+  const session = home.session(config.cookie, alice);
+  const provider = new URL(config.provider);
+  const attached = await session.stores({
+    name: "Image proof provider key",
+    fields: { value: config.provider_key },
+    disclosable: false,
+    destination: { hosts: [provider.hostname], scheme: "https", port: Number(provider.port), methods: ["POST"], paths: ["/v1/responses"] },
+  });
+  const program = "e2e-keyed-brain";
+  const created = await session.confirmed("program.create", {
+    program,
+    way: "brain",
+    command: config.command,
+    folder: { kept: { megabytes: 64 } },
+    environment: [{ name: "PROBE_SECRET", is: { credential: { entry: config.control_entry } } }],
+    keys: [{ provider: "openai", url: config.provider, entry: attached.entry }],
+  });
+  assert.equal(created.created?.program, program);
+  const { crew } = await session.call("crew.list", {});
+  const aqua = crew.members.find(({ name }) => name === "aqua");
+  const { set } = await session.call("crew.set", {
+    name: aqua.name,
+    seen: aqua.revision,
+    text: aqua.text,
+    tools: aqua.tools,
+    brain: { program: { name: program } },
+  });
+  assert.equal(set?.member.brain.program.name, program);
+  const { sent } = await session.call("message.send", { body: "Check the provider attachment." });
+  const body = await session.first("thread.events", { thread: sent.thread }, ({ message }) =>
+    message?.author.aqua ? message.body : undefined);
+  assert.equal(body, "Provider echoed [REDACTED].");
+  console.log(JSON.stringify({ entry: attached.entry }));
 } else if (config.action === "calls") {
   const { alice } = accountsIn(config.accounts_file);
   const session = home.session(config.cookie, alice);

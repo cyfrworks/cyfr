@@ -121,8 +121,10 @@ impl Aqua {
 
 impl Engine {
     /// Takes over every turn that goes on and that nobody carries: each is
-    /// entered by the fence it was left at, and goes on at the next. One
-    /// that cannot be entered is its person's to end, or the next message's.
+    /// entered by the fence it was left at, and goes on at the next, or ends
+    /// where what asked for it acts no more. One that waits for its person's
+    /// account is taken over once that is read (`aqua.next`), and one that
+    /// cannot be entered is its person's to end, or the next message's.
     /// A home that cannot write just now is tried again for a while, and
     /// what is left then is the next opening's.
     pub(crate) async fn recovers(&self) {
@@ -150,7 +152,7 @@ impl Engine {
                 if self.hand.has(Doing::Carrying(live.turn)) {
                     continue;
                 }
-                let (turn, person, standing) = (live.turn, live.person, live.standing);
+                let (turn, person) = (live.turn, live.person);
                 let claim = Execution::Turn {
                     turn,
                     fence: live.fence,
@@ -158,8 +160,7 @@ impl Engine {
                 let takes = || {
                     let engine = self.clone();
                     self.store().write(Lane::Normal, move |tx| {
-                        let sanctum = &engine.sanctum;
-                        let grant = sanctum.enter_execution(tx, person, claim, standing)?;
+                        let grant = engine.sanctum.looks_after(tx, person, claim)?;
                         engine.turns(tx, &tx.athanor(&grant)).recover(turn)
                     })
                 };

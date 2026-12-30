@@ -4,6 +4,11 @@
 //! `mask`: what an attempt or a session writes, without what it was
 //! disclosed. What is looked for is made of the envelopes each time, so
 //! that a teller started since masks as the one before it did.
+//!
+//! Whoever wrote the text was given what is looked for, and may be answered
+//! line by line. So nothing of it waits here but an end that could begin a
+//! value, and that until the next byte says. By what waits, the home that
+//! passes the text on is told where a value begins (`SECURITY.md` §5.2).
 
 use std::collections::VecDeque;
 
