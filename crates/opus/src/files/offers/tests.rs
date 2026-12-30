@@ -664,13 +664,16 @@ fn every_file_offered_is_shown_on_the_card_and_whom_it_is_to() {
     assert_eq!(said, names);
 }
 
-/// Whoever is given a seat after a yes reads what nobody allowed them to.
+/// Whoever is given a seat after a yes reads what nobody allowed them to, and
+/// what a turn has read since is nothing its person was asked about.
 #[test]
-fn the_same_files_for_other_readers_are_another_question() {
+fn the_same_files_for_other_readers_or_from_more_are_another_question() {
     let (one, other) = (Digest::of(b"1"), Digest::of(b"2"));
-    let asked = question(one, Revision(1));
-    assert_eq!(asked, question(one, Revision(1)));
-    for another in [question(one, Revision(2)), question(other, Revision(1))] {
+    let read = |n: u8| ScopeSet::from_iter([ScopeId::Shared(SharedThreadId::mint(1, [n; 10]))]);
+    let asks = |offer, readers, from| question(offer, Revision(readers), &read(from)).unwrap();
+    let asked = asks(one, 1, 1);
+    assert_eq!(asked, asks(one, 1, 1));
+    for another in [asks(one, 2, 1), asks(other, 1, 1), asks(one, 1, 2)] {
         assert_ne!(another, asked);
     }
 }
