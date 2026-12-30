@@ -4,8 +4,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -420,10 +422,17 @@ func TestALostHomeThatANodeStandsByForHoldsUpNoRestore(t *testing.T) {
 }
 
 // The same of a home that was on its way as the backup was made, and whose files are lost. It
-// stays, and is held as before, or it is the other node's since and is waited for no more.
+// stays, and is held as before, or it is the other node's since and is waited for no more. The
+// operator had stopped trusting that node, or not: where they say so again it stays out, and
+// what is left of the transfer here ends all the same, by the home's claim.
 func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 	t.Parallel()
-	for what, handed := range map[string]bool{"it is this node's still": false, "it went to the other node": true} {
+	for what, one := range map[string]struct{ handed, out bool }{
+		"it is this node's still":                                   {false, false},
+		"it went to the other node":                                 {true, false},
+		"it went to the other node, which is trusted no more":       {true, true},
+		"it is this node's still, and the other is trusted no more": {false, true},
+	} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
@@ -449,11 +458,17 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			rows(t, first)
-			if handed {
+			kept := ""
+			if one.handed {
 				bucket.Breaks(nil)
 				a = must(t, first, args...)
 				comes(t, first, id, "done")
+				if one.out {
+					does(t, first, "node", "untrust", to)
+				}
 				a.ends(a.terminate)
+				// The node that has it has had it be placed here since.
+				kept = programsKept(t, first, home)
 			}
 			if err := errors.Join(os.WriteFile(database, backup, 0o600), os.RemoveAll(filepath.Join(first, "homes", home))); err != nil {
 				t.Fatal(err)
@@ -462,8 +477,12 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 			if _, _, exit := types(t, first, "node", "unbar", home); exit == operator.Done {
 				t.Error("the restore of a home that is lost is declared")
 			}
-			if handed {
+			if one.out {
+				does(t, first, "node", "untrust", to)
+			}
+			if one.handed {
 				refuses(t, first, "No restore waits for it any more", "transfer", "abandon", id)
+				refuses(t, first, "handed to the other node", "transfer", "abandon", id)
 			} else {
 				does(t, first, "transfer", "abandon", id)
 				if row := stateOf(t, first, home); row != "barred" {
@@ -471,15 +490,108 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 				}
 				does(t, first, "home", "remove", home, "--yes")
 			}
-			// One that is on its way still is said not to be declared.
-			if _, said, exit := types(t, first, "node", "unbar"); exit != operator.Done || strings.Contains(said, "not declared: "+home) != handed || !strings.Contains(said, "trusted again") {
-				t.Errorf("it ended with %d, and said %s", exit, said)
+			// One that is on its way still is said not to be declared. Nobody is trusted again
+			// whom the operator has taken out.
+			if !one.out || one.handed {
+				_, said, exit := types(t, first, "node", "unbar")
+				if one.out && (exit != operator.NotDone || !strings.Contains(said, "no home is held")) || !one.out && exit != operator.Done ||
+					strings.Contains(said, "not declared: "+home) != one.handed || strings.Contains(said, "trusted again") == one.out {
+					t.Errorf("it ended with %d, and said %s", exit, said)
+				}
+			}
+			if list := does(t, first, "node", "list"); strings.Contains(list, to) == one.out {
+				t.Errorf("it trusts\n%s", list)
 			}
 			creates(t, first, "new.example")
-			if handed {
+			// Started again it goes on with what there is to do with other nodes.
+			a.ends(a.terminate)
+			a = must(t, first, args...)
+			if one.handed {
+				comes(t, first, id, "done")
+				if is := stateOf(t, first, home); is != "" {
+					t.Errorf("it is %s here still", is)
+				}
+				if _, err := os.Lstat(kept); err != nil {
+					t.Errorf("what the node that has it keeps here: %v", err)
+				}
+				if claim := claimOf(t, bucket, home); claim == nil || claim.Owner != to || claim.Retired {
+					t.Errorf("its claim is %+v", claim)
+				}
 				if _, status := b.ask("home.example"); status != http.StatusOK {
 					t.Errorf("it answers %d where it is by now", status)
 				}
+			}
+			if list := does(t, first, "node", "list"); strings.Contains(list, to) == one.out {
+				t.Errorf("once it is started again it trusts\n%s", list)
+			}
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
+	}
+}
+
+// As the backup was made a node stood by for a home, or was about to be handed one. The operator
+// trusts it no more since, and says so again while all is held. It gets neither: the home stays,
+// the claim names that node no more, and nothing is offered to it.
+func TestANodeThatIsTrustedNoMoreGetsNothingByARestore(t *testing.T) {
+	t.Parallel()
+	for what, goes := range map[string]bool{"it stood by": false, "it was about to be handed the home": true} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			does(t, first, "home", "replicate", home)
+			to := knows(t, first, second)
+			knows(t, second, first)
+			id := ""
+			if goes {
+				bucket.Breaks(func(r *http.Request) int {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					if r.Method == http.MethodPut && bytes.Contains(body, []byte(`"offered_to"`)) {
+						return http.StatusServiceUnavailable
+					}
+					return 0
+				})
+				id = transfers(t, first, home, to)
+				comes(t, first, id, "shipped")
+			} else {
+				does(t, first, "standby", "set", home, "--to", to)
+				current(t, first, second)
+			}
+			a.ends(a.terminate)
+			database := filepath.Join(first, "hostd.db")
+			backup, err := os.ReadFile(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows(t, first)
+			bucket.Breaks(nil)
+			if err := os.WriteFile(database, backup, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a = must(t, first, args...)
+			does(t, first, "node", "untrust", to)
+			does(t, first, "node", "unbar")
+			a.ends(a.terminate)
+			a = must(t, first, args...)
+			if goes {
+				eventually(t, "it says why", func() bool { _, why := state(t, first, id); return strings.Contains(why, "transfer abandon "+id) })
+				if claim := claimOf(t, bucket, home); claim == nil || claim.Owner == to || claim.OfferedTo != "" {
+					t.Errorf("its claim is %+v", claim)
+				}
+				does(t, first, "transfer", "abandon", id)
+			} else {
+				eventually(t, "it stands by no more", func() bool { return standsBy(t, first).State == "cleared" })
+				if claim := claimOf(t, bucket, home); claim == nil || claim.Standby != "" {
+					t.Errorf("its claim is %+v", claim)
+				}
+			}
+			if _, status := a.ask("home.example"); status != http.StatusOK {
+				t.Errorf("it answers %d", status)
 			}
 			a.ends(a.terminate)
 			b.ends(b.terminate)
