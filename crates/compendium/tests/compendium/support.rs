@@ -51,6 +51,8 @@ pub struct Home {
     pub sanctum: Arc<Sanctum>,
     pub compendium: Arc<Compendium>,
     pub tasks: Arc<Inline>,
+    /// `me`, in the one session they call in.
+    pub me: Caller,
     /// Whoever is asked without a credential.
     pub outside: Outside,
 }
@@ -98,6 +100,17 @@ impl Home {
             tasks: tasks.clone(),
             ..parts
         };
+        Self::started_by(tasks, builds, parts, sanctum)
+    }
+
+    /// The same, where `parts` have who starts its tasks. `tasks` are those a
+    /// test awaits.
+    pub fn started_by(
+        tasks: Arc<Inline>,
+        builds: Arc<dyn BuildRunner>,
+        parts: Parts,
+        sanctum: impl FnOnce(Parts) -> Sanctum,
+    ) -> Self {
         let parts = parts.with_domains(&[compendium::DOMAIN, HEARD]);
         let sanctum = Arc::new(sanctum(parts));
         let quota = Arc::new(NoQuota);
@@ -108,6 +121,7 @@ impl Home {
             sanctum,
             compendium: Arc::new(compendium),
             tasks,
+            me: person(me()),
             outside,
         }
     }
@@ -127,7 +141,7 @@ impl Home {
 
     /// A call of `O` the Gate let `me` make.
     pub async fn admit<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
-        self.admit_as(&person(me()), args).await
+        self.admit_as(&self.me, args).await
     }
 
     pub async fn admit_as<O: Operation<Args: Serialize>>(

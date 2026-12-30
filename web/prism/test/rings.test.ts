@@ -25,6 +25,7 @@ import { Sync } from "../kernel/src/sync.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, until, send } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
+import { OTHER_PERSON } from "../kernel/test/stub-roster.ts";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const { FRAME_POLICY, applicationPolicy, deploymentPath } = await import(at("./frame-policy.mjs"));
@@ -315,14 +316,14 @@ test("a chat app that posts what is written to it is paired with what it signs w
   second.end();
 });
 
-test("a share is made in the kernel's form, with the audience its person chose, under a signature", async () => {
+test("a share is made in the kernel's form, with the audience its person chose, under a signature", { timeout: 5000 }, async () => {
   const first = rings();
   const filled = first.app.form("share_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
   const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
   what.value = "t:local.weather-lookup:0.5.0";
-  who.value = "sam";
+  who.value = OTHER_PERSON;
   sends(form);
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Share this", "Sign");
@@ -333,7 +334,7 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   await second.ready;
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
-  assert.deepEqual(asked?.args, { subject: "t:local.weather-lookup:0.5.0", audience: { person: "sam" } });
+  assert.deepEqual(asked?.args, { subject: "t:local.weather-lookup:0.5.0", audience: { person: OTHER_PERSON } });
   assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
   second.forms.done(asked, outcome);
   assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");

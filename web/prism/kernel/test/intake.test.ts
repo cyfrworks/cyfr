@@ -12,6 +12,7 @@ import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
 import { refused } from "../src/wire/rejection.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
 import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, hand, send, settle, unguarded, until, watchedBy, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
 
@@ -239,8 +240,8 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   home.greet();
   const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(unguarded()));
   const dialog = forms.dialog as unknown as FakeElement;
-  const held = [["ent_bot", "Bot", "chat"], ["ent_app", "App token", "chat"], ["ent_sign", "App secret", "signing"], ["ent_key", "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
-  held.push({ entry: "ent_old", name: "Old secret", kind: "signing", state: "revoked" });
+  const held = [[fixtureId("ent", 1), "Bot", "chat"], [fixtureId("ent", 2), "App token", "chat"], [fixtureId("ent", 3), "App secret", "signing"], [fixtureId("ent", 4), "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
+  held.push({ entry: fixtureId("ent", 5), name: "Old secret", kind: "signing", state: "revoked" });
   /** Opens the form over `entries`, and gives what chooses an app, says what is asked, and sends it. */
   const pair = async (entries: Json[]) => {
     void forms.pair();
@@ -254,23 +255,23 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   };
   const cases = [
     ["telegram", [], {}],
-    ["slack", [["Connects with", ["ent_bot", "ent_app"]]], { opened_with: "ent_app" }],
+    ["slack", [["Connects with", [fixtureId("ent", 1), fixtureId("ent", 2)]]], { opened_with: fixtureId("ent", 2) }],
     ["discord", [], {}],
-    ["whatsapp", [["Signed with", ["ent_sign"]]], { signed_with: "ent_sign" }],
+    ["whatsapp", [["Signed with", [fixtureId("ent", 3)]]], { signed_with: fixtureId("ent", 3) }],
   ] as const;
   for (const [platform, asks, beside] of cases) {
     const { choose, labels, sends } = await pair(held);
     // Another was chosen first: nothing of what it needs is left.
     for (const other of ["slack", "whatsapp", platform]) choose(0, other);
     assert.deepEqual(labels().slice(2), asks, platform);
-    if (platform === "slack") choose(2, "ent_app");
+    if (platform === "slack") choose(2, fixtureId("ent", 2));
     const { op, args } = sends();
-    assert.deepEqual([op, args], ["channel.pair", { platform, bot: "ent_bot", ...beside }]);
+    assert.deepEqual([op, args], ["channel.pair", { platform, bot: fixtureId("ent", 1), ...beside }]);
   }
   // Where there is none, none is named, and the home says what is missing.
   const { choose, sends } = await pair(held.slice(0, 1));
   choose(0, "whatsapp");
-  assert.deepEqual(sends().args, { platform: "whatsapp", bot: "ent_bot" });
+  assert.deepEqual(sends().args, { platform: "whatsapp", bot: fixtureId("ent", 1) });
 
   // An app that posts what is written to it is given the address and the word, once: this is the one page that has them.
   const unpaired = { channel: "std_1", code: "PAIR-4729", expires_at: 1, verify_token: "v".repeat(22) };
@@ -701,9 +702,9 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
   const [audience] = dialog.querySelectorAll("select") as [FakeElement];
   assert.deepEqual(audience.elements.map((option) => option.getAttribute("value")), ["person", "thread", "everyone"]);
   what.value = ENTRY;
-  who.value = " sam ";
+  who.value = ` ${fixtureId("usr", 1)} `;
   submit();
-  assert.deepEqual(shared(), [{ subject: ENTRY, audience: { person: "sam" } }]);
+  assert.deepEqual(shared(), [{ subject: ENTRY, audience: { person: fixtureId("usr", 1) } }]);
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: confirm });
   assert.deepEqual(await filled, { state: "signing" });
   assert.deepEqual([dialog.open, dialog.all, what.value, who.value], [false, [], "", ""]);
@@ -727,7 +728,7 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
   }
 
   // Signed for and made again, it is said by the kernel.
-  forms.done({ op: "share.create", args: { subject: ENTRY, audience: { person: "sam" } }, idem: "k" }, { ok: { shared: {} } });
+  forms.done({ op: "share.create", args: { subject: ENTRY, audience: { person: fixtureId("usr", 1) } }, idem: "k" }, { ok: { shared: {} } });
   assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["Shared", ENTRY]);
 });
 
@@ -767,8 +768,8 @@ test("a late answer to a form that was cancelled is nothing to the form opened a
   const { forms, dialog, home, submit, button } = forms_();
   const first = forms.share();
   const [what, who] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
-  what.value = "ent_1";
-  who.value = "sam";
+  what.value = fixtureId("ent", 1);
+  who.value = fixtureId("usr", 1);
   submit();
   const pending = home.sent.at(-1) as Json;
   button("Cancel").click();

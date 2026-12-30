@@ -142,8 +142,8 @@ test("a call's key is what the home takes for one, and nothing else is carried",
   const { says, told, sent } = bridged();
   const good = ["k", "!~", "x".repeat(128)];
   const none = ["", "x".repeat(129), "a b", " k", "k\n", "ké", "k\u007f", 1, null];
-  for (const [id, idem] of good.entries()) assert.equal(says({ t: "op", id, op: "message.send", args: {}, idem }), undefined);
-  for (const [at, idem] of none.entries()) assert.equal(says({ t: "op", id: good.length + at, op: "message.send", args: {}, idem }), "malformed");
+  for (const [id, idem] of good.entries()) assert.equal(says({ t: "op", id, op: "message.send", args: { body: "Hi" }, idem }), undefined);
+  for (const [at, idem] of none.entries()) assert.equal(says({ t: "op", id: good.length + at, op: "message.send", args: { body: "Hi" }, idem }), "malformed");
   assert.deepEqual(sent().map(({ idem }) => idem), good);
   assert.deepEqual(told.map(({ id }) => id), none.map((_, at) => good.length + at));
   assert.ok(told.every((msg) => "refusal" in msg && msg.refusal.reason === "malformed"));

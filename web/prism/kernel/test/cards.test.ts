@@ -2,12 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
+import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
-import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, keeps, settle, watchedBy, wired } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, keeps, settle, watchedBy, wired, wiredWithMalformedCalls } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
 const CARD = vectors.confirm.card as string;
@@ -66,9 +67,9 @@ const checklist: Card = {
 };
 
 /** The System Layer over a fake home, as the kernel document wires it. */
-function layered() {
+function layered(...malformedCalls: string[]) {
   const document = fakeDocument();
-  const { sync, home } = wired();
+  const { sync, home } = wiredWithMalformedCalls(...malformedCalls);
   sync.start();
   home.greet();
   const store = new FakeStore();
@@ -178,7 +179,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
 
 test("a card left to be signed is held to nothing: come back to, or its leaving stopped, it is answered again", async () => {
   const { layer, button, home, left, confirmations, wait, guard } = layered();
-  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   layer.take(fresh);
@@ -412,7 +413,7 @@ test("what is no card is not shown", () => {
 
 test("a name every object has is no card of this tab's: nothing is held, signed or settled under one", async () => {
   const { home, store, confirmations } = layered();
-  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   assert.equal(keeps(store, CARD), true);
@@ -440,7 +441,7 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
 
 test("a tab whose storage cannot be read holds no call and was left for nothing", async () => {
   const { home, store, confirmations } = layered();
-  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 3 }));
@@ -457,7 +458,7 @@ test("a tab whose storage cannot be read holds no call and was left for nothing"
 test("what the tab's storage holds under a card that is no call is not signed for: no signature is spent on it", async () => {
   const { home, store, confirmations } = layered();
   const sent = home.sent.length;
-  const call = { op: "vault.put", args: { entry: "e" }, idem: "k1", session_id: SESSION };
+  const call = { op: "vault.put", args: VAULT_PUT, idem: "k1", session_id: SESSION };
   const none: unknown[] = [null, 7, {}, "vault.put", [], [call], true];
   // A call that says no session it was made in, or anything else than a time or a title beside it.
   none.push({ op: call.op, args: call.args, idem: call.idem }, { ...call, session_id: 7 }, { ...call, deadline: "soon" }, { ...call, deadline: 1.5 }, { ...call, title: 7 });
@@ -496,7 +497,7 @@ test("what the tab's storage holds under a card that is no call is not signed fo
 });
 
 test("a change is signed on the account's pages, settled, and made again to the letter", async () => {
-  const { layer, button, home, store, left, confirmations, wait } = layered();
+  const { layer, button, home, store, left, confirmations, wait } = layered("vault.put");
   const [, first, repeated] = vectors.calls as [Json, Json, Json];
   const asked = JSON.parse(first.frame);
 
@@ -517,7 +518,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   assert.equal(home.sent.filter(({ op }) => op === "system.settle").length, 0);
 
   // Back from them, in a page that remembers only what the tab kept.
-  const { sync, home: later } = wired();
+  const { sync, home: later } = wiredWithMalformedCalls("vault.put");
   sync.start();
   later.greet();
   const back = new Confirmations(sync, store, "https://accounts.example", () => {});
@@ -977,7 +978,7 @@ test("a link is followed by the middle button as by the left one: by a press onc
 /** A tab that asked for a change and left to have its card signed: what it kept, and the home it comes back to. */
 async function leftToSign() {
   const { layer, button, home, store, confirmations, wait, day } = layered();
-  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   layer.take(fresh);
@@ -997,7 +998,7 @@ async function leftToSign() {
 
 test("a call is kept with the session it was made in, and with its card's deadline and title once the card is heard of", async () => {
   const { kept } = await leftToSign();
-  assert.deepEqual(kept(), { [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1", session_id: SESSION, deadline: fresh.deadline, title: fresh.title } });
+  assert.deepEqual(kept(), { [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1", session_id: SESSION, deadline: fresh.deadline, title: fresh.title } });
 });
 
 test("what was signed is not used in another session than asked for it: nothing is settled, and the tab keeps that call no longer", async () => {
@@ -1046,7 +1047,7 @@ test("two windows wait for one card: whichever makes the call makes it once, and
     page.session(SESSION);
     page.hearing();
     const realm = new AbortController();
-    const waits = page.held("program.update", { program: "notes" }, idem, realm.signal);
+    const waits = page.held("vault.put", VAULT_PUT, idem, realm.signal);
     home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
     await settle();
     const last = () => home.sent.at(-1) as Json;
@@ -1072,7 +1073,7 @@ test("two windows wait for one card: whichever makes the call makes it once, and
     assert.deepEqual(did, { ok: { updated: {} } }, first);
     assert.deepEqual("refusal" in said! && [said.refusal.reason, said.refusal.message], ["done_elsewhere", "This was done in another window."], first);
     // Each made its call once, naming the card, and neither keeps it or asks for anything more.
-    assert.deepEqual([a.calls().slice(-1), b.calls().slice(-1)], [[["program.update", "k1", CARD]], [["program.update", "k2", CARD]]], first);
+    assert.deepEqual([a.calls().slice(-1), b.calls().slice(-1)], [[["vault.put", "k1", CARD]], [["vault.put", "k2", CARD]]], first);
     assert.deepEqual([a.calls().length, b.calls().length, a.store.getItem("cyfr.waiting"), b.store.getItem("cyfr.waiting")], [3, 2, "{}", "{}"], first);
   }
 
@@ -1089,7 +1090,7 @@ test("once every card that waits was heard of, a call kept for a card that is no
   const { home, confirmations, store } = layered();
   const other = "card_01a09fee-045b-770b-b745-a62792bb8701";
   for (const [idem, card] of [["k1", CARD], ["k2", other]]) {
-    void confirmations.call("vault.put", { entry: "e" }, idem);
+    void confirmations.call("vault.put", VAULT_PUT, idem);
     home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { ...vectors.confirm.rejection, card } });
     await settle();
   }
@@ -1105,7 +1106,7 @@ test("once every card that waits was heard of, a call kept for a card that is no
 test("a card that ends with nobody waiting for it here takes the call the tab kept for it", async () => {
   for (const ended of [{ state: "expired" }, { state: "withdrawn" }, { state: "settled", verdict: "cancel" }, { state: "settled", verdict: "sign" }] as const) {
     const { home, confirmations, store } = layered();
-    void confirmations.call("vault.put", { entry: "e" }, "k1");
+    void confirmations.call("vault.put", VAULT_PUT, "k1");
     home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
     await settle();
     void confirmations.heard(fresh);
@@ -1134,7 +1135,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
   wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
-  const asking = confirmations.call("vault.put", { entry: "e" }, "k1");
+  const asking = confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await asking;
   layer.take({ ...fresh, revision: 4 });
@@ -1144,7 +1145,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
 });
 
 test("a card that did not settle, or was cancelled, makes no call", async () => {
-  const { layer, button, home, store, confirmations, wait } = layered();
+  const { layer, button, home, store, confirmations, wait } = layered("vault.put");
   const [, first] = vectors.calls as [Json, Json];
   const asked = JSON.parse(first.frame);
   const answer = confirmations.call(asked.op, asked.args, asked.idem);

@@ -85,12 +85,15 @@ func Probe(ctx context.Context, storage Storage, node string) (err error) {
 	key := "probe/" + node + "-" + hex.EncodeToString(random[:])
 	put := func(text string, when If) (Is, string) { return storage.Put(ctx, key, bodyOf([]byte(text)), when) }
 	// What is written has nothing of anybody's, and is in nobody's way where it
-	// stays: so whoever waits for this waits for that no longer than for anything
-	// else, though their own time is over.
+	// stays: so that is waited for no longer than anything else, though the time
+	// for all of it is over.
 	cleans := func(key string) {
 		clean, done := context.WithTimeout(context.WithoutCancel(ctx), smallWithin)
 		defer done()
 		_ = storage.Delete(clean, key)
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: %w", ErrSilent, context.Cause(ctx)) // Nothing was written.
 	}
 	is, first := put("first", If{Absent: true})
 	if is != Refused {
@@ -130,7 +133,11 @@ func Probe(ctx context.Context, storage Storage, node string) (err error) {
 		return failed("reading it", is)
 	}
 	defer body.Close()
-	if text, err := io.ReadAll(io.LimitReader(body, 16)); err != nil || string(text) != "second" || version != second {
+	text, err := io.ReadAll(io.LimitReader(body, 16))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSilent, err) // It broke off, and says nothing.
+	}
+	if string(text) != "second" || version != second {
 		return ErrUnheld
 	}
 	// And in the place of nothing, which is not to make it.

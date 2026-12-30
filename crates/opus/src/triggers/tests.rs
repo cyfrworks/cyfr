@@ -152,7 +152,7 @@ impl Home {
     }
 
     /// The home in `folder`, which decides by its own rows.
-    async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
+    pub(crate) async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
         let parts = parts(clock);
         let opening = opening_in(folder, None, &parts.domains(), clock);
         let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
@@ -166,7 +166,7 @@ impl Home {
     }
 
     /// The same home as another of its people has it.
-    async fn beside(&self) -> Self {
+    pub(crate) async fn beside(&self) -> Self {
         let me = people().seated[1];
         resident(&self.sanctum, me).await;
         let home = self.clone();
@@ -334,7 +334,7 @@ impl Home {
     }
 
     /// Hands `consumer` every record it is owed.
-    async fn delivers<C: Consumer>(&self, consumer: C) -> usize {
+    pub(crate) async fn delivers<C: Consumer>(&self, consumer: C) -> usize {
         let consumer = Arc::new(consumer);
         for many in 0.. {
             match self.store().deliver(&consumer).await.unwrap() {

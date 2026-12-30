@@ -44,6 +44,7 @@ class Release(unittest.TestCase):
         for part in seams.SEED:
             shutil.copytree(seams.ROOT / part, self.rel / "share/cyfr" / part,
                             ignore=shutil.ignore_patterns("node_modules", "target"))
+        shutil.rmtree(self.rel / "share/cyfr" / seams.TINCTURES)
         (self.rel / "bin").mkdir()
         for name, (crate, usage) in seams.PROGRAMS.items():
             (self.rel / "bin" / name).write_bytes(b"\x7fELF\0_RNv" + crate + b"4main\0" + usage + b"\0")
@@ -102,6 +103,12 @@ class Release(unittest.TestCase):
         gone = sorted(str(path.relative_to(self.rel)) for path in entry.rglob("*") if path.is_file())
         shutil.rmtree(entry)
         self.refused(*(f"it has no {name}" for name in gone))
+
+    def test_a_tincture_is_in_no_release(self):
+        at = "entries/local/t/weather-lookup/0.5.0/index.html"
+        (self.rel / "share/cyfr/seed" / at).parent.mkdir(parents=True)
+        shutil.copyfile(seams.ROOT / "seed" / at, self.rel / "share/cyfr/seed" / at)
+        self.refused(f"it has share/cyfr/seed/{at}, which no release has")
 
     def test_a_program_that_is_not_there_is_missed(self):
         (self.rel / "bin/cyfr-teller").unlink()

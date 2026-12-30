@@ -174,15 +174,17 @@ def image_programs(kind, image, words):
     return found + [f"it has no readable executable {path}" for path in sorted(expected.keys() - seen)]
 
 
-# What of the tree's seed a release has, each where the tree has it.
+# What of the tree's seed a release has, each where the tree has it, and what
+# it does not: no home is given a tincture.
 SEED = ("seed/entries/", "seed/aqua/")
+TINCTURES = "seed/entries/local/t/"
 
 
 def seed():
     """Each file of the seed as a release has it, and the tree's that it is."""
     tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard", *SEED],
                              check=True, capture_output=True, text=True).stdout.split("\0")
-    return {name: ROOT / name for name in tracked if name and (ROOT / name).is_file()}
+    return {name: ROOT / name for name in tracked if name and not name.startswith(TINCTURES) and (ROOT / name).is_file()}
 
 
 # What Prism has beside what its manifest lists, which is what it serves, and

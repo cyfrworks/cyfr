@@ -963,6 +963,13 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
         self.tx.emit(scope, &record)
     }
 
+    /// The place of the last record the home was given, by this transaction
+    /// or an earlier one, whether or not it is kept still. Whatever is
+    /// recorded after this has a later one, whatever the clock says.
+    pub fn last_record(&self) -> Result<Seq, StoreError> {
+        self.tx.engine.last_record()
+    }
+
     pub fn signal(&self, head: Head) {
         self.tx.raise(head);
     }

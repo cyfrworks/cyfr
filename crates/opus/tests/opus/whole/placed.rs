@@ -130,6 +130,7 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
         EgressPolicy::default(),
         Arc::new(Outside::default()),
         quota,
+        Arc::new(opus::testkit::NobodyWaits),
     ));
     opus.start();
     let home = Home {

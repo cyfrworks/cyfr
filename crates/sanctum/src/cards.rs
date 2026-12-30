@@ -312,6 +312,24 @@ impl Allowed {
     pub fn line(&self) -> Digest {
         self.line
     }
+
+    /// Which credential it attaches, if it does. Whoever goes on with what a
+    /// leave began asks for another, and compares the two.
+    pub fn attaches(&self) -> Option<Attaches> {
+        let binding = &self.credential.as_ref()?.binding;
+        Some(Attaches {
+            entry: binding.entry,
+            revision: binding.revision,
+        })
+    }
+}
+
+/// A credential as it was last entered or narrowed: one that was since is
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attaches {
+    entry: EntryId,
+    revision: u64,
 }
 
 /// A credential as it is handed to the teller, which alone opens it.
@@ -1123,6 +1141,21 @@ impl Cards {
     /// those that were left too when what they showed is superseded.
     pub fn withdraw(&self, tx: &WriteTx<'_>, asker: Actor, why: Withdrawal) -> Result<(), Refusal> {
         deck::withdraw(&self.core, tx, asker, why)
+    }
+
+    /// Those of `cards` that wait for no answer any more.
+    pub async fn over(&self, cards: Vec<CardId>) -> Result<Vec<CardId>, Refusal> {
+        let core = self.core.clone();
+        let over = self.core.store.read(move |tx| {
+            let (rows, mut over) = (core.rows(tx), Vec::new());
+            for card in cards {
+                if !rows.card(card)?.as_ref().is_some_and(deck::waits) {
+                    over.push(card);
+                }
+            }
+            Ok(over)
+        });
+        over.await
     }
 
     /// What a chat's own pairing allows: one request to its platform with
