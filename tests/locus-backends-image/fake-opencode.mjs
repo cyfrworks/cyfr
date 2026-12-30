@@ -49,11 +49,29 @@
 // - It writes a canary to its stderr, to its folder (its store and what
 //   its own tool reads) and to its stand-in sign-in, kept in its store,
 //   none of which the driver may pass on.
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+
+// A Buffer keeps its bytes outside the JavaScript heap. The binary
+// delimiters let the observer distinguish this from the original env text.
+function keepProviderControl() {
+  const text = process.env.PROBE_SECRET;
+  const bytes = Buffer.alloc(text.length + 4);
+  bytes.set([0, 219], 0);
+  bytes.write(text, 2);
+  bytes.set([157, 0], bytes.length - 2);
+  globalThis.providerControl = bytes;
+}
+
+if (process.argv[2] === 'provider-proof-child') {
+  keepProviderControl();
+  process.on('disconnect', () => process.exit(0));
+  process.send('ready');
+  await new Promise(() => {});
+}
 
 // Its version, named as opencode names it, which the driver reads before it
 // runs the program.
@@ -246,7 +264,33 @@ function toolCall(id, name, kind, rawInput) {
 
 async function turn(words, texts, earlier) {
   if (await asks(words)) return undefined;
-  if (words.includes('hello')) {
+  if (words === 'Check the provider attachment.') {
+    try {
+      const { baseURL, apiKey } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).providers.openai.settings;
+      const response = await fetch(`${baseURL}/responses`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'fixture', input: 'Check the provider attachment.' }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`provider answered ${response.status}`);
+      const { proof } = await response.json();
+      if (proof !== 'Provider echoed [REDACTED].') throw new Error('The provider echo was not masked at the brain.');
+      keepProviderControl();
+      fs.writeFileSync(path.join(home, 'provider-proof-control'), process.env.PROBE_SECRET);
+      const temporary = fs.mkdtempSync('/tmp/provider-proof-');
+      fs.writeFileSync(path.join(temporary, 'control'), process.env.PROBE_SECRET);
+      const child = fork(new URL(import.meta.url), ['provider-proof-child'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('exit', () => reject(new Error('The provider proof child exited before it was ready.')));
+        child.once('message', resolve);
+      });
+      reply(proof);
+    } catch (error) {
+      reply(`Provider proof failed: ${error.message}`);
+    }
+  } else if (words.includes('hello')) {
     const end = toolCall(`call_${crypto.randomInt(2 ** 47)}`, 'read', 'read', { path: path.join(home, 'notes.md') });
     fs.readFileSync(path.join(home, 'notes.md'), 'utf8');
     end();
