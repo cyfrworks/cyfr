@@ -247,6 +247,8 @@ cargo run -p contracts-gen -- check     fail if anything differs, naming the fil
 cargo run -p contracts-gen -- diff main list operations, streams, and `admission.json` entries/doors added, removed, or changed, authority fields first
 ```
 
+All three refuse a tree whose `contracts/gen/src` is not what the program was built from, and name the file that is another. A built copy may be run in any worktree, and one of other sources would write its own form, find it right, and judge a change by rules that are no longer these.
+
 ### 4.3 Changing a contract
 
 Required follow-through depends on the type of contract change:
