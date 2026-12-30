@@ -470,9 +470,9 @@ mod tests {
     #[test]
     fn an_answer_is_done_refused_by_name_or_nobodys() {
         let closed = |status, body: &str| heard::<Closed>(status, body.as_bytes());
-        let done = r#"{"status":"closed","version":13}"#;
+        let done = r#"{"status":"closed","version":14}"#;
         assert_eq!(closed(200, done), Ok(Closed));
-        let refused = r#"{"error":"unavailable","version":13}"#;
+        let refused = r#"{"error":"unavailable","version":14}"#;
         assert_eq!(closed(503, refused), Err(Code::Unavailable.into()));
         for (status, body) in [
             // The right word, of somebody else.
@@ -480,7 +480,7 @@ mod tests {
             (200, refused),
             (503, done),
             (503, r#"{"error":"unavailable","version":9}"#),
-            (503, r#"{"error":"out_of_order","version":13}"#),
+            (503, r#"{"error":"out_of_order","version":14}"#),
             (503, "<html>unavailable</html>"),
             (200, r#"{"status":"closed","version":9}"#),
             (200, r#"{"status":"closed"}"#),

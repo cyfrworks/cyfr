@@ -36,13 +36,14 @@ export class People {
   me: Me | undefined;
   /** Everyone of the home, each by the name they hold, or by none. */
   #names = new Map<string, string | undefined>();
-  /** Whether the home said so once: until then nobody is known to be there, and nobody to be missing. */
-  #isRead = false;
   /** Whoever a page showed that the home had no name for. */
   readonly #nameless = new Set<string>();
   /** What says a name, each with what it is drawn on. */
   #says: { on: { isConnected?: boolean }; say: () => void }[] = [];
-  #reading: Promise<void> | undefined;
+  /** The reading that goes on, and what it failed by. */
+  #reading: Promise<{ failed?: unknown }> | undefined;
+  /** Whether the home was away, or did not say who is here, since that was read last. */
+  #wasLost = false;
   #soon = 0;
   #calledOff: (() => void) | undefined;
   readonly #kernel: Pick<Kernel, "call">;
@@ -61,15 +62,25 @@ export class People {
   /**
    * Reads what everyone is called, once however many ask meanwhile, and again
    * after a while. Names that cannot be read leave the ones there were.
-   * Whatever says a name says it anew, once, if any is another.
+   * Whatever says a name says it anew, once, if any is another, or if the
+   * home was away meanwhile: what could not be read then is read by it.
    */
-  refresh(): Promise<void> {
+  async refresh(): Promise<void> {
+    await this.#refreshed();
+  }
+
+  #refreshed(): Promise<{ failed?: unknown }> {
     return (this.#reading ??= this.#everyone()
-      .then((names) => this.#keep(names), () => {})
+      .then((names) => (this.#keep(names), {}), (failed: unknown) => ((this.#wasLost = true), { failed }))
       .finally(() => {
         this.#reading = undefined;
         this.#again();
       }));
+  }
+
+  /** The home went away: once it says again who is here, all that says a name does so anew. */
+  lost(): void {
+    this.#wasLost = true;
   }
 
   async #everyone(): Promise<Map<string, string | undefined>> {
@@ -86,11 +97,12 @@ export class People {
   #keep(names: Map<string, string | undefined>): void {
     const same = names.size === this.#names.size && [...names].every(([person, name]) => this.#names.has(person) && this.#names.get(person) === name);
     this.#names = names;
-    this.#isRead = true;
     for (const person of this.#nameless) if (names.get(person) !== undefined) this.#nameless.delete(person);
     // Whatever was left says nothing, and loads nothing, for a name that changes.
     this.tidy();
-    if (!same) for (const { say } of this.#says) say();
+    const isBack = this.#wasLost;
+    this.#wasLost = false;
+    if (!same || isBack) for (const { say } of this.#says) say();
   }
 
   /**
@@ -148,10 +160,10 @@ export class People {
     return this.#names.has(person);
   }
 
-  /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. Who is here is read anew, and it fails where the home never said so. */
+  /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. Who is here is read anew, and it fails where that cannot be read. */
   async others(but: () => readonly string[] = () => []): Promise<() => Choice[]> {
-    await this.refresh();
-    if (!this.#isRead) throw new Error("Nobody was read.");
+    const { failed } = await this.#refreshed();
+    if (failed !== undefined) throw failed;
     return () => {
       const left = [this.me?.person, ...but()];
       const found = [...this.#names.keys()].filter((person) => !left.includes(person)).map((person): Choice => [person, this.name(person)]);

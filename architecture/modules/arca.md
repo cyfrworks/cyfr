@@ -122,6 +122,7 @@ impl<'x> WriteTx<'x> {
     pub fn before_commit(&self, name: &'static str, f: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static);
                                                                     // the last step of the transaction, once under a name (§4.2)
     pub fn after_commit(&self, f: impl FnOnce() + Send + 'static);   // writer-thread post-commit hook (discarded on rollback/timeout/panic)
+    pub fn apart<T, E: From<StoreError>>(&self, work: impl FnOnce() -> Result<T, E>) -> Result<T, E>;   // a part that is undone alone where it fails
 }
 impl<'x> ReadTx<'x> {                            // the same doors, for reading
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
@@ -299,6 +300,8 @@ One dedicated OS thread owns the sole SQLite write connection and executes closu
 6. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
 
 **The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
+
+**A part by itself.** `WriteTx::apart` does its closure within a savepoint. Where that fails, its rows, records, signals, hooks, claims on blobs and its place in the authority mark are undone, `has_changed` says nothing of it, and everything before it stays to be committed; one may be done inside another. That goes for a part that is refused for the storage quota too. It saves nothing of a transaction that SQLite has ended or whose time is up, and answers with that.
 
 **Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 

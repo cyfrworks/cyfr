@@ -16,7 +16,7 @@ import { may } from "../src/allow.ts";
 import { GUARD_MS } from "../src/cards.ts";
 import { LIMITS, type ToHost, fault, faults, isWithinAPick, readToHost } from "../src/wire/port.ts";
 import { bridged } from "./bridged.ts";
-import { type FakeElement, type Json, settle, until } from "./fakes.ts";
+import { type FakeElement, type Json, settle, until, send } from "./fakes.ts";
 
 const vector: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/host_bridge.json", import.meta.url), "utf8"));
 const enveloped = (msg: unknown, epoch = 1) => ({ epoch, msg });
@@ -132,7 +132,10 @@ test("what a request comes to is said under its number, with the bytes that are 
         const dialog = forms.dialog as unknown as FakeElement;
         // What the form filled in itself, its person leaves.
         for (const field of dialog.querySelectorAll("input")) field.value ||= "typed";
-        dialog.querySelectorAll("form")[0]?.dispatch("submit");
+        // The form has stood for its guard.
+        const stood = performance.now() + GUARD_MS;
+        mock.method(performance, "now", () => stood);
+        send(dialog);
         if (ok.state === "done") forms.end("done");
       }
     } else if (msg.act === "download") {
