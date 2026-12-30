@@ -12,12 +12,13 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
-// asks is the room that what runs ask has in the service, of every home together:
-// a frame of a runner's from when it begins to come until its request was sent on
-// (Prima.LocusRoles' runtime bodies), a home's at most its share of it. One waits
-// behind those that are moving alone. What stood still for standsStill while another
-// waits for the same room gives way, whoever's it is: a home that takes none of its
-// calls, a server that takes none of a request, a runner in the middle of a frame.
+// asks is the room that what runs ask has in the service, of every home together: a
+// frame of a runner's from when it begins to come until its request was sent on, and what
+// admits a child, where that is long, until it was read (Prima.LocusRoles' runtime
+// bodies). A home's is at most its share of it. One waits behind those that are moving
+// alone. What stood still for standsStill while another waits for the same room gives way,
+// whoever's it is: a home that takes none of its calls or sends no more of an admission, a
+// server that takes none of a request, a runner in the middle of a frame.
 type asks struct {
 	count        *count.Count
 	bound, share int64
@@ -59,12 +60,11 @@ func (a *asks) longest() int { return int(a.share / 2) }
 // the relay reads of that.
 func (a *asks) holds(n int) int64 { return min(3*int64(n), a.share) }
 
-// take waits for the room of a frame of n bytes of a run of home's, or answers false
+// take waits for bytes of the room for what a run of home's asks, or answers false
 // where ctx ends first.
-func (a *asks) take(ctx context.Context, home string, n int, ends func(*request)) (*request, bool) {
+func (a *asks) take(ctx context.Context, home string, bytes int64, ends func(*request)) (*request, bool) {
 	waits, granted := context.WithCancel(ctx)
 	defer granted()
-	bytes := a.holds(n)
 	go a.presses(waits, home, bytes)
 	g, ok := a.count.AskOf(ctx, home, bytes)
 	if !ok {

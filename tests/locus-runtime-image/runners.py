@@ -343,7 +343,7 @@ GO_HEAP_GROWTH = 2
 # The service-bound case's measured slack, 15 MiB.
 SERVICE_SLACK = 15 * 1024 * 1024
 # What an open fetch holds of the service: what it reads ahead, its answer's head at the
-# most, and what its connection reads and writes of heads, its request without what it
+# most, as it lies in memory once it is read (upstream.go, headConn), and what its connection reads and writes of heads, its request without what it
 # sends, and its connection, 22,583 bytes measured; and its goroutines' stacks, 27,136 measured.
 FETCH_BYTES = MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"] + 23 * 1024
 FETCH_STACKS = 28 * 1024
@@ -355,8 +355,6 @@ PIECE_HELD = PIECE_BYTES + 2 * (PIECE_BYTES * 4 // 3 + 1024)
 # smallRequest, pinAnswer), and what it has beside it, 3 kB and a stack, measured.
 CALL_BYTES = 4 * 1024 + 3 * 1024
 CALL_STACK = 4 * 1024
-# What admits a child where that is longer, one at a time for each runner (relay.go, maxAdmits).
-LONG_FRONT = 96 * 1024
 # What the kernel may keep of a fetch's answer that nobody took, twice what it is asked for:
 # FAR_AT_ONCE of all fetches have the more (fetch.go: farBytes, nearBytes, farAtOnce).
 FAR_BYTES, NEAR_BYTES, FAR_AT_ONCE = 2 * 128 * 1024, 2 * 32 * 1024, 16
@@ -405,7 +403,7 @@ def service_allowance(fetches, runners, relays):
     and are answered, and `relays` runners' relays more than it had.
 
     A service that held the answers whole would hold twelve of them here, over 130 MB alone."""
-    live = (MEMORY["bodies"] + runners * (PIECE_HELD + LONG_FRONT + MAX_CALLS * CALL_BYTES + UNREAD_BYTES)
+    live = (MEMORY["bodies"] + runners * (PIECE_HELD + MAX_CALLS * CALL_BYTES + UNREAD_BYTES)
             + fetches * FETCH_BYTES + min(fetches, FAR_AT_ONCE) * FAR_READS)
     return (GO_HEAP_GROWTH * live + fetches * FETCH_STACKS + runners * MAX_CALLS * CALL_STACK + sockets(fetches)
             + SERVICE_SLACK + relays * RELAY_BYTES)
@@ -417,7 +415,7 @@ def at_the_fullest(idle):
     fetches = RUNNERS * MAX_FETCHES
     return {
         "the pieces its runners are handed": RUNNERS * PIECE_HELD,
-        "their calls": RUNNERS * (MAX_CALLS * (CALL_BYTES + CALL_STACK) + LONG_FRONT),
+        "their calls": RUNNERS * MAX_CALLS * (CALL_BYTES + CALL_STACK),
         "their fetches": fetches * (FETCH_BYTES + FETCH_STACKS) + FAR_AT_ONCE * FAR_READS,
         "what they ask, on its way": MEMORY["bodies"],
         "their homes' streams, unread": RUNNERS * UNREAD_BYTES,
@@ -1341,6 +1339,8 @@ def test_service_bound(stack, plane):
     expect(beside <= ROOT_BESIDE, "all that the container holds is in its services' group or its pool's", root)
     expect(root["events"] == root_before["events"], "the kernel ended nothing anywhere in the container",
            {"before": root_before, "after": root})
+    most = room + int(container_before["max"]) + ROOT_BESIDE
+    expect(root["peak"] <= most, "the container stayed within its services' memory and its pool's at its most", {"root": root, "most": most})
     expect(services <= room, "all the services together stayed within the memory kept for them", {"most": services, "room": room})
     container_after = memory.container_memory(stack)
     # Every sample's counters read, as every sample's use must: an unread one could hide the kill.

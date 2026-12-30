@@ -26,7 +26,7 @@ func roomOf(t *testing.T, a *asks, home string, ended chan<- string) *request {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	r, ok := a.take(ctx, home, int(a.share/3)+1, func(r *request) { ended <- home; r.gone() })
+	r, ok := a.take(ctx, home, a.share, func(r *request) { ended <- home; r.gone() })
 	if !ok {
 		t.Fatalf("%s has no room", home)
 	}
@@ -94,7 +94,7 @@ func TestAHomeThatTricklesHasItsShareAlone(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*a.still)
 	defer cancel()
-	if _, ok := a.take(ctx, "trickles", smallRequest+1, func(*request) {}); ok {
+	if _, ok := a.take(ctx, "trickles", a.holds(smallRequest+1), func(*request) {}); ok {
 		t.Fatal("a home had more than its share")
 	}
 	if len(ended) != 0 {

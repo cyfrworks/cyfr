@@ -205,9 +205,10 @@ type relayState struct {
 	fetches  map[uint64]*fetch
 	far      int // how many of its fetches are far
 	workers  sync.WaitGroup
-	// turn is whose turn it is to hand the runner a piece (inTurn), and long whose it
-	// is to keep a long front of an answer that the relay reads (hands).
-	turn, long chan struct{}
+	// turn is whose turn it is to hand the runner a piece (inTurn).
+	turn chan struct{}
+	// unread is what came with what the relay is at.
+	unread []relayIn
 	// out is what is to be written, in order, and flushed closes once nobody writes.
 	// ahead is how many frames of it the runner did not take yet, and binds the bind
 	// that waits until it took them all.
@@ -221,7 +222,7 @@ func startRelay(p RelayParams) *relay {
 	r := &relay{in: newMailbox[relayIn](), done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &relayState{r: r, p: p, ctx: ctx, attempts: map[string]*bound{}, calls: map[*poster]bool{},
-		fetches: map[uint64]*fetch{}, turn: make(chan struct{}, 1), long: make(chan struct{}, 1),
+		fetches: map[uint64]*fetch{}, turn: make(chan struct{}, 1),
 		out: newMailbox[outgoing](), flushed: make(chan struct{})}
 	writing, stop := context.WithCancel(context.Background())
 	go s.writes(writing)
@@ -262,9 +263,9 @@ func (r *relay) bind(b *binding, within time.Duration) error {
 func (s *relayState) run(cancel, unwrite context.CancelFunc) {
 	defer close(s.r.done)
 	defer func() {
-		// A room that came as the relay ended is nobody's.
+		// A room that came as the relay ended is nobody's, whether or not it was read.
 		s.workers.Wait()
-		for _, in := range s.r.in.Take() {
+		for _, in := range append(s.unread, s.r.in.Take()...) {
 			in.room.gone()
 		}
 	}()
@@ -286,7 +287,9 @@ func (s *relayState) run(cancel, unwrite context.CancelFunc) {
 	}()
 	for {
 		<-s.r.in.C()
-		for _, in := range s.r.in.Take() {
+		for s.unread = s.r.in.Take(); len(s.unread) > 0; {
+			in := s.unread[0]
+			s.unread[0], s.unread = relayIn{}, s.unread[1:]
 			if err, end := s.handle(in); end {
 				s.r.cause = err
 				return
@@ -497,7 +500,7 @@ func (s *relayState) readIn(data []byte) (error, bool) {
 			s.waits = true
 			s.workers.Go(func() {
 				stands := func(r *request) { s.r.in.Put(relayIn{stands: r}) }
-				if room, ok := s.p.Shared.asks.take(s.ctx, home, n, stands); ok {
+				if room, ok := s.p.Shared.asks.take(s.ctx, home, s.p.Shared.asks.holds(n), stands); ok {
 					s.r.in.Put(relayIn{room: room})
 				}
 			})
@@ -754,13 +757,13 @@ func (s *relayState) post(p *poster, o *Opening, header string, q *stream.Questi
 		return
 	}
 	defer reply.Close()
-	whole = s.hands(p.ctx, p, reply)
+	whole = s.hands(p, o.Home, reply)
 }
 
 // hands hands the runner the answer that reply is, and answers whether it did so
 // whole. A refusal past the bound of any answer keeps its status, which is what it
 // says; any other past its bound did not arrive.
-func (s *relayState) hands(ctx context.Context, p *poster, reply *stream.Reply) bool {
+func (s *relayState) hands(p *poster, home string, reply *stream.Reply) bool {
 	if reply.Bytes == nil {
 		return false
 	}
@@ -775,22 +778,22 @@ func (s *relayState) hands(ctx context.Context, p *poster, reply *stream.Reply) 
 		p.reads = nil
 	}
 	reads := p.reads
-	free := func() {}
-	defer func() { free() }()
+	var room *request
+	defer func() { room.gone() }()
 	part := func(n uint64) bool {
 		left -= n
-		return s.passes(ctx, reply.Body, n, func(piece []byte, more uint64) bool {
+		return s.passes(p.ctx, reply.Body, n, func(piece []byte, more uint64) bool {
 			if reads != nil {
 				reads.take(piece, left+more)
 			}
 			w := answerWord{p: p, status: status, piece: piece, left: left + more}
 			status = 0
 			handed := s.hand(w)
+			room.goes(nil)
 			if reads != nil && reads.found {
-				// The relay read it: another's long one may come.
+				// The relay read it.
 				reads = nil
-				free()
-				free = func() {}
+				room.gone()
 			}
 			return handed
 		}) == nil
@@ -800,11 +803,10 @@ func (s *relayState) hands(ctx context.Context, p *poster, reply *stream.Reply) 
 			return false
 		}
 		if reads != nil {
-			// More than every call may keep: one of the runner's at a time.
-			select {
-			case s.long <- struct{}{}:
-				free = func() { <-s.long }
-			case <-ctx.Done():
+			// More than every call may keep has room of what its home's runs ask, and gives
+			// way as that does: the call then has no answer.
+			var ok bool
+			if room, ok = s.p.Shared.asks.take(p.ctx, home, admitsHold, func(*request) { p.cancel() }); !ok {
 				return false
 			}
 		}
@@ -825,6 +827,9 @@ type reading struct {
 // maxAdmits is more than what admits a child spans, sealed, for all that a manifest
 // can name (crates/opus/tests/opus/host/children.rs holds a home to it).
 const maxAdmits = 96 << 10
+
+// admitsHold is what such a document holds at the most, its text and what is read of it.
+const admitsHold = 2 * maxAdmits
 
 // take takes the next piece of the answer, which left more comes after.
 func (r *reading) take(piece []byte, left uint64) {
@@ -978,13 +983,16 @@ func (s *relayState) flush() {
 		case <-bound.C:
 			return
 		case <-s.r.in.C():
+			ends := false
 			for _, in := range s.r.in.Take() {
-				if in.stop || in.ended {
-					return
-				}
+				in.room.gone()
+				ends = ends || in.stop || in.ended
 				if in.data != nil {
 					s.p.Spawn.Taken()
 				}
+			}
+			if ends {
+				return
 			}
 		}
 	}

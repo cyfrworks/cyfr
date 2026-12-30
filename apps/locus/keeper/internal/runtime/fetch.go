@@ -63,6 +63,8 @@ type fetch struct {
 	sends      *unsent
 	asked      bool
 	gave, late bool
+	// cut is how much its runner was sent of a frame that is not whole yet.
+	cut uint64
 	// refused is an attached fetch CYFR refused, whose end is refused.
 	refused bool
 	// done is set once the worker ended, end its code ("" for an answer
@@ -575,6 +577,9 @@ func (s *relayState) onFetchWord(w *fetchWord) (error, bool) {
 		s.put(data, w.written)
 		ft.refused = true
 	case w.frame != nil:
+		if ft.cut += uint64(len(w.frame)); w.left == 0 {
+			ft.cut = 0
+		}
 		return s.send(runnerwire.Frame{Kind: runnerwire.KindAttachedFrame, Attempt: ft.attempt, Re: ft.re,
 			Left: w.left, Frame: w.frame}, w.written)
 	default:
@@ -595,7 +600,8 @@ func (s *relayState) onCredit(re uint64) (error, bool) {
 
 // pump answers a worker's wait once the runner's credit covers it, and ends a
 // fetch once its worker is done, the runner has granted back every byte it was sent
-// and a piece it was asked for came, so nothing of the runner's crosses its end.
+// and a piece it was asked for came, so nothing of the runner's crosses its end. What it
+// was sent of a frame that broke off it never grants back.
 func (s *relayState) pump(ft *fetch) (error, bool) {
 	credit, open := s.channel.Credit(ft.re)
 	switch {
@@ -603,7 +609,7 @@ func (s *relayState) pump(ft *fetch) (error, bool) {
 	case ft.waits != nil && credit >= ft.waits.least:
 		ft.waits.covered <- credit
 		ft.waits = nil
-	case ft.done && credit >= runnerwire.InitialCredit && !ft.asked:
+	case ft.done && credit+ft.cut >= runnerwire.InitialCredit && !ft.asked:
 		end := ft.end
 		if ft.refused && end == "" {
 			end = "refused"

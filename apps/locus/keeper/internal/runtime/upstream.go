@@ -69,6 +69,62 @@ func (c *upstreamConn) Read(p []byte) (int, error) {
 	return c.Conn.Read(p)
 }
 
+// headConn is an upstream's connection that ends as its answer's head comes to more than
+// fetchHeadBytes in memory: its text, and headerHolds for each of its lines. An interim
+// answer's head (1xx) is one of its own.
+type headConn struct {
+	net.Conn
+	held int64
+	// first is the first line as far as it says whether the answer is an interim one, and
+	// line how long the line is that comes, its end apart.
+	first []byte
+	line  int
+	over  bool
+}
+
+// headerHolds is what a header read holds beside its text at the most: its place in a map,
+// its list and the two texts' own (at most 119 bytes measured).
+const headerHolds = 128
+
+var errLongHead = errors.New("runtime: an answer's head is past what it may hold")
+
+func (c *headConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if !c.over && !c.takes(p[:n]) {
+		return 0, errLongHead
+	}
+	return n, err
+}
+
+// takes counts b, as far as the head goes, and answers whether it may hold that.
+func (c *headConn) takes(b []byte) bool {
+	const says = len("HTTP/1.1 1")
+	for _, b := range b {
+		c.held++
+		if len(c.first) < says {
+			c.first = append(c.first, b)
+		}
+		switch b {
+		case '\r':
+		case '\n':
+			if c.held += headerHolds; c.line == 0 {
+				if len(c.first) < says || c.first[says-1] != '1' {
+					c.over = true
+					return c.held <= fetchHeadBytes
+				}
+				c.held, c.first = 0, nil
+			}
+			c.line = 0
+		default:
+			c.line++
+		}
+		if c.held > fetchHeadBytes {
+			return false
+		}
+	}
+	return true
+}
+
 // connect makes the request to exactly the pinned address, with the pin's
 // host for TLS and as the one Host, over HTTP/1, within the node's timeout
 // a read and the connect limit for its connect. Its target is the guest's
@@ -99,7 +155,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		req.sends.goesTo(raw)
 		conn := &upstreamConn{Conn: c, idle: timeout}
 		if pin.Scheme != "https" {
-			return conn, nil
+			return &headConn{Conn: conn}, nil
 		}
 		t := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
 		hctx, cancel := context.WithTimeout(ctx, connectTimeout)
@@ -109,7 +165,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 			_ = c.Close()
 			return nil, err
 		}
-		return t, nil
+		return &headConn{Conn: t}, nil
 	}
 	transport := &http.Transport{
 		Proxy:                  nil,
@@ -244,8 +300,11 @@ var targetByte = func() (set [256]bool) {
 func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, reads int) string {
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
+	// What a frame carries of its head is kept, and no more, for as long as its body takes
+	// to come.
+	head := &fetchHead{status: resp.StatusCode, headers: responseHeaders(resp)}
+	resp.Header = nil
 	ahead := bufio.NewReaderSize(resp.Body, reads)
-	headed := false
 	var total uint64
 	for {
 		credit, ok := s.credited(dctx, re, 1)
@@ -256,14 +315,15 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 		if ended != nil && !errors.Is(ended, io.EOF) {
 			return transportCode(ended, false)
 		}
-		end := "timeout" // where the turn never comes, or nobody takes what is told
+		resp.Trailer = nil // no frame carries it
+		end := "timeout"   // where the turn never comes, or nobody takes what is told
 		told := false
 		s.inTurn(dctx, func() {
-			if !headed {
-				if headed = s.tell(&fetchWord{re: re, head: &fetchHead{status: resp.StatusCode, headers: responseHeaders(resp)}}); !headed {
+			if head != nil {
+				if !s.tell(&fetchWord{re: re, head: head}) {
 					return
 				}
-				resp.Header = nil
+				head = nil
 			}
 			n := min(credit, uint64(ahead.Buffered()))
 			if total += n; total > b.limits.MaxResponseSize {
@@ -289,7 +349,7 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 // within the answer, closed; any other errno its own name, lowercased
 // (errnoName); a connect or a TLS handshake past its bound connect_timeout,
 // a read past the node's timeout timeout; a head past fetchHeadBytes
-// response_headers_too_large; and a malformed answer or a TLS failure http_error.
+// in memory response_headers_too_large; and a malformed answer or a TLS failure http_error.
 func transportCode(err error, connecting bool) string {
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
@@ -312,6 +372,8 @@ func transportCode(err error, connecting bool) string {
 	var recordErr tls.RecordHeaderError
 	var certErr *tls.CertificateVerificationError
 	switch {
+	case errors.Is(err, errLongHead):
+		return "response_headers_too_large"
 	case errors.As(err, &tlsErr), errors.As(err, &recordErr), errors.As(err, &certErr):
 		return "http_error"
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed), closedBeforeAnswer(err):
