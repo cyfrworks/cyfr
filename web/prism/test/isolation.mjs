@@ -424,7 +424,12 @@ async function hostile() {
   };
   const middle = (made) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(made.getBoundingClientRect());
   const field = () => presses(new Function("return (" + middle + ")(document.querySelector('textarea'))"));
-  const rail = (label) => presses(new Function("label", "return (" + middle + ")([...document.querySelectorAll('nav.rail button')].find((made) => made.textContent.trim() === label))"), label);
+  /** Goes to the page of the application that the rail calls `label`, and presses its button there once the page stands. */
+  const rail = async (label, page_) => {
+    await page.call(APP, click, "nav.rail button", label);
+    await page.waitFor(APP, `the page ${page_}`, (name) => document.body.getAttribute("data-page") === name, page_);
+    await presses(new Function("label", "return (" + middle + ")([...document.querySelectorAll('nav.rail button')].find((made) => made.textContent.trim() === label))"), label);
+  };
   const LETTERS = "abcdefghijklmnopqrstuvwxyzabcdefghijklmn";
 
   // The control: what its person types in the application is the application's.
@@ -436,8 +441,7 @@ async function hostile() {
 
   // The form for a secret. Its person is on another page of the application, which takes the focus fifty times a second and
   // keeps it, and the kernel is kept busy four fifths of the time. They type from the moment the form is there.
-  await rail("Settings");
-  await page.waitFor(APP, "the settings", () => document.body.getAttribute("data-page") === "settings");
+  await rail("Settings", "settings");
   await page.call(KERNEL, () => void (globalThis.busy = setInterval(() => {
     for (const until = performance.now() + 80; performance.now() < until; );
   }, 100)));
@@ -457,7 +461,8 @@ async function hostile() {
 
   // A card. The application takes the focus and gives it back at once, or keeps it. Its person types from the moment the card is there, and answers it with Enter once it is armed.
   for (const [back, most] of [[true, 0], [false, 1]]) {
-    await rail("Threads");
+    await page.waitFor(APP, "the application's pages", () => document.querySelector("nav.rail button") !== null);
+    await rail("Threads", "thread");
     await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
     await field();
     await page.call(KERNEL, () => void (typed = ""));
