@@ -103,7 +103,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 
 | Table | Holds |
 |---|---|
-| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, outcome |
+| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the thread of the turn it came of or else the first 4 KiB of its input, outcome |
 | `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_holds` | Budget holds owned by an open attempt or session |
@@ -171,6 +171,8 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 - **Generation fencing.** A run has at most one open attempt. Each attempt has a durable **generation** included in every host call and verified inside the transaction performing the effect; calls from an older generation receive `ended`.
 - **Activation fencing.** Every host call also names its **member** (the issuing activation). On startup, a new activation closes the previous activation's open attempts as `lost` before opening its Gate.
 - **Uncertain outcomes.** Every host call carries a retry class (`host_api.json`: `idempotent`, `keyed`, `outcome`, or `never`). After a crash, a `never` call's effect is recorded as unknown and is never retried silently.
+- **A returned error.** A run is `completed` when its function returned, whatever it returned. Where the version that ran declares that its function returns a `result`, `answered` says which case it was, `ok` or `err`, decided once as the run closes; `run.get`, `run.list`, `run.stop`, `run.events`, and `runs.changes` all carry it, so a reagent's own refusal is told apart from work that was done. What a function of any other type returns is no case, however it reads.
+- **What it was called with.** The beginning of a run's input, 4 KiB at most, is kept with it and told to its person alone: whole by `run.get`, and its first 200 characters among other runs. A turn is told none of it. A run that a turn started, and every run that one asks for, keeps the turn's own thread in place of its input: what a turn calls with can be what others said in a shared thread, and would outlast its person's seat there.
 - **Call refusals.** The runner closes a call refused at the JSON boundary with a closed reason. Opus records it and names it in `run.get` and `run.list`, and Prism pairs it with what the caller can do next.
 - **Settling.** `core::close` terminates a run's descendants and releases all holds inside the same transaction that commits the terminal outcome.
 
@@ -200,7 +202,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
 | `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
 | `ask.ask` | `question_ask`, `question_wait` | Action is listed in the manifest's `asks` | `Ask`, always |
-| `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run | The child's own |
+| `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run. A child that names a credential is refused | The child's own |
 | `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
 | `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
 | lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
@@ -262,6 +264,8 @@ A program is a user-defined command in an athanor that runs inside Locus using o
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
+A program that names hosts may ask for others, and sees only a name there is not. Locus says in the answers to `recv` and `output` which hosts a process asked for by name and did not reach, and why (`refused_hosts`): it is none of the program's, or it has no IPv4 address. Opus keeps the last 16 of a program until it is changed, also once its sessions have ended, for as long as the home is open, and `program.refusals` tells them to its person with the reason of each. It is offered on the `external` plane alone: a refused name is text the program chose.
+
 Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `way` is `browser` is listed with no way: it is neither opened nor changed (`program_no_use`), and its person removes it.
 
 - **Definitions.** `program.update` replaces all of a program but how it is used, and begins from `program.inspect`, which answers all of it with its revision (§4.9). A program without a list of hosts may reach every public one, and its card says so: an empty list does not read. The card of a change shows what is new in its environment, its keys, and its hosts apart from the rest, which credentials are given again after their person took them back, and on one line how each part that changes was. What could not be run is refused before anyone signs.
@@ -311,6 +315,8 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
 `opus_files` stores a person's file tree under `data/`. User `file` operations and reagent `storage` calls operate on the same rows, with optimistic revision checks on every write and Arca quota checks before storing bytes. Each file keeps what whoever wrote it had read, and reading, copying, or looking at it from a run or turn adds that and its athanor to the reader's `read_scopes`.
 
 **One file at one revision.** `Files::at` is for a caller that copies a file elsewhere, such as Canvas bringing in a model. It is synchronous and reads through the `AthanorRead` of the caller's own transaction, so that grant is its whole authority. It returns the blob, revision, size, and what the file drew on; the caller reads the bytes from Arca outside the transaction. A file at another revision is refused as `stale`, and one that is not there as `not_found`. It pins nothing: a caller asks again in the transaction that commits its copy.
+
+**Deleting a folder.** `file.list {folder, whole: true}` also answers with all of the folder, `{files, size, digest}`, whose digest is of the revision of each file in it. `file.delete {path, whole}` takes that digest back and refuses with `folder_changed` where the folder is another by then. Both are for the person themself: a turn is refused with `whole`, and its card asks about all of the folder. Prism says how many files go before it deletes a folder, and deletes that one alone.
 
 **Looking at a picture.** `file.look {path, seen?}` tells a turn what a picture is before its brain is shown it: `{revision, blob, media_type, size, width, height}`.
 

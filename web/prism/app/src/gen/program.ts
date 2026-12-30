@@ -31,6 +31,12 @@ export type ProgramInspectAnswer = { program: { command: Command; environment: E
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
 
+/** The hosts a program of yours asked for by name and did not reach. */
+export interface ProgramRefusalsArgs {
+  program: Name;
+}
+export type ProgramRefusalsAnswer = { refusals: { refusals: Array<Refusal> } };
+
 /** Open a program's terminal, type there, or close it. */
 export interface ProgramSessionArgs {
   act: Act;
@@ -117,6 +123,14 @@ export interface Program {
 
 export type Provider = "anthropic" | "openai" | "xai";
 
+export interface Refusal {
+  at: number;
+  host: string;
+  reason: RefusalReason;
+}
+
+export type RefusalReason = "not_named" | "no_ipv4";
+
 export interface Resize {
   columns: Columns;
   rows: Rows;
@@ -159,6 +173,7 @@ export interface Operations {
   "program.delete": { args: ProgramDeleteArgs; answer: ProgramDeleteAnswer };
   "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
+  "program.refusals": { args: ProgramRefusalsArgs; answer: ProgramRefusalsAnswer };
   "program.session": { args: ProgramSessionArgs; answer: ProgramSessionAnswer };
   "program.update": { args: ProgramUpdateArgs; answer: ProgramUpdateAnswer };
 }
@@ -208,6 +223,15 @@ export const operations = {
     "words": {
       "labels": {},
       "title": "Your programs"
+    }
+  },
+  "program.refusals": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "What this program was refused"
     }
   },
   "program.session": {

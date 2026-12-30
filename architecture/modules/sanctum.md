@@ -278,7 +278,7 @@ Every person admitted to a home has one private athanor that tracks their lifecy
 - An athanor is created with its person in a single transaction and belongs to them permanently. No operation transfers ownership, adds another member, or creates a second athanor for the same person.
 - No operation takes an athanor ID as an argument; the athanor is always derived from the caller. The only cross-athanor mechanism is an explicit share (§4.6).
 - An administrator can archive a person's athanor, inspect its storage size, and erase it unread after the retention period, but cannot open or read it.
-- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last.
+- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last. The person stays known to the door, whose list then says `erased` of them: the home has nothing they kept any more. The disk of their programs is not waited for. Opus asks Locus to remove it once its own rows are gone, and asks again until Locus has ([Opus](opus.md)), so it may still be there while Locus is away. Whether they are let in is said apart from that: somebody let in again has nothing here until they sign in.
 
 ### 4.4 Shared threads
 
