@@ -523,6 +523,73 @@ async fn what_a_replaced_file_left_on_a_node_is_from_what_that_was_made_from() {
     assert_eq!(came.1, all);
 }
 
+/// A model shows another file for a while, and then the first again. What was
+/// said of a part of it went by what that other file calls its parts, whether
+/// it stayed or fell away, and says so once the file is gone.
+#[tokio::test]
+async fn what_went_by_a_file_that_is_shown_no_more_is_from_what_that_was_made_from() {
+    let named = |names: &[&str]| parts_named(names.iter().map(|it| (*it).to_owned()));
+    for (is_override, other) in [
+        (true, ["base", "lid"]),
+        (true, ["base", "top"]),
+        (false, ["base", "lid"]),
+        (false, ["base", "top"]),
+    ] {
+        let home = Home::new().await;
+        let (own, store) = (home.athanor(&home.alice), home.sanctum.store());
+        let lent = ScopeSet::from_iter([ScopeId::Shared(shared_id(home.pair))]);
+        let files = &home.files;
+        let mine = files.write(
+            store,
+            own,
+            "data/mine.glb",
+            named(&["lid"]),
+            ScopeSet::new(),
+        );
+        let mine = mine.await;
+        let theirs = files.write(store, own, "data/theirs.glb", named(&other), lent);
+        let theirs = theirs.await;
+        let (mut model, mut ops) = (json!({ "asset": "mine" }), Vec::new());
+        if is_override {
+            model["parts"] = json!([{ "node_index": 0, "hidden": true }]);
+        } else {
+            let about = json!({ "node": "box", "node_index": 0,
+                "point": { "x": 1, "y": 2, "z": 3 } });
+            ops.push(json!({ "add": { "node": "note", "at": { "inside": "yard" },
+                "is": { "annotation": { "about": about, "text": "x" } } } }));
+        }
+        let mut draws = vec![
+            json!({ "bring": { "asset": "mine", "file": "data/mine.glb", "seen": mine } }),
+            json!({ "add": { "node": "yard", "is": { "scene": {} } } }),
+            json!({ "add": { "node": "box", "at": { "inside": "yard" },
+                "is": { "model": model } } }),
+        ];
+        draws.append(&mut ops);
+        home.draws(&home.alice, home.own, json!(draws)).await;
+        let shows = |asset: &str| json!({ "set": { "node": "box", "to": { "model": { "asset": asset } } } });
+        let brings = json!({ "bring": { "asset": "theirs", "file": "data/theirs.glb",
+            "seen": theirs } });
+        for ops in [json!([brings, shows("theirs")]), json!([shows("mine")])] {
+            home.draws(&home.alice, home.own, ops).await;
+        }
+
+        let later = home.turn(&home.alice, 1, home.own, None);
+        home.drew_on(&later, &[]);
+        let node = if is_override { "box" } else { "note" };
+        let of = json!({ "thread": home.own, "of": { "nodes": [node] } });
+        let told = home.read(&later, of).await;
+        let case = format!("override: {is_override}, {other:?}");
+        assert_eq!(told.1, scopes(&home, &[home.pair], true), "{case}");
+        let is = &told.is("canvas")["nodes"][0]["is"];
+        let part = if is_override {
+            &is["model"]["parts"][0]
+        } else {
+            &is["annotation"]["about"]
+        };
+        assert_eq!(part["node_index"] == 0, other[1] == "lid", "{case}: {is}");
+    }
+}
+
 /// A refusal says something of the file it is for, and of the asset that has
 /// the name another was to have: whoever is refused has read what those were
 /// made from.

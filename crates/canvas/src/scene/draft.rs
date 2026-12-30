@@ -834,8 +834,9 @@ impl Draft {
     /// Gives the model `id` another asset, or none: each of its overrides and
     /// each hold on a part of it goes to the part of the new file that has its
     /// name, if that name is one part's alone in both, and is dropped
-    /// otherwise, which is told. Either says what the old file calls a part, so
-    /// whatever node has it is from what that file was made from too.
+    /// otherwise, which is told. Either says what both files call a part, or
+    /// that one of them calls none so: whatever node has it, or had it, is from
+    /// what both were made from too.
     pub(crate) fn reassigns(&mut self, id: &NodeId, asset: Option<&str>) -> Step<()> {
         let node = self.doc.get(id);
         let has_parts = node.is_some_and(|node| node.props().contains_key("parts"));
@@ -843,7 +844,10 @@ impl Draft {
         let old = node.and_then(|node| node.text("asset"));
         let old = old.and_then(|old| self.doc.assets.get(old));
         let new = asset.and_then(|new| self.doc.assets.get(new));
-        let from = old.map(|it| it.sources.clone()).unwrap_or_default();
+        let mut from = ScopeSet::new();
+        for file in old.into_iter().chain(new) {
+            from.absorb(&file.sources);
+        }
         let is_same = old.map(|it| it.blob) == new.map(|it| it.blob);
         let carries = !is_same && (has_parts || !holds.is_empty());
         // Where each part that anything is said of goes.
