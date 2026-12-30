@@ -179,6 +179,9 @@ textarea {
 button,
 a.button {
   display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
   text-decoration: none;
   padding: 10px 16px;
   border: 1px solid var(--line);
@@ -202,7 +205,8 @@ button.danger {
   color: var(--danger);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
 }

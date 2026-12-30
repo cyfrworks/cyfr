@@ -716,7 +716,12 @@ pub mod program {
         pub program: String,
         pub revision: u64,
         pub sessions: Vec<Session>,
-        pub way: Way,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub way: Option<Way>,
     }
     ::prima::object_only!(Program);
     impl ::std::fmt::Debug for Program {
@@ -926,8 +931,6 @@ pub mod program {
         Mcp,
         #[serde(rename = "brain")]
         Brain,
-        #[serde(rename = "browser")]
-        Browser,
     }
     ::prima::name_only!(Way);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

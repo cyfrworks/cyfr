@@ -39,6 +39,7 @@ use tokio::time::timeout;
 
 use crate::Core;
 use crate::authority::StandingKind;
+use crate::deck;
 use crate::devices;
 use crate::entropy;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
@@ -52,6 +53,7 @@ use crate::rows::{
     StandingRow, StandingState,
 };
 use crate::settings::Settings;
+use crate::shares;
 use crate::tables::{Rows, RowsMut};
 
 /// How long a session lasts.
@@ -105,6 +107,29 @@ impl Freshness {
     /// than it is believed for.
     fn is_over(&self, person: &PersonRow, now: u64) -> bool {
         now.saturating_sub(person.read_at) >= self.lasts_ms
+    }
+}
+
+/// Whose account is believed, as of one transaction.
+#[derive(Clone, Copy)]
+pub(crate) struct Belief {
+    freshness: Freshness,
+    now: u64,
+}
+
+impl Belief {
+    pub(crate) fn of<'x>(core: &Core, tx: &impl Tx<'x>) -> Self {
+        Self {
+            freshness: core.freshness,
+            now: tx.now().0,
+        }
+    }
+
+    /// Whether `person`'s account is: nothing of theirs waits for it to be
+    /// read, and it was read no longer ago than that is good for. It ends with
+    /// the time, whether or not the home has asked the directory since.
+    pub(crate) fn holds(self, person: &PersonRow) -> bool {
+        person.paused == Paused::No && !self.freshness.is_over(person, self.now)
     }
 }
 
@@ -736,11 +761,35 @@ pub(crate) fn keep(
     Ok(state.clone())
 }
 
+/// Ends, in `tx`, what goes on for `person` here and what they gave: every
+/// session and every device of theirs, and whatever they started. What others
+/// have of them ends with it: every share they made, and the invitations they
+/// gave that nobody has used. So does what they said yes to that was not done
+/// yet: each call they signed for or allowed once, and each account they are at
+/// a provider's page for.
+pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
+    let rows = core.rows_mut(tx);
+    end_sessions(core, tx, person)?;
+    devices::end_where(core, tx, person, |_| true)?;
+    rows.drop_invitations_of(person)?;
+    if let Some(athanor) = rows.athanor_of(person)? {
+        shares::revoke_all(core, tx, athanor.id)?;
+        deck::lapse_all(&rows, athanor.id)?;
+        rows.drop_grants_begun(athanor.id)?;
+    }
+    // Whatever they opened or started is told once this has committed, and so
+    // is whoever holds a socket that an installation of theirs opened, or one
+    // to join by an invitation of theirs.
+    core.rights.end_person(tx, person);
+    core.link.changed(tx);
+    Ok(())
+}
+
 /// Ends, in `tx`, all that `account`, which its directory says is closed, had
-/// opened here: every session and every device of its person, and whatever they
-/// started. What stands for them waits, until the directory serves the
-/// account's log again. Of an account the home has not met there is nothing to
-/// end, and as of any no reading that began before opens it.
+/// opened and given here (`end_all`). What stands for its person waits, until
+/// the directory serves the account's log again. Of an account the home has
+/// not met there is nothing to end, and as of any no reading that began before
+/// opens it.
 pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result<(), Refusal> {
     core.readings.close(tx, account);
     let rows = core.rows_mut(tx);
@@ -750,10 +799,7 @@ pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result
     };
     row.close();
     rows.set_person(&row)?;
-    end_sessions(core, tx, row.id)?;
-    devices::end_where(core, tx, row.id, |_| true)?;
-    core.rights.end_person(tx, row.id);
-    Ok(())
+    end_all(core, tx, row.id)
 }
 
 /// The same, in a transaction of its own.
@@ -848,8 +894,8 @@ pub(crate) fn unpaused(
 
 /// How much of `person`'s waits once their account cannot be believed: all
 /// of it where a session of theirs that goes on at `now`, or a device, is
-/// at an address others reach, and else what they are reached by from
-/// outside, if anything.
+/// at an address others reach, and else what they are reached by, if
+/// anything: from outside, or by whoever they share with.
 fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Refusal> {
     for session in rows.sessions_of(person)? {
         let at = Home::parse(&session.address);
@@ -864,11 +910,12 @@ fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Re
     }
     let acts =
         |row: &StandingRow| row.state == StandingState::Active && FROM_OUTSIDE.contains(&row.kind);
-    let standings = match rows.athanor_of(person)? {
-        Some(athanor) => rows.standings_of(athanor.id)?,
-        None => Vec::new(),
+    let Some(athanor) = rows.athanor_of(person)? else {
+        return Ok(Paused::No);
     };
-    Ok(if standings.iter().any(acts) {
+    let is_reached = rows.standings_of(athanor.id)?.iter().any(acts)
+        || !rows.live_shares_of(athanor.id)?.is_empty();
+    Ok(if is_reached {
         Paused::Reached
     } else {
         Paused::No
@@ -878,7 +925,7 @@ fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Re
 /// Pauses `person`, whose account was last read too long ago to be believed,
 /// where others reach what stands on its keys. Nothing of theirs ends: it is
 /// refused until the account is read again. Whoever is on the home's own
-/// machine alone goes on, beside whatever of theirs is reached from outside.
+/// machine alone goes on, beside whatever of theirs others reach.
 async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
     let held = core.clone();
     let paused = core.store.write(Lane::Control, move |tx| {
@@ -908,10 +955,9 @@ async fn follow(core: &Arc<Core>, person: &PersonRow) -> Result<(), Refusal> {
     }
 }
 
-/// Reads once the log of every account a session, a device or a standing
-/// that acts goes on for, one after another and each once, however many
-/// they have. Trouble with one
-/// keeps none of the others from being read.
+/// Reads once the log of every account that something here stands on
+/// (`people_here`), one after another and each once, however much that is.
+/// Trouble with one keeps none of the others from being read.
 pub(crate) async fn follow_all(core: &Arc<Core>) -> Result<(), Refusal> {
     let held = core.clone();
     let here = core.store.read(move |tx| {
@@ -1217,7 +1263,7 @@ impl Arrival {
         let brought = self.invitation.ok_or(NOT_ADMITTED)?;
         let invited = rows.door_by(&brought)?.ok_or(NOT_ADMITTED)?;
         let by = rows.person(invited.by)?;
-        if !by.is_some_and(|row| row.admitted && row.administrator) {
+        if !by.is_some_and(|row| row.administers()) {
             return Err(NOT_ADMITTED);
         }
         match &invited.door {

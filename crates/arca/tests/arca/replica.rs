@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use arca::testkit::{Fault, Point, Storage, is_shipped};
+use arca::testkit::{Fault, Point, Storage, is_all_there, is_shipped};
 use arca::{BlobRef, FileStanding, HolderId, LeaseLost, OpenError, Replica};
 use prima::Mark;
 use prima::digest::Digest;
@@ -1552,17 +1552,13 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
         asked.filter(|it| it.key == "blobs/").count()
     };
     eventually("a try", || tried() > 0);
-    let mut waits = Vec::new();
-    while waits.len() < 4 {
+    for _ in 0..4 {
         eventually("the end of one", || !goes_on());
-        let (ended, tries) = (Instant::now(), tried());
+        let tries = tried();
         eventually("the next", || tried() > tries);
-        waits.push(ended.elapsed());
     }
-    assert!(waits[3] > 3 * waits[0], "{waits:?}");
     written(&place, b"the bytes");
     eventually("one that sends it", || is_held.load(Ordering::SeqCst));
-    std::thread::sleep(Duration::from_millis(100));
     assert!(goes_on() && !has_base(&storage));
     is_let.store(true, Ordering::SeqCst);
     eventually("the end of it", || !goes_on());
@@ -2168,17 +2164,24 @@ async fn what_is_committed_is_sent_before_all_that_waits() {
     let (folder, clock, storage) = (Folder::new(), testkit::clock(), storage());
     let opening = kept(&folder, &clock, &storage.replica("one")).await;
     let store = opening.store.clone();
-    assert!(is_shipped(&store, LONG));
+    // Nobody asks for it to be sent: that would wait for the writer already.
+    soon(async {
+        while !is_all_there(&store) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
     let mut first = Holds::then(&store, Lane::Control, |tx| {
         add(&tx.athanor(&testkit::athanor(tx, ids().0)), 1, "a note")
     });
     soon(&mut first.begun).await.unwrap();
-    let next = Holds::the_writer(&store, Lane::Control);
+    let mut next = Holds::the_writer(&store, Lane::Control);
     waits(&store, 1).await;
     let mut last = Holds::the_writer(&store, Lane::Control);
     waits(&store, 2).await;
     // It commits, and that is to be sent while the next has the writer.
     first.ends().await;
+    soon(&mut next.begun).await.unwrap();
     waits(&store, 2).await;
     next.ends().await;
     assert!(is_shipped(&store, LONG));

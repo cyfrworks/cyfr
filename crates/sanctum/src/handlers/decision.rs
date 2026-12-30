@@ -54,7 +54,7 @@ fn decision(catalog: &Catalog, row: DecisionRow) -> Decision {
     let class = refused.as_ref().map(|why| why.class);
     // By the word a refusal is written with.
     let word = class.and_then(|class| serde_json::to_value(class).ok());
-    let name = OpName::parse(&row.named).ok();
+    let name = OpName::parse(&row.named);
     let title = name.and_then(|name| Some(catalog.operation(&name)?.title.to_owned()));
     Decision {
         actor,

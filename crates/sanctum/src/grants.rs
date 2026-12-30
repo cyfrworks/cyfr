@@ -29,6 +29,7 @@ use crate::cards::{Allowed, Attachable, Disclosure, recipient};
 use crate::channels;
 use crate::custody::{
     Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
+    Renewal,
 };
 use crate::entropy;
 use crate::gate::{Basis, Caller};
@@ -280,7 +281,7 @@ pub(crate) fn administers(rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<boo
         return Ok(false);
     };
     let person = rows.person(athanor.person)?;
-    Ok(person.is_some_and(|row| row.admitted && row.administrator))
+    Ok(person.is_some_and(|row| row.administers()))
 }
 
 /// The client that serves the home and that `fits`: the one its
@@ -391,15 +392,7 @@ impl Kept for KeptRows {
     }
 
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
-        self.read(move |rows| {
-            let row = rows.entry(of)?.filter(EntryRow::live).ok_or(NO_ENTRY)?;
-            let found = if row.kind == CredentialKind::OauthClient {
-                client(rows, |client| client.id == row.id)?
-            } else {
-                client(rows, |client| client.oauth == row.oauth)?
-            };
-            held(rows, &found)
-        })
+        self.read(move |rows| held(rows, &client(rows, |client| client.id == of)?))
     }
 
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
@@ -454,8 +447,14 @@ impl Kept for KeptRows {
         }))
     }
 
-    fn account(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Held, Refusal>> {
-        self.read(move |rows| held(rows, &same(rows, of, revision)?))
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
+        self.read(move |rows| {
+            let row = same(rows, of, revision)?;
+            Ok(Renewal {
+                client: held(rows, &client(rows, |client| client.oauth == row.oauth)?)?,
+                account: held(rows, &row)?,
+            })
+        })
     }
 }
 

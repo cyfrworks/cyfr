@@ -14,7 +14,7 @@ use prima::{AthanorId, PersonId};
 
 use super::*;
 use crate::testing::{self, Parts, athanor_of, people};
-use crate::{Foundation, Sanctum, deck};
+use crate::{Foundation, Sanctum, deck, door};
 
 /// A home's folder, which goes with the test however it ends.
 struct Folder(PathBuf);
@@ -325,6 +325,38 @@ async fn the_decisions_that_were_kept_long_enough_go_so_many_at_a_time() {
     assert_eq!(count(folder, "sanctum_decisions"), 7);
 }
 
+/// Invitations whose time is up go, however many they are, and those that wait
+/// stay. Nothing is taken away with them: they let nobody in.
+#[tokio::test]
+async fn the_invitations_whose_time_is_up_go_and_those_that_wait_stay() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    let parts = Parts::default();
+    let clock = parts.clock.clone();
+    let (sanctum, _lease) = sanctum_of(folder, parts);
+    let core = sanctum.core.clone();
+    let by = PersonId::mint(1, [1; 10]);
+    testing::resident(&sanctum, by).await;
+    let invites = async |many: u64| {
+        let held = core.clone();
+        let invited = core.store.write(Lane::Normal, move |tx| {
+            (0..many).try_for_each(|_| door::invite(&held, tx, by, "Bob").map(drop))
+        });
+        invited.await.unwrap();
+    };
+    invites(BATCH + 1).await;
+    clock.advance_ms(door::INVITATION_MS - 1);
+    invites(2).await;
+    let token = Token::default();
+    assert_eq!(lapse(&core, &token).await, Ok(0));
+    clock.advance_ms(1);
+    let taken = core.store.mark().await.unwrap().authority_rev;
+    assert_eq!(lapse(&core, &token).await, Ok(BATCH + 1));
+    assert_eq!(count(folder, "sanctum_door"), 2);
+    let after = core.store.mark().await.unwrap().authority_rev;
+    assert_eq!(after, taken);
+}
+
 /// Makes `folder` the home of a release that had the first `many` of these
 /// migrations, the tables that have gone since, and none of the tables of
 /// `later`.
@@ -419,6 +451,41 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     let of_a_frame = "SELECT name FROM pragma_table_info('sanctum_cards')
          WHERE name IN ('stored_call', 'came_to', 'frame')";
     assert_eq!(asked(folder, of_a_frame), Vec::<String>::new());
+}
+
+/// What a share ends by is found by a key as well: somebody's live shares
+/// without those they ended, those with one thread without the others, and the
+/// answers that name a share without anybody else's.
+#[test]
+fn what_a_share_ends_by_is_found_by_key() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    drop(sanctum(folder));
+    for (name, key) in [
+        ("LIVE_SHARES_OF", "sanctum_shares_by_state"),
+        ("LIVE_SHARES_WITH", "sanctum_shares_by_state"),
+        ("DROP_ANSWERS_BY_SHARE", "sanctum_answers_by_share"),
+    ] {
+        let mut statements = SanctumTables::ALL.iter();
+        let statement = statements.find(|it| it.name == name).unwrap();
+        let mut asked = match &statement.shape {
+            Shape::Query { sql } => (*sql).to_owned(),
+            Shape::Delete { table, condition } => format!("DELETE FROM {table} WHERE {condition}"),
+            _ => panic!("{name} reads or deletes"),
+        };
+        for param in [":athanor_id", ":shared_thread_id", ":share"] {
+            asked = asked.replace(param, "'1'");
+        }
+        let plan = read_by_hand(folder, &format!("EXPLAIN QUERY PLAN {asked}"));
+        let steps: Vec<_> = plan.into_iter().flatten().collect();
+        let steps = steps.iter().filter(|(column, _)| column == "detail");
+        for (_, step) in steps {
+            assert!(
+                step.starts_with("SEARCH") && step.contains(key),
+                "{name}: {step}"
+            );
+        }
+    }
 }
 
 /// However much the home has of others, a batch looks at the rows it deletes

@@ -16,9 +16,10 @@
 //! but for the last as it closes: those are few, and are lost otherwise.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::Lane;
+use arca::{Lane, StoreError};
 use prima::{Class, Refusal};
 
 use crate::Core;
@@ -76,7 +77,7 @@ impl Tallies {
     }
 
     /// Counts `row`, which is not written, among what `by` did of the kind.
-    pub(crate) fn counts(&self, by: Counted, class: Option<Class>, row: DecisionRow) {
+    fn counts(&self, by: Counted, class: Option<Class>, row: DecisionRow) {
         let alike = Alike {
             by: (by, row.stream),
             named: row.named.clone(),
@@ -123,20 +124,68 @@ impl Hour {
     }
 }
 
-/// Writes `row` down for `by`, or counts it: past what they have in an hour,
-/// and where it cannot be written. Whether the home has room for it is asked
-/// where it is written, however long it waited to be.
-pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, row: DecisionRow) {
-    if core.tallies.takes((by, row.stream)) {
-        let (held, mut mine) = (core.clone(), row.clone());
-        let written = core.store.write(Lane::Audit, move |tx| {
-            held.rows_mut(tx).add_decision(&mut mine)
-        });
-        if written.await.is_ok() {
-            return;
+/// What nothing in the home's rows says yet. If nothing does by the time
+/// nobody works at it any more, it is counted: whoever calls and goes is
+/// written down too. A transaction that waits for the writer is still at work
+/// though its caller has gone, and has this with it.
+pub(crate) struct Unsaid {
+    core: Arc<Core>,
+    by: Counted,
+    class: Option<Class>,
+    /// What there is to say.
+    row: DecisionRow,
+    is_said: AtomicBool,
+}
+
+impl Unsaid {
+    pub(crate) fn of(
+        core: &Arc<Core>,
+        by: Counted,
+        class: Option<Class>,
+        row: DecisionRow,
+    ) -> Self {
+        Self {
+            core: core.clone(),
+            by,
+            class,
+            row,
+            is_said: AtomicBool::new(false),
         }
     }
-    core.tallies.counts(by, class, row);
+
+    /// A row says it, or whoever answers the call goes on to.
+    pub(crate) fn said(&self) {
+        self.is_said.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Unsaid {
+    fn drop(&mut self) {
+        if !*self.is_said.get_mut() {
+            let tallies = &self.core.tallies;
+            tallies.counts(self.by, self.class, self.row.clone());
+        }
+    }
+}
+
+/// Writes `row` down for `by`, or counts it: past what they have in an hour,
+/// and where it cannot be written, though they have gone by then. Whether the
+/// home has room for it is asked where it is written, however long it waited
+/// to be.
+pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, row: DecisionRow) {
+    let takes = core.tallies.takes((by, row.stream));
+    let unsaid = Unsaid::of(core, by, class, row);
+    if !takes {
+        return;
+    }
+    let written = core.store.write(Lane::Audit, move |tx| {
+        let mut row = unsaid.row.clone();
+        unsaid.core.rows_mut(tx).add_decision(&mut row)?;
+        tx.after_commit(move || unsaid.said());
+        Ok(())
+    });
+    // One that failed is counted already.
+    let _: Result<(), StoreError> = written.await;
 }
 
 /// Writes down in `lane` what was only counted, one row for each caller, name
