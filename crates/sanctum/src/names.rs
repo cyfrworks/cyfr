@@ -4,13 +4,15 @@
 //! What each person is called.
 //!
 //! An account holds one name at the registry beside its directory
-//! (`directory_wire.json`, `handles`). The home reads it there for everyone
-//! it lets in, keeps it with its person, and reads it again every now and
-//! then. Nobody types a name in, and none is taken from whoever it is of.
+//! (`directory_wire.json`, `handles`). The home reads it there for those of
+//! its people whose account log it follows, keeps it with its person, and
+//! reads it again every now and then. Nobody types a name in, and none is
+//! taken from whoever it is of.
 //!
 //! A name is the registry's word and nobody signs it. So it says who
 //! somebody is to whoever reads it, and nothing is ever decided by one: a
-//! call names a person by their id.
+//! call names a person by their id. `shared_thread.everyone` is the one
+//! reader of what is kept here: no other operation and no stream says a name.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

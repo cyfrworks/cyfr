@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { AGAIN_MS, People, SOON_MS } from "../src/people.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { page } from "./page.ts";
+import { type Page, page } from "./page.ts";
 
 const [ME, ANA, BEN, NEW] = ["8701", "8702", "8703", "8704"].map((end) => `usr_01a09fee-045b-770b-b745-a62792bb${end}`) as [string, string, string, string];
 const me = { athanor: { administrator: false, athanor: ME.replace("usr_", "ath_"), bytes: 0, person: ME, state: "live" } };
@@ -108,22 +108,20 @@ test("what a page says of someone follows the home: a name that comes late, one 
 });
 
 test("what says a name before it hangs in a page hears of the name that comes, and what hung there and hangs no more says nothing again", async () => {
+  const body = page();
   let here = everyone([mira]);
   const { people: who, later } = await people({ "shared_thread.everyone": () => here });
-  const [first, second] = [{ isConnected: false }, { isConnected: false }];
-  const said: string[] = [];
-  let [one, two] = ["", ""];
-  who.says(first, () => void said.push((one = who.name(BEN))));
-  who.says(second, () => void said.push((two = who.name(BEN))));
-  // Whoever drew them hangs them in the page after.
-  first.isConnected = second.isConnected = true;
+  // Each is made, and only then hung in the page by whoever asked for it, as every label is.
+  const [first, second] = [who.shows(BEN), who.shows(BEN)] as unknown as [Page, Page];
+  assert.deepEqual([first.isConnected, first.textContent, second.textContent], [false, someone(BEN), someone(BEN)]);
+  body.append(first, second);
   here = everyone([mira, { person: BEN, name: "ben" }]);
   await later();
-  assert.deepEqual([one, two, said.length], ["@ben", "@ben", 4]);
-  // One of them is taken off the page: it is told of nothing after the next reading.
-  first.isConnected = false;
+  assert.deepEqual([first.textContent, second.textContent], ["@ben", "@ben"]);
+  // One of them is taken off the page: after the next reading it is told of nothing.
+  first.remove();
   await later();
   here = everyone([mira, { person: BEN, name: "benedict" }]);
   await later();
-  assert.deepEqual([one, two, said.length], ["@ben", "@benedict", 5]);
+  assert.deepEqual([first.textContent, second.textContent], ["@ben", "@benedict"]);
 });

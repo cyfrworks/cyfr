@@ -399,6 +399,30 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
     assert_eq!(lists(&carol, Some("~".to_owned())).await, (vec![], false));
 }
 
+#[tokio::test]
+async fn where_a_title_stands_a_pair_nobody_titled_says_what_it_is_and_never_whom_it_is_with() {
+    let home = home();
+    let me = home.alice().await;
+    let a = person_of(&me);
+    let [(_, b), _] = two(&home).await;
+    let pair = home.pairs_up(&me, b).await;
+    let group = home.makes(&me, "Garden").await;
+    let title = async |thread: SharedThreadId| {
+        let threads = home.sanctum.shared_threads();
+        let read = home
+            .sanctum
+            .store()
+            .read(move |tx| threads.title(tx, thread, a));
+        read.await.unwrap()
+    };
+    assert_eq!(title(group).await, "Garden");
+    // Neither a name nor an account of the other one stands there.
+    assert_eq!(title(pair).await, "Two people");
+    let args = json!({ "thread": pair, "title": "Ours" });
+    answer(home.thread(&me, "update", raw(args)).await);
+    assert_eq!(title(pair).await, "Ours");
+}
+
 /// Every seat of a person's at once is what asking for each would answer.
 #[tokio::test]
 async fn a_call_has_its_persons_seat_in_every_open_thread_they_sit_in() {

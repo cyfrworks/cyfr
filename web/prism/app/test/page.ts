@@ -29,6 +29,13 @@ export class Page {
     this.tagName = tagName;
   }
 
+  /** Whether it hangs in the document, as a browser says it. */
+  get isConnected(): boolean {
+    let top: Page = this;
+    while (top.parentElement) top = top.parentElement;
+    return top === (globalThis as { document?: { body?: unknown } }).document?.body;
+  }
+
   get innerHTML(): string {
     throw new Error("no HTML is read here");
   }

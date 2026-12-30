@@ -46,6 +46,9 @@ pub(crate) const PAIR_STAYS: Refusal = Refusal::new(
     Reason::new("pair_is_of_two"),
     "This thread is between two people, and stays so.",
 );
+/// What stands for the title of two people's thread that nobody titled.
+const UNTITLED_PAIR: &str = "Two people";
+
 const NOT_THEIR_OWN: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_the_persons_own"),
@@ -262,9 +265,10 @@ impl SharedThreads {
         }
     }
 
-    /// What whoever sits in `thread` titled it, as `person`, who sits there,
-    /// has it: nothing for one nobody titled. Whom two people's is with is no
-    /// title, and is told by nothing here.
+    /// What stands where `thread` is titled, as `person`, who sits there,
+    /// has it: what someone titled it, or of two people's that nobody
+    /// titled, that it is theirs. Whom it is with is no title, and is told by
+    /// nothing here: neither a name nor an account.
     pub fn title<'x>(
         &self,
         tx: &impl Tx<'x>,
@@ -272,7 +276,8 @@ impl SharedThreads {
         person: PersonId,
     ) -> Result<String, Refusal> {
         let sits = self.core.judge.how(&self.core.rows(tx), thread, person)?;
-        Ok(sits.title.unwrap_or_default())
+        let untitled = sits.with.map(|_| UNTITLED_PAIR.to_owned());
+        Ok(sits.title.or(untitled).unwrap_or_default())
     }
 
     /// `person`, as whom something they began in `thread` is ended once its
