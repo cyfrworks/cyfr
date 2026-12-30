@@ -194,9 +194,9 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 | **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Name the hosts it may reach, or leave that empty for every public one. Never put a credential into the command: everything the program starts can read it there.
+Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends: a kept one that is set to 0 is erased with all that is in it. **Its folder** says how full it is while the program runs, and empties it. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: press **Install or update** on yours once it is added, which runs its maker's own installer in its folder and with nothing else of yours, and then **Sign in**. Both need a kept folder. Its maker's hosts have to be among those it may reach. Choose whether it may reach every public host, or only the hosts you name. Never put a credential into the command: everything the program starts can read it there.
 
-A coding program can ask its model with a key of yours instead of a sign-in. Keep the key in your vault, where it need never be shown to code, and name it under **Provider keys**: `anthropic=ent_…` for Claude Code, `openai=` for Codex, any of `anthropic`, `openai` and `xai` for OpenCode, and `xai=` for Grok. CYFR attaches the key as each request leaves, so the program never has it.
+A coding program can ask its model with a key of yours instead of a sign-in. Keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys**, choose the provider and name the credential by its id, `ent_…`: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. Leave the address empty unless you ask that provider through a gateway. CYFR attaches the key as each request leaves, so the program never has it.
 
 A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
@@ -206,7 +206,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **What it wrote as it ended** shows the end of its errors there, unless it keeps a folder. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 

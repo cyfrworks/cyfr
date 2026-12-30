@@ -53,8 +53,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
   };
-  async function answer(under: number, { t, id, op, args, draft, thread, blob }: Json): Promise<void> {
-    if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
+  async function answer(under: number, { t, id, op, args, draft, thread, blob, act }: Json): Promise<void> {
+    if (t === "host") return says({ t: "ret", id, ok: act === "pick" && "pick" in answers ? await answers.pick : { state: "closed" } });
     if (t === "draft") keptDraft = draft;
     if (t === "asset") {
       const why = checkedCall("canvas.asset", { thread, blob });
@@ -684,6 +684,41 @@ test("a message to one's own Aqua alone that did not go never lends its words to
   assert.deepEqual([at.asked("message.send"), stands(), unsent()], [Array(2).fill({ thread: SHARED, body: "what do you make of Bob?", aside: true }), ["and of Eve?", true], []]);
 });
 
+test("a file that is still being read as its person presses Send waits with its own message, and never comes to the next one for everyone", async () => {
+  for (const goes of ["with it", "without it"]) {
+    const read = later<unknown>();
+    const picked = { picked: [{ name: "private.txt", media: "text/plain", size: 2, bytes: new Uint8Array([104, 105]).buffer }] };
+    const at = await opened(1200, { ...inGarden(), pick: read.promise, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+    const { words, type, aside, stands, open } = composer(at);
+    const chosen = () => (at.body.classed("composer")[0] as Page).classed("chosen")[0]?.textContent;
+    await open("Garden");
+    aside(true);
+    type("what do you make of this?");
+    await at.press("Attach files");
+    await at.press("Send");
+    words().dispatch("keydown", { key: "Enter" });
+    await at.turns();
+    assert.deepEqual([at.asked("message.send"), stands(), chosen()], [[], ["what do you make of this?", true], "It waits for the files you choose.Without them"]);
+    if (goes === "with it") {
+      // Also where its person was elsewhere meanwhile.
+      await open("Move the blog");
+      read.resolve(picked);
+      await at.turns();
+      assert.equal(chosen(), "");
+      await open("Garden");
+      assert.equal(chosen(), "private.txt ×");
+    } else await at.press("Without them");
+    await at.press("Send");
+    type("Good morning, everyone.");
+    if (goes === "without it") read.resolve(picked);
+    await at.turns();
+    assert.deepEqual([stands(), chosen()], [["Good morning, everyone.", false], ""], goes);
+    await at.press("Send");
+    const file = { name: "private.txt", media_type: "text/plain", base64: "aGk=" };
+    assert.deepEqual(at.asked("message.send"), [{ thread: SHARED, body: "what do you make of this?", aside: true, ...(goes === "with it" ? { attachments: [file] } : {}) }, { thread: SHARED, body: "Good morning, everyone." }]);
+  }
+});
+
 test("a thread that is opened again before a message was answered shows that it is on its way, and what became of it", async () => {
   for (const goes of [false, true]) {
     const answered = later<unknown>();
@@ -743,6 +778,8 @@ test("whoever sits in a thread no more, wherever they left it, has nothing they 
   type("while seated");
   assert.notEqual(at.draft(), "");
   answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  // Their own threads cannot be read just then: who sits where is another matter.
+  answers["thread.list"] = undefined;
   at.says({ t: "end", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, reason: "revoked" });
   await at.turns();
   assert.deepEqual([stands(), words().disabled, at.draft()], [["", false], true, ""]);
@@ -824,6 +861,36 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   // The two had one already, and it is shown as its person keeps it.
   assert.ok((body.classed("manage")[0] as Page).button("Bring back"));
   assert.doesNotMatch(list.textContent, /usr_/);
+});
+
+test("a list of people that was opened while the home was away is read once it is back, and what was chosen stays", async () => {
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const answers: Record<string, unknown> = { "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false } } };
+  const { body, home, turns, press, asked } = await opened(1200, answers);
+  const folded = (body.classed("threads")[0] as Page).classed("new-thread")[0] as Page & { open: boolean };
+  const opens = async () => {
+    folded.open = true;
+    folded.dispatch("toggle");
+    await turns();
+  };
+  await opens();
+  const [kind, who] = [folded.tagged("select")[0] as Page, folded.tagged("select").find((made) => made.getAttribute("aria-label") === "With whom") as Page];
+  kind.value = "pair";
+  kind.dispatch("change");
+  who.value = bob;
+  who.dispatch("change");
+  home("lost");
+  const held = answers["shared_thread.everyone"];
+  answers["shared_thread.everyone"] = undefined;
+  await opens();
+  assert.equal(who.tagged("option")[0]?.textContent, "This list could not be read.");
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Who there is to choose from could not be read. Have it read again first."]);
+  answers["shared_thread.everyone"] = held;
+  home("live");
+  await turns();
+  await turns();
+  assert.deepEqual([who.tagged("option").map((option) => option.textContent), who.value], [["Choose one", "@bob"], bob]);
 });
 
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
@@ -1109,7 +1176,7 @@ test("what one of the two readings of the list says counts whatever became of th
   answers["thread.list"] = { threads: { threads: [{ id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }] } };
   await press("Try again", list);
   assert.ok(list.button("Move the blog"));
-  assert.deepEqual([missing(), list.tagged("button").some(({ textContent }) => textContent === "Try again")], ["", false]);
+  assert.deepEqual([missing(), list.children.filter((part) => typeof part !== "string" && part.getAttribute("class") === "acts").map(({ textContent }: any) => textContent)], ["", [""]]);
 });
 
 test("a person's own threads are listed though those they share cannot be read", async () => {

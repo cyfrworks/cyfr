@@ -4,6 +4,7 @@
 package locusbackends
 
 import (
+	"maps"
 	"slices"
 	"sort"
 
@@ -20,12 +21,13 @@ const Pool = "backends"
 // /bin/sh with the open's arguments as its own, a terminal told
 // TerminalType unless its environment names TERM and given its size, a
 // kept program's home and cap and whether its sessions share, the program's
-// hosts and, for an open naming packs, the person's packs. Its id and attach are the keeper
+// hosts and, for an open naming packs, the person's packs. One that is apart is
+// given none of env and shares nothing. Its id and attach are the keeper
 // client's to add.
 func Spawn(p Program, o *Open, env map[string]string, place, athanor string) protocol.Request {
 	vars := make(map[string]string, len(env)+1)
-	for name, value := range env {
-		vars[name] = value
+	if !o.Apart {
+		maps.Copy(vars, env)
 	}
 	req := protocol.Request{
 		Place: place,
@@ -42,7 +44,8 @@ func Spawn(p Program, o *Open, env map[string]string, place, athanor string) pro
 		req.Pty = &protocol.PtySize{Rows: &rows, Cols: &cols}
 	}
 	if p.Home == "kept" {
-		req.HomeMode, req.Home, req.Shared = protocol.HomeKept, o.HomeID, p.Shared
+		req.HomeMode, req.Home, req.Shared = protocol.HomeKept, o.HomeID, p.Shared && !o.Apart
+		req.Apart = o.Apart
 		if p.HomeMaxBytes != nil {
 			bound := *p.HomeMaxBytes
 			req.HomeMaxBytes = &bound
