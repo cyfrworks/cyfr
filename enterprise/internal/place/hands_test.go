@@ -601,6 +601,22 @@ func (n *node) stuck(home string) (mends func()) {
 	}
 }
 
+// ended are rows of which something is done, once, after it is asked that a node be trusted no
+// more, and before anything comes of it.
+type ended struct {
+	Rows
+	then func()
+}
+
+func (e *ended) Untrust(node string) error {
+	err := e.Rows.Untrust(node)
+	if then := e.then; then != nil {
+		e.then = nil
+		then()
+	}
+	return err
+}
+
 // A home was placed here by a node that is trusted no more by now, and has gone on to another
 // one. As it comes from there to this very node, in the middle of what is done for the first,
 // it keeps what it opened by: at the first try and at any after it, whether this node is one
@@ -616,10 +632,8 @@ func TestAHomeThatComesWhileANodeIsTrustedNoMoreKeepsItsOwn(t *testing.T) {
 				trust(t, b, k)
 				asks := a.opened(home)
 				asks.is("it is open", asks.place(question{node: k.self}), placed, k)
-				k.ends()
-				rows := new(late)
-				k.wraps = func(is *store.Store) Rows { rows.Store = is; return rows }
-				k.opens()
+				rows := &ended{Rows: k.Rows}
+				k.Rows = rows
 				goes(t, home, a, b)
 				untrusts := func() error {
 					if pool {
@@ -635,13 +649,10 @@ func TestAHomeThatComesWhileANodeIsTrustedNoMoreKeepsItsOwn(t *testing.T) {
 					mends()
 				}
 				ours := ""
-				rows.mu.Lock()
-				// Of the two homes that were placed here this is the first.
-				rows.passes, rows.then = 1, func() {
+				rows.then = func() {
 					goes(t, home, b, k)
 					ours = string(k.locus.Admit(store.Home{ID: home}).Secret)
 				}
-				rows.mu.Unlock()
 				must(t, untrusts())
 				if ours == "" || k.knows(home) != ours {
 					t.Errorf("it is known by %q, and opened by %q", k.knows(home), ours)
