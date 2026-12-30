@@ -72,6 +72,11 @@ func (d *driver) answerWith(id string, l left, e *brainwire.Event) error {
 // `answerWait` and until `stop`, and answers its status, never 0 for one a
 // signal ended.
 func (d *driver) ran(stop <-chan struct{}, words ...string) (int, error) {
+	select {
+	case <-stop:
+		return 0, brainwire.ErrUnanswered
+	default:
+	}
 	p, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), words...))
 	if err != nil {
 		return 0, err
@@ -171,12 +176,15 @@ func (o *oneOff) close() {
 // own. A question of the program's is cancelled, and the request that asked
 // it is then awaited no longer than cleanupWait.
 func (o *oneOff) call(method string, params any) (rpc, error) {
-	deadline := time.After(o.wait)
+	due := time.Now().Add(o.wait)
+	over := time.NewTimer(time.Until(due))
+	defer over.Stop()
 	o.n++
-	if err := o.p.Write(request(o.n, method, params)); err != nil {
-		return rpc{}, errors.New("it ended before it was asked")
+	if err := o.writeBy(due, request(o.n, method, params)); err != nil {
+		return rpc{}, err
 	}
 	asked := false
+	var afterQuestion <-chan time.Time
 	for {
 		select {
 		case line := <-o.p.Lines:
@@ -195,15 +203,23 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 				return m, nil
 			case asksPerson(m.Method) && len(m.ID) > 0:
 				if !asked {
-					asked, deadline = true, time.After(min(o.wait, cleanupWait))
+					asked = true
+					if short := time.Now().Add(cleanupWait); short.Before(due) {
+						due = short
+					}
+					afterQuestion = time.After(time.Until(due))
 				}
-				o.p.WriteUnchecked(cancelledLine(m))
+				if o.writeBy(due, cancelledLine(m)) != nil {
+					return rpc{}, errAsked
+				}
 			default:
 				o.heard(m)
 			}
 		case <-o.p.Done:
 			return rpc{}, errEnded
-		case <-deadline:
+		case <-afterQuestion:
+			return rpc{}, errAsked
+		case <-over.C:
 			if asked {
 				return rpc{}, errAsked
 			}
@@ -212,6 +228,21 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 			return rpc{}, brainwire.ErrUnanswered
 		}
 	}
+}
+
+// writeBy stops a harness that holds a write past the request's bound. A
+// harness that has taken the request can still remove a disposable session
+// when its caller stops waiting for the answer.
+func (o *oneOff) writeBy(due time.Time, line []byte) error {
+	_, inTime := o.p.Bound(due, o.stop)
+	err := o.p.Write(line)
+	if !inTime() {
+		return brainwire.ErrUnanswered
+	}
+	if err != nil {
+		return errors.New("it ended before it was asked")
+	}
+	return nil
 }
 
 // heard takes a line of the program's that answers nothing and asks the
@@ -290,11 +321,9 @@ func readPage(result json.RawMessage, session string) (here bool, next string, e
 	return here, page.Next, nil
 }
 
-// cleanupWait bounds each request of a removal of a session a command made
-// for itself, and removalWait the whole of one by the program's own command:
-// it is removed though the command's time is over or it was stopped. That
-// whole is inside the time a session's close is given (CloseWaitMs); a
-// signed-in Grok Build takes about 6 s of it.
+// cleanupWait bounds each request to remove a disposable session, and
+// removalWait bounds removal by the program's own command. During driver
+// shutdown those requests have only the protocol work portion of the grace.
 const (
 	cleanupWait = 3 * time.Second
 	removalWait = 12 * time.Second
@@ -305,13 +334,30 @@ const (
 // gone: by the profile's own removal, once the program that made it has
 // ended, or by its delete and its listing of that folder.
 func (d *driver) discard(o *oneOff, session, cwd string) bool {
+	bound, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func(stop <-chan struct{}) {
+		select {
+		case <-bound.Done():
+			return
+		case <-stop:
+		}
+		timer := time.NewTimer(brainwire.LeaveBudget)
+		defer timer.Stop()
+		select {
+		case <-bound.Done():
+		case <-timer.C:
+			cancel()
+		}
+	}(o.stop)
+
 	if d.p.removal != nil {
 		o.close()
-		bound, over := context.WithTimeout(context.Background(), removalWait)
+		bound, over := context.WithTimeout(bound, removalWait)
 		defer over()
 		return byCommand(d, bound.Done(), session, true) == left{}
 	}
-	o.stop, o.wait = nil, cleanupWait
+	o.stop, o.wait = bound.Done(), cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
 		return false
 	}

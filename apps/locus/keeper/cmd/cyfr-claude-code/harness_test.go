@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // A tool's result longer than Claude Code takes from one call is cut to
@@ -63,7 +65,7 @@ func TestTheBridgeIsStartedByTheImagesOwnPaths(t *testing.T) {
 	t.Cleanup(func() { nodePath = was })
 	want := []string{"/usr/local/bin/node", "/opt/cyfr/lib/claude-code/bridge.mjs",
 		"/work/.local/share/cyfr/claude-code/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
-		"/work/.local/share/cyfr/claude-code/compiled"}
+		"/work/.local/share/cyfr/claude-code/compiled", strconv.FormatInt(brainwire.HarnessEOFWait.Milliseconds(), 10)}
 	if got := bridgeArgv("/work"); !reflect.DeepEqual(got, want) || stubBinary != "/opt/cyfr/bin/cyfr-stub" {
 		t.Fatalf("the bridge is started as %q, its stub %q", got, stubBinary)
 	}

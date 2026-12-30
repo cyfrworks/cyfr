@@ -31,6 +31,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/drivers"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
 // driverMainEnv runs the test binary as the driver it names.
@@ -1213,6 +1214,7 @@ func TestAStopCancelsBeforeTheTerminate(t *testing.T) {
 // its bound, and is not asked to close the session.
 func TestAStopWaitsForACancelledTurnNoLongerThanItsBound(t *testing.T) {
 	t.Setenv("FAKE_DEAF_CANCEL", "1")
+	t.Setenv("FAKE_HOLD", "1")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv(fakeEnv, "1")
@@ -1220,11 +1222,15 @@ func TestAStopWaitsForACancelledTurnNoLongerThanItsBound(t *testing.T) {
 	startFresh(s, map[string]any{})
 	postText(s, "stp_slow", "trn_1", "slow")
 	s.expect("text")
+	began := time.Now()
 	if status := s.end(); status != 0 {
 		t.Fatalf("the driver ends with 0: %d", status)
 	}
-	if log, _ := os.ReadFile(filepath.Join(home, "fake-acp.log")); !strings.HasSuffix(string(log), "\ncancel\n") {
-		t.Fatalf("the cancel is the last asked: %q", log)
+	if took := time.Since(began); took >= time.Duration(lb.StopGraceMs)*time.Millisecond {
+		t.Fatalf("the driver took %v to close", took)
+	}
+	if log, _ := os.ReadFile(filepath.Join(home, "fake-acp.log")); !strings.HasSuffix(string(log), "\ncancel\nterm\n") {
+		t.Fatalf("the turn is cancelled before TERM without waiting for session/close: %q", log)
 	}
 }
 

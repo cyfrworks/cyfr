@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
 // A harness that goes on after its input closes, as Claude Code 2.1.323
@@ -27,8 +29,8 @@ func TestAHarnessThatGoesOnAfterItsInputIsAskedToEndBeforeItIsKilled(t *testing.
 	if p.Status != 7 {
 		t.Fatalf("the harness ended by its own exit on TERM, not killed: status %d", p.Status)
 	}
-	if took := time.Since(started); took < termAfter || took >= closeWait {
-		t.Fatalf("it was asked to end after %v, and not killed at the %v bound: took %v", termAfter, closeWait, took)
+	if took := time.Since(started); took < HarnessEOFWait || took >= closeWait {
+		t.Fatalf("it was asked to end after %v, and not killed at the %v bound: took %v", HarnessEOFWait, closeWait, took)
 	}
 }
 
@@ -42,6 +44,30 @@ func TestAHarnessThatEndsWithItsInputIsNotSignalled(t *testing.T) {
 	<-p.Done
 	if p.Status != 3 {
 		t.Fatalf("the harness ended by itself: status %d", p.Status)
+	}
+}
+
+func TestAStubbornHarnessIsReapedWithinTheKeepersGrace(t *testing.T) {
+	p, err := spawn([]string{"/bin/sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done"}, nil, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Stop)
+	select {
+	case <-p.Lines:
+	case <-time.After(time.Second):
+		t.Fatal("the harness did not start")
+	}
+
+	began := time.Now()
+	p.Stop()
+	if took, grace := time.Since(began), time.Duration(lb.StopGraceMs)*time.Millisecond; took >= grace {
+		t.Fatalf("the harness took %v to reap with %v of keeper grace", took, grace)
+	}
+	select {
+	case <-p.Done:
+	default:
+		t.Fatal("the harness outlived the close")
 	}
 }
 

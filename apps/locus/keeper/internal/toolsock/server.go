@@ -154,8 +154,10 @@ func (s *Server) Close() {
 	s.closed = true
 	close(s.quit)
 	_ = s.l.Close()
+	deadline := time.Now().Add(brainwire.LeaveBudget / 8)
 	for _, conn := range s.held {
-		_ = reply(conn, Result{Text: closedSentence, IsError: true})
+		_ = conn.SetWriteDeadline(deadline)
+		_ = WriteAnswer(conn, Result{Text: closedSentence, IsError: true})
 	}
 }
 

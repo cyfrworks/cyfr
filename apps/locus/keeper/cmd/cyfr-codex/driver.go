@@ -682,7 +682,7 @@ func (d *driver) Ended() error {
 
 // leaveWait bounds the driver's leaving of its thread before the harness is
 // closed, inside the grace the box gives a closed session.
-const leaveWait = time.Second
+const leaveWait = brainwire.LeaveBudget
 
 // Close closes the harness, if one runs: the thread is Codex's to keep in
 // its folder, and the next start resumes it. The driver leaves it in
@@ -691,8 +691,6 @@ const leaveWait = time.Second
 func (d *driver) Close() {
 	if d.aside != nil {
 		close(d.aside.stop)
-		<-d.aside.ended
-		d.aside = nil
 	}
 	if d.h != nil && d.session != "" {
 		d.leave()
@@ -701,6 +699,10 @@ func (d *driver) Close() {
 	if d.h != nil {
 		d.h.Stop()
 		d.h = nil
+	}
+	if d.aside != nil {
+		<-d.aside.ended
+		d.aside = nil
 	}
 	d.waiting = nil
 	d.session = ""

@@ -7,6 +7,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -46,9 +47,8 @@ const (
 	// own models and modes, and tells of them after, as ACP's
 	// `config_option_update` (OpenCode, on a slow start).
 	offerWait = 10 * time.Second
-	// leaveWait bounds each step of the way out of a session at a close: the
-	// turn's cancelling, then the session's own close.
-	leaveWait = 2 * time.Second
+	// leaveWait bounds the work before closing the harness's input.
+	leaveWait = brainwire.LeaveBudget
 	// doneWait is how long a prompt whose answer reads as whole is given to go
 	// on, where the program answers it only once what the prompt left running
 	// has ended (profile.soFar).
@@ -1234,7 +1234,7 @@ func (d *driver) Close() {
 // leave ends the native turn under way and lets go of the session: the turn
 // is cancelled, with the questions it asked, and its prompts' answers
 // awaited, then the session is closed where the program closes one, each
-// within leaveWait. One writer writes every line in its order, however
+// within one leaveWait. One writer writes every line in its order, however
 // many, so no question's answer is overtaken by the close, nor lost to the
 // program's end: a program that reads nothing holds the writer, never the
 // bounds.
@@ -1242,13 +1242,15 @@ func (d *driver) leave() {
 	if d.session == "" || d.signedOut {
 		return
 	}
+	wait, cancel := context.WithTimeout(context.Background(), d.leaveWait)
+	defer cancel()
 	lines, written := &outbox{ready: make(chan struct{}, 1)}, make(chan struct{})
 	go lines.write(d.h, written)
 	defer func() {
 		lines.close()
 		select {
 		case <-written:
-		case <-time.After(d.leaveWait):
+		case <-wait.Done():
 		}
 	}()
 	if len(d.prompts) > 0 {
@@ -1263,7 +1265,7 @@ func (d *driver) leave() {
 			lines.put(cancelledLine(rpc{ID: q.id, Method: q.method}))
 		}
 		d.questions = nil
-		if !d.awaited(lines, func(key string) bool {
+		if !d.awaited(wait.Done(), lines, func(key string) bool {
 			delete(d.prompts, key)
 			return len(d.prompts) == 0
 		}) {
@@ -1274,16 +1276,15 @@ func (d *driver) leave() {
 		d.requests++
 		last := strconv.Itoa(d.requests)
 		lines.put(request(d.requests, "session/close", map[string]any{"sessionId": d.session}))
-		d.awaited(lines, func(key string) bool { return key == last })
+		d.awaited(wait.Done(), lines, func(key string) bool { return key == last })
 	}
 }
 
 // awaited reads what the program writes until `done` takes an answer of its
 // as the last awaited, and says so; it says no once the program ends or
-// leaveWait passes. A question it asks meanwhile is cancelled as the turn
-// is.
-func (d *driver) awaited(lines *outbox, done func(key string) bool) bool {
-	deadline := time.After(d.leaveWait)
+// the close's deadline passes. A question it asks meanwhile is cancelled
+// with the turn.
+func (d *driver) awaited(over <-chan struct{}, lines *outbox, done func(key string) bool) bool {
 	for {
 		select {
 		case line := <-d.h.Lines:
@@ -1299,7 +1300,7 @@ func (d *driver) awaited(lines *outbox, done func(key string) bool) bool {
 			}
 		case <-d.h.Done:
 			return false
-		case <-deadline:
+		case <-over:
 			return false
 		}
 	}

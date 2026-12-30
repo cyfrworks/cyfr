@@ -12,18 +12,23 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
 const (
 	// MaxHarnessLineBytes bounds one line of a harness's output: a tool's
 	// result in a line, the largest either harness writes, and room beyond.
 	MaxHarnessLineBytes = 64 << 20
-	// closeWait bounds the harness's own end after its input closes, before
-	// it is killed.
-	closeWait = 5 * time.Second
-	// termAfter is how long the harness is given to end by itself after
-	// its input closes before it is asked to, with a TERM to its group.
-	termAfter = 2 * time.Second
+	// CloseBudget leaves time for reaping the harness and returning from
+	// the driver before the keeper's grace expires.
+	CloseBudget = time.Duration(lb.StopGraceMs)*time.Millisecond - 200*time.Millisecond
+	// LeaveBudget bounds the protocol work before the harness's input closes.
+	LeaveBudget = CloseBudget / 3
+	closeWait   = CloseBudget - LeaveBudget
+	// HarnessEOFWait is the time a harness has to end on EOF before Stop
+	// sends TERM. A harness that does its own shutdown uses the same bound.
+	HarnessEOFWait = closeWait * 3 / 4
 )
 
 // Process is one running harness process. Each line of its output arrives
@@ -160,13 +165,11 @@ func (p *Process) WriteBy(due time.Time, line []byte) (inTime bool, err error) {
 
 // Stop closes the harness's input and waits for its end, then ends its
 // process group, so a server it started ends with it. A harness still
-// running termAfter later is asked to end, a TERM to its group (Claude Code
-// 2.1.323 and Codex 0.169.0 each ended within a second of one, measured),
-// and one still running at closeWait is killed. Stop returns only once the
-// harness has ended, whichever way.
+// running after HarnessEOFWait receives TERM, and one still running at
+// closeWait is killed. Stop returns once the harness has ended.
 func (p *Process) Stop() {
 	pgid := p.cmd.Process.Pid
-	term := time.After(termAfter)
+	term := time.After(HarnessEOFWait)
 	deadline := time.After(closeWait)
 	_ = p.stdin.Close()
 	for {

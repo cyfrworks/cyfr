@@ -11,6 +11,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -34,9 +35,10 @@ var (
 
 // bridgeArgv starts the bridge on the SDK in the row's folder `home`, where
 // the program's install and its update put it, with the folder of its compiled
-// code beside it, which goes with it when an update replaces it.
+// code beside it and the time for the bridge to close after EOF.
 func bridgeArgv(home string) []string {
-	return []string{nodePath, bridgePath, sdk.Path(home, "sdk.mjs"), filepath.Join(home, sdk.Dir, "compiled")}
+	return []string{nodePath, bridgePath, sdk.Path(home, "sdk.mjs"), filepath.Join(home, sdk.Dir, "compiled"),
+		strconv.FormatInt(brainwire.HarnessEOFWait.Milliseconds(), 10)}
 }
 
 // job is one line to the bridge.

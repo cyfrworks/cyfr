@@ -3,7 +3,7 @@
 //
 // The driver's hands on Anthropic's TypeScript Agent SDK: it makes the calls
 // the driver asks for and hands back what they answer, deciding nothing
-// (driver.go does). `node bridge.mjs SDK CACHE`, SDK the absolute path
+// (driver.go does). `node bridge.mjs SDK CACHE CLOSE_MS`, SDK the absolute path
 // of the pinned SDK's module and CACHE a folder beside it, does one job, its
 // first line on standard input, and ends. One JSON object a line, each way:
 //
@@ -51,12 +51,17 @@ const sdk = await import(pathToFileURL(process.argv[2]).href);
 // minutes, nor gives it up. TOOL_WAIT_MS is the longest a timer takes.
 process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = '0';
 const TOOL_WAIT_MS = 2 ** 31 - 1;
-// How long an interrupted turn is given to end, and Claude Code to end once
-// its input has: a query closed under it kills it, and with it a renewal of
-// its sign-in under way.
-const INTERRUPT_MS = 1500;
-const END_MS = 3000;
-const within = (ms, done) => Promise.race([done, new Promise((resolve) => setTimeout(resolve, ms))]);
+// The driver gives the interrupt and the query's end one deadline after EOF.
+// Closing the query early can interrupt a sign-in renewal.
+const CLOSE_MS = Number(process.argv[4]);
+async function within(ms, done) {
+  let timer;
+  try {
+    await Promise.race([done, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const dir = process.cwd();
 const say = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -125,9 +130,9 @@ const PROBE = {
 
 // Ends a query's input and waits for Claude Code to end by itself, which
 // `ended` says it did.
-async function end(query, posts, ended) {
+async function end(query, posts, ended, deadline = performance.now() + CLOSE_MS) {
   posts.end();
-  await within(END_MS, ended);
+  await within(Math.max(0, deadline - performance.now()), ended);
   query.close();
 }
 
@@ -292,14 +297,15 @@ async function start(job, commands) {
     }
   }
   closing = true;
+  const deadline = performance.now() + CLOSE_MS;
   if (busy) {
     interrupt();
     const settled = async () => {
       while (busy) await new Promise((resolve) => setTimeout(resolve, 20));
     };
-    await within(INTERRUPT_MS, Promise.race([settled(), ended]));
+    await within(CLOSE_MS / 3, Promise.race([settled(), ended]));
   }
-  await end(query, posts, ended);
+  await end(query, posts, ended, deadline);
 }
 
 // CYFR's server under the name the driver chose beside the person's own, and,
@@ -321,8 +327,7 @@ async function bind(query, { name, command, args, allow }) {
   }
 }
 
-// The driver's TERM comes two seconds after its input closed: what still runs
-// is closed, and this process ends once it has.
+// The driver's TERM closes a query that is still running.
 process.on('SIGTERM', () => running?.close());
 
 async function* commandsOf(lines) {

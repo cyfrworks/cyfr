@@ -872,9 +872,11 @@ func (d *driver) Close() {
 	close(d.closed)
 	if d.aside != nil {
 		close(d.aside.stop)
-		<-d.aside.ended
 	}
 	d.stop()
+	if d.aside != nil {
+		<-d.aside.ended
+	}
 }
 
 // ownName is a tool's name, at most 128 bytes of it.
