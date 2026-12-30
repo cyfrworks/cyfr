@@ -294,7 +294,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     picture: (node) => {
       const of = showing.get(node);
       const held = pictureOf(node);
-      return of !== undefined && held?.bitmap && { of, image: held.bitmap };
+      return of !== undefined && held?.bitmap ? { of, image: held.bitmap } : undefined;
     },
     opened: () => {
       // Whoever looks at the board sees this screen's person at what they opened.
@@ -582,35 +582,6 @@ export function canvasView(options: CanvasOptions): CanvasView {
         if (assetInterrupted(error)) held.retry = true;
         viewports.ledger.release(holder(key));
         refuse(key, held, "its picture could not be read.");
-      } finally {
-        delete held.pending;
-      }
-    })();
-  }
-
-  /** Nothing is drawn of it, and why is said in its place. */
-    const refuse = (why: string) => {
-      if (pictures.get(of.node) !== held) return;
-      held.why = why;
-      old.add(of.node);
-      sync();
-    };
-    void (async () => {
-      try {
-        const { bytes } = await port.asset(thread, asset.blob, pending.signal);
-        if (pending.signal.aborted) return;
-        const read = checked(() => readPicture(new Uint8Array(bytes), budgetOf(options.posture()), 16));
-        if ("refused" in read) return refuse(read.refused);
-        const { media, width, height, shrink } = read.ok;
-        const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: Math.ceil(width / shrink), resizeHeight: Math.ceil(height / shrink), resizeQuality: "high" } : {};
-        const bitmap = await (options.bitmap ?? createImageBitmap)(new Blob([bytes], { type: `image/${media}` }), sized);
-        if (pictures.get(of.node) !== held) return bitmap.close();
-        held.bitmap = bitmap;
-        repaint();
-        world.changed();
-      } catch (error) {
-        if (assetInterrupted(error)) held.retry = true;
-        refuse("its picture could not be read.");
       } finally {
         delete held.pending;
       }

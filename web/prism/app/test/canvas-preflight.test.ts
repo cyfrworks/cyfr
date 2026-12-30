@@ -488,12 +488,13 @@ test("the ledger gives back what was taken for something that was never made, an
   const ledger = new Ledger(DESK.ledger_bytes);
   const released: string[] = [];
   const MiB = 1024 * 1024;
-  assert.ok(ledger.reserve("yard", 200 * MiB, () => {}) && ledger.reserve("hall", 150 * MiB, () => {}) && ledger.reserve("lab", 100 * MiB, () => {}));
+  const release = (scene: string) => () => void released.push(scene);
+  assert.ok(ledger.reserve("yard", 200 * MiB, release("yard")) && ledger.reserve("hall", 150 * MiB, release("hall")) && ledger.reserve("lab", 100 * MiB, release("lab")));
   ledger.free("lab", 40 * MiB);
   ledger.free("lab", 999 * MiB);
   assert.deepEqual([ledger.of("lab"), ledger.total], [0, 350 * MiB]);
   ledger.viewed("yard");
   // In a hand it holds 192 MiB: the scene looked at longest ago goes, and then the next, until what is left fits.
-  ledger.shrink(HAND.ledger_bytes, (scene) => void released.push(scene));
+  ledger.shrink(HAND.ledger_bytes);
   assert.deepEqual([ledger.limit, released, ledger.total], [192 * MiB, ["hall", "lab", "yard"], 0]);
 });

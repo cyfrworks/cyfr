@@ -749,9 +749,8 @@ test("a disconnected image is read and decoded again when the same canvas recove
 test("every node that shows one file draws one picture of it, counted once, and it is let go of when none of them is near", async () => {
   const closed: number[] = [];
   let decoded = 0;
-  const bitmap = async () => ({ close: () => void closed.push(decoded) }) as ImageBitmap;
   const wall = Array.from({ length: 12 }, (_, nth) => view(`pic${nth}`, { image: { asset: "photo", says: `Yard ${nth}` } }, at(40 + nth * 60, 40, 50, 50)));
-  const { made, home, node } = await canvas(wall, { assets: [picture(1024, 512)], files: { [BLOB]: png(1024, 512).buffer as ArrayBuffer }, bitmap: (...given) => (decoded++, bitmap(...given)) });
+  const { made, home, node } = await canvas(wall, { assets: [picture(1024, 512)], files: { [BLOB]: png(1024, 512).buffer as ArrayBuffer }, bitmap: async () => (decoded++, { close: () => void closed.push(decoded) }) as ImageBitmap });
   await settle(8);
   const { ledger } = made.viewports;
   assert.deepEqual([home.asked("asset").length, decoded, ledger.total, ledger.of(`picture ${BLOB}@desk`)], [1, 1, 1024 * 512 * 4, 1024 * 512 * 4]);
@@ -782,14 +781,15 @@ test("a picture of the board gives way to what is looked at after it, and says s
   await settle(8);
   const { ledger } = made.viewports;
   // A scene that needs the room takes it: the picture is closed, counted no more, and says why it is not drawn.
-  assert.equal(ledger.reserve("yard", ledger.limit, () => {}), true);
+  const before = closed.length;
+  assert.deepEqual([ledger.of(`picture ${BLOB}@desk`), ledger.reserve("yard", ledger.limit, () => {})], [1024 * 512 * 4, true]);
   await settle(8);
-  assert.deepEqual([closed.length, ledger.of(`picture ${BLOB}@desk`), words(node("near"), "cv-placeholder")], [1, 0, ["Near is not drawn: its picture was let go of to make room for what is looked at now."]]);
+  assert.deepEqual([closed.length - before, ledger.of(`picture ${BLOB}@desk`), words(node("near"), "cv-placeholder")], [1, 0, ["Near is not drawn: its picture was let go of to make room for what is looked at now."]]);
 });
 
 test("a chart and a scene's last picture are drawn no larger than their longest side, however large their node is", async () => {
-  const chart = (id: string, w: number, h: number, y: number) => view(id, { chart: { title: "Sales", series: [{ label: "A", values: [1, 2] }] } }, at(40, y, w, h));
-  const { node, frame } = await canvas([...yard(), chart("small", 480, 320, 460), chart("vast", 20_000, 20_000, 800)], { assets: [model()], files: { [BLOB]: plate() } });
+  const chart = (id: string, w: number, h: number, y: number) => view(id, { chart: { title: "Sales", series: [{ key: "a", label: "A", values: [1, 2] }] } }, at(40, y, w, h));
+  const { node, frame, made } = await canvas([...yard(), chart("small", 480, 320, 460), chart("vast", 20_000, 20_000, 800)], { assets: [model()], files: { [BLOB]: plate() } });
   await settle(8);
   const sized = (of: Page | undefined) => [(of as Page & { width: number }).width, (of as Page & { height: number }).height];
   assert.deepEqual([sized(node("small").tagged("canvas")[0]), sized(node("vast").tagged("canvas")[0])], [[896, 448], [2048, 2041]]);
@@ -799,6 +799,7 @@ test("a chart and a scene's last picture are drawn no larger than their longest 
   frame();
   assert.deepEqual(sized(node("yard").classed("cv-poster")[0]), [2048, 1024]);
   slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  made.viewports.moved();
   frame();
   assert.deepEqual(sized(node("yard").classed("cv-poster")[0]), [640, 400]);
 });
@@ -1382,7 +1383,8 @@ test("what was decoded for a desk is let go of when the screen comes to be held 
   const nodes = [photo, view("yard", { scene: {} }, at(40, 560, 300, 30)), box(1)];
   const { made, held, drawing } = await canvas(nodes, { assets: [picture(4096, 2048), wide], files: { [BLOB]: png(4096, 2048).buffer as ArrayBuffer, [wide.blob]: png(4096, 2048).buffer as ArrayBuffer }, bitmap });
   await settle(8);
-  const charge = (shrink: number) => Math.ceil(((4096 / shrink) * (2048 / shrink) * 16) / 3) + 12 * 96 + 64;
+  // What the scene has on the graphics card, and with it the picture of the board as it is decoded.
+  const charge = (shrink: number) => Math.ceil(((4096 / shrink) * (2048 / shrink) * 16) / 3) + 12 * 96 + 64 + (4096 / shrink) * (2048 / shrink) * 4;
   assert.deepEqual([sizes, drawing.did.filter(([what]) => what === "picture"), made.viewports.ledger.total], [[{}], [["picture", 4096, 2048, 1]], charge(1)]);
   held.as = "hand";
   made.resize();
