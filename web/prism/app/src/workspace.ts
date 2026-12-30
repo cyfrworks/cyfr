@@ -22,13 +22,15 @@ import { settings } from "./settings.ts";
 import { why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 
-/** Where the form is that each call is sent from which a home may refuse once it was signed for. */
-const FORMS: Record<string, Place> = {
-  "program.create": { page: "automation" },
-  "program.update": { page: "automation" },
-  "webhook.create": { page: "automation" },
-  "toolserver.create": { page: "settings", section: "servers" },
-  "toolserver.update": { page: "settings", section: "servers" },
+const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
+const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
+/** Where the form is that each call is sent from which a home may refuse once it was signed for, and what that page is called. */
+const FORMS: Record<string, [place: Place, called: string]> = {
+  "program.create": AUTOMATION,
+  "program.update": AUTOMATION,
+  "webhook.create": AUTOMATION,
+  "toolserver.create": SERVERS,
+  "toolserver.update": SERVERS,
 };
 const PAGES: [label: string, picture: SymbolName, place: Place][] = [
   ["Threads", "threads", { page: "thread" }],
@@ -58,14 +60,21 @@ export function workspace(transport: Transport): void {
   let threadHere: string | undefined;
   /** The call that was handed back, until its person opens it again or lets it go on the page of its form. */
   let handed: Handed | undefined;
+  /** The session it is, by its epoch: a home that began again in it is the same. */
+  let session: number | undefined;
+  /** The page that is shown, and whether its person typed or chose anything there. */
+  let at: Place | undefined;
+  let isTyped = false;
   const kernel = new Kernel(transport, {
     home(home, { draft, page, refused, restarted }) {
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
-      if (restarted && handed) {
-        if (first === FORMS[handed.op]) first = { page: "thread" };
+      if (handed && home.epoch !== session) {
+        if (first === FORMS[handed.op]?.[0]) first = { page: "thread" };
         handed = undefined;
+        shown?.handed?.();
       }
+      session = home.epoch;
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -85,12 +94,17 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = was;
-      // A call that is handed back goes to the page of the form it was sent from: its person is taken there, and the page says at its top that it was not made.
+      // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
       handed = refused;
-      if (people.me) go(from, true);
-      else first = from;
+      const [place, called] = from;
+      if (!people.me) first = place;
+      else if (!isAt(place) && !isTyped) go(place, true);
+      else {
+        shown?.handed?.();
+        if (!isAt(place)) trouble.textContent = `Your change was not made. It is kept at the top of ${called}.`;
+      }
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
@@ -102,6 +116,7 @@ export function workspace(transport: Transport): void {
   const drafts = new Drafts(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
+  for (const typed of ["input", "change"]) main.addEventListener(typed, () => void (isTyped = true));
   const people = new People(kernel);
   const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
   const ground: Ground = {
@@ -151,6 +166,7 @@ export function workspace(transport: Transport): void {
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
     kernel.page(place.page);
+    [at, isTyped] = [place, false];
     shown = view(place);
     main.replaceChildren(shown.element);
     // What the page that was left said of anyone is let go of, with the page.
@@ -159,6 +175,12 @@ export function workspace(transport: Transport): void {
     threads.show(place);
     main.scrollTop = 0;
     if (focus) main.focus({ preventScroll: true });
+  }
+
+  /** Whether the page of the forms at `place` is the one that is shown. */
+  function isAt(place: Place): boolean {
+    if (at?.page === "settings") return place.page === "settings" && at.section === place.section;
+    return at?.page === "automation" && at.run === undefined && place.page === "automation";
   }
 
   function view(place: Place): View {

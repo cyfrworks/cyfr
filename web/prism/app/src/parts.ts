@@ -256,6 +256,10 @@ export class Page implements View {
   readonly #body = el("div", { class: "body" });
   /** Where the page says, before anything else of its own, that a change was signed for and not made. */
   readonly #handed = el("div", { class: "handed", role: "status", hidden: "" });
+  /** What looks whether a call was handed back, for each this page says it of. */
+  readonly #hands: (() => void)[] = [];
+  /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
+  readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
   readonly #feedback = el("p", { class: "feedback", role: "status" });
 
@@ -316,20 +320,43 @@ export class Page implements View {
   }
 
   /**
-   * Says at the very top of the page that the change to `what` its person signed for was not made, and `why`. It opens
-   * nothing by itself and moves nothing: `open` is what "Open it again" does, and resolves to why it could not just now,
-   * which is said here, or to nothing once the form stands open. Then, and where its person lets it go, it is `taken`.
+   * Says at the very top of the page that a call of `op` its person signed for was not made, and why, as the page opens
+   * or while it is open. `what` is what the call was to change. It opens nothing by itself and moves nothing: `opens` is
+   * what "Open it again" does, and resolves to why it could not just now, which is said here, or to nothing once the form
+   * stands open. Then, and where its person lets it go, it is taken. What it reads may come once nobody waits for it any
+   * more: from then on it `isWanted` no longer, and `opens` leaves the page as it is.
    */
-  handed(what: string, why: string, open: () => Promise<string | undefined>, taken: () => void): void {
+  hands<Name extends Operation>(op: Name, what: (args: Args<Name>) => string, opens: (args: Args<Name>, isWanted: () => boolean) => Promise<string | undefined>): void {
+    const looks = (): void => {
+      const back = this.ground.handed(op);
+      if (back) this.#tells(what(back.args), back.why, (isWanted) => opens(back.args, isWanted), back.taken);
+    };
+    this.#hands.push(looks);
+    looks();
+  }
+  handed(): void {
+    this.#unsays();
+    for (const looks of this.#hands) looks();
+  }
+  /** Takes the line away, and ends an opening that goes on. */
+  #unsays(): void {
+    this.#opening();
+    this.#handed.replaceChildren();
+    this.#handed.hidden = true;
+  }
+  #tells(what: string, why: string, open: (isWanted: () => boolean) => Promise<string | undefined>, taken: () => void): void {
     const said = el("p", {});
     const ends = (): void => {
-      this.#handed.replaceChildren();
-      this.#handed.hidden = true;
+      this.#unsays();
       taken();
     };
     const again = button("Open it again", async () => {
       said.textContent = "";
-      const unopened = await open().catch((error: unknown) => failure(error, "It could not be read just now."));
+      const isMine = this.#opening();
+      // Whoever left the page finds the line there as they come back.
+      const isWanted = () => isMine() && this.element.isConnected;
+      const unopened = await open(isWanted).catch((error: unknown) => failure(error, "It could not be read just now."));
+      if (!isWanted()) return;
       if (unopened === undefined) ends();
       else said.textContent = unopened;
     });

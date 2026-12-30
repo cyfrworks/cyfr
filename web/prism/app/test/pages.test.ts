@@ -1442,6 +1442,37 @@ test("what was handed back takes the place of no form that stands open: one that
   view.end?.();
 });
 
+test("what is typed to try a tool is typed in a form that stands open too: what was handed back takes its place only once it is closed", async () => {
+  const args = { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } } };
+  const { ground: on, kernel } = await ground({
+    "toolserver.list": ({ server, tool }: Json) =>
+      tool
+        ? { tool: { declared: fixtureDigest(2), input_schema: { type: "object" } } }
+        : server
+          ? { tools: { state: "connected", count: 1, tools: [{ tool: "find" }] } }
+          : { servers: { servers: [{ server: "search", reached: { url: MCP }, state: "connected", tools: 1, revision: 3 }] } },
+    "toolserver.inspect": { server: { server: "search", revision: 3, at: { url: { url: MCP } } } },
+  }, { op: "toolserver.update", args });
+  const view = settings(on, "servers");
+  const made = await shown(view);
+  for (const press of ["Its tools", "Try it"]) {
+    made.button(press).click();
+    for (let turn = 0; turn < 8; turn++) await settle();
+  }
+  const typed = made.tagged("textarea")[0] as Page;
+  typed.value = '{"query":"my draft"}';
+  typed.dispatch("input");
+  await opensAgain(made);
+  assert.deepEqual([typed.isConnected, typed.value, form(made, "Change search"), kernel.asked("toolserver.call")], [true, '{"query":"my draft"}', undefined, []]);
+  assert.match(handed(made)?.textContent ?? "", /find is open to try, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  // Closed, it is in nobody's way.
+  const tries = made.tagged("details").find((one) => one.tagged("textarea").includes(typed)) as Page;
+  tries.removeAttribute("open");
+  await opensAgain(made);
+  assert.deepEqual([form(made, "Change search")?.getAttribute("open"), handed(made)], ["", undefined]);
+  view.end?.();
+});
+
 /** A home with a reagent whose function takes a webhook's delivery, as `is` says it stands. */
 const hooked = (is: () => { digest: string; params?: readonly string[]; unread?: boolean }) => ({
   "webhook.create": { created: { path: "/h", webhook: "std" } },
@@ -1479,6 +1510,44 @@ test("a webhook that was handed back is filled in only while its function is the
     view.end?.();
   }
 });
+
+for (const [op, title, reads, args, answer, opens] of [
+  ["toolserver.update", "Change search", "toolserver.inspect", { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } } }, { server: { server: "search", revision: 3, at: { url: { url: MCP } } } }, (on: Ground) => settings(on, "servers")],
+  ["program.update", "Change shell", "program.inspect", { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } }, { program: { program: "shell", way: "terminal", revision: 3, command: "sh", keys: [], environment: [], folder: { scratch: {} } } }, automation],
+  ["webhook.create", "New webhook", "thread.list", { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, HELD["thread.list"], automation],
+] as const) {
+  test(`letting go of a call of ${op}, or leaving its page, ends an opening that still reads: nothing opens after, and only whoever left finds it there again`, async () => {
+    for (const leaves of [false, true]) {
+      const { ground: on, kernel } = await ground({ ...HELD, "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [] } } }, { op, args });
+      const view = opens(on);
+      const made = await shown(view);
+      let answers: (is: Json) => void = () => {};
+      const late = new Promise<Json>((resolve) => (answers = resolve));
+      kernel.answers[reads] = () => late;
+      await opensAgain(made);
+      const line = handed(made);
+      if (leaves) {
+        view.end?.();
+        made.remove();
+      } else line?.button("Let it go").click();
+      answers(answer);
+      for (let turn = 0; turn < 12; turn++) await settle();
+      // The form for a new webhook is there, and closed. What changes a thing is not there at all.
+      assert.equal(form(made, title)?.getAttribute("open") ?? null, null);
+      assert.deepEqual([made.tagged("input").some(({ value }) => ["Pushes", "bash -l", "https://other.example/mcp"].includes(value)), kernel.asked(op)], [false, []]);
+      const again = opens(on);
+      const back = await shown(again);
+      assert.equal(handed(back) !== undefined, leaves);
+      // Asked again there, it opens as it was sent.
+      if (leaves) {
+        await opensAgain(back);
+        assert.deepEqual([form(back, title)?.getAttribute("open"), handed(back)], ["", undefined]);
+      }
+      again.end?.();
+      back.remove();
+    }
+  });
+}
 
 test("a webhook that was handed back is not opened while what it chooses from cannot be read, and what its function is given is sent only as it stands in the form", async () => {
   // The signing secrets cannot be read: the form would show a choice by no name.

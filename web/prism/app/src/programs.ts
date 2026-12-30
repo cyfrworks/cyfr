@@ -430,7 +430,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
    * program at the revision it was sent for, and every credential it names still the very same. Anywhere else the form
    * opens on what is there now, and what was sent stands above it as text. Resolves to why it was not opened.
    */
-  async function reopens(sent: Written & { program: string; seen?: number }): Promise<string | undefined> {
+  async function reopens(sent: Written & { program: string; seen?: number }, isWanted: () => boolean): Promise<string | undefined> {
     const { program, seen, ...filled } = sent;
     const names = [...(filled.environment ?? []).flatMap(({ is }) => ("credential" in is ? [is.credential.entry] : [])), ...(filled.keys ?? []).map(({ entry }) => entry)];
     const isMine = chosen();
@@ -438,6 +438,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       listed(ground),
       seen === undefined ? undefined : kernel.call("program.inspect", { program }).catch((error: unknown) => (error instanceof Refused && error.refusal.class === "not_found" ? undefined : Promise.reject(error))),
     ]);
+    if (!isWanted()) return undefined;
     // Whatever was opened or typed while that was read stays as it is.
     const open = unleft();
     if (open) return open;
@@ -461,10 +462,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     page.again(adding, isAsSent ? undefined : { why: seen === undefined ? "A credential you gave it is not the same any more." : `${program} is gone, so this is the form for a new program.`, was: sentOf(filled, called, program) });
     return undefined;
   }
-  for (const op of ["program.create", "program.update"] as const) {
-    const back = ground.handed(op);
-    if (back) page.handed(back.args.program, back.why, () => reopens(back.args), back.taken);
-  }
+  for (const op of ["program.create", "program.update"] as const) page.hands(op, ({ program }) => program, reopens);
 
   async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
     const isMine = turn();

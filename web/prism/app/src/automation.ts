@@ -212,7 +212,7 @@ export function automation(ground: Ground): View {
    * is still the very same. Anywhere else the form opens empty, and what was sent stands above it as text. Resolves to why
    * it was not opened.
    */
-  async function reopens(sent: WebhookCreateArgs): Promise<string | undefined> {
+  async function reopens(sent: WebhookCreateArgs, isWanted: () => boolean): Promise<string | undefined> {
     const { starts } = sent;
     const [all, own, looked] = await Promise.all([
       listed(ground),
@@ -223,6 +223,7 @@ export function automation(ground: Ground): View {
       secrets.again(),
       "thread" in starts ? threads.again() : undefined,
     ]);
+    if (!isWanted()) return undefined;
     if (secrets.state !== "whole" || ("thread" in starts && threads.state !== "whole")) return "What there is to choose from could not be read just now.";
     // What was typed while that was read stays as it is.
     if (webhook.hasAttribute("open")) return "New webhook is open, and what you filled in there is still there. Send or close it, and then open this again.";
@@ -242,8 +243,7 @@ export function automation(ground: Ground): View {
     page.again(webhook, isAsSent ? undefined : { why: secret === undefined ? "Its signing secret is not the same any more." : "thread" in starts ? "Its thread is not there any more." : `${starts.reagent.entry} is another by now than when you sent this.`, was });
     return undefined;
   }
-  const unmade = ground.handed("webhook.create");
-  if (unmade) page.handed(unmade.args.title, unmade.why, () => reopens(unmade.args), unmade.taken);
+  page.hands("webhook.create", ({ title }) => title, reopens);
 
   schedule.classList.add("primary");
   page.actions(button("Refresh", () => Promise.all([ran, feeds, webhooks].map((list) => list.again()))), schedule);
@@ -260,6 +260,7 @@ export function automation(ground: Ground): View {
   );
   return {
     element: page.element,
+    handed: () => page.handed(),
     end() {
       for (const end of ends) end();
     },
