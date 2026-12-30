@@ -12,6 +12,7 @@ import type { Act, Card } from "./gen/card.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
 import { pill, when } from "./parts.ts";
+import { reading } from "./reading.ts";
 import { isShared, why } from "./thread.ts";
 
 /**
@@ -29,6 +30,8 @@ const CHANGED = "This card changed while you looked at it. Read it as it is now.
 
 export class Cards {
   readonly thread: string;
+  /** Says why the thread's cards are followed no more, with the way to read them again, and is empty while they are followed. */
+  readonly stopped = el("div", { class: "tc-stopped" });
   readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #held = new Map<string, Held>();
   readonly #drawn = new Map<string, Set<(held: Held) => void>>();
@@ -40,8 +43,9 @@ export class Cards {
   readonly #acted = new Map<string, number>();
   #live: boolean;
   #ended = false;
-  /** What ends the hearing of the thread's cards changing. */
-  #stop: (() => void) | undefined;
+  /** The hearing of the thread's cards changing, and whether it goes on. */
+  #stream: ReturnType<typeof reading> | undefined;
+  #follows = false;
   /** The cards as the stream said them when it began, until it has said them all. */
   readonly #pictured = new Map<string, Record<string, unknown>>();
   readonly #changed = new Set<() => void>();
@@ -59,8 +63,8 @@ export class Cards {
    * read again: what the stream first says of the cards is read by nobody.
    */
   #follow(): void {
-    if (!this.#live || this.#stop || this.#ended) return;
-    this.#stop = this.#kernel.follow("cards.changes", { thread: this.thread }, {
+    if (!this.#live || this.#follows || this.#ended) return;
+    this.#stream = reading(this.#kernel, "this thread’s cards", "cards.changes", { thread: this.thread }, {
       item: (item) => {
         if ("resync" in item) return this.#again();
         if ("snapshot" in item) return this.#compare();
@@ -69,8 +73,9 @@ export class Cards {
         else if (data.kind === "card" && typeof data.id === "string") this.#pictured.set(data.id, data);
       },
       reread: () => this.#again(),
-      end: () => void (this.#stop = undefined),
+      live: (is) => void (this.#follows = is),
     });
+    this.stopped.replaceChildren(this.#stream.element);
   }
 
   /** The thread's cards changed: every card that is drawn is read again, and whoever waits on a second press is told. */
@@ -134,8 +139,9 @@ export class Cards {
     if (!restarted && live === this.#live) return;
     this.#live = live;
     if (restarted) {
-      this.#stop?.();
-      this.#stop = undefined;
+      this.#stream?.end();
+      this.#follows = false;
+      this.stopped.replaceChildren();
       this.#pictured.clear();
     }
     this.#follow();
@@ -176,8 +182,7 @@ export class Cards {
   /** Nobody looks at the thread any more. */
   end(): void {
     this.#ended = true;
-    this.#stop?.();
-    this.#stop = undefined;
+    this.#stream?.end();
     this.#changed.clear();
     this.#drawn.clear();
     this.#waiting.length = 0;

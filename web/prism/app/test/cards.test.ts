@@ -325,6 +325,40 @@ test("a card read before the stream began is held against what the stream first 
   assert.match(made.classed("tc-answer")[0]?.textContent ?? "", /^Answered Fly · /);
 });
 
+test("cards that the home follows no more say why, and are followed again and read anew once their person asks, or once the home is back", async () => {
+  const { kernel, held } = home([where()]);
+  const cards = new Cards(kernel.as, OWN);
+  const made = await drawn(cards, "tcd_1");
+  const stopped = cards.stopped as unknown as Page;
+  const stream = `cards.changes ${OWN}`;
+  assert.equal(stopped.textContent, "");
+  kernel.stops(stream, "too_many");
+  assert.equal(stopped.textContent, "Too much is open at once to read this thread’s cards. Close a tab or a page, then read it again.Try again");
+  assert.equal(stopped.children[0] instanceof Page && stopped.children[0].getAttribute("role"), "status");
+  // What was read stands, and what changed since is read as the stream begins again.
+  assert.equal(choices(made).length, 2);
+  held.set("tcd_1", where({ revision: 2, waits: false, stands: "done", mark: "done" }));
+  kernel.calls.length = 0;
+  stopped.button("Try again").click();
+  assert.deepEqual([stopped.textContent, kernel.calls.length], ["", 0]);
+  kernel.says(stream, { item: { refresh: true, data: { id: "tcd_1", kind: "card", revision: 2, stands: "done", waits: false } } }, 1);
+  await settle();
+  assert.deepEqual([kernel.asked("card.list").length, made.classed("pill")[0]?.textContent], [1, "Done"]);
+
+  // A home that went out of reach and is back is followed again unasked, and nothing is said any more.
+  kernel.stops(stream, "ended");
+  assert.equal(stopped.textContent, "Your CYFR stopped sending this thread’s cards. Read it again.Try again");
+  cards.reach(false, false);
+  const before = kernel.reading.get(stream);
+  cards.reach(true, false);
+  assert.deepEqual([stopped.textContent, kernel.reading.get(stream) === before], ["", false]);
+  // So is one that was started again.
+  kernel.stops(stream, "ended");
+  cards.reach(false, true);
+  assert.equal(stopped.textContent, "");
+  cards.end();
+});
+
 test("an acknowledgement that comes after a newer reading brings no older question back, and a reading that then fails leaves the newest that is known", async () => {
   let acknowledge = (_: unknown) => {};
   const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));

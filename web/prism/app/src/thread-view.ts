@@ -151,6 +151,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (open) panel.append(toggle);
     else bar()?.prepend(toggle);
     tellNews();
+    tellStopped();
+  }
+
+  /** Whether the messages are out of sight, with the canvas in their place. */
+  const isAway = () => (ground.posture() === "hand" ? panes.getAttribute("data-shows") === "board" : panes.hasAttribute("data-canvas-wide"));
+  /** That the thread's cards are followed no more is said over the messages, and over the canvas while those are out of sight. */
+  function tellStopped(): void {
+    if (!cards) return;
+    if (isAway()) canvas?.element.querySelector(".cv-banner")?.append(cards.stopped);
+    else talk.prepend(cards.stopped);
   }
 
   /** The newest that was drawn while the messages were in sight. */
@@ -159,7 +169,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function tellNews(): void {
     const { items, turn } = thread.state;
     const last = items.at(-1)?.place ?? 0;
-    const away = ground.posture() === "hand" ? panes.getAttribute("data-shows") === "board" : panes.hasAttribute("data-canvas-wide");
+    const away = isAway();
     if (!away) read = Math.max(read, last);
     const news = !away ? undefined : turn?.state === "waiting" ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
     for (const way of [toggle, messagesTab]) {
@@ -175,6 +185,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     panes.setAttribute("data-shows", pane);
     for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
     tellNews();
+    tellStopped();
     canvas?.resize();
   }
 
@@ -268,6 +279,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     bar()?.append(outlined);
     board.hidden = tabs.hidden = panel.hidden = false;
     element.classList.add("drawn");
+    tellStopped();
   }
 
   function draw(state: State): void {

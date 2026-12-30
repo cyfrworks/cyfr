@@ -119,6 +119,26 @@ test("the canvas has the whole of the room while its messages are hidden, and th
   assert.deepEqual([toggle.parentElement, document.activeElement, news()], [made.classed("pane-tools")[0], toggle, [null, null]]);
 });
 
+test("that a thread's cards are followed no more is said over its messages, and over the canvas while the messages are out of sight", async () => {
+  const says = "Your CYFR stopped sending this thread’s cards. Read it again.Try again";
+  for (const posture of ["desk", "hand"] as const) {
+    const { ground: on, kernel } = await ground([approve], posture);
+    const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+    const [talk, banner] = [made.classed("talk")[0], made.classed("cv-banner")[0]] as [Page, Page];
+    const said = () => [talk, banner].map((over) => over.textContent.includes(says));
+    assert.deepEqual(said(), [false, false]);
+    kernel.stops(`cards.changes ${THREAD}`, "ended");
+    assert.deepEqual(said(), [true, false], posture);
+    made.button(posture === "desk" ? "Hide messages" : "On the canvas").click();
+    assert.deepEqual(said(), [false, true], posture);
+    banner.button("Try again").click();
+    assert.deepEqual(said(), [false, false], posture);
+    kernel.stops(`cards.changes ${THREAD}`, "ended");
+    made.button(posture === "desk" ? "Show messages" : "Messages").click();
+    assert.deepEqual(said(), [true, false], posture);
+  }
+});
+
 test("the panel is laid over the canvas or beside it as its person last chose, and the next thread that opens stands the same", async () => {
   const { ground: on } = await ground([approve]);
   const open = () => shown(threadView(on, { known() {}, changed() {} }, THREAD));
