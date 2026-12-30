@@ -302,7 +302,7 @@ async fn an_act_nobody_can_vouch_for_is_answered_nothing_and_kept() {
 /// they are asked again before the same is done. One that comes before is.
 #[tokio::test]
 async fn an_outage_after_a_yes_was_used_up_has_failed() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 3], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 8], &ALL).await;
     let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
     let outage = || {
         let why = Reason::new("store_unavailable");
