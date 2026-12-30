@@ -550,42 +550,47 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 // private one and a metadata one too, at port 53 alone and before the rules that
 // would refuse them; a guard given a resolver, a person's VM's given the host's
 // guard at a link-local address, that one address and port in their place. What
-// refuses every address of a home and of the island comes before either, so a
-// server at one of those is not reached; and a space is refused what it was.
+// refuses every address of a home comes before either, and what refuses the
+// island's before Docker's servers, so a server at one of those is not reached;
+// the given one is reached though its own route makes it one of the island's.
+// A space is refused what it was.
 func TestTheResolversAreTheOnlyOwnDestinationsPastTheRefusals(t *testing.T) {
 	log, _ := logged()
-	plain, err := staticRules(log, anIsland())
+	island := func() island {
+		isl := anIsland()
+		isl.subnets = append(isl.subnets, "169.254.0.53/32")
+		return isl
+	}
+	plain, err := staticRules(log, island())
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := len(rejects("", []string{"172.16.230.2/32", "172.18.0.2/32", "172.18.0.0/16", "192.168.5.0/24", "fd00::/64"}))
+	home := []string{"172.16.230.2/32", "172.18.0.2/32"}
 	servers := dockerServers("nameserver 127.0.0.11\n# ExtServers: [192.168.1.1 168.63.129.16 fd12::53 172.16.230.2 host(10.0.0.2)]\n")
 	passes := func(tool, address, port string) []string {
 		return []string{tool + " -A CYFR_GUARD -d " + address + " -p udp --dport " + port + " -j ACCEPT", tool + " -A CYFR_GUARD -d " + address + " -p tcp --dport " + port + " -j ACCEPT"}
 	}
 	for name, c := range map[string]struct {
 		resolver string
+		refused  []string
 		want     []string
 	}{
-		"Docker's servers": {"", cat(passes("iptables", "192.168.1.1/32", "53"), passes("iptables", "168.63.129.16/32", "53"),
-			passes("ip6tables", "fd12::53/128", "53"), passes("iptables", "172.16.230.2/32", "53"))},
-		"a given resolver": {"169.254.0.53:53", passes("iptables", "169.254.0.53/32", "53")},
+		"Docker's servers": {"", cat(home, []string{"172.18.0.0/16", "192.168.5.0/24", "169.254.0.53/32", "fd00:0000:0000:0000:0000:0000:0000:0000/64"}),
+			cat(passes("iptables", "192.168.1.1/32", "53"), passes("iptables", "168.63.129.16/32", "53"),
+				passes("ip6tables", "fd12::53/128", "53"), passes("iptables", "172.16.230.2/32", "53"))},
+		"a given resolver": {"169.254.0.53:53", home, passes("iptables", "169.254.0.53/32", "53")},
 	} {
-		isl := anIsland()
+		isl := island()
 		isl.servers, isl.resolver = servers, c.resolver
 		with, err := staticRules(log, isl)
 		if err != nil {
 			t.Fatal(err)
 		}
 		lines := commands(with.rules)
-		at := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, " CYFR_GUARD -d ") }) + home
-		if at+len(c.want) > len(lines) || !slices.Equal(lines[at:at+len(c.want)], c.want) {
-			t.Fatalf("%s: after what refuses the home and the island comes\n%s\nwant\n%s", name, strings.Join(lines[at:], "\n"), strings.Join(c.want, "\n"))
-		}
-		for _, l := range lines[at-home : at] {
-			if !strings.HasSuffix(l, "-prohibited") {
-				t.Errorf("%s: %s comes before the refusals of the home and the island", name, l)
-			}
+		first := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, " CYFR_GUARD -d ") })
+		at := first + len(c.refused)
+		if want := cat(rejects("CYFR_GUARD", c.refused), c.want); at+len(c.want) > len(lines) || !slices.Equal(lines[first:at+len(c.want)], want) {
+			t.Fatalf("%s: the namespace's own processes are held to\n%s\nwant first\n%s", name, strings.Join(lines[first:], "\n"), strings.Join(want, "\n"))
 		}
 		if rest := slices.Delete(slices.Clone(lines), at, at+len(c.want)); !slices.Equal(rest, commands(plain.rules)) {
 			t.Errorf("%s changed more than those rules:\n%s", name, strings.Join(lines, "\n"))

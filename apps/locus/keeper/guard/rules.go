@@ -285,9 +285,9 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	// The resolvers of the namespace's own processes: the DNS servers Docker
 	// asks from here or, in their place, the one it was given, a person's VM's
 	// guard's the host's guard on a link-local address.
-	resolvers := isl.servers
+	servers, given := isl.servers, []netip.AddrPort(nil)
 	if isl.resolver != "" {
-		resolvers = []netip.AddrPort{netip.MustParseAddrPort(isl.resolver)}
+		servers, given = nil, []netip.AddrPort{netip.MustParseAddrPort(isl.resolver)}
 	}
 	// No space takes an address that something else is reached at.
 	taken := slices.Clone(isl.routes)
@@ -296,7 +296,7 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 			taken = append(taken, t)
 		}
 	}
-	for _, r := range resolvers {
+	for _, r := range slices.Concat(given, servers) {
 		if r.Addr().Is4() {
 			taken = append(taken, r.Addr().String())
 		}
@@ -341,17 +341,9 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	v6("-A", chainOwn, "-o", "sp+", "-j", "REJECT", "--reject-with", reject6)
 	v4("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
 	v6("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
-	// First what no setting opens: a home's addresses and the island's.
-	for _, plane := range planes {
-		reject(chainOwn, plane+"/32")
-	}
-	for _, subnet := range slices.Concat(isl.subnets, isl.v6Subnets) {
-		log.Info("island subnet %s", subnet)
-		reject(chainOwn, subnet)
-	}
-	// Of what is left, one port that its own processes reach past what follows,
+	// One port of a resolver, which its own processes reach past what follows,
 	// the guard asking its routes' names among them.
-	for _, r := range resolvers {
+	pass := func(r netip.AddrPort) {
 		log.Info("resolver %s passes this namespace's own processes", r)
 		add, host := v4, r.Addr().String()+"/32"
 		if r.Addr().Is6() {
@@ -360,6 +352,22 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 		for _, proto := range []string{"udp", "tcp"} {
 			add("-A", chainOwn, "-d", host, "-p", proto, "--dport", strconv.Itoa(int(r.Port())), "-j", "ACCEPT")
 		}
+	}
+	// No resolver is at a home's address, and none of Docker's at one of the
+	// island's. The given one may be: a person's VM has a route of its own to
+	// the host's guard, which makes that address one of its networks.
+	for _, plane := range planes {
+		reject(chainOwn, plane+"/32")
+	}
+	for _, r := range given {
+		pass(r)
+	}
+	for _, subnet := range slices.Concat(isl.subnets, isl.v6Subnets) {
+		log.Info("island subnet %s", subnet)
+		reject(chainOwn, subnet)
+	}
+	for _, r := range servers {
+		pass(r)
 	}
 	for _, cidr := range metadataV4 {
 		reject(chainOwn, cidr)
