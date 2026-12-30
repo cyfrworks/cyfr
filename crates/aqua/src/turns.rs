@@ -424,9 +424,7 @@ impl Turns<'_, '_, '_> {
         let Some(question) = asks.pop() else {
             return Ok(None);
         };
-        // One who was retired since is answered for by the person's Aqua.
-        let (who, crew) = Crew::now(self.rows, place.member.as_deref())
-            .or_else(|_| Crew::now(self.rows, None))?;
+        let (who, crew) = Crew::answers(self.rows, place.member.as_deref())?;
         let mut read_scopes = ScopeSet::from_iter([self.rows.scope()]);
         // What it answers was written from something too.
         read_scopes.absorb(&question.source_scopes);

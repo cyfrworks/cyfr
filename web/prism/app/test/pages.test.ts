@@ -768,6 +768,19 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua is working…");
 });
 
+test("the thread of one of the crew who is retired says who answers there", async () => {
+  const { ground: on, kernel } = await ground();
+  const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
+  const made = await shown(threadView(on, { listed, known() {}, changed() {} }, THREAD));
+  const told = () => (made.classed("turn")[0] as Page).textContent;
+  kernel.says(THREAD, { turn: { id: "t", state: "answered", member: "scout" } }, 1);
+  assert.equal(told(), "");
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 2);
+  assert.equal(told(), "scout is retired, so your Aqua answers here. Your Aqua is working…");
+  kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 3);
+  assert.equal(told(), "scout is retired, so your Aqua answers here.");
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});

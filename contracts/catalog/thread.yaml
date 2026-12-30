@@ -322,6 +322,9 @@ $defs:
     properties:
       id: { $ref: "#/$defs/TurnId" }
       state: { type: string, enum: [working, waiting, answered, stopped, failed] }
+      # Which one of the crew answers. Their person's Aqua itself does where
+      # this is left out, in the thread of one who is retired as well.
+      member: { $ref: "#/$defs/Name" }
       # Of one that failed, and of no other.
       why: { $ref: "#/$defs/Unanswered" }
   # Why somebody's Aqua gave no answer. It thinks with a model, asked through

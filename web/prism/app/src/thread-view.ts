@@ -283,7 +283,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const failed = state.turn?.why && UNANSWERED[state.turn.why];
     const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
-    const notice = [state.elsewhere, does].filter(Boolean).join(" ");
+    const member = kept.listed?.member;
+    const instead = member !== undefined && state.turn && state.turn.member !== member && `${member} is retired, so your Aqua answers here.`;
+    const notice = [state.elsewhere, instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;

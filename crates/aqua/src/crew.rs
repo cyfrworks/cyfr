@@ -128,7 +128,7 @@ const TOO_MANY: Refusal = Refusal::new(
 const UNREADABLE: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("crew_unreadable"),
-    "Something went wrong.",
+    "One of your crew could not be read.",
 );
 fn default_brain() -> Brain {
     Brain::Model(Model {
@@ -370,8 +370,21 @@ impl Crew {
         Self::now(rows, name).map(|(who, _)| who)
     }
 
-    /// The same, with the revisions each of them is at now: what a turn that
-    /// begins goes on with.
+    /// Who answers in the thread of `name` now, or in one of the person's
+    /// Aqua itself: that Aqua too where `name` is retired or was never there.
+    /// One that is there and does not read is nobody's to answer for.
+    pub(crate) fn answers(
+        rows: &impl ScopedRead,
+        name: Option<&str>,
+    ) -> Result<(Crewed, Pinned), Refusal> {
+        match Self::now(rows, name) {
+            Err(why) if why == NO_MEMBER => Self::now(rows, None),
+            who => who,
+        }
+    }
+
+    /// The same as `who`, with the revisions each of them is at now: what a
+    /// turn that begins goes on with.
     pub(crate) fn now(
         rows: &impl ScopedRead,
         name: Option<&str>,

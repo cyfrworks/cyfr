@@ -63,7 +63,8 @@ operations:
         text: { $ref: "#/$defs/Text" }
         tools: { $ref: "#/$defs/Tools" }
         brain: { $ref: "#/$defs/Brain" }
-        # One that is retired answers no more, and keeps what it was.
+        # One that is retired answers no more, and keeps what it was. Your
+        # Aqua itself answers in its threads.
         retired: { type: boolean }
     answers:
       set:

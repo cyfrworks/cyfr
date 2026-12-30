@@ -146,12 +146,12 @@ arca::statements! { AquaTables;
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id,
             t.record
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
-    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
+    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
-    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
+    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after ORDER BY t.seq LIMIT :limit";
     // Those of the turns `:standing` began, and that it stopped another's.
-    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
+    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after
             AND (t.standing_id = :standing OR (t.stopped_by = :standing AND t.shown = 'stopped'))
         ORDER BY t.seq LIMIT :limit";
@@ -571,6 +571,8 @@ pub(crate) struct ChangeRow {
     pub(crate) seq: Seq,
     pub(crate) turn: TurnId,
     pub(crate) shown: String,
+    /// Who of the crew answers it. None is the person's Aqua itself.
+    pub(crate) member: Option<String>,
 }
 
 impl Record for ChangeRow {
@@ -579,6 +581,7 @@ impl Record for ChangeRow {
             seq: Seq(number(row, "seq")?),
             turn: parsed(row, "turn_id")?,
             shown: row.text("shown")?.to_owned(),
+            member: text(row, "member")?,
         })
     }
 }
