@@ -150,7 +150,8 @@ func TestACopyNeverTouchesTheOriginalsStack(t *testing.T) {
 	}
 }
 
-// A folder that was moved keeps its stack: nothing is at its old path, or what
+// A folder that was moved keeps its stack, once it is stopped and a person has said
+// so: nothing is at its old path, or what
 // is there by now is another CYFR's, or no stack's. The stack is marked as of
 // the new path from then on, so a copy put back at the old one is refused.
 func TestAMovedFolderKeepsItsStack(t *testing.T) {
@@ -173,6 +174,14 @@ func TestAMovedFolderKeepsItsStack(t *testing.T) {
 			}
 			after(h.dir)
 			docker := h.fake.beside(moved, h.fake.st.Project)
+			// Moved while it ran, it is stopped first.
+			if err := takes(t, moved, docker, nil); !errors.As(err, new(errRuns)) {
+				t.Fatalf("the moved folder answered %v while the stack runs", err)
+			}
+			for _, c := range docker.st.Containers {
+				c.State = "exited"
+			}
+			movedTo(t, moved, docker)
 			e, err := locks(t, moved, docker)
 			if err != nil {
 				t.Fatalf("the moved folder answered %v", err)
@@ -269,6 +278,10 @@ func TestAFolderBehindALinkHasOneName(t *testing.T) {
 	if err := os.Rename(h.dir, moved); err != nil {
 		t.Fatal(err)
 	}
+	for _, c := range h.fake.st.Containers {
+		c.State = "exited"
+	}
+	movedTo(t, filepath.Join(link, "moved"), h.fake.beside(filepath.Join(link, "moved"), "home"))
 	takes(filepath.Join(link, "moved"), moved)
 	takes(moved, moved)
 
@@ -428,6 +441,7 @@ func TestTheFirstChangeWritesTheProjectsName(t *testing.T) {
 	if err := os.Rename(h.dir, nameless); err != nil {
 		t.Fatal(err)
 	}
+	movedTo(t, nameless, h.fake.beside(nameless, "home"))
 	e, err := locks(t, nameless, h.fake.beside(nameless, "home"))
 	if err != nil || e.Project() != "home" {
 		t.Errorf("renamed, its project is %q (%v)", e.Project(), err)
@@ -557,6 +571,7 @@ func TestAnEnvThatLostItsLineKeepsItsProject(t *testing.T) {
 			t.Fatal(err)
 		}
 		docker := h.fake.beside(moved, "home")
+		movedTo(t, moved, docker)
 		e, err := locks(t, moved, docker)
 		if err != nil {
 			t.Fatal(err)
@@ -621,6 +636,7 @@ func TestAUsedPathIsNotTheFolderThatMovedAway(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			movedTo(t, moved, h.fake.beside(moved, "home"))
 			e, err = locks(t, moved, h.fake.beside(moved, "home"))
 			if err != nil || e.Project() != "home" || !sameDir(h.fake.st.Marks["home"], moved) {
 				t.Errorf("the moved folder's project is %q (%v), and the marks are %v", e.Project(), err, h.fake.st.Marks)
@@ -630,7 +646,7 @@ func TestAUsedPathIsNotTheFolderThatMovedAway(t *testing.T) {
 }
 
 // Networks and volumes with neither a mark nor a container are taken by no
-// folder that does not say itself that they are its own: which of two folders
+// folder, whatever it says of itself: which of two folders
 // runs first settles nothing. The refusal's own words settle it, for the folder
 // they are followed in.
 func TestNobodyTakesWhatNothingSaysTheOwnerOf(t *testing.T) {
@@ -657,13 +673,7 @@ func TestNobodyTakesWhatNothingSaysTheOwnerOf(t *testing.T) {
 					original := func() {
 						t.Helper()
 						_, err := locks(t, h.dir, h.fake)
-						if record {
-							if err != nil {
-								t.Errorf("the original is refused: %v", err)
-							}
-							return
-						}
-						args := markArgs("home", placeOf(h.dir))
+						args := markArgs("home", placeOf(h.dir), 1)
 						if err == nil || !strings.Contains(err.Error(), "Docker holds the "+kind+" home_") || !strings.Contains(err.Error(), "run `docker "+strings.Join(quoted(runtime.GOOS, args), " ")+"`") || len(h.fake.st.Marks) != 0 {
 							t.Fatalf("the original answered %v, and the marks are %v", err, h.fake.st.Marks)
 						}
@@ -772,11 +782,11 @@ func TestALookTakesNothingAndReadsNoOthersStack(t *testing.T) {
 func TestAMarkIsTheVolumeOfItsName(t *testing.T) {
 	h := newHome(t)
 	h.unlock()
-	e, err := Open(h.dir, &silentDocker{answer: fmt.Sprintf("[%q,%q,%q]\n[%q,%q,%q]\n", "home_homes", h.dir, "home", markOf("home"), "/elsewhere", "home")})
+	e, err := Open(h.dir, &silentDocker{answer: fmt.Sprintf("[%q,%q,%q]\n[%q,%q,%q]\n", "home_homes", h.dir, "home", markOf("home", 1), "/elsewhere", "home")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if marks, err := e.marks(bg, "home"); err != nil || !slices.Equal(marks, []folderMark{{project: "home", folder: "/elsewhere"}}) {
+	if marks, err := e.marks(bg, "home"); err != nil || !slices.Equal(marks, []folderMark{{project: "home", folder: "/elsewhere", turn: 1, volume: "home_cyfr-folder"}}) {
 		t.Errorf("the marks are %v (%v)", marks, err)
 	}
 }
@@ -873,6 +883,14 @@ func TestOneOfTwoFoldersThatTakeANameAtOnceHasIt(t *testing.T) {
 				e, err := Open(side.dir, side.docker)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if mark != "" {
+					// Both were asked, and both are said to be it.
+					var m *Moved
+					if err := e.CheckOwner(bg); !errors.As(err, &m) {
+						t.Fatalf("%s is not asked: %v", side.dir, err)
+					}
+					e.SayMoved(m)
 				}
 				wg.Go(func() {
 					<-begin

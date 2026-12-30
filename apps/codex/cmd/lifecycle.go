@@ -544,7 +544,7 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	}
 	// A folder that lost files of its CYFR may be one that was moved here.
 	if o.dir == "" {
-		if err := ownFolder(ctx, out); errors.As(err, new(*access.Moved)) || errors.As(err, new(interruption)) {
+		if err := ownFolder(ctx, out); err != nil && !errors.Is(err, exec.ErrNotFound) {
 			return err
 		}
 	}
@@ -1091,9 +1091,9 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 
 // ownFolder refuses the working directory where its project is another folder's, or
 // may be, before anything is written into it. Where Docker holds the project as of a
-// folder that is not there now, it asks at a terminal whether that CYFR was moved
-// here, and on a yes takes the project for this folder; what runs from there is
-// taken by no answer.
+// folder that has it no more, it asks at a terminal whether that CYFR was moved here,
+// and on a yes takes the project for this folder, the very one that was asked about;
+// what runs is taken by no answer.
 func ownFolder(ctx context.Context, out io.Writer) error {
 	e, err := openEngine(".")
 	if err != nil {
@@ -1104,9 +1104,9 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 	if !errors.As(err, &moved) || !askTerminal() {
 		return engineFailure(err)
 	}
-	fmt.Fprintf(out, "What Docker holds as %s is of the CYFR in %s, and that folder is not there now.\n"+
+	fmt.Fprintf(out, "What Docker holds as %s is of the CYFR in %s, and that folder %s.\n"+
 		"If that CYFR was moved here, to %s, a yes goes on with it.\n"+
-		"If this folder is a copy, or the other is only away, as on a disk that is not plugged in, answer no. A yes would give this folder what Docker holds of that CYFR, the folders its programs keep and their sign-ins among it, and that CYFR would be refused once its folder is back.\n", moved.Project, moved.From, moved.Dir)
+		"If this folder is a copy, or the other is only away, as on a disk that is not plugged in, answer no. A yes would give this folder what Docker holds of that CYFR, the folders its programs keep and their sign-ins among it, and that CYFR would be refused once its folder is back.\n", moved.Project, moved.From, moved.Why, moved.Dir)
 	said, askErr := ask(ctx, bufio.NewReader(askInput), out, "Was that CYFR moved here? (yes/no)", "no")
 	if askErr != nil {
 		return interruption{errQuestionInterrupted}

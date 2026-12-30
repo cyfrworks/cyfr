@@ -50,6 +50,10 @@ type fakeState struct {
 	// Marks are the folders the projects are marked as of (markOf), by the
 	// project's name.
 	Marks map[string]string
+	// Turns are the turns of those after the first, and OldMarks the marks of the
+	// turns before that are still there, by their volumes' names.
+	Turns    map[string]int
+	OldMarks map[string]folderMark
 	// Health is what CYFR's health check reads once it starts.
 	Health string
 	// The machines a login makes: their tailnet's domain, whether HTTPS
@@ -158,7 +162,13 @@ func (f *fakeDocker) owners(args []string) (answer fakeAnswer, own bool) {
 	case args[0] == "volume" && args[1] == "ls" && marks:
 		for _, project := range slices.Sorted(maps.Keys(f.st.Marks)) {
 			if of, one := filters[labelProject]; !one || of == project {
-				line(markOf(project), f.st.Marks[project], project)
+				line(markOf(project, f.st.Turns[project]), f.st.Marks[project], project)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(f.st.OldMarks)) {
+			old := f.st.OldMarks[name]
+			if of, one := filters[labelProject]; !one || of == old.project {
+				line(name, old.folder, old.project)
 			}
 		}
 	case (args[0] == "volume" || args[0] == "network") && args[1] == "ls" && strings.Contains(joined, "[{{json .Name}}]"):
@@ -182,11 +192,17 @@ func (f *fakeDocker) owners(args []string) (answer fakeAnswer, own bool) {
 				folder = v
 			}
 		}
-		if _, there := f.st.Marks[project]; !there {
+		if was, there := f.st.Marks[project]; !there {
 			f.st.Marks[project] = folder
+		} else if turn := max(f.st.Turns[project], 1); args[len(args)-1] == markOf(project, turn+1) {
+			if f.st.OldMarks == nil {
+				f.st.OldMarks, f.st.Turns = map[string]folderMark{}, map[string]int{}
+			}
+			f.st.OldMarks[markOf(project, turn)] = folderMark{project: project, folder: was}
+			f.st.Marks[project], f.st.Turns[project] = folder, turn+1
 		}
-	case args[0] == "volume" && args[1] == "rm" && strings.HasSuffix(args[2], markOf("")):
-		delete(f.st.Marks, strings.TrimSuffix(args[2], markOf("")))
+	case args[0] == "volume" && args[1] == "rm" && strings.Contains(args[2], markOf("", 1)):
+		delete(f.st.OldMarks, args[2])
 	case args[0] == "ps" && strings.Contains(joined, `(.Label "`+labelWorkingDir+`")`):
 		for _, name := range slices.Sorted(maps.Keys(f.st.Containers)) {
 			ct := f.st.Containers[name]

@@ -49,16 +49,14 @@ func folderName(dir string) string {
 	return strings.TrimLeft(b.String(), "_-")
 }
 
-// claim is the folder's own record of the project it took (claimFile), made in
-// the step that marks the project as the folder's (take). It goes where the
+// claim is the folder's own record of the project it took (claimFile), made once
+// Docker has marked the project as the folder's (take). It goes where the
 // folder goes, so a folder that is found at a path another has left is told from
 // that one. Folder, the path it had then, tells a copy from what it was copied
-// from, and Directory, the directory itself (directoryOf), a folder that was moved
-// from a copy of one that is not there.
+// from. It gives the folder nothing: whose the project is, Docker's mark says.
 type claim struct {
-	Project   string `json:"project"`
-	Folder    string `json:"folder"`
-	Directory string `json:"directory,omitempty"`
+	Project string `json:"project"`
+	Folder  string `json:"folder"`
 }
 
 // claimFile is where the record is, under stateDir.
@@ -80,8 +78,8 @@ type naming struct {
 	// ours is whether its .env has a setting of CYFR's.
 	ours bool
 	// folder is where the folder was when it took that project, "" where it has
-	// no record of that, and directory the directory it was.
-	folder, directory string
+	// no record of that.
+	folder string
 }
 
 // namingOf reads the .env in dir, and the record of the project it took. A .env
@@ -122,7 +120,7 @@ func namingOf(dir string) (naming, error) {
 	}
 	n.said = n.stated || there
 	if there && c.Project == n.name {
-		n.folder, n.directory = c.Folder, c.Directory
+		n.folder = c.Folder
 	}
 	if n.env && !n.said {
 		n.name = folderName(dir)

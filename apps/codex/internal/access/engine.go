@@ -196,7 +196,8 @@ func (e *Engine) Take(ctx context.Context) error { return e.redactor().err(e.tak
 func (e *Engine) Reserve(ctx context.Context) error { return e.redactor().err(e.take(ctx, false)) }
 
 // SayMoved has the person's word that the CYFR of m was moved to this folder, for
-// the Take that follows: it goes for that project and that path alone.
+// the Take that follows: it goes for that project, that path and the folder that was
+// refused with m, and ends with this engine.
 func (e *Engine) SayMoved(m *Moved) { e.moved = m }
 
 // CheckOwner refuses the folder where its project is another's, or may be
