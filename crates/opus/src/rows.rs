@@ -635,9 +635,6 @@ pub(crate) struct Run {
     /// The run its whole tree is counted against.
     pub(crate) root: RunId,
     pub(crate) depth: u32,
-    /// The credential its requests were said to use, by its person's name
-    /// for it.
-    pub(crate) connection: Option<String>,
     /// Which case it returned, of a function that returns a `result`.
     pub(crate) answered: Option<Answered>,
     /// Every scope whose rows it was shown.
@@ -695,7 +692,6 @@ impl Record for Run {
             parent: parent.as_deref().map(run).transpose()?,
             root: run(row.text("root_id")?)?,
             depth: u32::try_from(natural(row, "depth")?).map_err(|_| CORRUPT)?,
-            connection: optional(row, "connection")?,
             answered: answered
                 .map(|case| id(&case, Answered::from_name))
                 .transpose()?,
@@ -828,9 +824,8 @@ pub(crate) struct Admits<'a> {
     /// The run that asks for it, its root and how deep this one is.
     pub(crate) under: Option<(RunId, RunId, u32)>,
     pub(crate) key: Option<String>,
-    /// All that a run asked for under `key`, and the credential it named,
-    /// for one a run asks for.
-    pub(crate) called: Option<(Digest, Option<&'a str>)>,
+    /// All that a run asked for under `key`, for one a run asks for.
+    pub(crate) called: Option<Digest>,
     pub(crate) read_scopes: &'a ScopeSet,
     /// The opening that gives its attempt out, and until when a runner may
     /// claim it.
@@ -852,9 +847,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         None => (None, run.clone(), 0),
     };
     let scopes = write_scopes(new.read_scopes)?;
-    let (digest, connection) = new.called.unzip();
-    let digest = digest.map(|digest| digest.to_string());
-    let connection = connection.flatten().map_or(Value::Null, Value::Text);
+    let digest = new.called.map(|digest| digest.to_string());
     let first = stored(Generation::FIRST.get());
     let thread = new.thread.map(|thread| thread.to_string());
     let input = match new.thread {
@@ -874,7 +867,6 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("depth", stored(u64::from(depth))),
         ("call_key", text(&new.key)),
         ("call_digest", text(&digest)),
-        ("connection", connection),
         ("read_scopes", Value::Text(&scopes)),
         ("started_at", stored(rows.now().0)),
         ("ended", Value::Null),
@@ -1058,7 +1050,6 @@ pub(crate) fn last_given(rows: &impl ScopedRead, asked: &str) -> Result<Option<R
 pub(crate) struct Called {
     pub(crate) run: RunId,
     pub(crate) digest: Digest,
-    pub(crate) connection: Option<String>,
     pub(crate) ended: bool,
 }
 
@@ -1069,7 +1060,6 @@ impl Record for Called {
         Ok(Self {
             run,
             digest: Digest::parse(&digest).map_err(|_| CORRUPT)?,
-            connection: optional(row, "connection")?,
             ended: optional(row, "ended")?.is_some(),
         })
     }

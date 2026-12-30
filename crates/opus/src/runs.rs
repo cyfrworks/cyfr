@@ -383,6 +383,10 @@ impl Runs<'_> {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let runs = opus.runs();
                 let before = runs.get(&rows, id)?.ok_or(NOT_FOUND)?;
+                // Whether it had ended, and how, is read of it either way.
+                for scope in before.read_scopes.iter() {
+                    op.drew_on(*scope);
+                }
                 if let RunState::Ended(_) = before.state {
                     return Ok(Stopped::Ended(before.state, before.answered));
                 }
