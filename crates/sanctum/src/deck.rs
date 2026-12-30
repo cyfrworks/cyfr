@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
-use prima::chat::{CardFact, Credential, MORE_IN_CYFR, Platform, card_body};
+use prima::chat::{CardFact, Credential, Platform, below_card, card_body};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Destination, Method, Target};
 use prima::digest::Digest;
@@ -290,14 +290,14 @@ impl Surface {
         })
     }
 
-    /// Whether one message there holds a card that says all of this, and
-    /// `link` with it. The home's own page has room for any.
+    /// Whether one message there holds a card that says all of this, as it is
+    /// sent to a chat that `allows` it or does not, and `link` with it. The
+    /// home's own page has room for any.
     fn holds(
         self,
-        title: &str,
-        sentence: Option<&str>,
+        (title, sentence): (&str, Option<&str>),
         facts: &[ShownFact],
-        link: Option<&str>,
+        (allows, link): (bool, Option<&str>),
     ) -> bool {
         let Some(platform) = self.platform else {
             return true;
@@ -307,7 +307,8 @@ impl Surface {
             value: &fact.value,
             untrusted: fact.untrusted,
         });
-        let body = card_body(title, sentence, facts, Some(MORE_IN_CYFR));
+        let below = below_card(allows, link.is_some());
+        let body = card_body(title, sentence, facts, below);
         platform.shows_whole(&body, link)
     }
 
@@ -315,8 +316,7 @@ impl Surface {
     /// word that there is more, with no text among them that is cut.
     fn told(
         self,
-        title: &str,
-        sentence: Option<&str>,
+        asked: (&str, Option<&str>),
         mut facts: Vec<ShownFact>,
         link: Option<&str>,
     ) -> Vec<ShownFact> {
@@ -327,7 +327,7 @@ impl Surface {
             let rest = facts.iter().position(|it| it.label != label);
             let rest = facts.split_off(rest.unwrap_or(facts.len()));
             let next = [&told[..], &facts, &[longer()]].concat();
-            if !self.holds(title, sentence, &next, link) {
+            if !self.holds(asked, &next, (false, link)) {
                 break;
             }
             told.append(&mut facts);
@@ -359,8 +359,8 @@ fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, R
         return Ok(true);
     }
     let shown = shown_of(row)?;
-    let sentence = sentence_of_line(&core.catalog, row);
-    Ok(surface.holds(&shown.title, sentence, &shown.facts, None))
+    let asked = (&*shown.title, sentence_of_line(&core.catalog, row));
+    Ok(surface.holds(asked, &shown.facts, (true, None)))
 }
 
 /// The card of the settlement tables that a guarded call of `line` is asked
@@ -735,13 +735,18 @@ pub(crate) fn item(
         CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
             let mut shown = shown_of(row)?;
             let sentence = sentence_of_line(catalog, row);
-            if !is_told_whole(core, row, surface)? {
-                shown.facts = surface.told(&shown.title, sentence, shown.facts, link.as_deref());
-                shown.payload = None;
-            } else if surface.is_told(row) {
-                // What is asked goes before where else it is answered.
-                link = link
-                    .filter(|link| surface.holds(&shown.title, sentence, &shown.facts, Some(link)));
+            if waiting && surface.is_told(row) {
+                let asked = (&*shown.title, sentence);
+                let allows = may.contains(&Verdict::AllowOnce);
+                if surface.holds(asked, &shown.facts, (allows, None)) {
+                    // What is asked goes before where else it is answered.
+                    let fits =
+                        |link: &String| surface.holds(asked, &shown.facts, (allows, Some(link)));
+                    link = link.filter(fits);
+                } else {
+                    shown.facts = surface.told(asked, shown.facts, link.as_deref());
+                    shown.payload = None;
+                }
             }
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
                 label: fact.label,

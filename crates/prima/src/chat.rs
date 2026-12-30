@@ -118,10 +118,16 @@ fn unmarked(text: &str) -> String {
     out
 }
 
-/// What stands below a card in a chat: that its person allows it elsewhere, or
-/// that they may answer more there.
-pub const ALLOWED_IN_CYFR: &str = "To allow this, open CYFR.";
-pub const MORE_IN_CYFR: &str = "There is more you can answer in CYFR.";
+/// What stands below a card in a chat that `allows` it or does not: that its
+/// person allows it elsewhere, or, where the way there goes `with_link`, that
+/// they may answer more there.
+pub fn below_card(allows: bool, with_link: bool) -> Option<&'static str> {
+    match (allows, with_link) {
+        (false, _) => Some("To allow this, open CYFR."),
+        (true, true) => Some("There is more you can answer in CYFR."),
+        (true, false) => None,
+    }
+}
 
 /// One fact of a card.
 #[derive(Clone, Copy)]

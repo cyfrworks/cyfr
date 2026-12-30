@@ -792,7 +792,11 @@ async fn where_somebody_is_signed_in_changes_nothing_of_a_card_in_a_chat() {
     allows_once(&home.sanctum, standing, true).await;
     home.begins_by(BegunBy::Standing(standing));
     let mut cards = Vec::new();
-    for (number, letters) in (1..).zip((3_600..4_100).step_by(20)) {
+    // Beside this many, and no more, its message holds what is asked.
+    const FITS: usize = 3_832;
+    let lengths = (3_600..4_100).step_by(20).chain([FITS, FITS + 1]);
+    let lengths: Vec<_> = lengths.collect();
+    for (number, letters) in (1..).zip(lengths.iter().copied()) {
         let tool = LineKind::Tool {
             server: "Mail".to_owned(),
             tool: "send".to_owned(),
@@ -817,6 +821,9 @@ async fn where_somebody_is_signed_in_changes_nothing_of_a_card_in_a_chat() {
     };
     let before = shown().await;
     let allowed = |of: &Vec<Verdict>| of.contains(&Verdict::AllowOnce);
+    for (letters, (_, it)) in lengths.iter().zip(&before) {
+        assert_eq!(allowed(&it.2), *letters <= FITS, "{letters}");
+    }
     let (whole, longer): (Vec<_>, Vec<_>) = before.iter().partition(|(_, it)| allowed(&it.2));
     assert!(whole.iter().any(|(link, _)| *link));
     assert!(whole.iter().any(|(link, _)| !link));

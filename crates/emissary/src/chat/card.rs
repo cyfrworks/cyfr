@@ -7,9 +7,7 @@
 //! and where its person gives any other, and leaves out what the chat is not
 //! to be told. Nothing of that is decided here.
 
-use prima::chat::{
-    ALLOWED_IN_CYFR, Button, CardFact, ChatVerdict, MORE_IN_CYFR, Outbound, Press, card_body,
-};
+use prima::chat::{Button, CardFact, ChatVerdict, Outbound, Press, below_card, card_body};
 use prima::{CardId, StandingId};
 use serde::Deserialize;
 
@@ -76,11 +74,7 @@ impl Card {
             })
             .collect();
         let allows = |it: &Button| it.press.verdict == ChatVerdict::AllowOnce;
-        let below = if !buttons.iter().any(allows) {
-            Some(ALLOWED_IN_CYFR)
-        } else {
-            self.link.as_ref().map(|_| MORE_IN_CYFR)
-        };
+        let below = below_card(buttons.iter().any(allows), self.link.is_some());
         let facts = self.facts.iter().map(|fact| CardFact {
             label: &fact.label,
             value: &fact.value,
