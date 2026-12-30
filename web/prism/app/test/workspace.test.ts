@@ -419,6 +419,36 @@ test("a second press while a thread is being brought back asks for nothing, and 
   assert.deepEqual([asked("shared_thread.update"), heading(), back.textContent, back.disabled], [[{ thread: SHARED, archived: false }], "Attic", "Put away", false]);
 });
 
+test("a change is told to whichever page of the thread is open once it is answered, and takes nobody away from where they went meanwhile", async () => {
+  const answered = later<unknown>();
+  const attic = { thread: SHARED, kind: "group", title: "Attic", seated: 1, others: [], archived: true, aqua_listens: false };
+  const answers: Record<string, unknown> = { "shared_thread.list": { threads: { threads: [attic], more: false } }, "shared_thread.update": answered.promise };
+  const { body, press, heading, asked, turns } = await opened(1200, answers);
+  const list = body.classed("threads")[0] as Page;
+  const manage = () => body.classed("manage")[0] as Page;
+  const away = () => manage().tagged("button").find(({ textContent }) => textContent === "Put away" || textContent === "Bring back") as Page;
+  await press("Show those put away", list);
+  await press("Attic", list);
+  await press("Bring back", manage());
+  await press("Today", list);
+  await press("Attic", list);
+  // Its page is another one, and says that the same change is on its way.
+  assert.deepEqual([away().textContent, away().disabled], ["Bring back", true]);
+  attic.archived = false;
+  answered.resolve({ updated: { thread: SHARED } });
+  await turns();
+  assert.deepEqual([heading(), away().textContent, away().disabled, asked("shared_thread.update").length], ["Attic", "Put away", false, 1]);
+
+  const slow = later<unknown>();
+  answers["shared_thread.update"] = slow.promise;
+  await press("Put away", manage());
+  await press("Files");
+  attic.archived = true;
+  slow.resolve({ updated: { thread: SHARED } });
+  await turns();
+  assert.equal(heading(), "Files");
+});
+
 test("a thread that was opened before the list was read says its title and how it stands once it is, and keeps what somebody types as its title", async () => {
   const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
   const attic = { thread: SHARED, kind: "pair", title: "Attic", seated: 2, others: [bob], archived: true, aqua_listens: false };
@@ -446,6 +476,8 @@ test("a thread that was opened before the list was read says its title and how i
     // Whether it is put away is not known: nothing can be asked of that yet.
     assert.deepEqual([heading(), title.value, button().disabled], ["@bob", "", true]);
     if (typed !== undefined) title.value = typed;
+    // The list is turned meanwhile, and read anew for that: what the first reading would have said is not lost with it.
+    if (typed !== undefined) await press("Show those put away", body.classed("threads")[0] as Page);
     listed.resolve({ threads: { threads: [attic], more: false } });
     await turns();
     assert.deepEqual([heading(), title.value, button().textContent, button().disabled], ["Attic", typed ?? "Attic", "Bring back", false]);

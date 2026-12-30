@@ -5,7 +5,7 @@
 
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
-import { type Stands, type ThreadView, threadView } from "./thread-view.ts";
+import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
 import { entries, entry } from "./entries.ts";
@@ -141,25 +141,22 @@ export function workspace(transport: Transport): void {
     }
   }
 
-  /** How `named` stands in the list, or nothing where the list does not say. */
-  function stands(named: string | undefined): Stands | undefined {
-    const [listed, sits] = [threads.listed(named), threads.shared(named)];
-    if (listed) return { listed, archived: listed.archived };
-    return sits?.kind && { kind: sits.kind, ...(sits.title !== undefined && { title: sits.title }), ...(sits.with !== undefined && { with: sits.with }), ...(sits.archived !== undefined && { archived: sits.archived }) };
-  }
-
   function thread(named: string | undefined, fresh?: true): ThreadView {
     const made = threadView(
       ground,
       {
-        ...stands(named),
+        ...threads.stands(named),
         ...(fresh && { fresh }),
         known: () => void threads.read(),
-        changed(change) {
+        async update(change) {
           if (!named) return;
-          threads.change(named, change);
-          if (change.gone || change.archived) go({ page: "thread" });
-          else tells();
+          await threads.change(named, change);
+          if (change.archived) leaves(named);
+        },
+        changed({ gone }) {
+          if (!gone || !named) return void threads.read();
+          threads.left(named);
+          leaves(named);
         },
       },
       named,
@@ -181,17 +178,16 @@ export function workspace(transport: Transport): void {
     return made;
   }
 
-  /** The list of threads was read: today's may be among them, and the one that is open. */
+  /** `thread` is open no more, if it is still: its person may be elsewhere by now. */
+  function leaves(thread: string): void {
+    if (threadHere === thread) go({ page: "thread" });
+  }
+
+  /** The home said how the threads stand: today's may be among them, and the one that is open. */
   function known(): void {
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
-    tells();
-  }
-
-  /** Has the thread that is open say how the list has it. What the list does not say of it stays as it was. */
-  function tells(): void {
-    const now = stands(threadHere);
-    if (now) threadShown?.stands(now);
+    if (threadHere !== undefined) threadShown?.stands(threads.stands(threadHere));
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */
