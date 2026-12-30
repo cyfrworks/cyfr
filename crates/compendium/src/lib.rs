@@ -110,6 +110,8 @@ pub(crate) struct Core {
     pulls: registry::Pulls,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
+    /// Told of a build that the home's own trouble left unended.
+    left: tokio::sync::Notify,
     /// The places of those whose archives are open.
     opening: Arc<Semaphore>,
     /// The entries a test lists, in place of the athanor's own rows.
@@ -135,6 +137,7 @@ impl Core {
             outward,
             pulls: registry::Pulls::default(),
             building: Mutex::default(),
+            left: tokio::sync::Notify::new(),
             opening: Arc::new(Semaphore::new(OPENED_AT_ONCE)),
             #[cfg(feature = "testkit")]
             listed: None,
@@ -274,11 +277,11 @@ impl Compendium {
     }
 
     /// Starts what Compendium does by itself: it gives each athanor what the
-    /// release ships, deletes what an erased one left, and goes on with the
-    /// builds the last opening did not end.
+    /// release ships, deletes what an erased one left, and goes on with every
+    /// build that was left unended, by the last opening or in this one.
     pub fn start(&self) {
         seed::Fill::start(&self.core);
         self.core.sanctum.consumes(purge::Purge::new(&self.core));
-        self.builds().recover();
+        self.builds().start();
     }
 }

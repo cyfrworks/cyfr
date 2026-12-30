@@ -51,6 +51,8 @@ pub struct Home {
     pub sanctum: Arc<Sanctum>,
     pub compendium: Arc<Compendium>,
     pub tasks: Arc<Inline>,
+    /// `me`, in the one session they call in.
+    pub me: Caller,
     /// Whoever is asked without a credential.
     pub outside: Outside,
 }
@@ -108,6 +110,7 @@ impl Home {
             sanctum,
             compendium: Arc::new(compendium),
             tasks,
+            me: person(me()),
             outside,
         }
     }
@@ -127,7 +130,7 @@ impl Home {
 
     /// A call of `O` the Gate let `me` make.
     pub async fn admit<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
-        self.admit_as(&person(me()), args).await
+        self.admit_as(&self.me, args).await
     }
 
     pub async fn admit_as<O: Operation<Args: Serialize>>(

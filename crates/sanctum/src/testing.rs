@@ -1125,7 +1125,7 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
 }
 
 /// The home lets `person` in again, as an administrator's change does to
-/// their row. What was denied them meanwhile stays so.
+/// their row, with the record of it. What was denied them meanwhile stays so.
 pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
     let let_in = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -1134,6 +1134,9 @@ pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
             row.admitted = true;
             row.rev += 1;
             rows.set_person(&row)?;
+            if let Some(athanor) = rows.athanor_of(person)? {
+                crate::door::place_changed(&rows, &row, athanor.id, StandingChange::Reenabled)?;
+            }
         }
         Ok::<_, Refusal>(())
     });
