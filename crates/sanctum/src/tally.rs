@@ -8,9 +8,9 @@
 //! (`taken`). Neither is what is refused, a call that takes away and finds
 //! nothing to take, nor a subscription. Of those a caller has so many rows an
 //! hour, and as many of subscriptions. The rest is counted in memory, by the
-//! name of what was asked for and the class it was refused with, and is one
-//! row for each once the hour is over (`purge::sweeps`): nobody fills the
-//! home's disk by asking, and whatever they tried is named.
+//! name of what was asked for and how it ended, and is one row for each once
+//! the hour is over (`purge::sweeps`): nobody fills the home's disk by asking,
+//! and whatever they tried is named.
 //!
 //! A home whose storage is depleted writes none of it until there is room,
 //! but for the last as it closes: those are few, and are lost otherwise.
@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Lane, StoreError};
+use prima::op::CameTo;
 use prima::{Class, Refusal};
 
 use crate::Core;
@@ -36,13 +37,14 @@ const BATCH: usize = 500;
 type Whose = (Counted, bool);
 
 /// What is counted as one: what a caller asked for by a name, and the class it
-/// was refused with, if it was. There are no more names than the catalog has,
-/// and one for all it does not.
+/// was refused with or what it came to. There are no more
+/// names than the catalog has, and one for all it does not.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Alike {
     by: Whose,
     named: String,
     class: Option<Class>,
+    came_to: Option<CameTo>,
 }
 
 #[derive(Default)]
@@ -101,6 +103,17 @@ impl Tallies {
     }
 }
 
+/// A refusal as it is written down, with its class alone: of several that were
+/// not told the same.
+fn without_a_sentence(refusal: &str) -> Option<String> {
+    let refusal: Refusal = serde_json::from_str(refusal).ok()?;
+    let refusal = Refusal {
+        message: "".into(),
+        ..refusal
+    };
+    serde_json::to_string(&refusal).ok()
+}
+
 impl Hour {
     fn adds(&mut self, alike: Alike, row: DecisionRow) {
         let row = match self.rest.remove(&alike) {
@@ -112,7 +125,13 @@ impl Hour {
                     (rest, row)
                 };
                 let until = then.ended_at.unwrap_or(then.at);
+                let refusal = if first.refusal == then.refusal {
+                    first.refusal
+                } else {
+                    first.refusal.as_deref().and_then(without_a_sentence)
+                };
                 DecisionRow {
+                    refusal,
                     more: first.more + then.more + 1,
                     ended_at: Some(first.ended_at.map_or(until, |at| at.max(until))),
                     ..first
@@ -145,6 +164,7 @@ impl Unsaid {
             by: (by, row.stream),
             named: row.named.clone(),
             class,
+            came_to: row.came_to,
         };
         Self::all(core, vec![(alike, row)])
     }
@@ -206,8 +226,8 @@ pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, r
 }
 
 /// Writes down in `lane` what was only counted, one row for each caller, name
-/// and class, and says how many there were: each caller has as many rows
-/// again. What cannot be written is kept for the next time.
+/// and way it ended, and says how many there were: each caller has as many
+/// rows again. What cannot be written is kept for the next time.
 pub(crate) async fn write(core: &Arc<Core>, lane: Lane) -> Result<usize, Refusal> {
     let counted = core.tallies.take();
     let mut wrote = Ok(counted.len());

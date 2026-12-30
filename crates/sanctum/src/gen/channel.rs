@@ -62,6 +62,10 @@ pub mod channel {
         };
         type Args = ChannelCreateArgs;
         type Answer = ChannelCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -228,6 +232,10 @@ pub mod channel {
         };
         type Args = ChannelPairArgs;
         type Answer = ChannelPairAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -291,6 +299,10 @@ pub mod channel {
         };
         type Args = ChannelRevokeArgs;
         type Answer = ChannelRevokeAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -370,6 +382,10 @@ pub mod channel {
         };
         type Args = ChannelUpdateArgs;
         type Answer = ChannelUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

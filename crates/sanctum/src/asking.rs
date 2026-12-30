@@ -91,6 +91,9 @@ pub enum Doing {
         /// The entry that is, or that it has run.
         entry: Option<EntryRef>,
         registry: Option<Registry>,
+        /// Whether it would have that send where it does not now. It is asked
+        /// about each time then, whatever was allowed for good.
+        elsewhere: bool,
     },
 }
 
@@ -173,7 +176,8 @@ impl Cards {
     /// refused.
     ///
     /// Whatever goes out by the credential of `about`'s registry is let out
-    /// by `Cards::registry` from that commit on, for this one call.
+    /// by `Cards::registry` from that commit on, for this one call, and what
+    /// goes to one without any by `Cards::registry_bare`.
     pub fn turn<O: Operation>(
         &self,
         tx: &WriteTx<'_>,
@@ -213,7 +217,10 @@ impl Cards {
                 call.allows(tx, credential);
                 Ok(Leave::Given)
             }
-            Checked::Asked(card) => Ok(Leave::Asked(card)),
+            Checked::Asked(card) => {
+                call.asks();
+                Ok(Leave::Asked(card))
+            }
             Checked::Refused(why) => Err(why),
         }
     }
@@ -250,9 +257,13 @@ fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
             on,
             entry: _,
             registry,
+            elsewhere: _,
         } => {
             let registry = registry.iter();
-            let of = registry.flat_map(|it| [it.address.clone(), it.credential.to_string()]);
+            let of = registry.flat_map(|it| {
+                let credential = it.credential.map(|it| it.to_string());
+                [it.address.clone(), credential.unwrap_or_default()]
+            });
             std::iter::once(on.clone()).chain(of).collect()
         }
     };
@@ -291,13 +302,15 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
             on,
             entry,
             registry,
+            elsewhere,
         } => {
-            let credential = registry.as_ref().map(|it| it.credential);
+            let credential = registry.as_ref().and_then(|it| it.credential);
             let kind = LineKind::Operation {
                 operation,
                 on,
                 entry,
                 registry,
+                elsewhere,
             };
             (kind, credential)
         }

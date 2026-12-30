@@ -8,6 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use arca::WriteTx;
+use compendium::Moved;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
@@ -131,7 +132,7 @@ fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Opti
 }
 
 /// What a guest is told of an account whose token could not be renewed.
-pub(super) fn unrenewed(why: &Refusal) -> Answer {
+fn unrenewed(why: &Refusal) -> Answer {
     if why.class == Class::SetupRequired {
         unconnected(&why.message)
     } else {
@@ -268,6 +269,7 @@ impl Opus {
                 facts: vec![fact("Address", &asked.host, true)],
                 written: vec![written.clone()],
                 stands: None,
+                moved: None,
             };
             decide(tx, &at, &live, &runnable, looked, guarded)
         });
@@ -398,6 +400,8 @@ impl Opus {
             if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
                 return answered(refused);
             }
+            let by_it = |it: &&Moved| it.host == asked.name() && it.needs.contains(&need.name);
+            let moved = runnable.moved.iter().find(by_it);
             // Where the key may go is what its manifest names and nothing
             // more.
             let hosts = need.hosts.iter();
@@ -444,6 +448,7 @@ impl Opus {
                 ],
                 written: vec![written.clone()],
                 stands: None,
+                moved: moved.cloned(),
             };
             // The permission is used by the request it was given for, and the
             // request is one of the run's rate, which the keeper leaves to
@@ -518,8 +523,8 @@ impl Opus {
             // That transaction is the one that holds the home's lease.
             // It is written down there as sent, since it is from here on that
             // nobody can take it back: a home that goes away meanwhile finds
-            // it so. What somebody else shares is handed over by the share it
-            // was allowed by, if that stands there too.
+            // it so. The credential is held to be there still, as it was
+            // allowed.
             let (at, post) = (of.clone(), post.clone());
             let still = self.step(move |tx| {
                 let live = at.live(tx, false)?;
@@ -527,6 +532,9 @@ impl Opus {
                     Ok(()) => {}
                     Err(why) if why.class == Class::NotFound => {
                         return answered(unconnected(&why.message));
+                    }
+                    Err(why) if why.class == Class::Stale => {
+                        return answered(Answer::guest("request_failed", &why.message));
                     }
                     Err(why) => return Err(why.into()),
                 }

@@ -8,7 +8,7 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import { type Asked, type Confirmations, NOT_KEPT } from "./confirm.ts";
+import { type Asked, type Confirmations, NOT_KEPT, cardOf } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
@@ -318,8 +318,11 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed. */
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it. */
   done(asked: Asked | undefined, outcome: Outcome): void {
+    // Another card is asked for it, which says that something changed since.
+    const card = cardOf(outcome);
+    if (card !== undefined && this.#confirmations.holds(card)) return;
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain";

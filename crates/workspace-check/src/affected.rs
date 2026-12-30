@@ -493,6 +493,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/containerd-image-store.sh",
+            // Which release is the last one, and its schema.
+            "scripts/ci/last-schema.sh",
+            "scripts/ci/proved-against.sh",
+            "scripts/ci/published-checksums.sh",
+            "scripts/ci/published-releases.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/",
@@ -1129,7 +1134,7 @@ mod tests {
                 "consent hosting seed stack",
             ),
             (
-                "seed/entries/local/r/openai/2.0.3/reagent.wasm",
+                "seed/entries/local/r/openai/2.1.0/reagent.wasm",
                 "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "account consent"),
@@ -1184,6 +1189,10 @@ mod tests {
                 "compose tooling update",
             ),
             ("scripts/ci/retry.sh", "compose link stack tooling"),
+            ("scripts/ci/last-schema.sh", "tooling update"),
+            ("scripts/ci/proved-against.sh", "tooling update"),
+            ("scripts/ci/published-checksums.sh", "tooling update"),
+            ("scripts/ci/published-releases.sh", "tooling update"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
                 "backends builder compose hosting keeper link locus runner update",

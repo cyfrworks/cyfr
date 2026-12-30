@@ -16,14 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
 // The pool's tests run it over the real handles and codec and the direct
@@ -97,8 +95,10 @@ type poolKeeper struct {
 	// write that does not end, and is answered then where it still waits;
 	// waiting is how many wait now and waited the
 	// most that ever did.
-	silent          map[string]time.Duration
-	wedged          map[string]chan struct{}
+	silent map[string]time.Duration
+	wedged map[string]chan struct{}
+	// late are the kinds whose answer comes that much later.
+	late            map[string]time.Duration
 	waiting, waited int
 	spawns          map[string]*poolSpawn
 	releases        []string // "id grace", in order
@@ -212,6 +212,11 @@ func (k *poolKeeper) answerPlace(id string, err error) {
 func (k *poolKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	k.mu.Lock()
 	k.asked = append(k.asked, req)
+	if late := k.late[req.Type]; late > 0 {
+		k.mu.Unlock()
+		time.Sleep(late) // sleep-ok: how long the keeper takes is what is tested
+		k.mu.Lock()
+	}
 	if wedge := k.wedged[req.Type]; wedge != nil {
 		k.waiting++
 		k.waited = max(k.waited, k.waiting)
@@ -615,8 +620,8 @@ func startPool(t *testing.T, k *poolKeeper, options ...func(*PoolOptions)) *pool
 	p := &poolRig{t: t, keeper: k, log: &testLog{}, heard: newMailbox[PoolEvent](), host: runtimetest.Start(t)}
 	o := PoolOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: k, Command: poolRunner(""),
-		Owner: p.heard.Put, Relay: RelayOptions{Count: count.New(int64(locusroles.Runtime.Memory.Answering))},
-		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log,
+		Owner:         p.heard.Put,
+		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log, Shared: NewShared(),
 	}
 	for _, option := range options {
 		option(&o)

@@ -54,6 +54,16 @@ impl Asking for Allow {
         })
     }
 
+    /// What a test's script allowed stands.
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
         Ok(())
     }
@@ -74,6 +84,26 @@ impl Asking for Allow {
             lent: None,
             disclosure: None,
         })
+    }
+
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _reads: (&str, &Placement),
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Ok(true)
     }
 
     fn define<'x>(
@@ -222,6 +252,15 @@ impl Asking for Refuse {
         Ok(Checked::Refused(self.why.clone()))
     }
 
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
@@ -234,6 +273,26 @@ impl Asking for Refuse {
         _entry: (EntryId, Option<u64>),
         _placement: &Placement,
     ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _reads: (&str, &Placement),
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
         Err(self.why.clone())
     }
 
@@ -346,6 +405,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             log,
             read_at: 0,
             paused: crate::rows::Paused::No,
+            closed_after: None,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {

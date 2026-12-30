@@ -833,6 +833,33 @@ fn the_runner_sends_its_engine_event_and_its_storage_events_on_its_control_chann
 }
 
 #[test]
+fn a_guests_environment_is_the_defaults_its_call_came_with_and_nothing_else() {
+    let given = r#"{"at":"https://gw.example","n":[1,"}"]}"#;
+    for (defaults, held) in [
+        (
+            format!(r#","defaults":{given}"#),
+            json!([format!("CYFR_DEFAULTS={given}")]),
+        ),
+        (String::new(), json!([])),
+    ] {
+        let call = format!(
+            r#"{{"args":{{"ops":["environment"]}}{defaults},"function":"test:probe/api@0.1.0#in-turn"}}"#
+        );
+        let mut service = Service::start();
+        service.assign(&Job::new(PROBE, &call), Box::new(standard));
+        service.frame(SOON);
+        let output = output(&service);
+        assert_eq!(
+            output["results"],
+            json!([{"ok": {"paths": held}}]),
+            "{output}"
+        );
+        service.close_control();
+        let _ = service.exit(SOON);
+    }
+}
+
+#[test]
 fn a_denial_report_whose_answer_is_lost_is_sent_once_and_the_run_goes_on() {
     // record_denial is never asked again: its lost answer leaves it
     // uncertain, and the reagent is told it was refused all the same. The
@@ -1334,7 +1361,7 @@ async fn a_refused_frames_close_is_written_before_anything_hears_the_relay_close
     assert_eq!(frames[0]["kind"], "host_call", "{frames:?}");
     assert_eq!(
         frames[1],
-        json!({"v": 1, "attempt": attempt, "seq": 1, "kind": "close", "reason": code})
+        json!({"v": cyfr_runner::relay::VERSION, "attempt": attempt, "seq": 1, "kind": "close", "reason": code})
     );
     assert!(wire.is_empty(), "{} bytes after the close", wire.len());
     drop(held);
@@ -2240,15 +2267,19 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     // and an allocator writes its free list's pointers over the first 16
     // of a block that small once it is freed, so a key freed unwiped keeps
     // its last 16 alone.
-    let needles: [&[u8]; 8] = [
+    // Signing a host call pads its key on the stack, for each of two hashes.
+    let [inner, outer] = support::padded(&job.call_key);
+    let needles: [&[u8]; 10] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],
         call_hex.as_bytes(),
         seal_hex.as_bytes(),
         &job.call_key[16..],
         &job.seal_key[16..],
-        input.as_bytes(),
+        &inner[16..],
+        &outer[16..],
         &unread.as_bytes()[16..],
+        input.as_bytes(),
     ];
     // Each AES-GCM call expands the seal key into its schedule on the
     // stack: two consecutive round keys give the key back, so each is
@@ -2262,11 +2293,11 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
-        (&found[1..6], found[7]),
-        (&[0, 0, 0, 0, 0][..], 0),
-        "token, keys' hex, keys' bytes, unread secret"
+        &found[1..9],
+        &[0; 8],
+        "token, keys' hex, keys' bytes, the call key padded, unread secret"
     );
-    assert_eq!(&found[8..], &[0; 28][..], "the seal key's round keys");
+    assert_eq!(&found[10..], &[0; 28][..], "the seal key's round keys");
     // The input's string argument: the call document and the runner's own
     // values built from it are wiped; what may be left is Wasmtime's own
     // copy, which it makes of the values at the call and frees unwiped, the
@@ -2277,7 +2308,7 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
         "the scan found the input's string while the run held it"
     );
     assert!(
-        found[6] <= 1,
+        found[9] <= 1,
         "the input's string, Wasmtime's copy alone: {found:?}"
     );
 }

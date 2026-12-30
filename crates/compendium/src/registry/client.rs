@@ -4,11 +4,13 @@
 //! Asking a registry, over the OCI distribution protocol.
 //!
 //! Compendium opens no connection. Each request is one the caller's own call
-//! allows (`Cards::registry`), sent by the teller with the credential they
-//! keep for that registry. A turn's call allows none until its person said
-//! that it may go out, and that is asked before the registry's name is even
-//! looked up. What a tag names is what it hashes to from then on, and nothing
-//! that comes is stored before all of it was checked.
+//! allows. With a credential they keep for that registry it is sent by the
+//! teller (`Cards::registry`), and without one, as what is public is pulled,
+//! by the home itself (`Cards::registry_bare`). A turn's call allows none
+//! until its person said that it may go out, and that is asked before the
+//! registry's name is even looked up. What a tag names is what it hashes to
+//! from then on, and nothing that comes is stored before all of it was
+//! checked.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -22,7 +24,7 @@ use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
-use sanctum::{Admitted, Attach};
+use sanctum::{Admitted, Attach, Attached, Unattached, Unheard};
 
 use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
@@ -36,13 +38,17 @@ use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
 use crate::ops::{EntryPublish, EntryPull};
 use crate::rows::{self, CORRUPT};
 use crate::scroll::SCROLL_BOUNDS;
-use crate::sources::payer;
 use crate::version::{Content, Provenance, TINCTURE_BOUNDS, Version, wit_files};
 
 const NEVER_LOCAL: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("local_stays_home"),
     "What is called local never leaves this home and never comes from a registry.",
+);
+const TAKES_NONE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("registry_takes_none"),
+    "CYFR's registry does not take entries yet. Nothing was published.",
 );
 const NOT_YOURS: Refusal = Refusal::new(
     Class::Forbidden,
@@ -52,12 +58,27 @@ const NOT_YOURS: Refusal = Refusal::new(
 const NO_ADDRESS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unreachable"),
-    "The registry could not be found.",
+    "The registry could not be found. Check its address in Settings.",
+);
+const ADDRESS_REFUSED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("registry_address_refused"),
+    "This CYFR does not reach the registry's address. Check it, or ask whoever runs this CYFR which are allowed.",
+);
+pub(super) const NO_CREDENTIAL: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_credential_missing"),
+    "The registry needs a credential for this. Choose one for it in Settings.",
 );
 const REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("registry_refused"),
-    "The registry refused this with the credential you chose for it.",
+    "The registry refused the credential you chose for it. Choose another in Settings.",
+);
+const TAKEN_DOWN: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("registry_took_down"),
+    "The registry took this version down. Get another version of it.",
 );
 const NOT_THERE: Refusal = Refusal::new(
     Class::NotFound,
@@ -67,7 +88,7 @@ const NOT_THERE: Refusal = Refusal::new(
 const BUSY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unavailable"),
-    "The registry cannot answer just now.",
+    "The registry gave no answer just now. Try again later.",
 );
 const ANSWER_UNKNOWN: Refusal = Refusal::new(
     Class::Corrupt,
@@ -102,20 +123,38 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
 );
 
 /// Where in a request a registry reads its credential.
-fn bearer() -> Placement {
+pub(super) fn bearer() -> Placement {
     Placement::declared("authorization: Bearer {}")
 }
+
+/// What of these the person of a pull can do something about.
+#[cfg(test)]
+pub(super) const MET: &[Refusal] = &[
+    NEVER_LOCAL,
+    NO_ADDRESS,
+    ADDRESS_REFUSED,
+    NO_CREDENTIAL,
+    REFUSED,
+    TAKEN_DOWN,
+    NOT_THERE,
+    BUSY,
+    ANSWER_UNKNOWN,
+    NOT_WHAT_IT_SAYS,
+    UNSIGNED,
+];
 
 /// How long the registry may take over a request, and over one that carries
 /// a layer.
 const SOON_MS: u64 = 30_000;
 const LONG_MS: u64 = 5 * 60_000;
-const MAX_LIST_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_LIST_BYTES: usize = 1024 * 1024;
+/// More than one piece of an answer spans as it comes.
+const MAX_PIECE_BYTES: usize = 64 * 1024;
 /// The signatures of one image that are looked at.
 const MAX_SIGNATURES: usize = 8;
 
 /// Where a host's name is looked up before a request is pinned to one of
-/// its addresses. The teller decides whether it goes there.
+/// its addresses. Whoever sends it decides whether it goes there.
 pub(crate) trait Names: Send + Sync {
     fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Vec<IpAddr>>;
 }
@@ -132,10 +171,10 @@ impl Names for SystemNames {
     }
 }
 
-struct Answer {
-    status: u16,
+pub(super) struct Answer {
+    pub(super) status: u16,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub(super) body: Vec<u8>,
 }
 
 impl Answer {
@@ -148,34 +187,36 @@ impl Answer {
     }
 
     /// The answer, if it is one of `good`.
-    fn expect(self, good: &[u16]) -> Result<Self, Refusal> {
+    pub(super) fn expect(self, good: &[u16]) -> Result<Self, Refusal> {
         match self.status {
             status if good.contains(&status) => Ok(self),
             401 | 403 => Err(REFUSED),
             404 => Err(NOT_THERE),
+            410 => Err(TAKEN_DOWN),
             408 | 429 | 500..=599 => Err(BUSY),
-            // A redirect among them: the credential is for this registry,
-            // and is sent nowhere it points.
+            // A redirect among them: what is asked is asked of this registry,
+            // and nothing is sent where it points.
             _ => Err(ANSWER_UNKNOWN),
         }
     }
 }
 
-/// One request, before it has a credential.
-struct Request<'a> {
+/// One request, before it has a credential or is found to need none.
+pub(super) struct Request<'a> {
     method: Method,
     /// Below the registry's address.
     path: String,
     accept: Option<&'a str>,
     /// What is sent, and what it is.
     body: Option<(&'a str, Vec<u8>)>,
-    /// The most of the answer's body that is read.
+    /// The most its body may span. Of an answer that has it none more is
+    /// read, and of one that says why it has not nothing is.
     most: usize,
     within_ms: u64,
 }
 
 impl<'a> Request<'a> {
-    fn get(path: String, accept: &'a str, most: usize) -> Self {
+    pub(super) fn get(path: String, accept: &'a str, most: usize) -> Self {
         Self {
             method: Method::Get,
             path,
@@ -194,22 +235,30 @@ impl<'a> Request<'a> {
     }
 }
 
-/// One entry's repository at one registry, asked for one call.
-struct Client<O: Operation> {
+/// One registry, asked for one call.
+pub(super) struct Client<O: Operation> {
     core: Arc<Core>,
     call: Arc<Admitted<O>>,
     address: Address,
     pinned: SocketAddr,
-    credential: EntryId,
-    repository: String,
+    /// What its person chose for it, and what of that goes with a request: a
+    /// list may be asked for without what is for the entries alone.
+    chosen: Option<EntryId>,
+    credential: Option<EntryId>,
+}
+
+/// One entry's repository there.
+struct Repository<O: Operation> {
+    client: Client<O>,
+    name: String,
 }
 
 impl<O: Operation<Args: Sync>> Client<O> {
-    async fn new(
+    pub(super) async fn new(
         core: &Arc<Core>,
         call: &Arc<Admitted<O>>,
         place: &Place,
-        entry: &EntryRef,
+        credential: Option<EntryId>,
     ) -> Result<Self, Refusal> {
         let (host, port) = (place.address.host(), place.address.port());
         let found = match host.parse::<IpAddr>() {
@@ -221,33 +270,19 @@ impl<O: Operation<Args: Sync>> Client<O> {
             call: call.clone(),
             address: place.address.clone(),
             pinned: SocketAddr::new(found.ok_or(NO_ADDRESS)?, port),
-            credential: place.credential,
-            repository: oci::repository(entry),
+            chosen: place.credential,
+            credential,
         })
     }
 
-    /// Below this entry's repository.
-    fn at(&self, rest: &str) -> String {
-        format!("/v2/{}/{rest}", self.repository)
-    }
-
-    async fn send(&self, request: Request<'_>) -> Result<Answer, Refusal> {
-        let sanctum = self.core.sanctum.clone();
-        let (call, credential) = (self.call.clone(), self.credential);
-        // Each is allowed by itself, and by the right as it stands now.
-        let allowed = self
-            .core
-            .store()
-            .read(move |tx| sanctum.cards().registry(tx, &call, credential, &bearer()));
-        let allowed = allowed.await?;
+    pub(super) async fn send(&self, request: Request<'_>) -> Result<Answer, Refusal> {
         let (kind, body) = request.body.unzip();
         let named = |name: &str, value: Option<&str>| {
             value.map(|value| (name.to_owned(), value.to_owned()))
         };
         let headers = [named("accept", request.accept), named("content-type", kind)];
         let body = body.unwrap_or_default();
-        let attach = Attach {
-            line: allowed.line(),
+        let sends = Unattached {
             head: RequestHead {
                 method: request.method,
                 url: format!("{}{}", self.address, request.path),
@@ -256,18 +291,31 @@ impl<O: Operation<Args: Sync>> Client<O> {
             address: self.pinned,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
-                response_bytes: request.most.max(MAX_LIST_BYTES) as u64,
+                // Past what is read, so that whoever carries it leaves it to
+                // this end to say that it is too long.
+                response_bytes: (request.most + MAX_PIECE_BYTES) as u64,
                 timeout_ms: request.within_ms,
             },
             body,
         };
-        let mut answer = self.core.sanctum.custody().send(allowed, attach).await?;
+        let answer = match self.credential {
+            Some(credential) => self.attached(credential, sends).await,
+            None => self.bare(sends).await,
+        };
+        // What is only read may be asked for again, whatever became of it.
+        let is_read = matches!(request.method, Method::Get | Method::Head);
+        let heard = |why: Refusal| match Unheard::of(&why) {
+            Some(Unheard::Elsewhere) => ADDRESS_REFUSED,
+            Some(Unheard::TooLong | Unheard::NotPassedOn) if is_read => ANSWER_UNKNOWN,
+            Some(Unheard::NoAnswer) if is_read => BUSY,
+            _ => why,
+        };
+        let mut answer = answer.map_err(heard)?;
         let mut body = Vec::new();
-        while request.method != Method::Head
-            && let Some(chunk) = answer.body.next().await
-        {
-            body.extend(chunk?);
-            if body.len() > request.most.max(MAX_LIST_BYTES) {
+        let reads = request.most > 0 && (200..300).contains(&answer.status);
+        while reads && let Some(chunk) = answer.body.next().await {
+            body.extend(chunk.map_err(heard)?);
+            if body.len() > request.most {
                 return Err(ANSWER_UNKNOWN);
             }
         }
@@ -278,10 +326,69 @@ impl<O: Operation<Args: Sync>> Client<O> {
         })
     }
 
+    /// Sends `request` with `credential`. Each is allowed by itself, by the
+    /// right and by what is chosen for the registry as they stand now.
+    async fn attached(
+        &self,
+        credential: EntryId,
+        request: Unattached,
+    ) -> Result<Attached, Refusal> {
+        let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
+        let (address, chosen) = (self.address.to_string(), self.chosen);
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, chosen)?;
+            sanctum.cards().registry(tx, &call, credential, &bearer())
+        });
+        let allowed = allowed.await?;
+        let attach = Attach {
+            line: allowed.line(),
+            head: request.head,
+            address: request.address,
+            limits: request.limits,
+            body: request.body,
+        };
+        self.core.sanctum.custody().send(allowed, attach).await
+    }
+
+    /// Sends `request` as it is, allowed the same way.
+    async fn bare(&self, request: Unattached) -> Result<Attached, Refusal> {
+        let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
+        let (address, chosen) = (self.address.to_string(), self.chosen);
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, chosen)?;
+            sanctum.cards().registry_bare(tx, &call)
+        });
+        allowed.await?;
+        let answer = self.core.outward.send(request).await?;
+        match answer.status {
+            401 | 403 => Err(NO_CREDENTIAL),
+            _ => Ok(answer),
+        }
+    }
+}
+
+impl<O: Operation<Args: Sync>> Repository<O> {
+    async fn new(
+        core: &Arc<Core>,
+        call: &Arc<Admitted<O>>,
+        place: &Place,
+        entry: &EntryRef,
+    ) -> Result<Self, Refusal> {
+        Ok(Self {
+            client: Client::new(core, call, place, place.credential).await?,
+            name: oci::repository(entry),
+        })
+    }
+
+    /// Below this repository.
+    fn at(&self, rest: &str) -> String {
+        format!("/v2/{}/{rest}", self.name)
+    }
+
     /// What the tag `version` names now, or none where it names nothing.
     async fn resolve(&self, version: &str) -> Result<Option<Digest>, Refusal> {
         let path = self.at(&format!("manifests/{}", tag(version)));
-        let answer = self.send(Request::head(path, IMAGE)).await?;
+        let answer = self.client.send(Request::head(path, IMAGE)).await?;
         if answer.status == 404 {
             return Ok(None);
         }
@@ -295,14 +402,20 @@ impl<O: Operation<Args: Sync>> Client<O> {
     async fn manifest(&self, digest: Digest) -> Result<Vec<u8>, Refusal> {
         let path = self.at(&format!("manifests/{digest}"));
         let request = Request::get(path, IMAGE, MAX_IMAGE_BYTES);
-        let bytes = self.send(request).await?.expect(&[200])?.body;
+        let bytes = self.client.send(request).await?.expect(&[200])?.body;
         (Digest::of(&bytes) == digest)
             .then_some(bytes)
             .ok_or(NOT_WHAT_IT_SAYS)
     }
 
-    /// The part of an image, which spans no more than `most`.
+    /// The part of an image, which spans no more than `most` and is soon gone
+    /// through.
     async fn part(&self, part: Part, most: usize) -> Result<Vec<u8>, Refusal> {
+        self.layer(part, most).await?.checked()
+    }
+
+    /// The same of one that may be large: whoever goes through it checks it.
+    async fn layer(&self, part: Part, most: usize) -> Result<Layer, Refusal> {
         if part.size > most as u64 {
             return Err(bundle::TOO_LARGE);
         }
@@ -311,17 +424,15 @@ impl<O: Operation<Args: Sync>> Client<O> {
             within_ms: LONG_MS,
             ..Request::get(path, "application/octet-stream", most)
         };
-        let bytes = self.send(request).await?.expect(&[200])?.body;
-        (Part::to(&bytes) == part)
-            .then_some(bytes)
-            .ok_or(NOT_WHAT_IT_SAYS)
+        let bytes = self.client.send(request).await?.expect(&[200])?.body;
+        Ok(Layer { part, bytes })
     }
 
     /// The latest release the registry has of the entry, or its latest
     /// version where none is one.
     async fn latest(&self) -> Result<String, Refusal> {
         let request = Request::get(self.at("tags/list"), "application/json", MAX_LIST_BYTES);
-        let list = self.send(request).await?.expect(&[200])?.body;
+        let list = self.client.send(request).await?.expect(&[200])?.body;
         let is_version = |tag: &String| EntryRef::parse(&format!("r:a.b:{tag}")).is_ok();
         let versions = oci::tags(&list)
             .into_iter()
@@ -340,11 +451,16 @@ impl<O: Operation<Args: Sync>> Client<O> {
     /// The signatures the registry keeps of `image`.
     async fn signatures(&self, image: Digest) -> Result<Vec<Vec<u8>>, Refusal> {
         let path = self.at(&format!("referrers/{image}"));
-        let listed = self.send(Request::get(path, INDEX, MAX_LIST_BYTES)).await?;
+        let listed = self
+            .client
+            .send(Request::get(path, INDEX, MAX_LIST_BYTES))
+            .await?;
         let listed = if listed.status == 404 {
             // A registry without that list keeps it under a tag.
             let path = self.at(&format!("manifests/sha256-{}", image.hex()));
-            self.send(Request::get(path, INDEX, MAX_LIST_BYTES)).await?
+            self.client
+                .send(Request::get(path, INDEX, MAX_LIST_BYTES))
+                .await?
         } else {
             listed
         };
@@ -362,12 +478,12 @@ impl<O: Operation<Args: Sync>> Client<O> {
         Ok(found)
     }
 
-    /// Puts `bytes` in the repository, unless it has them.
-    async fn push(&self, bytes: Vec<u8>) -> Result<(), Refusal> {
+    /// Puts `bytes`, which hash to `digest`, in the repository, unless it has
+    /// them.
+    async fn push(&self, digest: Digest, bytes: Vec<u8>) -> Result<(), Refusal> {
         const KIND: &str = "application/octet-stream";
-        let digest = Digest::of(&bytes);
         let there = Request::head(self.at(&format!("blobs/{digest}")), KIND);
-        match self.send(there).await? {
+        match self.client.send(there).await? {
             answer if answer.status == 404 => {}
             answer => return answer.expect(&[200]).map(drop),
         }
@@ -379,9 +495,9 @@ impl<O: Operation<Args: Sync>> Client<O> {
             most: 0,
             within_ms: SOON_MS,
         };
-        let begun = self.send(begins).await?.expect(&[202])?;
+        let begun = self.client.send(begins).await?.expect(&[202])?;
         let place = begun.header("location").ok_or(ANSWER_UNKNOWN)?;
-        let here = self.address.to_string();
+        let here = self.client.address.to_string();
         // The credential goes nowhere but to this registry.
         let path = match place.strip_prefix(&here) {
             Some(path) if path.starts_with('/') => path,
@@ -397,7 +513,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
             most: 0,
             within_ms: LONG_MS,
         };
-        self.send(ends).await?.expect(&[201]).map(drop)
+        self.client.send(ends).await?.expect(&[201]).map(drop)
     }
 
     /// Puts a manifest under `named`: a tag, or what it hashes to.
@@ -410,7 +526,22 @@ impl<O: Operation<Args: Sync>> Client<O> {
             most: 0,
             within_ms: SOON_MS,
         };
-        self.send(puts).await?.expect(&[201]).map(drop)
+        self.client.send(puts).await?.expect(&[201]).map(drop)
+    }
+}
+
+/// What a registry sent for a part of an image, and nobody checked yet.
+struct Layer {
+    part: Part,
+    bytes: Vec<u8>,
+}
+
+impl Layer {
+    /// Its bytes, if they are the part's.
+    fn checked(self) -> Result<Vec<u8>, Refusal> {
+        (Part::to(&self.bytes) == self.part)
+            .then_some(self.bytes)
+            .ok_or(NOT_WHAT_IT_SAYS)
     }
 }
 
@@ -432,7 +563,7 @@ async fn place<O: Operation<Args: Sync>>(
     let (call, namespace) = (call.clone(), entry.namespace().to_owned());
     let placed = core.store().read(move |tx| {
         let (own, _) = super::own(&tx.athanor(&call.enter(tx)?))?;
-        let home = super::defaults(&tx.home())?;
+        let (home, _) = super::defaults(&tx.home())?;
         super::place(&own, &home, &namespace, asked.as_deref())
     });
     placed.await
@@ -465,6 +596,7 @@ pub(crate) async fn pull(
     core: &Arc<Core>,
     op: Admitted<EntryPull>,
 ) -> Result<Acted<Pulled>, Refusal> {
+    let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let asked = op.args().entry.clone();
     let place = place(core, &op, &asked, op.args().registry.clone()).await?;
@@ -476,21 +608,21 @@ pub(crate) async fn pull(
     if let Some(card) = goes_out(core, &op, asks).await? {
         return Ok(Acted::Asked(card));
     }
-    let client = Client::new(core, &op, &place, &asked).await?;
+    let there = Repository::new(core, &op, &place, &asked).await?;
     let version = match asked.version() {
         Some(version) => version.to_owned(),
-        None => client.latest().await?,
+        None => there.latest().await?,
     };
     let entry = format!("{}:{version}", asked.unversioned());
     let entry = EntryRef::parse(&entry).map_err(|_| ANSWER_UNKNOWN)?;
-    let digest = client.resolve(&version).await?.ok_or(NOT_THERE)?;
-    let image = Image::read(entry.kind, &client.manifest(digest).await?)?;
+    let digest = there.resolve(&version).await?.ok_or(NOT_THERE)?;
+    let image = Image::read(entry.kind, &there.manifest(digest).await?)?;
     let signature = match &place.signer {
         None => None,
         Some(signer) => {
             let mut refused = UNSIGNED;
             let mut good = None;
-            for bundle in client.signatures(digest).await? {
+            for bundle in there.signatures(digest).await? {
                 match signer.verify(&bundle, digest) {
                     Ok(()) => good = String::from_utf8(bundle).ok(),
                     Err(why) => refused = why,
@@ -499,60 +631,82 @@ pub(crate) async fn pull(
             Some(good.ok_or(refused)?)
         }
     };
-    let config = client.part(image.config, MAX_MANIFEST_BYTES).await?;
+    let config = there.part(image.config, MAX_MANIFEST_BYTES).await?;
     let manifest = Manifest::read(&entry, &config)?;
+    // Given back once what comes was gone through, though whoever asked may be
+    // gone before.
+    let taken = core.takes().await?;
     let version = match image.reagent {
         None if entry.kind == EntryKind::Scroll => {
-            let packed = client.part(image.content, SCROLL_BOUNDS.archive()).await?;
-            let files = bundle::unpack(&packed, SCROLL_BOUNDS.archive())?;
-            let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
-            Version::of(manifest, content)?
+            let most = SCROLL_BOUNDS.archive();
+            let packed = there.layer(image.content, most).await?;
+            let checks = move || {
+                let _taken = taken;
+                let files = bundle::unpack(&packed.checked()?, most)?;
+                let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
+                Version::of(manifest, content)
+            };
+            core.computes(checks).await?
         }
         None => {
             let most = TINCTURE_BOUNDS.archive();
-            let packed = client.part(image.content, TINCTURE_BOUNDS.bytes).await?;
-            let files = bundle::unpack(&packed, most)?;
-            let content = Content::Tincture(tincture_files(&files)?);
-            Version::of(manifest, content)?
+            let packed = there.layer(image.content, TINCTURE_BOUNDS.bytes).await?;
+            let checks = move || {
+                let _taken = taken;
+                let files = bundle::unpack(&packed.checked()?, most)?;
+                let content = Content::Tincture(tincture_files(&files)?);
+                Version::of(manifest, content)
+            };
+            core.computes(checks).await?
         }
         Some((functions, wit)) => {
-            let functions = client.part(functions, MAX_FUNCTIONS_BYTES).await?;
-            let wit = client.part(wit, WIT_BOUNDS.bytes).await?;
-            let wit = bundle::read(&bundle::unpack(&wit, WIT_BOUNDS.archive())?, WIT_BOUNDS)?;
-            let component = client.part(image.content, MAX_REAGENT_BYTES).await?;
-            let version = Version::of(manifest, Content::Reagent { component, wit })?;
-            // What its publisher says it does is what its bytes do.
-            let made = version.functions.as_ref().ok_or(CORRUPT)?;
-            component::same_functions(&functions, made)?;
-            version
+            let functions = there.layer(functions, MAX_FUNCTIONS_BYTES).await?;
+            let wit = there.layer(wit, WIT_BOUNDS.bytes).await?;
+            let component = there.layer(image.content, MAX_REAGENT_BYTES).await?;
+            let checks = move || {
+                let _taken = taken;
+                let (functions, component) = (functions.checked()?, component.checked()?);
+                let wit = bundle::unpack(&wit.checked()?, WIT_BOUNDS.archive())?;
+                let wit = bundle::read(&wit, WIT_BOUNDS)?;
+                let version = Version::of(manifest, Content::Reagent { component, wit })?;
+                // What its publisher says it does is what its bytes do.
+                let made = version.functions.as_ref().ok_or(CORRUPT)?;
+                component::same_functions(&functions, made)?;
+                Ok(version)
+            };
+            core.computes(checks).await?
         }
     };
     let provenance = Provenance::Pulled {
-        registry: client.address.to_string(),
-        repository: client.repository.clone(),
+        registry: there.client.address.to_string(),
+        repository: there.name.clone(),
         digest,
         signature,
     };
     let pulled = Pulled {
         entry,
-        registry: client.address.to_string(),
+        registry: there.client.address.to_string(),
         digest,
         signed: place.signer.is_some(),
     };
-    let scope = core.store().read({
-        let op = op.clone();
+    let version = Arc::new(version);
+    let found = core.store().read({
+        let (op, version) = (op.clone(), version.clone());
         move |tx| {
             let grant = op.enter(tx)?;
-            Ok::<_, Refusal>(prima::ScopeId::Athanor(grant.athanor()))
+            let has = rows::holds(&tx.athanor(&grant), &version)?;
+            Ok::<_, Refusal>((grant.athanor(), has))
         }
     });
-    let scope = scope.await?;
-    let staged = core
-        .stage(scope, payer(scope)?, version.artifact.clone())
-        .await?;
+    let (athanor, has) = found.await?;
+    // What they have already takes no room.
+    if has {
+        return Ok(Acted::Done(pulled));
+    }
+    let staged = core.stage_version(athanor, &version, provenance).await?;
     let stored = core.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&op.enter(tx)?);
-        rows::store(&rows, &version, staged, &provenance)
+        rows::store(&rows, &version, staged)
     });
     stored.await?;
     Ok(Acted::Done(pulled))
@@ -581,9 +735,10 @@ pub enum Published {
     },
 }
 
-/// The parts of a version's image, and the image itself.
+/// The parts of a version's image, each beside what it hashes to, and the image
+/// itself.
 struct Release {
-    parts: Vec<Vec<u8>>,
+    parts: Vec<(Digest, Vec<u8>)>,
     image: Vec<u8>,
 }
 
@@ -598,18 +753,29 @@ fn release(held: &rows::Held, artifact: Vec<u8>) -> Result<Release, Refusal> {
                 content: Part::to(&content),
                 reagent: None,
             };
-            (vec![config, content], image)
+            let parts = vec![
+                (image.config.digest, config),
+                (image.content.digest, content),
+            ];
+            (parts, image)
         }
         EntryKind::Reagent => {
             let functions = held.functions.clone().ok_or(CORRUPT)?.into_bytes();
             let wit = held.wit.as_deref().and_then(wit_files).ok_or(CORRUPT)?;
             let wit = bundle::pack(&bundle::write(&wit))?;
+            let made = (Part::to(&functions), Part::to(&wit));
             let image = Image {
                 config: Part::to(&config),
                 content: Part::to(&artifact),
-                reagent: Some((Part::to(&functions), Part::to(&wit))),
+                reagent: Some(made),
             };
-            (vec![config, artifact, functions, wit], image)
+            let parts = vec![
+                (image.config.digest, config),
+                (image.content.digest, artifact),
+                (made.0.digest, functions),
+                (made.1.digest, wit),
+            ];
+            (parts, image)
         }
     };
     let image = image.write(entry, &held.manifest.description)?;
@@ -623,6 +789,7 @@ pub(crate) async fn publish(
     core: &Arc<Core>,
     op: Admitted<EntryPublish>,
 ) -> Result<Acted<Published>, Refusal> {
+    let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let entry = op.args().entry.clone();
     let version = entry.version().ok_or(NO_VERSION)?.to_owned();
@@ -643,7 +810,17 @@ pub(crate) async fn publish(
         return Err(NOT_YOURS);
     }
     let place = place(core, &op, &entry, op.args().registry.clone()).await?;
-    let Release { parts, image } = release(&held, core.bytes(&blob).await?)?;
+    // It takes no manifest that signs another, so what a namespace signs would
+    // be public there before its signature was refused.
+    if place.address.is_cyfrs_own() {
+        return Err(TAKES_NONE);
+    }
+    // Nobody publishes without saying who they are.
+    if place.credential.is_none() {
+        return Err(NO_CREDENTIAL);
+    }
+    let released = core.opens(&blob, move |artifact| release(&held, artifact));
+    let Release { parts, image } = released.await?;
     let digest = Digest::of(&image);
     let registry = place.address.to_string();
     if op.args().public != Some(true) {
@@ -682,23 +859,25 @@ pub(crate) async fn publish(
     if let Some(card) = goes_out(core, &op, asks).await? {
         return Ok(Acted::Asked(card));
     }
-    let client = Client::new(core, &op, &place, &entry).await?;
-    match client.resolve(&version).await? {
+    let there = Repository::new(core, &op, &place, &entry).await?;
+    match there.resolve(&version).await? {
         Some(there) if there != digest => return Err(TAKEN),
         Some(_) => {}
         None => {
-            for part in parts {
-                client.push(part).await?;
+            for (digest, part) in parts {
+                there.push(digest, part).await?;
             }
-            client.put(&tag(&version), image.clone()).await?;
+            there.put(&tag(&version), image.clone()).await?;
         }
     }
     if let Some(bundle) = signature {
-        let manifest = oci::signature(Part::to(&bundle), Part::to(&image))?;
-        client.push(EMPTY_BYTES.to_vec()).await?;
-        client.push(bundle).await?;
+        let signed = Part::to(&bundle);
+        let manifest = oci::signature(signed, Part::to(&image))?;
+        let empty = EMPTY_BYTES.to_vec();
+        there.push(Digest::of(&empty), empty).await?;
+        there.push(signed.digest, bundle).await?;
         let named = Digest::of(&manifest).to_string();
-        client.put(&named, manifest).await?;
+        there.put(&named, manifest).await?;
     }
     Ok(Acted::Done(Published::Done {
         entry,

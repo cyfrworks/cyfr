@@ -174,7 +174,7 @@ mod tests {
 
     use super::*;
     use crate::authority::{self, StandingKind};
-    use crate::rows::{Audience, CardKind, Paused, Subject};
+    use crate::rows::{Audience, CardKind, Paused};
 
     fn person(n: u8) -> PersonId {
         PersonId::mint(1, [n; 10])
@@ -213,6 +213,7 @@ mod tests {
             log: "{}".to_owned(),
             read_at: 5,
             paused: Paused::No,
+            closed_after: None,
         };
         held(
             &row,
@@ -225,7 +226,7 @@ mod tests {
                     false,
                 ),
                 ("paused", |it| it.paused = Paused::Reached, true, false),
-                ("closed", PersonRow::close, true, false),
+                ("closed", |it| it.close(prima::Seq(9)), true, false),
                 (
                     "read again",
                     |it| (it.read_at, it.rev) = (9, 2),
@@ -401,12 +402,13 @@ mod tests {
         let share = ShareRow {
             id: ShareId::mint(1, [1; 10]),
             athanor: ATHANOR(),
-            subject: Subject::Entry(entry(1)),
+            entry: entry(1),
             audience: Audience::Everyone,
             cap_each: None,
             cap_all: Some(5),
             live: true,
             made_at: 1,
+            revision: 1,
         };
         held(
             &share,

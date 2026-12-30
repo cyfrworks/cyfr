@@ -17,7 +17,7 @@ mod records;
 mod turn;
 mod words;
 
-pub use brain::{Seen, asked, from_model, heard, to_model};
+pub use brain::{NO_KEY, Seen, asked, from_model, heard, to_model};
 pub use capture::{CapturedMessage, CapturedTurn, MessageKind};
 pub use cards::{
     Asks, CardEdit, CardLink, CardOf, Inside, MAX_AFTER, MAX_CARDS, MAX_CHOICES, MAX_KIND_CHARS,

@@ -21,6 +21,12 @@ pub(super) struct Stood {
     rev: u64,
 }
 
+impl Stood {
+    pub(super) fn is_over(&self) -> bool {
+        self.state != StandingState::Active
+    }
+}
+
 impl Rights {
     /// Has `standing` act for `person` as one of `kind`: `Standings::hold`
     /// finds it live for as long as the home lets them in, and until a
@@ -46,7 +52,9 @@ impl Rights {
 
     /// `standing` acts no more.
     pub fn end_standing(&self, standing: StandingId) {
-        lock(&self.0).standings.remove(&standing);
+        if let Some(held) = lock(&self.0).standings.get_mut(&standing) {
+            held.state = StandingState::Revoked;
+        }
     }
 }
 

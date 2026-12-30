@@ -7,8 +7,8 @@ use sanctum::ops::{
     AthanorErase, AthanorGet, AthanorHandlers, DecisionHandlers, DecisionList, DoorAllow,
     DoorDemote, DoorDeny, DoorHandlers, DoorList, DoorPromote, InvitationCreate,
     InvitationHandlers, InvitationRevoke, SettingsGet, SettingsHandlers, SettingsUpdate,
-    ShareCreateArgs, ShareHandlers, ShareList, SharedThreadHandlers, SharedThreadPair,
-    SystemHandlers, SystemReenable,
+    ShareHandlers, ShareList, SharedThreadHandlers, SharedThreadPair, SystemHandlers,
+    SystemReenable,
 };
 
 /// How long the home keeps what nobody reads any more.
@@ -406,12 +406,10 @@ async fn one_commit_ends_the_seats_shares_cards_and_standings_of_whoever_is_remo
     testing::sits(sanctum, both, &[me, him]).await;
     testing::sits(sanctum, alone, &[him]).await;
     let pair = pairs_with(&home, &admin, him).await;
-    // A chat acts for him, he shares a reagent with everyone, and a card
-    // waits for him.
+    // A chat acts for him, he shares a key with everyone, and a card waits
+    // for him.
     let chat = testing::chat_of(sanctum, him).await;
-    let shared = json!({ "subject": "r:local.weather-lookup", "audience": { "everyone": {} } });
-    let shared: ShareCreateArgs = serde_json::from_value(shared).unwrap();
-    let share = testing::lend(sanctum, him, shared).await;
+    let share = home.lends(him, json!({ "everyone": {} })).await;
     let run = RunId::mint(1, [7; 10]);
     asked_card(home.checks(http(run, him, 1, "a manifest")).await);
     let acting = sanctum.watch_execution(him, Some(chat));
@@ -768,7 +766,7 @@ async fn the_homes_settings_change_one_revision_at_a_time() {
 }
 
 /// What was decided of `caller`'s calls, as they are shown it.
-async fn decisions(home: &Home, caller: Caller, args: Value) -> Vec<Value> {
+pub(super) async fn decisions(home: &Home, caller: Caller, args: Value) -> Vec<Value> {
     let listed = call!(
         home,
         &caller,
@@ -812,11 +810,19 @@ async fn a_person_reads_what_was_decided_of_their_calls_and_nothing_that_was_ask
     assert_eq!(named, ["door.list", "test.probe"]);
     assert_eq!(all[0]["admitted"], false);
     assert_eq!(all[0]["class"], "not_found");
+    let told = refused.map(drop).unwrap_err().refusal().message.clone();
+    assert_eq!(all[0]["why"], json!(told));
+    assert_eq!(
+        (&all[0]["came_to"], &all[0]["title"]),
+        (&json!("refused"), &json!("People"))
+    );
     assert_eq!(
         (&all[1]["admitted"], &all[1]["actor"]),
         (&json!(true), &json!("person"))
     );
     assert!(all[1]["ended_at"].is_u64() && all[1].get("class").is_none());
+    assert_eq!(all[1]["came_to"], "done");
+    assert!(all[1].get("why").is_none());
     assert!(!serde_json::to_string(&all).unwrap().contains(secret_text));
 
     // By what was asked for, by how it came out, and before a place.
@@ -829,6 +835,43 @@ async fn a_person_reads_what_was_decided_of_their_calls_and_nothing_that_was_ask
     // Nobody reads another person's.
     let hers = list(&admin, json!({})).await;
     assert!(hers.iter().all(|it| it["operation"] != "test.probe"));
+}
+
+/// A call that waits for its person's signature was not refused, and one that
+/// its owner refused failed. What the home has no name for is said without one.
+#[tokio::test]
+async fn a_person_reads_what_came_of_each_call() {
+    let home = home();
+    let me = home.alice().await;
+    let args = || a_key("OpenAI", "api_key", KEY, 1);
+    let card = asked(home.put(&me, raw(args())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    home.seals();
+    answer(home.put(&me, with(card, args())).await);
+    let again = home.put(&me, with(card, args())).await;
+    let again = again.map(drop).unwrap_err().refusal().message.clone();
+    let unknown = OpName::parse("nobody.knows").unwrap();
+    let unknown = home.sanctum.gate().dispatch(&me, unknown, raw(json!({})));
+    let unknown = unknown.await.map(drop).unwrap_err();
+    let unknown = unknown.refusal().message.clone();
+
+    let listed = decisions(&home, me.clone(), json!({ "limit": 5 })).await;
+    let said: Vec<_> = listed
+        .iter()
+        .map(|it| [&it["title"], &it["came_to"], &it["why"]].map(Value::as_str))
+        .collect();
+    let (stores, answers) = (Some("Store this credential"), Some("Answer"));
+    let first = "Confirm this change first.";
+    assert_eq!(
+        said,
+        [
+            [None, Some("refused"), Some(&*unknown)],
+            [stores, Some("failed"), Some(&*again)],
+            [stores, Some("done"), None],
+            [answers, Some("done"), None],
+            [stores, Some("unsigned"), Some(first)],
+        ]
+    );
 }
 
 /// An unproven sign-in that names an account the home knows leaves no trace

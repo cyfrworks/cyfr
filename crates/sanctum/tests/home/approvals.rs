@@ -78,6 +78,7 @@ fn about(on: &str, exactly: &str) -> About {
             on: on.to_owned(),
             entry: EntryRef::parse(on).ok(),
             registry: None,
+            elsewhere: false,
         },
         facts: vec![Fact {
             label: "Version".to_owned(),
@@ -95,8 +96,9 @@ fn from_registry(on: &str, exactly: &str, address: &str, entry: &str) -> About {
             entry: EntryRef::parse(on).ok(),
             registry: Some(Registry {
                 address: address.to_owned(),
-                credential: EntryId::parse(entry).unwrap(),
+                credential: Some(EntryId::parse(entry).unwrap()),
             }),
+            elsewhere: false,
         },
         ..about(on, exactly)
     }
@@ -465,6 +467,7 @@ async fn a_scroll_is_let_on_by_no_answer_for_good() {
             on: "a pack".to_owned(),
             entry: None,
             registry: None,
+            elsewhere: false,
         },
         ..about("r:local.pack", "1.0.0")
     };
@@ -514,6 +517,7 @@ async fn an_entry_that_is_removed_takes_what_was_allowed_of_it_with_it() {
             on: format!("mornings, starting {entry}"),
             entry: EntryRef::parse(entry).ok(),
             registry: None,
+            elsewhere: false,
         },
         ..about(entry, "each morning")
     };
@@ -634,6 +638,7 @@ async fn what_asks_nobody_raises_no_card() {
             on: on.to_owned(),
             entry: EntryRef::parse(on).ok(),
             registry: None,
+            elsewhere: false,
         },
         facts: Vec::new(),
     };
@@ -687,7 +692,7 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
         ("Credential", "ghcr"),
         (
             "Always allows",
-            "Get this: r:acme.http at https://registry.example",
+            "Get this with the credential ghcr: r:acme.http at https://registry.example",
         ),
     ];
     assert_eq!(facts(&shown), expected);
@@ -737,8 +742,63 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
     // What is kept for no registry goes to none.
     let aqua = home.step_of(person_of(&me), 1);
     home.stores(&me, a_key("a key", "api_key", BOT, 1)).await;
-    let no = Came::Refused("no_credential_fits".to_owned());
+    let no = Came::Refused("registry_credential_gone".to_owned());
     assert_eq!(home.done_by::<Fetch>(&aqua, what(BOT)).await, no);
+}
+
+/// What was allowed for good with a credential and what was without one are
+/// two answers, and their person reads which is which where they take one
+/// back.
+#[tokio::test]
+async fn a_registrys_standing_answers_say_what_goes_with_each() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("ghcr", "registry", KEY, 1)).await;
+    let aqua = home.step_of(person_of(&me), 1);
+    // As long as each may be, and past what is shown of an answer.
+    let (on, at) = (
+        format!("r:acme.{}", "h".repeat(170)),
+        format!("https://{}.example", "a.".repeat(60) + "registry"),
+    );
+    let with = || from_registry(&on, "2.0.4", &at, KEY);
+    let bare = || About {
+        what: Doing::Operation {
+            on: on.clone(),
+            entry: EntryRef::parse(&on).ok(),
+            registry: Some(Registry {
+                address: at.clone(),
+                credential: None,
+            }),
+            elsewhere: false,
+        },
+        ..about(&on, "2.0.4")
+    };
+    for what in [with(), bare()] {
+        let card = home.done_by::<Fetch>(&aqua, what).await.card();
+        answer(home.says(&me, card, "allow_always").await);
+    }
+    let abouts = home.abouts(&me).await;
+    let [credential, none] = &abouts[..] else {
+        panic!("two answers")
+    };
+    assert!(credential.starts_with("Get this with the credential ghcr: r:acme.hhh"));
+    assert!(none.starts_with("Get this without a credential: r:acme.hhh"));
+    let (credential, none) = (credential.clone(), none.clone());
+    // The call that goes out bare is let out so, and with none that is kept.
+    let call = home.calls::<Fetch>(&aqua).await;
+    assert_eq!(home.does(&call, bare()).await, Came::Done);
+    let (cards, asks) = (home.sanctum.cards(), call.clone());
+    let store = home.sanctum.store();
+    let out = store.read(move |tx| cards.registry_bare(tx, &asks));
+    out.await.unwrap();
+    assert!(home.goes_out(&call, KEY).await.is_err());
+
+    let stands = home.stands(&me).await;
+    let of_none = stands.iter().find(|it| it["about"] == *none).unwrap();
+    answer(home.forget(&me, of_none["answer"].as_str().unwrap()).await);
+    assert_eq!(home.abouts(&me).await, [credential]);
+    assert_eq!(home.done_by::<Fetch>(&aqua, with()).await, Came::Done);
+    home.done_by::<Fetch>(&aqua, bare()).await.card();
 }
 
 /// Having a file somewhere else is writing at both places: it is allowed

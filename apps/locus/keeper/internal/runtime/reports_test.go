@@ -8,10 +8,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
@@ -26,24 +24,26 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 	var v struct {
 		Report struct {
 			report
-			Memory report `json:"memory"`
+			Memory   report   `json:"memory"`
+			Refusals []report `json:"refusals"`
 		} `json:"report"`
 		Events report `json:"events_report"`
 	}
 	vector(t, "host_api.json", &v)
-	for _, c := range []report{v.Report.report, v.Report.Memory} {
+	for _, c := range append(v.Report.Refusals, v.Report.report, v.Report.Memory) {
 		var body struct {
 			Args struct {
 				Attempts []string `json:"attempts"`
 				Member   string   `json:"member"`
 				Runner   string   `json:"runner"`
 				Memory   *string  `json:"memory"`
+				Refusal  string   `json:"refusal"`
 			} `json:"args"`
 		}
 		if err := json.Unmarshal([]byte(c.Body), &body); err != nil {
 			t.Fatal(err)
 		}
-		got, err := exitBody(body.Args.Member, body.Args.Runner, body.Args.Attempts, "", body.Args.Memory)
+		got, err := exitBody(body.Args.Member, body.Args.Runner, body.Args.Attempts, body.Args.Refusal, body.Args.Memory)
 		if err != nil || string(got) != c.Body {
 			t.Fatalf("the exit report's body is %s, %v; want %s", got, err, c.Body)
 		}
@@ -84,8 +84,7 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 }
 
 func exited(o *Opening, refusal string, memory *string) (reported, string) {
-	return o.runnerExited(context.Background(), "runner_1", []string{o.Home + "/att_1"}, refusal, memory,
-		count.New(int64(locusroles.Runtime.Memory.Answering)), &testLog{})
+	return o.runnerExited(context.Background(), "runner_1", []string{o.Home + "/att_1"}, refusal, memory, &testLog{})
 }
 
 // A runner's exit is reported to the opening that started it, naming it; one

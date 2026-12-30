@@ -588,24 +588,16 @@ async fn a_home_that_holds_a_grant_of_no_session_is_read_and_forgets_it() {
     let mut other = an_account(SECOND, 1);
     other["name"] = json!("Second");
     home.sent(&me, other.clone()).await;
-    let mut listed = answer(home.vault_list(&me, json!({})).await);
+    let listed = answer(home.vault_list(&me, json!({})).await);
     let folder = restore::closed(home).await;
-    // As it was before the migration that clears them.
-    let clears = |it: &arca::Migration| it.sql.contains("SET grant_hash = NULL");
-    let before = sanctum::DOMAIN.migrations.iter().position(clears).unwrap();
-    let forgets = format!(
+    // As they were before a grant said its session, and then the migration
+    // that clears them.
+    let clears = |it: &&arca::Migration| it.sql.contains("SET grant_hash = NULL");
+    let clears = sanctum::DOMAIN.migrations.iter().find(clears).unwrap();
+    let forgets =
         "UPDATE sanctum_vault_entries SET grant_asked = json_remove(grant_asked, '$.session')
-             WHERE grant_asked IS NOT NULL;
-         -- What those after it made is made again.
-         DROP INDEX sanctum_cards_by_entry;
-         ALTER TABLE sanctum_vault_entries DROP COLUMN placement;
-         DELETE FROM migrations WHERE domain = 'sanctum_' AND number > {before};"
-    );
-    by_hand(&folder.0, &forgets);
-    // Nothing said then where in a request it goes.
-    for entry in listed["entries"]["entries"].as_array_mut().unwrap() {
-        entry.as_object_mut().unwrap().remove("placement");
-    }
+        WHERE grant_asked IS NOT NULL;";
+    by_hand(&folder.0, &format!("{forgets}\n{}", clears.sql));
 
     let home = home_of(Some(folder));
     let me = home.alice().await;

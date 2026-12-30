@@ -9,12 +9,14 @@ use std::collections::HashMap;
 
 use compendium::Provenance;
 use compendium::ops::entry::Content;
-use compendium::ops::registry::{Namespace, Registry};
+use compendium::ops::registry::{Kind, Namespace, Published, Registry, Standing};
 use compendium::ops::{
     EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryPublish,
-    EntryPublishAnswer, EntryPublishArgs, EntryPull, EntryPullAnswer, EntryPullArgs,
-    RegistryDefaults, RegistryDefaultsArgs, RegistryHandlers, RegistrySet, RegistrySetAnswer,
-    RegistrySetArgs,
+    EntryPublishAnswer, EntryPublishArgs, EntryPull, EntryPullAnswer, EntryPullArgs, RegistryAdd,
+    RegistryAddAnswer, RegistryAddArgs, RegistryDefaults, RegistryDefaultsAnswer,
+    RegistryDefaultsArgs, RegistryHandlers, RegistryInspect, RegistryInspectAnswer,
+    RegistryInspectArgs, RegistryOffer, RegistryOfferAnswer, RegistryOfferArgs, RegistrySearch,
+    RegistrySearchAnswer, RegistrySearchArgs, RegistrySet, RegistrySetAnswer, RegistrySetArgs,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::Method;
@@ -22,8 +24,9 @@ use prima::digest::Digest;
 use prima::placement::Placement;
 use prima::teller::{Answer, CredentialKind, Job};
 use prima::{Class, EntryId, Refusal, RunId};
-use sanctum::testing::{Asked, FakeCustody, athanor_of};
+use sanctum::testing::{Asked, FakeCustody, Outside, athanor_of};
 
+use crate::entries::At;
 use crate::seed::release;
 use crate::support::{Home, done, entry, me};
 
@@ -66,6 +69,11 @@ impl Shelf {
         self.tags[tag]
     }
 
+    /// From here on it sends other bytes for `part`, as many as there were.
+    pub fn lies(&mut self, part: Digest) {
+        self.held.get_mut(&part).unwrap()[0] ^= 1;
+    }
+
     /// Everything a pull of `tag` asks for, in its order.
     pub fn pull(&self, custody: FakeCustody, tag: &str, more: &[Digest]) -> FakeCustody {
         let image = self.tag(tag);
@@ -79,6 +87,17 @@ impl Shelf {
             script = script.answers_with(Ok(head(200, &[])), pieces);
         }
         script
+    }
+
+    /// The same, where the registry is asked without a credential.
+    pub fn gives(&self, outside: &Outside, tag: &str) {
+        let image = self.tag(tag);
+        let named = ("docker-content-digest".to_owned(), image.to_string());
+        outside.answers(200, vec![named], Vec::new());
+        for digest in std::iter::once(image).chain(self.parts(tag)) {
+            let (one, two) = self.held[&digest].split_at(self.held[&digest].len() / 2);
+            outside.answers(200, Vec::new(), vec![one.to_vec(), two.to_vec()]);
+        }
     }
 
     /// The parts of the image `tag` names, in the order a pull reads them.
@@ -108,18 +127,49 @@ pub fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
     }
 }
 
-async fn settle(home: &Home, namespaces: Vec<Namespace>) -> RegistrySetAnswer {
-    let args = RegistrySetArgs {
-        namespaces: Some(namespaces),
-        registries: Some(vec![Registry {
-            address: AT.to_owned(),
-            credential: Some(credential()),
-        }]),
-    };
-    let call = home.admit::<RegistrySet>(args).await;
-    RegistryHandlers::set(&*home.compendium, call)
+pub async fn settle(home: &Home, namespaces: Vec<Namespace>) -> Standing {
+    uses(home, Some(credential()), namespaces).await
+}
+
+/// Its person uses the one registry, with `credential` or as anybody does.
+async fn uses(home: &Home, credential: Option<EntryId>, namespaces: Vec<Namespace>) -> Standing {
+    let used = vec![Registry {
+        address: AT.to_owned(),
+        credential,
+    }];
+    compendium::testkit::chooses(&home.compendium, athanor_of(me()), used.clone()).await;
+    sets(home, stands(home).await.revision, used, namespaces)
         .await
         .unwrap()
+}
+
+/// What its person chose, and what holds where they chose nothing.
+async fn stands(home: &Home) -> Standing {
+    let call = home.admit::<RegistryInspect>(RegistryInspectArgs {}).await;
+    let RegistryInspectAnswer::Registries(stands) =
+        RegistryHandlers::inspect(&*home.compendium, call)
+            .await
+            .unwrap();
+    stands
+}
+
+/// Has them be this whole, for somebody who saw them at `seen`.
+async fn sets(
+    home: &Home,
+    seen: u64,
+    registries: Vec<Registry>,
+    namespaces: Vec<Namespace>,
+) -> Result<Standing, Refusal> {
+    let args = RegistrySetArgs {
+        namespaces,
+        registries,
+        seen,
+    };
+    let call = home.admit::<RegistrySet>(args).await;
+    match RegistryHandlers::set(&*home.compendium, call).await? {
+        RegistrySetAnswer::Registries(stands) => Ok(stands),
+        RegistrySetAnswer::Changed(_) => panic!("it was as they saw it"),
+    }
 }
 
 fn signed_by(seed: u8) -> Vec<Namespace> {
@@ -280,12 +330,20 @@ async fn the_latest_release_is_asked_for_however_it_was_built() {
     }
 }
 
-async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
+pub async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
+    pull_as(home, &home.me, named).await
+}
+
+pub async fn pull_as(
+    home: &Home,
+    caller: &sanctum::Caller,
+    named: &str,
+) -> Result<EntryPullAnswer, Refusal> {
     let args = EntryPullArgs {
         entry: entry(named),
         registry: None,
     };
-    let call = home.admit::<EntryPull>(args).await;
+    let call = home.admit_as::<EntryPull>(caller, args).await;
     EntryHandlers::pull(&*home.compendium, call).await
 }
 
@@ -470,6 +528,509 @@ async fn what_was_published_is_pulled_into_another_home_whole() {
     assert_eq!((from.to_string(), signature), (digest, None));
 }
 
+/// What a registry gives to anybody is got from it with no credential, and
+/// no teller has anything to do with it.
+#[tokio::test]
+async fn what_is_public_is_pulled_without_a_credential() {
+    let (shelf, digest) = published().await;
+    let custody = FakeCustody::default();
+    let home = Home::with(FakeBuilds::default(), &custody);
+    uses(&home, None, Vec::new()).await;
+    shelf.gives(&home.outside, "1.0.0");
+    let pulled = pull(&home, "r:alice.weather:1.0.0").await.unwrap();
+    let expected = EntryPullAnswer::Pulled {
+        digest,
+        entry: entry("r:alice.weather:1.0.0"),
+        registry: AT.to_owned(),
+        signed: false,
+    };
+    assert!(pulled == expected);
+    assert!(custody.asked().is_empty());
+    let sent = home.outside.sent();
+    assert_eq!(sent.len(), 2 + shelf.parts("1.0.0").len());
+    for request in sent {
+        let head = request.head;
+        assert!(matches!(head.method, Method::Get | Method::Head));
+        assert!(head.url.starts_with(&format!("{AT}{OF}/")), "{}", head.url);
+        assert_eq!(request.address.to_string(), "203.0.113.7:5000");
+        assert!(head.headers.iter().all(|(name, _)| name == "accept"));
+    }
+
+    // A registry that asks who it is says so, and that is what its person is
+    // told to mend.
+    for (status, reason) in [
+        (401, "registry_credential_missing"),
+        (403, "registry_credential_missing"),
+        (404, "registry_has_none"),
+        (410, "registry_took_down"),
+        (503, "registry_unavailable"),
+        (307, "registry_answer_unknown"),
+    ] {
+        home.outside.answers(status, Vec::new(), Vec::new());
+        let refused = pull(&home, "r:alice.weather:2.0.0").await.map(drop);
+        assert_eq!(refused.unwrap_err().reason.as_str(), reason, "{status}");
+    }
+    // Nobody there, or nobody who said what became of it: it is only read,
+    // and may be asked for again.
+    for class in [Class::Unavailable, Class::Uncertain] {
+        let why = Refusal::new(class, prima::Reason::new("outside"), "It did not come.");
+        home.outside.refuses(why);
+        let refused = pull(&home, "r:alice.weather:2.0.0").await.map(drop);
+        assert_eq!(refused.unwrap_err().reason.as_str(), "registry_unavailable");
+    }
+}
+
+/// A manifest spans what one may, by either way it comes, and is read no
+/// further.
+#[tokio::test]
+async fn a_manifest_is_read_as_far_as_one_may_span() {
+    const MOST: usize = 256 * 1024;
+    for (spans, reason) in [
+        (MOST, "registry_image_invalid"),
+        (MOST + 1, "registry_answer_unknown"),
+    ] {
+        let manifest = vec![b' '; spans];
+        let named = Digest::of(&manifest);
+        // As a socket brings them.
+        let pieces: Vec<_> = manifest.chunks(16 * 1024).map(<[u8]>::to_vec).collect();
+        for with in [None, Some(credential())] {
+            let custody = FakeCustody::default()
+                .answers(Ok(head(200, &[("docker-content-digest", &named)])))
+                .answers_with(Ok(head(200, &[])), pieces.clone());
+            let home = Home::with(FakeBuilds::default(), &custody);
+            uses(&home, with, Vec::new()).await;
+            let tag = ("docker-content-digest".to_owned(), named.to_string());
+            home.outside.answers(200, vec![tag], Vec::new());
+            home.outside
+                .answers(200, Vec::new(), vec![manifest.clone()]);
+            let refused = pull(&home, "r:alice.weather:1.0.0").await.map(drop);
+            let refused = refused.unwrap_err();
+            assert_eq!(refused.reason.as_str(), reason, "{spans} {with:?}");
+        }
+    }
+}
+
+/// What is said of a registry that gave no whole answer is the same by either
+/// way it is asked, before its answer begins and once it has.
+#[tokio::test]
+async fn an_answer_that_does_not_come_whole_is_said_to_be_the_registrys() {
+    use sanctum::outward::ELSEWHERE;
+    let named = Digest::of(b"a manifest");
+    let tag = ("docker-content-digest".to_owned(), named.to_string());
+    // Its manifest begins, and breaks off or goes silent for too long.
+    let home = Home::new();
+    uses(&home, None, Vec::new()).await;
+    let gets = async |home: &Home| {
+        let refused = pull(home, "r:alice.weather:1.0.0").await;
+        refused.map(drop).unwrap_err().reason.as_str().to_owned()
+    };
+    home.outside.answers(200, vec![tag], Vec::new());
+    home.outside.breaks_off(200, vec![b"{".to_vec()]);
+    assert_eq!(gets(&home).await, "registry_unavailable");
+    // The home sends nothing there, which its operator can mend.
+    home.outside.refuses(ELSEWHERE);
+    assert_eq!(gets(&home).await, "registry_address_refused");
+
+    let of = |class, reason| Refusal::new(class, prima::Reason::new(reason), "So it is.");
+    for (why, reason) in [
+        (
+            of(Class::Uncertain, "send_uncertain"),
+            "registry_unavailable",
+        ),
+        (of(Class::Timeout, "send_timeout"), "registry_unavailable"),
+        (
+            of(Class::Forbidden, "address_refused"),
+            "registry_address_refused",
+        ),
+        (
+            of(Class::InvalidArgument, "too_large"),
+            "registry_answer_unknown",
+        ),
+        (sanctum::ANSWER_UNMASKABLE, "registry_answer_unknown"),
+        // The home's own teller is down: no registry is blamed for it.
+        (
+            of(Class::Unavailable, "credentials_unavailable"),
+            "credentials_unavailable",
+        ),
+    ] {
+        let custody = FakeCustody::default().answers(Err(why));
+        let home = Home::with(FakeBuilds::default(), &custody);
+        settle(&home, Vec::new()).await;
+        assert_eq!(gets(&home).await, reason);
+    }
+    // By the teller too, a manifest that goes on for longer than is passed on.
+    let custody = FakeCustody::default()
+        .answers(Ok(head(200, &[("docker-content-digest", &named)])))
+        .answers_with(Ok(head(200, &[])), vec![vec![b' '; 16 * 1024]; 40]);
+    let home = Home::with(FakeBuilds::default(), &custody);
+    settle(&home, Vec::new()).await;
+    assert_eq!(gets(&home).await, "registry_answer_unknown");
+}
+
+/// Each request is let out by what is chosen as it goes. A registry that is
+/// taken away while a pull of it is under way is asked nothing more, and so
+/// is one that was given a credential meanwhile.
+#[tokio::test]
+async fn a_pull_goes_on_only_by_what_is_still_chosen() {
+    let (shelf, _) = published().await;
+    let kept = Registry {
+        address: AT.to_owned(),
+        credential: Some(credential()),
+    };
+    for (now, reason) in [
+        (Vec::new(), "registry_not_chosen"),
+        (vec![kept], "registry_changed"),
+    ] {
+        let custody = FakeCustody::default();
+        let home = Home::with(FakeBuilds::default(), &custody);
+        uses(&home, None, Vec::new()).await;
+        let tag = shelf.tag("1.0.0").to_string();
+        let tag = ("docker-content-digest".to_owned(), tag);
+        let comes = home.outside.answers_once(200, vec![tag]);
+        let changes = async {
+            while home.outside.sent().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            compendium::testkit::chooses(&home.compendium, athanor_of(me()), now).await;
+            comes.send(()).unwrap();
+        };
+        let (refused, ()) = tokio::join!(pull(&home, "r:alice.weather:1.0.0"), changes);
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), reason);
+        assert_eq!(home.outside.sent().len(), 1);
+        assert!(custody.asked().is_empty());
+    }
+}
+
+/// What one person has on its way is counted for them, and one more waits.
+#[tokio::test]
+async fn one_person_gets_so_many_entries_at_once() {
+    let home = Home::new();
+    uses(&home, None, Vec::new()).await;
+    let mut open = Vec::new();
+    let mut polls = std::task::Context::from_waker(std::task::Waker::noop());
+    for begun in 1..=4 {
+        home.outside.keeps_silent();
+        let args = EntryPullArgs {
+            entry: entry("r:alice.weather:1.0.0"),
+            registry: None,
+        };
+        let call = home.admit::<EntryPull>(args).await;
+        let mut pull = EntryHandlers::pull(&*home.compendium, call);
+        // Its registry was asked, and says nothing.
+        while home.outside.sent().len() < begun {
+            assert!(pull.as_mut().poll(&mut polls).is_pending());
+            tokio::task::yield_now().await;
+        }
+        open.push(pull);
+    }
+    let one_more = pull(&home, "r:alice.weather:1.0.0").await;
+    let one_more = one_more.map(drop).unwrap_err();
+    assert_eq!(
+        (one_more.class, one_more.reason.as_str()),
+        (Class::RateLimited, "pulls_open")
+    );
+    drop(open);
+    home.outside.answers(404, Vec::new(), Vec::new());
+    let again = pull(&home, "r:alice.weather:1.0.0").await;
+    let again = again.map(drop).unwrap_err();
+    assert_eq!(again.reason.as_str(), "registry_has_none");
+}
+
+/// What is asked of a registry goes where its address says, so an address
+/// that was not there before is added by itself, and nothing else brings one
+/// in. What is there is ordered, changed and taken away without that.
+#[tokio::test]
+async fn an_address_that_was_not_there_is_added_and_comes_in_no_other_way() {
+    let home = Home::new();
+    let sets = async |registries: Option<Vec<Registry>>, namespaces: Option<Vec<Namespace>>| {
+        let there = stands(&home).await;
+        let registries = registries.unwrap_or(there.registries);
+        let namespaces = namespaces.unwrap_or(there.namespaces);
+        let set = sets(&home, there.revision, registries, namespaces).await;
+        set.map(|stands| stands.registries)
+    };
+    let adds = async |address: &str| {
+        let args = RegistryAddArgs {
+            address: address.to_owned(),
+            entry: None,
+        };
+        let call = home.admit::<RegistryAdd>(args).await;
+        let added = RegistryHandlers::add(&*home.compendium, call).await;
+        added.map(|RegistryAddAnswer::Registries(stands)| stands.registries)
+    };
+    let one = |address: &str| Registry {
+        address: address.to_owned(),
+        credential: None,
+    };
+    let placed = |registry: &str| Namespace {
+        namespace: "alice".to_owned(),
+        registry: registry.to_owned(),
+        signer: None,
+    };
+    let not_chosen = |came: Result<Vec<Registry>, Refusal>| {
+        assert_eq!(
+            came.map(drop).unwrap_err().reason.as_str(),
+            "registry_not_chosen"
+        );
+    };
+    let new = "https://new.example";
+    not_chosen(sets(Some(vec![one(new)]), None).await);
+    not_chosen(sets(None, Some(vec![placed(new)])).await);
+    // What the home has for everyone is anybody's to use.
+    sets(None, Some(vec![placed("https://registry.cyfr.run")]))
+        .await
+        .unwrap();
+
+    assert!(adds("https://New.Example/").await.unwrap() == [one(new)]);
+    assert!(adds("https://more.example").await.unwrap().len() == 2);
+    // Added again it is the same one.
+    assert!(adds(new).await.unwrap().len() == 2);
+    let turned = vec![one("https://more.example"), one(new)];
+    assert!(sets(Some(turned.clone()), None).await.unwrap() == turned);
+    sets(None, Some(vec![placed(new)])).await.unwrap();
+    // It is not taken away under a namespace that comes from it: that one is
+    // placed elsewhere in the same step, or let go of.
+    let in_use = sets(Some(Vec::new()), None).await.map(drop).unwrap_err();
+    assert_eq!(in_use.reason.as_str(), "registry_in_use");
+    let elsewhere = vec![placed("https://registry.cyfr.run")];
+    sets(Some(Vec::new()), Some(elsewhere)).await.unwrap();
+    // Taken away, it is to be added again.
+    not_chosen(sets(Some(vec![one(new)]), None).await);
+    for number in 0..16 {
+        adds(&format!("https://{number}.example")).await.unwrap();
+    }
+    let full = adds(new).await.map(drop).unwrap_err();
+    assert_eq!(full.reason.as_str(), "registries_full");
+}
+
+/// What a registry says it has is asked of the one that is named, as its
+/// person uses it, and one that says nothing is told apart from an empty one.
+#[tokio::test]
+async fn what_there_is_to_get_is_listed_a_page_at_a_time() {
+    let custody = FakeCustody::default();
+    let home = Home::with(FakeBuilds::default(), &custody);
+    uses(&home, None, Vec::new()).await;
+    let searches = async |text: Option<&str>, from: Option<u64>| {
+        let args = RegistrySearchArgs {
+            from,
+            kind: Some(Kind::Reagent),
+            registry: AT.to_owned(),
+            text: text.map(str::to_owned),
+        };
+        let call = home.admit::<RegistrySearch>(args).await;
+        RegistryHandlers::search(&*home.compendium, call).await
+    };
+    let listed = |entries: &str, total: u64| {
+        format!(r#"{{"entries":[{entries}],"total":{total}}}"#).into_bytes()
+    };
+    let weather = r#"{"kind":"r","namespace_slug":"alice","name":"weather","version":"1.0.0",
+        "description":"Weather","status":"deprecated","status_reason":"use 2.0.0"}"#;
+    home.outside
+        .answers(200, Vec::new(), vec![listed(weather, 60)]);
+    let found = searches(Some("rain & wind"), Some(49)).await.unwrap();
+    let expected = RegistrySearchAnswer::Published {
+        entries: vec![Published {
+            deprecated: Some("use 2.0.0".to_owned()),
+            description: "Weather".to_owned(),
+            entry: entry("r:alice.weather:1.0.0"),
+        }],
+        next: Some(50),
+        registry: AT.to_owned(),
+    };
+    assert!(found == expected);
+    let asked = home.outside.sent().pop().unwrap().head;
+    let query = "q=rain%20%26%20wind&kind=r&limit=50&offset=49";
+    assert_eq!(asked.url, format!("{AT}/v1/entries?{query}"));
+    assert_eq!(asked.method, Method::Get);
+
+    home.outside.answers(200, Vec::new(), vec![listed("", 0)]);
+    let RegistrySearchAnswer::Published { entries, next, .. } = searches(None, None).await.unwrap();
+    assert!(entries.is_empty() && next.is_none());
+    for (status, body, reason) in [
+        (404, "", "registry_has_no_list"),
+        (200, "<!doctype html>", "registry_has_no_list"),
+        (401, "", "registry_credential_missing"),
+        (429, "", "registry_unavailable"),
+    ] {
+        let body = vec![body.as_bytes().to_vec()];
+        home.outside.answers(status, Vec::new(), body);
+        let refused = searches(None, None).await.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), reason, "{status}");
+    }
+    assert!(custody.asked().is_empty());
+
+    // With the credential they chose for it, where they chose one.
+    uses(&home, Some(credential()), Vec::new()).await;
+    let sent = home.outside.sent().len();
+    let _custody = custody
+        .clone()
+        .answers_with(Ok(head(200, &[])), vec![listed("", 0)]);
+    searches(None, None).await.map(drop).unwrap();
+    assert_eq!(
+        (custody.asked().len(), home.outside.sent().len()),
+        (1, sent)
+    );
+}
+
+/// Two pages read the same, and each changes a thing of its own. The second
+/// is told that it was changed, and brings back nothing the first took away.
+#[tokio::test]
+async fn what_another_page_changed_meanwhile_is_not_undone() {
+    let home = Home::new();
+    let [one, other] = [AT, "https://other.example"].map(|address| Registry {
+        address: address.to_owned(),
+        credential: Some(credential()),
+    });
+    let both = vec![one.clone(), other.clone()];
+    compendium::testkit::chooses(&home.compendium, athanor_of(me()), both).await;
+    let seen = stands(&home).await.revision;
+    let bare = |of: &Registry| Registry {
+        credential: None,
+        ..of.clone()
+    };
+    let sets = async |registries: Vec<Registry>| {
+        let args = RegistrySetArgs {
+            namespaces: Vec::new(),
+            registries,
+            seen,
+        };
+        let call = home.admit::<RegistrySet>(args).await;
+        let set = RegistryHandlers::set(&*home.compendium, call).await;
+        set.unwrap()
+    };
+    let first = sets(vec![one.clone(), bare(&other)]).await;
+    let RegistrySetAnswer::Registries(first) = first else {
+        panic!("it was as it was seen")
+    };
+    assert_eq!(first.revision, seen + 1);
+    let second = sets(vec![bare(&one), other.clone()]).await;
+    let RegistrySetAnswer::Changed(changed) = second else {
+        panic!("it was changed since")
+    };
+    assert_eq!(changed.revision, first.revision);
+    let now = stands(&home).await;
+    assert!(now.registries == [one, bare(&other)] && now.revision == first.revision);
+
+    // So it is of what holds for everyone.
+    let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
+    let keeps = async |seen: u64, registries: Vec<String>| {
+        let args = RegistryDefaultsArgs {
+            namespaces: Vec::new(),
+            registries,
+            seen,
+        };
+        let call = home
+            .admit_as::<RegistryDefaults>(&administrator, args)
+            .await;
+        let set = RegistryHandlers::defaults(&*home.compendium, call).await;
+        set.unwrap()
+    };
+    let RegistryDefaultsAnswer::Defaults(none) = keeps(0, Vec::new()).await else {
+        panic!("nobody said anything yet")
+    };
+    let again = keeps(0, now.defaults.registries).await;
+    let RegistryDefaultsAnswer::Changed(changed) = again else {
+        panic!("it was changed since")
+    };
+    assert_eq!(changed.revision, none.revision);
+    assert!(stands(&home).await.defaults.registries.is_empty());
+}
+
+/// A registry of the home's that is taken away is asked nothing more, also
+/// where a person had a namespace come from there: that one says so, and the
+/// rest can be changed all the same.
+#[tokio::test]
+async fn a_registry_that_was_taken_away_is_asked_nothing() {
+    let home = Home::new();
+    let placed = vec![Namespace {
+        namespace: "alice".to_owned(),
+        registry: "https://registry.cyfr.run".to_owned(),
+        signer: None,
+    }];
+    sets(&home, 0, Vec::new(), placed.clone()).await.unwrap();
+    let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
+    let args = RegistryDefaultsArgs {
+        namespaces: Vec::new(),
+        registries: Vec::new(),
+        seen: 0,
+    };
+    let call = home
+        .admit_as::<RegistryDefaults>(&administrator, args)
+        .await;
+    let set = RegistryHandlers::defaults(&*home.compendium, call).await;
+    set.map(drop).unwrap();
+    let refused = pull(&home, "r:alice.weather:1.0.0").await.map(drop);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "registry_not_chosen");
+    assert!(home.outside.sent().is_empty());
+
+    let used = Registry {
+        address: AT.to_owned(),
+        credential: None,
+    };
+    let args = RegistryAddArgs {
+        address: AT.to_owned(),
+        entry: None,
+    };
+    let call = home.admit::<RegistryAdd>(args).await;
+    let added = RegistryHandlers::add(&*home.compendium, call).await;
+    let RegistryAddAnswer::Registries(added) = added.unwrap();
+    assert!(added.registries == [used.clone()] && added.namespaces == placed);
+    sets(&home, added.revision, vec![used], placed)
+        .await
+        .unwrap();
+}
+
+/// Nobody publishes as anybody: it is refused at the first asking, before
+/// there is a release to agree to, and nothing leaves the home.
+#[tokio::test]
+async fn nothing_is_published_without_a_credential() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    uses(&home, None, Vec::new()).await;
+    let named = "r:alice.weather:1.0.0";
+    let shown = publish(&home, named, false, None).await.map(drop);
+    let digest = Some(format!("sha256:{}", "0".repeat(64)));
+    let agreed = publishes(
+        &home,
+        EntryPublishArgs {
+            digest,
+            entry: entry(named),
+            public: Some(true),
+            registry: None,
+            signature: None,
+        },
+    );
+    for refused in [shown, agreed.await.map(drop)] {
+        let refused = refused.unwrap_err();
+        assert_eq!(
+            (refused.class, refused.reason.as_str()),
+            (Class::SetupRequired, "registry_credential_missing")
+        );
+    }
+    assert!(custody.asked().is_empty() && home.outside.sent().is_empty());
+}
+
+/// CYFR's own registry takes none, whatever its person keeps for it, and says
+/// so before there is a release to agree to.
+#[tokio::test]
+async fn nothing_is_published_to_cyfrs_own_registry() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    for address in ["https://registry.cyfr.run", "https://cyfr.run"] {
+        let chosen = vec![Registry {
+            address: address.to_owned(),
+            credential: Some(credential()),
+        }];
+        compendium::testkit::chooses(&home.compendium, athanor_of(me()), chosen).await;
+        let refused = publish(&home, "r:alice.weather:1.0.0", false, None).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), "registry_takes_none", "{address}");
+    }
+    assert!(custody.asked().is_empty() && home.outside.sent().is_empty());
+}
+
 #[tokio::test]
 async fn nothing_is_stored_unless_all_of_it_is_what_it_says() {
     let (shelf, _) = published().await;
@@ -493,7 +1054,7 @@ async fn nothing_is_stored_unless_all_of_it_is_what_it_says() {
     // Each part in turn is another's bytes, and so is the image itself.
     for part in std::iter::once(shelf.tag("1.0.0")).chain(parts.iter().copied()) {
         let mut lying = shelf.clone();
-        lying.held.get_mut(&part).unwrap()[0] ^= 1;
+        lying.lies(part);
         let custody = lying.pull(FakeCustody::default(), "1.0.0", &parts);
         assert_eq!(refused(custody).await, "registry_digest_wrong");
     }
@@ -517,11 +1078,39 @@ async fn a_version_that_is_stored_is_never_another_ones() {
     let parts = shelf.parts("1.0.0");
     let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
     let custody = shelf.pull(custody, "1.0.0", &parts);
+    let custody = shelf.pull(custody, "1.0.0", &parts);
     let home = Home::with(FakeBuilds::default(), &custody);
     settle(&home, Vec::new()).await;
     pull(&home, "r:alice.weather:1.0.0").await.unwrap();
-    // The same again is the same version.
-    pull(&home, "r:alice.weather:1.0.0").await.unwrap();
+    // The same again is the same version, which takes no more room.
+    let builds = std::sync::Arc::new(FakeBuilds::default());
+    let quota = std::sync::Arc::new(At(1));
+    let full = compendium::Compendium::new(
+        home.sanctum.clone(),
+        builds,
+        std::sync::Arc::new(Outside::default()),
+        quota,
+        Vec::new(),
+    );
+    let pulls = async || {
+        let args = EntryPullArgs {
+            entry: entry("r:alice.weather:1.0.0"),
+            registry: None,
+        };
+        let call = home.admit::<EntryPull>(args).await;
+        EntryHandlers::pull(&full, call).await.map(drop)
+    };
+    assert_eq!(pulls().await, Ok(()));
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryRemove>(args).await;
+    EntryHandlers::remove(&*home.compendium, call)
+        .await
+        .map(drop)
+        .unwrap();
+    let refused = pulls().await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "storage_quota_reached");
 
     // And one built here under that name is not it.
     let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
@@ -780,42 +1369,53 @@ async fn a_run_is_handed_no_registrys_credential() {
 #[tokio::test]
 async fn a_person_chooses_their_registries_and_the_home_the_rest() {
     let home = Home::new();
-    let defaults = RegistryDefaultsArgs {
-        namespaces: None,
-        registries: Some(vec!["https://CYFR.run/".to_owned()]),
-    };
     let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
-    let call = home
-        .admit_as::<RegistryDefaults>(&administrator, defaults)
-        .await;
-    RegistryHandlers::defaults(&*home.compendium, call)
-        .await
-        .unwrap();
+    let offers = async |address: &str| {
+        let args = RegistryOfferArgs {
+            address: address.to_owned(),
+        };
+        let call = home.admit_as::<RegistryOffer>(&administrator, args).await;
+        RegistryHandlers::offer(&*home.compendium, call).await
+    };
+    let holds = async |registries: &[&str]| {
+        let args = RegistryDefaultsArgs {
+            namespaces: Vec::new(),
+            registries: registries.iter().map(|it| (*it).to_owned()).collect(),
+            seen: stands(&home).await.defaults.revision,
+        };
+        let call = home
+            .admit_as::<RegistryDefaults>(&administrator, args)
+            .await;
+        let set = RegistryHandlers::defaults(&*home.compendium, call).await;
+        set.map(drop)
+    };
+    // A home whose administrator said nothing gets what it is asked for from
+    // CYFR's own.
+    let Standing { defaults, .. } = settle(&home, Vec::new()).await;
+    assert_eq!(defaults.registries, ["https://registry.cyfr.run"]);
+    // Another is offered, and only then said to be the one there is.
+    let unchosen = holds(&["https://CYFR.example/"]).await.unwrap_err();
+    assert_eq!(unchosen.reason.as_str(), "registry_not_chosen");
+    let RegistryOfferAnswer::Defaults(both) = offers("https://CYFR.example/").await.unwrap();
+    let both_of_them = ["https://registry.cyfr.run", "https://cyfr.example"];
+    assert_eq!(both.registries, both_of_them);
+    holds(&["https://CYFR.example/"]).await.unwrap();
 
-    let RegistrySetAnswer::Registries {
+    let Standing {
         registries,
         defaults,
         ..
     } = settle(&home, signed_by(7)).await;
     assert_eq!(registries.len(), 1);
-    assert_eq!(defaults.registries, ["https://cyfr.run"]);
-    // What a call leaves out stays, so one of nothing says what stands.
-    let nothing = RegistrySetArgs {
-        namespaces: None,
-        registries: None,
-    };
-    let call = home.admit::<RegistrySet>(nothing).await;
-    let answer = RegistryHandlers::set(&*home.compendium, call)
-        .await
-        .unwrap();
-    let RegistrySetAnswer::Registries {
-        registries: still,
-        namespaces,
-        ..
-    } = answer;
-    assert!(still == registries && namespaces == signed_by(7));
-    // Nobody pulls from the home's own without a credential of theirs.
-    let refused = pull(&Home::new(), "r:alice.weather:1.0.0")
+    assert_eq!(defaults.registries, ["https://cyfr.example"]);
+    let still = stands(&home).await;
+    assert!(still.registries == registries && still.namespaces == signed_by(7));
+    // An administrator who wants none has none, and nothing takes its place.
+    holds(&[]).await.unwrap();
+    let none = sets(&home, still.revision, Vec::new(), Vec::new()).await;
+    let Standing { defaults, .. } = none.unwrap();
+    assert!(defaults.registries.is_empty());
+    let refused = pull(&home, "r:alice.weather:1.0.0")
         .await
         .map(drop)
         .unwrap_err();

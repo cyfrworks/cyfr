@@ -419,16 +419,22 @@ func (c *Conn) asideEnded() error {
 	return a.then(false)
 }
 
-// stopAside kills the aside's process group, when one runs, and waits for
-// its end: the driver's input ended, a TERM or a hangup came, or the driver ends. An update is still
-// answered, refused, as the driver's last line; a command that waited on
-// the version read or a status is not.
-func (c *Conn) stopAside() {
-	if a := c.aside; a != nil {
-		c.aside = nil
-		close(a.cancel)
-		<-a.ended
-		_ = a.then(true)
+// stopAside cancels the aside and returns its join so the driver can close
+// the harness alongside it. An update still answers as the driver's last
+// line.
+func (c *Conn) stopAside() func() {
+	a := c.aside
+	if a == nil {
+		return func() {}
+	}
+	c.aside = nil
+	close(a.cancel)
+	return func() {
+		select {
+		case <-a.ended:
+			_ = a.then(true)
+		case <-c.CloseDue():
+		}
 	}
 }
 

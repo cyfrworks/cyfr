@@ -246,6 +246,7 @@ mod tests {
             id: RunId::mint(1, [1; 10]),
             entry: EntryRef::parse("r:local.weather:1.0.0").unwrap(),
             function: "today".to_owned(),
+            changes: None,
             answered: None,
             state,
             origin,
