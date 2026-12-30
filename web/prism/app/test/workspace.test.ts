@@ -265,6 +265,160 @@ test("the thread that is opened is read anew wherever in the list it is, and wha
   assert.deepEqual([fresh.listed(finds)?.member, fresh.listed(finds)?.retired], ["Scout", true]);
 });
 
+/** The thread with Ada as the list has it, and what is said in it, seen through the workspace. */
+async function withAda(was: Json, answers: Json = {}) {
+  const CREW = THREAD.replace("8798", "8797");
+  const row = (more: Json) => ({ id: CREW, kind: "crew", member: "Ada", title: "Words", archived: false, at: 1, ...more });
+  const rows = (...found: Json[]) => ({ threads: { threads: found } });
+  Object.assign(answers, { "thread.list": rows(row(was)), "message.send": { sent: { message: "m1", seq: 1, thread: CREW } } });
+  const at = await opened(1200, answers);
+  const { body, asked, turns } = at;
+  const composer = () => body.classed("composer")[0] as Page;
+  const words = () => composer().tagged("textarea")[0] as Page;
+  return {
+    ...at, answers, row, rows, words, composer, CREW,
+    link: () => (body.classed("threads")[0] as Page).button("Words (Ada)"),
+    type(text: string) {
+      words().value = text;
+      words().dispatch("input");
+    },
+    /** Both ways to send, and what left by them. */
+    async sends() {
+      composer().button("Send").click();
+      words().dispatch("keydown", { key: "Enter" });
+      await turns();
+      return asked("message.send").length;
+    },
+    waits: () => (composer().classed("waits")[0] as Page).textContent,
+    told: () => (body.classed("turn")[0] as Page).textContent,
+  };
+}
+const INSTEAD = "Ada is retired: your Aqua answers what you say here.";
+const FINDING = "Finding out who answers here…";
+
+test("nothing is sent in the thread of one of the crew until it is known who answers, and what was written stays", async () => {
+  for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
+    const { answers, row, rows, link, type, sends, waits, told, words, composer, asked, turns, press, CREW } = await withAda(was);
+    await press("Settings");
+    const held = later<unknown>();
+    answers["thread.list"] = held.promise;
+    link().click();
+    await turns();
+    type("What do you think?");
+    assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", FINDING, ""]);
+    // It can be written meanwhile, and files put with it.
+    assert.deepEqual([composer().button("Send").disabled, words().disabled ?? false, composer().button("Attach files").disabled ?? false], [true, false, false]);
+    type("What do you think of it?");
+    held.resolve(rows(row(now)));
+    await turns();
+    // The earlier presses send nothing now that it is known.
+    assert.deepEqual([asked("message.send"), words().value, waits(), told()], [[], "What do you think of it?", "", says]);
+    await press("Send", composer());
+    assert.deepEqual([asked("message.send"), words().value], [[{ thread: CREW, body: "What do you think of it?" }], ""]);
+  }
+});
+
+test("where it could not be found out who answers that is said, and asked again when its person has it asked", async () => {
+  for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
+    const { answers, row, rows, link, type, sends, waits, told, words, composer, press, turns } = await withAda(was);
+    await press("Settings");
+    answers["thread.list"] = undefined;
+    link().click();
+    await turns();
+    type("What do you think?");
+    const REFUSED = "It could not be found out who answers here, so nothing can be sent. No thread.list.Try again";
+    assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", REFUSED, ""]);
+    // Refused once more it is offered once more.
+    await press("Try again", composer());
+    assert.deepEqual([await sends(), waits()], [0, REFUSED]);
+    // It is among those of nobody here.
+    answers["thread.list"] = rows();
+    await press("Try again", composer());
+    assert.deepEqual([await sends(), waits()], [0, REFUSED.replace("No thread.list.", "This thread is not among yours.")]);
+    answers["thread.list"] = rows(row(now));
+    await press("Try again", composer());
+    assert.deepEqual([words().value, waits(), told()], ["What do you think?", "", says]);
+    assert.equal(document.activeElement, words());
+    assert.equal(await sends(), 1);
+  }
+});
+
+test("who answers is asked again once a home that was out of reach is back", async () => {
+  const { answers, row, rows, link, type, sends, waits, told, home, turns } = await withAda({});
+  link().click();
+  await turns();
+  assert.equal(waits(), "");
+  type("Are you there?");
+  const held = later<unknown>();
+  answers["thread.list"] = held.promise;
+  home("lost");
+  home("live");
+  await turns();
+  assert.deepEqual([await sends(), waits()], [0, FINDING]);
+  held.resolve(rows(row({ retired: true })));
+  await turns();
+  assert.deepEqual([waits(), told(), await sends()], ["", INSTEAD, 1]);
+});
+
+test("a thread that is in no list yet says whose it is before anything is sent in it", async () => {
+  const { answers, row, rows, link, type, sends, waits, body, heading, press, turns } = await withAda({});
+  const opens = link();
+  answers["thread.list"] = rows();
+  await press("Show those put away");
+  const held = later<unknown>();
+  answers["thread.list"] = held.promise;
+  opens.click();
+  await turns();
+  type("Hello");
+  assert.deepEqual([await sends(), waits()], [0, FINDING]);
+  held.resolve(rows(row({ archived: true })));
+  await turns();
+  const head = body.classed("thread-head")[0] as Page;
+  assert.deepEqual([heading(), head.tagged("p")[0]?.textContent, (head.tagged("input")[0] as Page).value], ["Words", "Ada", "Words"]);
+  assert.ok(head.button("Bring back"));
+  assert.equal(await sends(), 1);
+});
+
+test("in today's thread, one's own and a shared one nobody waits for who answers", async () => {
+  const garden = { thread: SHARED, kind: "group", archived: false, aqua_listens: true, title: "Garden" };
+  const answers: Json = { "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } }, "shared_thread.list": { threads: { threads: [garden], more: false } } };
+  const { body, press, asked } = await opened(1200, answers);
+  let sent = 0;
+  for (const label of ["Today", "Move the blog", "Garden"]) {
+    answers["thread.list"] = later<unknown>().promise;
+    await press(label);
+    (body.classed("composer")[0]?.tagged("textarea")[0] as Page).value = "hello";
+    await press("Send");
+    assert.equal(asked("message.send").length, ++sent, label);
+  }
+});
+
+test("a list that was asked for before the open thread was read says nothing over what that found", async () => {
+  page();
+  const row = { id: THREAD, kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 };
+  const answer = (one: Json) => ({ threads: { threads: [one] } });
+  const kernel = new FakeKernel({ "thread.list": answer(row), "shared_thread.list": { threads: { threads: [], more: false } } });
+  const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
+  await threads.read();
+  const [older, newer] = [later<unknown>(), later<unknown>()];
+  kernel.answers["thread.list"] = () => older.promise;
+  const reading = threads.read();
+  kernel.answers["thread.list"] = answer({ ...row, retired: true });
+  threads.show({ page: "thread", thread: THREAD });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  older.resolve(answer(row));
+  await reading;
+  assert.deepEqual([threads.answers, threads.listed(THREAD)?.retired], ["known", true]);
+  // One that is asked for meanwhile has the thread read once more, whichever answers first.
+  kernel.answers["thread.list"] = () => newer.promise;
+  threads.show({ page: "thread", thread: THREAD });
+  kernel.answers["thread.list"] = answer(row);
+  await threads.read();
+  newer.resolve(answer({ ...row, retired: true }));
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([threads.answers, threads.listed(THREAD)?.retired], ["known", undefined]);
+});
+
 test("an earlier acknowledgement preserves the draft written in a newer composer", async () => {
   const ack = later<unknown>();
   const openedHere = await opened(1200, { "message.send": ack.promise });

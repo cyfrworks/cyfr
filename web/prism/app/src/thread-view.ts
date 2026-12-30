@@ -18,6 +18,7 @@ import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/t
 import { drawn } from "./markdown.ts";
 import { type Ground, bytes, facts, row, when } from "./parts.ts";
 import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
+import type { Answers } from "./threads.ts";
 import { UNANSWERED } from "./unanswered.ts";
 
 /** The most files a message carries. */
@@ -39,7 +40,7 @@ export interface Kept {
   title?: string;
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
-  /** What the list says of it is of before: it is to be read again. */
+  /** What the list says of it is of before, or could not be read: it is to be read again. */
   stale?(): void;
   /** It was renamed, put away or left. */
   changed(change: { title?: string; gone?: true }): void;
@@ -51,8 +52,8 @@ export interface ThreadView extends View {
   reach(live: boolean, restarted: boolean): void;
   restoreDraft(draft: string): void;
   rename(title: string): void;
-  /** What the list of threads says of this one was read again. */
-  relist(listed: Listed | undefined): void;
+  /** What the list of threads says of this one was read again, or is being read: nothing is sent until it is known who answers. */
+  relist(listed: Listed | undefined, answers: Answers): void;
 }
 
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
@@ -66,12 +67,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let empty = kept.fresh === true;
   const flask = brew();
   const turnWords = el("span");
+  let answers: Answers = "known";
   /** The turn for which its row was read again. */
   let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Why nothing can be sent just now, though it can be written. */
+  const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
   const files = icon("Attach files", "attach", chooseFiles);
   const chosen = el("div", { class: "chosen", hidden: "" });
@@ -297,7 +301,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       relisted = last.id;
       kept.stale?.();
     }
-    const instead = kept.listed?.retired === true && `${kept.listed.member} is retired: your Aqua answers what you say here.`;
+    const instead = answers === "known" && kept.listed?.retired === true && `${kept.listed.member} is retired: your Aqua answers what you say here.`;
     const notice = [state.elsewhere, instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
@@ -308,7 +312,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     turn.setAttribute("data-standing", waiting ? "waiting" : "");
     flask.toggleAttribute("hidden", !thread.working || waiting);
     trouble.textContent = state.trouble ?? "";
-    send.disabled = state.sending;
+    send.disabled = state.sending || answers !== "known";
     stop.hidden = !thread.working;
     tellNews();
     // The newest line stays visible when the turn notice takes up room.
@@ -376,7 +380,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   async function say(): Promise<void> {
     const text = body.value;
     const carried = attached;
-    if (thread.state.sending || (text.trim() === "" && carried.length === 0)) return;
+    // What is written stays, and is sent when its person sends it again, knowing to whom.
+    if (answers !== "known" || thread.state.sending || (text.trim() === "" && carried.length === 0)) return;
     const draft = composing;
     body.value = "";
     attach([]);
@@ -431,25 +436,48 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const shared = isShared(named);
   const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
   const heading = el("h1", { title }, title ?? "Today");
+  const crew = el("p", { class: "quiet", hidden: "" });
+  /** Says with whom of the crew it is. */
+  function withWhom(): void {
+    crew.textContent = kept.listed?.member ?? "";
+    crew.hidden = crew.textContent === "";
+  }
+  withWhom();
   const presence = el("div", { class: "seated", hidden: "" });
   const tools = title === undefined || named === undefined ? undefined : manage(ground, kept, named, title, presence, live);
-  const crew = kept.listed?.kind === "crew" ? kept.listed.member : undefined;
   const element = el(
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      heading, crew && el("p", { class: "quiet" }, crew), presence,
+      heading, crew, presence,
       tools?.element, panel,
     ),
     tabs,
     panes,
   );
+  function rename(title: string): void {
+    heading.textContent = title;
+    heading.setAttribute("title", title);
+  }
+
+  /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
+  function wait(now: Answers): void {
+    answers = now;
+    waits.hidden = now === "known";
+    if (now === "known") waits.replaceChildren();
+    else if (now === "asked") waits.replaceChildren("Finding out who answers here…");
+    else waits.replaceChildren(el("span", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
+      body.focus();
+      kept.stale?.();
+    }));
+  }
+
   talk.append(
     el("div", { class: "message-log" }, said, blank, history),
     turn,
     trouble,
     el("div", { class: "composer" },
-      points, chosen, body,
+      points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
         shared && el("label", { class: "aside" }, aside, " Ask my Aqua alone"),
@@ -468,14 +496,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   return {
     element,
     adopt: (of) => thread.adopt(of),
-    relist(listed) {
+    relist(listed, now) {
+      // One that was opened by its address is called by its name once it is read.
+      if (listed && !kept.listed) {
+        rename(listed.kind === "daily" ? "Today" : listed.title);
+        tools?.found(listed);
+      }
       if (listed) kept.listed = listed;
+      withWhom();
+      wait(now);
       draw(thread.state);
     },
-    rename(title) {
-      heading.textContent = title;
-      heading.setAttribute("title", title);
-    },
+    rename,
     reach(reached, restarted) {
       if (restarted) empty = false;
       live = reached;
@@ -517,7 +549,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   const name = el("input", { "aria-label": "Title", maxlength: "120", value: title });
   const update = (change: { title?: string; archived?: boolean; aqua_listens?: boolean }) => (shared ? kernel.call("shared_thread.update", { thread, ...change }) : kernel.call("thread.update", { thread, ...change }));
   const rename = button("Rename", () => name.value.trim() !== "" && does(() => update({ title: name.value.trim() }), () => kept.changed({ title: name.value.trim() })));
-  const archived = kept.listed?.archived === true;
+  let archived = kept.listed?.archived === true;
   const putAway = button(archived ? "Bring back" : "Put away", () => does(() => update({ archived: !archived }), () => kept.changed({ gone: true })));
   const seats = el("div", { class: "rows" });
   let reading = 0;
@@ -582,6 +614,12 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   }
   return {
     element: folded,
+    /** It was opened by its address, and is read now. */
+    found(listed: Listed): void {
+      if (name.value === title) name.value = listed.title;
+      ({ archived } = listed);
+      putAway.textContent = archived ? "Bring back" : "Put away";
+    },
     reach(reached: boolean, restarted: boolean): void {
       if (!shared || (live === reached && !restarted)) return;
       live = reached;

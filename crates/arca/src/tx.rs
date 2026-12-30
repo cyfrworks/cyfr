@@ -406,12 +406,17 @@ impl<'x> WriteTx<'x> {
     }
 
     /// Does `work` as a part of this that stands or falls by itself: where it
-    /// fails, what it wrote, owed and asked for is undone, and all that was
+    /// fails, what it wrote, owed, claimed and asked for is undone, and all that was
     /// done before stays to be committed. One may be done inside another. What
     /// it holds in memory is its own to let go of.
     ///
     /// Nothing is saved of a transaction that has ended meanwhile, as for its
-    /// time: it does not commit, whatever its caller makes of the failure.
+    /// time: this says why it did, whatever `work` said, and it does not commit,
+    /// whatever its caller makes of that. A refusal for the room there is ends
+    /// the part alone, whose rows were all that was too much.
+    ///
+    /// Nothing that lets anybody in, a grant or a seat, is taken out of a part
+    /// that failed: what it stood on may be undone.
     pub fn apart<T, E: From<StoreError>>(
         &self,
         work: impl FnOnce() -> Result<T, E>,
@@ -423,27 +428,25 @@ impl<'x> WriteTx<'x> {
             self.claimed.borrow().len(),
         ];
         let reduced = self.reduced.get();
-        self.engine.apart("SAVEPOINT apart")?;
+        let part = self.engine.part()?;
         let done = work();
-        if done.is_err() {
-            // One that fails here has broken the transaction, which says so.
-            if self.engine.apart("ROLLBACK TO apart").is_ok() {
-                let [told, raised, lasts, claimed] = had;
-                self.told.borrow_mut().truncate(told);
-                self.raised.borrow_mut().truncate(raised);
-                self.lasts.borrow_mut().truncate(lasts);
-                self.claimed.borrow_mut().truncate(claimed);
-                self.reduced.set(reduced);
-            }
-            let _: Result<(), StoreError> = self.engine.apart("RELEASE apart");
+        // One that made nothing of a refusal for its room is refused all the same.
+        let done = done.and_then(|done| self.engine.keeps().map(|()| done).map_err(E::from));
+        if done.is_ok() {
             return done;
         }
-        self.engine.apart("RELEASE apart")?;
+        // Where the transaction has ended, that is what there is to say.
+        self.engine.undoes(&part)?;
+        let [told, raised, lasts, claimed] = had;
+        self.told.borrow_mut().truncate(told);
+        self.raised.borrow_mut().truncate(raised);
+        self.lasts.borrow_mut().truncate(lasts);
+        self.claimed.borrow_mut().truncate(claimed);
+        self.reduced.set(reduced);
         done
     }
 
-    /// Whether it changed any row so far, of which something may be undone
-    /// (`apart`).
+    /// Whether it changed any row so far that is not undone (`apart`).
     pub fn has_changed(&self) -> bool {
         self.engine.has_changed()
     }
