@@ -313,7 +313,7 @@ const fn unheard(why: Unheard) -> (u16, &'static str) {
 
 /// The change a request's body asks after. Its version is read first.
 fn asked_after(body: &[u8]) -> Result<u64, &'static str> {
-    let Ok(Value::Object(members)) = json::read_carried(body) else {
+    let Ok(Value::Object(members)) = json::read_carried(body, json::MAX_VALUES) else {
         return Err("malformed");
     };
     if members.get("v").and_then(Value::as_integer) != Some(VERSION) {

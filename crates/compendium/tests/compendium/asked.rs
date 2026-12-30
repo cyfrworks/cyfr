@@ -1268,6 +1268,24 @@ async fn a_card_says_where_a_version_that_is_named_would_send() {
         assert_eq!(goes_to("2.0.0").await.unwrap(), [to]);
     }
 
+    // It is chosen itself with its defaults put back. The version in use names
+    // the very host, and it went to another address there.
+    let card = home.asked("entry.activate", &at(b)).await;
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("entry.activate", &at(b)).await;
+    let back = sends("2.0.0", Some(json!({})));
+    let card = home.asked("entry.activate", &back).await;
+    let (_, _, facts) = home.shown(card).await;
+    let places = facts
+        .iter()
+        .filter(|(_, value)| value.contains("gw.example/"));
+    let places: Vec<_> = places.map(|(label, value)| (&**label, &**value)).collect();
+    assert_eq!(places, [("Sends requests to?", a)]);
+    assert!(home.says(card, "allow_always").await.is_err());
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("entry.activate", &back).await;
+    assert_eq!(goes_to("2.0.0").await.unwrap(), [a]);
+
     // One that comes after the change was on no card, and is not run until its
     // place was. Its person is asked of the very same change again.
     home.does("entry.remove", json!({ "entry": "r:local.sends" }))

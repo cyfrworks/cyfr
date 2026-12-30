@@ -11,7 +11,7 @@ use arca::{
 };
 use compendium::Runnable;
 use prima::digest::Digest;
-use prima::json::{self, Members, Value, object};
+use prima::json::{self, MAX_DEPTH, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
 use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::worker::{
@@ -763,6 +763,10 @@ impl Opus {
         let bytes = usize::try_from(runnable.artifact.size);
         if !bytes.is_ok_and(crate::host::deliverable) {
             return Err(UNDELIVERABLE);
+        }
+        // The document it is given in is around it.
+        if new.input.depth() >= MAX_DEPTH {
+            return Err(INPUT_TOO_LARGE);
         }
         let input = call_document(&runnable, new.function, new.input);
         if json::write(&Value::from(input.as_str())).len() > MAX_INPUT_BYTES {

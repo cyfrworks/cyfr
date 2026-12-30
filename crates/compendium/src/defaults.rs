@@ -132,7 +132,7 @@ impl Sends {
 }
 
 /// Where an entry would send that it does not send now.
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub(crate) struct Elsewhere {
     requests: BTreeSet<String>,
     keys: BTreeSet<String>,
@@ -193,8 +193,14 @@ impl Elsewhere {
         Self { others, ..self }
     }
 
-    pub(crate) fn others(&self) -> &Others {
-        &self.others
+    /// The same, with where the version that `would` send so sends that it did
+    /// not itself, where it was named. Whatever ran beside it may have sent to
+    /// that very host, and by no address.
+    pub(crate) fn than_itself(mut self, would: &Sends, did: &Sends) -> Self {
+        let Self { requests, keys, .. } = would.beyond(did);
+        self.requests.extend(requests);
+        self.keys.extend(keys);
+        self
     }
 
     /// What its person is told of it: every place, and each of them whole.

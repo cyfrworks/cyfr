@@ -338,7 +338,12 @@ impl Entries {
             };
             let (stood, now) = (last.changes.as_ref(), next.changes.as_ref());
             let others = Others::of(&held.manifest, &versions, stood, now)?;
-            let elsewhere = sends.beyond(&was).beside(others);
+            let mut elsewhere = sends.beyond(&was).beside(others);
+            if stood != now
+                && let Some(did) = held.manifest.reaches(stood)?
+            {
+                elsewhere = elsewhere.than_itself(&sends, &did);
+            }
             let mut asks = activating(&held, before.as_ref(), &next, said, &elsewhere)?;
             if !unused.is_empty() {
                 let label = "Changed, and unused by this version";
@@ -642,8 +647,7 @@ fn activating(
         (version, revision.0, changed(it))
     };
     let this = (held.manifest.digest, held.artifact);
-    let others = elsewhere.others();
-    let said = (this, before.map(stands), changed(next), others);
+    let said = (this, before.map(stands), changed(next), elsewhere);
     let mut facts = vec![Fact::written("Version", &next.active.version)];
     if let Some(before) = before {
         facts.push(Fact::written("Runs now", &before.active.version));
