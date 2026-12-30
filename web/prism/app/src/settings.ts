@@ -30,7 +30,7 @@ const AREAS: Record<Section, [title: string, subtitle: string]> = {
   registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces."],
   usage: ["Usage", "Memory use over the last 30 days, measured in GB hours."],
   people: ["People", "Manage access to this CYFR and review outstanding invitations."],
-  home: ["This CYFR", "Review your standing, shared limits, and decisions made on your behalf."],
+  home: ["This CYFR", "How you stand here, and what was decided on your behalf."],
 };
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],

@@ -26,18 +26,13 @@ function decision({ title, actor, came_to, why, at, more, ended_at }: Decision):
   return row(title ?? "Something this CYFR does not know", el("span", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
 }
 
-export function home(ground: Ground, page: Page): void {
-  const { kernel, people } = ground;
-  const { me } = people;
-  const called = el("p", { class: "quiet" });
-  people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
-  if (me) page.add(part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })));
+/** What a CYFR holds everyone to, which its home tells and lets change only whoever administers it. */
+function limits({ kernel }: Ground, page: Page): HTMLElement {
   const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
   const caps = el("div", {}, loading);
   const names = { athanor_bytes: "Bytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
   const read = async () => {
-    const answer = await page.does(() => kernel.call("settings.get", {}), "The limits for this CYFR could not be read.");
-    loading.remove();
+    const answer = await page.does(() => kernel.call("settings.get", {}), "The limits for this CYFR could not be read.", (sentence) => sentence !== "" && caps.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence)));
     if (!answer) return;
     const { caps: held, revision } = answer.settings;
     const said = Object.entries(names).map(([name, label]) => {
@@ -45,9 +40,18 @@ export function home(ground: Ground, page: Page): void {
       return row(label, value === undefined ? "No limit" : value.toLocaleString());
     });
     const change = page.form("settings.update", Object.entries(names).map(([name, label]) => ({ name, label, kind: "number" as const, optional: true, ...(held[name as keyof typeof names] === undefined ? {} : { value: held[name as keyof typeof names] as number }) })), (filled) => ({ caps: filled, revision }), read);
-    caps.replaceChildren(el("div", { class: "rows" }, ...said), ...(me?.administrator ? [change] : []));
+    caps.replaceChildren(el("div", { class: "rows" }, ...said), change);
   };
   void read();
+  return part("Limits", caps);
+}
+
+export function home(ground: Ground, page: Page): void {
+  const { kernel, people } = ground;
+  const { me } = people;
+  const called = el("p", { class: "quiet" });
+  people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
+  if (me) page.add(part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })));
   const decisions = page.list(
     async (before) => {
       const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;
@@ -56,5 +60,5 @@ export function home(ground: Ground, page: Page): void {
     decision,
     "No decisions have been recorded.",
   );
-  page.add(part("Limits", caps), part("Decisions", decisions.element));
+  page.add(me?.administrator && limits(ground, page), part("Decisions", decisions.element));
 }

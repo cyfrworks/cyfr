@@ -339,6 +339,22 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.throws(() => made.button("People"));
 });
 
+test("nobody is told that there is nothing here on a page that has something", async () => {
+  // What a home says to whoever does not administer it, of what only an administrator reads.
+  const { ground: on, kernel } = await ground({ "settings.get": refusal("not_offered_here", "There is nothing here.", "not_found") });
+  const shows = async () => {
+    const made = await shown(settings(on, "home"));
+    const head = (made.classed("sheet")[0]?.children as Page[]).find((held) => held.classList.contains("trouble"))?.textContent;
+    return [made.tagged("h2").map(({ textContent }) => textContent), head, made.textContent.includes("There is nothing here.")];
+  };
+  (on.people.me as Json).administrator = false;
+  assert.deepEqual(await shows(), [["Your standing", "Decisions"], "", false]);
+  assert.equal(kernel.calls.some(([op]) => op === "settings.get"), false);
+  // Whoever is told so of the limits alone reads it where the limits stand, and not over the page.
+  (on.people.me as Json).administrator = true;
+  assert.deepEqual(await shows(), [["Your standing", "Limits", "Decisions"], "", true]);
+});
+
 test("a run says what its person had changed of the reagent's defaults as it began", async () => {
   const [moved, plain] = ["exec_01a09fee-07cc-791f-a598-e7f90608c9e2", "exec_01a09fee-07cc-791f-a598-e7f90608c9e3"];
   const ran = { entry: "r:local.asks:1.0.0", function: "api#go", state: "completed", origin: "interactive", started_at: 1, ended_at: 2 };
