@@ -9,7 +9,8 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import type { Posted } from "../src/sync.ts";
 import type { FromHost, ToApp } from "../src/wire/port.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import { checkedCall } from "../../test/checked-calls.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wiredWithMalformedCalls } from "./fakes.ts";
 import "./gathered.ts";
 
 /** A door for a call that answers each piece it is asked for as a test says. */
@@ -21,7 +22,10 @@ export class Door {
   readonly post = (body: string, signal: AbortSignal) =>
     new Promise<Posted | undefined>((resolve) => {
       this.count++;
-      const piece = { args: JSON.parse(body), signal, answers: (ok: boolean, answer: unknown) => (this.asked.splice(this.asked.indexOf(piece), 1), resolve({ ok, json: async () => answer })) };
+      const args = JSON.parse(body) as Json;
+      const why = checkedCall("canvas.asset", args);
+      if (why) return resolve({ ok: false, json: async () => ({ class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" }) });
+      const piece = { args, signal, answers: (ok: boolean, answer: unknown) => (this.asked.splice(this.asked.indexOf(piece), 1), resolve({ ok, json: async () => answer })) };
       this.asked.push(piece);
       // As a browser gives up a request that is called off.
       signal.addEventListener("abort", () => (this.asked = this.asked.filter((held) => held !== piece), resolve(undefined)));
@@ -29,9 +33,9 @@ export class Door {
 }
 
 /** The application's bridge over a fake home in its first session, with everything the application was told. */
-export function bridged({ agreed = true } = {}) {
+export function bridged({ agreed = true, malformedCalls = [] as string[] } = {}) {
   const document: FakeDocument = fakeDocument();
-  const { sync, home, clock } = wired();
+  const { sync, home, clock } = wiredWithMalformedCalls(...malformedCalls);
   sync.start();
   home.greet();
   /** What the application was told under an epoch, and what it was told of its host. */

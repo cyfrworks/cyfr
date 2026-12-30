@@ -51,6 +51,7 @@ export interface EntryPullArgs {
   registry?: Address;
 }
 export type EntryPullAnswer = { asked: { card: CardId } } | { pulled: { digest: Digest; entry: Entry; registry: Address; signed: boolean } };
+export type EntryPullRefusal = "credentials_unavailable" | "local_stays_home" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_changed" | "registry_credential_gone" | "registry_credential_missing" | "registry_digest_wrong" | "registry_has_none" | "registry_image_invalid" | "registry_missing" | "registry_not_chosen" | "registry_refused" | "registry_took_down" | "registry_unavailable" | "registry_unreachable" | "signature_missing" | "signature_refused";
 
 /** Remove a reagent, a tincture or a scroll and every version of it. */
 export interface EntryRemoveArgs {
@@ -71,7 +72,7 @@ export type Address = string;
 export interface Build {
   build: BuildId;
   entry: Entry;
-  reason?: string;
+  reason?: Why;
   state: "queued" | "running" | "built" | "refused";
 }
 
@@ -110,7 +111,7 @@ export interface Found {
   description: string;
   entry: Entry;
   follows?: Follows;
-  origin: Origin;
+  origin?: Origin;
 }
 
 export type Kind = "reagent" | "tincture" | "scroll";
@@ -137,6 +138,8 @@ export interface Stored {
 }
 
 export type Version = string;
+
+export type Why = "failed" | "reagent_invalid" | "reagent_feature_refused" | "reagent_import_refused" | "wit_invalid" | "wit_mismatch" | "tincture_invalid" | "scroll_empty" | "scroll_path_invalid" | "scroll_name_reserved" | "entry_too_large" | "version_immutable" | "library_invalid" | "storage_depleted" | "storage_quota_reached" | "capacity" | "timeout" | "memory" | "no_memory" | "unavailable" | "unauthorized" | "malformed" | "protocol_mismatch" | "output_invalid" | "abandoned" | "other";
 
 export interface Operations {
   "entry.activate": { args: EntryActivateArgs; answer: EntryActivateAnswer };

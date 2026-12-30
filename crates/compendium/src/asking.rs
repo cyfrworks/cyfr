@@ -45,7 +45,7 @@ pub(crate) fn about(
     let entry = on.unversioned();
     let on = entry.to_string();
     let at = registry.as_ref();
-    let at = at.map(|it| (&it.address, it.credential.to_string()));
+    let at = at.map(|it| (&it.address, it.credential.map(|it| it.to_string())));
     let whole = serde_json::to_string(&(&on, at, said)).map_err(|_| CORRUPT)?;
     Ok(About {
         digest: Digest::of(whole.as_bytes()),
@@ -100,7 +100,7 @@ mod tests {
         let at = |address: &str, n: u8| {
             Some(Registry {
                 address: address.to_owned(),
-                credential: EntryId::mint(1, [n; 10]),
+                credential: (n > 0).then(|| EntryId::mint(1, [n; 10])),
             })
         };
         let of = |on: &str, registry, said: u64| {
@@ -118,6 +118,7 @@ mod tests {
             of("r:a.b", None, 1),
             of("r:a.b", at("https://b.example", 1), 1),
             of("r:a.b", at("https://a.example", 2), 1),
+            of("r:a.b", at("https://a.example", 0), 1),
             of("r:a.b", at("https://a.example", 1), 2),
         ] {
             assert_ne!(one, other);

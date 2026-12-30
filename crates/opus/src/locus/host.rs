@@ -5,11 +5,12 @@
 //! verified and answered under its attempt's own keys, and what the runtime
 //! says of its runners, which is its own to say.
 //!
-//! A header is verified before a byte of its body is read, and whatever
-//! refuses a call before its body is opened is said in the clear, since
-//! nobody yet holds the keys to seal it for.
+//! A header is verified before a byte of its body is read, and what is wrong
+//! with it, or with the body it names, is said in the clear. Whatever else a
+//! call is answered is sealed for the runner that made it.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -22,14 +23,17 @@ use prima::locus::host_api::{
 };
 use prima::locus::stream::Open;
 use prima::locus::worker::AttemptKeys;
-use prima::mac::WINDOW_MS;
+use prima::mac::{Unverified, WINDOW_MS};
 use prima::task::Token;
+use prima::{Generation, RunId};
 use sanctum::Attached;
 use tokio::time::{Instant, timeout};
 
 use crate::Opus;
+use crate::core::budget::Kind;
 use crate::locus::stream::{Asked, Exchange, Over};
 use crate::locus::{LocusClient, now_ms, random};
+use crate::runs::LEASE_MS;
 
 /// One call of a runner, its header verified and its body opened.
 pub(crate) struct Call {
@@ -91,6 +95,12 @@ impl Answer {
         }
     }
 
+    /// A call that began, or was done, and failed, which its runner tells its
+    /// guest as that and as no refusal.
+    pub(crate) fn failed(message: &str) -> Self {
+        Self::refused("failed").with("message", message.into())
+    }
+
     /// The same answer, naming more beside its refusal.
     pub(crate) fn with(self, name: &str, value: Value) -> Self {
         match self {
@@ -103,19 +113,235 @@ impl Answer {
     }
 }
 
-/// The nonces each caller presented of late. One presented twice within
-/// two windows is a call made twice.
+/// The most nonces that are held of what guests ask in one attempt, and in all
+/// of the home's: past 500 calls and 4,000 a second for as long as one is held,
+/// each of which the home's one writer commits.
+const MAX_NONCES: usize = 32_768;
+const MAX_HOME_NONCES: usize = 262_144;
+/// The most attempts that have a share at once. A share is room for the calls
+/// that no guest asks (`Use::most`), and is an attempt's from its claim until its
+/// close or the end of its lease, whether or not it is used. So a run is not lost
+/// for what it or another asked, and a home without a share to give claims no
+/// more.
+const MAX_SHARES: usize = 2_048;
+
+/// What a call is made for. Each is counted by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Guest,
+    /// Giving back children that were not started.
+    GiveBack,
+    /// Its attempt's claim, its reagent and its lease.
+    Life,
+    Close,
+}
+
+impl Use {
+    const ALL: usize = 4;
+
+    const fn of(callback: Callback) -> Self {
+        match callback {
+            Callback::ReleaseChild => Self::GiveBack,
+            Callback::Attach | Callback::FetchArtifact | Callback::Renew => Self::Life,
+            Callback::Complete | Callback::Fail => Self::Close,
+            _ => Self::Guest,
+        }
+    }
+
+    /// How many are held of one attempt. A runner makes each call twice at the
+    /// most.
+    const fn most(self) -> usize {
+        match self {
+            Self::Guest => MAX_NONCES,
+            Self::GiveBack => 2 * Kind::Children.most().spent as usize,
+            Self::Life | Self::Close => 16,
+        }
+    }
+}
+
+/// How long a nonce is held: past it no header that was heard by then verifies.
+const HELD_MS: u64 = 2 * WINDOW_MS;
+
+/// How long an attempt has its share from each call of its life: past what its
+/// lease can be renewed until by that call, however late that is answered.
+const SHARE_MS: u64 = LEASE_MS + HELD_MS;
+
+/// Who presents a nonce: a run's attempt.
+pub(crate) type Presenter = (RunId, Generation);
+
+/// Why a call is not heard, as its nonce says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unheard {
+    /// Its header verifies no more.
+    Late,
+    /// It was presented before.
+    Again,
+    /// No more are held just now. Nothing is written down of it.
+    Full,
+}
+
+/// The nonces each open attempt presented of late. One that is presented twice
+/// is a call made twice.
 #[derive(Default)]
-pub(crate) struct Nonces(Mutex<HashMap<(String, String), u64>>);
+pub(crate) struct Nonces(Mutex<Presented>);
+
+#[derive(Default)]
+struct Presented {
+    /// The latest time that anything here was looked at.
+    latest: u64,
+    of: HashMap<Presenter, Its>,
+    /// All of them as they came.
+    in_turn: VecDeque<One>,
+    /// How many of them guests asked for.
+    asked: usize,
+    /// Until when each share is whose.
+    shares: BTreeSet<(u64, Presenter)>,
+}
+
+/// What is held of one attempt.
+#[derive(Default)]
+struct Its {
+    /// Each by its digest, so that a long one takes no more than another.
+    all: HashSet<Digest>,
+    /// How many of them are for each use.
+    of: [usize; Use::ALL],
+    /// Until when it has a share.
+    share: Option<u64>,
+}
+
+struct One {
+    at: u64,
+    who: Presenter,
+    nonce: Digest,
+    of: Use,
+}
 
 impl Nonces {
-    /// Whether `who` presents `nonce` for the first time, and writes it
-    /// down.
-    fn fresh(&self, who: &str, nonce: &str, now: u64) -> bool {
-        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|_, at| now.saturating_sub(*at) <= 2 * WINDOW_MS);
-        seen.insert((who.to_owned(), nonce.to_owned()), now)
-            .is_none()
+    /// Writes down that `who` presents `nonce` for the first time, in a header of
+    /// the time `ts`. What is let go of, and whether the header verifies still,
+    /// are of one time (`Presented::now`).
+    fn presents(
+        &self,
+        who: Presenter,
+        nonce: &str,
+        ts: u64,
+        of: Use,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<(), Unheard> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = held.now(clock);
+        if ts.abs_diff(now) > WINDOW_MS {
+            return Err(Unheard::Late);
+        }
+        let nonce = Digest::of(nonce.as_bytes());
+        let its = held.of.get(&who);
+        if its.is_some_and(|its| its.all.contains(&nonce)) {
+            return Err(Unheard::Again);
+        }
+        let has_room = its.map_or(0, |its| its.of[of as usize]) < of.most()
+            && match of {
+                Use::Guest => held.asked < MAX_HOME_NONCES,
+                Use::GiveBack | Use::Life => held.sets_aside(who, now + SHARE_MS),
+                Use::Close => held.sets_aside(who, now + HELD_MS),
+            };
+        if !has_room {
+            return Err(Unheard::Full);
+        }
+        let its = held.of.entry(who).or_default();
+        its.all.insert(nonce);
+        its.of[of as usize] += 1;
+        held.asked += usize::from(of == Use::Guest);
+        held.in_turn.push_back(One {
+            at: now,
+            who,
+            nonce,
+            of,
+        });
+        Ok(())
+    }
+
+    /// Sets a share aside for `who`, which is claimed now. False where there is
+    /// none to give.
+    pub(crate) fn sets_aside(&self, who: Presenter) -> bool {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = held.now(now_ms);
+        held.sets_aside(who, now + SHARE_MS)
+    }
+
+    /// The guest of `who` asks as often as is held of one attempt.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn fills(&self, who: Presenter) {
+        for n in 0..MAX_NONCES {
+            let _ = self.presents(who, &format!("filled_{n}"), now_ms(), Use::Guest, now_ms);
+        }
+    }
+
+    /// Every share that is left goes to an attempt that nobody makes.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn has_no_share_left(&self) {
+        for n in 0..MAX_SHARES as u64 {
+            self.sets_aside((RunId::mint(n, [0; 10]), Generation::FIRST));
+        }
+    }
+
+    /// How many are held of all of the home's.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn held(&self) -> usize {
+        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.in_turn.len()
+    }
+}
+
+impl Presented {
+    /// The time by `clock`, with what is over by then let go of. It never goes
+    /// back, though the clock may be set back: a header that nothing is held of
+    /// any more would verify once again.
+    fn now(&mut self, clock: impl FnOnce() -> u64) -> u64 {
+        self.latest = self.latest.max(clock());
+        self.lets_go(self.latest);
+        self.latest
+    }
+
+    /// `who` has a share until `until`, if it has one or there is one left.
+    fn sets_aside(&mut self, who: Presenter, until: u64) -> bool {
+        let had = self.of.get(&who).and_then(|its| its.share);
+        if had.is_none() && self.shares.len() >= MAX_SHARES {
+            return false;
+        }
+        if let Some(had) = had {
+            self.shares.remove(&(had, who));
+        }
+        self.shares.insert((until, who));
+        self.of.entry(who).or_default().share = Some(until);
+        true
+    }
+
+    /// Lets go of what is over at `now`, and looks at nothing else.
+    fn lets_go(&mut self, now: u64) {
+        let is_over = |one: &mut One| now.saturating_sub(one.at) > HELD_MS;
+        while let Some(one) = self.in_turn.pop_front_if(is_over) {
+            self.asked -= usize::from(one.of == Use::Guest);
+            self.changes(one.who, |its| {
+                its.all.remove(&one.nonce);
+                its.of[one.of as usize] -= 1;
+            });
+        }
+        while let Some(&(until, who)) = self.shares.first()
+            && until < now
+        {
+            self.shares.pop_first();
+            self.changes(who, |its| its.share = None);
+        }
+    }
+
+    /// Changes what is held of `who`, which is nothing once that is all gone.
+    fn changes(&mut self, who: Presenter, change: impl FnOnce(&mut Its)) {
+        if let Entry::Occupied(mut its) = self.of.entry(who) {
+            change(its.get_mut());
+            if its.get().all.is_empty() && its.get().share.is_none() {
+                its.remove();
+            }
+        }
     }
 }
 
@@ -233,9 +459,29 @@ async fn call(
         Ok(verified) => verified,
         Err(why) => return refuse(exchange, 401, why.name()).await,
     };
-    let (who, nonce) = (&fields.attempt.attempt, &fields.nonce);
-    if !opus.nonces.fresh(who, nonce, now) {
-        return refuse(exchange, 401, "replayed").await;
+    let seal = |plain: &str| {
+        let iv = random().map_err(|_| Untold)?;
+        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
+        sealed.map_err(|_| Untold)
+    };
+    let unheard = |error| seal(&write_error(error, &Members::new()));
+    match opus.presenter(locus, &fields).await {
+        Ok(Some(who)) => {
+            let (nonce, of) = (&fields.nonce, Use::of(callback));
+            match opus.nonces.presents(who, nonce, fields.ts, of, now_ms) {
+                Ok(()) => {}
+                Err(Unheard::Late) => {
+                    return refuse(exchange, 401, Unverified::OutsideWindow.name()).await;
+                }
+                Err(Unheard::Again) => return refuse(exchange, 401, "replayed").await,
+                // Nothing was done for it, and its runner is told so.
+                Err(Unheard::Full) => return answer(exchange, 200, unheard("unavailable")?).await,
+            }
+        }
+        // A call of an attempt that is over changes nothing, however often it
+        // is made.
+        Ok(None) => {}
+        Err(error) => return answer(exchange, 200, unheard(error)?).await,
     }
     let body = body(exchange).await?;
     if Digest::of(&body) != named {
@@ -271,11 +517,6 @@ async fn call(
             }
         }
         Err(why) => Answer::refused(why.name()),
-    };
-    let seal = |plain: &str| {
-        let iv = random().map_err(|_| Untold)?;
-        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
-        sealed.map_err(|_| Untold)
     };
     let mut sealed = match told {
         Answer::Ok(value) => seal(&write_ok(&value))?,
@@ -378,17 +619,192 @@ mod tests {
     use crate::locus::stream::tests::{Answerers, Raw};
     use crate::testkit::locus::runtime::Pair;
 
+    fn attempt(run: usize, of: u64) -> Presenter {
+        (
+            RunId::mint(run as u64, [1; 10]),
+            Generation::new(of).unwrap(),
+        )
+    }
+
+    impl Nonces {
+        /// `who` presents its nonce `n`, in a header made at the time `at` that it
+        /// is heard.
+        fn hears(&self, who: Presenter, of: Use, n: usize, at: u64) -> Result<(), Unheard> {
+            self.presents(who, &format!("{of:?}{n}"), at, of, || at)
+        }
+    }
+
     #[test]
-    fn a_nonce_is_fresh_once_for_its_caller_until_two_windows_have_passed() {
+    fn a_nonce_is_fresh_once_for_its_attempt_for_as_long_as_its_header_verifies() {
         let nonces = Nonces::default();
         let drawn = prima::b64::encode_url(&random::<9>().unwrap());
-        let fresh = |who: &str, at: u64| nonces.fresh(who, &drawn, at);
-        assert!(fresh("one", 1_000));
-        assert!(!fresh("one", 1_001));
-        // Another caller's is its own.
-        assert!(fresh("other", 1_001));
-        assert!(!fresh("one", 1_001 + 2 * WINDOW_MS));
-        assert!(fresh("one", 1_002 + 4 * WINDOW_MS));
+        // Its runner's clock goes before the home's as far as it may.
+        let ts = 1_000 + WINDOW_MS;
+        let presents = |who, at: u64| nonces.presents(who, &drawn, ts, Use::Guest, || at);
+        let (one, other) = (attempt(1, 1), attempt(2, 1));
+        assert_eq!(presents(one, 1_000), Ok(()));
+        assert_eq!(presents(one, 1_001), Err(Unheard::Again));
+        // Another's is its own, and so is that of the run's next attempt.
+        assert_eq!(presents(other, 1_001), Ok(()));
+        assert_eq!(presents(attempt(1, 2), 1_001), Ok(()));
+        assert_eq!(presents(one, 1_000 + 2 * WINDOW_MS), Err(Unheard::Again));
+        assert_eq!(presents(one, 1_001 + 2 * WINDOW_MS), Err(Unheard::Late));
+        assert_eq!(presents(other, 1_002 + 2 * WINDOW_MS), Err(Unheard::Late));
+        assert_eq!(held(&nonces), 0);
+    }
+
+    /// A copy of a call can verify, wait for its attempt's row, and come to be
+    /// written down only after another call had the first let go of.
+    #[test]
+    fn a_copy_that_was_held_up_does_not_follow_a_nonce_that_was_let_go_of() {
+        let nonces = Nonces::default();
+        let (busy, other) = (attempt(1, 1), attempt(2, 1));
+        let ts = WINDOW_MS;
+        let copied = |clock: &dyn Fn() -> u64| nonces.presents(busy, "n", ts, Use::Guest, clock);
+        assert_eq!(copied(&|| 0), Ok(()));
+        for n in 1..MAX_NONCES {
+            assert_eq!(nonces.hears(busy, Use::Guest, n, 0), Ok(()));
+        }
+        // It verifies to the last, and the other is a moment later.
+        assert_eq!(copied(&|| HELD_MS), Err(Unheard::Again));
+        let later = HELD_MS + 1;
+        assert_eq!(nonces.hears(other, Use::Guest, 0, later), Ok(()));
+        assert_eq!(held(&nonces), 1);
+        // The time is none that was read before the others were written down.
+        let clock = || {
+            assert!(nonces.0.try_lock().is_err());
+            later
+        };
+        assert_eq!(copied(&clock), Err(Unheard::Late));
+        assert_eq!(held(&nonces), 1);
+        // The home's clock is set back to where it verified.
+        assert_eq!(copied(&|| HELD_MS), Err(Unheard::Late));
+        assert_eq!(held(&nonces), 1);
+        // What is called from then on is heard, and is let go of no later.
+        let is_heard = |n: &str, ts, at: u64| nonces.presents(other, n, ts, Use::Guest, || at);
+        assert_eq!(is_heard("back", HELD_MS, HELD_MS), Ok(()));
+        assert_eq!(is_heard("back", HELD_MS, HELD_MS), Err(Unheard::Again));
+        assert_eq!(is_heard("on", later + HELD_MS, later + HELD_MS + 1), Ok(()));
+        assert_eq!(held(&nonces), 1);
+    }
+
+    /// A child's claim has what is over let go of as well.
+    #[test]
+    fn a_share_that_is_set_aside_makes_no_old_header_good_again() {
+        let nonces = Nonces::default();
+        let at = now_ms() - HELD_MS - 1;
+        let ts = at + WINDOW_MS;
+        let presents = |at| nonces.presents(attempt(1, 1), "n", ts, Use::Guest, || at);
+        assert_eq!(presents(at), Ok(()));
+        assert!(nonces.sets_aside(attempt(2, 1)));
+        assert_eq!(held(&nonces), 0);
+        assert_eq!(presents(at + HELD_MS), Err(Unheard::Late));
+    }
+
+    /// How many are held, once each way of counting them came to the same.
+    fn held(nonces: &Nonces) -> usize {
+        let of = nonces.0.lock().unwrap();
+        let all: usize = of.of.values().map(|its| its.all.len()).sum();
+        let of_each = of.of.values().flat_map(|its| its.of).sum::<usize>();
+        let asked: usize = of.of.values().map(|its| its.of[Use::Guest as usize]).sum();
+        let shares = of.of.values().filter(|its| its.share.is_some()).count();
+        assert_eq!((all, asked, shares), (of_each, of.asked, of.shares.len()));
+        assert_eq!(all, of.in_turn.len());
+        all
+    }
+
+    #[test]
+    fn an_attempt_that_calls_without_end_is_held_up_alone_until_its_first_calls_are_old() {
+        let nonces = Nonces::default();
+        let (busy, other) = (attempt(1, 1), attempt(2, 1));
+        let presents = |who, n: usize, at| nonces.hears(who, Use::Guest, n, at);
+        assert_eq!(presents(busy, 0, 0), Ok(()));
+        for n in 1..MAX_NONCES {
+            assert_eq!(presents(busy, n, 1), Ok(()));
+        }
+        for n in MAX_NONCES..MAX_NONCES + 10 {
+            assert_eq!(presents(busy, n, 1), Err(Unheard::Full));
+        }
+        // What is refused takes no place, and what was heard is still known.
+        assert_eq!(held(&nonces), MAX_NONCES);
+        assert_eq!(presents(busy, 0, 1), Err(Unheard::Again));
+        assert_eq!(presents(other, 0, 1), Ok(()));
+        // One of its calls is old, which makes room for one.
+        let later = HELD_MS + 1;
+        assert_eq!(presents(busy, MAX_NONCES, later), Ok(()));
+        assert_eq!(presents(busy, MAX_NONCES + 1, later), Err(Unheard::Full));
+        // Nothing stays of whoever calls no more.
+        assert_eq!(presents(other, 1, 2 * later), Ok(()));
+        assert_eq!(held(&nonces), 1);
+        assert_eq!(nonces.0.lock().unwrap().of.len(), 1);
+    }
+
+    #[test]
+    fn a_home_holds_no_more_than_so_many_however_many_attempts_call() {
+        let nonces = Nonces::default();
+        let presents = |who, n: usize, at| nonces.hears(attempt(who, 1), Use::Guest, n, at);
+        for n in 0..MAX_HOME_NONCES {
+            assert_eq!(presents(n / MAX_NONCES, n % MAX_NONCES, 0), Ok(()));
+        }
+        let next = MAX_HOME_NONCES / MAX_NONCES;
+        assert_eq!(presents(next, 0, 0), Err(Unheard::Full));
+        // Whoever has asked as much, and whoever has asked nothing, still says
+        // what no guest asks. None of that is without end, or takes another's.
+        let uses = [Use::GiveBack, Use::Life, Use::Close];
+        for who in [attempt(0, 1), attempt(next, 1)] {
+            for of in uses {
+                for n in 0..of.most() {
+                    assert_eq!(nonces.hears(who, of, n, 0), Ok(()));
+                }
+                assert_eq!(nonces.hears(who, of, of.most(), 0), Err(Unheard::Full));
+                assert_eq!(nonces.hears(who, of, 0, 0), Err(Unheard::Again));
+            }
+        }
+        let share: usize = uses.into_iter().map(Use::most).sum();
+        assert_eq!(held(&nonces), MAX_HOME_NONCES + 2 * share);
+        assert_eq!(presents(next, 0, HELD_MS + 1), Ok(()));
+        assert_eq!(held(&nonces), 1);
+    }
+
+    /// Runs that end as soon as they began leave no room for more of them, and
+    /// take none of what one that goes on needs, whether or not it called of
+    /// late.
+    #[test]
+    fn a_run_that_goes_on_has_its_share_however_many_others_begin_and_end() {
+        let nonces = Nonces::default();
+        let goes_on = attempt(0, 1);
+        assert_eq!(nonces.hears(goes_on, Use::Life, 0, 0), Ok(()));
+        let mut began = 1;
+        let claims = |who, at| nonces.hears(attempt(who, 1), Use::Life, 0, at);
+        // Those that ended give theirs back once nothing is held of them.
+        for at in [0, HELD_MS + 1, 2 * (HELD_MS + 1)] {
+            for _ in 1..MAX_SHARES {
+                assert_eq!(claims(began, at), Ok(()));
+                let close = nonces.hears(attempt(began, 1), Use::Close, 0, at);
+                assert_eq!(close, Ok(()));
+                began += 1;
+            }
+            assert_eq!(claims(began, at), Err(Unheard::Full));
+            assert_eq!(nonces.0.lock().unwrap().shares.len(), MAX_SHARES);
+        }
+        // It called nothing for as long as its lease lasts.
+        assert_eq!(claims(began, LEASE_MS), Err(Unheard::Full));
+        for of in [Use::Life, Use::GiveBack, Use::Close] {
+            assert_eq!(nonces.hears(goes_on, of, 1, LEASE_MS), Ok(()));
+        }
+        // One whose lease ended and that said nothing more leaves its own.
+        let nonces = Nonces::default();
+        for who in 0..MAX_SHARES {
+            assert_eq!(nonces.hears(attempt(who, 1), Use::Life, 0, 0), Ok(()));
+        }
+        let next = attempt(MAX_SHARES, 1);
+        assert_eq!(
+            nonces.hears(next, Use::Life, 0, SHARE_MS),
+            Err(Unheard::Full)
+        );
+        assert_eq!(nonces.hears(next, Use::Life, 0, SHARE_MS + 1), Ok(()));
+        assert_eq!(held(&nonces), 1);
+        assert_eq!(nonces.0.lock().unwrap().of.len(), 1);
     }
 
     /// A body that gives one piece and then never another.

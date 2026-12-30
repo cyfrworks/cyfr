@@ -59,6 +59,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { set: done, asked: asked }
     words:
       title: Keep this fresh
       sentence: It runs under your name until you end it, whether you are here or not.
@@ -137,6 +138,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deleted: done, asked: asked }
     words:
       title: End this feed
       sentence: It runs no more, and its pages have nothing of it to read.

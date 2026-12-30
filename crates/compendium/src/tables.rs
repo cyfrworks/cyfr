@@ -32,7 +32,10 @@ arca::domain! {
         compendium_builds.sources_digest held_by sources_holder,
         compendium_builds.log_digest held_by log_holder,
     }
-    row_bytes { compendium_changes.stored_bytes }
+    row_bytes {
+        compendium_versions.stored_bytes,
+        compendium_changes.stored_bytes,
+    }
 }
 
 arca::statements! { CompendiumTables;
@@ -59,7 +62,7 @@ arca::statements! { CompendiumTables;
         FROM own_compendium_versions v WHERE v.entry = :entry ORDER BY v.version";
     // One of its versions says what an entry is: the one that runs, or the
     // last that was stored where none does.
-    ENTRIES = query "SELECT e.entry, e.origin, e.revision, a.version AS active, a.follows, v.version, v.manifest,
+    ENTRIES = query "SELECT e.entry AS entry, e.origin, a.version AS active, a.follows, v.version, v.manifest,
             v.source_scopes
         FROM own_compendium_entries e
         LEFT JOIN own_compendium_activations a ON a.entry = e.entry
@@ -67,14 +70,16 @@ arca::statements! { CompendiumTables;
         WHERE e.entry > :after AND v.version = coalesce(a.version, (SELECT w.version
             FROM own_compendium_versions w WHERE w.entry = e.entry
             ORDER BY w.stored_at DESC, w.version DESC LIMIT 1))
-        ORDER BY e.entry LIMIT :most";
+        UNION ALL SELECT s.entry AS entry, NULL, NULL, NULL, NULL, NULL, s.source_scopes FROM own_compendium_sources s
+        WHERE s.entry > :after AND NOT EXISTS (SELECT 1 FROM own_compendium_entries o WHERE o.entry = s.entry)
+        ORDER BY entry LIMIT :most";
     ENTRY = query "SELECT e.origin, e.revision FROM own_compendium_entries e WHERE e.entry = :entry";
     ADD_ENTRY = insert compendium_entries (entry, origin, revision, forked_from);
     TOUCH_ENTRY = update compendium_entries set "revision = revision + 1" where "entry = :entry";
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
         artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, scroll_files,
-        provenance, source_scopes, stored_at);
+        provenance, source_scopes, stored_bytes, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
     ACTIVATION = query "SELECT a.version, a.follows, c.changes, c.source_scopes, c.used_addresses, c.told_addresses, a.revision

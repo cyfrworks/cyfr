@@ -27,7 +27,9 @@ use prima::json::{self, Value};
 use prima::locus::host_api::{BoundaryRefusal, Callback};
 use prima::testkit::{text, vectors};
 use prima::{Catalog, HomeId, Operation, PersonId, RunId};
-use sanctum::testing::{Inline, LineAnswer, NoQuota, Parts, athanor_of, lines, people, person};
+use sanctum::testing::{
+    Inline, LineAnswer, NoQuota, Outside, Parts, athanor_of, lines, people, person,
+};
 use sanctum::{RawCall, Sanctum, unrepeatable};
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -71,7 +73,13 @@ impl Home {
         // Its builds run there too.
         let builds = locus.builds().client(id);
         let quota = Arc::new(NoQuota);
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         let me = people().seated[0];
         let shipped = Shipped::all(&seed()).unwrap();

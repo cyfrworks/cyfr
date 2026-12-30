@@ -30,6 +30,7 @@ operations:
         required: [device]
         properties:
           device: { $ref: "#/$defs/DeviceKey" }
+    comes_to: { readmitted: done }
     words:
       title: Let this device back in
       sentence: It can sign in as you again, and what it confirms counts as confirmed by you.
@@ -60,6 +61,7 @@ operations:
         required: [device]
         properties:
           device: { $ref: "#/$defs/DeviceKey" }
+    comes_to: { removed: done }
     words:
       title: Remove this device
       sentence: It is signed out here, and can confirm nothing for you until you let it back in.
@@ -100,6 +102,7 @@ operations:
         required: [device]
         properties:
           device: { $ref: "#/$defs/DeviceKey" }
+    comes_to: { admitted: done, refused: done }
     words:
       title: Answer a device that waits
       labels: { device: Device, verdict: Answer }

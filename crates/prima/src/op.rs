@@ -214,13 +214,15 @@ pub enum Fresh {
     ProgramDefinition,
     /// Letting a standing answer cover any caller.
     QuestionAlwaysAny,
+    /// Choosing a registry that was not there before.
+    RegistryChoice,
     /// Giving back what a declared restore suspended.
     RestoreReenable,
 }
 
 impl Fresh {
     /// Every row, in the order of their words.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::ChannelPairing,
         Self::CredentialEntry,
         Self::CredentialIssuance,
@@ -231,6 +233,7 @@ impl Fresh {
         Self::PlatformAdminMarking,
         Self::ProgramDefinition,
         Self::QuestionAlwaysAny,
+        Self::RegistryChoice,
         Self::RestoreReenable,
     ];
 
@@ -247,6 +250,7 @@ impl Fresh {
             Self::PlatformAdminMarking => "platform_admin_marking",
             Self::ProgramDefinition => "program_definition",
             Self::QuestionAlwaysAny => "question_always_any",
+            Self::RegistryChoice => "registry_choice",
             Self::RestoreReenable => "restore_reenable",
         }
     }
@@ -616,6 +620,60 @@ pub trait Operation: Send + Sync + 'static {
     /// The thread the arguments name, whose rows a call of a thread's scope
     /// reaches. None where they name none.
     fn thread(args: &Self::Args) -> Option<ThreadRef>;
+
+    /// What a call came to as one of its transactions changed something, where
+    /// the catalog has the same of every answer that says so. A transaction
+    /// that only asked its person first did not.
+    const IF_CHANGED: Option<CameTo> = None;
+
+    /// What `answer` says came of the call, as the catalog has it of each
+    /// answer. None for an operation whose calls leave no record.
+    fn comes_to(answer: &Self::Answer) -> Option<CameTo> {
+        let _ = answer;
+        None
+    }
+}
+
+/// What came of a call that was answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CameTo {
+    /// It did what was asked.
+    Done,
+    /// It began what goes on, or what somebody has still to finish: a person,
+    /// or whoever they were sent to.
+    Begun,
+    /// Nothing was done, and its person is asked first.
+    Asked,
+    /// Nothing was changed: there was nothing to do, or what it was to change
+    /// is another by now.
+    Nothing,
+    /// Whoever did it says that it failed. Whether anything came of it nobody
+    /// says.
+    Failed,
+}
+
+impl CameTo {
+    pub const ALL: [Self; 5] = [
+        Self::Done,
+        Self::Begun,
+        Self::Asked,
+        Self::Nothing,
+        Self::Failed,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Begun => "begun",
+            Self::Asked => "asked",
+            Self::Nothing => "nothing",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.as_str() == text)
+    }
 }
 
 /// An operation whose caller asks again under its key when an answer is

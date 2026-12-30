@@ -146,7 +146,7 @@ fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
 }
 
 /// What a guest is told of an account whose token could not be renewed.
-pub(super) fn unrenewed(why: &Refusal) -> Answer {
+fn unrenewed(why: &Refusal) -> Answer {
     if why.class == Class::SetupRequired {
         unconnected(&why.message)
     } else {

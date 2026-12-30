@@ -331,6 +331,7 @@ fn a_scope_is_reached_by_what_its_row_needs() {
             "door",
             "invitation",
             "registry.defaults",
+            "registry.offer",
             "settings"
         ]
     );
@@ -621,7 +622,7 @@ fn reads_alone(name: &str) -> bool {
 /// whether the kernel alone sends it.
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
-    let table: [(Fresh, &[(&str, bool)]); 11] = [
+    let table: [(Fresh, &[(&str, bool)]); 12] = [
         (
             Fresh::ChannelPairing,
             &[("channel.create", true), ("channel.pair", true)],
@@ -649,6 +650,10 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
             ],
         ),
         (Fresh::QuestionAlwaysAny, &[("system.broaden", true)]),
+        (
+            Fresh::RegistryChoice,
+            &[("registry.add", false), ("registry.offer", false)],
+        ),
         (Fresh::RestoreReenable, &[("system.reenable", true)]),
     ];
     assert_eq!(table.map(|(row, _)| row), Fresh::ALL);
