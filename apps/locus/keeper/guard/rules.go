@@ -168,6 +168,9 @@ const (
 // host's resolv.conf names it asks from the host's.
 const azureResolver = "168.63.129.16:53"
 
+// resolverPort is the one port of a metadata address that may be a resolver.
+const resolverPort = 53
+
 // rule is one static rule: the family's tool and its arguments.
 type rule struct {
 	family int
