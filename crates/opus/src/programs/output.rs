@@ -188,6 +188,66 @@ impl Pulls {
         Ok(())
     }
 
+    /// What is to be known of its errors is held by the time that its end is
+    /// told. Whoever stops waiting for it before finds both again.
+    async fn stops(&self, next: Next) -> Next {
+        let next = self.keeps(next);
+        let Next::Over(over) = &next else {
+            return next;
+        };
+        let errors = lock(&self.came).errors.clone();
+        if let Some((errors, at)) = errors {
+            let wrote = match errors {
+                None => Errors::Nothing,
+                Some(Reported::Kept { stderr_bytes }) => Errors::Kept(stderr_bytes),
+                Some(Reported::Scratch { stderr_tail }) => {
+                    let said = self.masks_errors(stderr_tail, over).await;
+                    said.map_or(Errors::Unshown, Errors::Said)
+                }
+            };
+            if lock(&self.came).errors.take().is_some() {
+                self.opus.held.errors.wrote(&self.live, wrote, at);
+            }
+        }
+        next
+    }
+
+    /// `tail`, the end of the errors of a process that ended as `over` says, as
+    /// it may be shown. None where nobody can say that of it.
+    async fn masks_errors(&self, tail: String, over: &Over) -> Option<String> {
+        if !self.live.is_shown {
+            return Some(tail);
+        }
+        // What is as long as it may be was cut, maybe within a credential, and
+        // no mask knows the rest of one: it begins with the next line.
+        let is_whole = tail.len() + char::MAX.len_utf8() <= STDERR_END_BYTES;
+        let from = if is_whole { 0 } else { tail.find('\n')? + 1 };
+        let raw = || {
+            let cut = (!over.is_exit()).then_some(Raw::Cut);
+            let data = Raw::Data(tail.as_bytes()[from..].to_vec());
+            Source::new(Errs(std::iter::once(data).chain(cut).collect()))
+        };
+        let mut masked = masks(self, raw).await.ok()?;
+        let mut said = Vec::new();
+        while let Some(piece) = masked.next().await {
+            said.extend(piece.ok()?);
+        }
+        let said = String::from_utf8_lossy(&said).into_owned();
+        // Masked, it may be longer than it was.
+        let past = said.chars().count().saturating_sub(STDERR_END_BYTES);
+        Some(said.chars().skip(past).collect())
+    }
+
+    /// The end is there for whoever asks again.
+    fn keeps(&self, next: Next) -> Next {
+        if let Next::Over(_) = &next {
+            let mut came = lock(&self.came);
+            came.next.clear();
+            came.next.push_front(next.clone());
+        }
+        next
+    }
+
     fn comes<T>(&self, after: u64, mut reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
         let now = self.opus.sanctum.store().now().0;
         let refused = std::mem::take(&mut reading.refused_hosts);
@@ -312,7 +372,7 @@ impl Written {
     }
 
     fn breaks(&self, over: Over) -> Line {
-        self.keeps(Next::Over(over.clone()));
+        self.pulls.keeps(Next::Over(over.clone()));
         Line::Over(over)
     }
 
@@ -320,7 +380,7 @@ impl Written {
     pub(super) async fn next(&mut self) -> Next {
         if !self.pulls.live.is_shown {
             let next = self.pulls.pull().await;
-            return self.stops(next).await;
+            return self.pulls.stops(next).await;
         }
         loop {
             if self.masked.is_none() {
@@ -331,7 +391,7 @@ impl Written {
                     stops.then(|| came.next.pop_front()).flatten()
                 };
                 if let Some(stop) = stop {
-                    return self.stops(stop).await;
+                    return self.pulls.stops(stop).await;
                 }
                 let raw = || {
                     Source::new(Unbroken {
@@ -341,7 +401,7 @@ impl Written {
                 };
                 match masks(&self.pulls, raw).await {
                     Ok(masked) => self.masked = Some(masked),
-                    Err(over) => return self.stops(Next::Over(over)).await,
+                    Err(over) => return self.pulls.stops(Next::Over(over)).await,
                 }
             }
             let Some(masked) = &mut self.masked else {
@@ -360,73 +420,12 @@ impl Written {
                     self.masked = None;
                     self.failed += 1;
                     if self.failed >= MASKS {
-                        return self.stops(Next::Over(Over::UNSHOWN)).await;
+                        return self.pulls.stops(Next::Over(Over::UNSHOWN)).await;
                     }
                     return Next::Missed(1);
                 }
             }
         }
-    }
-
-    /// What is to be known of its errors is held by the time that its end is
-    /// told. Whoever stops waiting for it before finds both again.
-    async fn stops(&self, next: Next) -> Next {
-        let next = self.keeps(next);
-        let Next::Over(over) = &next else {
-            return next;
-        };
-        let errors = lock(&self.pulls.came).errors.clone();
-        if let Some((errors, at)) = errors {
-            let wrote = match errors {
-                None => Errors::Nothing,
-                Some(Reported::Kept { stderr_bytes }) => Errors::Kept(stderr_bytes),
-                Some(Reported::Scratch { stderr_tail }) => {
-                    let said = self.masks_errors(stderr_tail, over).await;
-                    said.map_or(Errors::Unshown, Errors::Said)
-                }
-            };
-            let Pulls { opus, live, .. } = &*self.pulls;
-            if lock(&self.pulls.came).errors.take().is_some() {
-                opus.held.errors.wrote(live, wrote, at);
-            }
-        }
-        next
-    }
-
-    /// `tail`, the end of the errors of a process that ended as `over` says, as
-    /// it may be shown. None where nobody can say that of it.
-    async fn masks_errors(&self, tail: String, over: &Over) -> Option<String> {
-        if !self.pulls.live.is_shown {
-            return Some(tail);
-        }
-        // What is as long as it may be was cut, maybe within a credential, and
-        // no mask knows the rest of one: it begins with the next line.
-        let is_whole = tail.len() + char::MAX.len_utf8() <= STDERR_END_BYTES;
-        let from = if is_whole { 0 } else { tail.find('\n')? + 1 };
-        let raw = || {
-            let cut = (!over.is_exit()).then_some(Raw::Cut);
-            let data = Raw::Data(tail.as_bytes()[from..].to_vec());
-            Source::new(Errs(std::iter::once(data).chain(cut).collect()))
-        };
-        let mut masked = masks(&self.pulls, raw).await.ok()?;
-        let mut said = Vec::new();
-        while let Some(piece) = masked.next().await {
-            said.extend(piece.ok()?);
-        }
-        let said = String::from_utf8_lossy(&said).into_owned();
-        // Masked, it may be longer than it was.
-        let past = said.chars().count().saturating_sub(STDERR_END_BYTES);
-        Some(said.chars().skip(past).collect())
-    }
-
-    /// The end is there for whoever asks again.
-    fn keeps(&self, next: Next) -> Next {
-        if let Next::Over(_) = &next {
-            let mut came = lock(&self.pulls.came);
-            came.next.clear();
-            came.next.push_front(next.clone());
-        }
-        next
     }
 }
 
