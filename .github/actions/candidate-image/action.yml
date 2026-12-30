@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# Set out an image of the release that release.yml is making, for a job of
+# suites.yml that proves it: the one a job of the same run built and pushed for
+# this runner's architecture, and scanned and started, by the digest it handed on
+# in the artifact digest-<image>-<architecture>. The merge reads that same
+# artifact, so what is proved is what is published. The caller checks the
+# repository out first.
+name: An image of the release that is being made
+description: Pull an image this run of release.yml pushed, by its digest, under the tag its proofs know it by
+inputs:
+  image:
+    description: "'cyfr', 'cyfr-enterprise' or 'cyfr-locus'"
+    required: true
+  tag:
+    description: The local tag it is given
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Fetch the digest
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: digest-${{ inputs.image }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+        path: ${{ runner.temp }}/digest-${{ inputs.image }}
+    - name: Pull the image by it
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+        TAG: ${{ inputs.tag }}
+      run: scripts/ci/candidate-image.sh "ghcr.io/cyfrworks/$IMAGE" "$(cat "$RUNNER_TEMP/digest-$IMAGE/$ARCH")" "$TAG"

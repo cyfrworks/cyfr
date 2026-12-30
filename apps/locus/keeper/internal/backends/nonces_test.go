@@ -23,6 +23,54 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
+func TestWithdrawingANonceReleasesItsExpiryRecord(t *testing.T) {
+	cache := newNonces()
+	const now = int64(1_789_305_250_000)
+	owner := lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: 1}
+	admit := func(at int64, name string, ts int64) (*nonceRec, string) {
+		t.Helper()
+		_, record, code := cache.admit(at, func(int64) (lb.Invoke, string) {
+			return lb.Invoke{Owner: owner, Nonce: name, Ts: uint64(ts)}, ""
+		})
+		return record, code
+	}
+	claim := func(at int64, name string, ts int64) *nonceRec {
+		t.Helper()
+		record, code := admit(at, name, ts)
+		if code != "" {
+			t.Fatalf("claim %q answered %q", name, code)
+		}
+		return record
+	}
+
+	first := claim(now, "first", now)
+	withdrawn := claim(now, "withdrawn", now+1)
+	claim(now, "last", now+2)
+	cache.withdraw(withdrawn)
+	if got := cache.ends.Len(); got != 2 {
+		t.Fatalf("expiry queue holds %d records for two live claims", got)
+	}
+
+	claim(now, "withdrawn", now+3)
+	cache.withdraw(withdrawn)
+	if _, code := admit(now, "withdrawn", now); code != "replay" {
+		t.Fatalf("a stale withdrawal allowed a second claim, answered %q", code)
+	}
+
+	later := now + lb.NonceWindowMs + 1
+	claim(later, "first", later)
+	cache.withdraw(first)
+	if _, code := admit(later, "first", later); code != "replay" {
+		t.Fatalf("withdrawal after expiry affected a newer claim, answered %q", code)
+	}
+	if _, code := admit(later, "last", later); code != "replay" {
+		t.Fatalf("another live claim answered %q", code)
+	}
+	if got := cache.ends.Len(); got != 3 {
+		t.Fatalf("expiry queue holds %d records for three live claims", got)
+	}
+}
+
 // edgeClock is a clock at a fixed instant that, once stepping, moves one
 // millisecond on at each reading: a request whose readings straddle a
 // millisecond's end, as readings of the machine's clock may.
@@ -60,13 +108,13 @@ func TestAReplayAtTheWindowsLastMillisecondIsReplayWhateverTheClockReads(t *test
 			homes := newTestHomes()
 			homes.knows(vectorHome, v.KeyHex)
 			svc := New(ctx, Options{Keys: homes.keys(), Boot: boot, Keeper: newScriptKeeper(t, nil, nil, nil, 0), Clock: clock,
-				Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
+				Count: count.New(int64(*locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
 			srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
-			go func() { _ = srv.Serve(ln) }()
+			go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 			defer srv.Close()
 			c := &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + ln.Addr().String(), G: 3, Boot: boot, Now: func() int64 { return ts }}
 			o := c.Owner("ath_a", "mcp_a", 1)

@@ -75,8 +75,8 @@ pub struct Card {
 const REQUIRED: [&str; 7] = [
     "card", "revision", "kind", "state", "title", "facts", "verdicts",
 ];
-const OPTIONAL: [&str; 7] = [
-    "sentence", "deadline", "verdict", "signing", "link", "line", "payload",
+const OPTIONAL: [&str; 8] = [
+    "sentence", "deadline", "asked_at", "verdict", "signing", "link", "line", "payload",
 ];
 
 const LINES: [&str; 8] = [
@@ -122,6 +122,7 @@ impl Card {
         })?;
         fields.may("sentence", |it| at_most(it, 400))?;
         fields.may("deadline", Value::as_integer)?;
+        fields.may("asked_at", Value::as_integer)?;
         fields.may("link", some(512))?;
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
         fields.may("payload", some(4_096))?;

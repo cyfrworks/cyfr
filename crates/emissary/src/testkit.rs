@@ -61,6 +61,7 @@ impl ScriptedRoster {
             recorded: true,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "",
             args_schema: None,
             title: "Act",
@@ -140,24 +141,26 @@ impl Drop for Folder {
 }
 
 /// A build of Prism's as `web/prism/build.mjs` leaves one, with a word or two
-/// where each file's own would be.
+/// where each file's own would be. One of them, `stage.js`, is longer than
+/// what a connection holds of an answer that nobody reads.
 pub fn prism() -> Folder {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let nth = MADE.fetch_add(1, Ordering::Relaxed);
     let name = format!("cyfr-prism-{}-{nth}", std::process::id());
     let folder = Folder(std::env::temp_dir().join(name));
-    let app = "_app/a1b2c3d4e5f60718";
+    let app = "_app/d5f8d387d67793f9";
+    let stage = "0;".repeat(512 * 1024);
     let files = [
         (
             "manifest.json".to_owned(),
             r#"{
               "kernel": {
                 "document": "index.html", "account_directory": "{{account_directory}}",
-                "script": "_k/0123456789abcdef.js", "gzip_bytes": 1
+                "script": "_k/404fabe7b6d099cf.js", "gzip_bytes": 1
               },
               "app": {
-                "hash": "a1b2c3d4e5f60718", "root": "_app/a1b2c3d4e5f60718/",
-                "files": ["app.css", "app.js", "index.html", "inventory.json"]
+                "hash": "d5f8d387d67793f9", "root": "_app/d5f8d387d67793f9/",
+                "files": ["app.css", "app.js", "index.html", "inventory.json", "nunito.woff2", "stage.js"]
               }
             }"#,
         ),
@@ -167,11 +170,13 @@ pub fn prism() -> Folder {
 <html lang="en" data-account-directory="{{account_directory}}"><head></head><body></body></html>
 "#,
         ),
-        ("_k/0123456789abcdef.js".to_owned(), "\"the kernel\";"),
+        ("_k/404fabe7b6d099cf.js".to_owned(), "\"the kernel\";"),
         (format!("{app}/app.css"), "p{}"),
         (format!("{app}/app.js"), "\"the application\";"),
         (format!("{app}/index.html"), "<!doctype html><p>"),
         (format!("{app}/inventory.json"), "{}"),
+        (format!("{app}/nunito.woff2"), "wOF2 fixture"),
+        (format!("{app}/stage.js"), &stage),
     ];
     for (name, text) in files {
         let path = folder.0.join(name);

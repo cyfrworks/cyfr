@@ -46,9 +46,15 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "sanctum.standing.changed",
-        &["aqua.standing", "opus.standing", "opus.trigger"],
+        &[
+            "aqua.next",
+            "aqua.standing",
+            "opus.standing",
+            "opus.trigger",
+        ],
     ),
     ("sanctum.seat.changed", &["aqua.seat", "opus.offer"]),
+    ("sanctum.person.resumed", &["aqua.next"]),
     ("sanctum.authority.reduced", &["sanctum.witness"]),
     ("sanctum.card.settled", &["aqua.card", "opus.card"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
@@ -64,7 +70,6 @@ const HEARD: &[(&str, &[&str])] = &[
             "aqua.memory",
             "aqua.memory.publish",
             "aqua.work",
-            "opus.feed",
             "sanctum.run",
         ],
     ),
@@ -78,7 +83,12 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "aqua.turn.ended",
-        &["aqua.memory", "aqua.memory.publish", "sanctum.run"],
+        &[
+            "aqua.memory",
+            "aqua.memory.publish",
+            "aqua.next",
+            "sanctum.run",
+        ],
     ),
 ];
 
@@ -235,13 +245,18 @@ fn a_home_opens_with_every_domain_and_hears_of_ends_by_their_owners_names() {
 }
 
 #[test]
-fn how_far_a_bot_was_read_and_a_chat_was_told_is_the_homes_own_to_keep() {
+fn how_far_a_bot_was_read_and_what_a_chat_was_told_is_the_homes_own_to_keep() {
     let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
     let held: Vec<_> = tables
         .filter(|table| table.name.starts_with("emissary_"))
         .map(|table| (table.name, table.scope))
         .collect();
-    let expected = ["emissary_bot_cursors", "emissary_bridge_cursors"];
+    let expected = [
+        "emissary_bot_cursors",
+        "emissary_bridge_cursors",
+        "emissary_bridge_owed",
+        "emissary_bridge_sent",
+    ];
     assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
 }
 
@@ -316,6 +331,7 @@ fn stop(end: &str) -> Option<Stop> {
         "listener_taken" => Stop::Unavailable(because()),
         "claim_lost" => OpenError::Elsewhere.into(),
         "claim_unknown" => OpenError::Unreached.into(),
+        "claim_too_large" => OpenError::ClaimTooLarge.into(),
         "unshipped" => arca::LeaseLost::Unshipped.into(),
         "unclaimed" => OpenError::Unclaimed.into(),
         "behind" => OpenError::Behind.into(),
@@ -362,6 +378,33 @@ fn stop(end: &str) -> Option<Stop> {
     })
 }
 
+/// A file that is older than what is known of the home says so in the words that a hosting node goes
+/// by, whichever of the two it lacks: an opening, or that somebody's rights were taken away.
+#[test]
+fn an_old_file_is_told_of_in_the_words_that_are_pinned() {
+    let vectors = own_vectors("host_control");
+    let ends = vectors.cases("ends");
+    let says = |why: &str| {
+        let end = ends.iter().find(|end| end["why"] == why).unwrap();
+        text(&end["says"]).to_owned()
+    };
+    let mark = |generation, authority_rev| Mark {
+        authority_rev,
+        ..Mark::of(prima::Generation::new(generation).unwrap())
+    };
+    for (row, floor) in [
+        (None, mark(2, 0)),
+        (Some(mark(1, 0)), mark(2, 0)),
+        (Some(mark(2, 0)), mark(2, 1)),
+    ] {
+        let stop: Stop = OpenError::RolledBack { row, floor }.into();
+        assert_eq!(stop.code(), 78);
+        assert!(stop.to_string().ends_with(&says("rolled_back")), "{stop}");
+    }
+    let stop: Stop = OpenError::Behind.into();
+    assert!(stop.to_string().contains(&says("behind")), "{stop}");
+}
+
 #[test]
 fn whoever_starts_it_is_told_whether_to_again() {
     let vectors = own_vectors("host_control");
@@ -371,7 +414,13 @@ fn whoever_starts_it_is_told_whether_to_again() {
         let (why, code) = (text(&end["why"]), integer(&end["code"]));
         codes.insert(code);
         match stop(why) {
-            Some(stop) => assert_eq!(u64::from(stop.code()), code, "{why}"),
+            Some(stop) => {
+                assert_eq!(u64::from(stop.code()), code, "{why}");
+                // What somebody goes by is said in these words.
+                if let Some(says) = end.get("says") {
+                    assert!(stop.to_string().contains(text(says)), "{why}: {stop}");
+                }
+            }
             None => clean.push((why, code)),
         }
     }
@@ -648,10 +697,14 @@ async fn a_home_opens_though_everybody_in_it_is_full() {
     assert_eq!(held.map(|of| rows(&folder, of)), [versions, 4, 0, 0]);
 }
 
-/// What the athanor that stores the most stores in the home in `folder`.
+/// What the athanor that stores the most stores in the home in `folder`: its
+/// blobs, and what the rows of its entries keep beside them.
 fn stored(folder: &Folder) -> u64 {
-    let sql = "SELECT max(stored) FROM (SELECT sum(size) AS stored FROM blobs \
-               WHERE state = 'live' GROUP BY charged_to)";
+    let sql = "SELECT max(stored) FROM (SELECT sum(bytes) AS stored FROM ( \
+               SELECT charged_to AS payer, size AS bytes FROM blobs WHERE state = 'live' \
+               UNION ALL SELECT athanor_id, stored_bytes FROM compendium_versions \
+               UNION ALL SELECT athanor_id, stored_bytes FROM compendium_changes \
+               ) GROUP BY payer)";
     let read = arca::testkit::read_by_hand(&folder.0, sql);
     read[0][0].1.parse().unwrap()
 }
@@ -671,7 +724,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
     use std::sync::Arc;
 
     use compendium::testkit::{FakeBuilds, fill};
-    use sanctum::testing::{NoQuota, Parts};
+    use sanctum::testing::{NoQuota, Outside, Parts};
 
     let domains = DOMAINS.iter().map(|domain| match domain.prefix {
         "aqua_" => aqua::testkit::older(),
@@ -683,8 +736,13 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
     let store = opening.store.clone();
     let sanctum = Foundation::new(opening.store, opening.cap).open(Parts::default().ports());
     let builds = Arc::new(FakeBuilds::default());
-    let compendium =
-        compendium::Compendium::new(Arc::new(sanctum), builds, Arc::new(NoQuota), Vec::new());
+    let compendium = compendium::Compendium::new(
+        Arc::new(sanctum),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        Vec::new(),
+    );
     let compendium = Arc::new(compendium);
     let mut reagents = compendium::Shipped::all(shipped).unwrap();
     reagents.retain(|it| it.entry().kind == prima::entry::EntryKind::Reagent);
@@ -694,7 +752,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 
     let [mine, _] = both;
     let blobs = store.blobs(Arc::new(NoQuota));
-    let root = shipped.join("entries/local/s/cyfr/1.0.0");
+    let root = shipped.join("entries/local/s/cyfr/1.1.0");
     let (mut folders, mut kept) = (vec![root.join("skills")], 0);
     while let Some(within) = folders.pop() {
         for item in std::fs::read_dir(within).unwrap() {
@@ -721,9 +779,13 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
     assert!(kept > 50, "{kept}");
     let told = store.write(arca::Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, mine));
-        let ada = json!({ "name": "ada", "text": "You count twice." });
-        aqua::Crew::set(&rows, &serde_json::from_value(ada).unwrap())?;
-        aqua::testkit::changes_rules(&rows, "Be kind.")
+        let ada = json!({ "name": "ada", "seen": 0, "text": "You count twice." });
+        let seen = aqua::Crew::inspect(&rows, "rules")?.revision;
+        let rules = json!({ "name": "rules", "seen": seen, "text": "Be kind." });
+        for args in [ada, rules] {
+            aqua::Crew::set(&rows, &serde_json::from_value(args).unwrap(), |_| Ok(None))?;
+        }
+        Ok::<_, prima::Refusal>(())
     });
     told.await.unwrap();
     drop((compendium, blobs, store));
@@ -734,7 +796,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 /// How often the scroll that ships is in use in the home in `folder`, and
 /// whether `mine` is told all that it was, and this release's soul.
 fn has_scroll_and_is_told(folder: &Folder, mine: prima::AthanorId) -> (usize, bool) {
-    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.0.0'";
+    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.1.0'";
     let told = [
         "name = 'ada' AND text = 'You count twice.'",
         "name = 'rules' AND text = 'Be kind.'",

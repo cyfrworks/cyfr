@@ -348,12 +348,3 @@ func TestABodyHasNothingAfterIt(t *testing.T) {
 		}
 	}
 }
-
-// The keeper starts a virtual machine by this program, whose name its process has.
-func TestAVirtualMachineIsCalledAsTheKeeperStartsIt(t *testing.T) {
-	text, err := os.ReadFile("../../../apps/locus/keeper/internal/vm/wire.go")
-	must(t, err)
-	if !strings.Contains(string(text), `Firecracker = "/usr/lib/cyfr/guest/`+monitor+`"`) {
-		t.Errorf("it is not called %s any more", monitor)
-	}
-}

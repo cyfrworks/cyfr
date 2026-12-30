@@ -104,7 +104,7 @@ impl<T: Send + 'static> There<T> {
 }
 
 /// Renews the lease for as long as it can be, and answers that it cannot.
-async fn renews(lease: &mut LeaseKeeper) -> Stop {
+pub(crate) async fn renews(lease: &mut LeaseKeeper) -> Stop {
     loop {
         if let Err(lost) = lease.renew().await {
             return lost.into();
@@ -242,7 +242,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
             return unopened.map(drop);
         }
     };
-    view.opens(home.link(), home.notices());
+    view.opens(home.link(), home.notices(), home.given_up());
     status.say(Line::Ready { activation });
 
     let ended = tokio::select! {

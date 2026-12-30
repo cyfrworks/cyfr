@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,9 +47,24 @@ type Machine struct {
 	Device, Proc string
 }
 
+// What a Locus has run is in groups of its own (contracts/vectors/locus_groups.json), each
+// after the one that the Locus was given.
+var (
+	// isKeepers is the one that the Locus's keeper is in for as long as that runs, as root.
+	isKeepers = regexp.MustCompile(`^(.*)/service/keeper$`)
+	// isMachines is the one of a virtual machine, one for each, by its role and its user. The keeper
+	// puts nothing else there, and nobody but root makes such a group or goes into one.
+	isMachines = regexp.MustCompile(`^(.*)/work/(?:rest/)?([a-z][a-z0-9]{0,15})/machines/keeper-[1-9][0-9]{0,9}/bound$`)
+)
+
+// notRoles are names of the tree's own, which no role has.
+var notRoles = []string{"keeper", "machines", "rest"}
+
+// ErrNoLocus is of a machine on which no Locus is seen to run. How many virtual machines run
+// is not known then: one that is not seen may have some.
+var ErrNoLocus = errors.New("no Locus is seen to run on this machine, by whose groups its virtual machines are counted")
+
 const (
-	// monitor is what the process of each virtual machine is called.
-	monitor = "firecracker"
 	// firstNamespace is the kernel's number of the process namespace that all others
 	// are in (PROC_PID_INIT_INO).
 	firstNamespace = "pid:[4026531836]"
@@ -55,8 +73,8 @@ const (
 	manifests, machines = "manifests", "machines"
 )
 
-// Sees fails unless this process sees all that runs on the machine: one that does not
-// would find no virtual machine where there are some.
+// Sees fails unless this process sees all that runs on the machine: one that does not would
+// find no virtual machine where there are some.
 func (m *Machine) Sees() error {
 	is, err := os.Readlink(filepath.Join(m.Proc, "self/ns/pid"))
 	if err != nil {
@@ -68,6 +86,8 @@ func (m *Machine) Sees() error {
 	return nil
 }
 
+// Measure is what the machine has now. It is ErrNoLocus, and no more is known than whether it
+// has KVM, where no Locus runs.
 func (m *Machine) Measure() (is Measured, err error) {
 	total, free, err := m.memory()
 	if err != nil {
@@ -131,48 +151,110 @@ func (m *Machine) memory() (total, free int64, err error) {
 	return total, free, nil
 }
 
-// active is how many virtual machines run, whoever started them, and how much memory
-// they have by now.
+// active is how many virtual machines run that a Locus on this machine has run, and how much
+// memory they have by now.
 func (m *Machine) active() (count, bytes int64, err error) {
+	loci, err := m.loci()
+	if err == nil && len(loci) == 0 {
+		err = ErrNoLocus
+	}
+	for _, machines := range loci {
+		for _, pages := range machines {
+			count++
+			bytes += pages * int64(os.Getpagesize())
+		}
+	}
+	return count, bytes, err
+}
+
+// loci are the virtual machines of each Locus that runs: which of the groups that are such a
+// one's have a process, and how many pages of memory those have. The kernel says of each process
+// where it is to whoever sees it, and it takes no right over any. What a process calls itself,
+// and what else runs on the machine, says nothing.
+func (m *Machine) loci() (map[string]map[string]int64, error) {
 	proc, err := os.Open(m.Proc)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	defer proc.Close()
 	all, err := proc.Readdirnames(-1)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
-	gone := func(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) }
-	for _, name := range all {
-		if _, err := strconv.ParseUint(name, 10, 31); err != nil {
+	runs, loci := map[string]bool{}, map[string]map[string]int64{}
+	for _, pid := range all {
+		if _, err := strconv.ParseUint(pid, 10, 31); err != nil {
 			continue
 		}
-		called, err := os.ReadFile(filepath.Join(proc.Name(), name, "comm"))
-		if gone(err) {
+		locus, group, pages, err := m.isIn(pid)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) {
 			continue // It has ended meanwhile.
 		}
-		if err != nil {
-			return 0, 0, err
-		}
-		if strings.TrimSpace(string(called)) != monitor {
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("what the process %s is of: %w", pid, err)
+		case locus == "":
 			continue
+		case loci[locus] == nil:
+			loci[locus] = map[string]int64{}
 		}
-		has, err := os.ReadFile(filepath.Join(proc.Name(), name, "statm"))
-		if gone(err) {
-			continue
+		if group == "" {
+			runs[locus] = true
+		} else {
+			loci[locus][group] += pages
 		}
-		var size, resident int64
-		if err == nil {
-			_, err = fmt.Sscan(string(has), &size, &resident)
-		}
-		if err != nil {
-			return 0, 0, fmt.Errorf("the memory of a virtual machine: %w", err)
-		}
-		count++
-		bytes += resident * int64(os.Getpagesize())
 	}
-	return count, bytes, nil
+	maps.DeleteFunc(loci, func(locus string, _ map[string]int64) bool { return !runs[locus] })
+	return loci, nil
+}
+
+// isIn is, of the keeper of a Locus, the group that the Locus was given, and of a process of a
+// virtual machine that, the machine's own group, and how many pages of memory it has. It is
+// nothing of any other process. A Locus's is said with a slash after it, and so is never empty.
+func (m *Machine) isIn(pid string) (locus, group string, pages int64, err error) {
+	reads := func(what string) (string, error) {
+		text, err := os.ReadFile(filepath.Join(m.Proc, pid, what))
+		return string(text), err
+	}
+	text, err := reads("cgroup")
+	if err != nil {
+		return "", "", 0, err
+	}
+	in := ""
+	for line := range strings.Lines(text) {
+		// The one that every process has of the hierarchy that all are in.
+		if at, is := strings.CutPrefix(line, "0::"); is {
+			in = strings.TrimSuffix(at, "\n")
+		}
+	}
+	if of := isKeepers.FindStringSubmatch(in); of != nil {
+		// Somebody else may have a group of that name be made for what is theirs.
+		text, err := reads("status")
+		if err != nil {
+			return "", "", 0, err
+		}
+		for line := range strings.Lines(text) {
+			if ids, is := strings.CutPrefix(line, "Uid:"); is {
+				if as := strings.Fields(ids); len(as) == 4 && as[0] == "0" && as[1] == "0" {
+					return of[1] + "/", "", 0, nil
+				}
+				return "", "", 0, nil
+			}
+		}
+		return "", "", 0, errors.New("the kernel does not say whose it is")
+	}
+	of := isMachines.FindStringSubmatch(in)
+	if of == nil || slices.Contains(notRoles, of[2]) {
+		return "", "", 0, nil
+	}
+	if text, err = reads("statm"); err != nil {
+		return "", "", 0, err
+	}
+	var size int64
+	if _, err := fmt.Sscan(text, &size, &pages); err != nil {
+		return "", "", 0, fmt.Errorf("its memory: %w", err)
+	}
+	return of[1] + "/", in, pages, nil
 }
 
 // asleep is how many virtual machines are on the disk alone, and how much they have

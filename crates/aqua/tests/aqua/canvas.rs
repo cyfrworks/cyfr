@@ -14,7 +14,6 @@ use prima::task::{BoxFuture, Exit};
 use prima::{
     CardId, Catalog, Class, OpDecl, OpName, Plane, ScopeId, ScopeSet, ThreadId, ThreadRef,
 };
-use sanctum::IDEMPOTENCY_RETENTION_MS;
 use sanctum::testing::{self, Parts, athanor_of, channel, people, person};
 use serde_json::{Value, json};
 
@@ -43,6 +42,7 @@ const fn of_a_canvas(name: &'static str, effect: Effect, replay: Replay) -> OpDe
         recorded: true,
         resource: None,
         labels: &[],
+        as_written: &[],
         summary: "Draw on a thread's canvas.",
         args_schema: Some(
             r#"{"type":"object","additionalProperties":false,"required":["thread","base"],"properties":{"thread":{"type":"string","minLength":40,"maxLength":40},"base":{"type":"integer","minimum":0}}}"#,
@@ -240,7 +240,7 @@ async fn a_turn_that_ends_at_a_card_holds_it_and_one_stopped_before_it_does_not(
     let thread = workspace(&home).await;
     let standing = schedule(&home, thread, "Draw").await;
     home.tool_says(&asked_on(card()), lent());
-    fires(&home, standing, thread, 1).await;
+    fires(&home, standing, 1).await;
     let id = turn(&home, thread).await;
     home.carry().await;
     assert_eq!(home.read(me(), thread).await.pop().unwrap().1, "Waiting");
@@ -274,20 +274,13 @@ async fn a_turn_that_ends_at_a_card_holds_it_and_one_stopped_before_it_does_not(
 }
 
 /// The home is closed on a call that was made and not answered. The one that
-/// opens within the time the Gate keeps its key makes it again, under it.
-/// Later than that a drawing may be there and the key is free, so it is not
-/// made again, and the brain is told that nobody knows. Any other call goes
-/// by its declaration alone, however long that was ago.
+/// opens makes it again under its key, and says since when it may have been
+/// made: the Gate lets it in no more once it keeps that key no longer.
 #[tokio::test]
-async fn a_drawing_a_home_was_closed_on_is_made_again_while_its_key_is_kept_and_never_after() {
+async fn a_call_a_home_was_closed_on_is_made_again_as_the_call_it_was() {
     let drawing = ("canvas-apply", r#"{"base":3}"#);
     let note = ("note-add", r#"{"body":"Milk"}"#);
-    for ((tool, args), away, again) in [
-        (drawing, 0, true),
-        (drawing, IDEMPOTENCY_RETENTION_MS - 1, true),
-        (drawing, IDEMPOTENCY_RETENTION_MS, false),
-        (note, IDEMPOTENCY_RETENTION_MS, true),
-    ] {
+    for ((tool, args), away) in [(drawing, 0), (drawing, 1), (note, 1)] {
         let script = Scripted::default()
             .then(ended(&calls(tool, args)))
             .then(ended(&says("Done.")));
@@ -313,10 +306,11 @@ async fn a_drawing_a_home_was_closed_on_is_made_again_while_its_key_is_kept_and_
         home.tool_says(&applied(), ScopeSet::new());
         home.carry().await;
         let made = home.calls_made();
-        assert_eq!(made.len(), if again { 2 } else { 1 }, "{tool} {away}");
+        assert_eq!(made.len(), 2, "{tool} {away}");
         assert!(made.iter().all(|it| *it == made[0]), "{made:?}");
+        assert!(made[0].first_at.is_some());
         let told = told_last(&home).to_string();
-        assert_eq!(told.contains("not known whether this happened"), !again);
+        assert!(!told.contains("not known whether this happened"), "{told}");
         assert_eq!(aqua_ended(&home, id).await.as_deref(), Some("answered"));
     }
 }

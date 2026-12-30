@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY,
-    CONTENT_TYPE, HeaderName, HeaderValue, REFERRER_POLICY, SEC_WEBSOCKET_ACCEPT, SET_COOKIE,
-    STRICT_TRANSPORT_SECURITY, UPGRADE, X_CONTENT_TYPE_OPTIONS,
+    CONTENT_TYPE, HeaderName, HeaderValue, REFERRER_POLICY, RETRY_AFTER, SEC_WEBSOCKET_ACCEPT,
+    SET_COOKIE, STRICT_TRANSPORT_SECURITY, UPGRADE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{HeaderMap, Request, Response, StatusCode};
 use opus::Received;
@@ -30,10 +30,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::timeout;
 
-use crate::asking::Asking;
+use crate::asking::{Asking, Holder};
 use crate::chat::Gateway;
-use crate::io::{self, Arriving, Io, Unread, Whole};
+use crate::io::{self, Arriving, Io, Taking, Unread, Whole};
 use crate::link::Through;
+use crate::places::{Held, Stranger};
 use crate::routes::{self, Admission, Door, Found, Route, Verb};
 use crate::site::{self, ANOTHER_HOST, ANOTHER_ORIGIN, Reached};
 use crate::{AsyncConn, Home, auth, device, kernel, link, socket};
@@ -42,7 +43,10 @@ use crate::{AsyncConn, Home, auth, device, kernel, link, socket};
 /// platform posts spans (`emissary.md` §4.11).
 const MAX_CALL_BYTES: usize = 1024 * 1024;
 /// How long a body may take to come.
-const BODY_WITHIN: Duration = Duration::from_secs(30);
+pub(crate) const BODY_WITHIN: Duration = Duration::from_secs(30);
+/// The same of a call that may only take authority away, where its caller has
+/// all the ordinary places they may: it has one of the few beside those.
+const TAKES_AWAY_WITHIN: Duration = Duration::from_secs(3);
 
 pub(crate) type Answer = Response<Whole>;
 
@@ -90,6 +94,7 @@ pub(crate) const fn surface(class: Class, reason: &'static str, message: &'stati
 
 const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 const OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
+const LINK_CONNECTIONS: HeaderName = HeaderName::from_static(prima::link::CONNECTIONS_HEADER);
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const CONFIRMATION: HeaderName = HeaderName::from_static("cyfr-confirmation");
 
@@ -183,7 +188,7 @@ fn refused(why: &GateRejection) -> Answer {
 pub(crate) async fn body_of(
     request: Request<Arriving>,
     named: &str,
-    most: usize,
+    (most, within): (usize, Duration),
 ) -> Result<Vec<u8>, Refusal> {
     // A form some other page posts can say any other type than this.
     let typed = site::only(request.headers(), &CONTENT_TYPE).ok().flatten();
@@ -191,17 +196,20 @@ pub(crate) async fn body_of(
     if !typed.is_some_and(|typed| typed.eq_ignore_ascii_case(named)) {
         return Err(NOT_JSON);
     }
-    whole(request, most).await
+    whole(request, (most, within)).await
 }
 
 /// The whole of `request`'s body, as JSON text.
 pub(crate) async fn body(request: Request<Arriving>, most: usize) -> Result<Vec<u8>, Refusal> {
-    body_of(request, JSON, most).await
+    body_of(request, JSON, (most, BODY_WITHIN)).await
 }
 
 /// The whole of `request`'s body, whatever it says it is.
-async fn whole(request: Request<Arriving>, most: usize) -> Result<Vec<u8>, Refusal> {
-    match timeout(BODY_WITHIN, io::read(request.into_body(), most)).await {
+async fn whole(
+    request: Request<Arriving>,
+    (most, within): (usize, Duration),
+) -> Result<Vec<u8>, Refusal> {
+    match timeout(within, io::read(request.into_body(), most)).await {
         Ok(Ok(body)) => Ok(body),
         Ok(Err(Unread::TooLarge)) => Err(TOO_LARGE),
         Ok(Err(Unread::Cut)) => Err(NOT_JSON),
@@ -228,6 +236,12 @@ pub(crate) struct Arrived {
 impl Arrived {
     pub(crate) fn peer(&self) -> Option<PeerKey> {
         self.through.map(|through| through.peer)
+    }
+
+    /// The place it has for as long as it has proven nothing. There are only
+    /// so many, for one client and for all of them.
+    fn stranger(&self, home: &Home) -> Result<Stranger, Refusal> {
+        home.strangers.one(self.ingress, self.client)
     }
 
     /// Takes a socket this request becomes into account, for one that came
@@ -270,13 +284,23 @@ pub(crate) async fn request<C: AsyncConn>(
     let keeps_to_tls = reached.as_ref().is_some_and(Reached::keeps_to_tls);
     let (request, left) = io::arriving(request);
     let answered = route::<C>((home, chat), (ingress, peer), (found, reached), request).await;
-    let mut answered = answered.unwrap_or_else(|why| refused(&why));
+    let mut answered = answered.unwrap_or_else(|why| {
+        let mut answer = refused(&why);
+        // A place may be free at any moment. What is counted by the minute is
+        // taken again in the next.
+        if why.class() == Class::RateLimited && *why.refusal() != kernel::BUSY {
+            let after = sanctum::retry_after_s(home.sanctum.store().now());
+            let after = HeaderValue::from(after);
+            answer.headers_mut().insert(RETRY_AFTER, after);
+        }
+        answer
+    });
     if keeps_to_tls {
         answered = with(answered, STRICT_TRANSPORT_SECURITY, KEEPS_TO_TLS);
     }
     home.counts
         .count(admitted, answered.status(), began.elapsed());
-    left.comes().await;
+    left.comes(|| home.strangers.lets_go(ingress)).await;
     Ok(answered)
 }
 
@@ -330,18 +354,48 @@ async fn route<C: AsyncConn>(
         Admission::Door(Door::Call) => {
             let asking = Asking::of(arrived, &reached, headers)?;
             let caller = asking.caller(&home.sanctum).await?;
-            return call(home, &asking, &caller, &rest, request).await;
+            let name = rest.first().and_then(|name| OpName::parse(name));
+            let name = name.ok_or(kernel::NOT_OFFERED)?;
+            // Its body has yet to come, and its answer to be taken.
+            let (place, takes_away) = match Holder::of(&caller) {
+                None => {
+                    let stranger: Held = Box::new(arrived.stranger(home)?);
+                    (stranger, false)
+                }
+                Some(holder) => match home.holders.call(&holder) {
+                    Some(place) => (place, false),
+                    None if home.may_take_away(&name) => {
+                        let beside = home.holders.takes_away(&holder);
+                        (beside.ok_or(kernel::BUSY)?, true)
+                    }
+                    None => return Err(kernel::BUSY.into()),
+                },
+            };
+            let answered = call(home, &asking, &caller, (name, takes_away), request).await?;
+            return Ok(answered.map(|body| body.keeping(Some(place))));
         }
         Admission::Door(Door::Sync) => {
             let asking = Asking::of(arrived, &reached, headers)?;
-            let tracked = arrived.tracked(home)?;
+            let (stranger, tracked) = (arrived.stranger(home)?, arrived.tracked(home)?);
             return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
-                kernel::carry(home, socket, early, asking, tracked)
+                kernel::carry(home, socket, early, (asking, stranger), tracked)
             });
         }
     };
     let origin = held_to(route, &reached, headers)?;
-    match (entry, route.verb) {
+    // Until its body has come, its answer is taken or its socket has said
+    // whose it is.
+    let stranger = match entry {
+        // Each is answered by its head alone, which is where the link service
+        // proves itself.
+        AdmissionEntry::Health | AdmissionEntry::Telemetry | AdmissionEntry::LinkAdmit => None,
+        // A page has a place for the files it is long in taking, and for none
+        // it begins with: refused one of those, it could not say so.
+        AdmissionEntry::ShellAssets => shell_stranger(home, arrived, &rest)?,
+        AdmissionEntry::OAuthCallback if route.verb == Verb::Get => None,
+        _ => Some(arrived.stranger(home)?),
+    };
+    let answered = match (entry, route.verb) {
         (AdmissionEntry::ShellAssets, _) => shell(home, &reached, request.uri().path(), &rest),
         // The page that posts what its address carried, the same for all.
         (AdmissionEntry::OAuthCallback, Verb::Get) => {
@@ -367,15 +421,21 @@ async fn route<C: AsyncConn>(
                 peer: arrived.peer(),
                 tracked: arrived.tracked(home)?,
                 joining: through.is_some_and(|through| through.joining),
+                place: stranger.map(|stranger| Box::new(stranger) as Held),
             };
-            upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
+            return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
                 device::carry(home, socket, early, at)
-            })
+            });
         }
         (AdmissionEntry::LinkAdmit, _) => {
             let agreed = link::agreed(home, headers)?;
             let agreed = Some((agreed, prima::link::PROTOCOL));
-            upgraded::<C, _, _>(home, request, agreed, link::carry)
+            let mut opened = upgraded::<C, _, _>(home, request, agreed, link::carry)?;
+            // The service passes on no more of its peers' than leaves a
+            // place for this channel.
+            let taken = HeaderValue::from(home.site.of_a_peer);
+            opened.headers_mut().insert(LINK_CONNECTIONS, taken);
+            Ok(opened)
         }
         (AdmissionEntry::WebhookSignature, _) => hook(home, arrived, &rest, request).await,
         (AdmissionEntry::ChatSignature, Verb::Get) => {
@@ -386,9 +446,9 @@ async fn route<C: AsyncConn>(
             Ok(with(echoed, CACHE_CONTROL, "no-store"))
         }
         (AdmissionEntry::ChatSignature, Verb::Post) => {
-            home.sanctum.delivered_from(arrived.client).await?;
+            home.sanctum.delivered_from(arrived.client)?;
             let given = chat.is_signed(&rest, headers)?;
-            let body = whole(request, MAX_CALL_BYTES).await?;
+            let body = whole(request, (MAX_CALL_BYTES, BODY_WITHIN)).await?;
             chat.is_posted(&rest, &given, body).await?;
             Ok(said(&Nothing {}))
         }
@@ -396,7 +456,8 @@ async fn route<C: AsyncConn>(
         (AdmissionEntry::Telemetry, _) => Ok(json(StatusCode::OK, home.counts.said(home))),
         // It has no route (`routes::tests`).
         (AdmissionEntry::ChannelPairing, _) => Err(NO_ROUTE.into()),
-    }
+    };
+    answered.map(|answer| answer.map(|body| body.keeping(stranger)))
 }
 
 /// Holds a request to what its route's entry says of where it was made
@@ -451,13 +512,13 @@ async fn hook(
     rest: &[&str],
     request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
-    home.sanctum.delivered_from(arrived.client).await?;
+    home.sanctum.delivered_from(arrived.client)?;
     let slug = rest.first().copied().unwrap_or_default().to_owned();
     let read = |(name, value): (&HeaderName, &HeaderValue)| {
         Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
     };
     let headers: Vec<_> = request.headers().iter().filter_map(read).collect();
-    let body = whole(request, MAX_CALL_BYTES).await?;
+    let body = whole(request, (MAX_CALL_BYTES, BODY_WITHIN)).await?;
     if std::str::from_utf8(&body).is_err() {
         return Err(NOT_TEXT.into());
     }
@@ -465,6 +526,26 @@ async fn hook(
     match received {
         Received::New | Received::Already => Ok(said(&Nothing {})),
     }
+}
+
+/// The most of an answer that whatever is at the other end of a connection
+/// takes at once, whether or not anybody reads it.
+const TAKEN_AT_ONCE: usize = 64 * 1024;
+
+/// The place of whoever asks for the file of the application that `rest`
+/// names, if it is one a connection may be long in taking.
+fn shell_stranger(
+    home: &Home,
+    arrived: Arrived,
+    rest: &[&str],
+) -> Result<Option<Stranger>, Refusal> {
+    let [hash, below] = rest else {
+        return Ok(None);
+    };
+    let file = home.site.shell.as_ref();
+    let file = file.and_then(|shell| shell.app_file(hash, below));
+    let is_long = file.is_some_and(|file| file.bytes.len() > TAKEN_AT_ONCE);
+    is_long.then(|| arrived.stranger(home)).transpose()
 }
 
 /// The screen's own files: the same bytes to whoever asks.
@@ -510,16 +591,14 @@ pub(crate) fn object<'b, T: Deserialize<'b>>(body: &'b [u8]) -> Result<T, Refusa
 }
 
 /// One operation: its arguments are the body, and what goes beside them its
-/// headers.
+/// headers. One with a place that `takes_away` has to do that, and no more.
 async fn call(
     home: &Home,
     asking: &Asking,
     caller: &Caller,
-    rest: &[&str],
+    (name, takes_away): (OpName, bool),
     request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
-    let name = rest.first().and_then(|name| OpName::parse(name));
-    let name = name.ok_or(kernel::NOT_OFFERED)?;
     let beside = |header: &HeaderName| {
         let value = site::only(request.headers(), header);
         value.map(|value| value.map(str::to_owned))
@@ -536,18 +615,28 @@ async fn call(
     let confirmation = beside(&CONFIRMATION).map_err(|()| NOT_JSON)?;
     let confirmation = confirmation.map(|card| CardId::parse(&card));
     let confirmation = confirmation.transpose().map_err(|_| NOT_JSON)?;
-    let body = body(request, MAX_CALL_BYTES).await?;
+    let within = match takes_away {
+        true => TAKES_AWAY_WITHIN,
+        false => BODY_WITHIN,
+    };
+    let body = body_of(request, JSON, (MAX_CALL_BYTES, within)).await?;
     let args: Box<RawValue> = object(&body)?;
     let call = RawCall {
         idem,
         confirmation,
         ..RawCall::new(args.into())
     };
-    let signs_out = name == SessionEnd::NAME;
-    let answered = home.sanctum.gate().dispatch(caller, name, call).await?;
+    let gate = home.sanctum.gate();
+    if takes_away && !gate.only_takes_away(caller, &name, &call).await {
+        return Err(kernel::BUSY.into());
+    }
+    let ends_one = name == SessionEnd::NAME;
+    let answered = gate.dispatch(caller, name, call).await?;
     let answer = Box::<str>::from(answered.answer);
     let mut answer = json(StatusCode::OK, String::from(answer));
-    // The session is over: the page that held its cookie keeps it no more.
+    // Where it was the page's own that ended, it keeps its cookie no more.
+    let is_over = |session: &sanctum::Session| session.revoked().is_cancelled();
+    let signs_out = ends_one && caller.session().is_some_and(is_over);
     if let Some(page) = asking.page().filter(|_| signs_out) {
         answer.headers_mut().insert(SET_COOKIE, site::forgets(page));
     }
@@ -586,8 +675,9 @@ where
         let Ok(upgraded) = upgraded.await else {
             return;
         };
-        if let Ok(parts) = upgraded.downcast::<Io<C>>() {
-            carries(held, parts.io.0, parts.read_buf).await;
+        // A socket holds whoever is there to its own time.
+        if let Ok(parts) = upgraded.downcast::<Io<Taking<C>>>() {
+            carries(held, parts.io.0.connection, parts.read_buf).await;
         }
         drop(one);
     };

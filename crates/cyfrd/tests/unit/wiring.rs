@@ -54,7 +54,7 @@ async fn a_part_nothing_calls_is_kept_by_the_home() {
 #[tokio::test]
 async fn what_a_home_began_ends_with_its_scopes_though_nobody_drained_it() {
     let (home, root) = opened();
-    home.start();
+    home.start(None);
     // Each part is at work before it is told to stop.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let began = Instant::now();
@@ -148,7 +148,7 @@ async fn until_it_rests(home: &Home) {
 async fn a_home_rests_while_nothing_but_its_own_upkeep_goes_on() {
     let (home, root) = opened();
     home.settle().await.unwrap();
-    home.start();
+    home.start(None);
     until_it_rests(&home).await;
     assert_eq!(home.next_wake().await, None);
     // Its upkeep goes on, and is no work.
@@ -232,7 +232,7 @@ async fn bytes_that_nobody_holds_go_when_the_home_starts_and_now_and_then_after(
     // They stay for as long as nobody collects them.
     assert_eq!(store.collect().await, Ok(1));
     abandons(&store, "left by the last opening").await;
-    home.start();
+    home.start(None);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(store.collect().await, Ok(0));
 
@@ -252,7 +252,7 @@ async fn a_home_answers_every_name_of_the_catalog() {
     // The examples every surface is held to are the catalog, name for
     // name.
     let (operations, streams) = conformance::names();
-    assert_eq!((operations.len(), streams.len()), (119, 11));
+    assert_eq!((operations.len(), streams.len()), (142, 12));
     let catalog = home.sanctum.gate().catalog();
     let known = catalog.operations().map(|decl| decl.name.to_string());
     assert_eq!(BTreeSet::from_iter(known), operations);
@@ -280,6 +280,36 @@ async fn a_home_answers_every_name_of_the_catalog() {
     let (answered, opened) = roster.names();
     assert_eq!(BTreeSet::from_iter(answered), operations);
     assert_eq!(BTreeSet::from_iter(opened), streams);
+}
+
+/// A card shows its person each argument that the catalog gives a label, and
+/// each part of one. What is named as a secret is no card may show, and every
+/// call that carries it is refused before anybody is asked.
+#[tokio::test]
+async fn every_argument_with_a_label_is_one_that_a_card_shows() {
+    use prima::confirm::Preview;
+    use prima::json::Value;
+    let object = |members: &[(&str, Value)]| {
+        let owned = members
+            .iter()
+            .map(|(name, it)| ((*name).to_owned(), it.clone()));
+        Value::Object(owned.collect())
+    };
+    let (home, _root) = opened();
+    for decl in home.sanctum.gate().catalog().operations() {
+        // What an argument holds is one detail, by all the names on its path.
+        let named = decl.labels.iter().map(|(name, _)| name.replace('.', "_"));
+        let named: Vec<_> = named.collect();
+        let says = named.iter().map(|name| (name.as_str(), "x".into()));
+        let details: Vec<_> = says.collect();
+        let preview = object(&[
+            ("home", "https://alice.example".into()),
+            ("athanor", "alice".into()),
+            ("operation", decl.name.as_str().into()),
+            ("details", object(&details)),
+        ]);
+        assert_eq!(Preview::read(&preview).err(), None, "{}", decl.name);
+    }
 }
 
 /// One for each chat platform there is, which sends a chat's tokens where the

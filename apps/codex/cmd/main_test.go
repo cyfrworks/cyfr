@@ -10,45 +10,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
-	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/idle"
 )
 
-// bounds are the waits a person meets in seconds that the tests wait out
-// in real time: the access engine's time between two reads that must
-// agree, how long a reading's work runs on after it was told to stop, and
-// the screen's wait before it starts its watches again, how often a watch
-// shows it works and how long it has to.
-type bounds struct {
-	readsApart, workEnds, watchesAgain, checkEvery, answerWithin time.Duration
-}
-
-func (b bounds) set() {
-	access.ReadsApart, workEndsWithin, watchesAgain = b.readsApart, b.workEnds, b.watchesAgain
-	idle.CheckEvery, idle.AnswerWithin = b.checkEvery, b.answerWithin
-}
-
-// productBounds are the bounds as cyfr holds them; testBounds the short
-// ones every test waits out, each still a real wait. The screen's wait
-// before it tries again is half its own, not less: each try starts the
-// watches and the keyboard afresh, and a test that sees tries more often
-// meets the races between them more often. The bounds' own behaviour is
-// held at the product's values by the access engine's and the idle
-// watch's own tests, and by the runs of this binary that the tests of
-// real Docker Compose (requireCompose) start. TestMain sets them once,
-// before any test begins.
-var (
-	productBounds = bounds{access.ReadsApart, workEndsWithin, watchesAgain, idle.CheckEvery, idle.AnswerWithin}
-	testBounds    = bounds{50 * time.Millisecond, 500 * time.Millisecond, 500 * time.Millisecond, 400 * time.Millisecond, time.Second}
-)
+// testReadsApart is the time between two reads of the access engine's that
+// must agree, which every test waits out: shorter than cyfr's own
+// (access.ReadsApart), and still a real wait. The product's value is held by
+// the access engine's own tests, and by the runs of this binary that the tests
+// of real Docker Compose (requireCompose) start. TestMain sets it once, before
+// any test begins.
+const testReadsApart = 50 * time.Millisecond
 
 // realBounds marks a run of this test binary that a test keeping the
 // product's bounds started, so it keeps them too.
@@ -85,8 +62,7 @@ var realMachine = machine
 
 // testMachine is the machine the package's tests stand on: system, not
 // Ubuntu 26.04, its Docker answering, nothing installed or running, no
-// display manager, monitor, screen service or terminal for sudo, no port
-// of a domain's taken, and every root
+// terminal for sudo, no port of a domain's taken, and every root
 // step refused. No test depends on the host's system, its Docker or its
 // sudo.
 func testMachine(system string) machineSeams {
@@ -98,14 +74,12 @@ func testMachine(system string) machineSeams {
 		refusal:        realMachine.refusal, // asks the docker the test puts on PATH
 		dockerHere:     func(context.Context) (bool, error) { return true, nil },
 		installed:      func(string) bool { return false },
-		appRelease:     func() string { return "" },
-		appPresent:     func() bool { return false },
+		there:          func(string) bool { return false },
+		programsFolder: func() (string, error) { return testAccountFolder("Programs") },
+		configFolder:   func() (string, error) { return testAccountFolder("Settings") },
 		running:        func() bool { return false },
 		groups:         func(context.Context, string) []string { return nil },
-		displayManager: func() bool { return false },
-		monitor:        func() bool { return false },
 		portTaken:      func(int) bool { return false },
-		screenService:  func() (bool, bool, error) { return false, false, nil },
 		system:         func() string { return system },
 		passwordless:   func() bool { return false },
 		terminal:       func() bool { return false },
@@ -120,6 +94,13 @@ func testMachine(system string) machineSeams {
 	}
 }
 
+// testAccountFolder is a folder of the test's own account, the one its home
+// names now.
+func testAccountFolder(name string) (string, error) {
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, name), err
+}
+
 // TestMain runs the package's tests under a home of their own: the first run and
 // the commands that sign in save the CLI's config under ~/.cyfr, and no
 // test reads or writes the home of the person running it, nor opens its
@@ -130,31 +111,27 @@ func testMachine(system string) machineSeams {
 // this test binary: run so, it serves the call through the command tree as
 // cyfr does, and the command exits with the call's status.
 func TestMain(m *testing.M) {
+	// No test takes a lock of this computer's, nor does a cyfr that one runs.
+	access.ProjectLocks = func() string { return cmp.Or(os.Getenv("CYFR_TEST_LOCKS"), os.TempDir()) }
 	// No test opens the browser of the machine it runs on: a test that
 	// opens one stands in for both.
 	hasDisplay = func() bool { return false }
 	launchBrowser = func(string) error { return errors.New("a test launched the browser without standing in for it") }
+	// Nor does one ask GitHub which release is the newest: a test whose command
+	// does says which it is.
+	latestRelease = func(context.Context) (string, error) {
+		return "", errors.New("a test asked for the newest release without standing in for it")
+	}
 	// Nor does a test observe or change the machine it runs on: every test,
 	// and every run of this binary as cyfr, stands on testMachine unless
 	// it stands in for a machine of its own (standInMachine).
 	machine = testMachine(cmp.Or(os.Getenv(testSystem), "linux"))
-	keepStandInControls()
 	if os.Getenv(realBounds) == "" {
-		testBounds.set()
-	}
-	// Nor does a test reach a computer beyond this one, the account
-	// service's pages a setup page reads among them: such a request ends
-	// at once, as one from a computer offline does.
-	computersProxy = func(r *http.Request) (*url.URL, error) {
-		if host := r.URL.Hostname(); host == "localhost" || net.ParseIP(host).IsLoopback() {
-			return nil, nil
-		}
-		return nil, errors.New("no test of the cyfr command reaches a computer beyond this one")
+		access.ReadsApart = testReadsApart
 	}
 	// Under the race detector every program this binary begins sleeps a
 	// second at its exit (GORACE atexit_sleep_ms) for reports that come
-	// late; setup's work's stderr goes to no test, and the suite begins
-	// hundreds of them. A race found still sets the exit status.
+	// late, and the suite begins hundreds of them. A race found still sets the exit status.
 	if os.Getenv("GORACE") == "" {
 		os.Setenv("GORACE", "atexit_sleep_ms=0")
 	}
@@ -186,16 +163,11 @@ func TestMain(m *testing.M) {
 		_ = rootCmd.Execute()
 		os.Exit(2)
 	}
-	// Begun as setup's work (startWorkProcess), it is that work, never the
-	// suite again.
-	if len(os.Args) > 2 && os.Args[1] == internalCmd.Name() && os.Args[2] == setupProjectCmd.Name() {
-		os.Exit(workStandIn())
-	}
 	// Run as the cyfr process, it is the process main runs (Run), its exit
 	// status the one cyfr exits with, over a fake engine.
 	if scenario := os.Getenv(asCyfr); scenario == "real-mismatch" {
 		openEngine = func(dir string) (stackEngine, error) {
-			e, err := access.Open(dir, &tailnetDocker{node: "cyfr-1.tail1234.ts.net", id: "nBBBBBBBBBCNTRL"})
+			e, err := access.Open(dir, marked(&tailnetDocker{node: "cyfr-1.tail1234.ts.net", id: "nBBBBBBBBBCNTRL"}))
 			if err != nil {
 				return nil, err
 			}
@@ -206,7 +178,7 @@ func TestMain(m *testing.M) {
 	if scenario := os.Getenv(asCyfr); scenario == "real-state" || scenario == "real-state-kill" {
 		docker := &stateDocker{dir: os.Getenv(stateDockerDir), killAtUp: scenario == "real-state-kill"}
 		openEngine = func(dir string) (stackEngine, error) {
-			e, err := access.Open(dir, docker)
+			e, err := access.Open(dir, marked(docker))
 			if err != nil {
 				return nil, err
 			}
@@ -246,10 +218,13 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("CYFR_TEST_LOCKS", home)
+	os.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	os.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	// Nor does a test reach a CYFR of the machine's: CYFR's folder is the
 	// one in that account's folder unless a test names one of its own.
 	os.Unsetenv(folderVar)
-	// Nor does an app a test serves ask GitHub for a release by itself.
+	// Nor does a cyfr a test runs ask GitHub for a release by itself.
 	os.Setenv("CYFR_NO_UPDATE_CHECK", "1")
 	code := m.Run()
 	os.RemoveAll(home)

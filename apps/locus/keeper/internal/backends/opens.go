@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -48,7 +49,8 @@ type heldOpen struct{ _ byte } // not of size zero: each is its own
 // checks are made again with it.
 func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open, held *listener.Held) answer {
 	defer fatal("table.open")
-	heldUntil := t.clock.Now().Add(ms(lb.CloseWaitMs))
+	bound, stop := after(t.clock, ms(lb.CloseWaitMs)) // one for every time it is held
+	defer stop()
 	var queued *heldOpen
 	defer func() {
 		if queued != nil {
@@ -77,19 +79,12 @@ func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open, he
 			t.park(ctx)
 			return t.opened(ctx, step.runs, inv.Generation, m.Nonce, true)
 		case step.hold != nil:
-			left := heldUntil.Sub(t.clock.Now())
-			if left <= 0 {
-				return refuse("unavailable")
-			}
-			bound, stop := after(t.clock, left)
 			t.park(ctx)
 			select {
 			case <-step.hold:
-				stop()
 			case <-bound:
 				return refuse("unavailable")
 			case <-ctx.Done():
-				stop()
 				return answer{}
 			}
 		default:
@@ -143,7 +138,7 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.He
 		if h.athanor != own.athanor {
 			return openStep{answer: refuse(homeElsewhere)}
 		}
-		if h.overCap {
+		if h.isFull(p) {
 			return openStep{answer: refuse("home_over_cap")}
 		}
 		if h.change {
@@ -580,7 +575,7 @@ func (t *table) lineTooLong(s *session) {
 	defer fatal("table.lineTooLong")
 	t.mu.Lock()
 	sp := s.spawn
-	if s.crash == "" && s.cause == causeNone {
+	if s.crash == "" && (s.cause == causeNone || s.cause == causeStdinTimeout) {
 		s.crash = lineTooLongError
 	}
 	t.mu.Unlock()
@@ -589,13 +584,13 @@ func (t *table) lineTooLong(s *session) {
 	}
 }
 
-// exited is the process's end: its lifetime is over, and an end the
-// service did not make, of a program that did not wait, with a status other
-// than 0, a signal or a line past its bound, is a crash of its key.
+// exited ends the lifetime and counts independent failures of a program
+// that did not wait. A line already found too long remains a failure when
+// retirement follows an input timeout.
 func (t *table) exited(s *session, exit protocol.Exited) {
 	defer fatal("table.exited")
 	t.mu.Lock()
-	byService := s.cause != causeNone
+	byService := releasedExit(s.cause, exit)
 	t.mu.Unlock()
 	lastTooLong := t.bufs.end(s.out, exit, byService)
 	var fx later
@@ -610,19 +605,28 @@ func (t *table) exited(s *session, exit protocol.Exited) {
 	if s.idle != nil {
 		s.idle.Stop()
 	}
-	if s.cause != causeNone || !s.waits.IsZero() {
+	if !s.waits.IsZero() || s.cause != causeStdinTimeout && s.cause != causeNone {
 		return
 	}
 	crash := s.crash
 	if crash == "" && lastTooLong {
 		crash = lineTooLongError
 	}
-	if crash == "" && (exit.Code != nil && *exit.Code != 0 || exit.Signal != nil) {
+	if crash == "" && !byService && (exit.Code != nil && *exit.Code != 0 || exit.Signal != nil) {
 		crash = crashError(exit)
 	}
 	if crash != "" {
 		t.crashLocked(s, crash)
 	}
+}
+
+// releasedExit is whether the end is no program's own: the service had a cause
+// to end the session, or the keeper ended it, which has reasons of its own.
+// After an input timeout the program may have ended by itself as its release
+// was asked, so there too the keeper's word is what counts. The relay stays
+// open during the release, so its pipes cannot cause an earlier exit by closing.
+func releasedExit(why cause, exit protocol.Exited) bool {
+	return exit.Retired || why != causeNone && why != causeStdinTimeout
 }
 
 // crashLocked counts a crash against s's key within the window: the
@@ -803,11 +807,17 @@ func (t *table) giveWay(s *session) {
 	fx.run()
 }
 
-// write writes data to s's stdin within ctx, and answers the session's
-// state then.
+// write writes data to s's stdin within ctx. A timeout can refuse only a
+// request of which no complete frame could have reached the program.
 func (t *table) write(ctx context.Context, s *session, data []byte, held *listener.Held) answer {
 	if ended, _ := t.bufs.state(s.out); !ended {
-		_ = s.write(ctx, data, held)
+		delivered, err := s.write(ctx, data, held)
+		if errors.Is(err, keeperclient.ErrStdinClosed) && errors.Is(err, os.ErrDeadlineExceeded) {
+			if delivered {
+				return refuse("uncertain")
+			}
+			return refuse("unavailable")
+		}
 	}
 	return t.sessionStatus(s)
 }

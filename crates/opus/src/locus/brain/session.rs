@@ -22,6 +22,12 @@ use super::question::{Question, Unfit};
 use super::value::Id;
 use super::{Unread, VERSION};
 
+/// The most calls, questions and runs of its own tools that a program has
+/// open at once. A question among them is held whole, and can be as long as a
+/// line is.
+const MAX_OPEN: usize = 1_024;
+const MAX_QUESTIONS: usize = 16;
+
 /// How a driver's process ended for whoever held it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum End {
@@ -34,6 +40,8 @@ pub(crate) enum End {
     /// A line of its read, and was none the wire allows there: the two no
     /// longer agree on what was asked and what was answered.
     OutOfTurn,
+    /// Its program has more open at once than any may.
+    TooMuch,
     /// A line of its was lost before it was read.
     Dropped,
     /// It speaks an older wire than this home, so Locus is of an earlier
@@ -51,6 +59,7 @@ impl End {
             Self::Exited => "exited",
             Self::Unread(why) => why.word(),
             Self::OutOfTurn => "out_of_turn",
+            Self::TooMuch => Unread::TooLarge.word(),
             Self::Dropped => "dropped",
             Self::OldDriver => "old_driver",
             Self::NewDriver => "new_driver",
@@ -134,8 +143,8 @@ enum Program {
 /// The command the driver has not answered.
 enum Out {
     Start {
-        /// Whether it goes on with a session.
-        resumes: bool,
+        /// The session it goes on with, or none for a new one.
+        resumes: Option<Id>,
     },
     Work {
         id: Id,
@@ -152,7 +161,7 @@ enum Out {
     },
     Reply {
         id: Id,
-        question: Question,
+        question: Id,
     },
 }
 
@@ -178,6 +187,7 @@ pub(crate) struct Session {
     owed: Vec<Id>,
     later: Option<Later>,
     asks: BTreeSet<Id>,
+    /// A question stays open until its reply is taken or it is withdrawn.
     questions: BTreeMap<Id, Question>,
     /// The runs of the program's own tools that have not ended.
     own: BTreeSet<Id>,
@@ -251,16 +261,27 @@ impl Session {
         (self.out.is_none() && self.end.is_none()).then_some(&later.id)
     }
 
-    /// When the program has been silent for too long, or none while the
-    /// home owes it the next word: it waits for the answer of a call, or a
-    /// person's.
+    /// Whether the program still waits on this question.
+    pub(crate) fn question_is_open(&self, question: &Id) -> bool {
+        self.questions.contains_key(question)
+    }
+
+    /// Takes the question whose reply was refused, if it was still open.
+    pub(crate) fn take_refused_question(&mut self, question: &Id) -> bool {
+        self.questions.remove(question).is_some()
+    }
+
+    /// When the program has been silent for too long. A call waiting for
+    /// the home suspends that wait. A program question and its reply stay
+    /// on the silence clock.
     pub(crate) fn overdue_at(&self, waits: &Waits) -> Option<u64> {
         if self.end.is_some() {
             return None;
         }
         let runs = !self.own.is_empty() || !self.background.is_empty() || self.woke;
         let or_running = |else_ms| if runs { waits.running_ms } else { else_ms };
-        let is_asked = !self.asks.is_empty() || !self.questions.is_empty();
+        let question_waits =
+            !self.questions.is_empty() || matches!(self.out, Some(Out::Reply { .. }));
         let (since, wait) = match &self.program {
             // A start lasts until its work is taken, whatever is said
             // meanwhile.
@@ -270,7 +291,12 @@ impl Session {
             Program::Up { work: Some(_), .. } if self.over().is_some() => {
                 (self.heard_at, or_running(waits.rest_ms))
             }
-            Program::Up { work: Some(_), .. } if is_asked && self.out.is_none() => return None,
+            Program::Up { work: Some(_), .. } if question_waits => {
+                (self.heard_at, waits.silence_ms)
+            }
+            Program::Up { work: Some(_), .. } if !self.asks.is_empty() && self.out.is_none() => {
+                return None;
+            }
             Program::Up { work: Some(_), .. } => (self.heard_at, or_running(waits.silence_ms)),
         };
         Some(since.saturating_add(wait))
@@ -295,10 +321,7 @@ impl Session {
             (_, Out::Answer { ask, .. }) => {
                 self.asks.remove(ask);
             }
-            (_, Out::Reply { question, .. }) => {
-                self.questions.remove(&question.id);
-            }
-            (_, Out::Start { .. } | Out::Work { .. }) => {}
+            (_, Out::Start { .. } | Out::Work { .. } | Out::Reply { .. }) => {}
         }
         self.out = Some(out);
         self.heard_at = now;
@@ -323,7 +346,7 @@ impl Session {
                 | Command::Relay(_),
             ) => return Err(NotWritten::Elsewhere),
             (Program::Down, Command::Start(start)) => {
-                let resumes = start.session.is_some();
+                let resumes = start.session.clone();
                 return Ok(Out::Start { resumes });
             }
             (Program::Starting(_) | Program::Up { .. }, Command::Start(_)) => {
@@ -366,7 +389,7 @@ impl Session {
                 question.takes(&reply.outcome).map_err(NotWritten::Unfit)?;
                 Ok(Out::Reply {
                     id: reply.id.clone(),
-                    question: question.clone(),
+                    question: question.id.clone(),
                 })
             }
             Command::Start(_)
@@ -383,14 +406,11 @@ impl Session {
     /// it carried is for `left` to say.
     pub(crate) fn unsent(&mut self) {
         match self.out.take() {
-            None | Some(Out::Work { .. }) => {}
+            None | Some(Out::Work { .. } | Out::Reply { .. }) => {}
             Some(Out::Start { .. }) => self.program = Program::Down,
             Some(Out::Post { id, .. }) => self.later = Some(Later { id, rested: true }),
             Some(Out::Answer { ask, .. }) => {
                 self.asks.insert(ask);
-            }
-            Some(Out::Reply { question, .. }) => {
-                self.questions.insert(question.id.clone(), question);
             }
         }
     }
@@ -440,7 +460,10 @@ impl Session {
                 }
             }
             Some(Out::Answer { ask, .. }) => left.answer = Some(ask.clone()),
-            Some(Out::Reply { question, .. }) => left.reply = Some(question.id.clone()),
+            Some(Out::Reply { question, .. }) => {
+                left.questions.retain(|open| open != question);
+                left.reply = Some(question.clone());
+            }
         }
         left
     }
@@ -489,7 +512,12 @@ impl Session {
             // Whoever passes those on takes them before the session reads.
             | Event::Relay(_) => false,
         };
-        in_turn.then_some(()).ok_or(End::OutOfTurn)
+        if !in_turn {
+            return Err(End::OutOfTurn);
+        }
+        let open = self.asks.len() + self.questions.len() + self.own.len();
+        let is_within = open <= MAX_OPEN && self.questions.len() <= MAX_QUESTIONS;
+        is_within.then_some(()).ok_or(End::TooMuch)
     }
 
     /// A start that goes on with a session is answered with that one, and
@@ -500,7 +528,11 @@ impl Session {
         else {
             return false;
         };
-        if *resumes == started.fresh {
+        let is_asked_for = match resumes {
+            Some(session) => !started.fresh && *session == started.session,
+            None => started.fresh,
+        };
+        if !is_asked_for {
             return false;
         }
         self.program = Program::Up {
@@ -514,7 +546,7 @@ impl Session {
     }
 
     fn gone(&mut self) -> bool {
-        if !matches!(self.out, Some(Out::Start { resumes: true })) {
+        if !matches!(self.out, Some(Out::Start { resumes: Some(_) })) {
             return false;
         }
         self.program = Program::Down;
@@ -553,6 +585,10 @@ impl Session {
                     self.owed.push(id);
                 }
                 self.woke = false;
+                true
+            }
+            Some(Out::Reply { question, .. }) => {
+                self.questions.remove(&question);
                 true
             }
             out => out.is_some(),
@@ -825,6 +861,12 @@ mod tests {
         })
     }
 
+    fn of_the_work(mut line: Value) -> Value {
+        line["gen"] = json!(3);
+        line["work"] = json!("trn");
+        line
+    }
+
     /// A session, and the time it is told.
     struct Held {
         session: Session,
@@ -863,10 +905,13 @@ mod tests {
         }
 
         /// A native event of the work.
-        fn native(&mut self, mut line: Value) {
-            line["gen"] = json!(3);
-            line["work"] = json!("trn");
-            self.says(line);
+        fn native(&mut self, line: Value) {
+            self.says(of_the_work(line));
+        }
+
+        /// How such an event ends the session.
+        fn ends(&mut self, line: Value) -> End {
+            self.reads(of_the_work(line)).unwrap_err()
         }
 
         fn idles(&mut self, answered: &[&str]) {
@@ -955,6 +1000,44 @@ mod tests {
         held.says(json!({"t": "accepted", "id": "w"}));
         assert!(!held.session.woke());
         assert_eq!(held.session.over(), None);
+    }
+
+    /// What a program has open is held until it ends, so there is only so
+    /// much of it, whichever it is of.
+    #[test]
+    fn a_program_has_only_so_much_open_at_once() {
+        let runs = |at: usize, phase: &str| {
+            json!({"t": "own", "call": format!("c{at}"), "name": "Bash", "kind": "run",
+                "phase": phase})
+        };
+        let asks = |at: usize| json!({"t": "ask", "ask": format!("k{at}"), "name": "files", "arguments": {}});
+        let questions = |at: usize| {
+            let mut form = form();
+            form["question"] = format!("q{at}").into();
+            form
+        };
+        // What is ended is open no more, however much there was of it.
+        let mut held = Held::at_work();
+        held.posts("p");
+        for at in 0..2 * MAX_OPEN {
+            held.native(runs(at, "start"));
+            held.native(runs(at, "end"));
+        }
+        for at in 0..MAX_OPEN {
+            held.native(runs(at, "start"));
+        }
+        assert_eq!(held.ends(asks(0)), End::TooMuch);
+
+        let mut held = Held::at_work();
+        held.posts("p");
+        (0..MAX_OPEN).for_each(|at| held.native(asks(at)));
+        assert_eq!(held.ends(asks(MAX_OPEN)), End::TooMuch);
+
+        let mut held = Held::at_work();
+        held.posts("p");
+        (0..MAX_QUESTIONS).for_each(|at| held.native(questions(at)));
+        assert_eq!(held.ends(questions(MAX_QUESTIONS)), End::TooMuch);
+        assert_eq!(End::TooMuch.word(), "too_large");
     }
 
     /// What a program that waits says is what it used and what it goes on
@@ -1144,11 +1227,16 @@ mod tests {
         held.writes(&start(None, &[]));
         // Only the program's own word of a session it was asked for is one.
         assert_eq!(held.breaks(json!({"t": "gone"})), End::OutOfTurn);
-        for (session, fresh) in [(Some("s"), true), (None, false)] {
+        // One by another name is another session, whatever it says of itself.
+        for (session, named, fresh) in [
+            (Some("s"), "s", true),
+            (Some("s"), "other", false),
+            (None, "s", false),
+        ] {
             let mut held = Held::greeted();
             held.writes(&start(session, &[]));
-            let line = json!({"t": "started", "session": "s", "fresh": fresh, "held": []});
-            assert_eq!(held.breaks(line), End::OutOfTurn);
+            let line = json!({"t": "started", "session": named, "fresh": fresh, "held": []});
+            assert_eq!(held.breaks(line), End::OutOfTurn, "{named}");
         }
     }
 
@@ -1310,6 +1398,21 @@ mod tests {
         assert_eq!(overdue(&held), Some(held.now + 10_000));
         held.says(json!({"t": "background", "on": []}));
         assert_eq!(overdue(&held), Some(held.now + 100));
+    }
+
+    #[test]
+    fn a_program_question_keeps_its_silence_deadline() {
+        let mut held = Held::at_work();
+        held.posts("p");
+        held.native(json!({"t": "ask", "ask": "k", "name": "files", "arguments": {}}));
+        assert_eq!(held.session.overdue_at(&WAITS), None);
+        held.native(form());
+        assert_eq!(
+            held.session.overdue_at(&WAITS),
+            Some(held.now + WAITS.silence_ms)
+        );
+        held.native(json!({"t": "unasked", "question": "q"}));
+        assert_eq!(held.session.overdue_at(&WAITS), None);
     }
 
     #[test]

@@ -100,6 +100,7 @@ impl Consumer for Capture {
         subscribes: LEARNED_FROM,
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "Something that was said or done is not remembered.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -140,6 +141,7 @@ impl Consumer for Purge {
         subscribes: &[ATHANOR_PURGING, SHARED_THREAD_PURGING],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What is remembered of something that is being erased is still stored.",
     };
     /// It deletes what is being erased, which gives back what the disk has too
     /// little of.

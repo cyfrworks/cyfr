@@ -22,11 +22,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use prima::digest::Digest;
+use prima::locus::envelope::{self, MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES};
 use prima::locus::host_api::Callback;
 use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Token};
 use serde_json::{Value, json};
 
 use crate::support::{self, Job, PROBE, Reply, Service, TEST_WASM, Upstream, call, pin, standard};
+use cyfr_runner::budget;
 use cyfr_runner::control;
 use cyfr_runner::host::Keyed;
 use cyfr_runner::words;
@@ -302,6 +304,28 @@ fn a_child_runs_in_its_parents_runner_announced_and_answers_its_results_json_for
             json!({"parent_execution_id": job.execution_id})
         )]
     );
+}
+
+#[test]
+fn a_child_runs_whose_input_doubles_as_its_admission_carries_it() {
+    // Each backslash is two bytes of the call and four of what admits the
+    // child, whose sealed text is past a host call's own bound: it comes in
+    // pieces and the child runs with every one of them.
+    const SLASHES: usize = 300_000;
+    let text = json!({"text": "\\".repeat(SLASHES)});
+    let job = probe("sizes", json!({"ops": [run("echo", &text)]}));
+    let child = child(&job, "echo", text.clone());
+    let admission = serde_json::to_string(&job.admitted(&child)).expect("JSON");
+    let sealed = admission.len().div_ceil(3) * 4;
+    assert!(sealed > prima::locus::envelope::MAX_BODY_BYTES, "{sealed}");
+    let room = budget::child_room(cyfr_runner::wire::embedded_len(&text.to_string()) as u64);
+    assert!(room >= sealed as u64, "{room} of {sealed}");
+    let mut service = Service::start();
+    service.assign(&job, admitting(vec![child]));
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    // What it echoes, as JSON text: each backslash two bytes, and the quotes.
+    assert_eq!(output(&service, &job), json!([{"ok": 2 * SLASHES + 2}]));
 }
 
 #[test]
@@ -588,8 +612,17 @@ fn an_admission_whose_input_is_not_its_digests_or_no_object_is_given_back() {
 }
 
 #[test]
+fn an_admission_whose_answer_names_another_child_is_given_back() {
+    // What admits a child is beside the answer, and the relay's service has
+    // read that alone: the two are one child's or none.
+    given_back("another", echo_child(), |answer| {
+        answer["attempt"] = json!("att_another");
+    });
+}
+
+#[test]
 fn an_admission_without_its_keys_or_input_is_given_back() {
-    for member in ["attempt_keys", "input"] {
+    for member in ["attempt_keys", "input", "attempt"] {
         let mut service = Service::start();
         let job = probe(
             "in-turn",
@@ -717,7 +750,7 @@ fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_r
         Reply::Plain(
             format!(
                 r#"{{"v":5,"ok":{}}}"#,
-                support::nested(cyfr_runner::wire::MAX_DEPTH)
+                support::nested(prima::json::MAX_DEPTH)
             )
             .into_bytes(),
         )
@@ -737,7 +770,7 @@ fn a_tool_answer_past_the_depth_bound_ends_the_run_asked_once_and_leaves_the_run
     // words, and what CYFR did for the call is not known.
     let deep = format!(
         r#"{{"v":5,"ok":{}}}"#,
-        support::nested(cyfr_runner::wire::MAX_DEPTH)
+        support::nested(prima::json::MAX_DEPTH)
     );
     let mut service = Service::start();
     let job = probe(
@@ -1040,9 +1073,61 @@ fn each_child_and_tool_call_is_an_event_under_the_run_that_made_it_whatever_it_a
 // ============================================================================
 
 #[test]
+fn whatever_args_the_runner_sends_cyfr_reads() {
+    // At each bound the call reaches CYFR, whose own reader takes its body.
+    // One past it, which that reader would take for no call at all, the guest
+    // is told so and nobody is asked.
+    let deep = |levels: usize| format!(r#"{{"a":{}}}"#, support::nested(levels - 1));
+    let many = |values: usize| format!(r#"{{"a":[{}]}}"#, vec!["0"; values - 2].join(","));
+    let job = probe(
+        "in-turn",
+        json!({"ops": [
+            tool_text("entry", "search", &deep(MAX_ARGUMENT_DEPTH)),
+            tool_text("entry", "search", &deep(MAX_ARGUMENT_DEPTH + 1)),
+            run_text(REFERENCE, &deep(MAX_ARGUMENT_DEPTH + 1)),
+            tool_text("entry", "search", &many(MAX_ARGUMENT_VALUES)),
+            tool_text("entry", "search", &many(MAX_ARGUMENT_VALUES + 1)),
+            run_text(REFERENCE, &many(MAX_ARGUMENT_VALUES + 1)),
+        ]}),
+    );
+    let mut service = Service::start();
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "tool_call" => Reply::Ok(json!(true)),
+            _ => standard(call, job),
+        }),
+    );
+    let last = service.frame(SOON);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let too_deep = refused(words::INVALID_KIND, &words::request_too_deep());
+    let too_many = refused(words::INVALID_KIND, &words::request_too_many());
+    let done = json!({"ok": {"text": "true"}});
+    assert_eq!(
+        results(&service, &job),
+        [
+            done.clone(),
+            too_deep.clone(),
+            too_deep,
+            done,
+            too_many.clone(),
+            too_many
+        ]
+    );
+    let sent = calls(&service, "tool_call", &job);
+    assert_eq!(sent.len(), 2);
+    for call in sent {
+        let args = call.args.as_object().expect("the args");
+        let body = cyfr_runner::wire::request_body("tool_call", args);
+        let read = envelope::read_request(body.as_bytes());
+        assert_eq!(read.map(|(op, _)| op).as_deref(), Ok("tool_call"));
+    }
+}
+
+#[test]
 fn args_that_do_not_read_or_a_child_naming_no_reagent_are_refused_and_reach_nobody() {
     let bound = 10_000;
-    let deep = support::nested(cyfr_runner::wire::MAX_DEPTH + 1);
+    let deep = support::nested(MAX_ARGUMENT_DEPTH + 1);
     assert!(
         deep.len() <= bound,
         "the deep args are within the size bound"
@@ -1392,6 +1477,115 @@ fn a_renewal_answered_lost_for_a_child_stops_it_and_its_children_and_its_parent_
     let results = results(&service, &job);
     assert!(results[0].get("err").is_some(), "{results:?}");
     assert_eq!(results[1], json!({"ok": "nothing"}));
+}
+
+#[test]
+fn a_fetch_waits_for_its_connections_places_before_its_pin_is_asked_for() {
+    // Two children ask for four addresses each over https at once, and the
+    // runner has places for six. Each answer takes longer than a pin is good
+    // for here, so the last two are made only if their pins were asked for
+    // once they had their places.
+    const GOOD_FOR: Duration = Duration::from_millis(700);
+    const TAKES: Duration = Duration::from_millis(1_500);
+    let get = |at: usize| {
+        json!({"fetch": {"method": "get", "url": format!("https://n{at}.example.test/"),
+            "headers": [], "body": "", "fill": 0, "end": true}})
+    };
+    let fetching = |from: usize| json!({"ops": (from..from + 4).map(get).collect::<Vec<_>>()});
+    let ops: Vec<Value> = [0, 4].map(|at| run("together", &fetching(at))).into();
+    let job = probe("together", json!({"ops": ops}));
+    let children: Vec<Job> = [0, 4]
+        .map(|at| child(&job, "together", fetching(at)))
+        .into();
+    let given = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let (pins, began) = (given.clone(), Instant::now());
+    let mut admitted = admitting(children.clone());
+    let mut service = Service::start();
+    service.assign_fetching(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => {
+                let url = call.args["url"].as_str().expect("a url");
+                let host = &url["https://".len()..url.len() - 1];
+                let mut given = given.lock().expect("the pins");
+                given.push(Instant::now());
+                pin(&format!("pin_{}", given.len() - 1), "https", host)
+            }
+            _ => admitted(call, job),
+        }),
+        Box::new(move |fetch, _job| {
+            let id = fetch["pin"].as_str().expect("a pin");
+            let at: usize = id["pin_".len()..].parse().expect("its number");
+            if pins.lock().expect("the pins")[at].elapsed() > GOOD_FOR {
+                return vec![Upstream::End(Some("pin_denied"))];
+            }
+            vec![
+                Upstream::Head(200, vec![], b"ok".to_vec()),
+                Upstream::Later(TAKES),
+                Upstream::End(None),
+            ]
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    assert!(began.elapsed() >= 2 * TAKES, "{:?}", began.elapsed());
+    let fetched: Vec<Value> = results(&service, &job)
+        .iter()
+        .flat_map(|child| answered(child)["results"].as_array().expect("four").clone())
+        .collect();
+    assert_eq!(fetched.len(), 8, "{fetched:?}");
+    for one in &fetched {
+        assert_eq!(one["ok"]["fetched"]["status"], json!(200), "{fetched:?}");
+    }
+    assert_eq!(service.calls_of("egress_pin").len(), 8);
+}
+
+#[test]
+fn a_run_past_its_budget_says_that_a_request_waited_for_a_connection() {
+    // Two children keep three answers over https open each, which is all the
+    // runner has places for, and one of them asks for one more. A third asks
+    // for nothing and only computes, past a budget of its own.
+    let get = |at: usize| {
+        json!({"fetch": {"method": "get", "url": format!("https://n{at}.example.test/"),
+            "headers": [], "body": "", "fill": 0, "end": true}})
+    };
+    let asks = [(0..3), (3..7)].map(|all| json!({"ops": all.map(get).collect::<Vec<_>>()}));
+    let mut ops: Vec<Value> = asks.iter().map(|ops| run("together", ops)).collect();
+    ops.push(run("spin", &json!({})));
+    let mut job = probe("together", json!({"ops": ops}));
+    job.timeout_ms = 12_000;
+    let mut computes = child(&job, "spin", json!({}));
+    computes.timeout_ms = 6_000;
+    let mut children = asks.map(|ops| child(&job, "together", ops)).to_vec();
+    children.push(computes.clone());
+    let mut admitted = admitting(children);
+    let mut service = Service::start();
+    // The runner keeps the probe's compile from a run before, so that the
+    // budget is its run's alone, however loaded the host.
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
+    service.assign_fetching(
+        &warm,
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => {
+                let url = call.args["url"].as_str().expect("a url");
+                pin("pin_1", "https", &url["https://".len()..url.len() - 1])
+            }
+            _ => admitted(call, job),
+        }),
+        // Its head, and its end never.
+        Box::new(|_fetch, _job| vec![Upstream::Head(200, vec![], b"some".to_vec())]),
+    );
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(&mut service, &warm, &job);
+    let last = Seen::default().last(&service);
+    assert_eq!(last["execution_id"], json!(job.execution_id), "{last}");
+    assert_eq!(service.calls_of("egress_pin").len(), 6);
+    let told = |job: &Job| calls(&service, "fail", job)[0].args["outcome"]["error"].clone();
+    // The one that called the one that waits is told, and its sibling is not.
+    assert_eq!(told(&job), json!(words::timeout_unconnected(12_000)));
+    assert_eq!(told(&computes), json!(words::timeout(6_000)));
 }
 
 #[test]
@@ -1887,11 +2081,12 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
 }
 
 /// A runner served in this process on `parent`'s relay, as the loop hands
-/// it a launch, its relay's calls answered by `standard` and recorded in
+/// it a launch, its relay's calls answered by `script` and recorded in
 /// `calls`, the probe's compile kept: the runner, its relay and the reading
 /// end of its control channel, which ends once every runner is dropped.
-async fn here(
+pub async fn here(
     parent: &Job,
+    script: support::Script,
     calls: Arc<Mutex<Vec<support::Call>>>,
 ) -> (
     cyfr_runner::attempt::Runner,
@@ -1912,7 +2107,7 @@ async fn here(
     let served = parent.clone();
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
-        .spawn(move || support::relay(up, served, Box::new(standard), calls))
+        .spawn(move || support::relay(up, served, script, calls))
         .expect("the service end");
     relay
         .bind(&parent.attempt)
@@ -1944,7 +2139,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
         json!({"ops": [tool("entry", "search", &json!({}))]}),
     );
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (runner, relay, mut read) = here(&parent, calls.clone()).await;
+    let (runner, relay, mut read) = here(&parent, Box::new(standard), calls.clone()).await;
     let token = Token::from_wire(kid.token());
     let mut assignment = Assignment::read(&token).expect("an assignment");
     assignment.parent_execution_id = Some(parent.execution_id.clone());
@@ -1955,6 +2150,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
         input: kid.input.clone().into(),
         keyed: kid.keyed(),
         child: true,
+        unconnected: Arc::default(),
     };
     parent.family.lock().expect("the family").push(kid.clone());
     assert!(relay.admit(&kid.attempt).await);
@@ -1991,7 +2187,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
     // own calls, its close among them, still go.
     let parent = Job::new(PROBE, "{}");
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (runner, _relay, _read) = here(&parent, calls.clone()).await;
+    let (runner, _relay, _read) = here(&parent, Box::new(standard), calls.clone()).await;
     let stop = cyfr_runner::subtree::Stop::new();
     let host = cyfr_runner::attempt::Host::new(
         cyfr_runner::host::Caller {
@@ -2004,6 +2200,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
         runner.relay.clone(),
         runner.control.clone(),
         stop.clone(),
+        Arc::default(),
     );
     let budget = cyfr_runner::budget::Budget::new();
     let ticket = || cyfr_runner::imports::Ticket {
@@ -2410,13 +2607,16 @@ fn nothing_of_a_childs_token_or_keys_is_left_in_the_runners_memory_after_its_sub
     let token = token.lock().expect("the token").clone();
     let call_hex = prima::digest::encode_hex(&child.call_key);
     let seal_hex = prima::digest::encode_hex(&child.seal_key);
-    let needles: [&[u8]; 6] = [
+    let [inner, outer] = support::padded(&child.call_key);
+    let needles: [&[u8]; 8] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],
         call_hex.as_bytes(),
         seal_hex.as_bytes(),
         &child.call_key,
         &child.seal_key,
+        &inner,
+        &outer,
     ];
     // Each AES-GCM call expands a seal key into its schedule on the stack:
     // each round key of the child's and the parent's is looked for, two
@@ -2433,12 +2633,12 @@ fn nothing_of_a_childs_token_or_keys_is_left_in_the_runners_memory_after_its_sub
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
-        &found[1..6],
-        &[0, 0, 0, 0, 0],
-        "token, keys' hex, keys' bytes"
+        &found[1..8],
+        &[0; 7],
+        "token, keys' hex, keys' bytes, the call key padded"
     );
     assert_eq!(
-        (&found[6..34], &found[34..]),
+        (&found[8..36], &found[36..]),
         (&[0; 28][..], &[0; 28][..]),
         "the child's and the parent's seal keys' round keys"
     );

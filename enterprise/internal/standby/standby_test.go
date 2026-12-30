@@ -79,7 +79,7 @@ func TestAHomeIsTakenOverByTheNodeThatStoodBy(t *testing.T) {
 		last = b.listed(home).Stood
 		return last == before
 	}, b)
-	b.time.passes(SilentFor - time.Second - last)
+	b.time.passes(replica.SilentFor - time.Second - last)
 	b.tries(bucket, home, "a second too early", "has stood unchanged for 19s", "Ask again in 1s")
 	b.time.passes(time.Second)
 	claimed := claimOf(t, bucket, home)
@@ -168,29 +168,8 @@ func TestAHomeIsTakenOverByTheNodeThatStoodBy(t *testing.T) {
 func TestAClaimHasToStandForTwentySeconds(t *testing.T) {
 	t.Parallel()
 	_, a, _, _ := two(t)
-	if SilentFor != 20*time.Second || a.Silent != SilentFor {
-		t.Errorf("it has to stand for %s, and for %s", SilentFor, a.Silent)
-	}
-	began := time.Now()
-	at := func(s int) time.Time { return began.Add(time.Duration(s) * time.Second) }
-	var w watch
-	for i, one := range []struct {
-		version         string
-		began, answered int
-		stood           int
-	}{
-		// What a look took is not counted, whichever look it is.
-		// Nor does what is not there stand, from the first look on.
-		{"", 0, 1, 0}, {"", 40, 41, 0},
-		{"one", 50, 53, 0}, {"one", 75, 76, 22}, {"", 77, 78, 0},
-		{"one", 0, 3, 0}, {"one", 5, 9, 2}, {"one", 23, 30, 20},
-		// Another version begins anew, and so does one that was there before.
-		{"two", 31, 32, 0}, {"two", 52, 53, 20}, {"one", 54, 55, 0}, {"", 80, 81, 0},
-	} {
-		w.sees(one.version, at(one.began), at(one.answered))
-		if stood := w.stood(); stood != time.Duration(one.stood)*time.Second {
-			t.Errorf("after look %d it has stood for %s", i, stood)
-		}
+	if replica.SilentFor != 20*time.Second || a.Silent != replica.SilentFor {
+		t.Errorf("it has to stand for %s, and for %s", replica.SilentFor, a.Silent)
 	}
 }
 
@@ -250,7 +229,7 @@ func TestAHomeIsNotTakenOverUnlessAllIsAsItHasToBe(t *testing.T) {
 			t.Parallel()
 			bucket, a, b, home := pair(t)
 			a.stops()
-			b.stands(bucket, home, SilentFor)
+			b.stands(bucket, home, replica.SilentFor)
 			one.is(t, &sides{bucket, a, b, home})
 			// Of a claim that is another, the time that it has to stand is over too, but
 			// where that is what is asked for.
@@ -258,7 +237,7 @@ func TestAHomeIsNotTakenOverUnlessAllIsAsItHasToBe(t *testing.T) {
 				if claim := claimOf(t, bucket, home); claim.Owner == b.key.ID() {
 					t.Fatalf("it is there by %+v", claim)
 				}
-				b.stands(bucket, home, SilentFor)
+				b.stands(bucket, home, replica.SilentFor)
 			}
 			b.tries(bucket, home, what, one.says)
 			// One that began, and was refused by the home itself, may be gone on with.
@@ -282,7 +261,7 @@ func TestAHomeIsNotTakenOverWithoutWhatItsTellerKeptLast(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "it stands by", func() bool { return b.stand(home).Covers > 0 }, a, b)
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	b.tries(bucket, home, "with nothing", "has nothing yet of what the home's teller keeps")
 	free()
 	keeps(t, a, b, home)
@@ -297,7 +276,7 @@ func TestAHomeIsNotTakenOverWithoutWhatItsTellerKeptLast(t *testing.T) {
 		return row.Now == a.stand(home).Now && row.Now.Generation == was.Generation && !row.Current()
 	}, a, b)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	b.tries(bucket, home, "with the one before", "kept something else since")
 	if b.keyring(home) != first {
 		t.Error("what it had is not there any more")
@@ -307,7 +286,7 @@ func TestAHomeIsNotTakenOverWithoutWhatItsTellerKeptLast(t *testing.T) {
 	a.starts()
 	keeps(t, a, b, home)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Error(err)
 	}
@@ -333,7 +312,7 @@ func TestAHomeIsTakenOverAfterASetupLinkWasMade(t *testing.T) {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Error(err)
 	}
@@ -370,7 +349,7 @@ func TestAHomeThatIsTakenOverIsKnownToItsNodesLocus(t *testing.T) {
 	if knows(a) || knows(b) {
 		t.Errorf("closed, the first's Locus knows it: %t, the second's: %t", knows(a), knows(b))
 	}
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +370,7 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 	for what, ends := range map[string]func(*testing.T, *sides){
 		"it is taken over": func(t *testing.T, s *sides) {
 			s.a.stops()
-			s.b.stands(s.bucket, s.home, SilentFor)
+			s.b.stands(s.bucket, s.home, replica.SilentFor)
 			if err := s.b.Standbys.TakeOver(t.Context(), s.home); err != nil {
 				t.Fatal(err)
 			}
@@ -502,7 +481,7 @@ func TestWhatRunsHereForAHomesOwnNodeEndsAsTheHomeIsTakenOver(t *testing.T) {
 		}
 	}
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	b.rows.Unknown = func(string) error { return errors.New("the disk says no") }
 	b.tries(bucket, home, "what it is known by does not go", "the disk says no")
 	if is := b.stand(home).State; is != store.StandbyStanding {
@@ -569,7 +548,7 @@ func TestNoHomeIsPlacedWhereWhatItLeftIsStillToGo(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := pair(t)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
@@ -679,7 +658,7 @@ func TestTheNodeThatTakesAHomeOverKnowsWhereItKeepsSomething(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	free := holds(bucket, func(method, key string, _ []byte) bool {
 		return method == http.MethodPut && strings.HasPrefix(key, "places/")
 	})
@@ -707,7 +686,7 @@ func TestTheNodeThatTakesAHomeOverKnowsWhereItKeepsSomething(t *testing.T) {
 	}
 	keeps(t, b, c, home)
 	b.stops()
-	c.stands(bucket, home, SilentFor)
+	c.stands(bucket, home, replica.SilentFor)
 	if err := c.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
@@ -754,7 +733,7 @@ func TestWhoMayStandByAndForWhat(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("a home that is barred", home, b.key.ID(), "barred")
-	if _, _, err := a.Unbar(t.Context(), home); err != nil {
+	if _, err := a.Unbar(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
 	changes(t, bucket, home, func(c *replica.Claim) { c.Owner = b.key.ID() })

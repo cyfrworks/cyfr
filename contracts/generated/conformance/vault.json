@@ -42,7 +42,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "accepted",
@@ -80,7 +82,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "placement": "authorization: Bearer {}",
             "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "returns": "native",
             "revision": 9007199254740991,
             "scopes": {
               "$repeat": [
@@ -109,7 +113,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "x_unknown": 1
           },
@@ -148,7 +154,9 @@
             },
             "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "authorization: Bearer {}",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "native",
             9007199254740991,
             {
               "$repeat": [
@@ -166,7 +174,9 @@
           "args": {
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -177,7 +187,9 @@
             "destination": null,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -199,7 +211,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -237,7 +251,9 @@
             ],
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -255,7 +271,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -274,7 +292,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -293,7 +313,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -319,7 +341,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -338,7 +362,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -359,7 +385,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -380,7 +408,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -401,7 +431,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -422,7 +454,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -440,7 +474,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -459,7 +495,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -478,7 +516,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -504,7 +544,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -523,7 +565,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -544,7 +588,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -565,7 +611,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -588,7 +636,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -608,7 +658,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -629,7 +681,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -650,7 +704,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "accepted",
@@ -678,7 +734,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -699,7 +757,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -722,7 +782,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -750,7 +812,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -773,7 +837,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -796,7 +862,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -816,7 +884,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -837,7 +907,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -858,7 +930,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -879,7 +953,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -900,7 +976,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -921,7 +999,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -941,7 +1021,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -962,7 +1044,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -983,7 +1067,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1004,7 +1090,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1027,7 +1115,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1038,7 +1128,9 @@
             "destination": "x",
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1058,7 +1150,9 @@
               "scheme": "https"
             },
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1079,7 +1173,9 @@
             },
             "entry": null,
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1100,7 +1196,9 @@
             },
             "entry": "",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1121,7 +1219,9 @@
             },
             "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1142,7 +1242,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798a",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1163,7 +1265,9 @@
             },
             "entry": "x",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1184,7 +1288,9 @@
             },
             "entry": 1,
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1204,7 +1310,9 @@
               "scheme": "https"
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1225,7 +1333,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": null,
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1246,7 +1356,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1267,7 +1379,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1288,7 +1402,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "accepted",
@@ -1309,7 +1425,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": 1,
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1330,6 +1448,173 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "provider": "a",
+            "returns": "browser",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "placement left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": null,
+            "provider": "a",
+            "returns": "browser",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "placement null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "",
+            "provider": "a",
+            "returns": "browser",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "placement empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": {
+              "$repeat": [
+                "a",
+                513
+              ]
+            },
+            "provider": "a",
+            "returns": "browser",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "placement one character past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "authorization: Bearer {}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "provider": "a",
+            "returns": "browser",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "placement its example drawn out past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "x",
+            "provider": "a",
+            "returns": "browser",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "placement of another kind"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": 1,
+            "provider": "a",
+            "returns": "browser",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "placement a number"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "authorization: Bearer {}",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1350,7 +1635,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": null,
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1371,7 +1658,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1392,7 +1681,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1413,7 +1704,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "accepted",
@@ -1434,7 +1727,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": 1,
+            "returns": "browser",
             "revision": 1
           },
           "expect": "refused",
@@ -1455,7 +1750,125 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
-            "provider": "a"
+            "placement": "authorization: Bearer {}",
+            "provider": "a",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "returns left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "authorization: Bearer {}",
+            "provider": "a",
+            "returns": null,
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "returns null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "authorization: Bearer {}",
+            "provider": "a",
+            "returns": "",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "returns empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "authorization: Bearer {}",
+            "provider": "a",
+            "returns": "x_other",
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "returns none of its words"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "authorization: Bearer {}",
+            "provider": "a",
+            "returns": {
+              "browser": null
+            },
+            "revision": 1
+          },
+          "expect": "refused",
+          "why": "returns an object of its word"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "name": "a",
+            "placement": "authorization: Bearer {}",
+            "provider": "a",
+            "returns": "browser"
           },
           "expect": "refused",
           "why": "revision left out"
@@ -1475,7 +1888,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": null
           },
           "expect": "refused",
@@ -1496,7 +1911,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 0
           },
           "expect": "refused",
@@ -1517,7 +1934,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 9007199254740992
           },
           "expect": "refused",
@@ -1538,7 +1957,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1.5
           },
           "expect": "refused",
@@ -1559,7 +1980,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": "1"
           },
           "expect": "refused",
@@ -1580,7 +2003,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1
           },
           "expect": "accepted",
@@ -1601,7 +2026,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": null
           },
@@ -1623,7 +2050,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": []
           },
@@ -1645,7 +2074,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": {
               "$repeat": [
@@ -1674,7 +2105,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": {}
           },
@@ -1696,7 +2129,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": [
               ""
@@ -1720,7 +2155,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": [
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1744,7 +2181,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": [
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1768,7 +2207,9 @@
             },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
+            "placement": "authorization: Bearer {}",
             "provider": "a",
+            "returns": "browser",
             "revision": 1,
             "scopes": [
               1
@@ -1853,8 +2294,10 @@
                       },
                       "kind": "signing",
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "placement": "authorization: Bearer {}",
                       "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "revision": 9007199254740991,
+                      "shareable": "narrowed",
                       "state": "revoked"
                     }
                   ],
@@ -1870,17 +2313,6 @@
             "entry": {
               "entry": {
                 "default": false,
-                "destination": {
-                  "hosts": [
-                    "api.example.com"
-                  ],
-                  "methods": [
-                    "GET"
-                  ],
-                  "paths": [],
-                  "port": 1,
-                  "scheme": "https"
-                },
                 "disclosable": false,
                 "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
                 "kind": "api_key",
@@ -1893,6 +2325,21 @@
           "most": {
             "entry": {
               "entry": {
+                "client": {
+                  "exchange_url": {
+                    "$repeat": [
+                      "a",
+                      512
+                    ]
+                  },
+                  "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "sign_in_url": {
+                    "$repeat": [
+                      "a",
+                      512
+                    ]
+                  }
+                },
                 "default": true,
                 "destination": {
                   "hosts": {
@@ -1926,8 +2373,17 @@
                 "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
                 "kind": "signing",
                 "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "placement": "authorization: Bearer {}",
                 "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "revision": 9007199254740991,
+                "scopes": {
+                  "$repeat": [
+                    [
+                      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    ],
+                    64
+                  ]
+                },
                 "state": "revoked"
               }
             }
@@ -2059,6 +2515,101 @@
         }
       ]
     },
+    "vault.providers": {
+      "answers": {
+        "providers": {
+          "least": {
+            "providers": {
+              "more": false,
+              "providers": []
+            }
+          },
+          "most": {
+            "providers": {
+              "more": true,
+              "providers": {
+                "$repeat": [
+                  [
+                    {
+                      "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  32
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": ""
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "after at its most"
+        },
+        {
+          "args": {
+            "after": 1
+          },
+          "expect": "refused",
+          "why": "after a number"
+        }
+      ]
+    },
     "vault.put": {
       "answers": {
         "stored": {
@@ -2079,17 +2630,6 @@
       "calls": [
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2153,6 +2693,7 @@
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "signing",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "placement": "authorization: Bearer {}",
             "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "revision": 9007199254740991,
             "sealed": {
@@ -2171,17 +2712,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2246,6 +2776,7 @@
             "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "signing",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "authorization: Bearer {}",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             9007199254740991,
             {
@@ -2264,17 +2795,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2292,17 +2812,6 @@
         {
           "args": {
             "client": null,
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2324,17 +2833,6 @@
               "id": "a",
               "sign_in_url": "a",
               "x_unknown": 1
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2367,17 +2865,6 @@
                 ]
               }
             ],
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2397,17 +2884,6 @@
             "client": {
               "id": "a",
               "sign_in_url": "a"
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2430,17 +2906,6 @@
               "id": "a",
               "sign_in_url": "a"
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2461,17 +2926,6 @@
               "exchange_url": "",
               "id": "a",
               "sign_in_url": "a"
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2499,17 +2953,6 @@
               "id": "a",
               "sign_in_url": "a"
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2536,17 +2979,6 @@
               "id": "a",
               "sign_in_url": "a"
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2568,17 +3000,6 @@
               "id": "a",
               "sign_in_url": "a"
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2598,17 +3019,6 @@
             "client": {
               "exchange_url": "a",
               "sign_in_url": "a"
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2631,17 +3041,6 @@
               "id": null,
               "sign_in_url": "a"
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2662,17 +3061,6 @@
               "exchange_url": "a",
               "id": "",
               "sign_in_url": "a"
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2695,17 +3083,6 @@
               "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "sign_in_url": "a"
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2726,17 +3103,6 @@
               "exchange_url": "a",
               "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "sign_in_url": "a"
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2759,17 +3125,6 @@
               "id": 1,
               "sign_in_url": "a"
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2789,17 +3144,6 @@
             "client": {
               "exchange_url": "a",
               "id": "a"
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2822,17 +3166,6 @@
               "id": "a",
               "sign_in_url": null
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2853,17 +3186,6 @@
               "exchange_url": "a",
               "id": "a",
               "sign_in_url": ""
-            },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
             },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
@@ -2891,17 +3213,6 @@
                 ]
               }
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2928,17 +3239,6 @@
                 ]
               }
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2960,17 +3260,6 @@
               "id": "a",
               "sign_in_url": 1
             },
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -2988,17 +3277,6 @@
         {
           "args": {
             "client": "x",
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -3026,7 +3304,7 @@
               "kid": "a"
             }
           },
-          "expect": "refused",
+          "expect": "accepted",
           "why": "destination left out"
         },
         {
@@ -4149,17 +4427,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
             "name": "a",
@@ -4175,17 +4442,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": null,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4202,17 +4458,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": "true",
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4229,17 +4474,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "kind": "api_key",
             "name": "a",
@@ -4255,17 +4489,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": null,
             "kind": "api_key",
@@ -4282,17 +4505,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "",
             "kind": "api_key",
@@ -4309,17 +4521,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "kind": "api_key",
@@ -4336,17 +4537,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798a",
             "kind": "api_key",
@@ -4363,17 +4553,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "x",
             "kind": "api_key",
@@ -4390,17 +4569,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": 1,
             "kind": "api_key",
@@ -4417,17 +4585,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "a",
@@ -4443,17 +4600,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": null,
@@ -4470,17 +4616,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "",
@@ -4497,17 +4632,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "x_other",
@@ -4524,17 +4648,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": {
@@ -4553,17 +4666,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4579,17 +4681,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4606,17 +4697,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4633,17 +4713,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4660,17 +4729,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4687,17 +4745,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4714,17 +4761,129 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "accepted",
+          "why": "placement left out"
+        },
+        {
+          "args": {
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "placement": null,
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "placement null"
+        },
+        {
+          "args": {
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "placement": "",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "placement empty"
+        },
+        {
+          "args": {
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "placement": {
+              "$repeat": [
+                "a",
+                513
+              ]
             },
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "placement one character past its most"
+        },
+        {
+          "args": {
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "placement": "authorization: Bearer {}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "placement its example drawn out past its most"
+        },
+        {
+          "args": {
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "placement": "x",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "placement of another kind"
+        },
+        {
+          "args": {
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "placement": 1,
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "placement a number"
+        },
+        {
+          "args": {
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4741,17 +4900,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4769,17 +4917,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4797,17 +4934,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4825,17 +4951,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4853,17 +4968,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4881,17 +4985,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4907,17 +5000,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4934,17 +5016,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4961,17 +5032,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -4988,17 +5048,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5015,17 +5064,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5042,17 +5080,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5064,17 +5091,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5087,17 +5103,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5115,17 +5120,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5147,17 +5141,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5173,17 +5156,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5200,17 +5172,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5227,17 +5188,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5259,17 +5209,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5291,17 +5230,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5318,17 +5246,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5344,17 +5261,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5371,17 +5277,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5398,17 +5293,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5425,17 +5309,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5452,17 +5325,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5479,17 +5341,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5505,17 +5356,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5532,17 +5372,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5559,17 +5388,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5586,17 +5404,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5613,17 +5420,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5640,17 +5436,6 @@
         },
         {
           "args": {
-            "destination": {
-              "hosts": [
-                "api.example.com"
-              ],
-              "methods": [
-                "GET"
-              ],
-              "paths": [],
-              "port": 1,
-              "scheme": "https"
-            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -5813,6 +5598,7 @@
               "port": 65535,
               "scheme": "http"
             },
+            "disclosable": true,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
@@ -5858,6 +5644,7 @@
               "port": 65535,
               "scheme": "http"
             },
+            true,
             "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
@@ -6642,6 +6429,29 @@
           },
           "expect": "refused",
           "why": "destination a text"
+        },
+        {
+          "args": {
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "disclosable left out"
+        },
+        {
+          "args": {
+            "disclosable": null,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "disclosable null"
+        },
+        {
+          "args": {
+            "disclosable": "true",
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "disclosable a text"
         },
         {
           "args": {},

@@ -22,7 +22,7 @@ const AccountsUnchanged = "Accounts and their passkeys do not change: they live 
 // addressChanges is what changes when the address CYFR is reached at
 // changes, as a preview lists it before the change is made.
 var addressChanges = []string{
-	"Every browser and CYFR app signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay.",
+	"Every browser signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay.",
 	"Where you gave out the old address, update it: the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, CLI contexts and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }
@@ -59,8 +59,7 @@ func (e *Engine) readState() (envState, error) {
 	if st.headErr == nil && st.head.Browser == BrowserProxy {
 		st.cur.Publish = st.head.Publish
 	}
-	trust, err := proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
-	st.cur.Trusted, st.cur.TrustErr = trust.Kind != "", err
+	st.cur.Trusted, st.cur.TrustErr = proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
 	// A switch of the browser address keeps the link as .env holds it.
 	st.cur.Link = strings.TrimSpace(values["CYFR_LINK"]) == LinkOn
 	switch port := strings.TrimSpace(values["CYFR_PORT"]); {
@@ -95,18 +94,19 @@ func headOf(values map[string]string, retired ...string) (Head, error) {
 	if err := checkSettings(values, retired); err != nil {
 		return Head{}, err
 	}
-	return bootEnvHead(values)
+	return linkedHead(values)
 }
 
-func bootEnvHead(values map[string]string) (Head, error) {
-	b, err := ResolveBoot(BootInput{File: values, Process: values, Release: true})
+// linkedHead is ReadHead with the tunnel key the head's link is named by.
+func linkedHead(values map[string]string) (Head, error) {
+	h, err := ReadHead(values)
 	if err != nil {
 		return Head{}, err
 	}
 	if _, err := linkOf(values[link.PublicVar]); err != nil {
 		return Head{}, err
 	}
-	return b.Head, nil
+	return h, nil
 }
 
 func (e *Engine) envHead() (Head, error) {
@@ -352,13 +352,13 @@ func (e *Engine) machine(ctx context.Context) (*Join, error) {
 func switchDigest(r SwitchRequest) string {
 	return requestDigest(map[string]any{
 		"op": "switch", "browser": r.Target.Browser, "domain": r.Target.Domain, "acme_email": r.Target.ACMEEmail, "publish": r.Target.Publish,
-		"proxy_hops": r.Target.Hops, "proxy_cidrs": r.Target.CIDRs,
-		"join_id": r.JoinID, "old_digest": r.OldDigest, "new_digest": r.NewDigest,
+		"proxy_hops": r.Target.Hops,
+		"join_id":    r.JoinID, "old_digest": r.OldDigest, "new_digest": r.NewDigest,
 	})
 }
 
 func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error) {
-	if err := e.requireLock(); err != nil {
+	if err := e.take(ctx, true); err != nil {
 		return Receipt{}, err
 	}
 	if _, err := e.readEnv(); err != nil {

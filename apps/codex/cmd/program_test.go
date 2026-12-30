@@ -27,7 +27,6 @@ import (
 // and an sh on PATH that record any run.
 type programScenario struct {
 	t       *testing.T
-	machine *standIn
 	self    string
 	ran     string
 	lookups int
@@ -50,11 +49,9 @@ func newProgramScenario(t *testing.T, current, latest string) *programScenario {
 	if err := errors.Join(os.WriteFile(s.self, []byte("old cyfr"), 0755), os.Chmod(s.self, 0755)); err != nil {
 		t.Fatal(err)
 	}
-	// The stand-in machine, a person at its terminal, with no CYFR app installed,
-	// its PATH one folder holding only a curl and an sh that record any
-	// run.
-	s.machine = standInMachine(t)
-	s.machine.installed, s.machine.app = nil, ""
+	// The stand-in machine, a person at its terminal, its PATH one folder
+	// holding only a curl and an sh that record any run.
+	standInMachine(t)
 	askTerminal, personAtTerminal = func() bool { return false }, func() bool { return true }
 	for _, name := range []string{"curl", "sh"} {
 		standInLink(t, filepath.Join(os.Getenv("PATH"), name))
@@ -63,16 +60,15 @@ func newProgramScenario(t *testing.T, current, latest string) *programScenario {
 	folder := t.TempDir()
 	t.Chdir(folder)
 	t.Setenv(folderVar, folder)
-	savedVersion, savedLatest, savedFetch, savedCask, savedSelf, savedHand := version.Version, latestRelease, fetchBinary, caskInstalled, selfExecutable, handOver
+	savedVersion, savedLatest, savedFetch, savedSelf, savedHand := version.Version, latestRelease, fetchBinary, selfExecutable, handOver
 	t.Cleanup(func() {
-		version.Version, latestRelease, fetchBinary, caskInstalled, selfExecutable, handOver = savedVersion, savedLatest, savedFetch, savedCask, savedSelf, savedHand
+		version.Version, latestRelease, fetchBinary, selfExecutable, handOver = savedVersion, savedLatest, savedFetch, savedSelf, savedHand
 	})
 	version.Version = current
 	latestRelease = func(context.Context) (string, error) {
 		s.lookups++
 		return latest, s.latestErr
 	}
-	caskInstalled = func() bool { return false }
 	selfExecutable = func() (string, error) { return s.self, nil }
 	s.answer = func() ([]byte, error) { return []byte("new cyfr"), nil }
 	fetchBinary = func(_ context.Context, v, goos, goarch string) ([]byte, error) {
@@ -87,13 +83,10 @@ func newProgramScenario(t *testing.T, current, latest string) *programScenario {
 		s.handed = append(s.handed, append([]string{path}, args...))
 		return s.handStatus, s.handErr
 	}
-	// No test closes or opens an app of the machine it runs on, nor takes
-	// the machine's own update lock.
-	savedQuit, savedReopen, savedLock := quitApp, reopenApp, updateLockPath
-	t.Cleanup(func() { quitApp, reopenApp, updateLockPath = savedQuit, savedReopen, savedLock })
+	// No test takes the machine's own update lock.
+	savedLock := updateLockPath
+	t.Cleanup(func() { updateLockPath = savedLock })
 	updateLockPath = filepath.Join(t.TempDir(), "update.lock")
-	quitApp = func() (bool, error) { return false, nil }
-	reopenApp = func() error { return errors.New("a test opened the installed app") }
 	return s
 }
 
@@ -186,7 +179,7 @@ func (s *programScenario) installed(target string, args ...string) {
 // on to the release: one whose database another schema built, or which does
 // not answer, refuses with the program as it was, saying how to start over
 // and, its own cyfr being the one asked, nothing of putting that back; an
-// older one is put back the way this cyfr was installed. That the compose
+// older one is put back by this cyfr's own update. That the compose
 // file names the release already is no answer. One on the release's schema
 // goes on.
 func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
@@ -197,22 +190,19 @@ func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		compose string
-		cask    bool
 		answer  string
 		err     error
 		says    []string
 	}{
-		"another schema": {"0.9.0", false, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.9.0\n", nil, []string{
+		"another schema": {"0.9.0", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.9.0\n", nil, []string{
 			"and release 0.10.0 runs only on a database built from schema", "so nothing was stopped or changed.\nThis CYFR works as it did.\nThe files in it are on its Files page",
 			"To start over on release 0.10.0"}},
-		"an older CYFR's": {"0.8.0", false, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
+		"an older CYFR's": {"0.8.0", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
 			"To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n"}},
-		"an older CYFR's, installed by Homebrew": {"0.8.0", true, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
-			"To keep it, put its own cyfr back: run '" + installScript + " | CYFR_VERSION=0.8.0 sh'.\n"}},
-		"no answer": {"0.9.0", false, "", errors.New("docker exec failed"), []string{"could not read which schema this CYFR's database was built from"}},
-		"no answer, the file on the release": {"0.10.0", false, "", errors.New("docker exec failed"), []string{
+		"no answer": {"0.9.0", "", errors.New("docker exec failed"), []string{"could not read which schema this CYFR's database was built from"}},
+		"no answer, the file on the release": {"0.10.0", "", errors.New("docker exec failed"), []string{
 			"could not read which schema this CYFR's database was built from"}},
-		"its own": {"0.9.0", false, "CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.9.0\n", nil, nil},
+		"its own": {"0.9.0", "CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.9.0\n", nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newProgramScenario(t, "0.9.0", "0.10.0")
@@ -220,7 +210,7 @@ func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 				os.WriteFile("docker-compose.yml", []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/cyfr:"+c.compose+"\n"), 0600)); err != nil {
 				t.Fatal(err)
 			}
-			caskInstalled = func() bool { return c.cask }
+			useFakeEngine(t)
 			schemaDocker = func(_ context.Context, _ []string, args ...string) (string, error) {
 				if args[0] == "ps" {
 					return "c0ffee\n", nil
@@ -486,83 +476,6 @@ func TestContinueAsChecksTheRelease(t *testing.T) {
 	s.unchanged()
 }
 
-// fakeBrew makes a Homebrew prefix whose Caskroom holds CYFR's cask, the
-// one prefix cyfr looks in (brewPrefixes), its brew this test binary
-// (runFakeBrew), that records each run in its directory's log, answers
-// `--prefix` with its directory, `list --cask cyfr` as installed and
-// `list --cask --versions cyfr` with the version in its directory's
-// version file, which `upgrade --cask cyfr` sets to upgradeTo. PATH holds
-// no brew.
-func fakeBrew(t *testing.T, installed, upgradeTo string) string {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake brew is a link to this test binary, which Windows makes only with a privilege")
-	}
-	dir := t.TempDir()
-	if err := errors.Join(
-		os.WriteFile(filepath.Join(dir, "version"), []byte(installed+"\n"), 0644),
-		os.WriteFile(filepath.Join(dir, "upgrade-to"), []byte(upgradeTo+"\n"), 0644),
-		os.WriteFile(filepath.Join(dir, "offers"), []byte(upgradeTo+"\n"), 0644),
-		os.WriteFile(filepath.Join(dir, "sha256"), []byte(caskSum+"\n"), 0644),
-	); err != nil {
-		t.Fatal(err)
-	}
-	// The release's signed checksums name the cask's sum for the Mac's
-	// installer, and the app's own cyfr answers the release brew installed.
-	savedSum, savedRelease := appPackageSum, machine.appRelease
-	t.Cleanup(func() { appPackageSum, machine.appRelease = savedSum, savedRelease })
-	appPackageSum = func(_ context.Context, v, goos, goarch string) (string, error) {
-		if goos != "darwin" || goarch != runtime.GOARCH {
-			return "", fmt.Errorf("the sum of %s's installer for %s/%s was asked", v, goos, goarch)
-		}
-		return caskSum, nil
-	}
-	machine.appRelease = func() string { return strings.TrimSpace(read(t, filepath.Join(dir, "version"))) }
-	if err := errors.Join(os.MkdirAll(filepath.Join(dir, "bin"), 0o755), os.MkdirAll(filepath.Join(dir, "Caskroom", "cyfr"), 0o755)); err != nil {
-		t.Fatal(err)
-	}
-	standInLink(t, filepath.Join(dir, "bin", "brew"))
-	t.Setenv(fakeBrewDir, dir)
-	saved := brewPrefixes
-	t.Cleanup(func() { brewPrefixes = saved })
-	brewPrefixes = []string{dir}
-	return dir
-}
-
-// A cask install is told, and brew run, by the brew of the Homebrew
-// prefix whose Caskroom holds CYFR's cask, the first of Homebrew's own
-// prefixes that does, never by PATH's: an app opened from the Finder, and
-// the cyfr it starts, have none, and PATH may name any program. A prefix
-// with a brew but no cask of CYFR's is not asked, and with none holding
-// it there is no cask install, a brew on PATH or not.
-func TestACaskInstallIsFoundByTheBrewOfThePrefixHoldingItsCask(t *testing.T) {
-	dir := fakeBrew(t, "0.9.0", "0.10.0")
-	other := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(other, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	standInLink(t, filepath.Join(other, "bin", "brew"))
-	brewPrefixes = []string{other, dir}
-	if !caskInstalled() {
-		t.Fatal("the cask install is not found by its prefix's brew")
-	}
-	if got, err := caskBinary(); err != nil || got != filepath.Join(dir, "bin", release.BinaryName(runtime.GOOS)) {
-		t.Fatalf("the cask's cyfr is %q (%v)", got, err)
-	}
-	if log := read(t, filepath.Join(dir, "log")); log != "list --cask cyfr\n--prefix\n" {
-		t.Fatalf("brew was run as %q", log)
-	}
-	brewPrefixes = []string{other}
-	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if caskInstalled() {
-		t.Fatal("a cask install is found where no prefix's Caskroom holds CYFR's cask, by PATH's brew")
-	}
-}
-
-// A Homebrew cask install updates through brew and hands the update to
-// the cyfr brew links into its prefix, once brew reports the release
-// installed; brew left on another release hands nothing over. A --version
-// other than the tap's release, the newest one, is refused before brew
 // standInDpkg puts a dpkg-query in the stand-in machine's one PATH
 // folder, on a system whose language is German: it names owned's package
 // for each of its paths, says no package installed any other, or,
@@ -593,11 +506,46 @@ func standInDpkg(t *testing.T, owned map[string]string, failing bool) {
 	}
 }
 
+// A cyfr inside the CYFR app is never rewritten, reached by its own path or by
+// a link, and nothing is downloaded for it: the refusal says whose it is and
+// where a cyfr of its own is had. One beside the app is updated.
+func TestUpdateLeavesTheCyfrInsideAnApp(t *testing.T) {
+	for name, at := range appLayouts(t) {
+		for _, byLink := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, by a link %v", name, byLink), func(t *testing.T) {
+				s := newProgramScenario(t, "1.0.0", "1.1.0")
+				runs := at[1]
+				if byLink {
+					runs = filepath.Join(t.TempDir(), "cyfr")
+					if err := os.Symlink(at[1], runs); err != nil {
+						t.Fatal(err)
+					}
+				}
+				selfExecutable = func() (string, error) { return runs, nil }
+				_, err := s.run(updateOptions{})
+				want := "This cyfr, " + at[1] + ", is inside the CYFR app at " + at[0] + ", which cyfr update does not change; nothing was changed. Install cyfr by itself from " + releasesPage + ", then run that one's 'cyfr update'"
+				if err == nil || err.Error() != want {
+					t.Errorf("cyfr update answered\n%v\nwant\n%s", err, want)
+				}
+				if data, _ := os.ReadFile(at[1]); string(data) != "the app's cyfr" || len(s.fetched) != 0 || len(s.handed) != 0 {
+					t.Errorf("the app's cyfr holds %q, after the downloads %v and handovers %v", data, s.fetched, s.handed)
+				}
+			})
+		}
+		beside := filepath.Join(filepath.Dir(at[0]), "cyfr.exe")
+		if err := os.WriteFile(beside, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if app := appHolding(beside); app != "" {
+			t.Errorf("%s: the program beside the app is taken for one inside %s", name, app)
+		}
+	}
+}
+
 // A cyfr the package records name as another package's is never
 // rewritten, reached by its own path or by a link, and the refusal names
 // the second command exactly: that program by its own path, with
-// --version where it was asked. The app's own cyfr is the app's road's
-// (TestUpdateBringsTheInstalledAppByItsRoad).
+// --version where it was asked.
 func TestUpdateLeavesAPackagesProgramToThePackage(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -634,19 +582,17 @@ func TestUpdateLeavesAPackagesProgramToThePackage(t *testing.T) {
 	}
 }
 
-// A cyfr no package installed is updated, a file named like the app's
-// code beside it or not, and so is one on a system with no package
-// records to ask; one whose records cannot answer changes nothing.
+// A cyfr no package installed is updated, and so is one on a system with no
+// package records to ask; one whose records cannot answer changes nothing.
 func TestUpdateAsksThePackageRecordsAlone(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		dpkg     string // "none", "says no" or "fails"
-		appAsar  bool
 		replaced bool
 	}{
-		{"an install script's, an app.asar beside it", "says no", true, true},
-		{"an install script's, no package records", "none", false, true},
-		{"package records that fail", "fails", true, false},
+		{"an install script's", "says no", true},
+		{"an install script's, no package records", "none", true},
+		{"package records that fail", "fails", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newProgramScenario(t, "1.0.0", "1.1.0")
@@ -655,11 +601,6 @@ func TestUpdateAsksThePackageRecordsAlone(t *testing.T) {
 				standInDpkg(t, nil, false)
 			case "fails":
 				standInDpkg(t, nil, true)
-			}
-			if c.appAsar {
-				if err := os.WriteFile(filepath.Join(filepath.Dir(s.self), "app.asar"), []byte("the app"), 0644); err != nil {
-					t.Fatal(err)
-				}
 			}
 			_, err := s.run(updateOptions{})
 			if c.replaced {
@@ -675,106 +616,6 @@ func TestUpdateAsksThePackageRecordsAlone(t *testing.T) {
 		})
 	}
 }
-
-func TestUpdateThroughHomebrew(t *testing.T) {
-	brewLog := func(dir string) string { return strings.TrimSpace(read(t, filepath.Join(dir, "log"))) }
-	restore := caskInstalled
-	t.Cleanup(func() { caskInstalled = restore })
-
-	// The cask's own cyfr, the one it links into the prefix's bin: brew
-	// replaces it with the app, and the update goes on as it.
-	s := newProgramScenario(t, "0.9.0", "0.10.0")
-	dir := fakeBrew(t, "0.9.0", "0.10.0")
-	caskInstalled = restore
-	linked := filepath.Join(dir, "bin", "cyfr")
-	writeFile(t, linked, "the cask's cyfr")
-	selfExecutable = func() (string, error) { return linked, nil }
-	out, err := s.run(updateOptions{})
-	// The update goes on as the cyfr brew links, by the path brew gives.
-	want := linked
-	if err != nil || len(s.handed) != 1 || !slices.Equal(s.handed[0], []string{want, want, "update", "--continue-as", "0.10.0"}) {
-		t.Fatalf("cyfr update through brew answered %v, handovers %v:\n%s", err, s.handed, out)
-	}
-	if got := brewLog(dir); got != "list --cask cyfr\n--prefix\nupdate\ninfo --cask --json=v2 cyfr\nupgrade --cask cyfr\nlist --cask --versions cyfr\n--prefix" {
-		t.Errorf("brew ran:\n%s", got)
-	}
-	if len(s.fetched) != 0 || read(t, linked) != "the cask's cyfr" {
-		t.Errorf("the cask's cyfr was downloaded %v or replaced by cyfr update itself", s.fetched)
-	}
-
-	// A standalone cyfr beside the cask is never left behind: it is
-	// verified first and replaced once brew has installed the release.
-	s = newProgramScenario(t, "0.9.0", "0.10.0")
-	dir = fakeBrew(t, "0.9.0", "0.10.0")
-	caskInstalled = restore
-	out, err = s.run(updateOptions{})
-	if err != nil {
-		t.Fatalf("cyfr update beside a cask answered %v:\n%s", err, out)
-	}
-	s.installed("0.10.0")
-	if got := brewLog(dir); got != "list --cask cyfr\n--prefix\nupdate\ninfo --cask --json=v2 cyfr\nupgrade --cask cyfr\nlist --cask --versions cyfr" {
-		t.Errorf("brew ran:\n%s", got)
-	}
-	if want := "The CYFR app and this cyfr, " + resolvedPath(t, s.self) + ", are release 0.10.0.\n"; !strings.Contains(out, want) {
-		t.Errorf("the update did not say %q:\n%s", want, out)
-	}
-
-	// A tap that still offers the old release changes nothing.
-	s = newProgramScenario(t, "0.9.0", "0.10.0")
-	dir = fakeBrew(t, "0.9.0", "0.9.0")
-	caskInstalled = restore
-	if _, err := s.run(updateOptions{}); err == nil || !strings.HasPrefix(err.Error(), "Homebrew's tap offers cyfr 0.9.0, not 0.10.0; nothing was changed") || len(s.handed) != 0 {
-		t.Errorf("a tap on the old release answered %v, handovers %v", err, s.handed)
-	}
-	if got := brewLog(dir); got != "list --cask cyfr\n--prefix\nupdate\ninfo --cask --json=v2 cyfr" {
-		t.Errorf("brew ran for a tap on the old release:\n%s", got)
-	}
-
-	// brew that exits cleanly on the old release is not taken for the new.
-	s = newProgramScenario(t, "0.9.0", "0.10.0")
-	dir = fakeBrew(t, "0.9.0", "0.9.0")
-	writeFile(t, filepath.Join(dir, "offers"), "0.10.0\n")
-	caskInstalled = restore
-	if _, err := s.run(updateOptions{}); err == nil || !strings.Contains(err.Error(), "brew exited cleanly but the cyfr cask is still 0.9.0, not 0.10.0.") ||
-		!strings.Contains(err.Error(), "the CYFR app is release 0.9.0; your CYFR was not touched") || len(s.handed) != 0 || read(t, s.self) != "old cyfr" {
-		t.Errorf("brew left on the old release answered %v, handovers %v", err, s.handed)
-	}
-
-	// A tap whose cask names other bytes than the release's signed
-	// installer changes nothing: brew never upgrades.
-	s = newProgramScenario(t, "0.9.0", "0.10.0")
-	dir = fakeBrew(t, "0.9.0", "0.10.0")
-	caskInstalled = restore
-	writeFile(t, filepath.Join(dir, "sha256"), strings.Repeat("0", 64))
-	if _, err := s.run(updateOptions{}); err == nil || err.Error() != "Homebrew's cyfr cask names other bytes than release 0.10.0's signed installer for this Mac; nothing was changed and CYFR runs as it did" || len(s.handed) != 0 {
-		t.Errorf("a cask of other bytes answered %v, handovers %v", err, s.handed)
-	}
-	if got := brewLog(dir); got != "list --cask cyfr\n--prefix\nupdate\ninfo --cask --json=v2 cyfr" {
-		t.Errorf("brew ran for a cask of other bytes:\n%s", got)
-	}
-
-	s = newProgramScenario(t, "0.9.0", "0.10.0")
-	dir = fakeBrew(t, "0.9.0", "0.10.0")
-	caskInstalled = restore
-	_, err = s.run(updateOptions{version: "0.10.0-rc.1"})
-	if err == nil || !strings.Contains(err.Error(), "installed by Homebrew") || !strings.Contains(err.Error(), "CYFR_VERSION=0.10.0-rc.1 sh") || len(s.handed) != 0 {
-		t.Errorf("--version beside a cask install answered %v", err)
-	}
-	if got := brewLog(dir); got != "list --cask cyfr\n--prefix" || read(t, s.self) != "old cyfr" {
-		t.Errorf("brew ran for a refused --version, or the standalone cyfr changed:\n%s", got)
-	}
-
-	s = newProgramScenario(t, "0.9.0", "0.10.0")
-	fakeBrew(t, "0.9.0", "0.10.0")
-	caskInstalled = restore
-	if _, err := s.run(updateOptions{version: "0.10.0"}); err != nil || len(s.handed) != 1 {
-		t.Errorf("--version naming the tap's release answered %v, handovers %v", err, s.handed)
-	}
-}
-
-// caskSum is the sha256 the fake brew's cask names and the release's
-// signed checksums name for the Mac's installer.
-const caskSum = "5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e"
 
 // handoverDir is where the handover scenario (TestMain) finds the program
 // file it replaces and writes what the program it hands over to saw.
@@ -851,8 +692,6 @@ func runHandover() int {
 	}
 	version.Version = "0.9.0"
 	latestRelease = func(context.Context) (string, error) { return "0.10.0", nil }
-	caskInstalled = func() bool { return false }
-	machine.appPresent = func() bool { return false }
 	updateLockPath = filepath.Join(dir, "update.lock")
 	selfExecutable = func() (string, error) { return filepath.Join(dir, release.BinaryName(runtime.GOOS)), nil }
 	fetchBinary = func(context.Context, string, string, string) ([]byte, error) { return binary, nil }

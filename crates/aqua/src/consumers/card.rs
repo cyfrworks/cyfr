@@ -20,14 +20,22 @@ impl Consumer for Settled {
         subscribes: &[CARD_SETTLED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "A turn was not told how the card it waited at was answered.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let Self(engine) = self;
-        let CardSettled { card, allowed } = record.read()?;
+        let settled: CardSettled = record.read()?;
         if let Entered::Athanor(grant) = engine.sanctum.reactions().enter(tx, record)? {
             let rows = tx.athanor(&grant);
-            let next = engine.turns(tx, &rows).card_settled(card, allowed)?;
+            // Their yes is as old as the place of the record that says it,
+            // however late this hears of it.
+            let said_yes = settled.allowed.then(|| record.seq());
+            let next = engine.turns(tx, &rows).card_settled(
+                settled.card,
+                settled.asks_again(),
+                said_yes,
+            )?;
             engine.starts_after(tx, next.into_iter().collect());
         }
         Ok(Reaction::Done)

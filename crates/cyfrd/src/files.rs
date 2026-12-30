@@ -9,25 +9,21 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use canvas::{FileAt, Files};
 use opus::Opus;
-use prima::{Refusal, Revision};
+use prima::Refusal;
 
 pub(crate) struct PersonsFiles(pub(crate) Arc<Opus>);
 
 impl Files for PersonsFiles {
-    fn at(
-        &self,
-        rows: &AthanorRead<'_, '_>,
-        path: &str,
-        seen: Revision,
-    ) -> Result<FileAt, Refusal> {
+    fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal> {
         let opus::FileAt {
             blob,
+            revision,
             size,
             drew_on,
-            ..
-        } = self.0.files().at(rows, path, seen)?;
+        } = self.0.files().at(rows, path)?;
         Ok(FileAt {
             blob,
+            revision,
             size,
             drew_on,
         })

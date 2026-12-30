@@ -135,6 +135,33 @@ func TestKeptEnvironPutsTheHomeAfterCyfrsDrivers(t *testing.T) {
 	}
 }
 
+// A spawn that is apart has nothing of its person's but its home: no work
+// folder on its PATH, and what it installs lands in that home. It is a kept
+// one that shares nothing.
+func TestASpawnApartHasItsHomeAlone(t *testing.T) {
+	apart := validSpec()
+	apart.Kept, apart.Home, apart.Work, apart.User = true, keptHome, keptWork, "40001"
+	apart.HomeRoot, apart.KeptRoot = keptRoot, keptRoot
+	apart.Apart, apart.Env = true, nil
+	want := []string{
+		"HOME=" + keptHome,
+		"LOGNAME=40001",
+		"PATH=/opt/cyfr/bin:" + keptHome + "/.local/bin:" + Path,
+		"TMPDIR=/tmp",
+		"USER=40001",
+		"NPM_CONFIG_PREFIX=" + keptHome + "/.local",
+		"XDG_BIN_HOME=" + keptHome + "/.local/bin",
+	}
+	if got := apart.Environ(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("environ\n got %q\nwant %q", got, want)
+	}
+	scratch := validSpec()
+	scratch.Apart = true
+	if err := scratch.Validate(); err == nil {
+		t.Fatal("a scratch spawn is apart")
+	}
+}
+
 func TestLookPathUsesTheSpawnsPath(t *testing.T) {
 	pooled := validSpec()
 	if got, err := pooled.LookPath("./relative/tool"); err != nil || got != "./relative/tool" {
@@ -351,6 +378,10 @@ func TestRoleSpecValidation(t *testing.T) {
 	if err := inRole.Validate(); err == nil {
 		t.Fatal("a spawn in another uid's group of its role was accepted")
 	}
+	inRole.Cgroup = "/work/rest/builds/machines/keeper-20007"
+	if err := inRole.Validate(); err == nil {
+		t.Fatal("a spawn in its role's group for VMs was accepted")
+	}
 	inRole.Cgroup = "/other/keeper-20007"
 	if err := inRole.Validate(); err == nil {
 		t.Fatal("a spawn in a group that is no role's was accepted")
@@ -412,7 +443,7 @@ func TestMachineSpecValidation(t *testing.T) {
 		Argv:     []string{"/usr/lib/cyfr/guest/firecracker", "--api-sock", "/run/locus/machines/30201-0123456789abcdef0123456789abcdef/api.sock"},
 		Limits:   protocol.Limits{Nofile: 256, Nproc: 64, Fsize: 1 << 20},
 		Reach:    pool.ReachRelay,
-		Cgroup:   "/keeper-30201",
+		Cgroup:   "/work/rest/backends/machines/keeper-30201",
 		Machine:  "/var/lib/locus/guest/" + strings.Repeat("a", 64) + ".sqfs",
 		KeptRoot: "/var/lib/locus/kept",
 	}
@@ -427,7 +458,8 @@ func TestMachineSpecValidation(t *testing.T) {
 		"a terminal":               func(s *Spec) { s.Terminal = true },
 		"a kept home":              func(s *Spec) { s.Kept = true },
 		"root's group":             func(s *Spec) { s.GID = 0 },
-		"another uid's folder":     func(s *Spec) { s.UID, s.Cgroup = 30202, "/keeper-30202" },
+		"another uid's folder":     func(s *Spec) { s.UID, s.Cgroup = 30202, "/work/rest/backends/machines/keeper-30202" },
+		"a spawn's group":          func(s *Spec) { s.Cgroup = "/work/rest/backends/keeper-30201" },
 		"no kept root to cover":    func(s *Spec) { s.KeptRoot = "" },
 		"a disk with no route": func(s *Spec) {
 			s.Disk, s.KeptRoot = "/var/lib/locus/kept/"+strings.Repeat("b", 64)+".img", "/var/lib/locus/kept"

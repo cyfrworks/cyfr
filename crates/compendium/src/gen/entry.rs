@@ -67,6 +67,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("changes", "Changed defaults"), ("entry", "Entry")],
+            as_written: &["changes"],
             summary: "Choose the version of a reagent, a tincture or a scroll that is used.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"changes\":{\"description\":\"Changed defaults\",\"type\":\"object\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -76,6 +77,15 @@ pub mod entry {
         };
         type Args = EntryActivateArgs;
         type Answer = EntryActivateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryActivateAnswer::Activated { .. } => ::prima::op::CameTo::Done,
+                    EntryActivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -134,17 +144,29 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            as_written: &[],
             summary: "Switch a reagent, a tincture or a scroll off and keep every version of it.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Switch this off",
             sentence: Some(
-                "It is not used until you choose a version again. Every version stays.",
+                "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
             ),
         };
         type Args = EntryDeactivateArgs;
         type Answer = EntryDeactivateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryDeactivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryDeactivateAnswer::Deactivated { .. } => {
+                        ::prima::op::CameTo::Done
+                    }
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -213,6 +235,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "From"), ("into", "Yours")],
+            as_written: &[],
             summary: "Make a reagent, a tincture or a scroll of your own from one you have.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"From\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"into\":{\"description\":\"Yours\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\",\"into\"],\"type\":\"object\"}",
@@ -222,6 +245,15 @@ pub mod entry {
         };
         type Args = EntryForkArgs;
         type Answer = EntryForkAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryForkAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryForkAnswer::Forked { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -237,6 +269,12 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub after: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub digest: Option<String>,
         pub entry: ::prima::EntryRef,
         #[serde(
             default,
@@ -262,6 +300,12 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub log: Option<::prima::RunId>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub webhook: Option<String>,
     }
     ::prima::object_only!(EntryInspectArgs);
     impl ::std::fmt::Debug for EntryInspectArgs {
@@ -274,6 +318,9 @@ pub mod entry {
             if let Some(value) = &self.after {
                 ::prima::op::check_text("after", value, 1, 1024)?;
             }
+            if let Some(value) = &self.digest {
+                ::prima::op::check_text("digest", value, 71, 71)?;
+            }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             if let Some(value) = &self.file {
                 ::prima::op::check_text("file", value, 1, 1024)?;
@@ -284,9 +331,33 @@ pub mod entry {
             if let Some(value) = &self.log {
                 ::prima::op::check_written("log", value, 41, 41)?;
             }
+            if let Some(value) = &self.webhook {
+                ::prima::op::check_text("webhook", value, 1, 200)?;
+            }
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum EntryInspectWebhookIs {
+        #[serde(rename = "unused")]
+        Unused,
+        #[serde(rename = "unknown")]
+        Unknown,
+        #[serde(rename = "takes_none")]
+        TakesNone,
+        #[serde(rename = "takes")]
+        Takes,
+    }
+    ::prima::name_only!(EntryInspectWebhookIs);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum EntryInspectAnswer {
@@ -341,6 +412,12 @@ pub mod entry {
                 skip_serializing_if = "Option::is_none"
             )]
             source: Option<Source>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            unused: Option<Vec<Unused>>,
             versions: Vec<Stored>,
         },
         #[serde(rename = "file")]
@@ -356,7 +433,20 @@ pub mod entry {
             revision: u64,
         },
         #[serde(rename = "functions")]
-        Functions { document: ::prima::json::Document, version: String },
+        Functions { digest: String, document: ::prima::json::Document, version: String },
+        #[serde(rename = "held")]
+        Held {
+            content: Content,
+            digest: String,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
+            path: String,
+            version: String,
+        },
         #[serde(rename = "log")]
         Log {
             build: ::prima::RunId,
@@ -367,6 +457,24 @@ pub mod entry {
             )]
             next: Option<u64>,
             text: String,
+        },
+        #[serde(rename = "webhook")]
+        Webhook {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            digest: Option<String>,
+            fills: String,
+            is: EntryInspectWebhookIs,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
+            others: Vec<String>,
         },
     }
     ::prima::object_only!(EntryInspectAnswer);
@@ -397,15 +505,18 @@ pub mod entry {
             }),
             labels: &[
                 ("after", "After"),
+                ("digest", "Digest"),
                 ("entry", "Entry"),
                 ("file", "File"),
                 ("from", "From"),
                 ("functions", "Functions"),
                 ("log", "Build"),
+                ("webhook", "Webhook"),
             ],
+            as_written: &[],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"webhook\":{\"description\":\"Webhook\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Entry",
             sentence: None,
@@ -516,6 +627,7 @@ pub mod entry {
                 ("public", "Public"),
                 ("registry", "Registry"),
             ],
+            as_written: &[],
             summary: "Make a version you built public in a registry.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"public\":{\"description\":\"Public\",\"type\":\"boolean\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"},\"signature\":{\"maxLength\":65536,\"minLength\":2,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -527,6 +639,18 @@ pub mod entry {
         };
         type Args = EntryPublishArgs;
         type Answer = EntryPublishAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryPublishAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryPublishAnswer::Published { .. } => ::prima::op::CameTo::Done,
+                    EntryPublishAnswer::Unpublished { .. } => {
+                        ::prima::op::CameTo::Nothing
+                    }
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -599,6 +723,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry"), ("registry", "Registry")],
+            as_written: &[],
             summary: "Get a version of a reagent, a tincture or a scroll from a registry.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -608,6 +733,15 @@ pub mod entry {
         };
         type Args = EntryPullArgs;
         type Answer = EntryPullAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryPullAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryPullAnswer::Pulled { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -666,6 +800,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            as_written: &[],
             summary: "Remove a reagent, a tincture or a scroll and every version of it.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -677,6 +812,15 @@ pub mod entry {
         };
         type Args = EntryRemoveArgs;
         type Answer = EntryRemoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryRemoveAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryRemoveAnswer::Removed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -752,6 +896,7 @@ pub mod entry {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "The reagents, tinctures and scrolls you have.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"kind\":{\"enum\":[\"reagent\",\"tincture\",\"scroll\"],\"type\":\"string\"},\"text\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
@@ -796,7 +941,7 @@ pub mod entry {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub reason: Option<String>,
+        pub reason: Option<Why>,
         pub state: BuildState,
     }
     ::prima::object_only!(Build);
@@ -809,9 +954,6 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("build", &self.build, 41, 41)?;
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
-            if let Some(value) = &self.reason {
-                ::prima::op::check_text("reason", value, 1, 64)?;
-            }
             Ok(())
         }
     }
@@ -846,6 +988,12 @@ pub mod entry {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Described {
         pub digest: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub files: Option<Files>,
         pub manifest: ::prima::json::Document,
         pub version: String,
     }
@@ -858,6 +1006,9 @@ pub mod entry {
     impl ::prima::op::Bounded for Described {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            if let Some(value) = &self.files {
+                ::prima::op::check_within("files", value)?;
+            }
             ::prima::op::check_document("manifest", &self.manifest, 65536)?;
             ::prima::op::check_text("version", &self.version, 5, 64)?;
             Ok(())
@@ -879,6 +1030,34 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("bytes", i128::from(self.bytes), 0, 1048576)?;
             ::prima::op::check_text("path", &self.path, 1, 1024)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Files {
+        pub digest: String,
+        pub files: Vec<File>,
+        pub more: bool,
+    }
+    ::prima::object_only!(Files);
+    impl ::std::fmt::Debug for Files {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Files")
+        }
+    }
+    impl ::prima::op::Bounded for Files {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            ::prima::op::check_len("files", self.files.len(), 0, 64)?;
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }
@@ -916,7 +1095,12 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub follows: Option<Follows>,
-        pub origin: Origin,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub origin: Option<Origin>,
     }
     ::prima::object_only!(Found);
     impl ::std::fmt::Debug for Found {
@@ -990,9 +1174,14 @@ pub mod entry {
     impl ::prima::op::Bounded for Source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),
@@ -1029,6 +1218,98 @@ pub mod entry {
             Ok(())
         }
     }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Unused {
+        pub address: bool,
+        pub default: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub version: Option<String>,
+    }
+    ::prima::object_only!(Unused);
+    impl ::std::fmt::Debug for Unused {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Unused")
+        }
+    }
+    impl ::prima::op::Bounded for Unused {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("default", &self.default, 0, 64)?;
+            if let Some(value) = &self.version {
+                ::prima::op::check_text("version", value, 5, 64)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Why {
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "reagent_invalid")]
+        ReagentInvalid,
+        #[serde(rename = "reagent_feature_refused")]
+        ReagentFeatureRefused,
+        #[serde(rename = "reagent_import_refused")]
+        ReagentImportRefused,
+        #[serde(rename = "wit_invalid")]
+        WitInvalid,
+        #[serde(rename = "wit_mismatch")]
+        WitMismatch,
+        #[serde(rename = "tincture_invalid")]
+        TinctureInvalid,
+        #[serde(rename = "scroll_empty")]
+        ScrollEmpty,
+        #[serde(rename = "scroll_path_invalid")]
+        ScrollPathInvalid,
+        #[serde(rename = "scroll_name_reserved")]
+        ScrollNameReserved,
+        #[serde(rename = "entry_too_large")]
+        EntryTooLarge,
+        #[serde(rename = "version_immutable")]
+        VersionImmutable,
+        #[serde(rename = "library_invalid")]
+        LibraryInvalid,
+        #[serde(rename = "storage_depleted")]
+        StorageDepleted,
+        #[serde(rename = "storage_quota_reached")]
+        StorageQuotaReached,
+        #[serde(rename = "capacity")]
+        Capacity,
+        #[serde(rename = "timeout")]
+        Timeout,
+        #[serde(rename = "memory")]
+        Memory,
+        #[serde(rename = "no_memory")]
+        NoMemory,
+        #[serde(rename = "unavailable")]
+        Unavailable,
+        #[serde(rename = "unauthorized")]
+        Unauthorized,
+        #[serde(rename = "malformed")]
+        Malformed,
+        #[serde(rename = "protocol_mismatch")]
+        ProtocolMismatch,
+        #[serde(rename = "output_invalid")]
+        OutputInvalid,
+        #[serde(rename = "abandoned")]
+        Abandoned,
+        #[serde(rename = "other")]
+        Other,
+    }
+    ::prima::name_only!(Why);
     /// What answers for `entry`. `cyfrd` binds each method to its name.
     pub trait EntryHandlers: Send + Sync + 'static {
         /// Choose the version of a reagent, a tincture or a scroll that is used.

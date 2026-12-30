@@ -33,12 +33,15 @@ pub const APART: [&str; 1] = [graph::RUNNER];
 /// generator reads them each time it reads the catalog, which it holds to
 /// them. What a change of any contract affects is this crate's to say, and its
 /// tests hold what it says to the contracts that are there.
-const READ_BY: [(&str, &[&str]); 5] = [
+const READ_BY: [(&str, &[&str]); 8] = [
     ("contracts/", &["contracts-gen", "workspace-check"]),
     ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
     ("tests/fixtures/canvas_assets/", &["canvas"]),
+    ("tests/teller-proof/probe.json", &["compendium"]),
+    ("tests/teller-proof/question_probe.json", &["compendium"]),
+    ("tests/wasm/", &["compendium"]),
 ];
 
 /// What every reader of a vector is tested against again, in each language,
@@ -56,7 +59,11 @@ const WIRES: [&str; 2] = ["crates/prima/", "wit/"];
 /// a file, a folder where it ends in `/`, or, where it ends in `*`, whatever
 /// begins so.
 const SUITES: [(&str, bool, &[&str]); 27] = [
-    ("prism-kernel", true, &["web/prism/kernel/"]),
+    (
+        "prism-kernel",
+        true,
+        &["web/prism/kernel/", "web/prism/shared/"],
+    ),
     (
         "prism-rings",
         false,
@@ -65,10 +72,20 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "web/prism/kernel/src/",
             "web/prism/kernel/static/",
             "web/prism/kernel/test/",
+            "web/prism/shared/",
             "scripts/rings.sh",
         ],
     ),
-    ("prism-app", false, &["web/prism/app/"]),
+    (
+        "prism-app",
+        false,
+        &[
+            "web/prism/app/",
+            "web/prism/shared/",
+            // The providers each driver asks with a key, which its form offers.
+            "apps/locus/keeper/internal/drivers/drivers.json",
+        ],
+    ),
     // The native client, of a workspace apart. Its host is built of Prima and
     // reads the vectors; the rest is what its own table is written from, and
     // what its workspace is held to the home's in.
@@ -142,20 +159,18 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".env.example",
             "docker-compose.yml",
             "scripts/release/scaffold.sh",
-            // The site it writes for a person's own proxy, and its logo.
+            // The site it writes for a person's own proxy.
             "README.md",
-            ".github/logo.png",
             // The document it finds a home's account service in.
             "web/prism/kernel/static/index.html",
         ],
     ),
     // The account pages: their source and its build, the vectors their tests
-    // read, and what they say of a device and of a home.
+    // read, and what they say of a home.
     (
         "account",
         true,
         &[
-            "apps/codex/internal/shell/pages.go",
             "crates/sanctum/src/people.rs",
             "scripts/account.sh",
             "web/account/",
@@ -223,8 +238,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         true,
         &[
             "tests/browser/",
-            // How the proof of a server's install reads what `cyfr` prints.
+            // How the proof of a server's install reads what `cyfr` prints, and
+            // which release there is to install.
             "tests/install-screen-proof/printed*",
+            "tests/install-screen-proof/published*",
+            "scripts/install.sh",
             "tests/lib/",
             "tests/registry-stand-in/",
             "tests/release-boot/",
@@ -258,6 +276,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/cyfrd/",
             // The teller's wire, and what it masks by.
             "crates/prima/src/mask.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/teller.rs",
             "crates/teller/",
             ".env.example",
@@ -285,6 +304,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/wasm/probe/",
             "crates/teller/",
             "crates/prima/src/teller.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/mask.rs",
             "crates/compendium/src/registry/",
             "crates/opus/src/host/",
@@ -418,10 +438,12 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "scripts/ci/image-boots.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
             "tests/multi-home-smoke/hosted.sh",
             "tests/registry-stand-in/",
+            "tests/release-boot/enterprise-compose.sh",
             "tests/release-boot/enterprise-image.sh",
             "tests/release-boot/enterprise.sh",
             "tests/release-boot/fixture.mjs",
@@ -440,6 +462,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/emissary/",
             "enterprise/",
             "scripts/lib/run-names.sh",
+            // The image the daemon runs from, which is made there too.
+            "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/browser/",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
@@ -480,6 +505,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/containerd-image-store.sh",
+            // Which release is the last one, and its schema.
+            "scripts/ci/last-schema.sh",
+            "scripts/ci/proved-against.sh",
+            "scripts/ci/published-checksums.sh",
+            "scripts/ci/published-releases.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/",
@@ -562,7 +592,6 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "contracts/vectors/brain_wire.json",
-            "contracts/vectors/browser_frames.json",
             "contracts/vectors/locus_backends.json",
             "contracts/vectors/locus_pool.json",
             "contracts/vectors/locus_roles.json",
@@ -1056,6 +1085,10 @@ mod tests {
                 "consent harness hosting",
             ),
             (
+                "tests/release-boot/enterprise-compose.sh",
+                "consent harness hosting",
+            ),
+            (
                 "tests/release-boot/enterprise-image.sh",
                 "consent harness hosting",
             ),
@@ -1066,7 +1099,11 @@ mod tests {
             ("enterprise/internal/route/route.go", "homes hosting"),
             (
                 "scripts/release/enterprise.Dockerfile",
-                "compose hosting tooling update",
+                "compose homes hosting tooling update",
+            ),
+            (
+                "scripts/release/hosting-image.sh",
+                "compose homes hosting tooling update",
             ),
             (
                 "scripts/release/scaffold.sh",
@@ -1109,7 +1146,7 @@ mod tests {
                 "consent hosting seed stack",
             ),
             (
-                "seed/entries/local/r/openai/2.0.3/reagent.wasm",
+                "seed/entries/local/r/openai/2.1.0/reagent.wasm",
                 "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "account consent"),
@@ -1126,6 +1163,10 @@ mod tests {
             (
                 "crates/teller/src/process.rs",
                 "compose hosting stack teller",
+            ),
+            (
+                "crates/prima/src/placement.rs",
+                "account codex harness keeper locus prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/prima/src/teller.rs",
@@ -1160,6 +1201,10 @@ mod tests {
                 "compose tooling update",
             ),
             ("scripts/ci/retry.sh", "compose link stack tooling"),
+            ("scripts/ci/last-schema.sh", "tooling update"),
+            ("scripts/ci/proved-against.sh", "tooling update"),
+            ("scripts/ci/published-checksums.sh", "tooling update"),
+            ("scripts/ci/published-releases.sh", "tooling update"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
                 "backends builder compose hosting keeper link locus runner update",
@@ -1195,7 +1240,7 @@ mod tests {
                 "consent hosting runner seed stack",
             ),
             ("README.md", "codex"),
-            (".github/logo.png", "codex tooling"),
+            (".github/logo.png", "tooling"),
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
@@ -1258,14 +1303,12 @@ mod tests {
                 "backends builder compose keeper locus runner seed update",
             ),
             ("tests/install-screen-proof/printed.sh", "harness"),
+            ("tests/install-screen-proof/published.sh", "harness"),
+            ("scripts/install.sh", "harness tooling"),
             // The account pages, and what they say of a home.
             ("web/account/src/pages/new.js", "account consent"),
             ("web/account/test/pages.test.mjs", "account consent"),
             ("web/accounts/src/pages/new.js", ""),
-            (
-                "apps/codex/internal/shell/pages.go",
-                "account codex compose link update",
-            ),
             ("web/account/build.mjs", "account consent"),
             ("tests/tailnet-real/run.sh", "stack"),
             ("tests/link-proof/run.sh", "link"),

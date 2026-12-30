@@ -16,14 +16,11 @@
 use std::collections::BTreeMap;
 
 use prima::Secret;
-use prima::mask::{Forms, MIN_SESSION_VALUE_BYTES};
-use prima::teller::{Binding, CredentialKind};
+use prima::mask::{Forms, MASK, MIN_SESSION_VALUE_BYTES};
+use prima::teller::{Binding, CredentialKind, MAX_VALUE_BYTES};
 use zeroize::Zeroizing;
 
 use crate::disclose;
-
-/// The longest text of a credential: one a request's head has room for.
-const MAX_VALUE_BYTES: usize = 8 * 1024;
 
 /// The longest credential: one two of which fit in a job.
 const MAX_DOCUMENT_BYTES: usize = 16 * 1024;
@@ -57,6 +54,14 @@ const fn is_printable(b: u8) -> bool {
 /// What one segment of a path takes.
 fn is_in_segment(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@".contains(&b)
+}
+
+/// Whether masking `text` would leave it as it was: it is what stands where a
+/// credential was, or has that for its last word (`forms_of`). No credential is
+/// that. So whoever has a text masked and has it back unchanged knows that none
+/// was in it, unless several together do that: pieces of the mask that spell it.
+fn is_the_mask(text: &str) -> bool {
+    text.rsplit(' ').next() == Some(MASK)
 }
 
 /// Whether a runner may ask a field by `name`.
@@ -197,7 +202,7 @@ impl Document {
             |text: &str| (1..=MAX_VALUE_BYTES).contains(&text.len()) && text.bytes().all(is_one_of);
         fields
             .iter()
-            .all(|(_, text)| fits(text))
+            .all(|(_, text)| fits(text) && !is_the_mask(text))
             .then_some(Self { kind, fields })
     }
 
@@ -206,26 +211,31 @@ impl Document {
         found.map(|(_, text)| text.as_str())
     }
 
-    /// Whether this is what a browser may seal: a client's attempt is the
-    /// teller's own to draw a verifier for.
+    /// Whether this is what a browser may seal. An account's tokens are what
+    /// the teller redeemed itself, and a client's attempt is its own to draw a
+    /// verifier for.
     pub(crate) fn is_a_persons(&self) -> bool {
-        self.kind != CredentialKind::OauthClient || self.field(CODE_VERIFIER).is_none()
+        match self.kind {
+            CredentialKind::Oauth => false,
+            CredentialKind::OauthClient => self.field(CODE_VERIFIER).is_none(),
+            CredentialKind::ApiKey
+            | CredentialKind::Bundle
+            | CredentialKind::Registry
+            | CredentialKind::Chat
+            | CredentialKind::Signing => true,
+        }
     }
 
-    /// The text a request is given: the one a kind has, or the field of a
-    /// bundle that `name` is.
-    pub(crate) fn attached(&self, name: Option<&str>) -> Option<&str> {
-        match (self.kind, name) {
-            (CredentialKind::Bundle, Some(name)) => self.field(name),
-            (CredentialKind::Oauth, None) => self.field(ACCESS_TOKEN),
-            (
-                CredentialKind::ApiKey
-                | CredentialKind::Registry
-                | CredentialKind::Chat
-                | CredentialKind::Signing,
-                None,
-            ) => self.field(VALUE),
-            _ => None,
+    /// The one text that a request is given or checked with. A bundle has
+    /// none: nothing it is sealed for says which of its fields that is.
+    pub(crate) fn attached(&self) -> Option<&str> {
+        match self.kind {
+            CredentialKind::Oauth => self.field(ACCESS_TOKEN),
+            CredentialKind::ApiKey
+            | CredentialKind::Registry
+            | CredentialKind::Chat
+            | CredentialKind::Signing => self.field(VALUE),
+            CredentialKind::Bundle | CredentialKind::OauthClient => None,
         }
     }
 
@@ -343,6 +353,44 @@ mod tests {
         }
     }
 
+    /// Wherever a credential is found in a text, the text comes back another. What
+    /// would not is no credential, whichever kind it is given as and also behind
+    /// a scheme.
+    #[test]
+    fn no_credential_is_the_mask_itself() {
+        use CredentialKind::{ApiKey, Bundle, Oauth, OauthClient, Signing};
+        for (kind, document) in [
+            (ApiKey, r#"{"value":"[REDACTED]"}"#),
+            (Oauth, r#"{"access_token":"[REDACTED]"}"#),
+            (
+                Oauth,
+                r#"{"access_token":"ya29.a","refresh_token":"[REDACTED]"}"#,
+            ),
+            (OauthClient, r#"{"client_secret":"[REDACTED]"}"#),
+            (Signing, r#"{"value":"Bearer [REDACTED]"}"#),
+            (Bundle, r#"{"id":"AKIA","key":"[REDACTED]"}"#),
+            (Bundle, r#"{"header":"Basic a [REDACTED]"}"#),
+        ] {
+            assert!(read(kind, document).is_none(), "{document}");
+        }
+        // What holds the mask, or is a part of it, is found as any other is.
+        for text in [
+            "REDACTED",
+            "[REDACTED",
+            "[redacted]",
+            "[REDACTED]x",
+            "[REDACTED] x",
+            "[REDACTED][REDACTED]",
+        ] {
+            let bundle = Document::read(CredentialKind::Bundle, &written(&[("key", text)]));
+            let forms = disclosed_forms(&[bundle.expect(text)]);
+            let (said, mut stream) = (format!("it is {text}, they say"), forms.stream());
+            let mut masked = stream.push(said.as_bytes());
+            masked.extend(stream.finish());
+            assert_ne!(masked, said.as_bytes(), "{text}");
+        }
+    }
+
     #[test]
     fn a_document_is_bounded() {
         let long = |bytes| {
@@ -378,9 +426,12 @@ mod tests {
         assert!(fields(&document, 2_000, |name| name != "f1999").is_none());
     }
 
-    /// The name is a client's attempt's, and any other's own to use.
+    /// An account's tokens are redeemed here. The verifier's name is a
+    /// client's attempt's, and any other's own to use.
     #[test]
-    fn a_verifier_is_drawn_here_for_a_client_alone() {
+    fn an_account_and_a_client_s_verifier_are_nothing_a_person_seals() {
+        let account = read(CredentialKind::Oauth, r#"{"access_token":"ya29.a"}"#);
+        assert!(!account.unwrap().is_a_persons());
         let document = r#"{"code_verifier":"sample"}"#;
         assert!(
             read(CredentialKind::Bundle, document)
@@ -420,18 +471,17 @@ mod tests {
             r#"{"access_token":"ya29.a","refresh_token":"1//0g"}"#,
         )
         .unwrap();
-        assert_eq!(account.attached(None), Some("ya29.a"));
+        assert_eq!(account.attached(), Some("ya29.a"));
         assert_eq!(account.disclosed("access_token"), Some("ya29.a"));
         assert_eq!(account.disclosed("refresh_token"), None);
         let masked = disclosed_forms(&[account]).whole(b"ya29.a 1//0g");
         assert_eq!(masked, b"[REDACTED] 1//0g");
         let bundle = read(CredentialKind::Bundle, r#"{"id":"AKIA","key":"s3"}"#).unwrap();
-        assert_eq!(bundle.attached(Some("key")), Some("s3"));
-        assert_eq!(bundle.attached(Some("no")).or(bundle.attached(None)), None);
+        assert_eq!(bundle.attached(), None);
         assert_eq!(bundle.disclosed("id"), Some("AKIA"));
         let bot = read(CredentialKind::Chat, r#"{"value":"1:a"}"#).unwrap();
         assert_eq!(
-            (bot.attached(None), bot.disclosed("value")),
+            (bot.attached(), bot.disclosed("value")),
             (Some("1:a"), None)
         );
     }

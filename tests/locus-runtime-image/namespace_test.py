@@ -17,6 +17,7 @@ and an emit not held for the client.
 Usage: python3 -I tests/locus-runtime-image/namespace_test.py
 """
 
+import base64
 import json
 import os
 import socket
@@ -246,7 +247,7 @@ def keeper(sock, requests, marks):
                 send({"v": V, "type": "measured", "id": request["id"], **owner, "bytes": (180 << 20) + (64 << 20) * holding(),
                       "lesser": False, "cpu_us": 41_250, "age_ms": 412})
             if releasing:
-                send({"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": None, "signal": "SIGTERM", "memory": None})
+                send({"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": None, "signal": "SIGTERM", "memory": None, "retired": False})
                 send({"v": V, "type": "released", "spawn_id": SPAWN_ID})
                 releasing, free = False, True
 
@@ -364,7 +365,7 @@ class PlacesClient(unittest.TestCase):
         self.fails(self.edited("reused", lambda got: [{**reply, "bytes": 0} for reply in got]), "reused for another run")
 
     def test_a_runner_that_ended_before_its_release_fails(self):
-        exited = {"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": 1, "signal": None, "memory": None}
+        exited = {"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": 1, "signal": None, "memory": None, "retired": False}
         self.fails(self.edited("warm", lambda got: [exited] + got), "back at rest")
 
     def test_a_reading_answered_only_after_released_fails(self):
@@ -385,7 +386,7 @@ class AfterPlaced(unittest.TestCase):
 
     def ran(self, memtotal_kb, placed):
         stdout = (f"memtotal:{memtotal_kb}\nreply:{json.dumps(placed)}\n"
-                  + 'reply:{"v": 17, "type": "spawned", "id": "1", "spawn_id": "x", "uid": 1, "pid": 2}\n')
+                  + 'reply:{"v": 21, "type": "spawned", "id": "1", "spawn_id": "x", "uid": 1, "pid": 2}\n')
         return subprocess.CompletedProcess([], 0, stdout, "")
 
     def test_the_place_placed_with_half_the_machine_passes_and_the_rest_is_answered(self):
@@ -422,6 +423,13 @@ class ServiceFrames(unittest.TestCase):
     def test_a_host_answer_is_the_vectors_frame_and_a_host_call_reads_whole(self):
         call, answer = (json.loads(RELAY["exchange"][n]["json"]) for n in (0, 1))
         self.assertEqual(namespace.relay_frame(answer)[4:], RELAY["exchange"][1]["json"].encode())
+        self.assertEqual(namespace.PIECE_BYTES, RELAY["max_piece_bytes"])
+        body = base64.b64decode(answer["body"])
+        self.assertEqual([{**frame, "seq": 0} for frame in namespace.host_answers(call, 200, body)], [answer])
+        long = list(namespace.host_answers(call, 200, bytes(namespace.PIECE_BYTES + 5)))
+        self.assertEqual([(frame["status"], frame["left"]) for frame in long], [(200, 5), (None, 0)])
+        self.assertEqual([(frame["status"], frame["left"], frame["body"]) for frame in namespace.host_answers(call, None, b"")],
+                         [(None, 0, "")])
         sent = namespace.relay_frame(call) + namespace.relay_frame(answer)
         self.assertEqual(namespace.relay_frames(sent[:-1]), ([call], sent[len(namespace.relay_frame(call)):-1]))
         self.assertEqual(namespace.relay_frames(sent), ([call, answer], b""))

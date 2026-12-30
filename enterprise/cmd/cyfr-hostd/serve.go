@@ -223,7 +223,10 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 			return fmt.Errorf("--kvm-listen: %w", err)
 		}
 		is, err := machine.Measure()
-		if err != nil {
+		if errors.Is(err, place.ErrNoLocus) {
+			// Its Locus is started once what it is given is there, which this has made.
+			says.Warn("no home is placed on this machine before its Locus runs", "why", err)
+		} else if err != nil {
 			return fmt.Errorf("--kvm-listen: what this machine has is not to be measured: %w", err)
 		}
 		if !is.KVM {
@@ -362,12 +365,18 @@ func (h *hosting) Replicate(ctx context.Context, id string) error {
 	return nil
 }
 
-// Remove takes the certificate of a home that is gone away with it.
-func (h *hosting) Remove(ctx context.Context, id string) error {
-	if err := h.Node.Remove(ctx, id); err != nil {
-		return err
+// Remove takes the certificate of a home that is gone away with it. Of a home that went to
+// another node what is here is all that goes, and at is that node.
+func (h *hosting) Remove(ctx context.Context, id string) (at string, err error) {
+	if h.going() == nil {
+		if at, err = h.transfers.Removes(ctx, id); at != "" || err != nil {
+			return at, err
+		}
 	}
-	return h.made.Forget()
+	if err := h.Node.Remove(ctx, id); err != nil {
+		return "", err
+	}
+	return "", h.made.Forget()
 }
 
 // moves has the homes go on that go from one node to another, and those come
@@ -447,6 +456,20 @@ func (h *hosting) Identity() (operator.Identity, error) {
 
 // Trusts has the other nodes be trusted again that are held for a restore.
 func (h *hosting) Trusts() ([]string, error) { return h.rows.Trusts() }
+
+// Unbar has the node be asked, too, that has a home by its claim which is here and is not declared
+// for that. While a restore is under way nobody is: each is asked for once that is over.
+func (h *hosting) Unbar(ctx context.Context, ids ...string) (is homes.Unbarred, err error) {
+	if is, err = h.Node.Unbar(ctx, ids...); h.transfers == nil {
+		return is, err
+	}
+	for _, one := range is.Elsewhere {
+		if failed := h.transfers.Ask(one.Home); failed != nil {
+			err = errors.Join(err, fmt.Errorf("%s: the node that has the home by its claim is not asked for it: %w", one.Home, failed))
+		}
+	}
+	return is, err
+}
 
 func (h *hosting) Nodes() ([]place.Listed, error) {
 	if h.pool != nil {
@@ -556,13 +579,16 @@ func (h *hosting) Transfer(ctx context.Context, id, to string, without bool) (st
 	return h.transfers.Begin(ctx, id, to, without)
 }
 
-func (h *hosting) Abandon(ctx context.Context, id string) error {
+func (h *hosting) Abandon(ctx context.Context, id string, meant bool) (is string, err error) {
 	if err := h.going(); errors.Is(err, errWaits) {
-		return h.restoring(func(own *identity.Key) error { return transfer.Abandons(ctx, h.transferring(own), id) })
+		return is, h.restoring(func(own *identity.Key) error {
+			is, err = transfer.Abandons(ctx, h.transferring(own), id)
+			return err
+		})
 	} else if err != nil {
-		return err
+		return "", err
 	}
-	return h.transfers.Abandon(ctx, id)
+	return h.transfers.Abandon(ctx, id, meant)
 }
 
 func (h *hosting) Appoint(ctx context.Context, id, node string) error {

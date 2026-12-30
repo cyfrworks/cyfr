@@ -78,14 +78,16 @@ fn told(transcript: &Transcript, seen: Seen<'_>) -> Vec<Told> {
                 let said = std::iter::once(Block::Text(body.clone()));
                 (Role::User, said.chain(points).collect())
             }
-            Message::Note { body } => (Role::User, vec![Block::Text(body.clone())]),
+            Message::Note { body } | Message::Context { body } => {
+                (Role::User, vec![Block::Text(body.clone())])
+            }
             Message::Aqua { body, calls } => {
                 let said = (!body.is_empty()).then(|| Block::Text(body.clone()));
                 let calls = calls.iter().map(call);
                 (Role::Assistant, said.into_iter().chain(calls).collect())
             }
             Message::Tool { call, outcome } => {
-                let name = named(transcript, call);
+                let name = transcript.tool_at(at);
                 let picture = newest.filter(|(newest, ..)| *newest == at);
                 if let (Some((_, _, picture)), Ok(bytes)) = (picture, seen) {
                     let image = Image {
@@ -127,16 +129,6 @@ fn call(call: &ToolCall) -> Block {
         arguments: arguments.unwrap_or_else(|_| "{}".to_owned()),
         provider_data: call.provider.clone(),
     })
-}
-
-/// The tool the call `id` is of, by the name a provider knows it by.
-fn named(transcript: &Transcript, id: &CallId) -> String {
-    let mut calls = transcript.0.iter().flat_map(|message| match message {
-        Message::Aqua { calls, .. } => calls.as_slice(),
-        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
-    });
-    let called = calls.find(|call| call.id == *id);
-    called.map_or_else(String::new, |call| to_model(&call.operation))
 }
 
 const NO_ANSWER: Refusal = Refusal::new(
@@ -188,13 +180,16 @@ fn said(response: Response) -> Vec<TurnEvent> {
     calls
 }
 
+/// Why a model did not answer that no key of its person's fits.
+pub const NO_KEY: &str = "model_key_missing";
+
 /// Why there is no answer, for the person. What the provider itself wrote
 /// may name anything, and is not repeated.
 fn declined_as(kind: DeclineKind) -> Refusal {
     let (class, reason, message) = match kind {
         DeclineKind::SecretDenied => (
             Class::SetupRequired,
-            "model_key_missing",
+            NO_KEY,
             "Connect a key for the model first.",
         ),
         DeclineKind::Authentication => (
@@ -242,6 +237,7 @@ mod tests {
         BrainRequest {
             transcript: Transcript(messages),
             tools: ToolList(vec!["run.start".to_owned()]),
+            history: 0,
         }
     }
 
@@ -433,6 +429,47 @@ mod tests {
         assert!(words.contains(r#""data/b \"c\".png" at revision 7"#));
         assert_eq!(image.media_type, "image/png");
         assert_eq!(image.data, b64::encode(b"\x89PNG"));
+    }
+
+    /// A provider may give a call the id of one in an earlier answer. What
+    /// each came to is said of its own tool, and so is the picture that the
+    /// later one looked at.
+    #[test]
+    fn what_a_call_came_to_is_of_its_own_tool_where_an_id_is_used_again() {
+        let calls = |operation: &str| Message::Aqua {
+            body: String::new(),
+            calls: vec![ToolCall {
+                id: CallId("c1".to_owned()),
+                operation: operation.to_owned(),
+                args: "{}".to_owned(),
+                provider: None,
+            }],
+        };
+        let came = |outcome| Message::Tool {
+            call: CallId("c1".to_owned()),
+            outcome,
+        };
+        let messages = vec![
+            Message::Note {
+                body: "Look".to_owned(),
+            },
+            calls("note.list"),
+            came(ToolOutcome::of(Value::from("nothing"))),
+            calls("file.look"),
+            came(looked("data/a.png", 4)),
+        ];
+        let told = asked(&request(messages), "m", "You are Aqua.", &[], Ok(b"a")).messages;
+        let results = told.iter().flat_map(|it| &it.content);
+        let results = results.filter_map(|block| match block {
+            Block::ToolResult(result) => Some(result.name.as_str()),
+            _ => None,
+        });
+        assert_eq!(results.collect::<Vec<_>>(), ["note-list", "file-look"]);
+        let Some([Block::Text(words), Block::Image(_)]) = told.last().map(|it| &it.content[..])
+        else {
+            panic!("a picture")
+        };
+        assert!(words.contains("your call c1 (file-look)"), "{words}");
     }
 
     /// Whatever keeps the picture from being shown is in the result, and

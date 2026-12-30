@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::identity::grammar::Home;
 use prima::json::Value;
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use prima::{EntryId, PersonId, Secret, SharedThreadId};
 use serde::Serialize;
@@ -124,7 +125,6 @@ pub enum SignInPage {
 pub enum Page {
     Secret {
         kinds: Vec<CredentialKind>,
-        providers: Vec<String>,
     },
     Pair {
         platforms: Vec<String>,
@@ -154,7 +154,7 @@ impl Page {
     /// Whether each of its lists is one a page holds.
     pub fn is_bounded(&self) -> bool {
         let lists: &[usize] = match self {
-            Self::Secret { kinds, providers } => &[kinds.len(), providers.len()],
+            Self::Secret { kinds } => &[kinds.len()],
             Self::Pair {
                 platforms,
                 credentials,
@@ -180,6 +180,7 @@ pub struct SecretForm {
     pub name: String,
     pub provider: Option<String>,
     pub destination: Destination,
+    pub placement: Option<Placement>,
     pub disclosable: bool,
     pub typed: Typed,
 }
@@ -317,9 +318,9 @@ impl Submit {
             fields.need("page", |it| (it.as_text() == Some(name)).then_some(()))
         };
         match page {
-            Page::Secret { kinds, providers } => {
+            Page::Secret { kinds } => {
                 of("secret")?;
-                secret_form(fields, kinds, providers).map(|form| Self::Secret(Box::new(form)))
+                secret_form(fields, kinds).map(|form| Self::Secret(Box::new(form)))
             }
             Page::Pair {
                 platforms,
@@ -412,11 +413,7 @@ impl Submit {
     }
 }
 
-fn secret_form(
-    fields: Fields<'_>,
-    kinds: &[CredentialKind],
-    providers: &[String],
-) -> Result<SecretForm, Unfit> {
+fn secret_form(fields: Fields<'_>, kinds: &[CredentialKind]) -> Result<SecretForm, Unfit> {
     // What was typed is taken first, into buffers of its own that are
     // zeroed whatever becomes of the rest.
     let mut typed = fields.need("fields", typed_fields)?;
@@ -432,7 +429,7 @@ fn secret_form(
             "disclosable",
             "fields",
         ],
-        &["provider", "client"],
+        &["provider", "client", "placement"],
     )?;
     let kind = fields.need("kind", |it| {
         let kind = kind(it.as_text()?)?;
@@ -461,28 +458,52 @@ fn secret_form(
         // entered by nobody.
         (_, _) => return Err(Unfit("client")),
     };
+    // A bundle is for code to be shown and a secret that signs is compared:
+    // neither is sent anywhere, and every other is.
+    let is_sent = !matches!(kind, CredentialKind::Bundle | CredentialKind::Signing);
+    // Where in a request it goes is said of each that is sent, but of a
+    // client's secret: the teller sends that in what it asks a provider itself.
+    let placement = fields.may("placement", |it| {
+        let placement = Placement::parse(it.as_text()?).ok()?;
+        placement.takes(kind).then_some(placement)
+    })?;
+    if placement.is_none() && is_sent && kind != CredentialKind::OauthClient {
+        return Err(Unfit("placement"));
+    }
     let method = |it: &str| serde_json::from_value::<Method>(it.into()).ok();
     Ok(SecretForm {
         name: fields
             .need("name", |it| text(it, MAX_NAME_CHARS))?
             .to_owned(),
-        provider: fields.may("provider", |it| one_of(it, providers))?.cloned(),
+        provider: fields
+            .may("provider", |it| text(it, MAX_NAME_CHARS))?
+            .map(str::to_owned),
         destination: Destination {
             hosts: fields.need("hosts", |it| {
                 let hosts = list(it, MAX_HOST_CHARS, |host| HostPattern::parse(host).ok())?;
-                (!hosts.is_empty()).then_some(hosts)
+                (hosts.is_empty() != is_sent).then_some(hosts)
             })?,
             scheme: Scheme::Https,
             port: 443,
             methods: fields.need("methods", |it| {
                 let methods = list(it, MAX_METHOD_CHARS, method)?;
-                (!methods.is_empty()).then_some(methods)
+                (methods.is_empty() != is_sent).then_some(methods)
             })?,
             paths: fields.need("paths", |it| {
-                list(it, MAX_PATH_CHARS, |path| PathPrefix::parse(path).ok())
+                let paths = list(it, MAX_PATH_CHARS, |path| PathPrefix::parse(path).ok())?;
+                (is_sent || paths.is_empty()).then_some(paths)
             })?,
         },
-        disclosable: fields.need("disclosable", Value::as_bool)?,
+        placement,
+        disclosable: fields.need("disclosable", |it| {
+            let disclosable = it.as_bool()?;
+            let is_fit = match kind {
+                CredentialKind::ApiKey => true,
+                CredentialKind::Bundle => disclosable,
+                _ => !disclosable,
+            };
+            is_fit.then_some(disclosable)
+        })?,
         typed,
     })
 }

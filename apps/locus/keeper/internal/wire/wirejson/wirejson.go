@@ -18,12 +18,15 @@
 //   - whitespace is space, tab, line feed and carriage return, before and
 //     after the value; nothing else may follow it;
 //   - a document nested deeper than MaxDepth arrays and objects is refused
-//     before it is parsed (ErrTooDeep); ReadTo reads to a depth its wire
-//     names.
+//     before it is parsed (ErrTooDeep);
+//   - a document of more values than its reader takes is refused so too
+//     (ErrTooMany).
 //
 // Read bounds the depth it parses to; the size of what it reads is its
 // caller's bound, set before the bytes are read (a body's, at most
-// Prima.HostAPI.max_body_bytes/0). A refusal names no byte of what it
+// Prima.HostAPI.max_body_bytes/0). What it answers holds some fifty times its
+// document's length where that is all small values, so what a guest or a peer
+// may fill is read by its outline (Outline), or checked and not built (Check). A refusal names no byte of what it
 // refused, so nothing a peer sent reaches an error or a log through it.
 package wirejson
 
@@ -37,9 +40,14 @@ import (
 )
 
 // MaxDepth is the deepest nesting of arrays and objects a document is
-// read to, as the runner's reader bounds it. No document of a wire comes
-// near it.
-const MaxDepth = 4096
+// read to, by every reader of the wires (prima::json::MAX_DEPTH).
+const MaxDepth = 128
+
+// MaxValues is the most values of a document that are read where its reader
+// names no smaller number (prima::json::MAX_VALUES): itself, and each item
+// and member at any depth of it, one left out for being given twice among
+// them.
+const MaxValues = 1 << 20
 
 // maxIntegerText is the longest integer Prima's reader reads, its sign
 // included.
@@ -53,8 +61,10 @@ var (
 	// ErrMalformed is a document that is not one JSON value as Prima
 	// reads one.
 	ErrMalformed = errors.New("malformed")
-	// ErrTooDeep is a document nested deeper than its reader reads.
+	// ErrTooDeep is a document nested deeper than MaxDepth.
 	ErrTooDeep = errors.New("too_deep")
+	// ErrTooMany is a document of more values than its reader takes.
+	ErrTooMany = errors.New("too_many")
 	// ErrUnwritable is a value Write does not write as Prima would: text
 	// that is no UTF-8, a map of more than 32 members, whose order Prima's
 	// writer does not fix, or a type of no JSON value.
@@ -102,13 +112,17 @@ func IsInteger(v any) bool {
 	return ok && n.Integer()
 }
 
-// Depth is the deepest nesting of arrays and objects in data outside
-// strings, counted without recursion. A string runs from an unescaped
-// quote to the next, as the parser reads one, so every level the parser
-// would enter is counted.
-func Depth(data []byte) int {
-	level, deepest := 0, 0
-	inString, escaped := false, false
+// Measure is the deepest nesting of arrays and objects in data outside
+// strings, and how many values a document of these bytes has: itself, and
+// each item and member at any depth of it. It is counted without recursion
+// and before anything is built. A string runs from an unescaped quote to the
+// next, as the parser reads one, so every level the parser would enter is
+// counted, and every value but the first of an array or an object follows a
+// comma.
+func Measure(data []byte) (depth, values int) {
+	level := 0
+	inString, escaped, first := false, false, false
+	values = 1
 	for _, b := range data {
 		if inString {
 			switch {
@@ -121,38 +135,57 @@ func Depth(data []byte) int {
 			}
 			continue
 		}
-		switch b {
-		case '"':
+		ends := b == ']' || b == '}'
+		switch {
+		case b == ' ' || b == '\t' || b == '\n' || b == '\r':
+			continue
+		case b == ',' || first && !ends:
+			values++
+		}
+		first = b == '[' || b == '{'
+		switch {
+		case b == '"':
 			inString = true
-		case '[', '{':
+		case first:
 			level++
-			if level > deepest {
-				deepest = level
-			}
-		case ']', '}':
-			if level > 0 {
-				level--
-			}
+			depth = max(depth, level)
+		case ends && level > 0:
+			level--
 		}
 	}
-	return deepest
+	return depth, values
 }
 
 // Read reads the one JSON value data spells: nil, a bool, a string, a
 // Number, a []any or a map[string]any.
-func Read(data []byte) (any, error) { return ReadTo(data, MaxDepth) }
+func Read(data []byte) (any, error) { return ReadWithin(data, MaxValues) }
 
-// ReadTo is Read to depth, for a wire whose documents may nest past
-// MaxDepth by a figure of its own (a host call's body, which carries a
-// guest's document: runnerwire.MaxCallDepth); one nested deeper is refused
-// before it is parsed.
-func ReadTo(data []byte, depth int) (any, error) {
-	if Depth(data) > depth {
+// ReadWithin is Read of a document of at most so many values.
+func ReadWithin(data []byte, values int) (any, error) {
+	return Outline(data, MaxDepth, values, values)
+}
+
+// Unread is an array or an object that Outline checked and did not read: its text,
+// which is the document's own.
+type Unread []byte
+
+// Outline is ReadWithin, but for the arrays and objects inside levels others, which are
+// Unread: they are as Read reads them, and nothing is built of them. It keeps kept values
+// at the most, an Unread one among them; a document with more outside those is ErrTooMany.
+func Outline(data []byte, levels, kept, values int) (any, error) {
+	depth, has := Measure(data)
+	if depth > MaxDepth {
 		return nil, ErrTooDeep
 	}
-	p := parser{data: data}
+	if has > values {
+		return nil, ErrTooMany
+	}
+	p := parser{data: data, levels: levels, left: kept}
 	p.space()
 	v, ok := p.value()
+	if p.left < 0 {
+		return nil, ErrTooMany
+	}
 	if !ok {
 		return nil, ErrMalformed
 	}
@@ -161,6 +194,35 @@ func ReadTo(data []byte, depth int) (any, error) {
 		return nil, ErrMalformed
 	}
 	return v, nil
+}
+
+// Check is why Read would refuse data, or nil. It builds nothing.
+func Check(data []byte) error {
+	_, err := Outline(data, 0, 1, MaxValues)
+	return err
+}
+
+// Each reads the items of an Unread array one after another, each by its outline of
+// levels and values, and keeps none: do has one, and answers whether to go on. It
+// answers false for an object, and for an item of more values.
+func (u Unread) Each(levels, values int, do func(item any) bool) bool {
+	p := parser{data: u, at: 1}
+	if p.data[0] != '[' {
+		return false
+	}
+	for p.space(); p.data[p.at] != ']'; p.space() {
+		if p.data[p.at] == ',' {
+			p.at++
+			p.space()
+		}
+		p.levels, p.left = levels, values
+		if v, ok := p.value(); !ok || p.left < 0 {
+			return false
+		} else if !do(v) {
+			return true
+		}
+	}
+	return true
 }
 
 // Object reads data as one JSON object.
@@ -179,6 +241,9 @@ func Object(data []byte) (map[string]any, error) {
 type parser struct {
 	data []byte
 	at   int
+	// levels is how many arrays and objects may still open inside one another before one
+	// is Unread, and left how many values may still be kept.
+	levels, left int
 }
 
 func (p *parser) space() {
@@ -204,10 +269,19 @@ func (p *parser) value() (any, bool) {
 	if p.at >= len(p.data) {
 		return nil, false
 	}
+	if p.left--; p.left < 0 {
+		return nil, false
+	}
 	switch c := p.data[p.at]; {
+	case (c == '{' || c == '[') && p.levels == 0:
+		return p.passes()
 	case c == '{':
+		p.levels--
+		defer func() { p.levels++ }()
 		return p.object()
 	case c == '[':
+		p.levels--
+		defer func() { p.levels++ }()
 		return p.array()
 	case c == '"':
 		s, ok := p.str()
@@ -301,9 +375,110 @@ func (p *parser) array() (any, bool) {
 	}
 }
 
+// passes checks the array or object that begins here, and answers its text. It goes as
+// object, array and value do, but into nothing: which of the two each open one is, a
+// bit of one, is all it keeps.
+func (p *parser) passes() (any, bool) {
+	start := p.at
+	var objects []uint64
+	open := 0
+	inObject := func() bool { return objects[(open-1)/64]>>((open-1)%64)&1 == 1 }
+	for {
+		// A value begins here.
+		if p.at >= len(p.data) {
+			return nil, false
+		}
+		ends := false
+		switch c := p.data[p.at]; {
+		case c == '{' || c == '[':
+			p.at++
+			if open/64 == len(objects) {
+				objects = append(objects, 0)
+			}
+			objects[open/64] &^= 1 << (open % 64)
+			if c == '{' {
+				objects[open/64] |= 1 << (open % 64)
+			}
+			open++
+			p.space()
+			if p.at >= len(p.data) || p.data[p.at] != c+2 {
+				if c == '{' && !p.name() {
+					return nil, false
+				}
+				continue
+			}
+			ends = true
+		case c == '"':
+			if !p.text(nil) {
+				return nil, false
+			}
+		case c == 't':
+			if !p.literal("true") {
+				return nil, false
+			}
+		case c == 'f':
+			if !p.literal("false") {
+				return nil, false
+			}
+		case c == 'n':
+			if !p.literal("null") {
+				return nil, false
+			}
+		default:
+			if _, ok := p.digits(); !ok {
+				return nil, false
+			}
+		}
+		// It ended, and with it each that closes behind it.
+		for {
+			if !ends {
+				p.space()
+				if p.at >= len(p.data) {
+					return nil, false
+				}
+				if c := p.data[p.at]; c == ',' {
+					p.at++
+					p.space()
+					if inObject() && !p.name() {
+						return nil, false
+					}
+					break
+				} else if c != ']' && c != '}' || (c == '}') != inObject() {
+					return nil, false
+				}
+			}
+			p.at++
+			ends = false
+			if open--; open == 0 {
+				return Unread(p.data[start:p.at]), true
+			}
+		}
+	}
+}
+
+// name passes a member's name, its colon and the space behind it.
+func (p *parser) name() bool {
+	if p.at >= len(p.data) || p.data[p.at] != '"' || !p.text(nil) {
+		return false
+	}
+	p.space()
+	if p.at >= len(p.data) || p.data[p.at] != ':' {
+		return false
+	}
+	p.at++
+	p.space()
+	return true
+}
+
 func digit(c byte) bool { return c >= '0' && c <= '9' }
 
 func (p *parser) number() (any, bool) {
+	text, ok := p.digits()
+	return Number(text), ok
+}
+
+// digits passes a number, and answers its text.
+func (p *parser) digits() ([]byte, bool) {
 	start := p.at
 	if p.data[p.at] == '-' {
 		p.at++
@@ -342,14 +517,14 @@ func (p *parser) number() (any, bool) {
 			p.at++
 		}
 	}
-	text := string(p.data[start:p.at])
+	text := p.data[start:p.at]
 	if !float {
-		return Number(text), len(text) <= maxIntegerText
+		return text, len(text) <= maxIntegerText
 	}
-	if _, err := strconv.ParseFloat(text, 64); err != nil {
+	if _, err := strconv.ParseFloat(string(text), 64); err != nil {
 		return nil, false
 	}
-	return Number(text), true
+	return text, true
 }
 
 func hexValue(b []byte) (rune, bool) {
@@ -384,65 +559,76 @@ func (p *parser) escapeU() (rune, bool) {
 }
 
 func (p *parser) str() (string, bool) {
-	p.at++
 	var out []byte
+	ok := p.text(&out)
+	return string(out), ok
+}
+
+// text passes a string, and puts what it spells in out, where that is not nil.
+func (p *parser) text(out *[]byte) bool {
+	p.at++
+	put := func(b ...byte) {
+		if out != nil {
+			*out = append(*out, b...)
+		}
+	}
 	runStart := p.at
 	for p.at < len(p.data) {
 		c := p.data[p.at]
 		switch {
 		case c == '"':
-			out = append(out, p.data[runStart:p.at]...)
+			put(p.data[runStart:p.at]...)
 			p.at++
-			return string(out), true
+			return true
 		case c < 0x20:
-			return "", false
+			return false
 		case c == '\\':
-			out = append(out, p.data[runStart:p.at]...)
+			put(p.data[runStart:p.at]...)
 			p.at++
 			if p.at >= len(p.data) {
-				return "", false
+				return false
 			}
 			switch p.data[p.at] {
 			case '"', '\\', '/':
-				out = append(out, p.data[p.at])
+				put(p.data[p.at])
 				p.at++
 			case 'b':
-				out = append(out, '\b')
+				put('\b')
 				p.at++
 			case 'f':
-				out = append(out, '\f')
+				put('\f')
 				p.at++
 			case 'n':
-				out = append(out, '\n')
+				put('\n')
 				p.at++
 			case 'r':
-				out = append(out, '\r')
+				put('\r')
 				p.at++
 			case 't':
-				out = append(out, '\t')
+				put('\t')
 				p.at++
 			case 'u':
 				r, ok := p.escapeU()
 				if !ok {
-					return "", false
+					return false
 				}
 				switch {
 				case r >= 0xD800 && r <= 0xDBFF:
 					if len(p.data)-p.at < 2 || p.data[p.at] != '\\' || p.data[p.at+1] != 'u' {
-						return "", false
+						return false
 					}
 					p.at++
 					low, ok := p.escapeU()
 					if !ok || low < 0xDC00 || low > 0xDFFF {
-						return "", false
+						return false
 					}
 					r = utf16.DecodeRune(r, low)
 				case r >= 0xDC00 && r <= 0xDFFF:
-					return "", false
+					return false
 				}
-				out = utf8.AppendRune(out, r)
+				put(utf8.AppendRune(nil, r)...)
 			default:
-				return "", false
+				return false
 			}
 			runStart = p.at
 		case c < utf8.RuneSelf:
@@ -450,12 +636,12 @@ func (p *parser) str() (string, bool) {
 		default:
 			r, size := utf8.DecodeRune(p.data[p.at:])
 			if r == utf8.RuneError && size <= 1 {
-				return "", false
+				return false
 			}
 			p.at += size
 		}
 	}
-	return "", false
+	return false
 }
 
 // Member is one member of an object Write writes in its order.

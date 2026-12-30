@@ -106,14 +106,14 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 	homes := newTestHomes()
 	homes.knows(vectorHome, v.Wire.KeyHex)
 	homes.mute[unsaid] = true
-	svc := New(context.Background(), Options{Keys: homes.keys(), Boot: "bb_pool", Keeper: k, Count: count.New(int64(locusroles.Backends.Memory.Answering)),
+	svc := New(context.Background(), Options{Keys: homes.keys(), Boot: "bb_pool", Keeper: k, Count: count.New(int64(*locusroles.Backends.Memory.Answering)),
 		Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	prefix := lb.Label + "/pool"
 	codes := map[string]string{"too_large declared": "too_large", "too_large read": "too_large",

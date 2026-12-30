@@ -32,9 +32,10 @@ use crate::ops::thread::{
 };
 use crate::tables::{
     ATTACHED_AFTER, AttachmentRow, CARDS_BY, CHANGES_AFTER, CHANGES_OF, CardRow, ChangeRow, EVENTS,
-    MESSAGES_AFTER, MESSAGES_OF, MessageRow, integer,
+    MESSAGES_AFTER, MESSAGES_OF, MessageRow, TURN, TurnRow, integer,
 };
 use crate::threads::{self, Threads};
+use crate::unanswered;
 
 /// How many are read at once.
 const PAGE: u64 = 100;
@@ -55,7 +56,9 @@ struct Events {
 }
 
 /// The events of `grant`'s thread from after `after`, or from as far back as
-/// the stream goes.
+/// the stream goes. Whoever comes back missed something only where the first they
+/// would be told is further back than that. A chat is told what was said and done
+/// from it alone, and misses nothing by all else that happened here.
 pub(crate) async fn open(
     store: Store,
     grant: Grant<ThreadEvents>,
@@ -74,18 +77,23 @@ pub(crate) async fn open(
         let first = threads::head(&rows, thread)?.0.saturating_sub(window);
         match after {
             None => Ok(Seq(first)),
-            Some(after) if after.0 < first => Err(GAP),
-            Some(after) => Ok(after),
+            Some(after) if after.0 >= first => Ok(after),
+            Some(after) => {
+                let next = page(&rows, &held, after)?.into_iter().next();
+                let is_missed = next.is_some_and(|event| event.seq.0 <= first);
+                if is_missed { Err(GAP) } else { Ok(after) }
+            }
         }
     });
     let after = after.await?;
-    Ok(Source::new(Events {
+    let events = Events {
         store,
         grant,
         after,
         read: VecDeque::new(),
         head,
-    }))
+    };
+    Ok(Source::new(events).after(after))
 }
 
 impl Items<Event<ThreadEvent>> for Events {
@@ -184,7 +192,7 @@ fn page(
         events.push(message(row, with));
     }
     for turn in changed {
-        events.push(change(&turn)?);
+        events.push(change(rows, &turn)?);
     }
     for card in placed {
         events.push(self::card(card));
@@ -236,7 +244,8 @@ fn card(row: CardRow) -> Event<ThreadEvent> {
     }
 }
 
-fn change(row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
+/// Where a turn is now, and why it gave no answer where it failed.
+fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
     let state = match row.shown.as_str() {
         "working" => TurnChangeState::Working,
         "waiting" => TurnChangeState::Waiting,
@@ -245,11 +254,21 @@ fn change(row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
         "failed" => TurnChangeState::Failed,
         _ => return Err(StoreError::Corrupt { statement: "shown" }),
     };
+    let why = match state {
+        TurnChangeState::Failed => {
+            let id = row.turn.to_string();
+            let turn: Option<TurnRow> = rows.one(TURN, [("turn", Value::Text(&id))])?;
+            turn.and_then(|turn| unanswered::why(&turn.state.phase))
+        }
+        _ => None,
+    };
     Ok(Event {
         seq: row.seq,
         data: ThreadEvent::Turn(TurnChange {
             id: row.turn,
+            member: row.member.clone(),
             state,
+            why,
         }),
     })
 }

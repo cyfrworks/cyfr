@@ -26,7 +26,9 @@
 #                 accounts
 #   setup         the setup link, for a home nobody was put in, until its use
 #   people.json   who the proof signed in, and by which cookie (fixture.mjs)
-#   boot.log      what both programs wrote, the home's status among it
+#   boot.log      the home's log, with its status lines
+#   teller.log    what Teller wrote
+#                 the custody proof names each log by its pass too
 #   directory/    the account directory's stand-in (`cell_directory_start`)
 #   locus/        of a cell with a Locus: its settings, the folder it and the
 #                 home find each other in, and `locus.log` beside it what it
@@ -183,7 +185,7 @@ release_assemble() {
   mkdir -p "$REL/bin" "$REL/share/cyfr/seed"
   cp "$target/$triple/release/cyfrd" "$target/$triple/release/cyfr-teller" "$REL/bin/" &&
     cp -R "$ROOT/web/prism/dist" "$REL/share/cyfr/prism" &&
-    tar --exclude=target --exclude=node_modules --exclude='*.tsbuildinfo' -C "$ROOT/seed" -cf - entries | tar -C "$REL/share/cyfr/seed" -xf - &&
+    tar --exclude=target --exclude=node_modules --exclude='*.tsbuildinfo' --exclude=entries/local/t -C "$ROOT/seed" -cf - entries | tar -C "$REL/share/cyfr/seed" -xf - &&
     cp -R "$ROOT/seed/aqua" "$REL/share/cyfr/seed/aqua" ||
     fail "no release could be put at $REL"
   chmod -R a+rX "$REL"
@@ -722,14 +724,15 @@ cell_cyfr() {
 # is from where the home does.
 cell_teller_start() {
   local cell="$1"
-  local -a RUNS_WITH=() reads=()
+  local -a RUNS_WITH=() LOG_COMMAND=() reads=()
   [ ! -d "$cell/locus" ] || reads=(--locus-identities "$cell/locus/found/public/locus.json")
   folder_to "$cell" teller "$TELLER_UID:$(id -g)"
   runs_as "$cell" "$TELLER_UID:$(id -g)"
   [ ! -d "$cell/locus" ] || RUNS_WITH+=(--volume "$cell/locus/found/public:$cell/locus/found/public:ro")
+  cell_log_command teller
   docker run --detach --name "$(cell_container "$cell" teller)" --restart unless-stopped --memory 128m --memory-swap 128m \
     "${RUNS_WITH[@]}" --volume "$cell/teller:$cell/teller" --volume "$cell/run:$cell/run" "$RUNS_IN" \
-    "$REL/bin/cyfr-teller" --dir "$cell/teller" --socket "$cell/run/teller.sock" --home-uid "$(id -u)" \
+    "${LOG_COMMAND[@]}" "$REL/bin/cyfr-teller" --dir "$cell/teller" --socket "$cell/run/teller.sock" --home-uid "$(id -u)" \
     ${reads[@]+"${reads[@]}"} >/dev/null ||
     fail "the teller of CYFR $cell did not start"
 }
@@ -738,15 +741,16 @@ cell_teller_start() {
 # Its standard input is its keeper's, and stays open.
 cell_locus_start() {
   local cell="$1" container closes=$((SECONDS + 30))
-  local -a RUNS_WITH=() trusts=()
+  local -a RUNS_WITH=() LOG_COMMAND=() trusts=()
   [ -d "$cell/locus" ] || return 0
   container="$(cell_container "$cell" locus)"
   folder_to "$cell" locus/found "$LOCUS_UID:$LOCUS_UID"
   runs_as "$cell" "$LOCUS_UID:$LOCUS_UID"
+  cell_log_command locus
   [ ! -d "$cell/outside" ] || trusts=(--volume "$cell/outside/authority.pem:/authority.pem:ro" --env SSL_CERT_FILE=/authority.pem)
   docker run --detach --interactive --name "$container" --env-file "$cell/locus/env" ${trusts[@]+"${trusts[@]}"} \
     "${RUNS_WITH[@]}" --tmpfs /tmp:mode=1777 --volume "$LOCUS_BINS:/locus:ro" --volume "$cell/locus/found:/found" "$LOCUS_RUNS_IN" \
-    /locus/role role runtime --runner /locus/runner --locus /found >/dev/null || fail "the Locus of CYFR $cell did not start"
+    "${LOG_COMMAND[@]}" /locus/role role runtime --runner /locus/runner --locus /found >/dev/null || fail "the Locus of CYFR $cell did not start"
   until docker logs "$container" 2>&1 | grep -qF 'runtime ready'; do
     if [ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
       docker logs "$container" 2>&1 | tail -n 20 | redact_log "$cell" >&2 || true
@@ -756,14 +760,43 @@ cell_locus_start() {
   done
 }
 
+# The custody log bookends share the child's Docker log. Wait for the child
+# before writing the stop line, including when Docker sends TERM to the shell.
+cell_log_command() {
+  [ -n "${CELL_LOG_PASS:-}" ] || return 0
+  LOG_COMMAND=(sh -c '
+    role=$1 pass=$2
+    shift 2
+    printf "custody %s %s start\n" "$pass" "$role"
+    trap '\''printf "\ncustody %s %s stop\n" "$pass" "$role"'\'' EXIT
+    exec 3<&0
+    "$@" <&3 3<&- &
+    child=$!
+    trap '\''kill -TERM "$child" 2>/dev/null || :; wait "$child"; exit "$?"'\'' TERM
+    wait "$child"
+  ' sh "$1" "$CELL_LOG_PASS")
+}
+
+cell_log() {
+  printf '%s/%s%s.log\n' "$1" "$2" "${CELL_LOG_PASS:+-$CELL_LOG_PASS}"
+}
+
+cell_collect_log() {
+  if ! docker logs "$1" >>"$2" 2>&1; then
+    printf '::error::could not collect the log of %s\n' "$1" >&2
+    return 1
+  fi
+}
+
 cell_locus_stop() {
-  local container
+  local container collected=0
   [ -d "$1/locus" ] || return 0
   container="$(cell_container "$1" locus)"
   docker stop "$container" >/dev/null 2>&1 || true
-  docker logs "$container" >>"$1/locus.log" 2>&1 || true
+  cell_collect_log "$container" "$(cell_log "$1" locus)" || collected=1
   docker rm --force "$container" >/dev/null 2>&1 || true
   (folder_to "$1" locus/found "$(id -u):$(id -g)") || true
+  return "$collected"
 }
 
 # Counts cell `$1` among the servers of the run, before anything of it is
@@ -814,7 +847,14 @@ server_start() {
   docker run --detach --name "$container" --stop-timeout "$STOP_SECONDS" "${RUNS_WITH[@]}" "$RUNS_IN" \
     sh -c 'exec "$@" 5>&1' sh "$REL/bin/cyfrd" serve --description "$cell/home.json" >/dev/null ||
     fail "the home of CYFR $cell did not start"
-  docker logs --follow "$container" >>"$cell/boot.log" 2>&1 &
+  local log
+  log="$(cell_log "$cell" boot)"
+  rm -f "$log.status"
+  (
+    status=0
+    docker logs --follow "$container" >>"$log" 2>&1 || status=$?
+    printf '%s\n' "$status" >"$log.status"
+  ) &
   SERVER_PIDS[-1]="$!"
 
   local closes=$((SECONDS + READY_TIMEOUT))
@@ -848,49 +888,65 @@ cell_refused() {
 # started first. Each listener is gone before the next start asks its port; a
 # home whose listener outlives its stop fails the run, named.
 server_stop() {
-  local only="${1:-}" i outlived=""
+  local only="${1:-}" i failed=0
   local -a pids=() cells=()
   for ((i = ${#SERVER_CELLS[@]} - 1; i >= 0; i--)); do
     if [ -n "$only" ] && [ "${SERVER_CELLS[i]}" != "$only" ]; then
       pids=("${SERVER_PIDS[i]}" ${pids[@]+"${pids[@]}"})
       cells=("${SERVER_CELLS[i]}" ${cells[@]+"${cells[@]}"})
     elif ! server_halt "${SERVER_PIDS[i]}" "${SERVER_CELLS[i]}"; then
-      outlived="${outlived:+$outlived, }${SERVER_CELLS[i]} on 127.0.0.1:$(cell_port "${SERVER_CELLS[i]}")"
+      failed=1
     fi
   done
   SERVER_PIDS=(${pids[@]+"${pids[@]}"})
   SERVER_CELLS=(${cells[@]+"${cells[@]}"})
-  [ -z "$outlived" ] || fail "the home in $outlived outlived its stop"
+  return "$failed"
 }
 
 # Stops all there is of the home of cell `$2`, whether or not all of it was
 # started: its program, whose log the background job `$1` follows if there is
 # one, its Locus, its teller and its directory, and with the last home of the run
-# the directory they share. Answers whether its listener is gone. What the home
-# ended with is in `$cell/exit`: 0 for one that closed.
+# the directory they share. Logs must be collected and the listener gone.
+# What the home ended with is in `$cell/exit`: 0 for one that closed.
 server_halt() {
-  local pid="$1" cell="$2" container
+  local pid="$1" cell="$2" container failed=0
   container="$(cell_container "$cell" cyfrd)"
   docker stop "$container" >/dev/null 2>&1 || true
   docker inspect --format '{{.State.ExitCode}}' "$container" >"$cell/exit" 2>/dev/null || echo none >"$cell/exit"
-  [ -z "$pid" ] || wait "$pid" 2>/dev/null || true
+  if [ -n "$pid" ]; then
+    local status deadline=$((SECONDS + 5))
+    status="$(cell_log "$cell" boot).status"
+    # The cleanup trap can run in a subshell that cannot wait for the job.
+    while [ ! -s "$status" ] && kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
+      sleep 0.1
+    done
+    if [ "$(cat "$status" 2>/dev/null)" != 0 ]; then
+      printf '::error::could not follow the log of %s\n' "$container" >&2
+      failed=1
+    fi
+  fi
   docker rm --force "$container" "$(cell_container "$cell" once)" >/dev/null 2>&1 || true
-  cell_locus_stop "$cell"
-  cell_teller_stop "$cell"
+  cell_locus_stop "$cell" || failed=1
+  cell_teller_stop "$cell" || failed=1
   cell_directory_stop "$cell"
   unset "OPEN_CELLS[$cell]"
   [ "${#OPEN_CELLS[@]}" -gt 0 ] || directory_shared_stop
-  ! curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$(cell_port "$cell")/api/health" 2>/dev/null
+  if curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$(cell_port "$cell")/api/health" 2>/dev/null; then
+    printf '::error::the home in %s on 127.0.0.1:%s outlived its stop\n' "$cell" "$(cell_port "$cell")" >&2
+    failed=1
+  fi
+  return "$failed"
 }
 
 cell_teller_stop() {
-  local container
+  local container collected=0
   container="$(cell_container "$1" teller)"
   docker stop "$container" >/dev/null 2>&1 || true
-  docker logs "$container" >>"$1/boot.log" 2>&1 || true
+  cell_collect_log "$container" "$(cell_log "$1" teller)" || collected=1
   docker rm --force "$container" >/dev/null 2>&1 || true
   # Whoever removes the cell is this user.
   (folder_to "$1" teller "$(id -u):$(id -g)") || true
+  return "$collected"
 }
 
 # ---------------------------------------------------------------------------

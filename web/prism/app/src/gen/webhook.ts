@@ -5,6 +5,7 @@
 
 /** Let another service start something by sending to an address of its own. */
 export interface WebhookCreateArgs {
+  digest?: string;
   sent: Sent;
   signed_with: EntryId;
   starts: Starts;
@@ -85,9 +86,18 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
+        "digest": "Fingerprint of what you looked at",
         "sent": "Sent",
+        "sent.delivery": "Header that tells deliveries apart",
+        "sent.header": "Header with the signature",
+        "sent.prefix": "What stands before the signature",
         "signed_with": "Signed with",
         "starts": "Starts",
+        "starts.reagent.entry": "Starts the reagent",
+        "starts.reagent.function": "By its function",
+        "starts.reagent.input": "With",
+        "starts.thread.note": "What it writes there",
+        "starts.thread.thread": "Writes in the thread",
         "title": "Called"
       },
       "sentence": "Whoever can sign with this credential can start this under your name, until you end it.",

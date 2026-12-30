@@ -44,13 +44,13 @@ fn secret_page() -> Page {
             CredentialKind::Chat,
             CredentialKind::OauthClient,
         ],
-        providers: vec!["OpenAI".to_owned()],
     }
 }
 
 fn secret_submit() -> Json {
     json!({"page": "secret", "name": "A key", "kind": "api_key", "hosts": ["api.example.com"],
         "paths": ["/v1"], "methods": ["GET", "POST"], "disclosable": false, "provider": "OpenAI",
+        "placement": "authorization: Bearer {}",
         "fields": [{"key": "value", "value": "sk-1"}]})
 }
 
@@ -90,8 +90,12 @@ fn a_secret() {
             ("methods", "/methods", json!([])),
             ("methods", "/methods", json!(["get"])),
             ("methods", "/methods", texts(17, "GET")),
+            ("placement", "/placement", "".into()),
+            ("placement", "/placement", "Authorization: Bearer {}".into()),
+            ("placement", "/placement", "authorization: Bearer".into()),
+            ("placement", "/placement", json!({"in": "header"})),
             ("disclosable", "/disclosable", "no".into()),
-            ("provider", "/provider", "Other".into()),
+            ("provider", "/provider", "p".repeat(81).into()),
             ("fields", "/fields", json!([])),
             ("fields", "/fields", fields(17)),
             ("fields", "/fields", json!([field("key", "x")])),
@@ -127,6 +131,8 @@ fn a_secret() {
         (form.destination.scheme, form.destination.port),
         (Scheme::Https, 443)
     );
+    let placement = form.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert!(matches!(&form.typed, Typed::ApiKey(it) if it.expose_secret() == "sk-1"));
 }
 
@@ -135,6 +141,18 @@ fn a_secret_is_of_its_kind() {
     let mut bundle = secret_submit();
     bundle["kind"] = "bundle".into();
     bundle["fields"] = json!([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}]);
+    // It is for code to see: it goes in no request, and is sent nowhere.
+    let placed = submit(&secret_page(), &bundle);
+    assert_eq!(placed.err(), Some(Unfit("placement")));
+    bundle.as_object_mut().unwrap().remove("placement");
+    let sent = submit(&secret_page(), &bundle);
+    assert_eq!(sent.err(), Some(Unfit("hosts")));
+    for to in ["hosts", "paths", "methods"] {
+        bundle[to] = json!([]);
+    }
+    let hidden = submit(&secret_page(), &bundle);
+    assert_eq!(hidden.err(), Some(Unfit("disclosable")));
+    bundle["disclosable"] = true.into();
     assert!(
         matches!(submit(&secret_page(), &bundle), Ok(Submit::Secret(it))
         if matches!(&it.typed, Typed::Bundle(fields) if fields.len() == 2))
@@ -147,10 +165,17 @@ fn a_secret_is_of_its_kind() {
     assert_eq!(submit(&secret_page(), &client).err(), Some(Unfit("client")));
     client["client"] = json!({"id": "c", "sign_in_url": "https://p.example/a",
         "exchange_url": "https://p.example/t"});
+    // The teller sends its secret itself, in no place that is said here.
+    let placed = submit(&secret_page(), &client);
+    assert_eq!(placed.err(), Some(Unfit("placement")));
+    client.as_object_mut().unwrap().remove("placement");
     assert!(submit(&secret_page(), &client).is_ok());
     let mut key = secret_submit();
     key["client"] = client["client"].clone();
     assert_eq!(submit(&secret_page(), &key).err(), Some(Unfit("client")));
+    key.as_object_mut().unwrap().remove("client");
+    key.as_object_mut().unwrap().remove("placement");
+    assert_eq!(submit(&secret_page(), &key).err(), Some(Unfit("placement")));
     client["client"]["more"] = 1.into();
     assert_eq!(submit(&secret_page(), &client).err(), Some(Unfit("client")));
 }
@@ -393,8 +418,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
 #[test]
 fn a_page_holds_two_hundred_of_a_kind() {
     let page = |count: usize| Page::Secret {
-        kinds: Vec::new(),
-        providers: vec![String::new(); count],
+        kinds: vec![CredentialKind::ApiKey; count],
     };
     assert!(page(MAX_LISTED).is_bounded());
     assert!(!page(MAX_LISTED + 1).is_bounded());

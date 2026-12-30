@@ -214,6 +214,27 @@ func TestRelayCarriesAllThreeStreams(t *testing.T) {
 	}
 }
 
+// What a spawn with a control channel says comes in frames of OwnPayload at the most,
+// however much of it is there, and any other's as long as a frame may be.
+func TestASpawnWithAControlChannelSpeaksInShortFrames(t *testing.T) {
+	for withControl, most := range map[bool]int{true: frame.OwnPayload, false: frame.MaxPayload} {
+		s := start(t, withControl)
+		go func() { _, _ = s.p.stdoutW.Write(bytes.Repeat([]byte("o"), 1<<20)) }()
+		longest := 0
+		for total := 0; total < 1<<20; {
+			payload, ok := s.next(t, frame.StreamStdout)
+			if !ok {
+				t.Fatalf("the output ended after %d bytes", total)
+			}
+			total += len(payload)
+			longest = max(longest, len(payload))
+		}
+		if longest > most || !withControl && longest <= frame.OwnPayload {
+			t.Errorf("with a control channel %v, a frame of %d bytes came", withControl, longest)
+		}
+	}
+}
+
 func TestRelayEndsWhenTheClientCloses(t *testing.T) {
 	s := start(t, false)
 	defer s.p.stdoutW.Close()
@@ -495,6 +516,47 @@ func TestTheOpenedRelayStreamCarriesBothWays(t *testing.T) {
 	}
 	if payload, ok := s.next(t, frame.StreamRelay); !ok || string(payload) != "call" {
 		t.Fatalf("relay frame %q %v", payload, ok)
+	}
+}
+
+// A command that takes nothing of the relay stream still hears its control channel,
+// and the client hears of each frame once the command took it, of none that has no
+// bytes.
+func TestACommandThatTakesNothingOfItsRelayHearsItsControlChannel(t *testing.T) {
+	s := startWith(t, true, true)
+	defer s.p.stdoutW.Close()
+	defer s.p.stderrW.Close()
+	send := func(stream byte, payload []byte) {
+		t.Helper()
+		if err := frame.Write(s.conn, stream, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taken := func(within time.Duration) bool {
+		_ = s.conn.SetReadDeadline(time.Now().Add(within))
+		stream, payload, err := frame.Read(s.conn, s.buf)
+		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) || err == nil && (stream != frame.StreamTaken || len(payload) != 0) {
+			t.Fatalf("the client heard %d %q %v", stream, payload, err)
+		}
+		return err == nil
+	}
+	send(frame.StreamRelay, nil)
+	piece := bytes.Repeat([]byte("p"), frame.MaxPayload)
+	sent := 1
+	for send(frame.StreamRelay, piece); taken(500 * time.Millisecond); sent++ {
+		send(frame.StreamRelay, piece)
+	}
+	send(frame.StreamControl, []byte("stop\n"))
+	_ = s.backend.SetReadDeadline(time.Now().Add(5 * time.Second))
+	got := make([]byte, 5)
+	if _, err := io.ReadFull(s.backend, got); err != nil || string(got) != "stop\n" {
+		t.Fatalf("the command heard %q %v", got, err)
+	}
+	if _, err := io.CopyN(io.Discard, s.relayBackend, int64(sent*len(piece))); err != nil {
+		t.Fatal(err)
+	}
+	if !taken(5 * time.Second) {
+		t.Fatal("the client never heard that the command took the frame")
 	}
 }
 

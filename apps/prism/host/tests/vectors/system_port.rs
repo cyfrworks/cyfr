@@ -70,7 +70,6 @@ fn page_of(json: &Json) -> Page {
     match text(&json["page"]) {
         "secret" => Page::Secret {
             kinds: spelled(&json["kinds"]),
-            providers: each(&json["providers"], string),
         },
         "pair" => Page::Pair {
             platforms: each(&json["platforms"], string),
@@ -171,6 +170,9 @@ fn secret_json(form: &SecretForm) -> Json {
     let mut json = json!({"page": "secret", "name": form.name, "kind": kind,
         "hosts": to["hosts"], "paths": to["paths"], "methods": to["methods"],
         "disclosable": form.disclosable, "fields": fields});
+    if let Some(placement) = &form.placement {
+        json["placement"] = placement.as_str().into();
+    }
     if let Some(provider) = &form.provider {
         json["provider"] = provider.as_str().into();
     }
@@ -313,11 +315,10 @@ fn a_host_counts_as_the_vector_says() {
         "listed": MAX_LISTED,
     });
     assert_eq!(*limits, counts);
-    let providers = |count| Page::Secret {
-        kinds: Vec::new(),
-        providers: vec![String::new(); count],
+    let listed = |count| Page::Secret {
+        kinds: vec![prima::teller::CredentialKind::ApiKey; count],
     };
-    assert!(providers(MAX_LISTED).is_bounded() && !providers(MAX_LISTED + 1).is_bounded());
+    assert!(listed(MAX_LISTED).is_bounded() && !listed(MAX_LISTED + 1).is_bounded());
 
     let whys = [
         Why::Answered,

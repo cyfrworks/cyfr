@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
 
-use super::super::locus::backends::{Does, FakeBackends, Heard, Plays};
+use super::super::locus::backends::{Does, FakeBackends, Heard, Plays, Start};
 use crate::locus::brain::command::post_uuid;
 use crate::locus::brain::event::{Event, Hello};
 use crate::locus::brain::reason::reason;
@@ -26,6 +26,7 @@ type Script = Arc<dyn Fn(&Value) -> Option<Vec<Value>> + Send + Sync>;
 pub struct FakeBrain {
     script: Script,
     told: Arc<Mutex<Vec<Value>>>,
+    starts: Arc<Mutex<Vec<Start>>>,
 }
 
 /// One process of it.
@@ -56,6 +57,7 @@ impl FakeBrain {
         let brain = Self {
             script: Arc::new(script),
             told: Arc::default(),
+            starts: Arc::default(),
         };
         let one = brain.clone();
         backends.plays(command, move || Process {
@@ -87,6 +89,11 @@ impl FakeBrain {
     /// Everything its processes were told, in order.
     pub fn told(&self) -> Vec<Value> {
         self.lines().clone()
+    }
+
+    /// How each of its processes was started, in order.
+    pub fn starts(&self) -> Vec<Start> {
+        self.starts.lock().unwrap().clone()
     }
 
     /// What of it was a message of this name.
@@ -181,7 +188,8 @@ fn always(told: &Value) -> Vec<Value> {
 impl Plays for Process {
     fn hears(&mut self, heard: Heard<'_>) -> Vec<Does> {
         let line = match heard {
-            Heard::Started(_) => {
+            Heard::Started(start) => {
+                self.brain.starts.lock().unwrap().push(start.clone());
                 return hello();
             }
             Heard::Line(line) => line,

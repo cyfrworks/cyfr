@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use arca::{AthanorTx, HomeRead, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
-use prima::{AthanorId, Generation, PersonId, RunId, StandingId};
+use prima::{AthanorId, Generation, PersonId, RunId, Seq, StandingId};
 use sanctum::cards;
 
 use crate::core::program::Definition;
@@ -25,8 +25,8 @@ use crate::tables::{
     ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER, DROP_PROGRAM,
     DROP_SESSION, END_ATTACHED, END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS,
     HAS_ATHANOR, HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY,
-    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM,
-    SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
+    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER,
+    SET_PROGRAM, SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -69,15 +69,17 @@ pub(crate) const fn way_name(way: Way) -> &'static str {
         Way::Terminal => "terminal",
         Way::Mcp => "mcp",
         Way::Brain => "brain",
-        Way::Browser => "browser",
     }
 }
 
-fn way(row: &Row<'_>) -> Result<Way, StoreError> {
+/// None is of a row that says `browser`: no program can be used so.
+fn way(row: &Row<'_>) -> Result<Option<Way>, StoreError> {
     let name = row.text("way")?;
-    let all = [Way::Terminal, Way::Mcp, Way::Brain, Way::Browser];
+    let all = [Way::Terminal, Way::Mcp, Way::Brain];
     let found = all.into_iter().find(|way| way_name(*way) == name);
-    found.ok_or(CORRUPT)
+    (found.is_some() || name == "browser")
+        .then_some(found)
+        .ok_or(CORRUPT)
 }
 
 struct Count(u64);
@@ -94,7 +96,8 @@ pub(crate) struct Program {
     pub(crate) name: String,
     /// What the backends service knows it by, for as long as it is there.
     pub(crate) server: String,
-    pub(crate) way: Way,
+    /// None of one that can no longer be used: it is there to be removed.
+    pub(crate) way: Option<Way>,
     pub(crate) definition: Definition,
     pub(crate) revision: u64,
     /// Of its definition as the service is told it: each change is another.
@@ -128,31 +131,42 @@ impl Record for Program {
     }
 }
 
+/// The program `name` as its person signed for it, for one that is given a
+/// credential: in its environment, or on what it asks a provider. `server` is
+/// what it is known by at the service.
+pub(super) fn as_signed(
+    (name, server): (&str, &str),
+    way: Option<Way>,
+    definition: &Definition,
+) -> Result<Option<cards::Program>, StoreError> {
+    let shown = definition.shown().map(|(entry, named)| {
+        let named = named.map(str::to_owned);
+        cards::EntryField { entry, named }
+    });
+    let environment: Vec<_> = shown.collect();
+    let keys = definition.keys.iter().map(|key| cards::ProgramKey {
+        entry: key.entry,
+        url: key.url.clone(),
+        placement: key.provider.placed(),
+    });
+    let keys: Vec<_> = keys.collect();
+    if environment.is_empty() && keys.is_empty() {
+        return Ok(None);
+    }
+    let digest = definition.digest(way);
+    Ok(Some(cards::Program {
+        name: name.to_owned(),
+        server: server.to_owned(),
+        definition: digest.map_err(|_| StoreError::Internal)?,
+        environment,
+        keys,
+    }))
+}
+
 impl Program {
-    /// It as its person signed for it, for one that is given a credential: in
-    /// its environment, or on what it asks a provider.
+    /// The same of this one.
     pub(crate) fn as_signed(&self) -> Result<Option<cards::Program>, StoreError> {
-        let shown = self.definition.shown().map(|(entry, field)| {
-            let field = field.to_owned();
-            cards::EntryField { entry, field }
-        });
-        let environment: Vec<_> = shown.collect();
-        let keys = self.definition.keys.iter().map(|key| cards::ProgramKey {
-            entry: key.entry,
-            url: key.url.clone(),
-        });
-        let keys: Vec<_> = keys.collect();
-        if environment.is_empty() && keys.is_empty() {
-            return Ok(None);
-        }
-        let digest = self.definition.digest(self.way);
-        Ok(Some(cards::Program {
-            name: self.name.clone(),
-            server: self.server.clone(),
-            definition: digest.map_err(|_| StoreError::Internal)?,
-            environment,
-            keys,
-        }))
+        as_signed((&self.name, &self.server), self.way, &self.definition)
     }
 }
 
@@ -189,11 +203,12 @@ pub(crate) fn add_program(
     program: &Program,
     key: &Option<String>,
 ) -> Result<(), StoreError> {
+    let way = program.way.ok_or(StoreError::Internal)?;
     let definition = written(&program.definition)?;
     let row = [
         ("name", Value::Text(&program.name)),
         ("server_id", Value::Text(&program.server)),
-        ("way", Value::Text(way_name(program.way))),
+        ("way", Value::Text(way_name(way))),
         ("definition", Value::Text(&definition)),
         ("revision", stored(program.revision)),
         ("epoch", stored(program.epoch)),
@@ -221,9 +236,20 @@ pub(crate) fn set_program(
         ("folder_id", text(&program.folder)),
         ("call_key", text(key)),
         ("name", Value::Text(&program.name)),
-        ("revision", stored(seen)),
+        ("revision", stored(program.revision)),
+        ("seen", stored(seen)),
     ];
     Ok(rows.run(SET_PROGRAM, now)?.0 > 0)
+}
+
+/// The program `name` keeps `folder` from here on, in the place of the one it
+/// had.
+pub(crate) fn set_folder(rows: &impl ScopedTx, name: &str, folder: &str) -> Result<(), StoreError> {
+    let now = [
+        ("folder_id", Value::Text(folder)),
+        ("name", Value::Text(name)),
+    ];
+    rows.run(SET_FOLDER, now).map(drop)
 }
 
 pub(crate) fn drop_program(rows: &impl ScopedTx, name: &str) -> Result<(), StoreError> {
@@ -250,7 +276,7 @@ impl Record for Session {
         Ok(Self {
             id: id(row.text("session_id")?, RunId::parse)?,
             server: row.text("server_id")?.to_owned(),
-            way: way(row)?,
+            way: way(row)?.ok_or(CORRUPT)?,
             generation: generation(row)?,
             epoch: natural(row, "epoch")?,
             state: State::from_name(row.text("state")?).ok_or(CORRUPT)?,
@@ -331,7 +357,7 @@ pub(crate) struct Opens<'a> {
 pub(crate) const fn mode(way: Way) -> Mode {
     match way {
         Way::Mcp | Way::Brain => Mode::Run,
-        Way::Terminal | Way::Browser => Mode::Terminal,
+        Way::Terminal => Mode::Terminal,
     }
 }
 
@@ -371,6 +397,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("ended", Value::Null),
         ("written", Value::Integer(0)),
         ("close_owed", Value::Integer(0)),
+        ("record", stored(rows.last_record()?.0)),
     ];
     HomeRows::run(rows, ADD_ATTACHED, attached).map(drop)
 }
@@ -579,17 +606,19 @@ pub(crate) fn attached_now(home: &HomeRead<'_, '_, OpusTables>) -> Result<Vec<Ru
     home.many(ATTACHED_NOW, ()).map(named)
 }
 
-/// The sessions of `athanor` that have not ended: those `standing` started,
-/// or every one.
+/// The sessions of `athanor` that have not ended and began before the record
+/// at `before`: those `standing` started, or every one.
 pub(crate) fn attached_under(
     home: &impl HomeRows,
     athanor: AthanorId,
     standing: Option<StandingId>,
+    before: Seq,
 ) -> Result<Vec<RunId>, StoreError> {
     let (athanor, standing) = (athanor.to_string(), standing.map(|it| it.to_string()));
     let under = [
         ("athanor_id", Value::Text(&athanor)),
         ("standing_id", text(&standing)),
+        ("before", stored(before.0)),
     ];
     home.many(ATTACHED_UNDER, under).map(named)
 }

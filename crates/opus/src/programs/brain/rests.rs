@@ -11,30 +11,20 @@
 //! time, for somebody else's sake. Whether it is, and its end, are one step
 //! while all of them are locked, as is each change of it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::future::{pending, poll_fn};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use prima::task::{BoxFuture, Canceller, Token};
-use prima::{PersonId, RunId, ThreadId};
+use prima::{RunId, ThreadId};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::mind::{Came, Mind};
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::brain::event::Event;
 use crate::programs::held::{Live, lock};
-
-/// A brain that began something by itself while it rested.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrainWoke {
-    pub person: PersonId,
-    /// Its program, as its person calls it.
-    pub program: String,
-    pub thread: ThreadId,
-}
 
 /// One brain that rests.
 struct Rest {
@@ -78,19 +68,13 @@ type Key = (String, ThreadId);
 #[derive(Default)]
 pub(in crate::programs) struct Rests {
     all: Mutex<BTreeMap<Key, Kept>>,
-    /// Told whenever there is another,
+    /// Told whenever there is another.
     more: Notify,
-    /// and whenever one wakes.
-    is_awake: Notify,
-    woken: Mutex<VecDeque<BrainWoke>>,
 }
 
 impl Rests {
     pub(super) fn keeps(&self, mind: Mind) {
         let key = (mind.live.server.clone(), mind.thread);
-        if mind.has_woken() {
-            self.wakes(&mind);
-        }
         let (takes, taken) = Token::new();
         let rest = Arc::new(Rest {
             live: Arc::clone(&mind.live),
@@ -106,16 +90,6 @@ impl Rests {
         // One of the same thread that is there still is let go of, and ends.
         drop(lock(&self.all).insert(key, kept));
         self.looks_again();
-    }
-
-    /// Has it be told that `mind` woke.
-    fn wakes(&self, mind: &Mind) {
-        lock(&self.woken).push_back(BrainWoke {
-            person: mind.live.person,
-            program: mind.start.program.clone(),
-            thread: mind.thread,
-        });
-        self.is_awake.notify_one();
     }
 
     /// That of the thread `thread`, for whoever goes on with it.
@@ -201,15 +175,6 @@ impl Rests {
         }
     }
 
-    pub(super) async fn woke(&self) -> BrainWoke {
-        loop {
-            if let Some(woke) = lock(&self.woken).pop_front() {
-                return woke;
-            }
-            self.is_awake.notified().await;
-        }
-    }
-
     /// Has whoever listens look again at which there are.
     pub(in crate::programs) fn looks_again(&self) {
         self.more.notify_one();
@@ -271,13 +236,9 @@ impl Rests {
                 };
                 match came {
                     Came::Event(event) => {
-                        let is_woken = matches!(event, Event::Woke);
                         mind.keeps(opus, event).await;
                         if mind.is_busy() {
                             self.notes(&key, &rest, false);
-                        }
-                        if is_woken {
-                            self.wakes(mind);
                         }
                     }
                     Came::Answered(..) => {}
@@ -300,6 +261,8 @@ impl Rests {
 
 #[cfg(test)]
 pub(in crate::programs) mod tests {
+    use prima::PersonId;
+
     use super::super::words::BrainStart;
     use super::*;
     use crate::ops::program::Way;

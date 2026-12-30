@@ -180,15 +180,15 @@ fn incoming() -> Vec<(&'static str, Begins, Vec<Inbound>, BridgeError)> {
 
 /// What becomes of each transcript of something the bot says.
 fn outgoing() -> Vec<(&'static str, Result<u32, BridgeError>)> {
-    use BridgeError::{Malformed, Unauthorized, Unavailable};
+    use BridgeError::{Refused, Unauthorized, Unavailable};
     vec![
         ("pair-with-code", Ok(102)),
         ("text-and-reply", Ok(104)),
         ("reply-with-no-mentions", Ok(105)),
         ("card-with-buttons", Ok(107)),
         ("refused-bad-token", Err(Unauthorized)),
-        ("refused-blocked-by-user", Err(Malformed)),
-        ("refused-malformed", Err(Malformed)),
+        ("refused-blocked-by-user", Err(Refused)),
+        ("refused-malformed", Err(Refused)),
         ("refused-rate-limited", Err(Unavailable)),
         ("refused-rate-limited-everywhere", Err(Unavailable)),
         ("refused-server-error", Err(Unavailable)),
@@ -217,7 +217,7 @@ fn a_session_goes_on_over_one_socket_after_another() {
             Begins::Resume(seq) => (played, Some(place(seq))),
             Begins::Start => (played, None),
         };
-        let played = played.plays();
+        let played = played.plays(&bridge());
         let came_to = played.carries(&bridge(), offset.as_deref());
         assert_eq!((played.took(), came_to), (wanted, Err(ended)), "{name}");
         played.is_over();
@@ -229,7 +229,7 @@ fn a_session_goes_on_over_one_socket_after_another() {
 #[test]
 fn where_a_session_is_is_kept_with_what_was_taken() {
     let kept = |name: &str, offset: Option<&str>| {
-        let played = transcript(name).plays();
+        let played = transcript(name).plays(&bridge());
         let _ = played.carries(&bridge(), offset);
         let kept = played.kept.lock().unwrap();
         kept.iter()
@@ -263,12 +263,12 @@ fn what_was_not_taken_is_said_again() {
     let first = json!([{ "by": "platform", "frame": first }]);
     let refused = goes_on()
         .then(Transcript::of_steps("refused", &first))
-        .plays();
+        .plays(&bridge());
     *refused.refuses.lock().unwrap() = Some(water.message.clone());
     let ended = refused.carries(&bridge(), Some(&place(20)));
     assert_eq!(ended, Err(BridgeError::Unavailable));
     assert!(refused.kept.lock().unwrap().is_empty());
-    let again = after.plays();
+    let again = after.plays(&bridge());
     let ended = again.carries(&bridge(), Some(&place(5)));
     assert_eq!(
         (again.took(), ended),
@@ -291,7 +291,7 @@ fn no_more_than_one_session_is_begun_at_a_time() {
             json!({ "by": "bridge", "frame": serde_json::from_str::<Json>(&wire::identifies()).unwrap() }),
         ];
         steps.extend_from_slice(then);
-        Transcript::of_steps("begins", &Json::Array(steps)).plays()
+        Transcript::of_steps("begins", &Json::Array(steps)).plays(&bridge())
     };
     let ready = json!({ "by": "platform", "frame": { "op": 0, "s": 1, "t": "READY", "d": {
         "session_id": "s", "resume_gateway_url": "wss://r.discord.gg",
@@ -346,9 +346,12 @@ fn what_the_bot_says_is_sent_as_it_is_and_what_is_refused_is_told_apart() {
                 .collect(),
             link,
         };
-        let played = played.plays();
-        let sent = played.sends(&bridge(), out).map(|sent| sent.message);
-        let wanted = wanted.map(|id| format!("1310000000000000{id}"));
+        let played = played.plays(&bridge());
+        let sent = played.sends(&bridge(), out);
+        let wanted = wanted.map(|id| Delivered {
+            messages: vec![format!("1310000000000000{id}")],
+            missing: None,
+        });
         assert_eq!(sent, wanted, "{name}");
         played.is_over();
     }
@@ -377,7 +380,7 @@ fn nothing_that_is_said_is_taken_for_markup() {
             r"\[your bank](https://a.example)",
         ),
     ] {
-        assert_eq!(wire::escaped(text), sent, "{text}");
+        assert_eq!(Platform::Discord.text(text, None), sent, "{text}");
     }
 }
 
@@ -422,24 +425,60 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
         }],
         link: None,
     };
-    let played = Transcript::of_steps("long", &json!(steps)).plays();
-    assert_eq!(played.sends(&bridge(), out.clone()).unwrap().message, "3");
+    let played = Transcript::of_steps("long", &json!(steps)).plays(&bridge());
+    let sent = played.sends(&bridge(), out.clone()).unwrap();
+    assert_eq!((sent.messages.concat(), sent.missing), ("123".into(), None));
     played.is_over();
-    // What stops the second leaves the first where it is.
-    let mut stopped = steps[..4].to_vec();
-    stopped[3]["http"] = json!({ "status": 500, "body_text": "" });
-    let played = Transcript::of_steps("stopped", &json!(stopped)).plays();
-    let sent = played.sends(&bridge(), out.clone());
-    assert_eq!(sent, Err(BridgeError::Uncertain));
+    let played = Transcript::of_steps("the rest", &json!(steps[4..])).plays(&bridge());
+    let sent = played.sends_after(2, &bridge(), out.clone()).unwrap();
+    assert_eq!((sent.messages.concat(), sent.missing), ("3".into(), None));
+    played.is_over();
+    // What stops the second leaves the first where it is, and says why.
+    for (status, why) in [
+        (500, BridgeError::Unavailable),
+        (400, BridgeError::Refused),
+        (202, BridgeError::Malformed),
+    ] {
+        let mut stopped = steps[..4].to_vec();
+        stopped[3]["http"] = json!({ "status": status, "body_text": "" });
+        let played = Transcript::of_steps("stopped", &json!(stopped)).plays(&bridge());
+        let sent = played.sends(&bridge(), out.clone()).unwrap();
+        assert_eq!(
+            (sent.messages.concat(), sent.missing),
+            ("1".into(), Some(why))
+        );
+        played.is_over();
+    }
     let nothing = Outbound {
         body: String::new(),
         ..out
     };
-    let played = Transcript::of_steps("nothing", &json!([])).plays();
-    assert_eq!(
-        played.sends(&bridge(), nothing),
-        Err(BridgeError::Malformed)
-    );
+    let played = Transcript::of_steps("nothing", &json!([])).plays(&bridge());
+    assert_eq!(played.sends(&bridge(), nothing), Err(BridgeError::Refused));
+}
+
+/// Discord says that it did a thing in one way. What it answers in any other
+/// may have been done, unless it says that it was not.
+#[test]
+fn a_refusal_is_told_apart_from_an_answer_that_says_nothing() {
+    use BridgeError::{Malformed, Refused, Unauthorized, Unavailable};
+    for (status, body, why) in [
+        (200, "", Malformed),
+        (201, r#"{"content":"x"}"#, Malformed),
+        (202, r#"{"id":"1"}"#, Malformed),
+        (204, "", Malformed),
+        (299, "<html>", Malformed),
+        (302, "", Refused),
+        (400, "", Refused),
+        (401, "", Unauthorized),
+        (403, "", Refused),
+        (429, "", Unavailable),
+        (503, "", Unavailable),
+    ] {
+        let body = body.as_bytes().to_vec();
+        let read = wire::sent(&prima::chat::BridgeResponse { status, body });
+        assert_eq!(read, Err(why), "{status}");
+    }
 }
 
 #[test]
@@ -473,7 +512,7 @@ fn the_token_of_a_press_is_printed_by_nothing() {
     };
     // It goes where it is for, and only there.
     assert!(answers.path().contains(token));
-    let request = bridge().request(answers.path(), &object([])).unwrap();
+    let request = bridge().request(answers.path(), &object([]));
     assert!(request.url.contains(token));
     assert!(!format!("{request:?}").contains(token));
 }
@@ -516,7 +555,7 @@ fn an_answer_that_is_slow_holds_up_no_beat() {
     let played = goes_on()
         .then(transcript("button-pressed"))
         .then(Transcript::of_steps("beats", &beats))
-        .plays();
+        .plays(&bridge());
     let sender = Arc::new(Silent(played.clone()));
     let cx = BridgeCx::new(StandingId::mint(1, [1; 10]), Some(place(20)), sender);
     // `done` fails where the bridge waits for anything.
@@ -533,7 +572,13 @@ fn an_answer_that_is_slow_holds_up_no_beat() {
 #[test]
 fn it_needs_a_token_that_may_go_wherever_a_session_is_come_back_to() {
     let needs = bridge().needs();
-    assert!(needs.iter().all(|need| need.with == Credential::Bot));
+    for need in &needs {
+        assert_eq!(need.with, Credential::Bot);
+        assert_eq!(
+            need.placement.as_str(),
+            "socket /d/token + authorization: Bot {}"
+        );
+    }
     let [says, opens] = [0, 1].map(|nth| serde_json::to_value(&needs[nth].to).unwrap());
     assert_eq!(
         (&says["hosts"], &says["methods"], &says["paths"]),

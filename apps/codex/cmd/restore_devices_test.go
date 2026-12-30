@@ -46,7 +46,7 @@ func TestRestoreKeepsTheDevicesThisMachinesStackRanWith(t *testing.T) {
 			if err != nil {
 				t.Fatalf("restore: %v\n%s", err, out)
 			}
-			if got, want := read(t, filepath.Join(r.project, ".env")), string(r.env)+c.restored; got != want {
+			if got, want := read(t, filepath.Join(r.project, ".env")), ofFolder(r.project, string(r.env)+c.restored); got != want {
 				t.Errorf("the restored .env is %q, want %q", got, want)
 			}
 			lines := strings.SplitN(out, "\n", 3)
@@ -102,7 +102,7 @@ func TestARestoreRunAgainStillNeverFirstGivesTheDevices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the restore run again: %v\n%s", err, out)
 	}
-	if got, want := read(t, filepath.Join(r.project, ".env")), string(r.env)+deviceLines("", ""); got != want {
+	if got, want := read(t, filepath.Join(r.project, ".env")), ofFolder(r.project, string(r.env)+deviceLines("", "")); got != want {
 		t.Errorf("the restore run again left .env as %q, want %q", got, want)
 	}
 	if !strings.Contains(out, devicesUpdateGives+"\n") {

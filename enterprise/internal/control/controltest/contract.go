@@ -157,7 +157,7 @@ func Parse(text []byte) (*Contract, error) {
 // fakeEnds are the ends the fake home has by itself, which it asks for by
 // name.
 var fakeEnds = []string{
-	"drained", "supervisor_gone", "stopped_before_open", "usage", "description_refused", "restore_barred", "corrupt", "panicked", "stalled",
+	"drained", "supervisor_gone", "stopped_before_open", "usage", "description_refused", "restore_barred", "corrupt", "panicked", "stalled", "behind", "rolled_back",
 }
 
 // holds is whether what the contract says of one thing agrees with what it
@@ -308,6 +308,8 @@ type End struct {
 	Why      string `json:"why"`
 	Code     int    `json:"code"`
 	ExitLine bool   `json:"exit_line"`
+	// Says is a part of the last line that it writes of itself, where somebody goes by that.
+	Says string `json:"says,omitempty"`
 }
 
 func (c *Contract) end(why string) End {
@@ -321,6 +323,9 @@ func (c *Contract) end(why string) End {
 
 // Code is what a home ends with that ends for the reason why.
 func (c *Contract) Code(why string) int { return c.end(why).Code }
+
+// Says is what a home says of itself last that ends for the reason why, as far as that is pinned.
+func (c *Contract) Says(why string) string { return c.end(why).Says }
 
 // SaysExit is whether a home says exit before it ends for the reason why.
 func (c *Contract) SaysExit(why string) bool { return c.end(why).ExitLine }

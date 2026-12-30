@@ -32,6 +32,7 @@ impl Consumer for Purge {
         subscribes: &[ATHANOR_PURGING],
         cursors: "compendium_outbox_cursors",
         parked: "compendium_parked",
+        undone: "The entries of an athanor that is being erased are still stored.",
     };
     /// It deletes what is being erased, which gives back what the disk has too
     /// little of.

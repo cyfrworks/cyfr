@@ -147,7 +147,7 @@ TOKEN = "0123456789abcdef" * 4
 # The place every spawn of the keeper steps but `measure` names.
 PLACE = "p1"
 # The keeper's protocol: every line carries its version.
-V = 17
+V = 21
 BOOT_S = 90
 NO_CAPS = "0000000000000000"
 
@@ -331,9 +331,12 @@ def after_placed(ran, step):
 def test_refusals(image):
     # Under Docker's default AppArmor profile, on a host that enforces
     # AppArmor, the keeper refuses before anything else of a space is tried,
-    # naming this release's profile.
-    with open("/sys/module/apparmor/parameters/enabled") as enabled:
-        apparmor_on = enabled.read().strip() == "Y"
+    # naming this release's profile. A kernel without AppArmor has no such file.
+    try:
+        with open("/sys/module/apparmor/parameters/enabled") as enabled:
+            apparmor_on = enabled.read().strip() == "Y"
+    except FileNotFoundError:
+        apparmor_on = False
     if apparmor_on:
         defaulted = keeper_run(image, "exec sleep 5", apparmor=None, timeout=60)
         expect(defaulted.returncode == 78 and "docker-default (enforce)" in defaulted.stderr
@@ -954,6 +957,21 @@ def relay_frames(buffer):
     return frames, buffer
 
 
+# The most of an answer that one frame carries (contracts/vectors/runner_relay.json's max_piece_bytes).
+PIECE_BYTES = 64 << 10
+
+
+def host_answers(call, status, body):
+    """The frames that answer the runner's host call `call`, each to be given its seq: the answer in pieces, or, where
+    `status` is None, that none came."""
+    pieces = [body[at:at + PIECE_BYTES] for at in range(0, len(body), PIECE_BYTES)] or [b""]
+    left = len(body)
+    for n, piece in enumerate(pieces):
+        left -= len(piece)
+        yield {"v": 2, "attempt": call["attempt"], "seq": None, "kind": "host_answer", "re": call["seq"],
+               "status": status if n == 0 else None, "left": left, "body": base64.b64encode(piece).decode()}
+
+
 def control_assign(assignment, input_, keys):
     """A control channel's `assign` line: the assignment token, the input text's bytes and the opened keys."""
     return (json.dumps({"v": 1, "type": "assign", "assignment": assignment, "input": base64.b64encode(input_.encode()).decode(),
@@ -984,13 +1002,12 @@ def serve_work(attach, plane, attempt):
     def answer(call):
         status, body = ask_plane(plane, call)
         with lock:
-            frame = {"v": 1, "attempt": call["attempt"], "seq": seq[0], "kind": "host_answer", "re": call["seq"], "status": status,
-                     "body": base64.b64encode(body).decode()}
-            seq[0] += 1
-            try:
-                attach.send(conn, 5, relay_frame(frame))
-            except OSError:
-                pass
+            for frame in host_answers(call, status, body):
+                try:
+                    attach.send(conn, 5, relay_frame({**frame, "seq": seq[0]}))
+                except OSError:
+                    return
+                seq[0] += 1
 
     def assign():
         wait_until(lambda: attach.marked("assigned"), 120, "the client to mark the runner's place assigned")

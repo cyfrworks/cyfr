@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -111,7 +112,12 @@ func TestWhatAHomeIsHeldIn(t *testing.T) {
 		"on its way":                 {moves(TransferDraining), Moving, true},
 		"on its way, and maybe gone": {moves(TransferShipped), Moving, true},
 		"to come":                    {moves(TransferPreparing), Moving, false},
-		"handed over":                {moves(TransferHandedOff), Moving, false},
+		"about to go": {func(s *Store) error {
+			by := transfer("t1", home(1).ID)
+			by.State = TransferPreparing
+			return errors.Join(s.AddTransfer(by), s.Move(home(1).ID, Open))
+		}, Moving, true},
+		"handed over": {moves(TransferHandedOff), Moving, false},
 	} {
 		path, puts := backup(t, func(s *Store) { must(t, one.change(s)) })
 		puts()
@@ -441,6 +447,43 @@ func TestOnlyAFileThatWasPutBackIsSaidToBe(t *testing.T) {
 	must(t, s.Close())
 }
 
+// What is under way as the backup was made is known to be from before, once it is put back, and
+// what is over is not. A home that was about to go is on its way by that, in the same step.
+func TestWhatIsFromBeforeIsKnownToBe(t *testing.T) {
+	under, over := transfer("t1", home(1).ID), transfer("t2", home(2).ID)
+	under.State, over.State = TransferPreparing, TransferDone
+	named, cleared := stand("s1", home(2).ID), stand("s2", home(1).ID)
+	named.State, cleared.State = StandbyNamed, StandbyCleared
+	path, puts := backup(t, func(s *Store) {
+		must(t, errors.Join(s.AddTransfer(under), s.AddTransfer(over), s.AddStand(named), s.AddStand(cleared)))
+	})
+	puts()
+	s := open(t, path)
+	under.State, under.Restored, named.Restored = TransferDraining, Before, Before
+	if got := transfers(t, s); !reflect.DeepEqual(got, []Transfer{under, over}) {
+		t.Errorf("it holds %+v", got)
+	}
+	if got := stands(t, s); !reflect.DeepEqual(got, []Stand{named, cleared}) {
+		t.Errorf("it holds %+v", got)
+	}
+	// Another takes its place, in one step with the state of the home.
+	next := transfer("t3", home(1).ID)
+	next.State, next.Restored = TransferHandedOff, Known
+	ended := under
+	ended.State, ended.Restored = TransferAbandoned, Known
+	if err := s.Succeed(ended, next, Closed, Moving); err == nil || !reflect.DeepEqual(transfers(t, s), []Transfer{under, over}) {
+		t.Errorf("of a home that is in another state: %v, and it holds %+v", err, transfers(t, s))
+	}
+	must(t, s.Succeed(ended, next, Moving, Moving))
+	if got := transfers(t, s); !reflect.DeepEqual(got, []Transfer{ended, over, next}) || rows(t, s)[0].Held {
+		t.Errorf("it holds %+v, and %+v", got, rows(t, s)[0])
+	}
+	if err := s.Resume(next, "", Moving); err == nil {
+		t.Error("it is there twice")
+	}
+	must(t, s.Close())
+}
+
 // Whatever is under way with a node as the backup was made, its operator takes it out while it is
 // held: that is from before. Once it is trusted again it is as with any other.
 func TestANodeThatIsHeldIsTakenOutWhateverIsUnderWay(t *testing.T) {
@@ -502,4 +545,42 @@ func TestAHomeThatIsHandedOverIsHeldNoMoreByThat(t *testing.T) {
 		t.Errorf("it is %+v", row)
 	}
 	must(t, s.Close())
+}
+
+// A hostd.db that was put back is to be looked through once for what is on the wrong one of two
+// nodes, however often it is opened before that. And a home that no restore waits for any more
+// stays barred.
+func TestWhatIsMissedIsLookedForOnce(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	is := func(s *Store, want bool) {
+		t.Helper()
+		if got, err := s.Misses(); err != nil || got != want {
+			t.Errorf("it is to be looked for: %v, %v", got, err)
+		}
+	}
+	s := open(t, path)
+	is(s, false)
+	one := home(1)
+	must(t, errors.Join(s.Add(one), s.Close()))
+	was, err := os.ReadFile(path)
+	must(t, err)
+	s = open(t, path)
+	is(s, false)
+	must(t, errors.Join(s.Close(), os.WriteFile(path, was, 0o600)))
+	for range 2 {
+		s = open(t, path)
+		is(s, true)
+		must(t, s.Close())
+	}
+	s = open(t, path)
+	must(t, s.LetsGo(one.ID))
+	if held, err := s.Held(); err != nil || held.Homes != 0 {
+		t.Errorf("a restore waits for %+v, %v", held, err)
+	}
+	if rows, err := s.Homes(); err != nil || len(rows) != 1 || rows[0].State != Barred || rows[0].Declared {
+		t.Errorf("it is %+v, %v", rows, err)
+	}
+	must(t, errors.Join(s.Missed(), s.Close()))
+	is(open(t, path), false)
 }

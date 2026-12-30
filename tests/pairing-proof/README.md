@@ -40,7 +40,7 @@ not.
 | `remove_key` | the key is removed at the devices page. Both homes close the device's channel (`4403`) and list it as removed, and X refuses its hello |
 | `readmit` | the key is added again. X refuses the device until its person signs for it, and then lets it in. Y goes on listing it as removed |
 | `readd` | the key is removed and added again between two of X's readings, while the channel is open. X closes the channel all the same (`4403`) and refuses the device until its person signs for it again. Let back in, it goes on through X's next reading |
-| `restore` | X is closed, its restore is declared (`cyfrd admin restore-declare`) and it is opened again. The device's certificate and the browser's session are refused. The account's log is as it was, and X and Y list the device as removed. Its person signs in again and signs for the device, which is let in |
+| `restore` | X is closed, its restore is declared (`cyfrd admin restore-declare`) and it is opened again. The device's certificate and the browser's session are refused. The account's log is as it was. Its person signs in again, and X lists the device as suspended, where Y lists it as removed. It says hello and waits, and is let in once they sign for it |
 
 A home has 20 seconds to close a channel: one poll, and 5 seconds for a reading
 on a machine that has other work.

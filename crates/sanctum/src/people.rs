@@ -12,8 +12,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use arca::{
-    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, Store, StoreError, Tx,
-    WallTime, WriteTx,
+    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, StorageCeiling, Store,
+    StoreError, Tx, WallTime, WriteTx,
 };
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
@@ -22,8 +22,8 @@ use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{
-    CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PageAnswer, PasskeyAnswer, Purpose, Request,
-    fragment, parse_fragment,
+    CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
+    parse_fragment,
 };
 use prima::identity::{Change, Entry, State, Verifier};
 use prima::json::{self, Value};
@@ -39,19 +39,23 @@ use tokio::time::timeout;
 
 use crate::Core;
 use crate::authority::StandingKind;
+use crate::deck;
 use crate::devices;
 use crate::entropy;
+use crate::events;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::link;
 use crate::live::whose;
+use crate::names;
 use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceState, Door, DoorRow, Paused, PersonRow, SessionRow, SetupRow,
-    StandingRow, StandingState,
+    AthanorRow, AthanorState, DeviceState, Door, DoorRow, Kept, Paused, PersonRow, SessionRow,
+    SetupRow, StandingRow, StandingState,
 };
 use crate::settings::Settings;
+use crate::shares;
 use crate::tables::{Rows, RowsMut};
 
 /// How long a session lasts.
@@ -108,6 +112,29 @@ impl Freshness {
     }
 }
 
+/// Whose account is believed, as of one transaction.
+#[derive(Clone, Copy)]
+pub(crate) struct Belief {
+    freshness: Freshness,
+    now: u64,
+}
+
+impl Belief {
+    pub(crate) fn of<'x>(core: &Core, tx: &impl Tx<'x>) -> Self {
+        Self {
+            freshness: core.freshness,
+            now: tx.now().0,
+        }
+    }
+
+    /// Whether `person`'s account is: nothing of theirs waits for it to be
+    /// read, and it was read no longer ago than that is good for. It ends with
+    /// the time, whether or not the home has asked the directory since.
+    pub(crate) fn holds(self, person: &PersonRow) -> bool {
+        person.paused == Paused::No && !self.freshness.is_over(person, self.now)
+    }
+}
+
 impl Default for Freshness {
     fn default() -> Self {
         Self {
@@ -134,15 +161,34 @@ const REFUSED: Refusal = Refusal::new(
     Reason::new("signature_refused"),
     "That did not sign you in. Try again.",
 );
-const NOT_ON_ACCOUNT: Refusal = Refusal::new(
-    Class::SetupRequired,
-    Reason::new("passkey_not_on_account"),
-    "This passkey is not on your account yet. Approve it on a device of yours.",
+const PASSKEY_ALONE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("passkey_needed"),
+    "This is confirmed with your passkey alone. A device's key does not do.",
 );
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_admitted"),
-    "This home does not let this account in.",
+    "This CYFR does not let this account in.",
+);
+/// Said to whoever was let in and is no more, once a key of their account has
+/// signed: it is nobody else's to know. Who took them out is not said.
+const REMOVED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it. What you kept is still here.",
+);
+/// The same of someone whose athanor is being erased.
+const REMOVED_AND_ERASING: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it, and what you kept is being erased.",
+);
+/// The same once that is done.
+const REMOVED_AND_ERASED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it, and what you kept was erased.",
 );
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
@@ -533,6 +579,7 @@ pub(crate) async fn arrives(
         state,
         taken: taken(&entries)?,
         at: at.0,
+        answered: true,
         more: true,
     };
     Ok(kept(core, person, reading).await?.state.seq)
@@ -568,6 +615,8 @@ pub(crate) struct Reading {
     taken: Vec<(u64, Taken)>,
     /// When its directory last answered.
     at: u64,
+    /// Whether that was for this reading.
+    answered: bool,
     /// Whether its log says more than the home had of it.
     more: bool,
     /// What tells whether the account was closed since it began.
@@ -584,6 +633,7 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
         state,
         taken,
         at,
+        answered: true,
         more,
         began: began.clone(),
     })
@@ -613,6 +663,7 @@ async fn read_again(
                 state: held_of(person)?,
                 taken: Vec::new(),
                 at: person.read_at,
+                answered: false,
                 more: false,
                 began: began.clone(),
             })
@@ -659,6 +710,7 @@ pub(crate) async fn reading(
                 state,
                 taken,
                 at: core.store.now().0,
+                answered: true,
                 more: false,
                 began,
             }),
@@ -709,10 +761,14 @@ pub(crate) fn keep(
     // One that came slower and says the same was not the last to be read.
     row.read_at = row.read_at.max(reading.at);
     row.log = json::write(&state.to_json());
-    if !core.freshness.is_over(&row, tx.now().0) {
-        row.paused = Paused::No;
+    if core.freshness.is_over(&row, tx.now().0) {
+        rows.set_person(&row)?;
+    } else {
+        resume(&rows, row)?;
     }
-    rows.set_person(&row)?;
+    if reading.answered {
+        rows.read_since(person)?;
+    }
     // What the home had read of the log by then ended what it was to end.
     let since = || reading.taken.iter().filter(|(seq, _)| *seq > held.seq);
     let is_gone = |kid: &Digest| {
@@ -736,11 +792,35 @@ pub(crate) fn keep(
     Ok(state.clone())
 }
 
+/// Ends, in `tx`, what goes on for `person` here and what they gave: every
+/// session and every device of theirs, and whatever they started. What others
+/// have of them ends with it: every share they made, and the invitations they
+/// gave that nobody has used. So does what they said yes to that was not done
+/// yet: each call they signed for or allowed once, and each account they are at
+/// a provider's page for.
+pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
+    let rows = core.rows_mut(tx);
+    end_sessions(core, tx, person)?;
+    devices::end_where(core, tx, person, |_| true)?;
+    rows.drop_invitations_of(person)?;
+    if let Some(athanor) = rows.athanor_of(person)? {
+        shares::revoke_all(core, tx, athanor.id)?;
+        deck::lapse_all(&rows, athanor.id)?;
+        rows.drop_grants_begun(athanor.id)?;
+    }
+    // Whatever they opened or started is told once this has committed, and so
+    // is whoever holds a socket that an installation of theirs opened, or one
+    // to join by an invitation of theirs.
+    core.rights.end_person(tx, person);
+    core.link.changed(tx);
+    Ok(())
+}
+
 /// Ends, in `tx`, all that `account`, which its directory says is closed, had
-/// opened here: every session and every device of its person, and whatever they
-/// started. What stands for them waits, until the directory serves the
-/// account's log again. Of an account the home has not met there is nothing to
-/// end, and as of any no reading that began before opens it.
+/// opened and given here (`end_all`). What stands for its person waits, until
+/// the directory serves the account's log again. Of an account the home has
+/// not met there is nothing to end, and as of any no reading that began before
+/// opens it.
 pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result<(), Refusal> {
     core.readings.close(tx, account);
     let rows = core.rows_mut(tx);
@@ -748,12 +828,9 @@ pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result
     let Some(mut row) = known.filter(|row| !row.is_closed()) else {
         return Ok(());
     };
-    row.close();
+    row.close(rows.last_record()?);
     rows.set_person(&row)?;
-    end_sessions(core, tx, row.id)?;
-    devices::end_where(core, tx, row.id, |_| true)?;
-    core.rights.end_person(tx, row.id);
-    Ok(())
+    end_all(core, tx, row.id)
 }
 
 /// The same, in a transaction of its own.
@@ -846,10 +923,16 @@ pub(crate) fn unpaused(
     Ok(())
 }
 
+/// Whether `why` refuses what waits until its person's account is read again
+/// (`unpaused`): nothing of it has failed.
+pub fn is_paused(why: &Refusal) -> bool {
+    why.reason == DIRECTORY_UNREAD.reason
+}
+
 /// How much of `person`'s waits once their account cannot be believed: all
 /// of it where a session of theirs that goes on at `now`, or a device, is
-/// at an address others reach, and else what they are reached by from
-/// outside, if anything.
+/// at an address others reach, and else what they are reached by, if
+/// anything: from outside, or by whoever they share with.
 fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Refusal> {
     for session in rows.sessions_of(person)? {
         let at = Home::parse(&session.address);
@@ -864,21 +947,35 @@ fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Re
     }
     let acts =
         |row: &StandingRow| row.state == StandingState::Active && FROM_OUTSIDE.contains(&row.kind);
-    let standings = match rows.athanor_of(person)? {
-        Some(athanor) => rows.standings_of(athanor.id)?,
-        None => Vec::new(),
+    let Some(athanor) = rows.athanor_of(person)? else {
+        return Ok(Paused::No);
     };
-    Ok(if standings.iter().any(acts) {
+    let is_reached = rows.standings_of(athanor.id)?.iter().any(acts)
+        || !rows.live_shares_of(athanor.id)?.is_empty();
+    Ok(if is_reached {
         Paused::Reached
     } else {
         Paused::No
     })
 }
 
+/// Writes `row`, whose account was just read and is believed: whoever was
+/// paused goes on, and what waited of theirs is told so.
+pub(crate) fn resume(rows: &RowsMut<'_, '_>, mut row: PersonRow) -> Result<(), Refusal> {
+    let was = std::mem::replace(&mut row.paused, Paused::No);
+    rows.set_person(&row)?;
+    if was != Paused::No
+        && let Some(athanor) = rows.athanor_of(row.id)?
+    {
+        events::person_resumed(rows, athanor.id, row.id, entropy::bytes()?)?;
+    }
+    Ok(())
+}
+
 /// Pauses `person`, whose account was last read too long ago to be believed,
 /// where others reach what stands on its keys. Nothing of theirs ends: it is
 /// refused until the account is read again. Whoever is on the home's own
-/// machine alone goes on, beside whatever of theirs is reached from outside.
+/// machine alone goes on, beside whatever of theirs others reach.
 async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
     let held = core.clone();
     let paused = core.store.write(Lane::Control, move |tx| {
@@ -908,10 +1005,9 @@ async fn follow(core: &Arc<Core>, person: &PersonRow) -> Result<(), Refusal> {
     }
 }
 
-/// Reads once the log of every account a session, a device or a standing
-/// that acts goes on for, one after another and each once, however many
-/// they have. Trouble with one
-/// keeps none of the others from being read.
+/// Reads once the log of every account that something here stands on
+/// (`people_here`), one after another and each once, however much that is.
+/// Trouble with one keeps none of the others from being read.
 pub(crate) async fn follow_all(core: &Arc<Core>) -> Result<(), Refusal> {
     let held = core.clone();
     let here = core.store.read(move |tx| {
@@ -955,17 +1051,30 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
     }
 }
 
+/// Which of their account's keys a person may sign for something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignedWith {
+    AnyKey,
+    /// No device's key does.
+    Passkey,
+}
+
 /// The key of `person`'s account that signed `request` at `home`: a
-/// passkey's answer from the account's pages, or a device's own. A device
-/// that waits here, or that its person removed, signs nothing.
+/// passkey's answer from the account's pages, or a device's own where `by`
+/// lets one. A device that waits here, or that its person removed, signs
+/// nothing.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
     request: &Request,
-    signed: &str,
+    (signed, by): (&str, SignedWith),
 ) -> Result<Digest, Refusal> {
     let answer = parse_fragment(signed).map_err(|_| REFUSED)?;
+    let is_devices = answer.get("kid").is_some();
+    if is_devices && by == SignedWith::Passkey {
+        return Err(PASSKEY_ALONE);
+    }
     let held = core.clone();
     let row = core
         .store
@@ -974,7 +1083,7 @@ pub(crate) async fn signed_by(
     let reading = reading(core, &row.account, home).await?;
     let state = &reading.state;
     let now = core.store.now().0;
-    let key = if answer.get("kid").is_some() {
+    let key = if is_devices {
         let answer = DeviceAnswer::read(&answer).map_err(|_| REFUSED)?;
         answer.verify(request, state, home, now, &Curves)
     } else {
@@ -1075,6 +1184,17 @@ fn make_athanor(
     Ok(rows.emit(made.id, record)?)
 }
 
+/// What `person`, whom the home lets in no more, is told of that, whichever
+/// way they come: with what became of what they kept.
+fn removed(rows: &Rows<'_, '_>, person: &PersonRow) -> Kept<Refusal> {
+    let athanor = rows.athanor_of(person.id)?;
+    Ok(match athanor.map(|it| it.state) {
+        Some(AthanorState::Live | AthanorState::Archived) => REMOVED,
+        Some(AthanorState::Purging) => REMOVED_AND_ERASING,
+        None => REMOVED_AND_ERASED,
+    })
+}
+
 impl Arrival {
     /// Lets the account in, if this home admits it: who it is of, and
     /// whether they begin here with this. Whoever brings the home's setup
@@ -1084,9 +1204,11 @@ impl Arrival {
     /// given none lets nobody in. After that an account comes in by the
     /// door: a rule that allows it, or an invitation nobody has used, which
     /// is used up here. A rule that denies it lets it in by none of these.
-    /// Whoever begins here is made their athanor in the same commit.
+    /// Whoever begins here is made their athanor in the same commit. A device
+    /// that waits for someone the home knows opens nothing meanwhile: the token
+    /// it brought is unspent, and good wherever they bring it next.
     pub(crate) fn lets_in(
-        self,
+        mut self,
         core: &Arc<Core>,
         tx: &WriteTx<'_>,
     ) -> Result<(PersonId, bool), Refusal> {
@@ -1096,11 +1218,21 @@ impl Arrival {
         }
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
+        let known = rows.person_of(&self.account)?;
+        if let Some(row) = &known
+            && rows.athanor_of(row.id)?.is_some()
+            && devices::key_of(&self.reading.state, &self.signer).is_some()
+            && !devices::stands(&rows, self.signer, row.id)?
+        {
+            self.setup = None;
+        }
         if let Some(brought) = &self.setup {
             self.opens(&rows, brought, now)?;
         }
-        let (id, begins) = match rows.person_of(&self.account)? {
-            Some(row) if !row.admitted => return Err(NOT_ADMITTED),
+        let (id, begins) = match known {
+            Some(row) if !row.admitted => {
+                return Err(removed(&rows, &row)?);
+            }
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
                 // the account by now, which may be more than they signed
@@ -1140,6 +1272,7 @@ impl Arrival {
                     log: json::write(&self.reading.state.to_json()),
                     read_at: self.reading.at,
                     paused: Paused::No,
+                    closed_after: None,
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;
@@ -1155,6 +1288,7 @@ impl Arrival {
         if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
             link::came_through(core, tx, &peer, id, None)?;
         }
+        names::arrives(core, tx, id)?;
         Ok((id, begins))
     }
 
@@ -1170,7 +1304,12 @@ impl Arrival {
             rows.door(&self.account)?.map(|row| row.door),
             Some(Door::Deny)
         ) {
-            return Err(NOT_ADMITTED);
+            let known = rows.person_of(&self.account)?;
+            let out = known.filter(|row| !row.admitted);
+            return Err(match out {
+                Some(row) => removed(rows, &row)?,
+                None => NOT_ADMITTED,
+            });
         }
         held.spent_at = Some(now);
         Ok(rows.put_setup(&held)?)
@@ -1217,7 +1356,7 @@ impl Arrival {
         let brought = self.invitation.ok_or(NOT_ADMITTED)?;
         let invited = rows.door_by(&brought)?.ok_or(NOT_ADMITTED)?;
         let by = rows.person(invited.by)?;
-        if !by.is_some_and(|row| row.admitted && row.administrator) {
+        if !by.is_some_and(|row| row.administers()) {
             return Err(NOT_ADMITTED);
         }
         match &invited.door {
@@ -1297,7 +1436,7 @@ impl People {
     /// until it is answered or its time is up.
     pub async fn challenge(&self, origin: &str) -> Result<Challenge, Refusal> {
         let asks = Tried::from(self.client, Kind::Challenge);
-        self.core.count(vec![asks]).await?;
+        self.core.count(&[asks])?;
         let request = sign_in_at(&self.core, origin)?;
         let challenge = Challenge {
             request: fragment(&request.to_json()),
@@ -1348,13 +1487,10 @@ impl People {
         };
         let tries = [Some(Kind::SignIn), kind].into_iter().flatten();
         let tries = tries.map(|kind| Tried::from(self.client, kind));
-        core.count(tries.collect()).await?;
+        core.count(&Vec::from_iter(tries))?;
         let home = Home::parse(&answer.origin).ok_or(REFUSED)?;
         let signed = parse_fragment(&answer.signed).map_err(|_| REFUSED)?;
-        let given = match PageAnswer::read(&signed).map_err(|_| REFUSED)? {
-            PageAnswer::Passkey(given) => given,
-            PageAnswer::New(_) => return Err(NOT_ON_ACCOUNT),
-        };
+        let given = PasskeyAnswer::read(&signed).map_err(|_| REFUSED)?;
         let now = core.store.now().0;
         let request = core.waiting.take(&given.challenge, now).ok_or(REFUSED)?;
         let identifier = given.identifier.to_string();
@@ -1366,7 +1502,7 @@ impl People {
             .map_err(|_| REFUSED)?
             .kid();
         // Whether the home lets it in is looked at after.
-        core.count(vec![Tried::account(&identifier)]).await?;
+        core.count(&[Tried::account(&identifier)])?;
         let Drawn { said, hash } = draw()?;
         let admission = Admission {
             arrival: Arrival {
@@ -1455,18 +1591,19 @@ impl People {
 /// everyone, and no ceiling where the home sets none. What the home holds of
 /// everyone's is held to its disk by the store itself, as it charges.
 pub(crate) struct StorageQuota {
-    pub(crate) store: Store,
     pub(crate) cap: Arc<SecurityCap>,
 }
 
 impl Quota for StorageQuota {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let cap = self.cap.clone();
-        Box::pin(self.store.read(move |tx| {
-            let caps = Settings::of(&Rows::of(tx.read_security(&cap)))?.caps;
-            let most = caps.athanor_bytes;
-            Ok(most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
-        }))
+        let ceiling = StorageCeiling::in_transaction(move |tx| {
+            let caps = Settings::of(&Rows::of(tx.security(&cap)))?.caps;
+            Ok(caps
+                .athanor_bytes
+                .map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
+        });
+        Box::pin(async { Ok(ceiling) })
     }
 }
 

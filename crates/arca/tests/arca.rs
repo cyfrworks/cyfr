@@ -19,6 +19,10 @@ mod crash;
 mod opening;
 #[path = "arca/outbox.rs"]
 mod outbox;
+#[path = "arca/parked.rs"]
+mod parked;
+#[path = "arca/parts.rs"]
+mod parts;
 #[path = "arca/properties.rs"]
 mod properties;
 #[path = "arca/replica.rs"]
@@ -37,10 +41,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::testkit::{self, Clock};
 use arca::{
-    Access, AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead,
-    Export, Head, Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind,
-    Row, ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
-    StoreError, Table, TableScope, Tx as _, Value, WriteTx,
+    AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead, Export, Head,
+    Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row,
+    ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
+    StoreError, Table, TableScope, Tx as _, Value, Watch, WriteTx,
 };
 use prima::{AthanorId, PersonId, Refusal, Revision, ScopeId, SharedThreadId};
 
@@ -74,10 +78,19 @@ arca::domain! {
         note_tags: Either,
         note_marks: Either,
         note_offers: Shared,
+        note_asks: Shared,
         note_cursors: Home,
         note_parked: Home,
     }
-    blobs { note_items.body_blob held_by holder }
+    blobs { note_items.body_blob held_by holder, note_asks.picture held_by holder }
+    sourceless {
+        note_items: "A test's own rows.",
+        note_books: "A test's own rows.",
+        note_tags: "A test's own rows.",
+        note_marks: "A test's own rows.",
+        note_offers: "A test's own rows.",
+        note_asks: "A test's own rows.",
+    }
     search { note_fts = fts5 over note_items (body) }
 }
 
@@ -111,6 +124,11 @@ arca::statements! { NoteTables;
     OFFERS = query "SELECT o.offer FROM own_note_offers o WHERE :seat IN (o.sender, o.recipient)
         ORDER BY o.offer";
     WITHDRAW = delete note_offers where "offer = :offer AND sender = :seat";
+    ASK = insert note_asks (ask, asker, asked, state, begun_at, due_at, picture, holder);
+    ASKS = query "SELECT t.ask || ' ' || t.state || coalesce(' ' || t.holder, '') AS body
+        FROM own_note_asks t ORDER BY t.ask";
+    CLOSE = end note_asks by ask of (asker, asked) from state "open" to "over"
+        since begun_at until due_at letting go of picture held by holder;
     PLACE = query "SELECT c.seq FROM note_cursors c WHERE c.consumer = :consumer";
     PARKED = query "SELECT p.seq FROM note_parked p WHERE p.consumer = :consumer ORDER BY p.seq";
     // What a note of any scope says of the person who asks, and of whom.
@@ -254,6 +272,62 @@ impl Record for Body {
     }
 }
 
+/// A transaction of `lane` that the writer is at, once it comes to it, until it
+/// is let go of.
+struct Holds {
+    begun: tokio::sync::oneshot::Receiver<()>,
+    go: std::sync::mpsc::Sender<()>,
+    done: tokio::task::JoinHandle<Result<(), StoreError>>,
+}
+
+impl Holds {
+    fn the_writer(store: &Store, lane: Lane) -> Self {
+        Self::then(store, lane, |_| Ok(()))
+    }
+
+    /// The same, which does `work` once it is let go of.
+    fn then(
+        store: &Store,
+        lane: Lane,
+        work: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<(), StoreError> + Send + 'static,
+    ) -> Self {
+        let (at_work, begun) = tokio::sync::oneshot::channel();
+        let (go, held) = std::sync::mpsc::channel();
+        let store = store.clone();
+        let done = tokio::spawn(async move {
+            let holds = store.write(lane, move |tx| {
+                let _ = at_work.send(());
+                let _ = held.recv();
+                work(tx)
+            });
+            holds.await
+        });
+        Self { begun, go, done }
+    }
+
+    async fn ends(self) {
+        drop(self.go);
+        soon(self.done).await.unwrap().unwrap();
+    }
+}
+
+/// How many jobs wait for the writer in `places`.
+fn waiting(store: &Store, places: &[&str]) -> usize {
+    let all = store.waits().into_iter();
+    let there = all.filter(|(name, _)| places.contains(name));
+    there.map(|(_, waits)| waits.jobs).sum()
+}
+
+/// Answers once `jobs` of them do.
+async fn waits_in(store: &Store, places: &[&str], jobs: usize) {
+    soon(async {
+        while waiting(store, places) < jobs {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
+
 fn seq(seq: i64) -> [(&'static str, Value<'static>); 1] {
     [("seq", Value::Integer(seq))]
 }
@@ -298,18 +372,20 @@ fn a_domain_declares_its_tables_and_statements() {
     assert_eq!(NoteTables::TABLES[0].scope, TableScope::Either);
     assert_eq!(
         NoteTables::BLOBS,
-        [arca::BlobColumn {
-            table: "note_items",
-            digest: "body_blob",
-            holder: "holder",
-        }]
+        [("note_items", "body_blob"), ("note_asks", "picture")].map(|(table, digest)| {
+            arca::BlobColumn {
+                table,
+                digest,
+                holder: "holder",
+            }
+        })
     );
     assert_eq!(NoteTables::SEARCH[0].table, "note_items");
     let names: Vec<_> = NoteTables::ALL
         .iter()
         .map(|statement| statement.name)
         .collect();
-    assert_eq!((names.len(), names[0], names[4]), (26, "PAGE", "ADD"));
+    assert_eq!((names.len(), names[0], names[4]), (32, "PAGE", "ADD"));
     assert_eq!(
         ADD.statement().shape,
         Shape::Insert {
@@ -318,7 +394,7 @@ fn a_domain_declares_its_tables_and_statements() {
         }
     );
     assert_eq!(PAGE.statement().name, "PAGE");
-    assert_eq!(NOTES.statements.len(), 26);
+    assert_eq!(NOTES.statements.len(), 32);
 }
 
 #[tokio::test]
@@ -358,6 +434,32 @@ async fn a_signal_rises_once_its_transaction_commits() {
     assert_eq!(*heard.borrow(), 0);
     assert_eq!(write(true).await, Ok(()));
     assert_eq!(*heard.borrow(), 1);
+}
+
+/// What is of one scope wakes whoever watches that scope, and nobody else.
+#[tokio::test]
+async fn a_signal_of_one_scope_rises_for_whoever_watches_that_one() {
+    const HEAD: Head = Head::new("note.changed");
+    let (athanor, thread, _) = ids();
+    let [own, shared] = [ScopeId::Athanor(athanor), ScopeId::Shared(thread)];
+    let store = testkit::store();
+    let everywhere = store.signal(HEAD);
+    let mut heard = [own, shared].map(|scope| {
+        let mut watch = store.watch();
+        watch.of([HEAD.within(scope)]);
+        watch
+    });
+    let writes = async |scope| {
+        let written = store.write(Lane::Normal, move |tx| {
+            tx.athanor(&testkit::athanor(tx, athanor))
+                .signal(HEAD.within(scope));
+            Ok::<_, StoreError>(())
+        });
+        written.await.unwrap();
+    };
+    writes(own).await;
+    assert_eq!(heard.each_mut().map(Watch::has_risen), [true, false]);
+    assert_eq!(*everywhere.borrow(), 0);
 }
 
 #[tokio::test]
@@ -428,13 +530,7 @@ async fn a_capability_is_good_in_its_own_opening_alone() {
     let (here, elsewhere) = (testkit::opening(&clock), testkit::opening(&clock));
     let athanor = ids().0;
     let own = here.store.read(move |tx| {
-        let grant = AthanorGrant::mint(
-            &here.cap,
-            tx,
-            athanor,
-            Access::Own,
-            StandingRev(Revision(1)),
-        );
+        let grant = AthanorGrant::mint(&here.cap, tx, athanor, StandingRev(Revision(1)));
         assert_eq!(grant.athanor(), athanor);
         Ok::<_, StoreError>(here.cap)
     });
@@ -460,6 +556,7 @@ impl Consumer for Copier {
         subscribes: &[CHANGED],
         cursors: "note_cursors",
         parked: "note_parked",
+        undone: "The note is not kept.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

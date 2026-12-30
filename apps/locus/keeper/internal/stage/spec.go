@@ -63,6 +63,10 @@ type Spec struct {
 	// begin with apart from the others'.
 	Shared   string `json:"shared,omitempty"`
 	FirstPID int    `json:"first_pid,omitempty"`
+	// Apart has a kept spawn see its home alone of its person's disk: its Work
+	// is not bound, nothing of it is on its PATH, and what it installs lands in
+	// its own home. It shares nothing and has no packs.
+	Apart bool `json:"apart,omitempty"`
 	// Role names the role whose process this space runs, "" for a spawn's:
 	// its Home is the role's run folder, HomeRoot/Role, the keeper made for
 	// its uid; its Env is its whole environment, which the keeper built;
@@ -240,6 +244,11 @@ func (s Spec) Validate() error {
 			!sharedName.MatchString(filepath.Base(s.Shared))) {
 			return fmt.Errorf("shared %q is not a folder of temporary files on the disk of %s, for a routed space", s.Shared, s.Work)
 		}
+		if s.Apart && (s.Shared != "" || s.Packs != "") {
+			return errors.New("a spawn that is apart shares nothing and has no packs")
+		}
+	} else if s.Apart {
+		return errors.New("only a kept spawn is apart")
 	} else if s.Shared != "" {
 		return errors.New("only a kept spawn shares its person's network and temporary files")
 	} else if s.Work != "" {
@@ -264,10 +273,14 @@ func (s Spec) Validate() error {
 	}
 	// A pooled uid's group is named for its uid; a kept spawn's for the
 	// spawn, since the spawns of one kept home share its uid. Either is in
-	// its role's group in work, or at the namespace root.
-	_, name, ok := cgroup.SplitPath(s.Cgroup)
+	// its role's group in work, or at the namespace root. A person's VMM's is
+	// in its role's group for VMs, and nothing else's is.
+	role, name, ok := cgroup.SplitPath(s.Cgroup)
 	if !ok || (name != cgroup.Name(s.UID) && !(s.Kept && strings.HasPrefix(name, cgroup.SpawnName("")))) {
 		return fmt.Errorf("cgroup %q is not the group of uid %d", s.Cgroup, s.UID)
+	}
+	if role != "" && cgroup.OfMachine(s.Cgroup) != (s.Machine != "") {
+		return fmt.Errorf("cgroup %q is not one for what runs in it: a VM's is its role's for VMs, and no spawn's is", s.Cgroup)
 	}
 	return nil
 }
@@ -315,16 +328,20 @@ func (s Spec) SeenHome() string {
 
 // SearchPath is the spawn's PATH. A kept program's is CyfrBin, then its
 // home's .local/bin, then the work folder's, where what the person installs
-// goes for every program of theirs, then Path; a role's is its own
-// environment's; every other spawn's is Path.
+// goes for every program of theirs, then Path; one that is Apart has no work
+// folder. A role's is its own environment's; every other spawn's is Path.
 func (s Spec) SearchPath() string {
 	if s.Role != "" {
 		return s.Env["PATH"]
 	}
-	if s.Kept {
-		return CyfrBin + ":" + filepath.Join(s.SeenHome(), ".local", "bin") + ":" + filepath.Join(home.WorkPath, ".local", "bin") + ":" + Path
+	if !s.Kept {
+		return Path
 	}
-	return Path
+	dirs := []string{CyfrBin, filepath.Join(s.SeenHome(), ".local", "bin")}
+	if !s.Apart {
+		dirs = append(dirs, filepath.Join(home.WorkPath, ".local", "bin"))
+	}
+	return strings.Join(append(dirs, Path), ":")
 }
 
 // Environ is the complete environment of the spawned process: HOME, USER,
@@ -332,7 +349,7 @@ func (s Spec) SearchPath() string {
 // own variables, sorted by name. A kept program is also given npm's prefix
 // and XDG_BIN_HOME in the work folder's .local, so what it installs lands
 // on the PATH of every program of the person, unless its own variables name
-// them. Nothing is inherited.
+// them. For one that is Apart both are in its own home. Nothing is inherited.
 func (s Spec) Environ() []string {
 	var env []string
 	if s.Role == "" {
@@ -346,8 +363,12 @@ func (s Spec) Environ() []string {
 	}
 	own := make(map[string]string, len(s.Env)+2)
 	if s.Kept {
-		own["NPM_CONFIG_PREFIX"] = filepath.Join(home.WorkPath, ".local")
-		own["XDG_BIN_HOME"] = filepath.Join(home.WorkPath, ".local", "bin")
+		local := filepath.Join(home.WorkPath, ".local")
+		if s.Apart {
+			local = filepath.Join(s.SeenHome(), ".local")
+		}
+		own["NPM_CONFIG_PREFIX"] = local
+		own["XDG_BIN_HOME"] = filepath.Join(local, "bin")
 	}
 	for name, value := range s.Env {
 		own[name] = value

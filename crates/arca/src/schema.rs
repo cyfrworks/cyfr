@@ -10,7 +10,7 @@ use prima::digest::Digest;
 use rusqlite::params;
 
 use crate::db::{Db, Site};
-use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table};
+use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table, TableScope};
 use crate::guard::{Mode, OWN, SCOPE, SHADOWS, owner};
 use crate::sql;
 
@@ -33,6 +33,10 @@ pub(crate) const ARCA_MIGRATIONS: &[Migration] = &[
         name: "0004_blob_pieces",
         sql: include_str!("schema/0004_blob_pieces.sql"),
     },
+    Migration {
+        name: "0005_given_up",
+        sql: include_str!("schema/0005_given_up.sql"),
+    },
 ];
 /// The tables they make.
 pub(crate) const ARCA_TABLES: &[&str] = &[
@@ -40,6 +44,8 @@ pub(crate) const ARCA_TABLES: &[&str] = &[
     "leases",
     "migrations",
     "outbox",
+    "outbox_again",
+    "outbox_log",
     "server_meta",
     "storage_reserve",
 ];
@@ -270,6 +276,7 @@ pub(crate) fn number(value: u64) -> rusqlite::Result<i64> {
 pub(crate) struct Column {
     pub(crate) name: String,
     pub(crate) kind: String,
+    pub(crate) not_null: bool,
     /// Its place in the primary key, from 1, or 0.
     pub(crate) key: i64,
     /// Computed by SQLite from the others.
@@ -282,7 +289,7 @@ pub(crate) struct Column {
 
 pub(crate) fn columns(db: &Db, table: &str) -> rusqlite::Result<Vec<Column>> {
     db.rows(
-        "SELECT name, type, pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid",
+        "SELECT name, type, pk, hidden, \"notnull\" FROM pragma_table_xinfo(?) ORDER BY cid",
         [table],
         |row| {
             Ok(Column {
@@ -290,6 +297,7 @@ pub(crate) fn columns(db: &Db, table: &str) -> rusqlite::Result<Vec<Column>> {
                 kind: row.get(1)?,
                 key: row.get(2)?,
                 computed: row.get::<_, i64>(3)? != 0,
+                not_null: row.get(4)?,
             })
         },
     )
@@ -391,6 +399,17 @@ pub(crate) fn check(db: &Db, domains: &[DomainSpec]) -> Result<(), Problem> {
                 }
             }
         }
+        let mut charged = BTreeSet::new();
+        for charge in domain.row_bytes {
+            let table = charge.table;
+            let valid = declared(domain, table).is_some_and(|it| it.scope == TableScope::Athanor);
+            if !valid || !charged.insert(table) {
+                return Err(Problem::new(
+                    table,
+                    "row bytes need one NOT NULL INTEGER column of an athanor table",
+                ));
+            }
+        }
         for export in domain.exports {
             let keys = declared(domain, export.table)
                 .and_then(|table| keys(db, table.name).ok())
@@ -450,6 +469,22 @@ fn check_table(
         // one would delete it, whoever's it is.
         if sql::replaces(&made)? {
             return Err("a row of it takes the place of another (ON CONFLICT REPLACE)".to_owned());
+        }
+        if let Some(charge) = domain
+            .row_bytes
+            .iter()
+            .find(|charge| charge.table == table.name)
+        {
+            for name in [Some(charge.column), charge.yields].into_iter().flatten() {
+                let integer = columns.iter().any(|column| {
+                    column.name == name && column.kind == "INTEGER" && column.not_null
+                });
+                if !integer || !sql::nonnegative(&made, name)? {
+                    return Err(format!(
+                        "row bytes need {name} INTEGER NOT NULL CHECK ({name} >= 0)"
+                    ));
+                }
+            }
         }
         let first = columns.iter().find(|column| column.key == 1);
         if first.is_none_or(|first| first.name != owner) {

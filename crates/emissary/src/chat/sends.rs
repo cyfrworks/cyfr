@@ -4,7 +4,7 @@
 //! What goes out for a bridge: its requests with its channel's token, which
 //! neither it nor the gateway sees, and the sockets it speaks over.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hyper::Uri;
@@ -15,13 +15,14 @@ use prima::dest::Method;
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits, Template};
 use prima::{Class, Refusal, StandingId};
-use sanctum::cards::Allowed;
+use sanctum::cards::{Allowed, Attaches};
 use sanctum::{Attach, Upgrade};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-use super::Rights;
+use super::held::{Held, Right};
 use super::socket::{self, Open};
+use super::{Rights, lock};
 use crate::Home;
 
 /// What one request to a platform may be and take. A request for messages is
@@ -45,6 +46,8 @@ pub(super) struct Attached {
     pub(super) rights: Arc<Rights>,
     /// One for each thing that goes on beside.
     pub(super) asides: Arc<Semaphore>,
+    /// The token the platform was last asked with where a socket is.
+    pub(super) opener: Arc<Mutex<Option<Attaches>>>,
 }
 
 /// Why the teller did not do what a bridge asked.
@@ -53,7 +56,10 @@ fn why(refused: &Refusal) -> BridgeError {
         Class::Uncertain => BridgeError::Uncertain,
         // The token is not one for that address, or not for a chat.
         Class::Forbidden => BridgeError::Unauthorized,
-        Class::InvalidArgument => BridgeError::Malformed,
+        // Of all that is wrong with a request, its size alone is the
+        // message's. The rest is its token's, which is entered again.
+        Class::InvalidArgument if refused.reason.as_str() == "too_large" => BridgeError::Refused,
+        Class::InvalidArgument => BridgeError::Unauthorized,
         _ => BridgeError::Unavailable,
     }
 }
@@ -67,8 +73,12 @@ fn at(url: &Uri) -> Result<(&str, u16), BridgeError> {
 
 impl Attached {
     /// The leave of `channel` to have a token of its go out. Asked for each
-    /// time: once the chat has ended none does.
-    async fn allowed(&self, channel: StandingId, with: Credential) -> Result<Allowed, BridgeError> {
+    /// time, and last: no lookup stands between it and what goes out by it.
+    pub(super) async fn allowed(
+        &self,
+        channel: StandingId,
+        with: Credential,
+    ) -> Result<Allowed, BridgeError> {
         let cards = self.home.sanctum.cards();
         let allowed = match with {
             Credential::Bot => cards.channel(channel).await,
@@ -94,13 +104,15 @@ impl Attached {
             headers,
             body,
             credential,
-            placement,
         } = request;
-        let allowed = self.allowed(channel, credential).await?;
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
         let (host, port) = at(&target)?;
         let address = self.home.site.addresses.pin(host, port).await;
         let address = address.map_err(|_| BridgeError::Unavailable)?;
+        let allowed = self.allowed(channel, credential).await?;
+        if credential == Credential::Opener {
+            *lock(&self.opener) = allowed.attaches();
+        }
         let attach = Attach {
             // A chat's leave is for its channel, and names no one request.
             line: allowed.line(),
@@ -110,8 +122,6 @@ impl Attached {
                 headers,
             },
             address,
-            placement,
-            field: None,
             limits: LIMITS,
             body,
         };
@@ -136,8 +146,7 @@ impl Attached {
         channel: StandingId,
         url: &str,
         message: Template,
-    ) -> Result<Open, BridgeError> {
-        let allowed = self.allowed(channel, Credential::Bot).await?;
+    ) -> Result<Held, BridgeError> {
         let rest = url.strip_prefix("wss://").ok_or(BridgeError::Malformed)?;
         let url = format!("https://{rest}");
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
@@ -155,9 +164,11 @@ impl Attached {
             message,
             timeout_ms: OPENED_WITHIN.as_millis() as u64,
         };
+        let (allowed, right) = Right::asked(self, channel, Credential::Bot).await?;
         let custody = self.home.sanctum.custody();
         let relayed = custody.socket(allowed, upgrade).await;
-        Open::relayed(relayed.map_err(|refused| why(&refused))?, &key)
+        let open = Open::relayed(relayed.map_err(|refused| why(&refused))?, &key)?;
+        Ok(Held::new(open, right))
     }
 
     /// Opens a socket at an address its platform made for it, over a
@@ -168,19 +179,24 @@ impl Attached {
         channel: StandingId,
         url: &str,
         near: &Base,
-    ) -> Result<Open, BridgeError> {
-        // The right to the bot is what lets any of this go out.
-        drop(self.allowed(channel, Credential::Opener).await?);
+    ) -> Result<Held, BridgeError> {
         let (host, port, target) = socket::address(url, near).ok_or(BridgeError::Malformed)?;
         let address = self.home.site.addresses.pin(&host, port).await;
         let address = address.map_err(|_| BridgeError::Unavailable)?;
+        // The token attaches to nothing here, and is what the address was
+        // made for: one that was made for another opens no socket.
+        let (_, right) = Right::asked(self, channel, Credential::Opener).await?;
+        if lock(&self.opener).is_some_and(|made_for| !right.attaches(made_for)) {
+            return Err(BridgeError::Ended);
+        }
         let opened = async {
             let stream = self.home.site.dials.dial(&host, address).await;
             let stream = stream.map_err(|_| BridgeError::Unavailable)?;
             Open::over(stream, (&host, port), target).await
         };
         let opened = timeout(OPENED_WITHIN, opened).await;
-        opened.map_err(|_| BridgeError::Unavailable)?
+        let open = opened.map_err(|_| BridgeError::Unavailable)??;
+        Ok(Held::new(open, right))
     }
 }
 
@@ -215,7 +231,7 @@ impl Sender for Attached {
         request: SocketRequest,
     ) -> BoxFuture<'_, Result<Box<dyn Socket>, BridgeError>> {
         Box::pin(async move {
-            let open = match request {
+            let held = match request {
                 SocketRequest::WithToken { url, message } => {
                     self.opens_with_token(channel, &url, message).await?
                 }
@@ -223,7 +239,53 @@ impl Sender for Attached {
                     self.opens_alone(channel, &url, &near).await?
                 }
             };
-            Ok(Box::new(open) as Box<dyn Socket>)
+            Ok(Box::new(held) as Box<dyn Socket>)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::Reason;
+
+    use super::*;
+
+    /// A token whose own row is at fault is entered again, and what waits for
+    /// it is sent then: that says nothing of a message, and shuts no chat.
+    #[test]
+    fn a_fault_of_the_token_is_no_refusal_of_the_message() {
+        for (class, reason, wanted) in [
+            (Class::InvalidArgument, "too_large", BridgeError::Refused),
+            (
+                Class::InvalidArgument,
+                "binding_mismatch",
+                BridgeError::Unauthorized,
+            ),
+            (
+                Class::InvalidArgument,
+                "field_absent",
+                BridgeError::Unauthorized,
+            ),
+            (
+                Class::InvalidArgument,
+                "template_refused",
+                BridgeError::Unauthorized,
+            ),
+            (
+                Class::InvalidArgument,
+                "header_refused",
+                BridgeError::Unauthorized,
+            ),
+            (
+                Class::Forbidden,
+                "destination_mismatch",
+                BridgeError::Unauthorized,
+            ),
+            (Class::Uncertain, "send_uncertain", BridgeError::Uncertain),
+            (Class::Timeout, "send_timeout", BridgeError::Unavailable),
+        ] {
+            let refused = Refusal::new(class, Reason::new(reason), "Why.");
+            assert_eq!(why(&refused), wanted, "{reason}");
+        }
     }
 }

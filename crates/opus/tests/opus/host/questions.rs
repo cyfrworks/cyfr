@@ -254,6 +254,9 @@ async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
         RunState::Ended(RunEnd::Lapsed)
     );
     let card = left(&home, &browser).await;
+    // Nothing is allowed once to a run that is over.
+    let may: Vec<_> = card.verdicts.iter().map(|it| json!(it)).collect();
+    assert_eq!(may, [json!("deny"), json!("allow_always")]);
     // It is over for its runner too.
     let again = runner.call(Callback::QuestionAsk, &drops(4, "more")).await;
     assert_eq!(again.refused().0, "ended");

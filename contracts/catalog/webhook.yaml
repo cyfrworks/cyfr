@@ -27,6 +27,9 @@ operations:
         signed_with: { $ref: "#/$defs/EntryId" }
         sent: { $ref: "#/$defs/Sent" }
         starts: { $ref: "#/$defs/Starts" }
+        # Of its reagent, what was looked at (`entry.inspect`): none is made
+        # where it is another by then, also under the same version.
+        digest: { type: string, minLength: 71, maxLength: 71 }
     answers:
       created:
         type: object
@@ -36,10 +39,24 @@ operations:
           webhook: { $ref: "#/$defs/StandingId" }
           # Under any address this CYFR is reached at.
           path: { type: string, minLength: 1, maxLength: 200 }
+    comes_to: { created: done }
     words:
       title: Make a webhook
       sentence: Whoever can sign with this credential can start this under your name, until you end it.
-      labels: { title: Called, signed_with: Signed with, sent: Sent, starts: Starts }
+      labels:
+        title: Called
+        signed_with: Signed with
+        sent: Sent
+        sent.header: Header with the signature
+        sent.prefix: What stands before the signature
+        sent.delivery: Header that tells deliveries apart
+        starts: Starts
+        starts.reagent.entry: Starts the reagent
+        starts.reagent.function: By its function
+        starts.reagent.input: With
+        starts.thread.thread: Writes in the thread
+        starts.thread.note: What it writes there
+        digest: Fingerprint of what you looked at
 
   webhook.list:
     summary: What other services start for you by sending to an address.
@@ -107,6 +124,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deleted: done, asked: asked }
     words:
       title: End this webhook
       sentence: Its address takes nothing more, and what it started that still runs is stopped.

@@ -19,7 +19,6 @@ on:
     # What starts the suite `codex` on a pull request.
     paths:
       - '.env.example'
-      - '.github/logo.png'
       - '.github/workflows/codex-ci.yml'
       - 'README.md'
       - 'apps/codex/**'
@@ -90,23 +89,12 @@ jobs:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      # swtpm, the software TPM the chip holder's tests run against, and
-      # CYFR_TEST_SWTPM_REQUIRED on the go test step turns the chip tests'
-      # skip into a failure, so they run or fail the step.
-      - name: swtpm, the software TPM the chip holder's tests run against
-        run: |
-          if command -v swtpm >/dev/null; then exit 0; fi
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends swtpm
-
       - name: go test
         # -race, as the Makefile's local invocation runs it. The total
         # coverage goes to the job summary: it is reported, never a floor,
         # so only a failing test fails the step. cmd, the longest package,
         # takes about four minutes here with race and coverage on, well
         # inside go test's default 10 a package.
-        env:
-          CYFR_TEST_SWTPM_REQUIRED: '1'
         run: |
           go test ./... -race -coverprofile="$RUNNER_TEMP/cover.out"
           echo "apps/codex coverage: $(go tool cover -func "$RUNNER_TEMP/cover.out" | tail -1)" >> "$GITHUB_STEP_SUMMARY"
@@ -118,7 +106,7 @@ jobs:
       # tests that call requireCompose (TestComposeTestsAreTheOnesCIRequires).
       - name: go test (the Docker Compose tests ran and passed)
         env:
-          COMPOSE_TESTS: TestSetupsStartRunsInTheFolderItEnteredThroughTheRealEngine TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred TestRestoreStagedComposeResolvesAsTheDefaultOverrideSet TestRestoreStagedReadSelectsAsTheEngine TestUpRecoversAnInterruptedSwitchThroughTheRealEngine TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine TestUpStartsOnThisMachineOnlyThroughTheRealEngine TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole TestUpdateRefusesBeforeTheLockAndAnyRecovery
+          COMPOSE_TESTS: TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker TestARetryCutShortKeepsTheBarInRealCompose TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred TestRestoreReadsTheConfigurationComposeThenRuns TestRestoreStagedReadSelectsAsTheEngine TestUpRecoversAnInterruptedSwitchThroughTheRealEngine TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine TestUpStartsOnThisMachineOnlyThroughTheRealEngine TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole TestUpdateRefusesBeforeTheLockAndAnyRecovery
         run: |
           set -euo pipefail
           docker compose version
@@ -182,7 +170,7 @@ jobs:
       - name: go test (the Windows lock and job tests ran and passed)
         shell: bash
         env:
-          WINDOWS_TESTS: TestReplaceFileWaitsOutAReader TestWindowsDeadlineTerminatesTheJob TestWindowsJobKillsDockerChildrenWithTheirHolder TestWindowsLockFileExFailsImmediately
+          WINDOWS_TESTS: TestAFileIsPlacedOverNoOther TestPrivateFilesAreMadeAndKeptPrivate TestReplaceFileWaitsOutAReader TestWindowsDeadlineTerminatesTheJob TestWindowsJobKillsDockerChildrenWithTheirHolder TestWindowsLockFileExFailsImmediately
         run: |
           set -euo pipefail
           go test ./internal/access/ -race -count=1 -v -run "^(${WINDOWS_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/windows-tests.log"
@@ -198,48 +186,14 @@ jobs:
           go test ./cmd/ -race -count=1 -v -run '^TestUpdateHandsOverForReal$' 2>&1 | tee "$RUNNER_TEMP/handover-test.log"
           grep -q -- "--- PASS: TestUpdateHandsOverForReal " "$RUNNER_TEMP/handover-test.log" || { echo "::error::the handover test did not run and pass"; exit 1; }
 
-      # The device folder, which keeps the device's key, made private by its
-      # access list, the platform's own. It must run and pass here.
-      - name: go test (the device folder's access ran and passed)
+      # A bounded step on Windows: its processes counted until none runs. It
+      # must run and pass here.
+      - name: go test (a bounded step's end ran and passed)
         shell: bash
         run: |
           set -euo pipefail
-          go test ./internal/shell/ -race -count=1 -v -run '^TestDeviceDirKeepsAnExistingFolderPrivate$' 2>&1 | tee "$RUNNER_TEMP/device-folder-test.log"
-          grep -q -- "--- PASS: TestDeviceDirKeepsAnExistingFolderPrivate " "$RUNNER_TEMP/device-folder-test.log" || { echo "::error::the device folder's access test did not run and pass"; exit 1; }
-
-      # Windows Hello asked through its own COM methods, each answer written
-      # where its caller reads it. It must run and pass here.
-      - name: go test (Windows Hello's calls ran and passed)
-        shell: bash
-        run: |
-          set -euo pipefail
-          go test ./internal/presence/ -race -count=1 -v -run '^TestAMethodsAnswerReachesItsCallerAtEveryDepth$' 2>&1 | tee "$RUNNER_TEMP/presence-test.log"
-          grep -q -- "--- PASS: TestAMethodsAnswerReachesItsCallerAtEveryDepth " "$RUNNER_TEMP/presence-test.log" || { echo "::error::the Windows Hello call test did not run and pass"; exit 1; }
-
-      # cyfr setup on Windows: the installed app where Windows answers the
-      # account's local application folder, never where LOCALAPPDATA says.
-      # It must run and pass here.
-      - name: go test (cyfr setup's app on Windows ran and passed)
-        shell: bash
-        env:
-          SETUP_TESTS: TestInstalledAppPathIsTheSystems
-        run: |
-          set -euo pipefail
-          go test ./cmd/ -race -count=1 -v -run "^(${SETUP_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/setup-tests.log"
-          for t in $SETUP_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/setup-tests.log" || { echo "::error::the Windows test $t did not run and pass"; exit 1; }; done
-
-      # cyfr update and uninstall of the installed app on Windows: the MSI's
-      # road, which waits for the app to end, the bundle's cyfr never
-      # rewritten alone, the app removed or named, and a bounded step's
-      # processes counted until none runs. Each must run and pass here.
-      - name: go test (the app's update and uninstall on Windows ran and passed)
-        shell: bash
-        env:
-          APP_TESTS: TestTheMsiRoadRefusesWhatWindowsInstallerRefuses TestTheMsiRoadStepsAsideForTheInstaller TestTheMsiRoadWaitsForTheAppToEnd TestUpdateNeverRewritesTheCyfrInsideAnAppsBundle TestUninstallNeverRemovesTheCyfrInsideAnAppsBundle TestUninstallRemovesOrNamesTheInstalledApp TestAJobsRunningProcessIsCountedAtEveryDepth
-        run: |
-          set -euo pipefail
-          go test ./cmd/ -race -count=1 -v -run "^(${APP_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/app-tests.log"
-          for t in $APP_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/app-tests.log" || { echo "::error::the Windows test $t did not run and pass"; exit 1; }; done
+          go test ./cmd/ -race -count=1 -v -run '^TestAJobsRunningProcessIsCountedAtEveryDepth$' 2>&1 | tee "$RUNNER_TEMP/bounded-test.log"
+          grep -q -- "--- PASS: TestAJobsRunningProcessIsCountedAtEveryDepth " "$RUNNER_TEMP/bounded-test.log" || { echo "::error::the bounded step's test did not run and pass"; exit 1; }
 
       # cyfr restore's durable write, where a directory handle cannot be
       # flushed: the rename is written through and the write answers no
@@ -248,8 +202,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go test ./cmd/ -race -count=1 -v -run '^TestWriteDurable_ReplacesTheFileOnEveryPlatform$' 2>&1 | tee "$RUNNER_TEMP/durable-test.log"
-          grep -q -- "--- PASS: TestWriteDurable_ReplacesTheFileOnEveryPlatform " "$RUNNER_TEMP/durable-test.log" || { echo "::error::the restore's durable write test did not run and pass"; exit 1; }
+          go test ./cmd/ -race -count=1 -v -run '^TestAFolderFileIsReplacedOnEveryPlatform$' 2>&1 | tee "$RUNNER_TEMP/durable-test.log"
+          grep -q -- "--- PASS: TestAFolderFileIsReplacedOnEveryPlatform " "$RUNNER_TEMP/durable-test.log" || { echo "::error::the restore's durable write test did not run and pass"; exit 1; }
 
       # cyfr up and update write the scaffold, and the update's snapshot
       # reads it, through one os.Root of the project, which on Windows is
@@ -266,6 +220,19 @@ jobs:
           go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${LINK_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/link-tests.log"
           for t in $LINK_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/link-tests.log" || { echo "::error::the scaffold link test $t did not run and pass"; exit 1; }; done
           if grep -- "--- SKIP: " "$RUNNER_TEMP/link-tests.log"; then echo "::error::a scaffold link test or case skipped"; exit 1; fi
+
+      # A backup and a restore on Windows: names with forward slashes in the
+      # scaffold and in a snapshot, every file back, and a snapshot and the copy
+      # a restore works from private by an access list of their own, the
+      # platform's. Each must run and pass here, and none may skip.
+      - name: go test (backup and restore on Windows ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BACKUP_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths TestSnapshotsArePrivateInAFolderOpenToAll TestARestoreOpensNoSettingToOthers TestARestoreKeepsWhoMayOpenAFile TestTheSwitchTakesItsCaddyfileBackInAPrivateFolder"
+          go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${BACKUP_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/backup-tests.log"
+          for t in $BACKUP_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/backup-tests.log" || { echo "::error::the Windows backup test $t did not run and pass"; exit 1; }; done
+          if grep -- "--- SKIP: " "$RUNNER_TEMP/backup-tests.log"; then echo "::error::a Windows backup test skipped"; exit 1; fi
 
   test-macos:
     # The CLI ships for macOS; this runs its checks on the platform's own

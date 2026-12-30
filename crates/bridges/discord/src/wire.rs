@@ -7,11 +7,13 @@
 use std::fmt;
 use std::time::Duration;
 
-use prima::chat::{BridgeError, BridgeResponse, Button, ChatVerdict, Inbound, Press, Said};
+use prima::chat::{
+    BridgeError, BridgeResponse, Button, ChatVerdict, Inbound, Platform, Press, Said,
+};
 use prima::json::{self, Value, object};
 
-/// The most one message holds.
-pub(crate) const MAX_MESSAGE_CHARS: usize = 2_000;
+/// The most one message holds, with buttons or without.
+pub(crate) const MAX_MESSAGE_CHARS: usize = Platform::Discord.card_room();
 
 /// Shows nothing of what is at an address in a message.
 const NO_PREVIEWS: u64 = 1 << 2;
@@ -233,31 +235,6 @@ fn pressed(of: &Value) -> Option<Heard> {
     })
 }
 
-/// `text` with nothing in it that Discord takes for markup: it shows what a
-/// backslash is before as it is. An address is left whole, since Discord reads
-/// one as it stands, backslash and all.
-pub(crate) fn escaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let (mut rest, mut begins_line) = (text, true);
-    while let Some(c) = rest.chars().next() {
-        if rest.starts_with("https://") || rest.starts_with("http://") {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            out.push_str(&rest[..end]);
-            (rest, begins_line) = (&rest[end..], false);
-            continue;
-        }
-        let marks = matches!(c, '\\' | '*' | '_' | '~' | '`' | '|' | '[' | '<');
-        let marks_line = begins_line && matches!(c, '#' | '-' | '>');
-        if marks || marks_line {
-            out.push('\\');
-        }
-        out.push(c);
-        begins_line = c == '\n' || begins_line && c == ' ';
-        rest = &rest[c.len_utf8()..];
-    }
-    out
-}
-
 fn button(button: &Button) -> Value {
     let style: u64 = match button.press.verdict {
         ChatVerdict::Deny => 4,
@@ -297,10 +274,12 @@ pub(crate) fn sent(response: &BridgeResponse) -> Result<String, BridgeError> {
             let id = sent.and_then(|sent| text(&sent, "id"));
             id.ok_or(BridgeError::Malformed)
         }
+        // It says neither that it did this nor that it did not.
+        202..=299 => Err(BridgeError::Malformed),
         401 => Err(BridgeError::Unauthorized),
         429 | 500.. => Err(BridgeError::Unavailable),
         // It will not do this, however often it is asked: the person wants
         // nothing from the bot, or the message is none.
-        _ => Err(BridgeError::Malformed),
+        _ => Err(BridgeError::Refused),
     }
 }

@@ -12,6 +12,7 @@ use arca::{
     WriteTx,
 };
 use prima::canvas::Pointing;
+use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
     CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, StandingId, ThreadCardId,
@@ -23,14 +24,17 @@ use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 use canvas::Canvas;
 
 use crate::Aqua;
-use crate::Crew;
-use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
+use crate::ops::thread::{Author, Lists, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
     MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
-    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
-    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadSeen, ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread,
+    ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{AquaTables, CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
+use crate::tables::{
+    ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN,
+    TurnRow, integer,
+};
 
 /// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
 pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
@@ -46,6 +50,22 @@ pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
 /// home does when it is open, and answers what came of it.
 pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
     crate::consumers::deliver(&aqua.engine, aqua.shipped.clone(), name).await
+}
+
+/// What makes the file of a closed home one that was left before a message and
+/// a turn said by which right they were asked for.
+pub const BEFORE_RIGHTS: &str = "
+    DROP TABLE aqua_seen;
+    ALTER TABLE aqua_messages DROP COLUMN standing_rev;
+    ALTER TABLE aqua_turns DROP COLUMN standing_rev;
+    ALTER TABLE aqua_turns DROP COLUMN began_after;
+    DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 9;
+";
+
+/// Has `aqua.standing` or `aqua.seat`, by its name, give up on the next record it
+/// is owed.
+pub async fn gives_up(aqua: &Aqua, name: &str) -> Seq {
+    crate::consumers::gives_up(&aqua.engine, name).await
 }
 
 /// Takes over every turn of `aqua`'s home that goes on and that nobody
@@ -86,6 +106,26 @@ impl Record for PictureRow {
         });
         picture.map(Self)
     }
+}
+
+/// How a step of a turn stands, by its decision.
+struct OutcomeRow(String, String);
+
+impl Record for OutcomeRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(
+            row.text("decision")?.to_owned(),
+            row.text("outcome")?.to_owned(),
+        ))
+    }
+}
+
+/// How each step of `turn` stands, the first first.
+pub fn outcomes(rows: &impl ScopedRead, turn: TurnId) -> Result<Vec<(String, String)>, Refusal> {
+    let id = turn.to_string();
+    let steps: Vec<OutcomeRow> =
+        rows.many(crate::tables::STEPS, [("turn", arca::Value::Text(&id))])?;
+    Ok(steps.into_iter().map(|it| (it.0, it.1)).collect())
 }
 
 /// What each message of `thread` was written from, the oldest first.
@@ -171,12 +211,6 @@ pub fn shared_message<'x>(
     Ok(first.id)
 }
 
-/// Has the person of `rows` change their rules to `text`, and answers the
-/// revision that is.
-pub fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusal> {
-    Crew::changes_rules(rows, text)
-}
-
 /// Aqua's tables as its first four migrations leave a home, whose crew has
 /// files as well, and the bytes of each.
 enum Older {}
@@ -199,17 +233,95 @@ arca::statements! { Older;
     ADD_BYTES = insert aqua_crew_revisions (name, revision, digest, holder, size, content, at);
 }
 
+/// The columns that later migrations give a table those leave.
+const ADDED_SINCE: [&str; 8] = [
+    "stopped_at",
+    "waits",
+    "record",
+    "brain_program",
+    "brain_began",
+    "handed_out",
+    "standing_rev",
+    "began_after",
+];
+
+/// A table that a later migration makes.
+const MADE_SINCE: &str = "aqua_seen";
+
+/// Whether `statement` is of the tables as those migrations leave them.
+fn is_of_older(statement: &arca::Statement) -> bool {
+    let says: Vec<&str> = match statement.shape {
+        arca::Shape::Query { sql } => vec![sql],
+        arca::Shape::Search { condition, .. } | arca::Shape::Delete { condition, .. } => {
+            vec![condition]
+        }
+        arca::Shape::Insert { table, columns } => [&[table][..], columns].concat(),
+        arca::Shape::Update {
+            table,
+            set,
+            condition,
+        } => vec![table, set, condition],
+    };
+    let names = |column: &str| says.iter().any(|it| it.contains(column));
+    !ADDED_SINCE.into_iter().chain([MADE_SINCE]).any(names)
+}
+
 /// This crate's domain as those migrations leave it.
 pub fn older() -> arca::DomainSpec {
     let now = crate::DOMAIN;
+    let statements = now.statements.iter().copied().filter(is_of_older);
+    let its_own = <Older as arca::Statements>::ALL.iter().copied();
+    let tables = now.tables.iter().copied();
+    let tables = tables.filter(|table| table.name != MADE_SINCE);
     arca::DomainSpec {
         migrations: &now.migrations[..4],
+        tables: tables.collect::<Vec<_>>().leak(),
         blobs: [now.blobs, <Older as arca::Domain>::BLOBS].concat().leak(),
-        statements: [now.statements, <Older as arca::Statements>::ALL]
-            .concat()
-            .leak(),
+        statements: statements.chain(its_own).collect::<Vec<_>>().leak(),
         ..now
     }
+}
+
+/// Has `name` of the crew be at a revision that is there, and of which no row
+/// can be read.
+pub fn crew_is_garbled(rows: &AthanorTx<'_, '_>, name: &str) -> Result<(), Refusal> {
+    let garbled = ("revision", arca::Value::Integer(-1));
+    let row = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("text", arca::Value::Text("")),
+        ("tools", arca::Value::Null),
+        ("brain", arca::Value::Null),
+        ("content", arca::Value::Text("")),
+        ("at", integer(1)),
+    ];
+    rows.run(ADD_REVISION, row)?;
+    let head = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("retired", integer(0)),
+        ("shipped", arca::Value::Null),
+        ("offered", arca::Value::Null),
+        ("at", integer(1)),
+    ];
+    rows.run(SET_CREW, head)?;
+    Ok(())
+}
+
+/// Has `name` of the crew be at `revision`, whether or not that is there.
+pub fn crew_is_at(rows: &AthanorTx<'_, '_>, name: &str, revision: u64) -> Result<(), Refusal> {
+    let name = ("name", arca::Value::Text(name));
+    let head: Option<HeadRow> = rows.one(CREW_HEAD, [name])?;
+    let row = [
+        name,
+        ("revision", integer(revision)),
+        ("retired", integer(head.is_some_and(|it| it.retired).into())),
+        ("shipped", arca::Value::Null),
+        ("offered", arca::Value::Null),
+        ("at", integer(1)),
+    ];
+    rows.run(SET_CREW, row)?;
+    Ok(())
 }
 
 /// Keeps what is `staged` as the file `path` of the crew, as a home of those
@@ -237,7 +349,7 @@ pub fn keeps_file(
         ("revision", arca::Value::Integer(1)),
         ("digest", digest),
         ("holder", arca::Value::Text(&held_by)),
-        ("size", crate::tables::integer(staged.blob().size)),
+        ("size", integer(staged.blob().size)),
         ("content", digest),
         ("at", at),
     ];
@@ -264,10 +376,9 @@ pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refu
     let Some(row) = rows.one::<_, CrewRow>(CREW_ONE, [("name", name)])? else {
         return Ok(None);
     };
-    let offered: Option<OfferedRow> = rows.one(CREW_ONE, [("name", name)])?;
-    let offered = match offered.and_then(|it| it.0) {
+    let offered = match row.offered {
         Some(at) => {
-            let at = [("name", name), ("revision", arca::Value::Integer(at))];
+            let at = [("name", name), ("revision", crate::tables::integer(at))];
             rows.one::<_, CrewRow>(CREW_AT, at)?.map(|row| row.text)
         }
         None => None,
@@ -278,14 +389,6 @@ pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refu
         content: row.text,
         offered,
     }))
-}
-
-struct OfferedRow(Option<i64>);
-
-impl Record for OfferedRow {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        crate::tables::unless_null(row, "offered", || row.integer("offered")).map(Self)
-    }
 }
 
 /// Where a thread's rows would be: in its person's scope, or in one of its
@@ -474,6 +577,7 @@ impl ThreadHandlers for ScriptedThreads {
                     Some(_) => ThreadKind::Crew,
                 },
                 member: args.member.clone(),
+                retired: None,
                 title: args.title.clone(),
             };
             kept.made.entry(scope).or_default().push(thread);
@@ -553,6 +657,45 @@ impl ThreadHandlers for ScriptedThreads {
             Ok(ThreadStopAnswer::Idle {})
         };
         Box::pin(self.store.write(Lane::Normal, stopped))
+    }
+
+    /// Nothing that is scripted is news.
+    fn unread(
+        &self,
+        call: Admitted<ThreadUnread>,
+    ) -> BoxFuture<'_, Result<ThreadUnreadAnswer, Refusal>> {
+        let read = move |tx: &ReadTx<'_>| {
+            drop(call.enter(tx)?);
+            Ok(ThreadUnreadAnswer::Unread {
+                more: false,
+                threads: Vec::new(),
+            })
+        };
+        Box::pin(self.store.read(read))
+    }
+
+    fn seen(&self, call: Admitted<ThreadSeen>) -> BoxFuture<'_, Result<ThreadSeenAnswer, Refusal>> {
+        let read = move |tx: &ReadTx<'_>| {
+            match call.args().thread {
+                ThreadRef::Shared(thread) => drop(call.seat(tx, thread)?),
+                ThreadRef::Own(_) => drop(call.enter(tx)?),
+            }
+            Ok(ThreadSeenAnswer::Seen {})
+        };
+        Box::pin(self.store.read(read))
+    }
+
+    /// Whoever scripts what is said hears of no list.
+    fn changes(
+        &self,
+        grant: Grant<ThreadChanges>,
+        _after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Lists>>>, Refusal>> {
+        let read = move |tx: &ReadTx<'_>| {
+            grant.read(tx)?;
+            Ok(Source::new(Listed(VecDeque::new())))
+        };
+        Box::pin(self.store.read(read))
     }
 
     fn events(

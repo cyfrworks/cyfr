@@ -251,7 +251,7 @@ func (p *people) placed(t *testing.T, req *protocol.Request) {
 // ask asks for the place req names, and given waits until it has room.
 func (p *people) ask(t *testing.T, req *protocol.Request) {
 	t.Helper()
-	p.s.handle(p.c, parsed(t, `{"v":17,"type":"place","id":"`+req.Place+`","kind":"`+p.kind()+`","athanor":"`+p.athanorOf(req.Home)+`"}`))
+	p.s.handle(p.c, parsed(t, `{"v":21,"type":"place","id":"`+req.Place+`","kind":"`+p.kind()+`","athanor":"`+p.athanorOf(req.Home)+`"}`))
 }
 
 func (p *people) given(t *testing.T, req *protocol.Request) {
@@ -432,7 +432,7 @@ func (p *people) left(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	for _, g := range groups {
-		if g.IsDir() {
+		if g.IsDir() && g.Name() != filepath.Base(p.c.role.groups.Machines().Dir()) {
 			out = append(out, "group "+g.Name())
 		}
 	}
@@ -608,10 +608,10 @@ func TestWhatIsSharedLastsUntilTheLastSessionEnds(t *testing.T) {
 // The last to end may be one that waits, and it leaves nothing.
 func TestASessionThatWaitsSharesUntilItGivesItsPlace(t *testing.T) {
 	p := twoPeople(t)
-	p.s.ledger = admission.New(2*admission.Allowance(admission.Session), false)
+	p.s.ledger = admission.New(2*(admission.Allowance(admission.Session)+admission.RelayBytes), false)
 	waits := func(place string) {
 		t.Helper()
-		p.s.handle(p.c, parsed(t, `{"v":17,"type":"rest","place":"`+place+`","rests":true}`))
+		p.s.handle(p.c, parsed(t, `{"v":21,"type":"rest","place":"`+place+`","rests":true}`))
 	}
 	a, b := p.open(t, "a", p.one), p.open(t, "b", p.two)
 	a.serve(t, 8123, "waiting")
@@ -852,7 +852,7 @@ func TestAStartDuringTheRemovalOfWhatWasSharedHasItsOwn(t *testing.T) {
 	alone := p.request(t, "alone", p.two)
 	alone.Shared = false
 	p.handleSpawn(t, alone)
-	browser := p.opened(t, "alone")
+	other := p.opened(t, "alone")
 	a := p.open(t, "a", p.one)
 	a.do(t, "echo old > /tmp/note")
 
@@ -878,7 +878,7 @@ func TestAStartDuringTheRemovalOfWhatWasSharedHasItsOwn(t *testing.T) {
 		t.Errorf("once the old one's is removed the new session has %q", got)
 	}
 	b.end(t)
-	browser.end(t)
+	other.end(t)
 	p.nothingLeft(t)
 }
 
@@ -890,7 +890,7 @@ func TestSessionsThatStartAndEndAtTheSameMoment(t *testing.T) {
 	alone := p.request(t, "alone", p.two)
 	alone.Shared = false
 	p.handleSpawn(t, alone)
-	browser := p.opened(t, "alone")
+	other := p.opened(t, "alone")
 	// Every relay is read to its end as it comes.
 	go func() {
 		for {
@@ -945,8 +945,8 @@ for i in $(seq 200); do test "$(%[2]s read 127.0.0.1:%[3]d)" = %[1]s && exit 0; 
 			}
 		}
 	}
-	p.release(t, browser.id)
-	browser.ended(t)
+	p.release(t, other.id)
+	other.ended(t)
 	p.nothingLeft(t)
 }
 
@@ -1042,9 +1042,9 @@ func TestARolesEndDoesNotWaitForTemporaryFilesToGo(t *testing.T) {
 	alpha, beta := rk.roles["alpha"], rk.roles["beta"]
 	alphaSpawn, _, _ := alpha.spawn(t, "a1")
 	for _, step := range []struct{ request, want string }{
-		{`{"v":17,"type":"home_make","id":"m","athanor":"ath_one","home":"vlt_one"}`, protocol.TypeHomeMade},
-		{`{"v":17,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`, protocol.TypePlaced},
-		{`{"v":17,"type":"spawn","id":"b1","place":"b1","pool":"pbeta","argv":["/bin/sh","-c","exec sleep 600"],"env":{},"shared":true,"home_mode":"kept","home":"vlt_one","attach":{"path":"` +
+		{`{"v":21,"type":"home_make","id":"m","athanor":"ath_one","home":"vlt_one"}`, protocol.TypeHomeMade},
+		{`{"v":21,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`, protocol.TypePlaced},
+		{`{"v":21,"type":"spawn","id":"b1","place":"b1","pool":"pbeta","argv":["/bin/sh","-c","exec sleep 600"],"env":{},"shared":true,"home_mode":"kept","home":"vlt_one","attach":{"path":"` +
 			filepath.Join(beta.r.runDir, "attach.sock") + `","token":"` + testToken + `"}}`, protocol.TypeSpawned},
 	} {
 		if got := beta.ask(t, step.request); got["type"] != step.want {
@@ -1062,7 +1062,7 @@ func TestARolesEndDoesNotWaitForTemporaryFilesToGo(t *testing.T) {
 	rk.s.signalChild(first.proc, unix.SIGKILL)
 	beta.accept(t)
 	heldHelper(t, oneUID, 0)
-	if got := beta.ask(t, `{"v":17,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`); got["type"] != protocol.TypePlaced {
+	if got := beta.ask(t, `{"v":21,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`); got["type"] != protocol.TypePlaced {
 		t.Errorf("the role that started again asks for a place and is answered %v", got)
 	}
 	if leader.reaped() {
@@ -1086,7 +1086,7 @@ func TestADeepFolderGoes(t *testing.T) {
 	}
 	a.end(t)
 	p.nothingLeft(t)
-	p.s.handle(p.c, parsed(t, `{"v":17,"type":"disk_remove","id":"d","athanor":"ath_one"}`))
+	p.s.handle(p.c, parsed(t, `{"v":21,"type":"disk_remove","id":"d","athanor":"ath_one"}`))
 	if got := p.answer(t, "that the disk is removed", func(m map[string]any) bool { return m["id"] == "d" }); got["state"] != protocol.DiskRemoved {
 		t.Errorf("the disk's removal answered %v", got)
 	}

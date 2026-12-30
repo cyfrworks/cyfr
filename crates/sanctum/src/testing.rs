@@ -8,13 +8,14 @@
 //! and a home is who decided.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::testkit::{Clock, clock, opening_of};
 use arca::{
-    AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev, WallTime,
-    WriteTx,
+    AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev,
+    StorageCeiling, WallTime, WriteTx,
 };
 use prima::chat::Platform;
 use prima::confirm::Preview;
@@ -23,41 +24,45 @@ use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
+use prima::op::CameTo;
+use prima::placement::Placement;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
-    Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
-    MAX_DATA_BYTES, Sealed, WireRefusal,
+    Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, GrantCode,
+    Held, Job, MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, SessionId,
-    ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation,
+    Ingress, Mark, OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet, Seq, SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Called, Checked, Confirmed, Disclosure, Line, LineKind,
-    preview, unshowable,
+    Allowed, Arguments, Attachable, Checked, Confirmed, Content, Defining, Definition, Disclosure,
+    Line, LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
-    Reader, Reply, Rest, SOCKET_OVER, Said,
+    Reader, Renewal, Reply, Rest, SOCKET_OVER, Said, refusal,
 };
+use crate::deck;
 use crate::events::StandingChange;
 use crate::gate::{
-    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, IDEMPOTENCY_RETENTION_MS,
-    Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
-    STILL_AT_WORK, Session, StandingCaller,
+    Admission, Basis, Caller, Ended, Execution, Footing, Found, GoOn, Going,
+    IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall,
+    Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers, Logged, Place,
-    Ports, Subscribe, ToolFacts, ToolProxy,
+    Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
+    Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
 use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
+use crate::tally::Unsaid;
 use crate::witness::{Next, Reductions, Witness};
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
@@ -68,6 +73,7 @@ mod conformance;
 mod consumers;
 mod devices;
 mod flow;
+mod outside;
 mod rates;
 mod reactions;
 pub mod recipient;
@@ -84,20 +90,28 @@ pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, unseated,
+    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, revision,
+    unseated,
 };
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, lets, lets_in, makes, renews, revokes, stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames,
+    renews, revokes, stood,
 };
-pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
+pub use conformance::{
+    CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
+};
 pub use devices::{connected, has_device};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
+pub use outside::Outside;
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, resident, seat, unseat};
+pub use shares::{
+    lend, lends_to, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat,
+    unseat,
+};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));
@@ -222,8 +236,6 @@ struct Taken {
     standings: BTreeMap<StandingId, standings::Stood>,
     /// The chats a test tells of, each by the hash of its token.
     tokens: Vec<(Digest, StandingId)>,
-    /// The shares a test made.
-    shares: BTreeMap<ShareId, shares::Lent>,
     /// The credentials a test keeps, each with its owner.
     vault: BTreeMap<EntryId, (PersonId, VaultEntry)>,
 }
@@ -410,6 +422,13 @@ struct Raised {
     state: Signing,
 }
 
+impl Raised {
+    /// Whether it was raised for the very call `met`.
+    fn is_for(&self, person: PersonId, met: &Met) -> bool {
+        self.person == person && self.named == met.named && self.digest == met.digest
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Signing {
     Open,
@@ -440,33 +459,29 @@ impl Signatures {
     }
 
     /// Whether `met` is the very call its card was signed for, used or not.
-    /// One that is not signed yet is asked for again by the same card, and
-    /// any other call by a card of its own.
+    fn lets_on(&self, person: PersonId, met: &Met) -> bool {
+        lock(&self.0).iter().any(|it| {
+            it.is_for(person, met) && Some(it.card) == met.confirmation && it.state != Signing::Open
+        })
+    }
+
+    /// A call that is not signed for yet is asked for again by the same card,
+    /// and any other by a card of its own.
     fn hold(
         &self,
         person: PersonId,
         decl: &'static OpDecl,
         met: &Met,
-        asked: Arguments<'_>,
-        also: Vec<Also>,
+        asked: Content<'_>,
     ) -> Result<(), GateRejection> {
         let mut cards = lock(&self.0);
-        let same =
-            |it: &&Raised| it.person == person && it.named == met.named && it.digest == met.digest;
-        let mut waiting = cards.iter().filter(same);
-        if let Some(named) = met.confirmation
-            && waiting
-                .clone()
-                .any(|it| it.card == named && it.state != Signing::Open)
-        {
-            return Ok(());
-        }
-        if let Some(open) = waiting.find(|it| it.state == Signing::Open) {
+        let waits = |it: &&Raised| it.is_for(person, met) && it.state == Signing::Open;
+        if let Some(open) = cards.iter().find(waits) {
             return Err(GateRejection::confirm(open.card));
         }
         let home = Home::parse(HOME).expect("a test's home is one");
-        let preview = preview(home, ATHANOR.to_owned(), decl, asked, &Called::new(), also)
-            .map_err(|why| unshowable(&why))?;
+        let preview =
+            preview(home, ATHANOR.to_owned(), decl, asked).map_err(|why| unshowable(&why))?;
         let card = CardId::mint(1, numbered(cards.len() as u64));
         cards.push(Raised {
             card,
@@ -507,6 +522,7 @@ pub struct Decisions(Arc<Mutex<Vec<Row>>>);
 
 struct Row {
     person: Option<PersonId>,
+    actor: Option<Actor>,
     named: Named,
     digest: Digest,
     idem: Option<String>,
@@ -515,8 +531,9 @@ struct Row {
     admitted: bool,
     /// When it came: it holds its key for as long as any call does.
     at: WallTime,
-    /// Once it was answered, with what the answer was read from.
-    ended: Option<Result<ScopeSet, Refusal>>,
+    /// Once it was answered, with what the answer was read from, or refused,
+    /// with what that was told from.
+    ended: Option<Result<ScopeSet, (Refusal, ScopeSet)>>,
 }
 
 impl Decisions {
@@ -532,75 +549,68 @@ impl Decisions {
                 ended: row
                     .ended
                     .clone()
-                    .map(|ended| ended.map(drop).map_err(|why| why.class)),
+                    .map(|ended| ended.map(drop).map_err(|(why, _)| why.class)),
             })
             .collect()
     }
 
-    fn record(
-        &self,
-        core: &Core,
-        met: &Met,
-        decided: &Decided<'_>,
-    ) -> Result<Recorded, GateRejection> {
-        let mut rows = lock(&self.0);
-        let now = core.store.now();
-        let mut row = Row {
+    fn row(core: &Core, met: &Met) -> Row {
+        Row {
             person: met.caller.person(),
+            actor: met.caller.actor(),
             named: met.named.clone(),
             digest: met.digest,
             idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
-            admitted: false,
-            at: now,
+            admitted: true,
+            at: core.store.now(),
             ended: None,
-        };
-        let written = match decided {
-            Decided::Refused(why) => Err(why.refusal().clone()),
-            Decided::Admitted => {
-                let of_its_key = |(at, it): (usize, &Row)| {
-                    let is_over = now.0.saturating_sub(it.at.0) >= IDEMPOTENCY_RETENTION_MS;
-                    let holds = !is_over || core.at_work.has(RecordId(at as u64));
-                    it.admitted && holds && it.person == row.person && it.idem == row.idem
-                };
-                let earlier = rows.iter().enumerate().position(of_its_key);
-                let earlier = earlier.filter(|_| met.once);
-                match earlier.and_then(|at| Some((RecordId(at as u64), rows.get(at)?))) {
-                    None => Ok(()),
-                    Some((_, it)) if it.named != row.named || it.digest != row.digest => {
-                        Err(KEY_TAKEN)
-                    }
-                    Some((record, Row { ended: None, .. })) if core.at_work.has(record) => {
-                        Err(STILL_AT_WORK)
-                    }
-                    Some((_, Row { ended: None, .. })) => Err(NOT_KNOWN),
-                    Some((
-                        _,
-                        Row {
-                            ended: Some(Err(why)),
-                            ..
-                        },
-                    )) => Err(why.clone()),
-                    Some((
-                        record,
-                        Row {
-                            ended: Some(Ok(read)),
-                            ..
-                        },
-                    )) => return Ok(Recorded::Again(record, read.clone())),
-                }
-            }
-        };
-        row.admitted = written.is_ok();
-        row.ended = written.as_ref().err().cloned().map(Err);
-        rows.push(row);
-        let record = RecordId(rows.len() as u64 - 1);
-        match (decided, written) {
-            // Whoever refused it says so. This wrote it down.
-            (Decided::Refused(_), _) => Ok(Recorded::First(None)),
-            // At work before anyone else can read the row.
-            (Decided::Admitted, Ok(())) => Ok(Recorded::First(Some(core.at_work.begin(record)))),
-            (Decided::Admitted, Err(why)) => Err(why.into()),
         }
+    }
+
+    fn record(&self, core: &Core, met: &Met) -> Result<Recorded, GateRejection> {
+        let mut rows = lock(&self.0);
+        let row = Self::row(core, met);
+        let of_its_key = |(at, it): (usize, &Row)| {
+            let is_over = row.at.0.saturating_sub(it.at.0) >= IDEMPOTENCY_RETENTION_MS;
+            let holds = !is_over || core.at_work.has(RecordId(at as u64));
+            it.admitted && holds && it.person == row.person && it.idem == row.idem
+        };
+        let earlier = rows.iter().enumerate().position(of_its_key);
+        let earlier = earlier.filter(|_| met.once);
+        if let Some((at, it)) = earlier.and_then(|at| Some((at, rows.get(at)?))) {
+            let record = RecordId(at as u64);
+            if it.named != row.named || it.digest != row.digest {
+                return Err(KEY_TAKEN.into());
+            }
+            return match &it.ended {
+                None if core.at_work.has(record) => Err(STILL_AT_WORK.into()),
+                None => Err(NOT_KNOWN.into()),
+                Some(Err(_)) if it.actor != row.actor => Err(KEY_TAKEN.into()),
+                Some(Err((why, read))) => {
+                    Err(GateRejection::from(why.clone()).told_from(read.clone()))
+                }
+                Some(Ok(read)) => Ok(Recorded::Again(record, read.clone())),
+            };
+        }
+        if met.is_forgotten(row.at) {
+            return Err(NOT_KNOWN.into());
+        }
+        rows.push(row);
+        // At work before anyone else can read the row.
+        let record = RecordId(rows.len() as u64 - 1);
+        Ok(Recorded::First(Some(core.at_work.begin(record))))
+    }
+
+    fn keep(&self, core: &Core, met: &Met, ended: Result<(), &Refusal>) {
+        lock(&self.0).push(Row {
+            admitted: ended.is_ok(),
+            ended: Some(
+                ended
+                    .map(|()| ScopeSet::new())
+                    .map_err(|why| (why.clone(), ScopeSet::new())),
+            ),
+            ..Self::row(core, met)
+        });
     }
 
     fn finish(&self, record: RecordId, ended: Ended) {
@@ -609,7 +619,10 @@ impl Decisions {
             // Refused in the transaction it entered, it holds its key no
             // more.
             row.admitted = !ended.frees_key();
-            row.ended = Some(ended.refused.map_or(Ok(ended.read), Err));
+            row.ended = Some(match ended.refused {
+                Some(why) => Err((why, ended.read)),
+                None => Ok(ended.read),
+            });
         }
     }
 }
@@ -688,18 +701,33 @@ impl Judge for Allow {
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
-        let signed = match &self.signatures {
-            None => Ok(()),
+        let Some(signatures) = &self.signatures else {
+            return Box::pin(async { Ok(()) });
+        };
+        Box::pin(async move {
+            let found = &basis.found;
+            // The very call that was signed for goes on, as in a home.
+            if signatures.lets_on(found.person, met) {
+                return Ok(());
+            }
             // A card shows what a home's own does: what its owner makes of
             // the arguments beside them.
-            Some(signatures) => crate::handlers::shown_too(core, found, decl, asked)
-                .map_err(GateRejection::from)
-                .and_then(|also| signatures.hold(found.person, decl, met, asked, also)),
-        };
-        Box::pin(async { signed })
+            let also = crate::handlers::shown_too(core, found, decl, asked)?;
+            let (held, basis, members) = (core.clone(), basis.clone(), asked.0.clone());
+            let first = core
+                .store
+                .read(move |tx| deck::defining(&held, tx, &basis, decl, Arguments(&members)));
+            let asked = Content {
+                args: asked,
+                called: &crate::handlers::plainly(decl, asked),
+                first: first.await?.said,
+                also,
+            };
+            signatures.hold(found.person, decl, met, asked)
+        })
     }
 
     fn open(
@@ -727,16 +755,33 @@ impl Judge for Allow {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        decided: Decided<'a>,
+        _basis: &'a Basis,
+        _footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        let recorded = self.decisions.record(core, met, &decided);
+        let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        met: &'a Met,
+        ended: Result<Option<CameTo>, &'a Refusal>,
+    ) -> BoxFuture<'a, ()> {
+        self.decisions.keep(core, met, ended.map(drop));
+        Box::pin(async {})
+    }
+
+    /// Every call that is let in has its row here.
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
     }
 
     fn finish<'a>(
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
+        _reduces: bool,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -761,13 +806,38 @@ impl Judge for Allow {
         })
     }
 
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        let is_over = via.is_some_and(|via| {
+            let taken = lock(&self.rights.0);
+            taken
+                .standings
+                .get(&via)
+                .is_some_and(standings::Stood::is_over)
+        });
+        let found = if is_over {
+            Err(NOBODY.at(Stage::Whose))
+        } else {
+            self.whose(rows, person, via)
+        };
+        crate::live::go_on(found, rows, person, via, record)
+    }
+
     /// The one of `people()` who does, and nothing that stands for them.
     fn administers(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {
         Ok(found.person == self.people.administrator && found.via.is_none())
     }
 
-    fn stands(&self, _rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
+    fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
         let found = &basis.found;
+        if !basis.reduces {
+            crate::people::unpaused(rows, found.person, found.via)?;
+        }
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -778,13 +848,14 @@ impl Judge for Allow {
 
 /// A credential no teller sealed, as one is handed to the teller: of
 /// `athanor`, bound to `destination`, or to one address where a test names
-/// none.
+/// none, and to go in `placement`.
 fn attachable(
     core: &Core,
     athanor: AthanorId,
     entry: EntryId,
     kind: CredentialKind,
     destination: Option<Destination>,
+    placement: Option<Placement>,
 ) -> Attachable {
     let anywhere = || Destination {
         hosts: vec![HostPattern::parse("registry.example").expect("a host's name")],
@@ -795,6 +866,7 @@ fn attachable(
     };
     Attachable {
         generation: core.store.generation(),
+        bound: Digest::of(b"as it stands"),
         binding: Binding {
             home: core.store.home(),
             athanor,
@@ -802,6 +874,7 @@ fn attachable(
             revision: 1,
             kind,
             destination: destination.unwrap_or_else(anywhere),
+            placement,
             disclosable: false,
             oauth: None,
         },
@@ -813,21 +886,27 @@ fn attachable(
 /// a secret's is one its person lets code see.
 fn allow(core: &Core, line: Line) -> Allowed {
     let person = line.by.person().unwrap_or_else(|| people().administrator);
-    let held = |destination| {
+    let held = |destination, placement| {
         let (athanor, entry) = (athanor_of(person), EntryId::mint(1, [1; 10]));
-        attachable(core, athanor, entry, CredentialKind::ApiKey, destination)
+        let kind = CredentialKind::ApiKey;
+        attachable(core, athanor, entry, kind, destination, placement)
     };
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     match line.kind {
-        LineKind::Credential { destination, .. } => {
-            allowed.credential = Some(Box::new(held(Some(destination))));
+        LineKind::Credential {
+            destination,
+            placement,
+            ..
+        } => {
+            allowed.credential = Some(Box::new(held(Some(destination), Some(placement))));
         }
         LineKind::Secret { field, to, .. } => {
-            let mut held = held(None);
+            let mut held = held(None, None);
             held.binding.disclosable = true;
             allowed.disclosure = Some(Box::new(Disclosure::unrecorded(held, field, to)));
         }
@@ -864,7 +943,7 @@ impl Judge for Refuse {
         _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
         _met: &'a Met,
-        _found: &'a Found,
+        _basis: &'a Basis,
         _asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         Box::pin(async { Err(self.why.clone().into()) })
@@ -895,16 +974,33 @@ impl Judge for Refuse {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        decided: Decided<'a>,
+        _basis: &'a Basis,
+        _footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        let recorded = self.decisions.record(core, met, &decided);
+        let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        met: &'a Met,
+        ended: Result<Option<CameTo>, &'a Refusal>,
+    ) -> BoxFuture<'a, ()> {
+        self.decisions.keep(core, met, ended.map(drop));
+        Box::pin(async {})
+    }
+
+    /// Every call that is let in has its row here.
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
     }
 
     fn finish<'a>(
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
+        _reduces: bool,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -917,6 +1013,16 @@ impl Judge for Refuse {
         _person: PersonId,
         _via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn may_go_on(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _via: Option<StandingId>,
+        _record: Seq,
+    ) -> Result<GoOn, Refusal> {
         Err(self.why.clone())
     }
 
@@ -933,7 +1039,8 @@ impl Judge for Refuse {
 /// whose guarded calls are all allowed until a test scripts them. Each part
 /// is a handle a test keeps to look or to act while the Gate is at work.
 ///
-/// It reads none of Sanctum's rows: what `deny`, `archive` and `stop` end is
+/// It reads none of Sanctum's rows but whether somebody waits until their
+/// account is read again (`pauses`): what `deny`, `archive` and `stop` end is
 /// told to whoever waits for it, and the Gate lets them in all the same.
 /// `Rights::deny` has it refuse them too.
 #[derive(Default)]
@@ -970,30 +1077,61 @@ pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
 /// Settles the card a scripted line raised for `person`: whoever asked is
 /// owed the record of it, as they are when a home's own card is answered.
 pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
+    let gone = false;
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, athanor_of(person), said).await;
+}
+
+/// Tells whoever asked `person` on `card` that the credential it was for is no
+/// more, in a home that keeps them.
+pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) {
+    let (allowed, gone) = (false, true);
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, athanor_kept(sanctum, person).await, said).await;
+}
+
+/// Owes whoever asked in `athanor` the record that says `said` of a card.
+async fn owes(sanctum: &Sanctum, athanor: AthanorId, said: crate::CardSettled) {
     let core = sanctum.core.clone();
     let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let said = crate::CardSettled { card, allowed };
         let record = arca::OutboxRecord {
             kind: crate::CARD_SETTLED,
-            source_id: card.to_string(),
+            source_id: said.card.to_string(),
             source_revision: Revision(1),
             payload: serde_json::to_value(said).map_err(|_| arca::StoreError::Internal)?,
         };
-        core.rows_mut(tx).emit(athanor_of(person), record)
+        core.rows_mut(tx).emit(athanor, record)
     });
     settled.await.expect("the card's record is written");
 }
 
 impl AllowGate {
     pub fn sanctum(self, parts: Parts) -> Sanctum {
+        parts.assemble(self.judge())
+    }
+
+    /// The same over `base`, for a home that is kept in a folder.
+    pub fn over(self, base: Foundation, parts: Parts) -> Sanctum {
+        Sanctum::assemble(base, self.judge(), parts.ports())
+    }
+
+    fn judge(self) -> Box<dyn Judge> {
         let lines = self.lines.map(|lines| Mutex::new(lines.into()));
-        parts.assemble(Box::new(Allow {
+        Box::new(Allow {
             people: people(),
             rights: self.rights,
             decisions: self.decisions,
             signatures: self.signatures,
             lines,
-        }))
+        })
     }
 
     /// One admitted call of `O` by `caller`, in a home of its own. An attempt
@@ -1044,7 +1182,7 @@ pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
     let read = sanctum.core.store.read(move |tx| {
         let rows = core.rows(tx);
         let mut written = Vec::new();
-        for id in 1..=rows.last_decision()? {
+        for id in 1..=rows.last_decision(None)?.unwrap_or_default() {
             let Some(row) = rows.decision(id)? else {
                 continue;
             };
@@ -1084,7 +1222,7 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
 }
 
 /// The home lets `person` in again, as an administrator's change does to
-/// their row. What was denied them meanwhile stays so.
+/// their row, with the record of it. What was denied them meanwhile stays so.
 pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
     let let_in = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -1093,6 +1231,9 @@ pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
             row.admitted = true;
             row.rev += 1;
             rows.set_person(&row)?;
+            if let Some(athanor) = rows.athanor_of(person)? {
+                crate::door::place_changed(&rows, &row, athanor.id, StandingChange::Reenabled)?;
+            }
         }
         Ok::<_, Refusal>(())
     });
@@ -1107,6 +1248,13 @@ pub async fn athanor_kept(sanctum: &Sanctum, person: PersonId) -> AthanorId {
         Ok::<_, Refusal>(athanor.id)
     });
     read.await.expect("the person has an athanor")
+}
+
+/// Changes a row in `tx` that is nobody's, in the place of what a call's owner
+/// changes there.
+pub fn changes(sanctum: &Sanctum, tx: &WriteTx<'_>) -> Result<(), Refusal> {
+    sanctum.core.rows_mut(tx).skip_decision()?;
+    Ok(())
 }
 
 /// The home lets `person` in no more from here on in `tx`: all of what the
@@ -1173,6 +1321,11 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
         core: sanctum.core.clone(),
     });
     sanctum.core.store.deliver(&consumer).await
+}
+
+/// Has that consumer give up on the next record it is owed.
+pub async fn gives_up_erasing(sanctum: &Sanctum) -> prima::Seq {
+    arca::testkit::gives_up::<crate::purge::Purge>(&sanctum.core.store).await
 }
 
 /// Begins erasing `person`'s athanor, whoever they are.
@@ -1249,6 +1402,46 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
+/// Has `person` be someone the home follows from here on: theirs is a
+/// session that goes on, opened as no door opens one.
+pub async fn comes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let opened = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let (now, of) = (tx.now().0, Digest::of(person.to_string().as_bytes()));
+        let mut drawn = [0; 10];
+        drawn.copy_from_slice(&of.as_bytes()[..10]);
+        core.rows_mut(tx).add_session(&crate::rows::SessionRow {
+            id: SessionId::mint(now, drawn),
+            token: of,
+            person,
+            address: "http://localhost".to_owned(),
+            signer: of,
+            ingress: Ingress::Loopback,
+            device: None,
+            opened_at: now,
+            expires_at: now + 365 * 24 * 60 * 60 * 1_000,
+            ended: false,
+        })?;
+        Ok::<_, Refusal>(())
+    });
+    opened.await.expect("the session is written");
+}
+
+/// Ends every session of `person`: the home follows them no more.
+pub async fn goes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let ended = sanctum.core.store.write(Lane::Control, move |tx| {
+        crate::people::end_sessions(&core, tx, person)
+    });
+    ended.await.expect("the sessions are ended");
+}
+
+/// Looks once for the names that are due, as the home does by itself.
+pub async fn reads_names(sanctum: &Sanctum) {
+    let looked = crate::names::look(&sanctum.core).await;
+    looked.expect("the names are looked for");
+}
+
 /// Follows those logs as an open home does, until it is dropped.
 pub async fn follows(sanctum: &Sanctum) {
     let (_open, token) = Token::new();
@@ -1282,6 +1475,31 @@ pub async fn forget(sanctum: &Sanctum) -> usize {
     dropped.expect("the decisions are looked for")
 }
 
+/// Writes down what was only counted, as an open home does every hour, and says
+/// how many rows that made.
+pub async fn tallied(sanctum: &Sanctum) -> usize {
+    let written = sweeps_tallies(sanctum).await;
+    written.expect("what was counted is written")
+}
+
+/// The same, or why it is not written yet.
+pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
+    crate::tally::write(&sanctum.core, Lane::Audit).await
+}
+
+/// Does what an open home does every hour until `token` says that it closes,
+/// and then what it does last. It says how that ended.
+pub async fn sweeps_until(sanctum: &Sanctum, token: Token) -> Exit {
+    crate::purge::sweeps(sanctum.core.clone(), token).await
+}
+
+/// The last of that alone.
+pub async fn sweeps_last(sanctum: &Sanctum) -> Exit {
+    let (closes, token) = Token::new();
+    closes.cancel();
+    sweeps_until(sanctum, token).await
+}
+
 /// What a test's Sanctum is given. Each part does nothing until the test
 /// puts its own in its place.
 pub struct Parts {
@@ -1299,6 +1517,9 @@ pub struct Parts {
     pub fences: Arc<dyn ExecutionFences>,
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
+    /// Every change shows its arguments alone, until a test gives its
+    /// crate's.
+    pub definitions: Arc<dyn Definitions>,
     pub directory: Arc<dyn DirectoryTransport>,
     /// The usual, until a test says another.
     pub freshness: Freshness,
@@ -1322,6 +1543,7 @@ impl Default for Parts {
             fences: Arc::new(Fences::default()),
             entries: Arc::new(Nothing),
             tools: Arc::new(Nothing),
+            definitions: Arc::new(Nothing),
             directory: Arc::new(Nothing),
             freshness: Freshness::default(),
             custody: FakeCustody::default().custody(),
@@ -1354,6 +1576,7 @@ impl Parts {
             fences: self.fences,
             entries: self.entries,
             tools: self.tools,
+            definitions: self.definitions,
             handlers: self.handlers,
             directory: self.directory,
             freshness: self.freshness,
@@ -1411,8 +1634,25 @@ impl ToolProxy for Nothing {
     }
 }
 
+impl Definitions for Nothing {
+    fn shows(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _operation: &OpName,
+        _args: &str,
+        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+    ) -> Result<Defining, Refusal> {
+        Ok(Defining::default())
+    }
+}
+
 impl DirectoryTransport for Nothing {
     fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
+        Box::pin(async { Err(ABSENT) })
+    }
+
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }
@@ -1481,8 +1721,8 @@ impl Witness for FakeWitness {
 pub struct NoQuota;
 
 impl Quota for NoQuota {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        Box::pin(async { Ok(CapacityCeiling::Unlimited) })
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::Unlimited.into()) })
     }
 }
 
@@ -1587,6 +1827,8 @@ impl Drop for LetGo {
 struct Played {
     wire: Wire,
     pieces: VecDeque<Vec<u8>>,
+    /// The most bytes of them its job lets through, as the teller does.
+    left: u64,
     held: Option<LetGo>,
     /// What is to be masked. All of it is taken before the end is said.
     raw: Option<Source<Raw>>,
@@ -1616,6 +1858,15 @@ impl Played {
             return Ok(None);
         }
         if let Some(piece) = self.pieces.pop_front() {
+            let Some(left) = self.left.checked_sub(piece.len() as u64) else {
+                let (why, sent) = (TellerRefusal::TooLarge, true);
+                let refused = Answer::Refused { why, sent };
+                let ended = self.wire.cross(End::Teller, refused.into());
+                return ended
+                    .map_err(|_| NOT_ITS_ANSWER)
+                    .and(Err(refusal(why, sent)));
+            };
+            self.left = left;
             let read = self.wire.data(End::Teller, &piece);
             return read.map(Some).map_err(|_| NOT_ITS_ANSWER);
         }
@@ -1684,6 +1935,8 @@ impl Default for FakeKept {
                     methods: vec![Method::Post],
                     paths: Vec::new(),
                 },
+                placement: matches!(kind, CredentialKind::ApiKey | CredentialKind::Oauth)
+                    .then(|| Placement::declared("authorization: Bearer {}")),
                 disclosable: matches!(kind, CredentialKind::ApiKey),
                 oauth: None,
             }),
@@ -1718,19 +1971,13 @@ impl Kept for FakeKept {
         Box::pin(async { Ok(self.client.clone()) })
     }
 
-    fn attempt(&self, _of: EntryId, _state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
+    fn renewal(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
         Box::pin(async {
-            Ok(Attempt {
+            Ok(Renewal {
                 client: self.client.clone(),
-                envelope: self.attempt.clone(),
-                redirect_uri: self.redirect_uri.clone(),
-                account: self.account.binding.clone(),
+                account: self.account.clone(),
             })
         })
-    }
-
-    fn account(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Held, Refusal>> {
-        Box::pin(async { Ok(self.account.clone()) })
     }
 }
 
@@ -1750,9 +1997,11 @@ pub mod custody {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: Some(Box::new(Attachable {
                 generation,
+                bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
+            lent: None,
             disclosure: None,
         }
     }
@@ -1782,6 +2031,7 @@ pub mod custody {
     ) -> Allowed {
         let shown = Attachable {
             generation,
+            bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
         };
@@ -1789,6 +2039,7 @@ pub mod custody {
         Allowed {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(leave)),
         }
     }
@@ -1811,6 +2062,32 @@ pub mod custody {
         custody.rewrap(generation, held, narrower).await
     }
 
+    fn answered(granted: Granted) -> (Answer, Option<Binding>) {
+        let answer = Answer::Granted {
+            envelope: granted.account.envelope,
+            expires_at: granted.expires_at,
+            scopes: granted.scopes,
+        };
+        (answer, Some(*granted.account.binding))
+    }
+
+    /// Trades `code` in the attempt that `kept` has. What comes of it is said
+    /// as `exchange` does.
+    pub async fn trade(
+        custody: &Custody,
+        kept: &FakeKept,
+        code: GrantCode,
+        address: SocketAddr,
+    ) -> Result<(Answer, Option<Binding>), Refusal> {
+        let attempt = Attempt {
+            client: kept.client.clone(),
+            envelope: kept.attempt.clone(),
+            redirect_uri: kept.redirect_uri.clone(),
+            account: kept.account.binding.clone(),
+        };
+        custody.trade(attempt, code, address).await.map(answered)
+    }
+
     /// What a step of a grant came to, as the teller answered it, beside the
     /// binding the account's tokens are now sealed for.
     pub async fn exchange(
@@ -1822,18 +2099,7 @@ pub mod custody {
             Exchanged::Begun(Begun { attempt, challenge }) => {
                 (Answer::Begun { attempt, challenge }, None)
             }
-            Exchanged::Granted(Granted {
-                account,
-                expires_at,
-                scopes,
-            }) => {
-                let answer = Answer::Granted {
-                    envelope: account.envelope,
-                    expires_at,
-                    scopes,
-                };
-                (answer, Some(*account.binding))
-            }
+            Exchanged::Granted(granted) => answered(granted),
         })
     }
 }
@@ -1948,6 +2214,10 @@ impl FakeCustody {
         let rest = Box::new(Played {
             wire,
             pieces: pieces.into(),
+            left: match &job {
+                Job::Send { limits, .. } => limits.response_bytes,
+                _ => u64::MAX,
+            },
             held,
             raw,
             heard: self.heard.clone(),

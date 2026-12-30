@@ -624,6 +624,95 @@ func TestAVolumeIsProvedAgainBeforeAnythingIsWritten(t *testing.T) {
 	k.reaches(t, conn, "work")
 }
 
+func TestOverlappingVMSavesReserveTheirBootAndPluggedMemory(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	var st unix.Statfs_t
+	if err := unix.Statfs(k.volume, &st); err != nil {
+		t.Fatal(err)
+	}
+	free, keep := st.Bavail*uint64(st.Bsize), st.Blocks*uint64(st.Bsize)/8
+	if free < keep+(8<<30) {
+		t.Skip("the test volume needs space above its reserve for a VM")
+	}
+	// Either VM fits. Together their boot and plugged memory would use more
+	// than all the room above the reserve, even before the state files.
+	size := int((free-keep)>>20) / 3 * 2
+	started := make(chan string, 2)
+	finish := make(chan struct{})
+	var once sync.Once
+	letFinish := func() { once.Do(func() { close(finish) }) }
+	t.Cleanup(letFinish)
+	conns := map[string]net.Conn{}
+	for _, athanor := range []string{"ath_a", "ath_b"} {
+		f, conn := k.waits(t, athanor)
+		conns[athanor] = conn
+		k.s.mu.Lock()
+		m := k.s.vms[athanor]
+		m.booted.BootMiB, m.booted.MemoryMiB = size/2, size
+		k.s.mu.Unlock()
+		f.set(func(f *fakeVM) {
+			f.keepsPlugged = size - size/2
+			f.on = func(what string) error {
+				if what == "snapshot" {
+					started <- athanor
+					<-finish
+				}
+				return nil
+			}
+		})
+	}
+	moveClock(t, admission.SleepAfter)
+	k.s.admitTick()
+	var saving string
+	select {
+	case saving = <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("neither VM began its save:\n%s", k.log)
+	}
+	vmEventually(t, "the other save to be refused or start", func() bool {
+		return len(started) > 0 || strings.Contains(k.log.String(), "is not put to sleep, and runs on")
+	})
+	select {
+	case other := <-started:
+		t.Fatalf("%s started a save while %s still needed the room", other, saving)
+	default:
+	}
+	letFinish()
+	k.untilAsleep(t, saving)
+	delete(conns, saving)
+	for other, conn := range conns {
+		k.reaches(t, conn, "work")
+		k.rests("p-s-"+nameOf(other), true)
+		k.sleeps(t, other)
+	}
+}
+
+func TestAHomeEndingDuringCheckpointVerificationStartsNoVMM(t *testing.T) {
+	k, folder := homedSleepKeeper(t)
+	_, conn := k.waits(t, mine)
+	k.sleeps(t, mine)
+	m := k.machineOfAthanor(mine)
+	var ended atomic.Bool
+	opens := func(path string) error {
+		if path == k.volume && ended.CompareAndSwap(false, true) {
+			knows(t, folder, aHome, "b")
+			k.s.endUnknown()
+			if !until(m.done, time.Now().Add(5*time.Second)) {
+				t.Error("revoking the credential did not release the VM while verification was held")
+			}
+		}
+		return nil
+	}
+	k.opens.Store(&opens)
+	if _, err := conn.Write([]byte("wake")); err != nil {
+		t.Fatal(err)
+	}
+	k.forgotten(t, 1)
+	if !ended.Load() {
+		t.Fatal("the credential was never revoked during verification")
+	}
+}
+
 // A session released while its VM sleeps ends at once and wakes nothing; its
 // programs are ended in the guest before any goes on, as the VM wakes for
 // another. The last to go takes the VM with it, no VMM started.
@@ -640,7 +729,7 @@ func TestASessionReleasedWhileItsVMSleepsWakesNothing(t *testing.T) {
 		t.Helper()
 		ms := int64(5000)
 		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
-		if m := k.expect(t, "exited"); m["spawn_id"] != id || m["signal"] != "SIGKILL" {
+		if m := k.expect(t, "exited"); m["spawn_id"] != id || m["signal"] != "SIGKILL" || m["retired"] != true {
 			t.Fatalf("released asleep, the session exited %v", m)
 		}
 		if m := k.expect(t, "released"); m["spawn_id"] != id {
@@ -1352,7 +1441,7 @@ func TestAVMThatEndsAsItsCheckpointIsPublishedLeavesNone(t *testing.T) {
 						}
 						vmEventually(t, "its VMM's end", f.ended)
 						sp.unheld() // as one whose guest is lost to it
-						sp.gone(nil)
+						sp.gone(nil, false)
 						select {
 						case <-sp.retired:
 						case <-time.After(20 * time.Second):

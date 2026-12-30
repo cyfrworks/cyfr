@@ -9,9 +9,9 @@ use std::collections::VecDeque;
 use prima::mask::Forms;
 
 pub(crate) use crate::locus::backends::MAX_BUFFER_BYTES;
-use crate::locus::backends::answer::Entry;
+use crate::locus::backends::answer::{Entry, Reported};
 use crate::locus::backends::message::Mode;
-use crate::locus::backends::{MAX_CHUNK_BYTES, MAX_LINE_BYTES};
+use crate::locus::backends::{MAX_CHUNK_BYTES, MAX_LINE_BYTES, STDERR_END_BYTES};
 
 pub(crate) const MAX_BUFFER_LINES: usize = 65_536;
 /// What a line or a chunk is charged beside its bytes.
@@ -165,7 +165,7 @@ impl Output {
 
     /// The end of its errors, with no part of a credential that was cut.
     pub(super) fn stderr_tail(&self) -> String {
-        let mut masked = self.forms().whole(&self.stderr);
+        let mut masked = self.forms().whole_before_unfinished(&self.stderr);
         if self.stderr_bytes > self.stderr.len() as u64 {
             let grown = |secret: &String| (secret.len() * 10).div_ceil(8);
             let longest = self.secrets.iter().map(grown).max().unwrap_or_default();
@@ -174,6 +174,25 @@ impl Output {
         }
         masked.drain(..masked.len().saturating_sub(STDERR_TAIL_BYTES));
         String::from_utf8_lossy(&masked).into_owned()
+    }
+
+    /// What the answer that says how the process ended says of them, of one that
+    /// keeps its home or does not.
+    pub(super) fn errors(&self, keeps: bool) -> Option<Reported> {
+        if self.mode == Mode::Terminal || self.stderr_bytes == 0 {
+            return None;
+        }
+        if keeps {
+            let stderr_bytes = self.stderr_bytes;
+            return Some(Reported::Kept { stderr_bytes });
+        }
+        let tail = self.stderr_tail();
+        let mut cut = tail.len().saturating_sub(STDERR_END_BYTES);
+        while !tail.is_char_boundary(cut) {
+            cut += 1;
+        }
+        let stderr_tail = tail[cut..].to_owned();
+        Some(Reported::Scratch { stderr_tail })
     }
 
     pub(super) fn is_past(&self, after: u64) -> bool {

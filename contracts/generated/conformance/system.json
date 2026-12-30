@@ -21,6 +21,7 @@
                       "answer": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "caller": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "line": "aloud",
+                      "may_be_for_any": true,
                       "until": 9007199254740991,
                       "verdict": "deny"
                     }
@@ -205,6 +206,7 @@
           },
           "most": {
             "card": {
+              "asked_at": 9007199254740991,
               "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
               "deadline": 9007199254740991,
               "facts": {
@@ -832,6 +834,7 @@
           "verdicts": []
         },
         "most": {
+          "asked_at": 9007199254740991,
           "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
           "deadline": 9007199254740991,
           "facts": {

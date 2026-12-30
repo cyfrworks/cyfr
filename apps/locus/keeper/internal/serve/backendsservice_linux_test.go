@@ -116,14 +116,14 @@ func backendsOn(t *testing.T, ck *clientKeeper, clock backends.Clock) (*backends
 		t.Fatal(err)
 	}
 	svc := backends.New(ctx, backends.Options{Keys: homekeys.New(k, ""), Boot: boot, Reads: reads, Keeper: k, Clock: clock,
-		Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
+		Count: count.New(int64(*locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
 		Log: backendsLog{t}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close(); cancel() })
 	c := &backendstest.Client{Home: aHome, Root: root, Base: "http://" + ln.Addr().String(), G: 1, CyfrBoot: "boot_root"}
 	if a := c.Hello(t); a.Status != 200 {
@@ -383,7 +383,8 @@ func TestPacksAreHeldPutAndSeenByAnOpen(t *testing.T) {
 // The backends role under the keeper ends at its channel's loss, the
 // keeper retiring every spawn it held, and starts again alone, a new boot.
 func TestTheBackendsRoleUnderTheKeeperEndsAtItsChannelsLossAndStartsAgainAlone(t *testing.T) {
-	br := newGoRole(t, RoleSpec{Name: "backends", UID: testRoleUID, Port: 4101, Self: true},
+	// The keeper vouches for the key of the role that keeps homes alone, and without that the role does not stand.
+	br := newGoRole(t, RoleSpec{Name: "backends", UID: testRoleUID, Port: 4101, Self: true, Kept: true},
 		pool.Spec{Name: lb.Pool, First: 39011, Last: 39012, Reach: pool.ReachRouted},
 		map[string]string{"LOCUS_BACKENDS_PORT": "0", "LOCUS_BACKENDS_BIND": "127.0.0.1"})
 	var first *client

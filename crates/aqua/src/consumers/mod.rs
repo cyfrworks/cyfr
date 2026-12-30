@@ -8,10 +8,11 @@
 
 mod card;
 mod fill;
+mod next;
 mod pressed;
 mod purge;
 mod seat;
-mod standing;
+pub(crate) mod standing;
 mod wake;
 mod work;
 
@@ -23,13 +24,14 @@ use crate::engine::Engine;
 use crate::seed::Shipped;
 
 /// Every consumer of this crate, as the home's outbox is held to them.
-pub(crate) const SPECS: [ConsumerSpec; 7] = [
+pub(crate) const SPECS: [ConsumerSpec; 8] = [
     <fill::Fill as Consumer>::SPEC,
     <wake::Wake as Consumer>::SPEC,
     <work::Work as Consumer>::SPEC,
     <card::Settled as Consumer>::SPEC,
     <standing::Changes as Consumer>::SPEC,
     <seat::Seats as Consumer>::SPEC,
+    <next::Next as Consumer>::SPEC,
     <purge::Purge as Consumer>::SPEC,
 ];
 
@@ -46,6 +48,7 @@ pub(crate) fn start(engine: &Engine, shipped: Option<Arc<Shipped>>) {
     sanctum.consumes(card::Settled(engine.clone()));
     sanctum.consumes(standing::Changes(engine.clone()));
     sanctum.consumes(seat::Seats(engine.clone()));
+    sanctum.consumes(next::Next(engine.clone()));
     sanctum.consumes(purge::Purge(sanctum.clone()));
 }
 
@@ -70,8 +73,22 @@ pub(crate) async fn deliver(
         "aqua.card" => store.deliver(&Arc::new(card::Settled(engine))).await,
         "aqua.standing" => store.deliver(&Arc::new(standing::Changes(engine))).await,
         "aqua.seat" => store.deliver(&Arc::new(seat::Seats(engine))).await,
+        "aqua.next" => store.deliver(&Arc::new(next::Next(engine))).await,
         "aqua.purge" => store.deliver(&Arc::new(purge::Purge(engine.sanctum))).await,
         _ => Err(arca::StoreError::Internal),
+    }
+}
+
+/// Has the consumer `name` give up on the next record it is owed, for a test.
+#[cfg(feature = "testkit")]
+pub(crate) async fn gives_up(engine: &Engine, name: &str) -> prima::Seq {
+    use arca::testkit::gives_up;
+
+    let store = engine.store();
+    match name {
+        "aqua.standing" => gives_up::<standing::Changes>(store).await,
+        "aqua.seat" => gives_up::<seat::Seats>(store).await,
+        _ => panic!("no test has {name} give up"),
     }
 }
 
@@ -87,6 +104,7 @@ mod tests {
         arca::testkit::check_consumer::<card::Settled>();
         arca::testkit::check_consumer::<standing::Changes>();
         arca::testkit::check_consumer::<seat::Seats>();
+        arca::testkit::check_consumer::<next::Next>();
         arca::testkit::check_consumer::<purge::Purge>();
     }
 }

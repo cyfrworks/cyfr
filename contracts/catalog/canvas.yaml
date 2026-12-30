@@ -8,7 +8,7 @@ operations:
   # A page at a time, by the nodes' ids. What is read says the revision it was
   # read at, and `canvas.changes` goes on from the first page's.
   canvas.read:
-    summary: What is on a thread's canvas.
+    summary: What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.
     effect: read
     planes: [external, turn]
     turn_approval: none
@@ -174,6 +174,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { applied: done, changed: nothing, asked: asked }
     words:
       title: Draw this
       labels: { thread: Thread, base: As seen, ops: What to do }
@@ -257,6 +258,7 @@ operations:
         required: [revision]
         properties:
           revision: { $ref: "#/$defs/Revision" }
+    comes_to: { acted: done, changed: nothing }
     words:
       title: Use this
       labels: { thread: Thread, node: On, seen: As seen, did: What you did }
@@ -1063,7 +1065,8 @@ $defs:
       blob: { $ref: "#/$defs/Blob" }
       media: { $ref: "#/$defs/Media" }
       size: { $ref: "#/$defs/Bytes" }
-      # Of its pictures once they are decoded.
+      # Of its pictures once they are decoded, each as often as a model's
+      # materials read it another way.
       texture_bytes: { $ref: "#/$defs/Bytes" }
       # Of a picture.
       width: { type: integer, minimum: 1, maximum: 4096 }
@@ -1072,15 +1075,18 @@ $defs:
   ModelFacts:
     type: object
     additionalProperties: false
-    required: [triangles, vertices, geometry_bytes, max_texture_edge, nodes, parts, plays, joints, morphs, surfaces, low, high]
+    required: [drawn, vertices, geometry_bytes, max_texture_edge, nodes, parts, plays, joints, morphs, surfaces, low, high]
     properties:
-      triangles: { $ref: "#/$defs/Count" }
+      # Rendering cost across all mesh instances, as canvas.read describes it.
+      drawn: { $ref: "#/$defs/Count" }
       vertices: { $ref: "#/$defs/Count" }
-      # Each accessor of the file once, `count` times the size of its element,
-      # however many parts share it. What only shapes name counts where they
-      # are drawn instead, since a screen lays those of a primitive out for it
-      # alone: 12 bytes for each of its points in each of its shapes, for where
-      # they go as soon as one shape says that, and as much for their normals.
+      # What a desk holds of it. Each accessor of the file counts once, `count`
+      # times the size of its element, however many parts share it. What only
+      # shapes name counts where they are drawn instead, since a screen lays
+      # those of a primitive out for it alone: 16 bytes for each of its points
+      # in each of its shapes, for where they go, and as many for their normals
+      # as soon as one shape says those. A strip or a fan counts by the
+      # triangles it is written out to as well.
       geometry_bytes: { $ref: "#/$defs/Bytes" }
       # The longest edge of any picture in it, or 0 where it has none.
       max_texture_edge: { type: integer, minimum: 0, maximum: 4096 }

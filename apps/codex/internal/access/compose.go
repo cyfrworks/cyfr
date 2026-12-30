@@ -128,17 +128,19 @@ func (e *Engine) materialize(ctx context.Context, h Head, j *journal) ([]byte, e
 
 // materialized is what a materialized configuration was made from: every
 // compose file the provenance read named (the default set, each include:
-// and extends: target), and the stamp of their bytes and .env's.
+// and extends: target), and the stamp of their bytes, .env's and the
+// restore's record's.
 type materialized struct {
 	sources []string
 	stamp   string
 }
 
 // inputStamp fingerprints a configuration's inputs as they read now: the
-// default file set as it stands, the sources it was read from, and .env.
+// default file set as it stands, the sources it was read from, .env and the
+// restore's record.
 func (e *Engine) inputStamp(sources []string) string {
 	files, _ := e.defaultFiles()
-	names := []string{filepath.Join(e.dir, ".env")}
+	names := []string{filepath.Join(e.dir, ".env"), filepath.Join(e.dir, filepath.FromSlash(RestoreRecord))}
 	for _, f := range files {
 		names = append(names, filepath.Join(e.dir, f))
 	}
@@ -181,6 +183,9 @@ func (e *Engine) composeArgsFor(ctx context.Context, h Head, args ...string) ([]
 // extra names. Unless finishing, it keeps every file the journal names:
 // an unfinished operation keeps exactly those until its receipt.
 func (e *Engine) dropFiles(extra []string, finishing bool) error {
+	if err := e.still(); err != nil {
+		return err
+	}
 	var j *journal
 	if !finishing {
 		j, _ = e.readJournal()
@@ -334,7 +339,7 @@ func otherServices(c config, h Head) []string {
 	return out
 }
 
-// checkEffective validates what CYFR would start with: ResolveBoot of .env's
+// checkEffective validates what CYFR would start with: ReadHead of .env's
 // own read, by which the engine describes the home, whatever a service's
 // environment holds, and the head that answers must be h without its
 // profiles no kind selects: those choose more of the stack's own services
@@ -356,16 +361,16 @@ func (e *Engine) checkEffective(h Head, content []byte) error {
 	if env != nil {
 		file = env.values()
 	}
-	b, err := ResolveBoot(BootInput{File: file, Process: file, Release: true})
+	held, err := ReadHead(file)
 	if err != nil {
 		return err
 	}
 	reach := h
 	reach.Profiles = slices.DeleteFunc(slices.Clone(h.Profiles), func(p string) bool { return !slices.Contains(HeadProfiles(), p) })
-	if b.Head.Digest() != reach.Digest() {
-		return fmt.Errorf("access: the stack's configuration starts cyfr reached as %s, not as %s", wordsText(e.describe(b.Head)), wordsText(e.describe(h)))
+	if held.Digest() != reach.Digest() {
+		return fmt.Errorf("access: the stack's configuration starts cyfr reached as %s, not as %s", wordsText(e.describe(held)), wordsText(e.describe(h)))
 	}
-	return checkPublished(c, b)
+	return checkPublished(c, held)
 }
 
 // checkStack is CheckStack: the sources, then the effective values of

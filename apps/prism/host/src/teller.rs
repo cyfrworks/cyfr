@@ -19,8 +19,9 @@ use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _, single_shot_sea
 use prima::dest::Destination;
 use prima::json::Value;
 use prima::op::IdempotencyKey;
+use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind, OauthBinding, Sealed};
-use prima::{AthanorId, EntryId, GateRejection, HomeId, Secret, b64};
+use prima::{AthanorId, EntryId, HomeId, Secret, b64};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -29,10 +30,6 @@ use crate::wire::{Fields, Raw, Unfit, written};
 
 /// What the intake key's name follows in HPKE's `info`.
 const INFO: &str = "cyfr-teller/v1/intake";
-
-/// The reason a home gives for a secret that does not open: it was sealed to
-/// another key, or for other facts.
-const NOT_OPENED: &str = "binding_mismatch";
 
 /// The answer of `vault.intake`: the key a secret is sealed to, and whose
 /// vault it goes in.
@@ -177,13 +174,15 @@ fn push_text(text: &str, out: &mut String) {
     out.push('"');
 }
 
-/// A credential as its person entered it.
+/// A credential as its person entered it. What was typed is gone when this is
+/// dropped.
 pub struct Entered {
     pub entry: EntryId,
     pub revision: u64,
     pub name: String,
     pub provider: Option<String>,
     pub destination: Destination,
+    pub placement: Option<Placement>,
     pub disclosable: bool,
     pub typed: Typed,
 }
@@ -199,7 +198,7 @@ impl std::fmt::Debug for Entered {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Put {
     pub args: Raw,
-    /// Drawn for this message alone: one sealed again is another call.
+    /// Drawn for this message alone.
     pub idem: IdempotencyKey,
 }
 
@@ -218,6 +217,7 @@ impl Entered {
             revision: self.revision,
             kind: self.typed.kind(),
             destination: self.destination.clone(),
+            placement: self.placement.clone(),
             disclosable: self.disclosable,
             oauth: self.typed.client().map(|client| OauthBinding {
                 token_endpoint: client.exchange_url.clone(),
@@ -238,7 +238,10 @@ impl Entered {
             provider: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             client: Option<&'a Client>,
-            destination: &'a Destination,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            destination: Option<&'a Destination>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            placement: Option<&'a Placement>,
             disclosable: bool,
             sealed: Sealed,
         }
@@ -257,7 +260,8 @@ impl Entered {
             kind: binding.kind,
             provider: self.provider.as_deref(),
             client: self.typed.client(),
-            destination: &binding.destination,
+            destination: Some(&binding.destination).filter(|it| !it.hosts.is_empty()),
+            placement: binding.placement.as_ref(),
             disclosable: binding.disclosable,
             sealed,
         };
@@ -321,55 +325,12 @@ impl TryRng for Drawn<'_> {
 
 impl TryCryptoRng for Drawn<'_> {}
 
-/// An entry of a secret, from the page's submission until it is stored or
-/// the page closes. The plaintext is gone when this is dropped.
-#[derive(Debug)]
-pub struct Entering {
-    entered: Entered,
-    /// The key it was sealed to last.
-    sealed_to: Option<String>,
-    resealed: bool,
-}
-
-impl Entering {
-    pub fn new(entered: Entered) -> Self {
-        Self {
-            entered,
-            sealed_to: None,
-            resealed: false,
-        }
-    }
-
-    /// The call to make, now that `intake` was answered. The first seals it.
-    /// After a refusal that `asks_again` said yes to, a teller that has
-    /// another key now has it sealed again, once; one with the same key
-    /// refused it for something else, and there is no call.
-    pub fn seal(&mut self, intake: &Intake, draw: &dyn Draw) -> Result<Option<Put>, Unsealable> {
-        if let Some(before) = &self.sealed_to {
-            if self.resealed || *before == intake.kid {
-                return Ok(None);
-            }
-            self.resealed = true;
-        }
-        let put = self.entered.seal(intake, draw)?;
-        self.sealed_to = Some(intake.kid.clone());
-        Ok(Some(put))
-    }
-
-    /// Whether `vault.intake` is asked again after `why`: the message did
-    /// not open, and has not been sealed again yet.
-    pub fn asks_again(&self, why: &GateRejection) -> bool {
-        !self.resealed && why.refusal().reason.as_str() == NOT_OPENED
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testkit::FakeDraw;
     use hpke::{OpModeR, single_shot_open};
     use prima::testkit::{own_vectors, text};
-    use prima::{Class, Reason, Refusal};
     use serde_json::{Value as Json, json};
     use std::sync::Mutex;
 
@@ -394,9 +355,8 @@ mod tests {
         Secret::new(text(&document[name]).to_owned())
     }
 
-    /// A case of the vectors as its person would have entered it, or none
-    /// for the kind no person enters.
-    fn entered(case: &Json) -> Option<Entered> {
+    /// A case of the vectors as its person would have entered it.
+    fn entered(case: &Json) -> Entered {
         let document: Json = serde_json::from_str(text(&case["document"])).unwrap();
         let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
         let typed = match binding.kind {
@@ -420,17 +380,18 @@ mod tests {
                     client_secret: secret(&document, "client_secret"),
                 }
             }
-            CredentialKind::Oauth => return None,
+            CredentialKind::Oauth => panic!("no person enters an account's tokens"),
         };
-        Some(Entered {
+        Entered {
             entry: binding.entry,
             revision: binding.revision,
             name: "A name".to_owned(),
             provider: None,
             destination: binding.destination,
+            placement: binding.placement,
             disclosable: binding.disclosable,
             typed,
-        })
+        }
     }
 
     /// Every kind a person enters, sealed to the very bytes another
@@ -441,10 +402,7 @@ mod tests {
         let key = vectors.section("intake");
         let mut kinds = Vec::new();
         for case in vectors.cases("cases") {
-            let Some(entered) = entered(case) else {
-                assert_eq!(case["binding"]["kind"], "oauth");
-                continue;
-            };
+            let entered = entered(case);
             kinds.push(text(&case["binding"]["kind"]));
             let binding = &case["binding"];
             assert_eq!(binding["home"], "abcdefghijklmnop");
@@ -486,9 +444,7 @@ mod tests {
             DhP256HkdfSha256::derive_keypair(b"a key of this test's own 32bytes");
         let intake = intake_of(text(&key["kid"]), &b64::encode_url(&public.to_bytes()));
         for case in vectors.cases("cases") {
-            let Some(entered) = entered(case) else {
-                continue;
-            };
+            let entered = entered(case);
             let put = entered.seal(&intake, &FakeDraw::default()).unwrap();
             let mut args: Json = serde_json::from_str(put.args.as_str()).unwrap();
             let sealed: Sealed = serde_json::from_value(args["sealed"].take()).unwrap();
@@ -497,6 +453,17 @@ mod tests {
                 "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798"});
             for name in ["entry", "revision", "kind", "destination", "disclosable"] {
                 binding[name] = args[name].take();
+            }
+            if let Some(placement) = args.get_mut("placement") {
+                binding["placement"] = placement.take();
+            }
+            // What is sent nowhere is so by its kind, which the home knows.
+            assert_eq!(
+                binding["destination"].is_null(),
+                binding["kind"] == "signing" || binding["kind"] == "bundle"
+            );
+            if binding["destination"].is_null() {
+                binding["destination"] = json!(Destination::nowhere());
             }
             assert_eq!(client.is_null(), binding["kind"] != "oauth_client");
             if !client.is_null() {
@@ -533,34 +500,6 @@ mod tests {
         }
     }
 
-    fn refused(reason: &'static str) -> GateRejection {
-        Refusal::new(Class::InvalidArgument, Reason::new(reason), "No.").into()
-    }
-
-    #[test]
-    fn a_key_that_changed_has_it_sealed_again_once() {
-        let vectors = own_vectors("teller_intake");
-        let public = text(&vectors.section("intake")["public_key"]);
-        let case = &vectors.cases("cases")[0];
-        let (one, two, three) = (
-            intake_of("one", public),
-            intake_of("two", public),
-            intake_of("three", public),
-        );
-        let draw = FakeDraw::default();
-        let mut entering = Entering::new(entered(case).unwrap());
-        let first = entering.seal(&one, &draw).unwrap().unwrap();
-        assert!(!entering.asks_again(&refused("no_room")));
-        assert!(entering.asks_again(&refused(NOT_OPENED)));
-        // The same key: it was refused for something else.
-        assert_eq!(entering.seal(&one, &draw), Ok(None));
-        let second = entering.seal(&two, &draw).unwrap().unwrap();
-        assert_ne!(second.idem, first.idem);
-        assert!(second.args.as_str().contains("\"kid\":\"two\""));
-        assert!(!entering.asks_again(&refused(NOT_OPENED)));
-        assert_eq!(entering.seal(&three, &draw), Ok(None));
-    }
-
     #[test]
     fn an_intake_is_read_whole() {
         let vectors = own_vectors("teller_intake");
@@ -588,13 +527,13 @@ mod tests {
         }
         // A point that is none on the curve seals nothing.
         let off = intake_of("k", &b64::encode_url(&[4; 65]));
-        let entered = entered(&vectors.cases("cases")[0]).unwrap();
+        let entered = entered(&vectors.cases("cases")[0]);
         assert_eq!(entered.seal(&off, &FakeDraw::default()), Err(Unsealable));
     }
 
     #[test]
     fn nothing_typed_is_printed() {
-        let entered = entered(&own_vectors("teller_intake").cases("cases")[0]).unwrap();
-        assert!(!format!("{:?}", Entering::new(entered)).contains("sk-example"));
+        let entered = entered(&own_vectors("teller_intake").cases("cases")[0]);
+        assert!(!format!("{entered:?}").contains("sk-example"));
     }
 }

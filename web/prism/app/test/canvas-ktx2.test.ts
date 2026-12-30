@@ -19,6 +19,7 @@ import { inspectGlb, picture } from "../src/canvas/glb.ts";
 import { DESK, HAND } from "../src/canvas/preflight.ts";
 import { Transcoder } from "../src/canvas/transcoder.ts";
 import { ETC1_ADDS, ktx2, painted, settle } from "./canvas.ts";
+import { EDGE } from "./card.ts";
 
 const file = (name: string) => new Uint8Array(readFileSync(new URL(`../../../../tests/fixtures/canvas_assets/${name}`, import.meta.url)));
 const BASIS = new Uint8Array(readFileSync(new URL("../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm", import.meta.url)));
@@ -71,9 +72,9 @@ async function answers(asks: Ask[]): Promise<Answer[]> {
 const colours = (data: Uint8Array) => [...new Set(Array.from({ length: data.length / 4 }, (_, nth) => data.subarray(nth * 4, nth * 4 + 4).join()))];
 
 test("each encoding is transcoded to the pixels its file holds, a level at a time, with nothing made out of text and nothing of a network", async () => {
-  const made = await answers(["uastc.ktx2", "uastc_zstd.ktx2", "basis.ktx2"].map((name) => ({ file: file(name), format: PLAIN, from: 0 })));
+  const made = await answers(["uastc.ktx2", "uastc_zstd.ktx2", "basis.ktx2", "basis_with_alpha.ktx2"].map((name) => ({ file: file(name), format: PLAIN, from: 0 })));
   const levels = [[16, 8], [8, 4], [4, 2], [2, 1], [1, 1]];
-  for (const [nth, sizes, colour] of [[0, levels, ORANGE], [1, levels, ORANGE], [2, [[4, 4]], GREY]] as const) {
+  for (const [nth, sizes, colour] of [[0, levels, ORANGE], [1, levels, ORANGE], [2, [[4, 4]], GREY], [3, [[4, 4]], [124, 124, 124, 124]]] as const) {
     const answer = made[nth]?.levels ?? [];
     assert.deepEqual(answer.map(({ width, height }) => [width, height]), sizes);
     assert.deepEqual(answer.map(({ data }) => data.length), sizes.map(([width = 0, height = 0]) => width * height * 4));
@@ -257,7 +258,7 @@ test("a hand draws from the first level that fits it, and as plain pixels where 
 
 test("a texture inside a model is found in its file and transcoded from it, and the file keeps its bytes", async (t) => {
   workers(t);
-  const read = inspectGlb(file("textured.glb"), DESK, 64);
+  const read = inspectGlb(file("textured.glb"), DESK, 64, EDGE);
   assert.ok("ok" in read);
   const [inside] = read.ok.pictures.filter(({ media }) => media === "ktx2");
   assert.ok(inside);

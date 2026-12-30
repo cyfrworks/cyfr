@@ -25,11 +25,25 @@ pub const PUT_CARDS: &str = "put_cards";
 /// leaves it out, and the turn names the thread that is (`form`).
 pub const CANVAS_READ: &str = "canvas.read";
 pub const CANVAS_APPLY: &str = "canvas.apply";
-/// What names the thread of either, and what a brain writes in its place.
+/// Lists a thread's cards. A brain may name the thread, says `beside` for the one
+/// beside, and means its own where it says neither.
+const CARD_LIST: &str = "card.list";
+/// Offers files to somebody in a shared thread, and takes that back. A brain
+/// names the thread of these as it does a canvas's, and always says `beside`:
+/// there is no other they could be for.
+const FILE_OFFER: &str = "file.offer";
+const FILE_WITHDRAW: &str = "file.withdraw";
+/// Lists the files offered in a shared thread. A brain names that one, or says
+/// `beside` for the one beside: its own thread has none.
+const FILE_OFFERS: &str = "file.offers";
+/// What names the thread of each, and what a brain writes in its place.
 pub(crate) const THREAD: &str = "thread";
 const BESIDE: &str = "beside";
-/// What a brain is told of that.
+/// What a brain is told of that: of what everyone there reads, of an offer, which
+/// is told to its two alone, and of what is listed.
 const BESIDE_FORM: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside, where everyone seated there reads it"}"#;
+const BESIDE_OFFER: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside. Of those seated there only your person and whoever an offer is to are told of it"}"#;
+const BESIDE_LIST: &str = r#"{"type":"boolean","description":"true: those of the shared thread this was asked beside, with no thread named"}"#;
 
 /// The most bytes a call's name, and the arguments of a call, may be.
 pub const MAX_CALL_ID_BYTES: usize = 256;
@@ -61,8 +75,8 @@ const ASKS_ALOUD: Refusal = Refusal::new(
 pub enum Parsed {
     /// An operation of the catalog, by its name. The Gate decides it.
     Operation,
-    /// One of a canvas's, without the thread it is of.
-    Canvas {
+    /// One that names a thread, without the one it is of.
+    InThread {
         beside: bool,
         args: Members,
     },
@@ -93,7 +107,10 @@ pub fn parse(call: &ToolCall) -> Result<Parsed, Refusal> {
     match call.operation.as_str() {
         SAY_ALOUD => say(args),
         PUT_CARDS => put(args),
-        CANVAS_READ | CANVAS_APPLY => canvas(args),
+        CANVAS_READ | CANVAS_APPLY => in_thread(args, false),
+        FILE_OFFER | FILE_WITHDRAW => in_thread(args, true),
+        CARD_LIST if args.contains_key(BESIDE) => in_thread(args, false),
+        FILE_OFFERS if args.contains_key(BESIDE) => in_thread(args, true),
         name => OpName::parse(name)
             .map(|_| Parsed::Operation)
             .ok_or(NO_SUCH_TOOL),
@@ -117,39 +134,62 @@ fn beside(args: &Members) -> Result<bool, Refusal> {
         .ok_or(MALFORMED)
 }
 
-/// A call of a canvas's. What else it takes is its owner's to read.
-fn canvas(args: &Members) -> Result<Parsed, Refusal> {
+/// A call that names a thread, which `is_shared` where it is of no other. What
+/// else it takes is its owner's to read.
+fn in_thread(args: &Members, is_shared: bool) -> Result<Parsed, Refusal> {
     if args.contains_key(THREAD) {
         return Err(MALFORMED);
     }
     let beside = beside(args)?;
+    if is_shared && !beside {
+        return Err(MALFORMED);
+    }
     let mut args = args.clone();
     args.remove(BESIDE);
-    Ok(Parsed::Canvas { beside, args })
+    Ok(Parsed::InThread { beside, args })
 }
 
 /// What a brain is told that `operation` takes, where the catalog says that
-/// it takes `schema`. A brain names no thread to a canvas: it is told of
-/// `beside` in its place, and only where its turn was asked beside one. Any
-/// other operation it is told as the catalog has it.
+/// it takes `schema`. A brain names no thread to a canvas, nor where it offers
+/// files: it is told of `beside` in its place, and only where its turn was
+/// asked beside one. Of a list of cards, or of what is offered, it is told that
+/// as well, and of the thread as the catalog has it, which nothing requires
+/// then. Any other operation it is told as the catalog has it.
 ///
-/// None where the catalog's own cannot be read as one that names a thread.
+/// None where the catalog's own cannot be read as one that names a thread,
+/// and of one that is of a shared thread alone where there is none beside.
 pub fn form(operation: &str, schema: &str, beside: bool) -> Option<String> {
-    if !matches!(operation, CANVAS_READ | CANVAS_APPLY) {
+    let is_shared = matches!(operation, FILE_OFFER | FILE_WITHDRAW);
+    let may_name = matches!(operation, CARD_LIST | FILE_OFFERS);
+    let is_drawn = matches!(operation, CANVAS_READ | CANVAS_APPLY);
+    if !is_shared && !is_drawn && !(may_name && beside) {
         return Some(schema.to_owned());
+    }
+    if is_shared && !beside {
+        return None;
     }
     let read = |text: &str| json::read(text.as_bytes()).ok();
     let mut schema = read(schema)?.as_object()?.clone();
     let mut takes = schema.get("properties")?.as_object()?.clone();
-    takes.remove(THREAD)?;
+    if !may_name {
+        takes.remove(THREAD)?;
+    }
     if beside {
-        takes.insert(BESIDE.to_owned(), read(BESIDE_FORM)?);
+        let told = match operation {
+            FILE_OFFER | FILE_WITHDRAW => BESIDE_OFFER,
+            CARD_LIST | FILE_OFFERS => BESIDE_LIST,
+            _ => BESIDE_FORM,
+        };
+        takes.insert(BESIDE.to_owned(), read(told)?);
     }
     schema.insert("properties".to_owned(), Value::Object(takes));
     let needs = schema.remove("required");
     let needs = needs.as_ref().and_then(Value::as_list).unwrap_or_default();
     let is_left = |name: &&Value| name.as_text() != Some(THREAD);
-    let needs: Vec<_> = needs.iter().filter(is_left).cloned().collect();
+    let mut needs: Vec<_> = needs.iter().filter(is_left).cloned().collect();
+    if is_shared {
+        needs.push(BESIDE.into());
+    }
     if !needs.is_empty() {
         schema.insert("required".to_owned(), Value::List(needs));
     }
@@ -551,8 +591,77 @@ mod tests {
         // Any other operation is told as it is declared, to the letter, and a
         // canvas's that names no thread is none a turn could fill in.
         assert_eq!(form("run.start", TAKES, true).as_deref(), Some(TAKES));
+        // What is of a shared thread alone needs it said, and is told of
+        // where there is one.
+        for shared in [FILE_OFFER, FILE_WITHDRAW] {
+            assert_eq!(form(shared, TAKES, false), None);
+            let told = Document::parse(&form(shared, TAKES, true).unwrap()).unwrap();
+            let needs = told.value().get("required").unwrap().as_list().unwrap();
+            assert_eq!(needs, [Value::from("base"), Value::from(BESIDE)]);
+            for args in [
+                "{}",
+                r#"{"beside":false}"#,
+                r#"{"beside":true,"thread":"x"}"#,
+            ] {
+                assert_eq!(parse(&call(shared, args)), Err(MALFORMED), "{args}");
+            }
+            let beside = parse(&call(shared, r#"{"beside":true}"#));
+            assert!(matches!(beside, Ok(Parsed::InThread { beside: true, .. })));
+        }
         for bad in ["{", "[]", "{}", r#"{"properties":{"base":{}}}"#] {
             assert_eq!(form(CANVAS_READ, bad, true), None, "{bad}");
+        }
+        // A list may be of any thread it is let read, and of the one beside
+        // without its id.
+        let list = r#"{"type":"object","properties":{"closed":{},"thread":{}}}"#;
+        assert_eq!(form(CARD_LIST, list, false).as_deref(), Some(list));
+        let told = Document::parse(&form(CARD_LIST, list, true).unwrap()).unwrap();
+        let takes = told.value().get("properties").unwrap().as_object().unwrap();
+        let takes: Vec<_> = takes.names().collect();
+        assert_eq!(takes, ["beside", "closed", "thread"]);
+        assert!(told.value().get("required").is_none());
+        for args in [r#"{"thread":"x"}"#, "{}"] {
+            assert_eq!(parse(&call(CARD_LIST, args)), Ok(Parsed::Operation));
+        }
+        let both = call(CARD_LIST, r#"{"beside":true,"thread":"x"}"#);
+        assert_eq!(parse(&both), Err(MALFORMED));
+    }
+
+    /// Files are offered in shared threads alone: a list of them is of the one
+    /// beside or of one that is named, and never of the turn's own.
+    #[test]
+    fn what_is_offered_is_listed_beside_or_where_a_thread_is_named() {
+        let list =
+            r#"{"type":"object","required":["thread"],"properties":{"before":{},"thread":{}}}"#;
+        assert_eq!(form(FILE_OFFERS, list, false).as_deref(), Some(list));
+        let told = Document::parse(&form(FILE_OFFERS, list, true).unwrap()).unwrap();
+        let takes = told.value().get("properties").unwrap().as_object().unwrap();
+        let takes: Vec<_> = takes.names().collect();
+        assert_eq!(takes, ["before", "beside", "thread"]);
+        assert!(told.value().get("required").is_none());
+        let beside = parse(&call(FILE_OFFERS, r#"{"beside":true}"#));
+        assert!(matches!(beside, Ok(Parsed::InThread { beside: true, .. })));
+        let named = call(FILE_OFFERS, r#"{"thread":"x"}"#);
+        assert_eq!(parse(&named), Ok(Parsed::Operation));
+        for args in [r#"{"beside":false}"#, r#"{"beside":true,"thread":"x"}"#] {
+            assert_eq!(parse(&call(FILE_OFFERS, args)), Err(MALFORMED), "{args}");
+        }
+    }
+
+    /// An offer is told to its two alone, and nobody who offers one is told
+    /// that everyone there reads it.
+    #[test]
+    fn who_reads_what_is_done_beside_is_said_of_each() {
+        let said = |operation: &str| {
+            let told = Document::parse(&form(operation, TAKES, true).unwrap()).unwrap();
+            let beside = told.value().get("properties").unwrap().get(BESIDE);
+            json::write(beside.unwrap())
+        };
+        let everyone = "everyone seated there reads it";
+        assert!(said(CANVAS_APPLY).contains(everyone));
+        for offer in [FILE_OFFER, FILE_WITHDRAW] {
+            let said = said(offer);
+            assert!(!said.contains(everyone) && said.contains("whoever an offer is to"));
         }
     }
 }

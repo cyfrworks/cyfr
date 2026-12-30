@@ -82,10 +82,15 @@ mod tests {
         for case in vectors.cases("refused") {
             let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
             let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
-            let refused = match open(&keyring, 0, &binding, &sealed) {
+            let opened = open(&keyring, 0, &binding, &sealed);
+            let read = opened.map(|opened| {
+                let read = Document::read(binding.kind, &opened);
+                read.filter(Document::is_a_persons)
+            });
+            let refused = match read {
                 Err(Unopened) => "binding_mismatch",
-                Ok(opened) if Document::read(binding.kind, &opened).is_none() => "kind_refused",
-                Ok(_) => "nothing",
+                Ok(None) => "kind_refused",
+                Ok(Some(_)) => "nothing",
             };
             assert_eq!(refused, case["refused"], "{}", case["why"]);
         }

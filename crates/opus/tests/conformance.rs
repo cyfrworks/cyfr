@@ -13,23 +13,31 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use compendium::ports::Facts;
 use opus::ops::{
-    FeedDelete, FeedList, FeedSet, FeedValues, FileAccept, FileDecline, FileDelete, FileList,
-    FileLook, FileMove, FileOffer, FileOffers, FileRead, FileWithdraw, FileWrite, ProgramCreate,
-    ProgramDelete, ProgramList, ProgramOutput, ProgramSession, ProgramUpdate, RunEvents, RunGet,
-    RunList, RunStart, RunStop, RunsChanges, ScheduleDelete, ScheduleList, ScheduleRunsChanges,
-    ScheduleSet, SchedulesChanges, ToolserverCall, ToolserverCreate, ToolserverDelete,
-    ToolserverList, ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
+    FeedDelete, FeedInspect, FeedList, FeedPause, FeedResume, FeedSet, FeedValues, FileAccept,
+    FileDecline, FileDelete, FileList, FileLook, FileMove, FileOffer, FileOffers, FileRead,
+    FileWithdraw, FileWrite, ProgramCreate, ProgramDelete, ProgramEmpty, ProgramErrors,
+    ProgramFolder, ProgramInspect, ProgramInstall, ProgramList, ProgramOutput, ProgramRefusals,
+    ProgramSession, ProgramUpdate, RunEvents, RunGet, RunList, RunStart, RunStop, RunsChanges,
+    ScheduleDelete, ScheduleInspect, ScheduleList, SchedulePause, ScheduleResume,
+    ScheduleRunsChanges, ScheduleSet, SchedulesChanges, ToolserverCall, ToolserverCheck,
+    ToolserverCreate, ToolserverDelete, ToolserverInspect, ToolserverList, ToolserverUpdate,
+    UsageRead, WebhookCreate, WebhookDelete, WebhookList,
 };
+use prima::dest::{Destination, Scheme};
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
+use prima::teller::CredentialKind;
 use prima::testkit::contracts_json;
 use prima::{
-    Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
-    Refusal, RunId, Stage, Stream, TurnId,
+    Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId,
+    Plane, Refusal, RunId, Stage, Stream, TurnId,
 };
 use sanctum::authority::{CallerKind, StandingKind, tables};
-use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person, signs_in};
+use sanctum::testing::{
+    AllowGate, Directory, LiveGate, Parts, alice, people, person, signs_in, store,
+};
 use sanctum::{
     Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
+    VaultEntry,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -169,6 +177,30 @@ fn working(somebody: PersonId) -> [Caller; 2] {
     ]
 }
 
+/// The credential that every example is given: what signs a webhook is judged
+/// before its person is asked.
+const ENTRY: &str = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
+
+fn signing() -> VaultEntry {
+    VaultEntry {
+        entry: EntryId::parse(ENTRY).unwrap(),
+        revision: 1,
+        name: "GitHub signs".to_owned(),
+        destination: Destination {
+            hosts: Vec::new(),
+            scheme: Scheme::Https,
+            port: 443,
+            methods: Vec::new(),
+            paths: Vec::new(),
+        },
+        placement: None,
+        disclosable: false,
+        live: true,
+        entered: 1,
+        expires_at: None,
+    }
+}
+
 fn parts() -> Parts {
     let parts = Parts {
         catalog: opus::ops::declare(Catalog::default()),
@@ -192,7 +224,9 @@ impl Homes {
         let people = sanctum.people();
         let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
         let me: Caller = me.await.unwrap().into();
-        let [run, turn] = working(me.person().unwrap());
+        let mine = me.person().unwrap();
+        store(&sanctum, mine, CredentialKind::Signing, signing()).await;
+        let [run, turn] = working(mine);
         let live_callers = vec![
             (CallerKind::Anonymous, Caller::Anonymous(Ingress::Loopback)),
             (CallerKind::Session, me),
@@ -278,19 +312,33 @@ async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller(
     homes.operation::<FileWrite>().await;
     homes.operation::<ProgramCreate>().await;
     homes.operation::<ProgramDelete>().await;
+    homes.operation::<ProgramEmpty>().await;
+    homes.operation::<ProgramErrors>().await;
+    homes.operation::<ProgramFolder>().await;
+    homes.operation::<ProgramInspect>().await;
+    homes.operation::<ProgramInstall>().await;
     homes.operation::<ProgramList>().await;
+    homes.operation::<ProgramRefusals>().await;
     homes.operation::<ProgramSession>().await;
     homes.operation::<ProgramUpdate>().await;
     homes.operation::<RunGet>().await;
     homes.operation::<RunList>().await;
     homes.operation::<RunStart>().await;
     homes.operation::<RunStop>().await;
+    homes.operation::<FeedPause>().await;
+    homes.operation::<FeedResume>().await;
+    homes.operation::<SchedulePause>().await;
+    homes.operation::<ScheduleResume>().await;
     homes.operation::<ScheduleDelete>().await;
     homes.operation::<ScheduleList>().await;
     homes.operation::<ScheduleSet>().await;
     homes.operation::<ToolserverCall>().await;
+    homes.operation::<ToolserverCheck>().await;
     homes.operation::<ToolserverCreate>().await;
     homes.operation::<ToolserverDelete>().await;
+    homes.operation::<FeedInspect>().await;
+    homes.operation::<ScheduleInspect>().await;
+    homes.operation::<ToolserverInspect>().await;
     homes.operation::<ToolserverList>().await;
     homes.operation::<ToolserverUpdate>().await;
     homes.operation::<UsageRead>().await;
@@ -330,20 +378,19 @@ async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller(
 async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
     let homes = Homes::new().await;
     let mut asked = BTreeSet::new();
-    let entry = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
     let thread = "thr_01a09fee-045b-770b-b745-a62792bb8798";
     let sent = json!({ "delivery": "x-github-delivery", "header": "x-hub-signature-256", "prefix": "sha256=" });
-    let webhook = |starts: Value| json!({ "sent": sent, "signed_with": entry, "starts": starts, "title": "Pushes" });
+    let webhook = |starts: Value| json!({ "sent": sent, "signed_with": ENTRY, "starts": starts, "title": "Pushes" });
     let input = json!({ "branch": "main", "labels": ["one", "two"], "deep": { "enough": true } });
     let reagent = json!({ "entry": "r:local.http", "function": "api#fetch", "input": input });
     let note = json!({ "note": "n".repeat(512), "thread": thread });
     let reached = json!({ "url": {
         "url": format!("https://tools.example/{}", "p".repeat(490)),
-        "attached": { "entry": entry, "header": "authorization", "template": "Bearer {}" },
+        "attached": { "entry": ENTRY, "header": "authorization", "template": "Bearer {}" },
     } });
     let tools = vec!["t".repeat(200); 24];
     let name = "N".repeat(64);
-    let shown = json!({ "credential": { "entry": entry, "field": "f".repeat(64) } });
+    let shown = json!({ "credential": { "entry": ENTRY, "field": "f".repeat(64) } });
     let mut environment = vec![json!({ "name": name, "is": { "text": "t".repeat(400) } }); 7];
     environment.extend(vec![json!({ "name": name, "is": shown }); 7]);
     let program = json!({
@@ -394,7 +441,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 35);
+    assert_eq!(operations.len(), 49);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -430,11 +477,14 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
         named(&|decl| decl.reduces_authority == Reduces::Yes),
         these(&[
             "feed.delete",
+            "feed.pause",
             "file.decline",
             "file.withdraw",
             "program.delete",
+            "program.empty",
             "run.stop",
             "schedule.delete",
+            "schedule.pause",
             "toolserver.delete",
             "webhook.delete",
         ])
@@ -443,19 +493,30 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
     let on = |plane: Plane| move |decl: &OpDecl| decl.planes.contains(&plane);
     assert_eq!(named(&on(Plane::Run)), these(&["toolserver.call"]));
     // What its person alone does: what is signed for, what ends one of
-    // those, a terminal, whose it is to take or turn down a file, and how
-    // much was used.
+    // those, what a change of one begins from, a terminal, what a program
+    // keeps and wrote and was refused, whose it is to take or turn down a file,
+    // and how much was used.
     assert_eq!(
         named(&|decl| !decl.planes.contains(&Plane::Turn)),
         these(&[
+            "feed.inspect",
             "file.accept",
             "file.decline",
             "program.create",
             "program.delete",
+            "program.empty",
+            "program.errors",
+            "program.folder",
+            "program.inspect",
+            "program.install",
+            "program.refusals",
             "program.session",
             "program.update",
+            "schedule.inspect",
+            "toolserver.check",
             "toolserver.create",
             "toolserver.delete",
+            "toolserver.inspect",
             "toolserver.update",
             "usage.read",
             "webhook.create",
@@ -478,7 +539,16 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
     // What starts something by itself is as much as starting it.
     assert_eq!(
         named(&|decl| decl.effect == Effect::Execute),
-        these(&["feed.set", "program.session", "run.start", "schedule.set"])
+        these(&[
+            "feed.resume",
+            "feed.set",
+            "program.install",
+            "program.session",
+            "run.start",
+            "schedule.resume",
+            "schedule.set",
+            "toolserver.check",
+        ])
     );
     // What may not be done twice is held to its key.
     assert_eq!(
@@ -486,6 +556,7 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
         these(&[
             "file.offer",
             "program.create",
+            "program.install",
             "program.session",
             "program.update",
             "run.start",

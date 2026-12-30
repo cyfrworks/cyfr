@@ -16,11 +16,11 @@ use prima::locus::recipient::Vouched;
 
 use super::message::{
     CONTROL, Fields, Owner, OwnerEpoch, SESSION, STATUS_ANSWER, Unread, Why, digest, document,
-    drawn, each, home_id, named, positive, program_name, session_name, signed, text,
+    drawn, each, exact_host, home_id, named, positive, program_name, session_name, signed, text,
 };
 use super::{
-    Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_SESSION_BYTES,
-    MAX_STATUS_ANSWER_BYTES, MAX_STATUS_OWNERS, OwnerVersion,
+    Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_REFUSED_HOSTS,
+    MAX_SESSION_BYTES, MAX_STATUS_ANSWER_BYTES, MAX_STATUS_OWNERS, OwnerVersion, STDERR_END_BYTES,
 };
 
 type Read<T> = Result<T, Unread>;
@@ -508,7 +508,7 @@ impl Answer for Opened {
 }
 
 named! {
-    /// What a process was ended for, when it was ended for memory.
+    /// What the service ended a process for.
     EndedBy {
         /// Its own bound.
         Cap = "cap",
@@ -516,6 +516,8 @@ named! {
         Machine = "machine",
         /// One of the two, and nothing says which.
         Either = "either",
+        /// The relay stopped taking input within its write bound.
+        StdinTimeout = "stdin_timeout",
     }
 }
 
@@ -554,11 +556,44 @@ impl Answer for Written {
 }
 
 /// How a process ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     /// The status it ended itself with, where it did.
     pub exit_code: Option<u8>,
     pub ended_by: Option<EndedBy>,
+    /// What it wrote of its errors, of one that is spoken to in lines. None
+    /// where it wrote none.
+    pub errors: Option<Reported>,
+}
+
+/// What an answer that says how a process ended says of its errors.
+fn errors(fields: Fields<'_>, is_running: bool) -> Read<Option<Reported>> {
+    let tail = |tail: &Value| {
+        let tail = text(tail).filter(|it| it.len() <= STDERR_END_BYTES);
+        tail.filter(|it| !it.is_empty() && !is_running)
+    };
+    let tail = fields.may("stderr_tail", tail)?;
+    let bytes = |bytes: &Value| positive(bytes).filter(|_| !is_running && tail.is_none());
+    let bytes = fields.may("stderr_bytes", bytes)?;
+    let kept = bytes.map(|stderr_bytes| Reported::Kept { stderr_bytes });
+    Ok(kept.or(tail.map(|stderr_tail| Reported::Scratch { stderr_tail })))
+}
+
+named! {
+    /// Why a process did not reach a host it asked for by name.
+    HostReason {
+        /// It is none of those its program names.
+        NotNamed = "not_named",
+        /// It is one of them, and has no IPv4 address.
+        NoIpv4 = "no_ipv4",
+    }
+}
+
+/// A host a process asked for by name and did not reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedHost {
+    pub host: String,
+    pub reason: HostReason,
 }
 
 /// One line or chunk, by its number among all of its process's.
@@ -583,6 +618,8 @@ pub struct Reading<T> {
     /// How many between where its reader was and the first of these are
     /// gone.
     pub dropped: u64,
+    /// The hosts its process asked for by name so far and did not reach.
+    pub refused_hosts: Vec<RefusedHost>,
     /// How its process ended, where it did.
     pub ended: Option<Ended>,
 }
@@ -613,27 +650,66 @@ impl<T> Reading<T> {
             })
         })?;
         let dropped = fields.field("dropped", Value::as_integer)?;
+        let refused_hosts = refused_hosts(fields)?;
         let is_running = fields.field("running", Value::as_bool)?;
         let exit_code = fields.may("exit_code", |code| {
             let code = u8::try_from(code.as_integer()?).ok();
             code.filter(|_| !is_running)
         })?;
         let ended_by = ended_by(fields, is_running)?;
+        let errors = errors(fields, is_running)?;
         Ok(Self {
             entries,
             dropped,
+            refused_hosts,
             ended: (!is_running).then_some(Ended {
                 exit_code,
                 ended_by,
+                errors,
             }),
         })
     }
 }
 
+/// The hosts an answer says a process did not reach, none where it says none.
+fn refused_hosts(fields: Fields<'_>) -> Read<Vec<RefusedHost>> {
+    const NAME: &str = "refused_hosts";
+    if !fields.has(NAME) {
+        return Ok(Vec::new());
+    }
+    let items = fields.list(NAME)?;
+    if items.len() > MAX_REFUSED_HOSTS {
+        return Err(Unread::new(Why::TooMany, NAME));
+    }
+    let unread = Unread::new(Why::InvalidField, NAME);
+    let mut hosts: Vec<RefusedHost> = Vec::with_capacity(items.len());
+    for item in items {
+        let item = Fields::of(item, NAME)?.exactly(&["host", "reason"], &[]);
+        let item = item.map_err(|_| unread)?;
+        let host = item.field("host", exact_host).map_err(|_| unread)?;
+        let reason = item.field("reason", HostReason::read);
+        let reason = reason.map_err(|_| unread)?;
+        if hosts.iter().any(|it| it.host == host) {
+            return Err(unread);
+        }
+        hosts.push(RefusedHost { host, reason });
+    }
+    if hosts.is_empty() {
+        return Err(unread);
+    }
+    Ok(hosts)
+}
+
 impl Answer for Reading<String> {
     const KIND: Kind = Kind::Session;
     const NAMES: &'static [&'static str] = &["lines", "dropped", "running"];
-    const OPTIONAL: &'static [&'static str] = &["exit_code", "ended_by"];
+    const OPTIONAL: &'static [&'static str] = &[
+        "refused_hosts",
+        "exit_code",
+        "ended_by",
+        "stderr_tail",
+        "stderr_bytes",
+    ];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         let line = |line: &Value| text(line).filter(|line| line.len() <= MAX_LINE_BYTES);
@@ -644,7 +720,7 @@ impl Answer for Reading<String> {
 impl Answer for Reading<Vec<u8>> {
     const KIND: Kind = Kind::Session;
     const NAMES: &'static [&'static str] = &["chunks", "dropped", "running"];
-    const OPTIONAL: &'static [&'static str] = &["exit_code", "ended_by"];
+    const OPTIONAL: &'static [&'static str] = &["refused_hosts", "exit_code", "ended_by"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         let chunk = |chunk: &Value| {

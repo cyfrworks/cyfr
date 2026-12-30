@@ -6,6 +6,7 @@ package backends
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	stdlog "log"
 	"math"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,6 +69,67 @@ func TestTheNoncesFallAfterTheWindow(t *testing.T) {
 	}
 	if code := claim(n, lb.Invoke{Owner: full, Nonce: "one more", Ts: uint64(now)}, now); code != "nonce_cache_full" {
 		t.Fatalf("a version at its bound answers %q", code)
+	}
+}
+
+type pausedMasker struct {
+	terminalMasker
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (m pausedMasker) Chunk(data []byte) []byte {
+	close(m.started)
+	<-m.resume
+	return m.terminalMasker.Chunk(data)
+}
+
+// While one home masks a terminal write, another home can buffer and read
+// its own output. The first home receives its bytes only once masked.
+func TestAnotherHomeCanReadWhileATerminalWriteIsBeingMasked(t *testing.T) {
+	b := newBuffers(1 << 20)
+	first := b.open("home_a", "ss_terminal", true, []string{"sample-value"})
+	other := b.open("home_b", "ss_other", false, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	masker := pausedMasker{first.masker, make(chan struct{}), make(chan struct{})}
+	first.masker = masker
+	defer close(masker.resume)
+
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		b.stdout(first, []byte("sample-value"))
+	}()
+	select {
+	case <-masker.started:
+	case <-ctx.Done():
+		t.Fatal("terminal masking did not start")
+	}
+	read := make(chan reading, 1)
+	go func() {
+		b.stdout(other, []byte("ready\n"))
+		r, _, _ := b.read(other, 0, lb.MaxSessionBytes)
+		read <- r
+	}()
+	select {
+	case r := <-read:
+		if len(r.entries) != 1 || string(r.entries[0].Data) != "ready" {
+			t.Fatalf("the other home received %+v", r.entries)
+		}
+	case <-ctx.Done():
+		t.Fatal("the other home's output waited for terminal masking")
+	}
+
+	masker.resume <- struct{}{}
+	select {
+	case <-written:
+	case <-ctx.Done():
+		t.Fatal("the terminal write did not finish")
+	}
+	r, _, _ := b.read(first, 0, lb.MaxSessionBytes)
+	if len(r.entries) != 1 || string(r.entries[0].Data) != "[REDACTED]" {
+		t.Fatal("the terminal did not receive its masked output")
 	}
 }
 
@@ -197,7 +260,7 @@ func handlerPanicChild() {
 	if err != nil {
 		panic(err)
 	}
-	go func() { _ = listener.NewServer(svc, stdlog.New(io.Discard, "", 0)).Serve(ln) }()
+	go func() { _ = listener.NewServer(svc, stdlog.New(io.Discard, "", 0)).Serve(listener.Accepting(ln)) }()
 	req, _ := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+lb.ControlRoute, strings.NewReader("{}"))
 	req.Header.Set(macenvelope.AuthHeader, "v1 kind=control")
 	resp, err := http.DefaultClient.Do(req)
@@ -286,3 +349,208 @@ func TestAWirePeriodPastADurationsRangeIsHeldAtItsMost(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+var errTestStdinTimeout = fmt.Errorf("%w: %w", keeperclient.ErrStdinClosed, os.ErrDeadlineExceeded)
+
+func TestAStdinTimeoutRefusesTheSendAndDoesNotCountACrash(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	owner := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, owner, 600_000, program("scratch", nil))
+	id := r.open(t, owner, 1, nil)
+	sp := r.spawnOf(t, id)
+	sp.mu.Lock()
+	sp.write = func([]byte) error { return errTestStdinTimeout }
+	sp.mu.Unlock()
+
+	if got := r.c.Session(t, owner, "send", map[string]any{"session": id, "lines": []string{"input"}}); got.Code() != "unavailable" {
+		t.Errorf("the send after a relay timeout answered %s", got.Raw)
+	}
+	sp.push(t, keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: "stdin_timeout", SpawnID: sp.spawnID})
+	eventually(t, "the timed-out relay's release", func() bool {
+		return len(r.releasedWith(t, id)) == 1
+	})
+	if graces := r.releasedWith(t, id); len(graces) != 1 || graces[0] != 0 {
+		t.Fatalf("the relay's release used grace %v", graces)
+	}
+
+	sp.released()
+	sp.push(t,
+		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Signal: ptr("SIGKILL"), Retired: true}},
+		keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID},
+	)
+	status := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+	if status.Status != 200 || !strings.Contains(status.Raw, `"restarts":0`) {
+		t.Fatalf("the relay fault counted a program crash: %s", status.Raw)
+	}
+	got := r.c.Session(t, owner, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
+	if got.Status != 200 || got.Body["running"] != false || got.Body["exit_code"] != nil {
+		t.Fatalf("the session's receive answered %s", got.Raw)
+	}
+}
+
+func TestAStdinTimeoutKeepsAnExitCodeOfTheProgramsOwn(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	owner := r.theOwner()
+	r.sync(t, owner, 600_000, program("scratch", nil))
+	id := r.open(t, owner, 1, nil)
+	sp := r.spawnOf(t, id)
+	sp.push(t,
+		keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: keeperclient.RelayStdinTimeout},
+		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Code: ptr(7)}},
+	)
+	status := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+	if status.Status != 200 || !strings.Contains(status.Raw, `"restarts":1`) {
+		t.Fatalf("the program's own exit did not count as a crash: %s", status.Raw)
+	}
+	got := r.c.Session(t, owner, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
+	if got.Status != 200 || got.Body["running"] != false || !strings.Contains(got.Raw, `"exit_code":7`) || got.Body["ended_by"] != nil {
+		t.Fatalf("the reader after the program's own exit got %s", got.Raw)
+	}
+}
+
+func TestAStdinTimeoutKeepsAnIndependentCrashReportedAfterTheFault(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line bool
+		exit protocol.Exited
+		want string
+	}{
+		{"leader exit", false, protocol.Exited{Code: ptr(7)}, "exited code=7 signal=null"},
+		{"killed by another", false, protocol.Exited{Signal: ptr("SIGKILL")}, "exited code=null signal=SIGKILL"},
+		{"line too long", true, protocol.Exited{Signal: ptr("SIGKILL"), Retired: true}, "line too long"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newOwnerRig(t, given{})
+			owner := r.theOwner()
+			r.sync(t, owner, 600_000, program("scratch", nil))
+			id := r.open(t, owner, 1, nil)
+			sp := r.spawnOf(t, id)
+			if tc.line {
+				data := []byte(strings.Repeat("x", lb.MaxLineBytes+1))
+				for offset := 0; offset < len(data); offset += frame.MaxPayload {
+					sp.push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStdout,
+						Data: data[offset:min(len(data), offset+frame.MaxPayload)]})
+				}
+			}
+			sp.push(t, keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: keeperclient.RelayStdinTimeout})
+			eventually(t, "the timed-out spawn's release", func() bool {
+				return len(r.releasedWith(t, id)) == 1
+			})
+			sp.released()
+			sp.push(t, keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: tc.exit},
+				keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID})
+
+			got := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+			if got.Status != 200 || !strings.Contains(got.Raw, `"restarts":1`) || !strings.Contains(got.Raw, tc.want) {
+				t.Fatalf("the independent crash after the relay fault was lost: %s", got.Raw)
+			}
+		})
+	}
+}
+
+// An end that the keeper made is no crash of the program, though the service had no cause
+// to end it, and the same end by anyone else is one.
+func TestAnEndTheKeeperMadeIsNoCrash(t *testing.T) {
+	for _, retired := range []bool{true, false} {
+		r := newOwnerRig(t, given{})
+		owner := r.theOwner()
+		r.sync(t, owner, 600_000, program("scratch", nil))
+		sp := r.spawnOf(t, r.open(t, owner, 1, nil))
+		sp.push(t, keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Signal: ptr("SIGKILL"), Retired: retired}},
+			keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID})
+		want := `"restarts":1`
+		if retired {
+			want = `"restarts":0`
+		}
+		got := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+		if got.Status != 200 || !strings.Contains(got.Raw, want) {
+			t.Fatalf("made by the keeper %t, the end counted %s, want %s", retired, got.Raw, want)
+		}
+	}
+}
+
+func TestAStdinTimeoutAfterTheFirstFrameLeavesTheSendUncertain(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	owner := r.theOwner()
+	r.sync(t, owner, 600_000, program("scratch", nil))
+	id := r.open(t, owner, 1, nil)
+	sp := r.spawnOf(t, id)
+	var piecesMu sync.Mutex
+	var pieces []string
+	sp.mu.Lock()
+	sp.write = func(data []byte) error {
+		piecesMu.Lock()
+		defer piecesMu.Unlock()
+		pieces = append(pieces, string(data))
+		if len(pieces) == 1 {
+			return nil
+		}
+		return errTestStdinTimeout
+	}
+	sp.mu.Unlock()
+
+	got := r.c.Session(t, owner, "send", map[string]any{"session": id, "lines": []string{"first", strings.Repeat("x", 2*frame.MaxPayload)}})
+	if got.Status != http.StatusInternalServerError || got.Code() != "uncertain" {
+		t.Errorf("the send after a complete first frame answered %s", got.Raw)
+	}
+	piecesMu.Lock()
+	defer piecesMu.Unlock()
+	if len(pieces) != 2 || len(pieces[0]) != frame.MaxPayload || !strings.HasPrefix(pieces[0], "first\n") {
+		t.Fatal("the relay did not accept a complete line before timing out at the second frame")
+	}
+}
+
+func TestAStdinTimeoutReachesReadersAfterTheSenderGoes(t *testing.T) {
+	for _, terminal := range []bool{false, true} {
+		send, read := "send", "recv"
+		var open map[string]any
+		if terminal {
+			send, read = "input", "output"
+			open = map[string]any{"mode": "terminal", "rows": 24, "cols": 80}
+		}
+		t.Run(read, func(t *testing.T) {
+			r := newOwnerRig(t, given{})
+			owner := r.theOwner()
+			r.sync(t, owner, 600_000, program("scratch", nil))
+			id := r.open(t, owner, 1, open)
+			sp := r.spawnOf(t, id)
+			started, timeout := make(chan struct{}), make(chan struct{})
+			sp.mu.Lock()
+			sp.write = func([]byte) error {
+				close(started)
+				select {
+				case <-timeout:
+					return errTestStdinTimeout
+				case <-t.Context().Done():
+					return t.Context().Err()
+				}
+			}
+			sp.mu.Unlock()
+			args := map[string]any{"session": id}
+			if terminal {
+				args["bytes"] = "aW5wdXQ="
+			} else {
+				args["lines"] = []string{"input"}
+			}
+			conn := r.said(t, send, args, 1<<20)
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the sender did not begin writing stdin")
+			}
+			_ = conn.Close()
+			close(timeout)
+			sp.push(t, keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: "stdin_timeout", SpawnID: sp.spawnID})
+			eventually(t, "the timed-out relay's release", func() bool {
+				return len(r.releasedWith(t, id)) == 1
+			})
+			sp.released()
+			sp.push(t, keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID})
+
+			got := r.c.Session(t, owner, read, map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
+			if got.Status != 200 || got.Body["running"] != false || got.Body["ended_by"] != "stdin_timeout" {
+				t.Fatalf("the reader after the timed-out sender got %s", got.Raw)
+			}
+		})
+	}
+}

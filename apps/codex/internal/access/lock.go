@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -31,7 +30,7 @@ func (h holderRecord) String() string {
 	return fmt.Sprintf("cyfr %s on %s, since %s", h.Command, h.Host, h.Started.UTC().Format(time.RFC3339))
 }
 
-func (e *Engine) lockProject(command string) (func(), error) {
+func (e *Engine) lockFolder(command string) (func(), error) {
 	if e.lock != nil {
 		return nil, errors.New("access: this engine already holds the lock")
 	}
@@ -70,8 +69,14 @@ func (e *Engine) lockProject(command string) (func(), error) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	locked, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("access: take the lock: %w", err)
+	}
 	e.mu.Lock()
 	e.lock = f
+	e.locked.Store(&locked)
 	e.holder = holderRecord{Command: command, Host: host, PID: os.Getpid(), Started: time.Now().UTC()}
 	err = e.writeJSON(e.path(holderFile), e.holder)
 	e.mu.Unlock()
@@ -82,30 +87,13 @@ func (e *Engine) lockProject(command string) (func(), error) {
 	return sync.OnceFunc(e.unlock), nil
 }
 
-// Locked is whether a command holds the lock of the stack in dir now: an
-// update, an up, a restore. It asks without waiting and creates nothing;
-// a stack that never ran has no lock and none holds it.
-func Locked(dir string) bool {
-	f, err := os.OpenFile(filepath.Join(dir, stateDir, lockFile), os.O_RDWR, 0)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	busy, err := lockExclusive(f)
-	if err == nil && !busy {
-		unlockExclusive(f)
-	}
-	return busy
-}
-
 // LockFile takes an exclusive lock of the file at path without waiting,
-// as the stack's lock is taken (lockExclusive), creating the file with
-// mode 0600 when it is absent: busy while another open file holds it. The
+// as the stack's lock is taken (lockExclusive), and makes no file where
+// there is none: busy while another open file holds it. The
 // lock ends with release or with the process, and no child process
-// inherits it; the file stays, so two holders never lock two files of one
-// name.
+// inherits it.
 func LockFile(path string) (release func(), busy bool, err error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return nil, false, err
 	}
@@ -122,7 +110,8 @@ func LockFile(path string) (release func(), busy bool, err error) {
 // unlock ends the lock's operation: the materialized files it made that
 // no unfinished journal names are removed, the holder record goes, the
 // lock is let go and its descriptor is closed. A docker child still
-// holding the descriptor keeps the lock until it exits (unlockExclusive).
+// holding the descriptor keeps the lock until it exits (unlockExclusive). In
+// another folder that is at the path by then nothing is removed (still).
 func (e *Engine) unlock() {
 	e.dropFiles(nil, false)
 	e.mu.Lock()
@@ -130,11 +119,14 @@ func (e *Engine) unlock() {
 	if e.lock == nil {
 		return
 	}
-	os.Remove(e.path(holderFile))
-	SyncDir(e.path())
+	if e.still() == nil {
+		os.Remove(e.path(holderFile))
+		SyncDir(e.path())
+	}
 	unlockExclusive(e.lock)
 	e.lock.Close()
 	e.lock = nil
+	e.locked.Store(nil)
 }
 
 // recordWait bounds how long a refused taker keeps trying while no live
@@ -210,14 +202,31 @@ func (e *Engine) writeHolder() error {
 	return e.writeJSON(e.path(holderFile), e.holder)
 }
 
-// requireLock refuses a method that changes the stack without the lock.
+// still refuses where the folder at the engine's path is no longer the one that it
+// holds the lock of: a link on the way there may lead to another since, whose lock
+// is somebody else's. Every file the engine writes or removes, every docker call
+// under the lock and every mark is behind it, so that no wait for Docker comes
+// between the question and what is done.
+func (e *Engine) still() error {
+	locked := e.locked.Load()
+	if locked == nil {
+		return nil
+	}
+	if now, err := os.Stat(e.path(lockFile)); err != nil || !os.SameFile(*locked, now) {
+		return fmt.Errorf("access: %s is no longer the folder that this command locked, so nothing is changed there. Run it again", e.dir)
+	}
+	return nil
+}
+
+// requireLock refuses a method that changes the stack without the lock, or in
+// another folder than the one that is locked.
 func (e *Engine) requireLock() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.lock == nil {
 		return errors.New("access: the engine's lock is not held; take it with Lock first")
 	}
-	return nil
+	return e.still()
 }
 
 // refusal is access_busy: the watchdog and its deadline while a docker

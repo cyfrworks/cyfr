@@ -7,7 +7,7 @@ use prima::teller::OauthBinding;
 
 use super::*;
 use crate::grants::NO_GRANT;
-use crate::rows::{AskedGrant, EntryRow, EntryState, Subject};
+use crate::rows::{AskedGrant, EntryRow, EntryState};
 use crate::shares::Sharing;
 use crate::tables::RowsMut;
 use crate::vault::{Keeping, NO_ENTRY};
@@ -54,7 +54,7 @@ impl Keeping for Allow {
     ) -> Result<(), Refusal> {
         self.entry(rows, athanor, entry)?.ok_or(NO_ENTRY)?;
         lock(&self.rights.0).vault.remove(&entry);
-        self.end_of(rows, athanor, &Subject::Entry(entry))
+        self.end_of(rows, athanor, entry)
     }
 
     /// Nobody is at a provider's page.
@@ -62,6 +62,7 @@ impl Keeping for Allow {
         &self,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
+        _session: SessionId,
         _brought: &Digest,
         _now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {
@@ -100,6 +101,7 @@ impl Keeping for Refuse {
         &self,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
+        _session: SessionId,
         _brought: &Digest,
         _now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {
@@ -117,6 +119,7 @@ pub(super) fn sealed(home: prima::HomeId, row: &EntryRow) -> Held {
             revision: row.revision,
             kind: row.kind,
             destination: row.destination.clone(),
+            placement: row.placement.clone(),
             disclosable: row.disclosable,
             oauth: row.oauth.clone(),
         }),
@@ -149,6 +152,7 @@ pub async fn store(sanctum: &Sanctum, owner: PersonId, kind: CredentialKind, ent
             kind,
             provider: None,
             destination: entry.destination,
+            placement: entry.placement,
             disclosable: entry.disclosable,
             preferred: false,
             state: if entry.live {

@@ -148,7 +148,7 @@ records! {
         kind "type": FailureKind,
         /// The driver's one-line kind and the program's own words, masked
         /// before anybody is shown them (`held`).
-        message: String,
+        message: Detail,
     }
 
     ModelCounts {
@@ -215,13 +215,14 @@ pub(crate) struct Refused {
     pub(crate) id: Id,
     /// The driver's sentence, with the program's own words in it: masked
     /// before anybody is shown it (`held`).
-    pub(crate) reason: String,
+    pub(crate) reason: Detail,
     pub(crate) how: Refusal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
-    /// Nothing was done.
+    /// It failed. An update may have left another version all the same, which
+    /// `program` says then.
     Plain {
         /// Whether the program said that it needs a sign-in.
         account: Option<SignedOut>,

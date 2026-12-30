@@ -17,14 +17,15 @@ import (
 	"strings"
 )
 
-// composeKey is the first name, in byte order, of the COMPOSE_* settings
-// .env names, which Docker Compose would read to choose the stack's
-// files, project or profiles, or "".
 // refusal is the refusal of a .env no cyfr command reads: one that sets a
-// COMPOSE_* variable, then one whose proxy trust is not its own word.
+// COMPOSE_* variable but the project's name, or one whose project's name or
+// proxy trust is not its own word.
 func (d *dotenv) refusal() *Refusal {
 	if key := d.composeKey(); key != "" {
 		return Refuse("compose_env_refused", map[string]string{"key": key})
+	}
+	if _, _, ref := d.project(); ref != nil {
+		return ref
 	}
 	if key := d.interpolatedTrust(); key != "" {
 		return Refuse("access_trust_interpolated", map[string]string{"key": key})
@@ -48,10 +49,13 @@ func (d *dotenv) interpolatedTrust() string {
 	return ""
 }
 
+// composeKey is the first name, in byte order, of the COMPOSE_* settings
+// .env names beside the project's (ProjectVar), which Docker Compose would
+// read to choose the stack's files or profiles, or "".
 func (d *dotenv) composeKey() string {
 	var keys []string
 	for _, st := range d.statements {
-		if strings.HasPrefix(st.key, "COMPOSE_") {
+		if strings.HasPrefix(st.key, "COMPOSE_") && st.key != ProjectVar {
 			keys = append(keys, st.key)
 		}
 	}
@@ -178,14 +182,90 @@ func editEnv(text []byte, set map[string]string, unset []string) ([]byte, error)
 }
 
 func (d *dotenv) edit(set map[string]string, unset []string) ([]byte, error) {
-	drop := map[int]bool{}
-	rewrite := map[int]string{}
-	var appended []string
+	lines := map[string]string{}
 	for _, key := range slices.Sorted(maps.Keys(set)) {
 		line, err := envLine(key, set[key])
 		if err != nil {
 			return nil, err
 		}
+		lines[key] = line
+	}
+	text, after, err := d.relay(lines, unset)
+	if err != nil {
+		return nil, err
+	}
+	for key, want := range set {
+		if got, has := after.env[key]; !has || got != want {
+			return nil, unwritable(key)
+		}
+	}
+	return text, nil
+}
+
+// RevertEnv is text, a .env file, with an edit taken back that made left of
+// before: each setting the edit changed is as before has it, by the lines as they
+// were written, where text still has it as left does, however its lines end: a text
+// saved with other line ends has changed no setting by that. kept names, sorted, those
+// that text has otherwise, which stay; so does every other line.
+func RevertEnv(text, before, left []byte) (out []byte, kept []string, err error) {
+	d, err := readDotenv(text, composeEnv)
+	if err != nil {
+		return nil, nil, redactorFor(text, nil).err(err)
+	}
+	was, err := readDotenv(before, composeEnv)
+	if err != nil {
+		return nil, nil, redactorFor(before, nil).err(err)
+	}
+	made, err := readDotenv(left, composeEnv)
+	if err != nil {
+		return nil, nil, redactorFor(left, nil).err(err)
+	}
+	lines := map[string]string{}
+	var unset []string
+	keys := map[string]bool{}
+	for _, st := range slices.Concat(was.statements, made.statements) {
+		keys[st.key] = true
+	}
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		old, new := was.written(key), made.written(key)
+		switch {
+		case slices.Equal(old, new):
+		case !slices.EqualFunc(d.written(key), new, func(a, b string) bool { return endless(a) == endless(b) }):
+			kept = append(kept, key)
+		case len(old) == 0:
+			unset = append(unset, key)
+		default:
+			// The last one is the one that counts.
+			lines[key] = old[len(old)-1]
+		}
+	}
+	out, _, err = d.relay(lines, unset)
+	return out, kept, redactorFor(text, nil).err(err)
+}
+
+// written are the lines of each statement of key, in order, as they are written.
+func (d *dotenv) written(key string) []string {
+	var all []string
+	for _, st := range d.statementsOf(key) {
+		first, last := d.span(st)
+		all = append(all, strings.Join(d.lines[first:last+1], "\n"))
+	}
+	return all
+}
+
+// endless are lines without the carriage return that each may end in.
+func endless(lines string) string {
+	return strings.TrimSuffix(strings.ReplaceAll(lines, "\r\n", "\n"), "\r")
+}
+
+// relay is the text with each key of lines assigned by its one statement there and
+// no key of unset assigned (EditEnv), and what it reads as.
+func (d *dotenv) relay(lines map[string]string, unset []string) ([]byte, *dotenv, error) {
+	drop := map[int]bool{}
+	rewrite := map[int]string{}
+	var appended []string
+	for _, key := range slices.Sorted(maps.Keys(lines)) {
+		line := lines[key]
 		mine := d.statementsOf(key)
 		if len(mine) == 0 {
 			appended = append(appended, line)
@@ -203,7 +283,7 @@ func (d *dotenv) edit(set map[string]string, unset []string) ([]byte, error) {
 		}
 	}
 	for _, key := range unset {
-		if _, ok := set[key]; ok {
+		if _, ok := lines[key]; ok {
 			continue
 		}
 		for _, st := range d.statementsOf(key) {
@@ -224,7 +304,7 @@ func (d *dotenv) edit(set map[string]string, unset []string) ([]byte, error) {
 	}
 	for n := range len(d.lines) {
 		if (drop[n] || rewrite[n] != "") && owners[n] > 1 {
-			return nil, Refuse("compose_env_refused", map[string]string{"line": strconv.Itoa(n + 1)})
+			return nil, nil, Refuse("compose_env_refused", map[string]string{"line": strconv.Itoa(n + 1)})
 		}
 	}
 	var out []string
@@ -249,7 +329,7 @@ func (d *dotenv) edit(set map[string]string, unset []string) ([]byte, error) {
 	// The edit reads back as compose reads it with exactly the change
 	// asked for, every other statement as it was, or nothing is written.
 	names := map[string]bool{}
-	for k := range set {
+	for k := range lines {
 		names[k] = true
 	}
 	for _, k := range unset {
@@ -257,27 +337,26 @@ func (d *dotenv) edit(set map[string]string, unset []string) ([]byte, error) {
 	}
 	after, perr := parseDotenv(text, composeEnv)
 	if at, ok := sameStatements(d.statements, after.statements, names); !ok {
-		return nil, d.lineRefusal(at)
+		return nil, nil, d.lineRefusal(at)
 	}
 	if perr != nil {
-		return nil, d.lineRefusal(d.counterpart(after, perr.at, names))
+		return nil, nil, d.lineRefusal(d.counterpart(after, perr.at, names))
 	}
 	for k := range names {
-		want, isSet := set[k]
-		got, has := after.env[k]
+		_, isSet := lines[k]
 		mine := after.statementsOf(k)
 		switch {
-		case isSet && (!has || got != want || len(mine) != 1):
-			return nil, unwritable(k)
+		case isSet && len(mine) != 1:
+			return nil, nil, unwritable(k)
 		case !isSet && len(mine) != 0:
 			at := d.lastStart()
 			if before := d.statementsOf(k); len(before) > 0 {
 				at = before[0].start
 			}
-			return nil, d.lineRefusal(at)
+			return nil, nil, d.lineRefusal(at)
 		}
 	}
-	return text, nil
+	return text, after, nil
 }
 
 // counterpart is the offset in d of the statement an edit of it, after,
@@ -330,7 +409,7 @@ func EditEnvFile(path string, set map[string]string, unset []string) error {
 	}
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
+		mode = ModeOf(path, info)
 	}
 	out, err := editEnv(data, set, unset)
 	if err == nil {
@@ -341,7 +420,7 @@ func EditEnvFile(path string, set map[string]string, unset []string) error {
 
 // readEnv reads the project's .env, nil when there is none, and refuses
 // one compose cannot read (compose_env_refused naming the line) or one
-// that names a COMPOSE_* setting.
+// that names a COMPOSE_* setting beside the project's name.
 func (e *Engine) readEnv() (*dotenv, error) {
 	data, err := os.ReadFile(e.envPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -365,7 +444,7 @@ func (e *Engine) envPath() string { return e.dir + string(os.PathSeparator) + ".
 // envMode is the mode .env is written back with: its own, else 0600.
 func (e *Engine) envMode() os.FileMode {
 	if info, err := os.Stat(e.envPath()); err == nil {
-		return info.Mode().Perm()
+		return ModeOf(e.envPath(), info)
 	}
 	return 0o600
 }
@@ -507,32 +586,4 @@ func (d *dotenv) singleAssignments(names []string) []string {
 		}
 	}
 	return single
-}
-
-// ReadProjectAlone is one reading of dir's .env from that file alone: its
-// values, the head they name (headOf) and the server's private address.
-// Unlike
-// ReadEnvValues and Engine.Head, which read as compose does under this
-// process's environment, no value is taken or interpolated from the
-// environment, so whoever started this process sets nothing of what is
-// read, and a folder with no .env is refused (fs.ErrNotExist).
-func ReadProjectAlone(dir string) (map[string]string, Head, string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, ".env"))
-	if err != nil {
-		return nil, Head{}, "", redactorFor(nil, nil).err(err)
-	}
-	refused := redactorFor(data, nil)
-	d, err := readDotenv(data, func(string) (string, bool) { return "", false })
-	if err != nil {
-		return nil, Head{}, "", refused.err(err)
-	}
-	if ref := d.refusal(); ref != nil {
-		return nil, Head{}, "", ref
-	}
-	values := d.values()
-	head, err := headOf(values)
-	if err != nil {
-		return nil, Head{}, "", refused.err(err)
-	}
-	return values, head, privateAddress(head.Port), nil
 }

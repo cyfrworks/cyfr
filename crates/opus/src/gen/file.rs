@@ -60,6 +60,7 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("folder", "Into"), ("offer", "Offer"), ("thread", "In")],
+            as_written: &[],
             summary: "Take the files someone offered you into your own.",
             args_schema: None,
             title: "Take these files",
@@ -67,6 +68,10 @@ pub mod file {
         };
         type Args = FileAcceptArgs;
         type Answer = FileAcceptAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -125,6 +130,7 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
+            as_written: &[],
             summary: "Turn down files someone offered you.",
             args_schema: None,
             title: "Turn these down",
@@ -132,6 +138,10 @@ pub mod file {
         };
         type Args = FileDeclineArgs;
         type Answer = FileDeclineAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -148,6 +158,12 @@ pub mod file {
             skip_serializing_if = "Option::is_none"
         )]
         pub seen: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub whole: Option<String>,
     }
     ::prima::object_only!(FileDeleteArgs);
     impl ::std::fmt::Debug for FileDeleteArgs {
@@ -165,6 +181,9 @@ pub mod file {
                     0,
                     9007199254740991,
                 )?;
+            }
+            if let Some(value) = &self.whole {
+                ::prima::op::check_text("whole", value, 71, 71)?;
             }
             Ok(())
         }
@@ -203,16 +222,30 @@ pub mod file {
                 arg: "path",
                 kind: "file",
             }),
-            labels: &[("path", "File"), ("seen", "Changed from")],
+            labels: &[
+                ("path", "File"),
+                ("seen", "Changed from"),
+                ("whole", "All of it"),
+            ],
+            as_written: &[],
             summary: "Delete a file or a folder of yours.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"path\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"whole\":{\"description\":\"All of it\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
             ),
             title: "Delete this",
             sentence: None,
         };
         type Args = FileDeleteArgs;
         type Answer = FileDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -229,6 +262,12 @@ pub mod file {
         )]
         pub after: Option<String>,
         pub folder: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub whole: Option<bool>,
     }
     ::prima::object_only!(FileListArgs);
     impl ::std::fmt::Debug for FileListArgs {
@@ -257,6 +296,12 @@ pub mod file {
                 skip_serializing_if = "Option::is_none"
             )]
             next: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            whole: Option<Whole>,
         },
     }
     ::prima::object_only!(FileListAnswer);
@@ -282,10 +327,11 @@ pub mod file {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
             resource: None,
-            labels: &[("after", "After"), ("folder", "Folder")],
+            labels: &[("after", "After"), ("folder", "Folder"), ("whole", "All of it")],
+            as_written: &[],
             summary: "What is in a folder of your files.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"folder\":{\"description\":\"Folder\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"folder\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"folder\":{\"description\":\"Folder\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"whole\":{\"description\":\"All of it\",\"type\":\"boolean\"}},\"required\":[\"folder\"],\"type\":\"object\"}",
             ),
             title: "Files",
             sentence: None,
@@ -369,6 +415,7 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("path", "Picture"), ("seen", "Version")],
+            as_written: &[],
             summary: "What a picture in your files is.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"Picture\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Version\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"path\"],\"type\":\"object\"}",
@@ -438,6 +485,7 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("path", "From"), ("to", "To")],
+            as_written: &[],
             summary: "Move or rename a file or a folder of yours.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"From\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"to\":{\"description\":\"To\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"path\",\"to\"],\"type\":\"object\"}",
@@ -447,6 +495,15 @@ pub mod file {
         };
         type Args = FileMoveArgs;
         type Answer = FileMoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileMoveAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileMoveAnswer::Moved { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -469,9 +526,14 @@ pub mod file {
     impl ::prima::op::Bounded for FileOfferArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::check_text("files", item, 5, 1024)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_text("files", item, 5, 1024)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             ::prima::op::check_written("to", &self.to, 40, 40)?;
             Ok(())
@@ -509,6 +571,7 @@ pub mod file {
             recorded: true,
             resource: None,
             labels: &[("files", "Files"), ("thread", "In"), ("to", "To")],
+            as_written: &[],
             summary: "Offer copies of files of yours to someone in a shared thread.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"files\":{\"description\":\"Files\",\"items\":{\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"maxItems\":32,\"minItems\":1,\"type\":\"array\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"to\":{\"description\":\"To\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"files\",\"thread\",\"to\"],\"type\":\"object\"}",
@@ -520,6 +583,15 @@ pub mod file {
         };
         type Args = FileOfferArgs;
         type Answer = FileOfferAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileOfferAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileOfferAnswer::Offered { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -591,6 +663,7 @@ pub mod file {
             recorded: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "In")],
+            as_written: &[],
             summary: "The files offered to you and by you in a shared thread.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"thread\"],\"type\":\"object\"}",
@@ -680,6 +753,7 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("from", "From"), ("path", "File")],
+            as_written: &[],
             summary: "A file of yours, a piece at a time.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"from\":{\"description\":\"From\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
@@ -747,6 +821,7 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
+            as_written: &[],
             summary: "Take back files you offered.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"offer\":{\"description\":\"Offer\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"offer\",\"thread\"],\"type\":\"object\"}",
@@ -756,6 +831,10 @@ pub mod file {
         };
         type Args = FileWithdrawArgs;
         type Answer = FileWithdrawAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -796,7 +875,7 @@ pub mod file {
                     9007199254740991,
                 )?;
             }
-            ::prima::op::Bounded::check(&self.content)?;
+            ::prima::op::check_within("content", &self.content)?;
             ::prima::op::check_text("path", &self.path, 5, 1024)?;
             if let Some(value) = &self.seen {
                 ::prima::op::check_integer(
@@ -817,7 +896,16 @@ pub mod file {
         #[serde(rename = "changed")]
         Changed { revision: u64, size: u64 },
         #[serde(rename = "written")]
-        Written { revision: u64, size: u64 },
+        Written {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            already: Option<bool>,
+            revision: u64,
+            size: u64,
+        },
     }
     ::prima::object_only!(FileWriteAnswer);
     impl ::std::fmt::Debug for FileWriteAnswer {
@@ -851,6 +939,7 @@ pub mod file {
                 ("path", "File"),
                 ("seen", "Changed from"),
             ],
+            as_written: &["content.text", "content.base64"],
             summary: "Write a file of yours.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"behind\":{\"description\":\"Behind\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"content\":{\"description\":\"Content\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"text\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"text\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"base64\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"base64\"],\"type\":\"object\"}]},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"content\",\"path\"],\"type\":\"object\"}",
@@ -860,6 +949,16 @@ pub mod file {
         };
         type Args = FileWriteArgs;
         type Answer = FileWriteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileWriteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileWriteAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    FileWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -993,7 +1092,7 @@ pub mod file {
                     ::prima::op::check_text("folder", held, 1, 255)?;
                 }
                 Self::File(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("file", held)?;
                 }
             }
             Ok(())
@@ -1048,9 +1147,14 @@ pub mod file {
                 9007199254740991,
             )?;
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("from", &self.from, 40, 40)?;
             ::prima::op::check_written("offer", &self.offer, 40, 40)?;
             ::prima::op::check_integer(
@@ -1111,6 +1215,37 @@ pub mod file {
                     ::prima::op::check_text("base64", held, 0, 43692)?;
                 }
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Whole {
+        pub digest: String,
+        pub files: u64,
+        pub size: u64,
+    }
+    ::prima::object_only!(Whole);
+    impl ::std::fmt::Debug for Whole {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Whole")
+        }
+    }
+    impl ::prima::op::Bounded for Whole {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            ::prima::op::check_integer(
+                "files",
+                i128::from(self.files),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_integer(
+                "size",
+                i128::from(self.size),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }

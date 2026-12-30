@@ -15,9 +15,9 @@ import (
 // address the server's own machine reaches it at, which every server has;
 // Browser is its browser address, "" with none, and said only when it has
 // one, as Forward is said with proxy alone; Link is "on" or "off", the
-// link the CYFR app reaches the server through. CertificateEmail is the
-// email a domain's certificates are asked for under, "" with none, and
-// said only when there is one. Certificate is what a domain's public
+// tunnel the devices a person approves reach the server through.
+// CertificateEmail is the email a domain's certificates are asked for under,
+// "" with none, and said only when there is one. Certificate is what a domain's public
 // certificate needs of the ports, "" where the ports are the ones it is asked
 // for by.
 type Words struct {
@@ -83,7 +83,7 @@ func Describe(h Head, private string) Words {
 	case BrowserNone:
 		w.Who = "only this computer"
 		if h.Link() {
-			w.Who = "this computer, and the CYFR app on the devices you approve"
+			w.Who = "this computer, and the devices you approve through CYFR's link"
 		}
 	case BrowserTailnet:
 		w.Who = "your devices on Tailscale, and people you share this machine with"
@@ -121,7 +121,7 @@ func (w Words) Sentences() []string {
 	if w.Browser != "" {
 		lines = append(lines, "Browser address: "+w.Browser)
 	}
-	lines = append(lines, "Link for the CYFR app: "+w.Link)
+	lines = append(lines, "CYFR's link: "+w.Link)
 	if w.CertificateEmail != "" {
 		lines = append(lines, "Certificate email: "+w.CertificateEmail)
 	}
@@ -135,23 +135,18 @@ func (w Words) Sentences() []string {
 	return lines
 }
 
-// settingForms is the form each setting a boot reads strictly must take.
+// settingForms is the form each setting a start reads strictly must take.
 var settingForms = map[string]string{
-	"CYFR_PORT":                   "a port from 1 to 65535",
-	"CYFR_PROXY_PORT":             "a port from 1 to 65535",
-	"CYFR_BIND_ADDRESS":           "an IPv4 or IPv6 address",
-	"CYFR_PROXY_BIND_ADDRESS":     "an IPv4 or IPv6 address",
-	"CYFR_LOCAL_INGRESS_ASSERTED": "true, the one value the compose file asserts",
-	"CYFR_TRUSTED_PROXY_HOPS":     "a whole number of proxy hops from 0 to 16",
-	"CYFR_TRUSTED_PROXY_CIDRS":    "a comma-separated list of IP addresses and CIDRs",
-	"CYFR_PROXY_PUBLISH":          "an IPv4 loopback address and a port, as 127.0.0.1:4001",
-	"CYFR_LINK":                   "on or off",
-	"CYFR_LINK_SOCKET":            "a clean absolute path of at most 107 bytes",
+	"CYFR_PORT":                "a port from 1 to 65535",
+	"CYFR_TRUSTED_PROXY_HOPS":  hopsRule,
+	"CYFR_TRUSTED_PROXY_CIDRS": "a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone",
+	"CYFR_PROXY_PUBLISH":       "an IPv4 loopback address and a port, as 127.0.0.1:4001",
+	"CYFR_LINK":                "on or off",
 }
 
-// Sentence is a boot refusal's sentence, which cyfr up prints for an
-// incoherent .env (contracts/vectors/access.json, boot). A code
-// that is not a boot refusal reads as its code.
+// Sentence is the sentence of a refusal of .env's settings (ReadHead), which
+// cyfr up prints for an incoherent .env (contracts/vectors/access.json,
+// heads). A code that is none reads as its code.
 func (r *Refusal) Sentence() string {
 	p := r.Payload
 	tailnet := func(what string) string {
@@ -164,18 +159,10 @@ func (r *Refusal) Sentence() string {
 		return fallback
 	}
 	switch r.Code {
-	case "access_source_conflict":
-		there := "blank"
-		if p["process_value"] != "" {
-			there = "`" + p["process_value"] + "`"
-		}
-		return "`" + p["key"] + "` is `" + p["file_value"] + "` in .env and " + there + " in this process's environment; CYFR is reached one way. Remove one of them."
-	case "access_assertion_from_file":
-		return "CYFR_LOCAL_INGRESS_ASSERTED is the compose file's assertion and cannot come from .env. Remove it from .env."
 	case "access_missing":
 		return "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
 	case "access_proxy_trust_missing":
-		return "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
+		return "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
 	case "access_unknown_browser":
 		return "CYFR_BROWSER is `" + p["value"] + "`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
 	case "access_none_mismatch":
@@ -201,12 +188,7 @@ func (r *Refusal) Sentence() string {
 		return "CYFR_PUBLIC_URL must be exactly " + p["expected"] + " when CYFR_BROWSER is `" + p["browser"] + "`; " + now + ". Run `cyfr access browser " + p["browser"] + "` to rewrite both."
 	case "access_key_outside_browser":
 		return "`" + p["key"] + "` is set, but only `" + p["needs"] + "` uses it (CYFR_BROWSER is `" + p["browser"] + "`). Remove it, or run `cyfr access browser " + p["needs"] + "`."
-	case "access_bind_not_loopback":
-		return "CYFR_BIND_ADDRESS `" + p["address"] + "` is not a loopback address, so other machines could reach CYFR's loopback listener. Bind 127.0.0.1 or ::1; to reach CYFR from other devices, give it a browser address with `cyfr access browser`."
 	case "access_setting_invalid":
-		if _, ok := p["bind"]; ok {
-			return "`CYFR_PROXY_PORT` is `" + p["value"] + "` on `" + p["address"] + "`, and the loopback listener takes CYFR_PORT `" + p["port"] + "` on `" + p["bind"] + "`: the proxy listener's port must differ from the loopback listener's on the same address. Nothing started. Set CYFR_PROXY_PORT to another port."
-		}
 		if _, ok := p["port"]; ok {
 			return "`CYFR_PROXY_PUBLISH` is `" + p["value"] + "`, where the loopback listener is published already (127.0.0.1 on CYFR_PORT `" + p["port"] + "`). Nothing started. Publish the proxy listener at another port."
 		}

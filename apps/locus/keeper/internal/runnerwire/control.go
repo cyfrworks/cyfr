@@ -29,10 +29,6 @@ const (
 	// (Prima.Limits.Ceiling's max_request_size), above which CYFR admits
 	// none.
 	MaxInputBytes = 10 << 20
-	// MaxInputDepth is the most arrays and objects an assign's input
-	// nests, the input object itself the first: the runner reads no
-	// deeper, and CYFR admits no input that nests deeper.
-	MaxInputDepth = 4096
 	// MaxOpen is the most attempts an exit lists as open, so that the
 	// runner_exited report it becomes fits a host call's body.
 	MaxOpen = 1024
@@ -334,6 +330,21 @@ var messages = map[Type][]member{
 		{name: "metadata", value: metadataValue}},
 }
 
+const (
+	// maxLineValues is the most values a control line has, an exit's MaxOpen ids among
+	// them, and maxFrameValues a relay's frame, a head of MaxHeaders among them.
+	maxLineValues  = 2 * MaxOpen
+	maxFrameValues = 4 * MaxHeaders
+)
+
+// wire reads data as one object of at most so many values: a line or a frame of more is
+// none that either side writes, whatever it holds.
+func wire(data []byte, values int) (map[string]any, bool) {
+	v, err := wirejson.ReadWithin(data, values)
+	object, ok := v.(map[string]any)
+	return object, ok && err == nil
+}
+
 // Decode is the message one line carries, with or without the newline
 // that ends it, or the first reason it is not a frame
 // (Prima.RunnerControl.decode/1): oversize_line, malformed, bad_version,
@@ -347,8 +358,8 @@ func Decode(line []byte) (Message, error) {
 	if len(line) > MaxLineBytes {
 		return nil, refuse(OversizeLine, "")
 	}
-	object, err := wirejson.Object(line)
-	if err != nil {
+	object, ok := wire(line, maxLineValues)
+	if !ok {
 		return nil, refuse(Malformed, "")
 	}
 	if !isVersion(object["v"], ControlVersion) {

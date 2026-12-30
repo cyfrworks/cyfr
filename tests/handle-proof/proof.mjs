@@ -87,7 +87,7 @@ async function main(browser) {
   const refused = await signIn(elsewhere, synced, B);
   assert.deepEqual([refused.landed, refused.reason], [false, "not_admitted"]);
   // It is an administrator's to say, and nothing they sign for.
-  for (const account of [await holderOf("proof"), unnamed.code.identifier]) await atB.call("door.allow", { account });
+  for (const account of [await holderOf("proof"), unnamed.code.identifier]) await atB.call("door.allow", { account, seen: 0 });
   step("allow: a home that does not know an account lets it in nowhere, until its administrator allows whoever the name is of");
 
   // sign_in

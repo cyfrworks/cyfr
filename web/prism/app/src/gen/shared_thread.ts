@@ -10,11 +10,18 @@ export interface SharedThreadAddArgs {
 }
 export type SharedThreadAddAnswer = { seated: { person: PersonId; thread: SharedThreadId } };
 
-/** Start a shared thread, with you in it. */
+/** Start a shared thread, with you in it and whoever you name. */
 export interface SharedThreadCreateArgs {
+  people?: Array<PersonId>;
   title: Title;
 }
 export type SharedThreadCreateAnswer = { created: { thread: SharedThreadId } };
+
+/** Everyone of this CYFR, each by their name. */
+export interface SharedThreadEveryoneArgs {
+  after?: PersonId;
+}
+export type SharedThreadEveryoneAnswer = { everyone: { more: boolean; people: Array<Named> } };
 
 /** The shared threads you sit in. */
 export interface SharedThreadListArgs {
@@ -33,7 +40,7 @@ export interface SharedThreadPeopleArgs {
   after?: PersonId;
   thread: SharedThreadId;
 }
-export type SharedThreadPeopleAnswer = { people: { more: boolean; people: Array<Person> } };
+export type SharedThreadPeopleAnswer = { people: { more: boolean; people: Array<PersonId> } };
 
 /** Take a seat away in a shared thread, or leave it. */
 export interface SharedThreadRemoveArgs {
@@ -51,8 +58,8 @@ export interface SharedThreadUpdateArgs {
 }
 export type SharedThreadUpdateAnswer = { updated: { thread: SharedThreadId } };
 
-export interface Person {
-  account: string;
+export interface Named {
+  name?: string;
   person: PersonId;
 }
 
@@ -64,9 +71,10 @@ export interface Sitting {
   aqua_listens: boolean;
   archived: boolean;
   kind: "group" | "pair";
+  others: Array<PersonId>;
+  seated: number;
   thread: SharedThreadId;
   title?: Title;
-  with?: Person;
 }
 
 export type Title = string;
@@ -74,6 +82,7 @@ export type Title = string;
 export interface Operations {
   "shared_thread.add": { args: SharedThreadAddArgs; answer: SharedThreadAddAnswer };
   "shared_thread.create": { args: SharedThreadCreateArgs; answer: SharedThreadCreateAnswer };
+  "shared_thread.everyone": { args: SharedThreadEveryoneArgs; answer: SharedThreadEveryoneAnswer };
   "shared_thread.list": { args: SharedThreadListArgs; answer: SharedThreadListAnswer };
   "shared_thread.pair": { args: SharedThreadPairArgs; answer: SharedThreadPairAnswer };
   "shared_thread.people": { args: SharedThreadPeopleArgs; answer: SharedThreadPeopleAnswer };
@@ -100,9 +109,17 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
+        "people": "People",
         "title": "Title"
       },
       "title": "New shared thread"
+    }
+  },
+  "shared_thread.everyone": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Everyone here"
     }
   },
   "shared_thread.list": {
@@ -137,7 +154,7 @@ export const operations = {
         "person": "Person",
         "thread": "Thread"
       },
-      "sentence": "They read nothing said there after this. What they said stays.",
+      "sentence": "They read nothing said there after this, and what they share with this thread ends for good. What they said stays.",
       "title": "Remove from this thread"
     }
   },

@@ -4,7 +4,7 @@
 // The application's one way out. Requests and streams go through the
 // same HostBridge on the browser and native hosts.
 
-import { HostBridge, type Bridged, type ToHost, type Transport } from "./bridge.ts";
+import { HostBridge, type Bridged, type Page, type ToHost, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 
 /** An asset's bytes, whole. */
@@ -55,15 +55,15 @@ export interface Filled {
 export interface Listener<Item> {
   /** One item, and its place in the stream. */
   item(item: Item, seq: string): void;
-  end(reason: string): void;
+  end(reason: string, message?: string): void;
 }
 
 /** Who follows a stream past what the home replays: `reread` drops what was read, which the stream then says anew. */
 export interface Follower<Item> {
   item(item: Item, seq: string): void;
   reread(): void;
-  /** It is over, and not for having fallen behind. */
-  end(reason: string): void;
+  /** It is over, and not for having fallen behind. One the home refused says why. */
+  end(reason: string, message?: string): void;
 }
 
 export interface Told {
@@ -72,8 +72,8 @@ export interface Told {
   home?: Bridged["home"];
 }
 
-/** What a stream may still be sent before the application grants more. */
-export const CREDIT = 64;
+/** What a stream may still be sent before the application grants more: no more than its home holds of the largest there are (`emissary.md` §4.11). */
+export const CREDIT = 32;
 
 type Unnumbered<Message> = Message extends { id: number } ? Omit<Message, "id"> : never;
 type Request = Unnumbered<Extract<ToHost, { t: "op" | "asset" | "host" }>>;
@@ -134,8 +134,8 @@ export class Kernel {
     const read = () => {
       stop = this.sub(stream, subject, {
         item: (item, seq) => on.item(item, seq),
-        end: (reason) => {
-          if (reason !== "gap" && !(retryActivation && reason === "activation_changed")) return on.end(reason);
+        end: (reason, message) => {
+          if (reason !== "gap" && !(retryActivation && reason === "activation_changed")) return on.end(reason, message);
           on.reread();
           if (!over) read();
         },
@@ -158,6 +158,11 @@ export class Kernel {
     return this.#ask({ t: "host", act }) as Promise<Filled>;
   }
 
+  /** Asks the kernel for its form for what the credential `entry` holds instead. */
+  replace(entry: string): Promise<Filled> {
+    return this.#ask({ t: "host", act: "secret_form", arg: entry }) as Promise<Filled>;
+  }
+
   /** Asks to open a web page in a tab of its own, which its person allows in the kernel's bar. Resolves to whether they did. */
   async openLink(url: string): Promise<boolean> {
     return "opened" in ((await this.#ask({ t: "host", act: "open_link", arg: url })) as object);
@@ -168,15 +173,25 @@ export class Kernel {
     return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
   }
 
-  /** Asks the host to pick local files. A cancelled picker gives no files. */
-  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
-    const answer = (await this.#ask({ t: "host", act: "pick", arg })) as { picked?: PickedFile[] };
+  /** Asks the host to pick local files, until `called` calls it off. A cancelled picker gives no files. */
+  async pick(arg: { accept: string[]; many: boolean }, called?: AbortSignal): Promise<PickedFile[]> {
+    const answer = (await this.#ask({ t: "host", act: "pick", arg }, called)) as { picked?: PickedFile[] };
     return answer.picked ?? [];
   }
 
   /** Hands the host the unsent composer text. */
   draft(text: string): boolean {
     return this.#bridge.draft(text);
+  }
+
+  /** Tells the host which page its person is on: where they come back to when the application is loaded anew. */
+  page(page: Page): void {
+    this.#bridge.page(page);
+  }
+
+  /** Tells the host whether something is there that its person has not seen. */
+  unread(unread: boolean): void {
+    this.#bridge.unread(unread);
   }
 
   /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
@@ -195,7 +210,7 @@ export class Kernel {
           asked?.reject(new Refused(data.refusal));
           const stream = this.#streams.get(id);
           this.#streams.delete(id);
-          stream?.on.end(data.refusal.reason);
+          stream?.on.end(data.refusal.reason, data.refusal.message);
         } else asked?.resolve(data.ok);
         return;
       }

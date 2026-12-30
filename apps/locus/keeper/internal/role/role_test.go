@@ -27,9 +27,16 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 )
+
+// overHTTP serves handler in the clear, as no role is served, for what a role does
+// whatever its service.
+func overHTTP(handler http.Handler, log *Log) serving {
+	return func(ln net.Listener) error { return server(handler, log).Serve(listener.Accepting(ln)) }
+}
 
 // helperEnv names the service a re-run of this test binary boots as the
 // runtime role (TestMain): its environment is otherwise the role's own.
@@ -496,12 +503,12 @@ func TestAHandlersPanicFailsItsRequestAlone(t *testing.T) {
 	}
 	var logged syncBuffer
 	go func() {
-		_ = Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = overHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/fails" {
 				panic("a handler failed")
 			}
 			w.WriteHeader(http.StatusNoContent)
-		}), NewLog(&logged, "info", "json"))
+		}), NewLog(&logged, "info", "json"))(ln)
 	}()
 	defer ln.Close()
 	base := "http://" + ln.Addr().String()
@@ -685,5 +692,28 @@ func TestARoleOfNoNameItServesIsRefusedItsUsage(t *testing.T) {
 		if code := Main(args); code != ExitUsage || ExitUsage != 64 {
 			t.Errorf("cyfr-locus role %q ended %d", args, code)
 		}
+	}
+}
+
+// Whatever a stranger words itself in what it is not taken for, it is told once an hour,
+// and a home that is refused meanwhile is told of still.
+func TestAStrangersWordsLeaveRoomForARefusal(t *testing.T) {
+	var out bytes.Buffer
+	lines := &errorLines{log: NewLog(&out, "warning", "text"), untaken: map[string]time.Time{}}
+	says := func(why string) {
+		_, _ = fmt.Fprintf(lines, "http: TLS handshake error from 172.18.0.9:4711: %s\n", why)
+	}
+	for i := range 300 {
+		says(fmt.Sprintf("tls: client requested unsupported application protocols ([%q])", fmt.Sprint("p: ", i)))
+		says(fmt.Sprintf("tls: client offered only unsupported versions: [%x]", i))
+		says(fmt.Sprintf("tls: oversized record received with length %d", 20_000+i))
+		says(fmt.Sprintf("tls: received record with version %x when expecting version %x", i, 0x303))
+		says(fmt.Sprintf("remote error: tls: alert(%d)", i))
+	}
+	says("remote error: tls: bad certificate")
+	says("remote error: tls: expired certificate")
+	if told := strings.Count(out.String(), "a connection was not taken"); told != 7 ||
+		!strings.Contains(out.String(), "bad certificate") || !strings.Contains(out.String(), "expired certificate") {
+		t.Fatalf("%d were told:\n%s", told, out.String())
 	}
 }

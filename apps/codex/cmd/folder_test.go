@@ -121,7 +121,7 @@ type refusedLine struct {
 // A command line a command refuses, or a machine it cannot run on, is refused
 // before CYFR's folder is looked for: a wrong word, an option of another
 // kind, two flags that exclude each other, a bare cyfr access with no terminal to
-// ask at, a missing word, a machine whose screen cannot show CYFR.
+// ask at, a missing word.
 func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	dirs := openedDirs(t)
 	absent := filepath.Join(t.TempDir(), "absent")
@@ -133,8 +133,6 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 		{[]string{"access", "browser", "domain", "--tailscale-auth-key-file", "key"}, "`--tailscale-auth-key-file` is for joining a tailnet, and this command chooses `domain`"},
 		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show or rotate; "sideways" is none of them`},
 		{[]string{"restore", "one", "two"}, "accepts at most 1 arg(s), received 2"},
-		{[]string{"access", "screen", "on"}, "`cyfr access screen on` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
-		{[]string{"access", "screen", "sideways"}, `cyfr access screen takes on or off; "sideways" is neither`},
 	}, refusedLines...) {
 		err := runCommandLine(t, c.args...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -146,10 +144,8 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	for _, c := range []refusedLine{
 		{[]string{"access", "browser"}, "cyfr access browser takes none, tailnet, domain or proxy"},
 		{[]string{"access", "link"}, "cyfr access link takes on, off, show or rotate"},
-		{[]string{"access", "screen"}, "cyfr access screen takes on or off"},
 		{[]string{"access", "browser", "none", "tailnet"}, `cyfr access browser takes none, tailnet, domain or proxy; "none tailnet" is more than one word`},
 		{[]string{"access", "link", "show", "rotate"}, `cyfr access link takes on, off, show or rotate; "show rotate" is more than one word`},
-		{[]string{"access", "screen", "on", "off"}, `cyfr access screen takes on or off; "on off" is more than one word`},
 	} {
 		if err := runCommandLine(t, c.args...); err == nil || err.Error() != c.want {
 			t.Errorf("%s answered %v, want %q", strings.Join(c.args, " "), err, c.want)

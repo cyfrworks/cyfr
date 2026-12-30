@@ -235,8 +235,9 @@ impl From<&ChannelPairArgs> for Through {
 }
 
 /// Why a credential that may be sent to `held` carries no chat of `platform`,
-/// whose bridge has it go as `need` says. It names what is lacking: its person
-/// typed where it may go, and types it again.
+/// whose bridge has it go as `need` says: it goes elsewhere, or elsewhere in
+/// a request. It names all it needs, and of the hosts what is lacking: its
+/// person typed where it may go, and types it again.
 fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusal {
     let (token, reason) = match need.with {
         Credential::Bot => ("bot's token", "bot_destination_mismatch"),
@@ -263,9 +264,10 @@ fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusa
         .first()
         .map_or_else(|| "any path".to_owned(), |path| format!("the path {path}"));
     let message = format!(
-        "{} needs the {token} sent by {} to {} at {below}, and this credential may not go there. \
-         Where a credential may go is never widened: add the token again, with that allowed.",
+        "{} needs the {token} sent as {} by {} to {} at {below}, and this credential may not go so. \
+         Where a credential may go is never widened: replace the token, with that allowed.",
         platform.name(),
+        need.placement,
         methods.join(" and "),
         hosts.join(" and "),
     );
@@ -298,7 +300,8 @@ impl Through {
     /// Fails unless its platform is one of `chats` and it names just what
     /// that takes, each a live credential of `athanor`'s own vault, of the
     /// kind it is used as, and one that may go everywhere the platform's
-    /// bridge sends it. What a platform signs with goes nowhere.
+    /// bridge sends it and goes where in a request the platform reads it.
+    /// What a platform signs with goes nowhere.
     pub(crate) fn is_theirs(
         &self,
         chats: &Chats,
@@ -334,13 +337,62 @@ impl Through {
                 continue;
             };
             let found = credential(rows, athanor, entry, kind)?.ok_or(none)?;
-            let mut needs = needs.iter().filter(|need| Some(need.with) == goes);
-            if let Some(need) = needs.find(|need| !need.to.is_within(&found.destination)) {
+            if let Some(need) = goes.and_then(|with| unmet(needs, with, &found)) {
                 return Err(goes_elsewhere(self.platform, need, &found.destination));
             }
         }
         Ok(())
     }
+}
+
+/// The first of `needs` of a token `with` that `token` does not meet: it may
+/// not go everywhere the bridge sends it, or goes elsewhere in a request than
+/// the platform reads it.
+fn unmet<'n>(needs: &'n [Need], with: Credential, token: &EntryRow) -> Option<&'n Need> {
+    let goes_so = |need: &Need| {
+        token.placement.as_ref() == Some(&need.placement) && need.to.is_within(&token.destination)
+    };
+    let mut needs = needs.iter().filter(|need| need.with == with);
+    needs.find(|need| !goes_so(need))
+}
+
+/// The token `with` that `athanor`'s chat `bridged` goes by, if it is one its
+/// bridge can use as it is now. Its person may have stored another in its
+/// place since they paired the chat.
+pub(crate) fn token_carried(
+    chats: &Chats,
+    rows: &Rows<'_, '_>,
+    (athanor, bridged): (AthanorId, &Bridged),
+    with: Credential,
+) -> Result<Option<EntryRow>, Refusal> {
+    let named = match with {
+        Credential::Bot => Some(bridged.bot),
+        Credential::Opener => bridged.opener,
+    };
+    let (Some(needs), Some(named)) = (chats.get(&bridged.platform), named) else {
+        return Ok(None);
+    };
+    let token = credential(rows, athanor, named, CredentialKind::Chat)?;
+    Ok(token.filter(|token| unmet(needs, with, token).is_none()))
+}
+
+/// Whether `channel` has every token it goes by. One that is no bridge's goes
+/// by none.
+pub(crate) fn has_its_tokens(
+    chats: &Chats,
+    rows: &Rows<'_, '_>,
+    channel: &ChannelRow,
+) -> Result<bool, Refusal> {
+    let Some(bridged) = channel.bridged() else {
+        return Ok(true);
+    };
+    let opener = bridged.opener.map(|_| Credential::Opener);
+    for with in [Some(Credential::Bot), opener].into_iter().flatten() {
+        if token_carried(chats, rows, (channel.athanor, bridged), with)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The credential `entry` of `athanor`'s own vault, if it is in use and of
@@ -713,14 +765,14 @@ impl Channels {
     pub async fn token(&self, token: &Secret<String>, ingress: Ingress) -> Result<Caller, Refusal> {
         let given = known_by(token);
         let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Token));
-        let found = self.core.store.read(move |tx| {
-            let rows = core.rows(tx);
-            core.judge.may(&rows, &tried, tx.now())?;
-            core.judge.token(&rows, &given).map_err(alike)
-        });
+        core.may(&tried)?;
+        let found = self
+            .core
+            .store
+            .read(move |tx| core.judge.token(&core.rows(tx), &given).map_err(alike));
         let (standing, person) = match found.await {
             Err(why) if why.class == Class::Unauthenticated => {
-                self.core.count(vec![tried]).await?;
+                self.core.count(&[tried])?;
                 return Err(why);
             }
             found => found?,
@@ -783,10 +835,9 @@ impl Channels {
     ) -> Result<(), Refusal> {
         let given = Digest::of(token.expose_secret().as_bytes());
         let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Token));
+        core.may(&tried)?;
         let found = self.core.store.read(move |tx| {
-            let (rows, now) = (core.rows(tx), tx.now());
-            core.judge.may(&rows, &tried, now)?;
-            let carried = match carried(&rows, channel, now.0) {
+            let carried = match carried(&core.rows(tx), channel, tx.now().0) {
                 // Whose account cannot be read is nobody's to know.
                 Err(why) if why.class == Class::Unavailable => return Err(NOT_ASKED_SO),
                 carried => carried?,
@@ -798,11 +849,31 @@ impl Channels {
         });
         match found.await {
             Err(why) if why.class == Class::Unauthenticated => {
-                self.core.count(vec![tried]).await?;
+                self.core.count(&[tried])?;
                 Err(why)
             }
             found => found,
         }
+    }
+
+    /// Those of `channels` that ended for good. One that is paused may be given
+    /// back.
+    pub async fn ended(&self, channels: Vec<StandingId>) -> Result<Vec<StandingId>, Refusal> {
+        let core = self.core.clone();
+        let over = self.core.store.read(move |tx| {
+            let (rows, mut over) = (core.rows(tx), Vec::new());
+            for channel in channels {
+                let is_over = match rows.channel(channel)? {
+                    Some(row) => ended(&rows, &row)?,
+                    None => true,
+                };
+                if is_over {
+                    over.push(channel);
+                }
+            }
+            Ok(over)
+        });
+        over.await
     }
 
     /// Every channel a bridge should be carrying now, paired or waiting for
@@ -881,13 +952,13 @@ impl Channels {
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
             only_a_code(&rows, posted, &written, now)?;
             let tried = Tried::code(&written);
-            if let Err(why) = core.judge.may(&rows, &tried, tx.now()) {
+            if let Err(why) = core.may(&tried) {
                 return Ok(Err(why));
             }
             // Whether or not a code waits, whoever guesses is counted.
             let pairs_nothing = |known: bool| {
                 if !known {
-                    core.judge.counts(&rows, &tried, tx.now())?;
+                    core.count(&[tried])?;
                 }
                 Ok(Err(NOT_PAIRED))
             };

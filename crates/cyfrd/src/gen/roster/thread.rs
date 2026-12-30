@@ -40,12 +40,32 @@ pub(super) mod thread {
             });
         table
             .operation::<
+                ::aqua::ops::ThreadSeen,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.seen(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::aqua::ops::ThreadStop,
             >({
                 let owner = owner.clone();
                 move |call| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.stop(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::aqua::ops::ThreadUnread,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.unread(call).await })
                 }
             });
         table
@@ -62,6 +82,16 @@ pub(super) mod thread {
             let owner = owner.clone();
             table
                 .stream::<
+                    ::aqua::ops::ThreadChanges,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.changes(grant, after).await })
+                });
+        }
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
                     ::aqua::ops::ThreadEvents,
                 >(move |grant, after| {
                     let owner = owner.clone();
@@ -73,8 +103,11 @@ pub(super) mod thread {
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::aqua::ops::ThreadCreate>().await;
         held.operation::<::aqua::ops::ThreadList>().await;
+        held.operation::<::aqua::ops::ThreadSeen>().await;
         held.operation::<::aqua::ops::ThreadStop>().await;
+        held.operation::<::aqua::ops::ThreadUnread>().await;
         held.operation::<::aqua::ops::ThreadUpdate>().await;
+        held.stream::<::aqua::ops::ThreadChanges>().await;
         held.stream::<::aqua::ops::ThreadEvents>().await;
     }
 }

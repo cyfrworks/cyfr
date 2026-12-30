@@ -122,12 +122,12 @@ func (r *poolRole) quiet(t *testing.T) {
 // before: a measure is answered in order behind them.
 func (r *poolRole) sync(t *testing.T) {
 	t.Helper()
-	r.write(t, `{"v":17,"type":"measure","id":"sync","place":"none"}`)
+	r.write(t, `{"v":21,"type":"measure","id":"sync","place":"none"}`)
 	r.expect(t, protocol.NewError("sync", "", protocol.CodeUnmeasured))
 }
 
 func placeLine(id, kind, athanor, subject string) string {
-	m := map[string]any{"v": 17, "type": "place", "id": id, "kind": kind}
+	m := map[string]any{"v": protocol.Version, "type": "place", "id": id, "kind": kind}
 	if athanor != "" {
 		m["athanor"] = athanor
 	}
@@ -155,11 +155,11 @@ func sessionPlaced(id string) protocol.Placed {
 func TestARolePlacesOnlyItsOwnKinds(t *testing.T) {
 	_, runtime, backends, _ := poolKeeper(t, 4096*mibs)
 	runtime.write(t, placeLine("b", "build", "", ""), placeLine("p", "program", "ath_a", ""), placeLine("w", "warm", "", ""),
-		`{"v":17,"type":"assign","id":"as","place":"w","kind":"terminal","athanor":"ath_a"}`)
+		`{"v":21,"type":"assign","id":"as","place":"w","kind":"terminal","athanor":"ath_a"}`)
 	runtime.expect(t, protocol.NewError("b", "", protocol.CodeBadRequest), protocol.NewError("p", "", protocol.CodeBadRequest),
 		runnerPlaced("w", 4096*mibs), protocol.NewError("as", "", protocol.CodeBadRequest))
 	backends.write(t, placeLine("w", "warm", "", ""), placeLine("r", "run", "ath_a", ""), placeLine("p", "program", "ath_a", ""),
-		`{"v":17,"type":"assign","id":"as","place":"p","kind":"run","athanor":"ath_a"}`)
+		`{"v":21,"type":"assign","id":"as","place":"p","kind":"run","athanor":"ath_a"}`)
 	backends.expect(t, protocol.NewError("w", "", protocol.CodeBadRequest), protocol.NewError("r", "", protocol.CodeBadRequest),
 		protocol.NewPlaced("p", admission.LimitsOf(protocol.KindProgram, 4096*mibs, admission.Processors[admission.Runner]).MemoryBytes),
 		protocol.NewError("as", "", protocol.CodeBadRequest))
@@ -170,13 +170,14 @@ func TestARolePlacesOnlyItsOwnKinds(t *testing.T) {
 // its turn and the dropped one is never answered.
 func TestAWaitingPlaceIsNeitherSpawnedNorKeptPastItsDrop(t *testing.T) {
 	s, _, backends, _ := poolKeeper(t, waitingWork)
-	// 1,036 for work beside F: two sessions hold 768, a third waits.
+	// 1,036 for work beside F: two sessions and their relays hold 780, a third
+	// waits.
 	backends.write(t, placeLine("p1", "program", "ath_a", ""), placeLine("p2", "program", "ath_a", ""),
 		placeLine("p3", "program", "ath_a", ""), placeLine("p4", "program", "ath_b", ""))
 	backends.expect(t, sessionPlaced("p1"), sessionPlaced("p2"))
-	backends.write(t, `{"v":17,"type":"spawn","id":"s3","place":"p3","pool":"backends","argv":["true"],"attach":{"path":"/run/a.sock","token":"`+testToken+`"}}`)
+	backends.write(t, `{"v":21,"type":"spawn","id":"s3","place":"p3","pool":"backends","argv":["true"],"attach":{"path":"/run/a.sock","token":"`+testToken+`"}}`)
 	backends.expect(t, protocol.NewError("s3", "", protocol.CodeBadRequest))
-	backends.write(t, `{"v":17,"type":"drop","place":"p3"}`, `{"v":17,"type":"drop","place":"p1"}`)
+	backends.write(t, `{"v":21,"type":"drop","place":"p3"}`, `{"v":21,"type":"drop","place":"p1"}`)
 	backends.expect(t, sessionPlaced("p4"))
 	backends.sync(t)
 	s.mu.Lock()
@@ -194,14 +195,14 @@ func TestAWaitingPlaceIsNeitherSpawnedNorKeptPastItsDrop(t *testing.T) {
 func TestAStartAsksIdleRunnersToGiveWayAndIsAdmittedAfter(t *testing.T) {
 	runner, session := admission.Allowance(admission.Runner), admission.Allowance(admission.Session)
 	short := runner - 4*mibs
-	work := admission.FloorBytes + 2*runner + 2*session - short
+	work := admission.FloorBytes + 2*runner + 2*session + 4*admission.RelayBytes - short
 	s, runtime, backends, clock := poolKeeper(t, work)
 	runtime.write(t, placeLine("floor", "warm", "", ""), placeLine("k1", "warm", "", ""), placeLine("k2", "warm", "", ""))
 	runtime.expect(t, runnerPlaced("floor", work), runnerPlaced("k1", work), runnerPlaced("k2", work))
-	runtime.write(t, `{"v":17,"type":"assign","id":"a1","place":"k1","kind":"warm","athanor":"ath_a"}`,
-		`{"v":17,"type":"assign","id":"a2","place":"k2","kind":"warm","athanor":"ath_b"}`)
+	runtime.write(t, `{"v":21,"type":"assign","id":"a1","place":"k1","kind":"warm","athanor":"ath_a"}`,
+		`{"v":21,"type":"assign","id":"a2","place":"k2","kind":"warm","athanor":"ath_b"}`)
 	runtime.expect(t, protocol.NewAssigned("a1"), protocol.NewAssigned("a2"))
-	// Beside F, two kept runners at their allowance: a session's fits, a
+	// Beside F, two kept runners at their allowance, each with its relay: a session's fits, a
 	// second's is 4 MiB less than a runner's allowance short, which the
 	// older kept runner covers.
 	backends.write(t, placeLine("p1", "program", "ath_c", ""), placeLine("p2", "program", "ath_c", ""))
@@ -226,11 +227,11 @@ func TestAStartAsksIdleRunnersToGiveWayAndIsAdmittedAfter(t *testing.T) {
 // athanor's name and no other role's subject reaches it.
 func TestARefusalForRoomSaysWhatHoldsAndNothingOfOthers(t *testing.T) {
 	runner, session := admission.Allowance(admission.Runner), admission.Allowance(admission.Session)
-	work := admission.FloorBytes + runner + 2*session + 204*mibs
+	work := admission.FloorBytes + runner + 2*session + 3*admission.RelayBytes + 204*mibs
 	s, runtime, backends, clock := poolKeeper(t, work)
 	runtime.write(t, placeLine("floor", "warm", "", ""), placeLine("r1", "warm", "", ""))
 	runtime.expect(t, runnerPlaced("floor", work), runnerPlaced("r1", work))
-	runtime.write(t, `{"v":17,"type":"assign","id":"a1","place":"r1","kind":"run","athanor":"ath_mine","subject":"cmp_secret"}`)
+	runtime.write(t, `{"v":21,"type":"assign","id":"a1","place":"r1","kind":"run","athanor":"ath_mine","subject":"cmp_secret"}`)
 	runtime.expect(t, protocol.NewAssigned("a1"))
 	backends.write(t, placeLine("mine", "program", "ath_mine", "mcp_mine"), placeLine("theirs", "program", "ath_theirs", "mcp_theirs"),
 		placeLine("next", "program", "ath_mine", "mcp_next"))
@@ -242,12 +243,31 @@ func TestARefusalForRoomSaysWhatHoldsAndNothingOfOthers(t *testing.T) {
 	backends.quiet(t)
 	clock.advance(time.Second)
 	s.admitTick()
-	// Beside F the run's allowance and two sessions' leave 204 MiB of 384.
-	backends.expect(t, protocol.NewNoMemory("next", protocol.Held{Need: session, Free: 204 * mibs,
+	// Beside F the run's allowance and two sessions', each with its relay, leave
+	// 204 MiB of the 390 a session's start needs with its own. What is the
+	// athanor's own has no relay in it.
+	backends.expect(t, protocol.NewNoMemory("next", protocol.Held{Need: session + admission.RelayBytes, Free: 204 * mibs,
 		Mine:   []protocol.Holding{{Kind: protocol.KindRun, Bytes: runner}, {Kind: protocol.KindProgram, Subject: "mcp_mine", Bytes: session}},
-		Others: session}))
+		Others: session + admission.RelayBytes}))
 	backends.write(t, placeLine("next", "program", "ath_mine", "mcp_next"))
 	backends.sync(t)
+}
+
+// In a person's own machine's pool, which is what that person may hold, their
+// sessions' relays take nothing: two sessions fill it to the byte.
+func TestAPersonsOwnPoolIsChargedForNoRelay(t *testing.T) {
+	work := 2 * admission.Allowance(admission.Session)
+	s, _, backends, _ := poolKeeper(t, work)
+	s.mu.Lock()
+	s.cfg.Memory = work
+	s.begin(admission.Sizes{Budget: work, Work: work}, false, nil)
+	s.mu.Unlock()
+	placed := protocol.NewPlaced("p1", work-aloneSpare)
+	backends.write(t, placeLine("p1", "program", "ath_a", ""), placeLine("p2", "program", "ath_a", ""))
+	backends.expect(t, placed, protocol.NewPlaced("p2", placed.MemoryBytes))
+	if got := backends.report(t, 0).Report.Used; got != work {
+		t.Fatalf("two sessions that hold %d are charged %d", work, got)
+	}
 }
 
 // One role that stops reading its channel holds no other role's place and

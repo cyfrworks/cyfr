@@ -35,7 +35,7 @@ const fn uncapped() -> Caps {
 }
 
 impl Settings {
-    pub(crate) fn of(rows: &Rows<'_, '_>) -> Result<Self, Refusal> {
+    pub(crate) fn of(rows: &Rows<'_, '_>) -> Result<Self, StoreError> {
         let Some(row) = rows.settings()? else {
             return Ok(Self {
                 caps: uncapped(),

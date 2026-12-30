@@ -53,6 +53,7 @@ pub mod note {
             recorded: true,
             resource: None,
             labels: &[("body", "Note")],
+            as_written: &[],
             summary: "Keep a note, for you and your Aqua to come back to.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"body\":{\"description\":\"Note\",\"maxLength\":8192,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"body\"],\"type\":\"object\"}",
@@ -62,6 +63,10 @@ pub mod note {
         };
         type Args = NoteAddArgs;
         type Answer = NoteAddAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -131,6 +136,7 @@ pub mod note {
             recorded: false,
             resource: None,
             labels: &[("before", "Before")],
+            as_written: &[],
             summary: "Your notes, the newest first.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":16,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
@@ -198,6 +204,7 @@ pub mod note {
                 kind: "note",
             }),
             labels: &[("note", "Note")],
+            as_written: &[],
             summary: "Throw a note away.",
             args_schema: None,
             title: "Throw this note away",
@@ -205,6 +212,15 @@ pub mod note {
         };
         type Args = NoteRemoveArgs;
         type Answer = NoteRemoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NoteRemoveAnswer::Absent { .. } => ::prima::op::CameTo::Nothing,
+                    NoteRemoveAnswer::Removed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

@@ -6,9 +6,10 @@ use prima::task::BoxFuture;
 use sanctum::{Admitted, Repeat};
 
 use crate::ops::{
-    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateAnswer,
-    ToolserverDelete, ToolserverDeleteAnswer, ToolserverHandlers, ToolserverList,
-    ToolserverListAnswer, ToolserverUpdate, ToolserverUpdateAnswer,
+    ToolserverCall, ToolserverCallAnswer, ToolserverCheck, ToolserverCheckAnswer, ToolserverCreate,
+    ToolserverCreateAnswer, ToolserverDelete, ToolserverDeleteAnswer, ToolserverHandlers,
+    ToolserverInspect, ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer,
+    ToolserverUpdate, ToolserverUpdateAnswer,
 };
 use crate::{Opus, ToolServers};
 
@@ -27,6 +28,13 @@ impl ToolserverHandlers for Opus {
     ) -> BoxFuture<'_, Result<ToolserverCallAnswer, Refusal>> {
         drop(call);
         Box::pin(async { Err(Repeat::<ToolserverCall>::unanswerable()) })
+    }
+
+    fn check(
+        &self,
+        call: Admitted<ToolserverCheck>,
+    ) -> BoxFuture<'_, Result<ToolserverCheckAnswer, Refusal>> {
+        Box::pin(async move { self.tool_servers().check(call).await })
     }
 
     fn create(
@@ -57,6 +65,16 @@ impl ToolserverHandlers for Opus {
             let server = self.tool_servers().delete(call).await?;
             Ok(ToolserverDeleteAnswer::Deleted { server })
         })
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<ToolserverInspect>,
+    ) -> BoxFuture<'_, Result<ToolserverInspectAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            ToolServers::inspected(&rows, &call)
+        }))
     }
 
     fn list(

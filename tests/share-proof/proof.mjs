@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 
 import { MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs.mjs";
+import { endsInTime } from "../lib/home.mjs";
 import { Cell } from "../release-boot/fixture.mjs";
 
 const [folder, asked] = process.argv.slice(2);
@@ -38,7 +39,9 @@ async function forgets({ session }) {
   assert.equal(more.length, 0);
   await session.call("system.forget", { answer });
 }
+/** What a run is told once the credential its card named is not its person's to use any more, and what one is told whose person has none that fits. */
 const NONE = "No credential here fits this request.";
+const NEEDS = `${NONE} It needs one that is sent as authorization: Bearer {}. Add one under Credentials in Settings, or replace yours there.`;
 /** What a run is told of a use past a cap, which is nobody's no. The reagent passes on what was said and not of what kind it is. */
 const USED_UP = "This was used as often as its owner allows in a day.";
 /** One use more of `runner`'s, and again, is refused for the cap, asks nobody, sends nothing and counts nothing. */
@@ -57,7 +60,7 @@ try {
   runners.push(ana);
   const theirs = await cell.accountOf("bea");
   await assert.rejects(cell.signsIn("bea"), /not_admitted/);
-  await admin.call("door.allow", { account: theirs.identifier });
+  await admin.call("door.allow", { account: theirs.identifier, seen: 0 });
   const bea = await Runner.of(await cell.signsIn("bea"));
   runners.push(bea);
   const [adminId, anaId, beaId] = await Promise.all([admin, ana.session, bea.session].map(personOf));
@@ -135,11 +138,11 @@ try {
   // What she always allowed ended with the share it was of.
   await ana.runs("allow_always");
   assert.deepEqual(called(), ["other"]);
-  assert.equal((await bea.runs()).why, NONE);
+  assert.equal((await bea.runs()).why, NEEDS);
   assert.equal(await refusedFor(() => admin.call("share.audience", { share: narrow, audience: { person: beaId } })), "confirmation_required");
   await admin.confirmed("share.audience", { share: narrow, audience: { person: beaId } });
   assert.deepEqual([await offers(ana), await offers(bea)], [[], [narrow]]);
-  assert.equal((await ana.runs()).why, NONE);
+  assert.equal((await ana.runs()).why, NEEDS);
   await bea.runs("allow_always");
   assert.deepEqual(called(), ["other"]);
   step("audience: shared with those of a thread it is theirs alone, and moved to one person it is out of everyone else's reach, whatever they always allowed");
@@ -150,7 +153,7 @@ try {
   await ana.runs();
   assert.deepEqual(called(), ["other"]);
   await ana.session.call("shared_thread.remove", { thread, person: anaId });
-  assert.deepEqual([await offers(ana), (await ana.runs()).why, called()], [[], NONE, []]);
+  assert.deepEqual([await offers(ana), (await ana.runs()).why, called()], [[], NEEDS, []]);
   step("seat: whoever leaves the thread it is shared with uses it no more");
 
   // revoked, while a card that names it waits
@@ -164,15 +167,31 @@ try {
   assert.deepEqual([(await ana.ends(waits.run)).why, called()], [NONE, []]);
   step("revoked: ended by its owner while somebody is being asked, it is not sent though they say yes");
 
+  // owner
+  await admin.call("shared_thread.add", { thread, person: anaId });
+  const { share: lent } = (await admin.confirmed("share.create", { subject: second, audience: { thread } })).shared;
+  await ana.runs("allow_always");
+  assert.deepEqual([await offers(ana), called()], [[lent], ["other"]]);
+  await ana.session.call("shared_thread.remove", { thread, person: adminId });
+  await ana.session.call("shared_thread.add", { thread, person: beaId });
+  const ends = async () => {
+    for (const runner of [ana, bea]) assert.deepEqual([await offers(runner), (await runner.runs()).why, called()], [[], NEEDS, []]);
+    assert.equal((await shares(admin)).yours.find((one) => one.share === lent).state, "revoked");
+  };
+  await ends();
+  await ana.session.call("shared_thread.add", { thread, person: adminId });
+  await ends();
+  step("owner: whoever is taken out of a thread shares nothing with those who sit there, then or once they are back");
+
   // denied
   const { share: last } = (await admin.confirmed("share.create", { subject: second, audience: everyone })).shared;
   const waiting = await bea.begins();
   assert.ok(waiting.card, "it asked nobody");
   const account = theirs.identifier;
   assert.equal((await admin.call("door.deny", { account })).denied.person, beaId);
-  assert.equal((await bea.sync.over).revoked !== undefined, true);
+  assert.deepEqual(await endsInTime(bea.sync.over), { revoked: "ended", code: 1000, why: undefined });
   await assert.rejects(bea.session.call("share.list", {}), /not_signed_in/);
-  await assert.rejects(cell.signsIn("bea"), /not_admitted/);
+  await assert.rejects(cell.signsIn("bea"), /removed/);
   assert.deepEqual([called(), await uses(last)], [[], []]);
   step("denied: whoever is let in no more is signed out at once, and a run of theirs that waited for the key sends nothing");
 

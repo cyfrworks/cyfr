@@ -8,6 +8,7 @@ use std::net::IpAddr;
 
 use prima::chat::{Base, Credential, Need};
 use prima::dest::{HostPattern, Method};
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::ops::ChannelUpdate;
 use sanctum::{Channels, Chats, Client, MacScheme, Posted, PresentedMac, VaultEntry};
@@ -55,10 +56,20 @@ fn going_to(host: &str, method: &str, path: &str) -> Value {
     })
 }
 
-/// A token to connect with that may be sent to `destination`.
-fn opener(entry: &str, destination: Value) -> VaultEntry {
+/// Where in a request `platform` reads a token.
+fn read_at(platform: Platform) -> Placement {
+    Placement::declared(match platform {
+        Platform::Telegram => "/bot{}",
+        Platform::Discord => "socket /d/token + authorization: Bot {}",
+        Platform::Slack | Platform::WhatsApp => "authorization: Bearer {}",
+    })
+}
+
+/// A token of `platform`'s that may be sent to `destination`.
+fn token_of(platform: Platform, entry: &str, destination: Value) -> VaultEntry {
     VaultEntry {
         destination: serde_json::from_value(destination).unwrap(),
+        placement: Some(read_at(platform)),
         ..lendable(entry, entry, 1)
     }
 }
@@ -75,7 +86,11 @@ impl Home {
             let sealed = if entry == OPENER {
                 VaultEntry {
                     name: name.to_owned(),
-                    ..opener(entry, going_to("slack.com", "POST", "/api"))
+                    ..token_of(
+                        Platform::Slack,
+                        entry,
+                        going_to("slack.com", "POST", "/api"),
+                    )
                 }
             } else {
                 lendable(name, entry, 1)
@@ -242,7 +257,6 @@ async fn a_credential_beside_the_bot_is_live_its_persons_own_and_of_its_kind() {
 /// Where each platform's bridge sends a chat's tokens, as the bridges say it.
 fn chats() -> Chats {
     let base = |at: &str| Base::parse(format!("https://{at}/")).unwrap();
-    let need = |with, to| Need { with, to };
     let post = |at: &str, path: Option<&str>| base(at).takes(Method::Post, path);
     let mut gateway = base("gateway.discord.gg").takes(Method::Get, Some(""));
     let below = HostPattern::parse("*.discord.gg").unwrap();
@@ -254,21 +268,27 @@ fn chats() -> Chats {
     [
         (
             Platform::Telegram,
-            vec![need(bot, post("api.telegram.org", None))],
+            vec![(bot, post("api.telegram.org", None))],
         ),
         (
             Platform::Slack,
             vec![
-                need(bot, slack("api/chat.postMessage")),
-                need(opener, slack("api/apps.connections.open")),
+                (bot, slack("api/chat.postMessage")),
+                (opener, slack("api/apps.connections.open")),
             ],
         ),
-        (
-            Platform::Discord,
-            vec![need(bot, discord), need(bot, gateway)],
-        ),
-        (Platform::WhatsApp, vec![need(bot, whatsapp)]),
+        (Platform::Discord, vec![(bot, discord), (bot, gateway)]),
+        (Platform::WhatsApp, vec![(bot, whatsapp)]),
     ]
+    .map(|(platform, needs)| {
+        let placement = read_at(platform);
+        let needs = needs.into_iter().map(|(with, to)| Need {
+            with,
+            to,
+            placement: placement.clone(),
+        });
+        (platform, needs.collect())
+    })
     .into()
 }
 
@@ -440,7 +460,8 @@ impl Home {
                 sent_to(&["nowhere.example"], &["GET"], &[]),
             ),
         ] {
-            testing::store(&self.sanctum, person_of(&me), kind, opener(entry, to)).await;
+            let kept = token_of(platform, entry, to);
+            testing::store(&self.sanctum, person_of(&me), kind, kept).await;
         }
         me
     }
@@ -473,7 +494,7 @@ async fn a_chat_is_paired_by_a_credential_that_may_go_where_its_bridge_sends_it(
         let home = home_that_carries(chats());
         let me = home.bound_for(platform).await;
         let entry = EntryId::mint(1, [77; 10]).to_string();
-        let kept = opener(&entry, to);
+        let kept = token_of(platform, &entry, to);
         testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
         let mut args = pairing(platform);
         args["bot"] = entry.into();
@@ -490,7 +511,7 @@ async fn a_chat_is_paired_by_a_credential_that_may_go_where_its_bridge_sends_it(
         let home = home_that_carries(chats());
         let me = home.bound_for(platform).await;
         let entry = EntryId::mint(1, [u8::try_from(nth).unwrap(); 10]).to_string();
-        let kept = opener(&entry, to.clone());
+        let kept = token_of(platform, &entry, to.clone());
         testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
         let mut args = pairing(platform);
         args[named] = entry.into();
@@ -511,12 +532,48 @@ async fn a_chat_is_paired_by_a_credential_that_may_go_where_its_bridge_sends_it(
         let told = &*refusal.message;
         assert!(told.starts_with(&begins), "{told}");
         assert!(
-            told.ends_with("add the token again, with that allowed."),
+            told.ends_with("replace the token, with that allowed."),
             "{told}"
         );
         for part in says {
             assert!(told.contains(part), "{to}: {told}");
         }
+        assert!(home.waiting(&me).await.is_empty());
+        assert_eq!(home.carried().await, []);
+    }
+}
+
+/// Whoever pairs a chat with a token that goes elsewhere in a request than
+/// its platform reads it is told where that is, and signs for nothing. The
+/// token would be there for somebody else to read.
+#[tokio::test]
+async fn a_chat_is_paired_by_no_token_that_goes_elsewhere_in_a_request() {
+    for (platform, named, other) in [
+        (Platform::Telegram, "bot", "authorization: Bearer {}"),
+        (Platform::Discord, "bot", "authorization: Bearer {}"),
+        (Platform::Slack, "bot", "x-slack-user: {}"),
+        (Platform::Slack, "opened_with", "?token={}"),
+        (Platform::WhatsApp, "bot", "/bot{}"),
+    ] {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let [bot, open] = bound(platform);
+        let entry = EntryId::mint(1, [77; 10]).to_string();
+        let to = if named == "bot" { bot } else { open };
+        let kept = VaultEntry {
+            placement: Some(Placement::declared(other)),
+            ..token_of(platform, &entry, to)
+        };
+        testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
+        let mut args = pairing(platform);
+        args[named] = entry.into();
+        let Err(rejected) = home.pair(&me, raw(args)).await else {
+            panic!("{platform:?} is paired by a token that goes in {other}")
+        };
+        let refusal = rejected.refusal();
+        assert_eq!(refusal.stage, Stage::Fresh);
+        let needs = format!("sent as {} by ", read_at(platform));
+        assert!(refusal.message.contains(&needs), "{}", refusal.message);
         assert!(home.waiting(&me).await.is_empty());
         assert_eq!(home.carried().await, []);
     }
@@ -620,7 +677,7 @@ async fn a_name_that_reads_like_a_credentials_id_is_shown_as_it_was_written() {
             .collect::<Vec<(String, String)>>()
     };
     let card = asked(home.creates(&me, raw(json!({ "label": BOT }))).await);
-    assert_eq!(facts(card).await, [("Chat app".to_owned(), BOT.to_owned())]);
+    assert_eq!(facts(card).await, [("Name".to_owned(), BOT.to_owned())]);
     let card = asked(home.put(&me, raw(a_key(BOT, "api_key", KEY, 1))).await);
     let shown = facts(card).await;
     for (label, says) in [("Name", BOT.to_owned()), ("On", format!("{BOT} ({KEY})"))] {
@@ -656,6 +713,76 @@ async fn a_chat_is_connected_with_its_own_opener() {
         cards.opener(slack.channel).await,
     ] {
         assert_eq!(asked.map(drop).map_err(refused), Err(ended.clone()));
+    }
+}
+
+/// Its person may store another token in the place of one a chat is paired
+/// with, and an older one says no place at all. Neither goes out by a chat
+/// whose bridge has it go elsewhere, to open it or to write in it, and the
+/// list says why that chat is silent. One that goes the same way does.
+#[tokio::test]
+async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
+    for platform in [
+        Platform::Telegram,
+        Platform::Slack,
+        Platform::Discord,
+        Platform::WhatsApp,
+    ] {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let asked = home.asks_to_pair(&me, platform).await;
+        let paired = asked.channel;
+        let code = Written {
+            platform,
+            ..written("1")
+        };
+        home.redeems_in(&code, &asked.code).await.unwrap();
+        let stands = async || {
+            let listed = answer(home.chats(&me).await)["channels"]["channels"].take();
+            (listed[0]["state"].clone(), listed[0]["reason"].clone())
+        };
+        let cards = home.sanctum.cards();
+        for (entry, is_opener) in [(BOT, false), (OPENER, true)] {
+            if is_opener && platform != Platform::Slack {
+                continue;
+            }
+            for (placement, goes) in [
+                (None, false),
+                (Some(Placement::declared("x-note: {}")), false),
+                (Some(read_at(platform)), true),
+            ] {
+                let on = format!("{platform:?} {entry} {placement:?}");
+                let entry = EntryId::parse(entry).unwrap();
+                testing::places(&home.sanctum, entry, placement).await;
+                let asked = if is_opener {
+                    cards.opener(paired).await
+                } else {
+                    cards.channel(paired).await
+                };
+                let ended = Err((Class::Forbidden, "channel_ended".to_owned()));
+                let expected = if goes { Ok(()) } else { ended };
+                assert_eq!(asked.map(drop).map_err(refused), expected, "{on}");
+                let silent = if goes {
+                    Value::Null
+                } else {
+                    json!("token_unfit")
+                };
+                assert_eq!(stands().await, (json!("active"), silent), "{on}");
+            }
+        }
+        // Replaced by one that fits, it is the token the chat was paired with,
+        // and the chat goes on without another pairing.
+        testing::places(&home.sanctum, EntryId::parse(BOT).unwrap(), None).await;
+        assert_eq!(stands().await.1, json!("token_unfit"));
+        let mut token = a_key("Bot", "chat", BOT, 2);
+        token["destination"] = bound(platform)[0].take();
+        token["placement"] = json!(read_at(platform).as_str());
+        home.stores(&me, token).await;
+        assert_eq!(stands().await, (json!("active"), Value::Null));
+        assert!(cards.channel(paired).await.is_ok(), "{platform:?}");
+        // One that its person ended is as silent.
+        answer(home.revoke(&me, BOT).await);
+        assert_eq!(stands().await, (json!("active"), json!("token_unfit")));
     }
 }
 

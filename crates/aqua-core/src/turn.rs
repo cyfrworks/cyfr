@@ -10,6 +10,7 @@ use prima::{
 use serde::{Deserialize, Serialize};
 
 use crate::Widening;
+use crate::brain::to_model;
 use crate::cards::CardEdit;
 use crate::parse::{Parsed, THREAD, parse};
 use crate::words::{Picture, Pointed};
@@ -163,13 +164,25 @@ pub struct TurnBudget {
 pub struct Transcript(pub Vec<Message>);
 
 impl Transcript {
-    /// The same without its oldest question and all that came of it, or none
-    /// when only one is left.
-    pub fn shorter(&self) -> Option<Self> {
-        let asks = |message: &Message| matches!(message, Message::Person { .. });
-        let mut questions = (0..).zip(&self.0).filter(|(_, message)| asks(message));
-        let (next, _) = questions.nth(1)?;
-        Some(Self(self.0[next..].to_vec()))
+    /// The first complete exchange after the leading history fragment or
+    /// oldest exchange. Everything from `history` onward is current work.
+    pub fn history_cut(&self, history: usize) -> Option<usize> {
+        let before = self.0.get(..history)?;
+        let start = |at| {
+            let context = before[..at]
+                .iter()
+                .rev()
+                .take_while(|message| matches!(message, Message::Context { .. }))
+                .count();
+            at - context
+        };
+        before
+            .iter()
+            .enumerate()
+            .filter_map(|(at, message)| message.starts_exchange().then_some(at))
+            .map(start)
+            .chain(std::iter::once(history))
+            .find(|at| *at > 0)
     }
 
     /// The picture that was looked at last, the call that did, and the place
@@ -185,6 +198,25 @@ impl Transcript {
         })
     }
 
+    /// The tool that what stands at `at` came of, by the name a brain knows
+    /// it by: that of the nearest call before it with its id. An id is one
+    /// call's alone only within one answer, and a later answer may use it again.
+    pub fn tool_at(&self, at: usize) -> String {
+        let (before, after) = self.0.split_at(at.min(self.0.len()));
+        let Some(Message::Tool { call: id, .. }) = after.first() else {
+            return String::new();
+        };
+        let mut calls = before.iter().rev().flat_map(|message| match message {
+            Message::Aqua { calls, .. } => calls.as_slice(),
+            Message::Person { .. }
+            | Message::Note { .. }
+            | Message::Context { .. }
+            | Message::Tool { .. } => &[],
+        });
+        let made = calls.find(|call| call.id == *id);
+        made.map_or_else(String::new, |call| to_model(&call.operation))
+    }
+
     /// The calls of the last answer that asked for any, each with whether
     /// what it came to is here.
     fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, bool)> {
@@ -193,9 +225,10 @@ impl Transcript {
         );
         let (asked, after) = at.map_or((&[][..], &[][..]), |at| match &self.0[at] {
             Message::Aqua { calls, .. } => (calls.as_slice(), &self.0[at + 1..]),
-            Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => {
-                (&[][..], &[][..])
-            }
+            Message::Person { .. }
+            | Message::Note { .. }
+            | Message::Context { .. }
+            | Message::Tool { .. } => (&[][..], &[][..]),
         });
         asked.iter().map(move |call| {
             let came = after
@@ -220,6 +253,10 @@ pub enum Message {
     Note {
         body: String,
     },
+    /// What the home puts beside the next trigger for the brain to read.
+    Context {
+        body: String,
+    },
     Aqua {
         body: String,
         calls: Vec<ToolCall>,
@@ -230,12 +267,19 @@ pub enum Message {
     },
 }
 
+impl Message {
+    pub fn starts_exchange(&self) -> bool {
+        matches!(self, Self::Person { .. } | Self::Note { .. })
+    }
+}
+
 /// Whose it is and never what it says.
 impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Person { id, body, .. } => write!(f, "{id} of {} bytes", body.len()),
             Self::Note { body } => write!(f, "a note of {} bytes", body.len()),
+            Self::Context { body } => write!(f, "context of {} bytes", body.len()),
             Self::Aqua { body, calls } => {
                 write!(
                     f,
@@ -288,6 +332,12 @@ pub struct TurnState {
     pub pending: Vec<PendingCall>,
     pub held: Option<HeldWrite>,
     pub budget: TurnBudget,
+    /// The transcript prefix from before the messages this turn answers.
+    #[serde(default)]
+    pub history: usize,
+    /// Whether a model request of this turn left out earlier person messages.
+    #[serde(default)]
+    pub omitted_history: bool,
     pub transcript: Transcript,
     /// What the brain has said so far of the answer it is giving.
     pub saying: Delta,
@@ -417,6 +467,8 @@ pub enum TurnEvent {
     },
     ScheduleFired(ScheduleNote),
     Stop(StopReason),
+    /// It cannot be carried on, for this, and nobody stopped it.
+    Failed(Refusal),
     Timeout(TimerId),
     /// The home opened again: every step that was committed, in order.
     Recovered(Vec<StepRecord>),
@@ -428,6 +480,7 @@ pub enum TurnEvent {
 pub struct BrainRequest {
     pub transcript: Transcript,
     pub tools: ToolList,
+    pub history: usize,
 }
 
 /// What a turn waits for.
@@ -566,7 +619,10 @@ impl TurnState {
     pub fn summary(&self) -> String {
         let made = self.transcript.0.iter().flat_map(|message| match message {
             Message::Aqua { calls, .. } => calls.as_slice(),
-            Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
+            Message::Person { .. }
+            | Message::Note { .. }
+            | Message::Context { .. }
+            | Message::Tool { .. } => &[],
         });
         let mut made: Vec<_> = made.map(|call| call.operation.as_str()).collect();
         made.sort_unstable();
@@ -602,6 +658,7 @@ impl TurnState {
         let (idle, asked) = (self.phase == Phase::Idle, self.phase == Phase::AwaitBrain);
         match event {
             TurnEvent::Stop(_) => self.end(EndReason::Stopped),
+            TurnEvent::Failed(why) => self.end(EndReason::Failed(why)),
             TurnEvent::Timeout(TimerId::Turn) => self.end(EndReason::Timeout),
             TurnEvent::Timeout(TimerId::Brain) if asked => self.end(EndReason::Timeout),
             TurnEvent::UserMessage(message) if idle => {
@@ -662,6 +719,7 @@ impl TurnState {
         Decision::CallBrain(BrainRequest {
             transcript: self.transcript.clone(),
             tools: self.offered.clone(),
+            history: self.history,
         })
     }
 
@@ -706,7 +764,7 @@ impl TurnState {
         };
         Ok(match parsed {
             Parsed::Operation => Decision::CallTool(call.clone()),
-            Parsed::Canvas { beside, mut args } => {
+            Parsed::InThread { beside, mut args } => {
                 let thread = match place(beside)? {
                     Place::Own => ThreadRef::Own(self.thread),
                     Place::Beside(thread) => ThreadRef::Shared(thread),
@@ -746,7 +804,10 @@ impl TurnState {
         // The answer that is being given is the last there is.
         let answer = self.transcript.0.iter_mut().rev().find_map(|it| match it {
             Message::Aqua { calls, .. } => Some(calls),
-            Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => None,
+            Message::Person { .. }
+            | Message::Note { .. }
+            | Message::Context { .. }
+            | Message::Tool { .. } => None,
         });
         let Some(calls) = answer else {
             return Vec::new();

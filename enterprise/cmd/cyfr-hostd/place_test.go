@@ -61,12 +61,7 @@ func identityOf(t *testing.T, root string) (id, key string) {
 // itself that nothing is left there.
 func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 	// What runs on this very machine is nobody's here.
-	machine := t.TempDir()
-	if err := errors.Join(os.WriteFile(filepath.Join(machine, "meminfo"), []byte("MemTotal: 67108864 kB\nMemAvailable: 41943040 kB\n"), 0o600),
-		os.MkdirAll(filepath.Join(machine, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(machine, "self/ns/pid")), os.Mkdir(filepath.Join(machine, "9"), 0o700)); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(procOf, machine)
+	machine(t)
 	a, k := daemons(t), daemons(t)
 	with := []string{"--locus", "10.0.0.2", "--kvm-listen", "127.0.0.1:0", "--kvm-host", "kvm-1.example"}
 	runs := must(t, k, with...)
@@ -303,15 +298,65 @@ func TestAHomeIsToldOfNoPlaceWhereThereIsNone(t *testing.T) {
 	d.ends(d.terminate)
 }
 
-// machine is what /proc says of a machine that runs nothing, which a test's nodes find.
-func machine(t *testing.T) {
+// machine is what /proc says of a machine whose Locus runs, and has no virtual machine, which a
+// test's nodes find. It is what the Locus stops by, and starts again.
+func machine(t *testing.T) (locus func(runs bool)) {
 	t.Helper()
 	at := t.TempDir()
+	keeper := filepath.Join(at, "100/cgroup")
+	locus = func(runs bool) {
+		t.Helper()
+		err := os.RemoveAll(filepath.Dir(keeper))
+		if runs {
+			err = errors.Join(err, os.Mkdir(filepath.Dir(keeper), 0o700), os.WriteFile(filepath.Join(at, "100/status"), []byte("Name:\tlocus\nUid:\t0\t0\t0\t0\n"), 0o600), os.WriteFile(keeper, []byte("0::/docker/1f/service/keeper\n"), 0o600))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := errors.Join(os.WriteFile(filepath.Join(at, "meminfo"), []byte("MemTotal: 67108864 kB\nMemAvailable: 41943040 kB\n"), 0o600),
-		os.MkdirAll(filepath.Join(at, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(at, "self/ns/pid"))); err != nil {
+		os.MkdirAll(filepath.Join(at, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(at, "self/ns/pid")), os.Mkdir(filepath.Join(at, "9"), 0o700)); err != nil {
 		t.Fatal(err)
 	}
+	locus(true)
 	t.Setenv(procOf, at)
+	return locus
+}
+
+// A machine's Locus is started once cyfr-hostd has made what it is given, and may end. Before it
+// runs what the machine has is not known: that is said, no home is placed there, and the node is
+// not drained.
+func TestANodeWhoseLocusDoesNotRunIsNotMeasured(t *testing.T) {
+	locus := machine(t)
+	locus(false)
+	a, k := daemons(t), daemons(t)
+	runs, has := runsMachines(t, k, "127.0.0.1:0"), must(t, a, "--place")
+	id, key := identityOf(t, k)
+	knows(t, k, a)
+	does(t, a, "node", "trust", id, key, "--at", runs.kvm)
+	creates(t, a, "home.example")
+	unknown := func(when string) {
+		t.Helper()
+		if is := does(t, k, "node", "status"); !strings.Contains(is, "not to be measured: no Locus is seen to run") {
+			t.Errorf("%s: it stands as\n%s", when, is)
+		}
+	}
+	unknown("before its Locus runs")
+	if is := has.places("home.example", asksPlace); is["is"] != "unavailable" {
+		t.Errorf("a home is answered %v", is)
+	}
+	locus(true)
+	eventually(t, "it is placed once it does", func() bool { return has.places("home.example", asksPlace)["is"] == "placed" })
+	locus(false)
+	unknown("once its Locus has ended")
+	if _, said, exit := types(t, k, "node", "drain"); exit != operator.Done {
+		t.Errorf("it is drained with %d: %s", exit, said)
+	}
+	refuses(t, k, "no Locus is seen to run", "node", "drained", id)
+	has.ends(has.terminate)
+	if said := runs.ends(runs.terminate); !strings.Contains(said, "no home is placed on this machine before its Locus runs") {
+		t.Errorf("it wrote down\n%s", said)
+	}
 }
 
 // teller is what the teller of the home at host is, by its home's own word.

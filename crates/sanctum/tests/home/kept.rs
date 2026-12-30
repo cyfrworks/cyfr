@@ -62,7 +62,7 @@ impl Home {
     }
 
     /// The number of the last decision.
-    async fn last(&self) -> u64 {
+    pub(super) async fn last(&self) -> u64 {
         testing::last_decision(&self.sanctum).await
     }
 }
@@ -250,11 +250,61 @@ async fn a_call_whose_kept_answer_went_first_is_uncertain_and_not_done_again() {
     for _ in 0..2 {
         let lost = why(home.asks_of(&owner, &me, call(1), "two").await);
         assert_eq!(lost, at(Class::Uncertain, "answer_lost", Stage::Once));
+        // Nor does what she is told of it say that it was refused.
+        let told = door::decisions(&home, me.clone(), json!({ "limit": 1 })).await;
+        let told = (&told[0]["came_to"], &told[0]["class"]);
+        assert_eq!(told, (&json!("unknown"), &json!("uncertain")));
     }
     assert_eq!(owner.kept(), 0);
     home.clock.advance_ms(IDEMPOTENCY_RETENTION_MS);
     let me = home.today().await;
     assert_eq!(said(home.asks_of(&owner, &me, call(1), "two").await), "two");
+}
+
+/// Whoever cannot say what came of a call makes it again with the time of the
+/// first. While its key is kept that says nothing. After, no row does, and it
+/// may have been done: it is not done again, whether its record is there still
+/// or went. A call that may be made as often as anyone likes is let in.
+#[tokio::test]
+async fn a_call_that_was_made_too_long_ago_to_be_known_is_not_made_again() {
+    let (home, owner) = (home(), Owner::default());
+    let me = home.alice().await;
+    let first_at = Some(home.sanctum.store().now());
+    let again = |thread| RawCall {
+        first_at,
+        ..call(thread)
+    };
+    assert_eq!(
+        said(home.asks_of(&owner, &me, again(1), "one").await),
+        "one"
+    );
+    home.clock.advance_ms(IDEMPOTENCY_RETENTION_MS - 1);
+    let me = home.today().await;
+    assert_eq!(
+        said(home.asks_of(&owner, &me, again(1), "two").await),
+        "one"
+    );
+    // One that never came as far is let in for as long.
+    let late = RawCall {
+        idem: Some("k2".to_owned()),
+        ..again(2)
+    };
+    assert_eq!(said(home.asks_of(&owner, &me, late, "two").await), "two");
+
+    home.clock.advance_ms(1);
+    let me = home.today().await;
+    for goes in [false, true] {
+        if goes {
+            home.drops().await;
+        }
+        let lost = why(home.asks_of(&owner, &me, again(1), "three").await);
+        assert_eq!(lost, at(Class::Uncertain, "answer_lost", Stage::Once));
+    }
+    // Whoever says nothing of an earlier one makes a call of its own.
+    assert_eq!(
+        said(home.asks_of(&owner, &me, call(1), "three").await),
+        "three"
+    );
 }
 
 /// Interrupted, a call holds its key as long as one that was answered does.

@@ -3,13 +3,13 @@
 
 //! What Slack says, read as far as this bridge uses it, and what it is told.
 
-use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Outbound, Press, Said};
+use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Outbound, Platform, Press, Said};
 use prima::json::{self, Value, object};
 
 /// The most one message holds before Slack may split it by itself, and the
 /// most the text of one block does.
 pub(crate) const MAX_MESSAGE_CHARS: usize = 4_000;
-pub(crate) const MAX_BLOCK_CHARS: usize = 3_000;
+pub(crate) const MAX_BLOCK_CHARS: usize = Platform::Slack.card_room();
 
 /// What a call answered, or why it was not done. Nothing a failure says is
 /// kept: it may repeat what was asked.
@@ -17,8 +17,13 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
     if response.status == 429 || response.status >= 500 {
         return Err(BridgeError::Unavailable);
     }
-    let answer = json::read(&response.body).map_err(|_| BridgeError::Malformed)?;
-    if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+    // It says neither that it did this nor that it did not.
+    if (201..=299).contains(&response.status) {
+        return Err(BridgeError::Malformed);
+    }
+    let answer = json::read(&response.body).unwrap_or(Value::Null);
+    let is_done = answer.get("ok").and_then(Value::as_bool);
+    if is_done == Some(true) {
         return Ok(answer);
     }
     // Slack answers a failure with 200 too, and says which by a word.
@@ -42,7 +47,8 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
             | "service_unavailable"
             | "request_timeout",
         ) => BridgeError::Unavailable,
-        _ => BridgeError::Malformed,
+        _ if response.status == 200 && is_done.is_none() => BridgeError::Malformed,
+        _ => BridgeError::Refused,
     })
 }
 

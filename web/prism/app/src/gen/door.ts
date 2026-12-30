@@ -6,8 +6,9 @@
 /** Let an account into this CYFR. */
 export interface DoorAllowArgs {
   account: Account;
+  seen: Revision;
 }
-export type DoorAllowAnswer = { allowed: { account: Account; person?: PersonId } };
+export type DoorAllowAnswer = { allowed: { account: Account; person?: PersonId } } | { changed: { revision: Revision } };
 
 /** Make someone an administrator of this CYFR no more. */
 export interface DoorDemoteArgs {
@@ -45,15 +46,23 @@ export interface Invitation {
 export interface Member {
   account: Account;
   administrator: boolean;
+  admitted: boolean;
   bytes: number;
+  erasable: boolean;
+  erasable_at?: number;
+  name?: string;
   person: PersonId;
-  state: "live" | "archived" | "purging";
+  revision: Revision;
+  state: "live" | "archived" | "purging" | "erased";
 }
 
 export type PersonId = string;
 
+export type Revision = number;
+
 export interface Rule {
   account: Account;
+  person?: PersonId;
   rule: "allow" | "deny";
 }
 
@@ -73,7 +82,8 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
-        "account": "Account"
+        "account": "Account",
+        "seen": "As seen"
       },
       "sentence": "They can sign in here and have an athanor of their own.",
       "title": "Let into this CYFR"
@@ -94,7 +104,7 @@ export const operations = {
       "labels": {
         "account": "Account"
       },
-      "sentence": "They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.",
+      "sentence": "They are signed out everywhere. What they share and schedule stops. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.",
       "title": "Remove from this CYFR"
     }
   },

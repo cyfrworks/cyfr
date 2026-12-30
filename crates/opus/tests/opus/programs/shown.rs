@@ -9,14 +9,15 @@ use arca::Delivery;
 use opus::BrainPosted;
 use opus::testkit::programs::brain::FakeBrain;
 use opus::testkit::with_places;
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
 use sanctum::testing::{disclosed, enters_anew, renews, revokes, sealed, work_ended};
 use sanctum::{Reader, VaultEntry};
 
 use super::brain::{going_on, hears, saying, starting, thinker};
-use super::dropped::stops;
 use super::teller::secret;
 use super::*;
+use crate::support::stops;
 
 pub(super) const MINUTE_MS: u64 = 60_000;
 
@@ -61,6 +62,7 @@ impl Home {
             revision: 1,
             name: "GitHub".to_owned(),
             destination: definitions::destination(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: true,
             live: true,
             entered: 1,
@@ -108,7 +110,7 @@ impl Home {
             .advance_ms(ends - MINUTE_MS - before - self.in_minutes(0));
     }
 
-    fn teller(&self) -> &Teller {
+    pub(super) fn teller(&self) -> &Teller {
         self.teller.as_ref().expect("it has a teller")
     }
 

@@ -8,9 +8,10 @@
 # The graph: nothing is published unless every check passed. Each job that
 # publishes (one that may write a tag, a release, a package or an
 # attestation) needs every one of the checks itself, not through another
-# job, under a condition no red or cancelled need passes; the builds run
-# beside the checks and push by digest alone, what no tag names. The suites
-# it calls are full.yml's, word for word and machine for machine. It can
+# job, under a condition no red or cancelled need passes and only a tag's
+# push does; the builds push by digest alone, what no tag names, and the last
+# job is the one that gives a tag. The suites it calls are full.yml's, word
+# for word and machine for machine, on the images the builds pushed. It can
 # neither be cancelled nor let a failure pass, reads no secret but the token
 # GitHub makes for the run, and grants each job only what it needs.
 #
@@ -19,16 +20,23 @@
 # or its whole script and everything it is given. So a step added, dropped,
 # moved, made conditional or let fail is refused, and what the data says is
 # what is held: an image is built once for each architecture on that
-# architecture's own runner, from no cache, with max-mode provenance; the
-# scan reads the loaded image and fails on a finding; the scanned image is
-# the pushed one; the image starts; only then is its digest handed on. The
+# architecture's own runner, from no cache, with max-mode provenance, and
+# neither the scanner nor what compiles the CLI is of a cache either; the
+# image is pushed by its digest, and what that digest pulls is scanned, which
+# fails on a finding, and started; only then is the digest handed on. The
 # hosting machine's image is built on the home's of its architecture by the
 # digest this run pushed. The merge takes its image's two digests by exact
 # name and attests what it printed; the CLI release packs the scaffold and
 # writes release.json from the merged digests, validates it, signs it and
-# then runs GoReleaser.
+# then runs GoReleaser, which publishes, as its last step: what comes after
+# begins from the published checksums in a job of its own, so that a release
+# is made once however often the rest is tried (check_retries); and the tags
+# name the merged digests.
 #
-# Beside it: .goreleaser.yml, codex-ci.yml's rehearsal of it, suites.yml's
+# Beside it: that each job of suites.yml that runs an image of this tree's
+# runs the one release.yml pushed when it is a release's, by the artifact the
+# merge reads too (.github/actions/candidate-image), and builds none;
+# .goreleaser.yml, codex-ci.yml's rehearsal of it, suites.yml's
 # publication test, and that every image CI builds, it builds through
 # .github/actions/image-build, with the Locus image's upgrade layer keyed on
 # Debian's archive (scripts/apt-key.sh, APT_REFRESH) and no other image
@@ -43,9 +51,10 @@
 # fails here. Beside reading files, they run the tag check's step with
 # scripts/release/version.sh on the tree's Cargo.toml and on planted ones,
 # the steps that pack the scaffold and write release.json on a copy of the
-# tree with a stand-in `docker`, scripts/release/scaffold.sh and
-# scripts/release.sh for each of the vectors' versions, the latter in
-# disposable repositories, and check the manifest's rules and SEMVER against
+# tree with a stand-in `docker`, scripts/release/scaffold.sh,
+# scripts/release/bump.sh and scripts/release.sh for each of the vectors'
+# versions, the two latter in disposable repositories, and check the
+# manifest's rules and SEMVER against
 # the vectors. A Bash script that matches a version runs under a locale whose
 # ranges admit letters outside ASCII where the host has one, so only its own
 # LC_ALL=C keeps its match to ASCII. Needs PyYAML and jq for this mode, and
@@ -80,6 +89,7 @@ SUITES = os.path.join(WORKFLOWS, "suites.yml")
 CODEX_CI = os.path.join(WORKFLOWS, "codex-ci.yml")
 ACTIONS = os.path.join(ROOT, ".github", "actions")
 IMAGE_BUILD = "./.github/actions/image-build"
+CANDIDATE = "./.github/actions/candidate-image"
 GORELEASER = os.path.join(ROOT, "apps", "codex", ".goreleaser.yml")
 COMPOSE = os.path.join(ROOT, "docker-compose.yml")
 CARGO_TOML = "Cargo.toml"
@@ -92,7 +102,7 @@ VECTORS = os.path.join(ROOT, "contracts", "vectors", "release_manifest.json")
 # The checks a release waits for, each a workflow release.yml calls.
 CHECKS = ["suites", "codex-ci", "keeper-ci", "license-lint", "security"]
 VERIFY = {"./.github/workflows/%s.yml" % n for n in CHECKS}
-TERM_OK = re.compile(r"^github\.(repository|ref)\s*==\s*'[^']*'$")
+TERM_OK = re.compile(r"^github\.(repository|ref|event_name)\s*==\s*'[^']*'$")
 
 
 def read_text(*path):
@@ -113,8 +123,8 @@ def together(work, items):
 
 
 def if_allowed(expr):
-    """No condition, or a conjunction of repository/ref equalities with at
-    most one bare success(); never ||, !, always(), failure() or cancelled()."""
+    """No condition, or a conjunction of repository, ref and event equalities
+    with at most one bare success(); never ||, !, always(), failure() or cancelled()."""
     if expr is None:
         return True
     e = str(expr).strip()
@@ -199,35 +209,45 @@ def check_graph(wf):
 # --- the jobs, exactly ---
 
 HERE = "github.repository == 'cyfrworks/cyfr'"
+# What publishes does so for a tag alone: started by hand, the workflow makes
+# a candidate and stops at its checks.
+FOR_A_TAG = HERE + " && github.event_name == 'push'"
 READS = {"contents": "read"}
 # The tags that start the workflow, as GitHub's filter patterns: a release
 # version, and one with a pre-release. They admit more than SEMVER does;
 # the tag check is the exact one.
 TAG_FILTERS = ["[0-9]+.[0-9]+.[0-9]+", "[0-9]+.[0-9]+.[0-9]+-*"]
 # The rest of the workflow. Its name on disk is the identity a release is
-# verified by, and one run of a tag waits for another.
+# verified by, and one publication waits for another, whatever its version.
 WORKFLOW = {
     "name": "Release",
-    "on": {"push": {"tags": TAG_FILTERS}},
+    "on": {"push": {"tags": TAG_FILTERS}, "workflow_dispatch": None},
     "permissions": READS,
-    "concurrency": {"group": "publish-${{ github.ref }}", "cancel-in-progress": False},
+    "concurrency": {"group": "${{ github.event_name == 'push' && 'publish' || format('candidate-{0}', github.ref) }}", "cancel-in-progress": False},
     "env": {"REGISTRY": "ghcr.io/cyfrworks"},
 }
 
-# The tag check: a job of its own, its checkout, the comparison of the tag
-# with the version Cargo.toml declares (scripts/release/version.sh) and the
-# release's written note.
+# The tag check: a job of its own, whose checkout has the whole history: that
+# the commit may be released (scripts/ci/release-commit.sh), the
+# version Cargo.toml declares (scripts/release/version.sh), which a tag has to
+# be, and the release's written note.
 TAG_JOB = "version"
+COMMIT_RUN = 'scripts/ci/release-commit.sh "$GITHUB_SHA"'
+# The release job asks it again right before the first thing that is public,
+# for GitHub keeps the tag check's answer when a run's failed jobs are run
+# again. No job after it does: the release is out by then.
+MAY_RELEASE = {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN}
 TAG_RUN = """set -euo pipefail
 declared=$(scripts/release/version.sh) || {
   echo "::error::Cargo.toml declares no release's version for the workspace"
   exit 1
 }
-if [ "$GITHUB_REF_NAME" != "$declared" ]; then
+if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "$declared" ]; then
   echo "::error::the tag $GITHUB_REF_NAME is not the version $declared that Cargo.toml declares"
   exit 1
 fi
-echo "The tag $GITHUB_REF_NAME is the version Cargo.toml declares."
+echo "This is release $declared, by Cargo.toml."
+echo "version=$declared" >> "$GITHUB_OUTPUT"
 """
 # The release's written note, the annotated tag's message beneath its
 # subject (scripts/release.sh writes it from --notes): the version job
@@ -235,6 +255,17 @@ echo "The tag $GITHUB_REF_NAME is the version Cargo.toml declares."
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
 NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
+# The schema's archive, of the image that the release publishes and the
+# fingerprint release.json has, before anything is signed.
+SCHEMA_RUN = """set -euo pipefail
+cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
+schema=$(jq -r .schema_fingerprint "$RUNNER_TEMP/release/release.json")
+python3 -I scripts/release/schema-archive.py make . "$GITHUB_REF_NAME" "$REGISTRY/cyfr@$cyfr" "$schema" "$RUNNER_TEMP/release/cyfr-schema.tar.gz"
+"""
+PRISM_KERNEL_RUN = (
+    'python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" '
+    '"$RUNNER_TEMP/release/prism-kernel.js"'
+)
 
 # The images. The home's and Locus's are built from the tree, and the
 # hosting machine's on the home's, given the hosting program as a build
@@ -243,39 +274,41 @@ IMAGES = {"cyfr": "Dockerfile", "cyfr-locus": "Dockerfile.locus"}
 ENTERPRISE = "cyfr-enterprise"
 MACHINES = [{"arch": "amd64", "runner": "ubuntu-latest"}, {"arch": "arm64", "runner": "ubuntu-24.04-arm"}]
 ARCHES = [row["arch"] for row in MACHINES]
-# The switch to the containerd image store, which alone can hold an image
-# with its attestation. It restarts the daemon, so it precedes buildx's
-# builder and every build.
-STORE_SWITCH = "sudo scripts/ci/containerd-image-store.sh"
 # The upgrade layer's cache key: the archive's (scripts/apt-key.sh), read on
 # every run that builds the Locus image, which alone holds Debian's packages.
 IS_LOCUS = "matrix.image == 'cyfr-locus'"
 APT_KEY_RUN = 'apt_key=$(scripts/apt-key.sh)\necho "key=$apt_key" >> "$GITHUB_OUTPUT"\n'
-LOADED = "cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}"
 PUSHED = "${{ env.REGISTRY }}/${{ matrix.image }}"
-# The image loaded for the scan and the boot, and the same result pushed by
-# digest alone: no tag, cache or second destination beside them.
-BUILD_OUTPUTS = f"type=docker,name={LOADED}\ntype=image,name={PUSHED},push-by-digest=true,name-canonical=true,push=true\n"
+# Pushed by digest alone: no tag, cache or second destination beside it.
+BUILD_OUTPUTS = f"type=image,name={PUSHED},push-by-digest=true,name-canonical=true,push=true"
+# What the scan and the start are of: the image that digest pulls, by the name
+# it has here alone.
+PULLED = "cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}"
 
 CHECKOUT = {"uses": "actions/checkout"}
-STORE = {"run": STORE_SWITCH}
-BUILDX = {"uses": "docker/setup-buildx-action"}
+# BuildKit itself, by the digest .github/buildkit/Dockerfile names.
+BUILDKIT_RUN = 'buildkit=$(scripts/ci/buildkit.sh)\necho "image=$buildkit" >> "$GITHUB_OUTPUT"\n'
+BUILDKIT = {"id": "buildkit", "run": BUILDKIT_RUN}
+BUILDX = {"uses": "docker/setup-buildx-action", "with": {"driver-opts": "image=${{ steps.buildkit.outputs.image }}"}}
 LOGIN = {"uses": "docker/login-action", "with": {
     "registry": "ghcr.io", "username": "${{ github.actor }}", "password": "${{ secrets.GITHUB_TOKEN }}"}}
 SCAN = {"uses": "aquasecurity/trivy-action", "env": {"TRIVY_IMAGE_SRC": "docker"}, "with": {
-    "version": "v0.77.0", "image-ref": LOADED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
+    "version": "v0.77.0", "cache": False, "image-ref": PULLED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
     "ignore-unfixed": True, "trivyignores": ".trivyignore.yaml"}}
-IS_PUSHED = {
-    "env": {"SCANNED": LOADED, "PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
-    "run": 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\nmkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\n'}
-BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "LOADED": LOADED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$LOADED"'}
-BROWSER = {"if": IS_LOCUS + " && matrix.arch == 'arm64'", "env": {"LOADED": LOADED},
-           "run": 'python3 tests/locus-backends-image/browser.py --first-start "$LOADED"'}
+PULL = {"env": {"PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "SET_OUT": PULLED},
+        "run": 'scripts/ci/candidate-image.sh "$PUSHED" "$DIGEST" "$SET_OUT"'}
+BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "SET_OUT": PULLED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$SET_OUT"'}
+NAMESAKES = {"if": IS_LOCUS, "env": {"SET_OUT": PULLED},
+             "run": 'python3 tests/locus-backends-image/kept_home.py --namesakes "$SET_OUT"'}
+RECORD = {"env": {"PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
+          "run": 'mkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\necho "- $ARCH: \\`$PUSHED@$DIGEST\\`" >> "$GITHUB_STEP_SUMMARY"\n'}
 
 
+# What a later job reads is there for as long as GitHub lets a run's failed
+# jobs be run again.
 def artifact_up(name, path):
     return {"uses": "actions/upload-artifact", "with": {
-        "name": name, "path": path, "if-no-files-found": "error", "retention-days": 1}}
+        "name": name, "path": path, "if-no-files-found": "error", "retention-days": 30}}
 
 
 def artifact_down(name, path):
@@ -288,12 +321,13 @@ def build(**given):
 
 
 HAND_ON = artifact_up("digest-${{ matrix.image }}-${{ matrix.arch }}", "digest/${{ matrix.arch }}")
-# The merge hands its printed digest to the CLI release.
+# The merge hands its printed digest to the CLI release and to the tags.
 RECORD_RUN = 'mkdir -p merged\necho "$DIGEST" > merged/digest\n'
 MERGE_RUN = (
-    'digest=$(scripts/ci/merge-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat digests/amd64)" "$(cat digests/arm64)")\n'
+    'digest=$(scripts/ci/merge-image.sh "$IMAGE" "$(cat digests/amd64)" "$(cat digests/arm64)")\n'
     'echo "digest=$digest" >> "$GITHUB_OUTPUT"\n'
 )
+NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/digest)"'
 # The CLI release's manifest steps, in this order: the scaffold pinned to
 # the merged digests, release.json written once, checked, then signed.
 # release.json and its bundle live outside the checkout, in
@@ -301,6 +335,8 @@ MERGE_RUN = (
 # Both signatures run through scripts/ci/retry.sh: a keyless signing is
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
+PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
+SCHEMA_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
 SCAFFOLD_RUN = """set -euo pipefail
 cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
 locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
@@ -325,11 +361,11 @@ SIGN_RUN = (
     '--bundle "$RUNNER_TEMP/release/release.json.sigstore.json" '
     '"$RUNNER_TEMP/release/release.json"'
 )
-HASH_RUN = """set -euo pipefail
-checksum_file=$(echo "$ARTIFACTS" | jq -r '.[] | select(.type=="Checksum") | .path')
-echo "hashes=$(cat "apps/codex/$checksum_file" | base64 -w0)" >> "$GITHUB_OUTPUT"
-"""
-GORELEASER_STEP = {"id": "goreleaser", "uses": "goreleaser/goreleaser-action", "with": {
+# What comes after the publication begins from what was published, once it
+# verifies (scripts/ci/published-checksums.sh).
+PUBLISHED_RUN = 'scripts/ci/published-checksums.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt"'
+HASH_RUN = 'hashes=$(base64 -w0 < "$RUNNER_TEMP/checksums.txt")\necho "hashes=$hashes" >> "$GITHUB_OUTPUT"\n'
+GORELEASER_STEP = {"uses": "goreleaser/goreleaser-action", "with": {
     "version": "v2.20.4", "args": "release --clean --release-notes ${{ runner.temp }}/release/notes.md", "workdir": "apps/codex"},
     "env": {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "RELEASE_MANIFEST_DIR": "${{ runner.temp }}/release"}}
 # Tag-pinned on purpose: the SLSA verifier resolves the reusable builder by
@@ -337,8 +373,14 @@ GORELEASER_STEP = {"id": "goreleaser", "uses": "goreleaser/goreleaser-action", "
 PROVENANCE = "slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0"
 
 
-def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", **more):
-    return {**({"needs": needs} if needs else {}), "if": HERE, "permissions": permissions, "runs-on": runs_on, **more, "steps": steps}
+# And whether the release that the suites were proved against is still the last
+# one: GitHub keeps the suites' answer too.
+STILL_LAST = {"env": {"GH_TOKEN": "${{ github.token }}"},
+              "run": 'scripts/ci/proved-against.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/proved/proved-against"'}
+
+
+def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", when=HERE, **more):
+    return {**({"needs": needs} if needs else {}), "if": when, "permissions": permissions, "runs-on": runs_on, **more, "steps": steps}
 
 
 # Every job but the suites, which are full.yml's (check_suites): exactly
@@ -346,24 +388,27 @@ def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", **more):
 # its name, and its action without the commit it is pinned to.
 JOBS = {
     **{name: {"if": HERE, "uses": f"./.github/workflows/{name}.yml"} for name in CHECKS if name != "suites"},
-    TAG_JOB: on_a_runner([], READS, [CHECKOUT, {"run": TAG_RUN}, {"run": NOTE_CHECK_RUN}]),
+    TAG_JOB: on_a_runner([], {**READS, "actions": "read"}, [
+        {**CHECKOUT, "with": {"fetch-depth": 0}}, MAY_RELEASE,
+        {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN},
+    ], outputs={"version": "${{ steps.version.outputs.version }}"}),
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, STORE, BUILDX, LOGIN,
+        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, BUILDKIT, BUILDX, LOGIN,
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
-        SCAN, IS_PUSHED, BOOTS, BROWSER, HAND_ON,
+        PULL, SCAN, BOOTS, NAMESAKES, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, STORE, BUILDX, LOGIN,
+        CHECKOUT, BUILDKIT, BUILDX, LOGIN,
         artifact_down("digest-cyfr-${{ matrix.arch }}", "home"),
         {"id": "home", "env": {"ARCH": "${{ matrix.arch }}"},
          "run": 'digest=$(cat "home/$ARCH")\necho "digest=$digest" >> "$GITHUB_OUTPUT"\n'},
         build(file="scripts/release/enterprise.Dockerfile", **{
             "build-contexts": "hosting=enterprise",
-            "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ github.ref_name }}\n"}),
-        SCAN, IS_PUSHED, BOOTS, HAND_ON,
+            "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ needs.version.outputs.version }}\n"}),
+        PULL, SCAN, BOOTS, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {"image": [ENTERPRISE], "arch": ARCHES, "include": MACHINES}}),
     "merge": on_a_runner(["images", "hosting", *CHECKS], {
         "contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, [
@@ -374,21 +419,33 @@ JOBS = {
             "subject-name": PUSHED, "subject-digest": "${{ steps.manifest.outputs.digest }}", "push-to-registry": True}},
         {"env": {"DIGEST": "${{ steps.manifest.outputs.digest }}"}, "run": RECORD_RUN},
         artifact_up("merged-${{ matrix.image }}", "merged/digest"),
-    ], strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
-    "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {"contents": "write", "id-token": "write", "attestations": "write"}, [
+    ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
+    "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {
+        "actions": "read", "contents": "write", "id-token": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
-        {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache-dependency-path": "apps/codex/go.sum"}},
+        {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
-        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
-        GORELEASER_STEP,
-        {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
-        {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
-    ], outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
+        artifact_down("proved-against", "${{ runner.temp }}/proved"),
+        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
+        {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
+    ], when=FOR_A_TAG),
+    "attest": on_a_runner(["release", *CHECKS], {"contents": "read", "id-token": "write", "attestations": "write"}, [
+        CHECKOUT, {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
+        {"run": PUBLISHED_RUN},
+        {"uses": "actions/attest-build-provenance", "with": {"subject-path": "${{ runner.temp }}/checksums.txt"}},
+        {"id": "hash", "run": HASH_RUN},
+    ], when=FOR_A_TAG, outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
     "provenance": {
-        "if": HERE, "needs": ["release", *CHECKS],
+        "if": FOR_A_TAG, "needs": ["attest", *CHECKS],
         "permissions": {"actions": "read", "id-token": "write", "contents": "write"}, "uses": PROVENANCE,
-        "with": {"base64-subjects": "${{ needs.release.outputs.hashes }}", "upload-assets": True}},
+        "with": {"base64-subjects": "${{ needs.attest.outputs.hashes }}", "upload-assets": True}},
+    # The last there is: no public name leads to an image before the release
+    # that names it by its digest is published.
+    "tags": on_a_runner(["merge", "release", "provenance", *CHECKS], {"contents": "read", "packages": "write"}, [
+        CHECKOUT, LOGIN, artifact_down("merged-${{ matrix.image }}", "merged"),
+        {"env": {"GH_TOKEN": "${{ github.token }}", "IMAGE": PUSHED}, "run": NAME_RUN},
+    ], when=FOR_A_TAG, strategy={"fail-fast": False, "matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
 }
 # The longest a job of its own may be let run, in minutes.
 LONGEST = 60
@@ -453,16 +510,153 @@ def check_job(name, job, want):
 
 def check_suites(wf, full):
     """The suites job is full.yml's: the same words on the same machines, so
-    what a tag is held to is what each merge to main is, and it carries
-    nothing else."""
+    what a tag is held to is what each merge to main is. All it has of its own
+    is that they run on the images this run pushed, which it waits for."""
     theirs = full["jobs"]["suites"]
     if set(theirs) != {"name", "strategy", "uses", "with"} or theirs["uses"] != "./.github/workflows/suites.yml":
         return f"full.yml's suites job is {sorted(theirs)} of {theirs.get('uses')}, which this does not read"
     machines = [row["runner"] for row in theirs["strategy"]["matrix"]["include"]]
     if sorted(machines) != sorted(row["runner"] for row in MACHINES):
         return f"full.yml's suites run on {machines}, not on each architecture an image is for"
-    if wf["jobs"].get("suites") != {**theirs, "if": HERE}:
-        return f"the suites are {apart(wf['jobs'].get('suites'), {**theirs, 'if': HERE})}, as full.yml's are"
+    want = {**theirs, "if": HERE, "needs": ["images", "hosting"], "with": {**theirs["with"], "candidate": True}}
+    if wf["jobs"].get("suites") != want:
+        return f"the suites are {apart(wf['jobs'].get('suites'), want)}, as full.yml's are, on the images this run pushed"
+    return None
+
+
+# --- the images the suites run on ---
+
+CANDIDATE_ALONE, NO_CANDIDATE = "inputs.candidate", "${{ !inputs.candidate }}"
+# Each image of this tree's that a suite runs, by the name it runs it by, and
+# the step that sets a release's out: the one its run pushed, by its digest.
+SET_OUT = {f"{image}:ci": {"if": CANDIDATE_ALONE, "uses": CANDIDATE, "with": {"image": image, "tag": f"{image}:ci"}}
+           for image in (*IMAGES, ENTERPRISE)}
+# What is in a release's place where there is none, right before that step: the
+# home's image as the job home-image built it, Locus's built here, and the
+# hosting machine's made here on the home's.
+IN_ITS_PLACE = {
+    "cyfr:ci": {"if": NO_CANDIDATE, "uses": "./.github/actions/built-image", "with": {"image": "cyfr", "tag": "cyfr:ci"}},
+    "cyfr-locus:ci": {"if": NO_CANDIDATE, "uses": IMAGE_BUILD, "with": {"image": "locus", "write": "false"}},
+    "cyfr-enterprise:ci": {"if": NO_CANDIDATE, "run": "scripts/release/hosting-image.sh cyfr:ci cyfr-enterprise:ci"}}
+BUILDS_THE_HOME = {"if": NO_CANDIDATE, "uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}
+TAKES_THE_RUNNER = {"if": CANDIDATE_ALONE, "run": "scripts/runner.sh take cyfr-locus:ci"}
+# Which images each job of suites.yml runs in a release. One that is not here
+# runs none: it is of sources, or of what no image holds.
+HOME, LOCUS, HOSTS = "cyfr:ci", "cyfr-locus:ci", "cyfr-enterprise:ci"
+RUNS = {
+    **dict.fromkeys(["stack", "custody", "link", "compose-core-a", "compose-core-b", "slice", "teller", "shared-thread",
+                     "chat", "card", "consent", "real-programs"], {HOME}),
+    **dict.fromkeys(["locus-bins", "locus", "builder", "backends-core", "backends-drivers", "backends-machine"], {LOCUS}),
+    **dict.fromkeys(["locus-home", "compose-locus", "backends-e2e", "update"], {HOME, LOCUS}),
+    "hosting": {HOME, HOSTS}, "homes": {HOSTS}}
+# The proofs of the hosting daemon, and where each runs. One that is not given a
+# hosting machine's image makes a daemon of its own (tests/multi-home-smoke/hosted.sh).
+HOSTING_PROOFS = {
+    "tests/release-boot/enterprise.sh": "hosting", "tests/release-boot/enterprise-image.sh": "hosting",
+    "tests/multi-home-smoke/run.sh": "homes"}
+RUNS_NONE = {
+    "workspace", "workspace-tests", "parts", "prism-native", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
+    "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
+    "rings", "update-plan",
+    # These two build an older commit's, which is no release's.
+    "update-old-home", "update-old-locus"}
+# What the update proof wrote down of the last release, which the release job
+# reads: once it held, and from the last time that it was run.
+PROVED_AGAINST = {"uses": "actions/upload-artifact", "with": {
+    "name": "proved-against", "path": "${{ runner.temp }}/proved-against", "if-no-files-found": "error",
+    "retention-days": "${{ inputs.candidate && 30 || 1 }}", "overwrite": True}}
+# The steps of those jobs that test something and name no image: what they
+# read is no program of ours, or what the step before took out of the image.
+NAMES_NONE = {
+    "tests/proxy-hsts/run.sh", 'enterprise/test/boot.sh "$RUNNER_TEMP/programs"',
+    "bash tests/update-proof/choose-test.sh\nbash tests/update-proof/lib-test.sh"}
+# The digest is the one the merge reads too (HAND_ON).
+ARCH_HERE = "${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}"
+CANDIDATE_STEPS = [
+    artifact_down("digest-${{ inputs.image }}-" + ARCH_HERE, "${{ runner.temp }}/digest-${{ inputs.image }}"),
+    {"shell": "bash", "env": {"IMAGE": "${{ inputs.image }}", "ARCH": ARCH_HERE, "TAG": "${{ inputs.tag }}"},
+     "run": 'scripts/ci/candidate-image.sh "ghcr.io/cyfrworks/$IMAGE" "$(cat "$RUNNER_TEMP/digest-$IMAGE/$ARCH")" "$TAG"'},
+]
+
+
+def check_candidate(suites, action):
+    """A release's suites run on the images its run pushed, and on no other.
+    Each job runs the images RUNS says and each of its tests names one, the
+    first step that names an image is the one that sets it out, a step that
+    builds or loads one stands right before that and is passed over in a
+    release, and nothing gives its name to another."""
+    given = suites.get("on", suites.get(True))["workflow_call"]["inputs"].get("candidate", {})
+    if (given.get("type"), given.get("default")) != ("boolean", False):
+        return f"suites.yml's input candidate is {given}, not a boolean that is false unless it is said"
+    if set(suites["jobs"]) != set(RUNS) | RUNS_NONE:
+        return f"suites.yml's jobs {sorted(set(suites['jobs']) ^ (set(RUNS) | RUNS_NONE))} are in one of RUNS and suites.yml alone"
+    for name, job in suites["jobs"].items():
+        steps = [{key: value for key, value in step.items() if key != "name"} for step in job.get("steps", [])]
+        for i, step in enumerate(steps):
+            # What is left out in a release is what stands in its images' place.
+            if (step.get("uses") in (IMAGE_BUILD, IN_ITS_PLACE[HOME]["uses"], CANDIDATE) or step.get("if") == NO_CANDIDATE
+                    or "hosting-image.sh" in str(step.get("run"))):
+                if name in RUNS_NONE:
+                    if name.startswith("update-old-") or step == BUILDS_THE_HOME or name == "home-image" and step.get("if") == NO_CANDIDATE:
+                        continue
+                    return f"suites.yml's {name} sets out an image, and RUNS has none for it: {step}"
+                tag = next((tag for tag, there in IN_ITS_PLACE.items() if step == there), None)
+                if tag is not None and steps[i + 1 : i + 2] == [SET_OUT[tag]] or step in SET_OUT.values():
+                    continue
+                # The home's is there for the hosting machine's to be made on.
+                if tag == HOME and HOME not in RUNS[name] and steps[i + 1 : i + 2] == [IN_ITS_PLACE[HOSTS]]:
+                    continue
+                if name == "update" and str((step.get("with") or {}).get("tag", "")).split(":")[-1].startswith("old-"):
+                    continue
+                return f"suites.yml's {name} has an image that no step sets the release's out in place of: {step}"
+        if name in RUNS_NONE:
+            continue
+        in_a_release = [step for step in steps if step.get("if") != NO_CANDIDATE]
+        named = {tag for tag in SET_OUT if any(tag in json.dumps(step) for step in in_a_release)}
+        if named != RUNS[name]:
+            return f"suites.yml's {name} runs {sorted(named)} in a release, not {sorted(RUNS[name])}"
+        for tag in named:
+            first = next(step for step in in_a_release if tag in json.dumps(step))
+            if first != SET_OUT[tag]:
+                return f"suites.yml's {name} runs {tag} without setting the release's out: {first}"
+            if any(re.search(rf"docker (image )?tag \S+ [\"']?{tag}", str(step.get("run"))) for step in steps):
+                return f"suites.yml's {name} gives the name {tag} to another image"
+        for step in job["steps"]:
+            tests = str(step.get("name", "")).startswith("Test") and str(step.get("run", "")).strip() not in NAMES_NONE
+            if tests and not any(tag in json.dumps(step) for tag in RUNS[name]):
+                return f"suites.yml's {name} tests what it names no image for: {step['name']}"
+    if TAKES_THE_RUNNER not in [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["locus-bins"]["steps"]]:
+        return "suites.yml's locus-bins builds the runner that a release's proofs run, and does not take the release's"
+    proofs = [(proof, name, (step.get("env") or {}).get("HOSTED_IMAGE")) for proof in HOSTING_PROOFS
+              for name, job in suites["jobs"].items() for step in job.get("steps", []) if proof in str(step.get("run"))]
+    if proofs != [(proof, name, HOSTS) for proof, name in HOSTING_PROOFS.items()]:
+        return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
+    its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
+    reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
+    if reason:
+        return f"suites.yml's update does not end by handing on which release it was proved against: {reason}"
+    steps = action["runs"]["steps"]
+    for step, want in zip(steps, CANDIDATE_STEPS):
+        reason = step_differs(step, want)
+        if reason:
+            return f"{CANDIDATE}'s step {reason}"
+    if len(steps) != len(CANDIDATE_STEPS):
+        return f"{CANDIDATE} has {len(steps)} steps, not {len(CANDIDATE_STEPS)}"
+    return None
+
+
+# The advisories are read each week, and for whatever release.yml makes: a
+# tag's release, and a candidate that is started by hand.
+ADVISORIES = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')"
+
+
+def check_advisories(security):
+    job = security["jobs"].get("workspace-advisories") or {}
+    if job.get("if") != ADVISORIES:
+        return f"security.yml reads the advisories if {job.get('if')!r}, not {ADVISORIES!r}"
+    asked = [str(step["run"]).strip() for step in job["steps"] if "check advisories" in str(step.get("run"))]
+    if asked != ["cargo deny --locked check advisories", "cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories"]:
+        return f"security.yml reads the advisories by {asked}"
     return None
 
 
@@ -514,7 +708,7 @@ def strings_in(node, path=()):
         yield path, node
 
 
-def check_secrets(wf):
+def check_tokens(wf):
     for j, job in wf["jobs"].items():
         if "secrets" in job:
             return f"{j} passes secrets on"
@@ -528,16 +722,47 @@ def check_secrets(wf):
     return None
 
 
+# --- a release that is tried again ---
+
+# What makes a release: its manifest signed, and GoReleaser, which publishes.
+MAKES_IT = ("cosign sign-blob", "goreleaser/goreleaser-action")
+
+
+def run_again(wf, failed):
+    """The jobs that `gh run rerun --failed` runs when this one failed: it, and
+    each that waits for it, which was passed over."""
+    again = {failed}
+    while more := {j for j, job in wf["jobs"].items() if j not in again and again & set(needs_of(job))}:
+        again |= more
+    return again
+
+
+def check_retries(wf):
+    """A release is signed and published once. Its publication is the last step of
+    one job, so that what fails after it is of a later job, and that one is run
+    again with none that makes the release, and with nothing of its own to begin
+    from but what is kept: what was published, or a job's artifact or output."""
+    makes = {j for j, job in wf["jobs"].items() for step in job.get("steps", [])
+             if any(it in str(step.get("run")) + str(step.get("uses")) for it in MAKES_IT)}
+    if len(makes) != 1:
+        return f"the release is made in {sorted(makes)}, not in one job"
+    maker = makes.pop()
+    if "goreleaser-action" not in str(wf["jobs"][maker]["steps"][-1].get("uses")):
+        return f"{maker} goes on once the release is published, and what fails then can only be tried again by publishing twice"
+    if wf["jobs"][maker].get("outputs"):
+        return f"{maker} hands on {sorted(wf['jobs'][maker]['outputs'])}, which is not of what was published"
+    for job in run_again(wf, maker) - {maker}:
+        if maker in run_again(wf, job):
+            return f"{job}, tried again, makes the release again"
+    return None
+
+
 def refusal(wf, full):
-    return check_graph(wf) or check_failures_pass_nothing(wf) or check_secrets(wf) or check_workflow(wf, full)
+    return check_graph(wf) or check_retries(wf) or check_failures_pass_nothing(wf) or check_tokens(wf) or check_workflow(wf, full)
 
 
 def steps_using(job, action):
     return [s for s in job.get("steps", []) if str(s.get("uses", "")).split("@")[0] == action]
-
-
-def step_index(job, predicate):
-    return next((i for i, s in enumerate(job.get("steps", [])) if predicate(s)), None)
 
 
 # --- the images CI builds, and what is Debian's in them ---
@@ -572,7 +797,8 @@ def check_apt_layers(dockerfiles):
     return None
 
 
-# Every image build in CI but release.yml's (JOBS holds those) is made
+# Every image build in CI but release.yml's (JOBS holds those) and the hosting
+# machine's (IN_ITS_PLACE), which is made on an image that Docker has, is made
 # through the one action, .github/actions/image-build, whose Locus build
 # reads APT_REFRESH from the archive's key as release.yml's does: no step
 # of another workflow or composite action uses build-push-action or
@@ -617,6 +843,9 @@ def check_ci_builds(workflows, actions):
     reason = step_differs(steps[keys[0]], ACTION_KEY)
     if reason:
         return f"{IMAGE_BUILD}: {reason}"
+    with_ = next((i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith(BUILDX["uses"])), None)
+    if with_ is None or with_ > builds[0] or steps[with_].get("with") != BUILDX["with"] or step_differs(steps[with_ - 1], {**BUILDKIT, "shell": "bash"}):
+        return f"{IMAGE_BUILD} builds with another BuildKit than .github/buildkit/Dockerfile names"
     given = steps[builds[0]].get("with") or {}
     if {key: given.get(key) for key in ACTION_BUILD} != ACTION_BUILD or "build-contexts" in given:
         return f"{IMAGE_BUILD} builds from {given}, not {ACTION_BUILD}"
@@ -659,9 +888,8 @@ def dockerfiles():
     return {path: read_text(path) for path in [OF_DEBIAN, *NOT_OF_DEBIAN]}
 
 
-# suites.yml's `tooling` job runs the publication test once and as a check,
-# after the switch: the test builds as release.yml does. full.yml, and so a
-# release, runs it by that word (check_suites).
+# suites.yml's `tooling` job runs the publication test once and as a check.
+# full.yml, and so a release, runs it by that word (check_suites).
 PUBLISH_TEST = "bash tests/ci-publish-test.sh"
 TOOLING = "contains(format(' {0} ', inputs.suites), ' tooling ')"
 
@@ -679,24 +907,6 @@ def check_publish_test(suites, full):
         return "suites.yml's tooling job does not run the publication test once"
     if "if" in tests[0] or "continue-on-error" in tests[0]:
         return "suites.yml's publication test is conditional or allowed to fail"
-    return check_store_switch(job, lambda s: str(s.get("run", "")).strip() == PUBLISH_TEST, "the publication test")
-
-
-def check_store_switch(job, before, what):
-    steps = job.get("steps", [])
-    at = [i for i, s in enumerate(steps) if "containerd-image-store.sh" in str(s.get("run", ""))]
-    if len(at) != 1:
-        return f"not one step switches to the containerd image store before {what}"
-    step = steps[at[0]]
-    if str(step.get("run", "")).strip() != STORE_SWITCH:
-        return f"the store switch runs {step.get('run')!r}, not {STORE_SWITCH!r}"
-    if "if" in step:
-        return f"the store switch runs only if {step['if']}"
-    if "continue-on-error" in step:
-        return "the store switch has continue-on-error"
-    first = step_index(job, before)
-    if first is None or at[0] > first:
-        return f"the store switch does not come before {what}"
     return None
 
 
@@ -748,6 +958,8 @@ ATTACHED = [
     "../../scripts/install.sh",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
+    PRISM_KERNEL_GLOB,
+    SCHEMA_GLOB,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -781,8 +993,8 @@ def check_goreleaser(config):
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB]:
-        return f".goreleaser.yml's checksums sum {summed}, not exactly {SCAFFOLD_GLOB}"
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the browser kernel and the schema's archive"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -1243,19 +1455,33 @@ def tag_failure(version_sh):
     """The tag check's step (JOBS) with version_sh, on each of tag_cases: the
     first that does not go as it has to, or None, and how many there are."""
     cases = tag_cases(version_sh)
-    ran = together(lambda case: run_step(TAG_RUN, case[1], {"GITHUB_REF_NAME": case[2]}), cases)
-    for (what, _, tag, passes), (status, output) in zip(cases, ran):
+
+    def told(tree, name, event="push"):
+        """How the step ends, what it says, and the version it hands on."""
+        output = write(os.path.join(folder("output"), "output"), "")
+        ended = run_step(TAG_RUN, tree, {"GITHUB_EVENT_NAME": event, "GITHUB_REF_NAME": name, "GITHUB_OUTPUT": output})
+        return (*ended, read_text(output))
+
+    ran = together(lambda case: told(*case[1:3]), cases)
+    for (what, _, tag, passes), (status, output, handed) in zip(cases, ran):
         if passes and status != 0:
             return f"the tag check refuses {what} ({tag!r}): exit {status}: {output.strip()[-300:]}", len(cases)
         if not passes and status == 0:
             return f"the tag check accepts {what} ({tag!r})", len(cases)
         if not passes and "::error::" not in output:
             return f"the tag check refuses {what} ({tag!r}) without an ::error:: line: {output.strip()[-300:]}", len(cases)
+        if handed != (f"version={tag}\n" if passes else ""):
+            return f"the tag check hands on {handed!r} for {what} ({tag!r})", len(cases)
     # A mismatch names both the tag and the declared version.
     real, other = cases[0][2], cases[1][2]
     error = next((line for line in ran[1][1].splitlines() if line.startswith("::error::")), "")
     if other not in error or real not in error:
         return f"the tag check's refusal of {other!r} does not name it and {real!r}: {error!r}", len(cases)
+    # A candidate has no tag: it is started on a branch, of the version its
+    # tree declares.
+    status, output, handed = told(cases[0][1], "main", "workflow_dispatch")
+    if status != 0 or handed != f"version={real}\n":
+        return f"the tag check of a candidate exits {status} and hands on {handed!r}: {output.strip()[-300:]}", len(cases)
     return None, len(cases)
 
 
@@ -1274,7 +1500,7 @@ def tag_failures():
     reason, cases = tag_failure(script)
     failures = [reason] if reason else []
     # In the checkout itself too, whose tree the workflow runs it in.
-    status, output = run_step(TAG_RUN, ROOT, {"GITHUB_REF_NAME": real_version()})
+    status, output = run_step(TAG_RUN, ROOT, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": real_version(), "GITHUB_OUTPUT": os.devnull})
     if status != 0:
         failures.append(f"the tag check refuses this tree's own version: exit {status}: {output.strip()[-300:]}")
     return failures + mutants_accepted("version.sh", script, VERSION_SH_MUTANTS, lambda mutant: tag_failure(mutant)[0]), cases
@@ -1566,11 +1792,14 @@ MANIFEST_MUTANTS = [
 ]
 
 
-# --- scripts/release.sh: the release helper, in disposable repositories ---
+# --- scripts/release/bump.sh and scripts/release.sh, in disposable repositories ---
 
 RELEASE_SH = os.path.join("scripts", "release.sh")
+BUMP_SH = os.path.join("scripts", "release", "bump.sh")
+# What the two run of the tree's own.
+HELPER_SCRIPTS = [RELEASE_SH, BUMP_SH, VERSION_SH, *[os.path.join("scripts", "ci", name) for name in ("release-commit.sh", "published-releases.sh", "seed-guard.sh")]]
 HELPER_BASE = "0.0.0"
-# The written note each run of the helper is given (--notes): a heading
+# The written note each run of release.sh is given (--notes): a heading
 # whose # git's default cleanup would strip, so the tag must keep it as
 # written.
 HELPER_NOTE = "# Start on an empty database\n\nThe schema changed: run cyfr uninstall, then install this release.\n"
@@ -1638,19 +1867,21 @@ def plant(repo, files):
 
 
 # A bin directory of stand-ins: a gh that answers each `gh api PATH ... -q
-# FILTER` from the JSON the case names for the endpoint (GH_CHECK_RUNS,
-# GH_WORKFLOW_RUNS), through jq with the helper's own filter, or fails where
-# the JSON is not given; and a cargo that has two commands. `cargo deny`
-# answers what ADVISORIES says of the workspace it is asked of, 0 where it
-# says nothing, and as it is asked of apps/prism's runs MEANWHILE, what
-# happens beside the release while the advisories are read. `cargo update
+# FILTER` from the JSON the case names for the endpoint (GH_FULL_RUNS,
+# GH_CHECK_RUNS, GH_WORKFLOW_RUNS), through jq with the script's own filter,
+# or fails where the JSON is not given, and has no release published; and a cargo that has two commands.
+# `cargo deny` answers what ADVISORIES says of the workspace it is asked of, 0
+# where it says nothing, and as it is asked of apps/prism's runs MEANWHILE,
+# what happens beside the release while the advisories are read. `cargo update
 # --workspace` writes in the lockfile of the manifest it is given the
-# version of each crate of the root's workspace, or has the real cargo do
-# it (REAL_CARGO).
+# version of each crate of the root's workspace, but in the one LEFT_BEHIND
+# names, or has the real cargo do it (REAL_CARGO).
 HELPER_GH = r"""#!/usr/bin/env bash
+[ "$1 $2 $3" != "api --paginate repos/cyfrworks/cyfr/releases?per_page=100" ] || exit 0
 filter= path=$2
 while [ "$#" -gt 0 ]; do [ "$1" != -q ] || filter=$2; shift; done
 case "$path" in
+  */workflows/full.yml/runs*) json=${GH_FULL_RUNS:-} ;;
   */check-runs*) json=${GH_CHECK_RUNS:-} ;;
   */actions/runs*) json=${GH_WORKFLOW_RUNS:-} ;;
   *) json= ;;
@@ -1675,23 +1906,28 @@ version = re.search(r'(?m)^version = "(.*)"$', open("Cargo.toml").read())[1]
 crate = r'\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"\n(?!source)'
 ours = {name for name, _ in re.findall(crate, open("Cargo.lock").read())}
 at = os.path.join(os.path.dirname(asked[4]), "Cargo.lock")
+if os.path.normpath(at) == os.environ.get("LEFT_BEHIND"):
+    sys.exit(0)
 lock = open(at).read()
 with open(at, "w") as file:
     file.write(re.sub(crate, lambda it: it[0].replace(f'"{it[2]}"', f'"{version}"') if it[1] in ours else it[0], lock))
 """
+
+
+def full_runs(*states):
+    """What GitHub says of full.yml's runs of a commit, the latest last."""
+    return json.dumps({"workflow_runs": [
+        {"run_number": number, "event": "push", "head_branch": "main", "status": status, "conclusion": conclusion, "html_url": f"https://example.invalid/{number}"}
+        for number, (status, conclusion) in enumerate(states, 1)]})
+
+
 # HEAD green on GitHub, as gh reads it: its check runs completed, and
-# full.yml's latest run on it completed green.
+# full.yml's run of it green.
 HELPER_GREEN_RUNS = json.dumps({"check_runs": [{"status": "completed", "conclusion": "success", "name": "codex"}]})
-HELPER_GREEN_FULL = json.dumps({"workflow_runs": [
-    {"path": ".github/workflows/full.yml", "status": "completed", "conclusion": "success", "created_at": "2026-11-04T00:00:00Z"}
-]})
+HELPER_GREEN = {"GH_CHECK_RUNS": HELPER_GREEN_RUNS, "GH_WORKFLOW_RUNS": '{"workflow_runs": []}', "GH_FULL_RUNS": full_runs(("completed", "success"))}
 # What moves while the advisories are read, the step between the proof and
-# the tag: HEAD, by a commit of another agent's in the checkout; origin's
-# main, by another merge, HEAD left where it was; and HEAD by another
-# agent's bump to the very version asked for.
+# the tag: HEAD, by a commit of another agent's in the checkout.
 MOVES_HEAD = "echo moved > moved.txt; git add moved.txt; git commit -qm 'another agent'"
-MOVES_MAIN = """merged=$(git commit-tree "HEAD^{tree}" -p HEAD -m 'another merge'); git push -q origin "$merged:refs/heads/main\""""
-BUMPS_HEAD = "sed -i 's/version = \"0.0.1\"/version = \"0.1.0\"/' %s; git commit -qam 'another agent'" % " ".join(HELPER_FILES)
 
 _HELPER_BIN = []
 
@@ -1705,16 +1941,13 @@ def helper_bin():
     return _HELPER_BIN[0]
 
 
-def helper_env(repo, bin_dir=None):
+def helper_env(repo):
     """What the helper runs under: no configuration of the host's git, an
     identity of its own, the range locale, and the stand-in gh and cargo
-    (helper_bin) ahead on PATH, gh answering HEAD green on GitHub with its
-    run of full.yml (HELPER_GREEN_RUNS, HELPER_GREEN_FULL) unless the
-    caller's environment says otherwise; bin_dir, when given, ahead of
-    them."""
-    path = helper_bin() + ":" + os.environ.get("PATH", "/usr/bin:/bin")
+    (helper_bin) ahead on PATH, gh answering HEAD green on GitHub
+    (HELPER_GREEN) unless the caller's environment says otherwise."""
     return {
-        "PATH": f"{bin_dir}:{path}" if bin_dir else path,
+        "PATH": helper_bin() + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": repo,
         "TMPDIR": scratch(),
         "GIT_CONFIG_GLOBAL": os.devnull,
@@ -1724,8 +1957,7 @@ def helper_env(repo, bin_dir=None):
         "GIT_COMMITTER_NAME": "graph",
         "GIT_COMMITTER_EMAIL": "graph@example.invalid",
         "LC_ALL": range_locale(),
-        "GH_CHECK_RUNS": HELPER_GREEN_RUNS,
-        "GH_WORKFLOW_RUNS": HELPER_GREEN_FULL,
+        **HELPER_GREEN,
     }
 
 
@@ -1735,12 +1967,14 @@ def helper_git(repo, *args):
     ).stdout.decode(errors="replace").strip()
 
 
-def helper_repo(script, declared, more=None):
-    """A repository of its own holding script as scripts/release.sh, the
-    files that declare declared, and more ({path: text}), committed, with an
-    origin of its own (helper_origin) whose main is that commit."""
+def helper_repo(scripts, declared, more=None):
+    """A repository of its own holding the tree's HELPER_SCRIPTS, with
+    scripts ({path: text}) in the place of theirs, the files that declare
+    declared, and more ({path: text}), committed, with an origin of its own
+    (helper_origin) whose main is that commit."""
     repo = folder("helper")
-    write(os.path.join(repo, RELEASE_SH), script)
+    for path in HELPER_SCRIPTS:
+        write(os.path.join(repo, path), scripts.get(path) or read_text(path), 0o755)
     plant(repo, {**helper_version_files(declared), **(more or {})})
     helper_git(repo, "init", "-q")
     helper_git(repo, "add", ".")
@@ -1756,35 +1990,27 @@ def helper_origin(repo):
     return repo + "-origin.git"
 
 
-def run_helper(repo, version, answer=None, args=(), bin_dir=None, extra_env=None, notes=HELPER_NOTE):
+def run_in(repo, script, args, extra_env=None):
+    """A script of repo's, run in it with nothing on its standard input,
+    under helper_env(repo) and extra_env. Returns (status, output)."""
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", os.path.join(repo, script), *args],
+        cwd=repo,
+        env={**helper_env(repo), **(extra_env or {})},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    return result.returncode, result.stdout.decode(errors="replace")
+
+
+def run_helper(repo, version, args=(), extra_env=None, notes=HELPER_NOTE):
     """scripts/release.sh VERSION ARGS... --notes FILE in repo, FILE outside
-    it holding notes (no --notes when notes is None), its standard input a
-    terminal holding answer when one is given (the dirty-tree prompt asks
-    only on a terminal), else nothing, under helper_env(repo, bin_dir)
-    and extra_env. Returns (status, output)."""
+    it holding notes (no --notes when notes is None)."""
     if notes is not None:
         args = [*args, "--notes", write(os.path.join(folder("notes"), "notes.md"), notes)]
-    master = slave = None
-    stdin = subprocess.DEVNULL
-    if answer is not None:
-        master, slave = os.openpty()
-        os.write(master, answer.encode())
-        stdin = slave
-    try:
-        result = subprocess.run(
-            ["bash", "--noprofile", "--norc", os.path.join(repo, "scripts", "release.sh"), version, *args],
-            cwd=repo,
-            env={**helper_env(repo, bin_dir), **(extra_env or {})},
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=60,
-        )
-    finally:
-        for fd in (master, slave):
-            if fd is not None:
-                os.close(fd)
-    return result.returncode, result.stdout.decode(errors="replace")
+    return run_in(repo, RELEASE_SH, [version, *args], extra_env)
 
 
 def helper_state(repo):
@@ -1794,13 +2020,6 @@ def helper_state(repo):
         helper_git(repo, "tag", "-l"),
         helper_git(repo, "status", "--porcelain"),
     )
-
-
-def declares_at(repo, ref, version):
-    """Whether the version files at ref are exactly the ones that declare
-    version, the registry's crate and the crates beside the workspace left
-    as they were."""
-    return all(helper_git(repo, "show", f"{ref}:{path}") == text.strip() for path, text in helper_version_files(version).items())
 
 
 def tag_note_failure(repo, version):
@@ -1816,294 +2035,196 @@ def tag_note_failure(repo, version):
 
 
 def helper_failure(script):
-    """release.sh, run in disposable repositories: each accepted version is
-    bumped, committed and tagged; each refused one is refused with nothing
-    changed; a HEAD that declares the version already is tagged without a
-    commit, with another file left uncommitted too; a version edited into
-    the version files and not committed is refused, nothing tagged; a bump
-    made over another change already staged commits the version files alone
-    and leaves that change staged; then the proof on GitHub, the advisories,
-    the tag held to the proved commit and the pushes (helper_proof_failure,
-    helper_advisories_failure, helper_bump_failure, helper_push_failure). The
+    """release.sh, run in disposable repositories whose main declares a
+    version already: it tags that commit with the note, and makes no commit
+    and no other change; what it refuses, it refuses with nothing made. The
     first failure, or None."""
-    lines = script.splitlines()
-    if not any("=~ $RELEASE" in line and "LC_ALL=C" in line for line in lines):
-        return "release.sh does not match the version under LC_ALL=C"
     accepted, refused = version_vectors()
+    at = "0.6.0-alpha.1"
 
-    def bumps(version):
-        repo = helper_repo(script, "0.0.1" if version == HELPER_BASE else HELPER_BASE)
+    def tags(version):
+        repo = helper_repo({RELEASE_SH: script}, version)
+        # A file git does not track is nobody's version.
+        write(os.path.join(repo, "notes.txt"), "not committed\n")
+        head = helper_git(repo, "rev-parse", "HEAD")
         status, output = run_helper(repo, version)
-        if status != 0:
-            return f"release.sh exits {status} on the release version {version!r}: {output.strip()[-300:]}"
-        if helper_git(repo, "tag", "-l") != version or not declares_at(repo, version, version):
-            return f"release.sh on {version!r} tagged {helper_git(repo, 'tag', '-l')!r}, not a commit declaring it"
-        if helper_git(repo, "rev-list", "--count", "HEAD") != "2":
-            return f"release.sh on {version!r} made no bump commit"
+        tagged = helper_git(repo, "rev-parse", f"{version}^{{commit}}")
+        if status != 0 or tagged != head or helper_state(repo) != ("1", version, "?? notes.txt"):
+            return f"release.sh of {version!r} exits {status}, tagging {tagged!r} and leaving {helper_state(repo)}: {output.strip()[-300:]}"
+        if helper_git(helper_origin(repo), "tag", "-l") or f"git push --no-follow-tags origin refs/tags/{version}:refs/tags/{version}" not in output:
+            return f"release.sh of {version!r} without --push pushed the tag, or does not say how to: {output.strip()[-300:]}"
         return tag_note_failure(repo, version)
 
-    reason = next((r for r in together(bumps, accepted) if r), None)
-    if reason:
-        return reason
-    repo = helper_repo(script, HELPER_BASE)
-    before = helper_state(repo)
-    for version, (status, _) in zip(refused, together(lambda version: run_helper(repo, version), refused)):
-        if status == 0:
-            return f"release.sh exits 0 on {version!r}, no release version"
-    if helper_state(repo) != before:
-        return "release.sh changed the repository for what is no release version"
-    # A release without its written note is refused before anything is made.
-    for what, notes, args in (
-        ("no --notes", None, ()),
-        ("an empty notes file", "", ()),
-        ("a notes file of blank lines", " \n\t\n", ()),
-        ("a notes file that is not there", None, ("--notes", os.path.join(scratch(), "no-such-notes.md"))),
-        ("a note one byte over 64 KiB", "x" * 65537, ()),
-    ):
-        status, output = run_helper(repo, "0.1.0", args=args, notes=notes)
-        if status == 0 or helper_state(repo) != before:
-            return f"release.sh with {what} exits {status} or changed the repository: {output.strip()[-300:]}"
-    for answer, dirty in ((None, False), ("y\n", True)):
-        repo = helper_repo(script, "0.6.0-alpha.1")
-        head = helper_git(repo, "rev-parse", "HEAD")
-        if dirty:
-            write(os.path.join(repo, "notes.txt"), "not committed\n")
-        status, output = run_helper(repo, "0.6.0-alpha.1", answer)
-        tagged = helper_git(repo, "rev-list", "-n", "1", "0.6.0-alpha.1")
-        if status != 0 or tagged != head or helper_git(repo, "rev-list", "--count", "HEAD") != "1":
-            return (
-                f"release.sh on a HEAD declaring 0.6.0-alpha.1 (another file uncommitted: {dirty}) exits {status}, "
-                f"tagging {tagged!r} rather than HEAD without a commit: {output.strip()[-300:]}"
-            )
-        reason = tag_note_failure(repo, "0.6.0-alpha.1")
-        if reason:
-            return reason
-    # A bump over a staged unrelated change, let through at the prompt (the
-    # terminal then answers the commit message's prompt too): the tagged
-    # commit is the version lines alone, and the change stays staged.
-    repo = helper_repo(script, HELPER_BASE)
-    write(os.path.join(repo, "unrelated.txt"), "staged, not the release's\n")
-    helper_git(repo, "add", "unrelated.txt")
-    status, output = run_helper(repo, "0.1.0", "y\n0.1.0\n")
-    changed = sorted(helper_git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").splitlines())
-    if status != 0 or helper_git(repo, "tag", "-l") != "0.1.0" or changed != sorted(HELPER_FILES):
-        return (
-            f"release.sh bumped 0.1.0 over a staged unrelated file with exit {status}, tags "
-            f"{helper_git(repo, 'tag', '-l')!r} and a commit changing {changed!r}, not the version files alone: "
-            f"{output.strip()[-300:]}"
-        )
-    if helper_git(repo, "status", "--porcelain") != "A  unrelated.txt":
-        return f"release.sh did not leave the unrelated staged file staged: {helper_git(repo, 'status', '--porcelain')!r}"
-    for edited in (HELPER_FILES, HELPER_FILES[-1:]):
-        repo = helper_repo(script, "0.6.0-alpha.1")
-        plant(repo, {path: helper_version_files("0.6.0-alpha.2")[path] for path in edited})
-        status, output = run_helper(repo, "0.6.0-alpha.2", "y\n0.6.0-alpha.2\n")
-        if status == 0 or helper_git(repo, "tag", "-l") or helper_git(repo, "rev-list", "--count", "HEAD") != "1":
-            return (
-                f"release.sh tagged 0.6.0-alpha.2 over version files edited and not committed (exit {status}, "
-                f"tags {helper_git(repo, 'tag', '-l')!r}): {output.strip()[-300:]}"
-            )
-        if "differ from HEAD" not in output:
-            return f"release.sh refuses uncommitted version edits without saying why: {output.strip()[-300:]}"
-    return next((reason for reason in together(lambda check: check(script), [
-        helper_proof_failure, helper_advisories_failure, helper_bump_failure, helper_push_failure]) if reason), None)
+    def refuses(case):
+        what, said, change, given = case
+        repo = helper_repo({RELEASE_SH: script}, at)
+        if change:
+            change(repo)
+        before, ran = helper_state(repo), repo + "-advisories-read"
+        given = {"version": at, **given}
+        status, output = run_helper(repo, given.pop("version"), extra_env={"MEANWHILE": f"touch '{ran}'", **given.pop("env", {})}, **given)
+        if status == 0 or helper_state(repo) != before or said not in output:
+            return f"release.sh with {what} exits {status}, or made something, or does not say {said!r}: {output.strip()[-300:]}"
+        # The advisories are the last that is asked, and take a while.
+        if os.path.exists(ran):
+            return f"release.sh with {what} read the advisories before it refused"
+        return None
 
+    def git(*args):
+        return lambda repo: helper_git(repo, *args)
 
-def helper_proof_failure(script):
-    """The proof on GitHub: green check runs pass only with full.yml's
-    latest run on HEAD completed green; with none, a failed latest run over
-    a green older one, or one still running, nothing is tagged."""
-    def runs(*states):
-        return json.dumps({"workflow_runs": [
-            {"path": ".github/workflows/full.yml", "status": status, "conclusion": conclusion,
-             "created_at": f"2026-11-04T0{i}:00:00Z"} for i, (status, conclusion) in enumerate(states)
-        ] + [{"path": ".github/workflows/fast-product.yml", "status": "completed", "conclusion": "success",
-              "created_at": "2026-11-04T09:00:00Z"}]})
-
-    cases = [
-        ("an older failed run of full.yml and a green latest one", runs(("completed", "failure"), ("completed", "success")), True),
-        ("no run of full.yml", runs(), False),
-        ("a green run of full.yml and a failed latest one", runs(("completed", "success"), ("completed", "failure")), False),
-        ("a run of full.yml in progress", runs(("in_progress", None)), False),
-    ]
-    for name, workflow_runs, accepted in cases:
-        repo = helper_repo(script, "0.6.0-alpha.1")
-        head = helper_git(repo, "rev-parse", "HEAD")
-        status, output = run_helper(repo, "0.6.0-alpha.1", extra_env={"GH_WORKFLOW_RUNS": workflow_runs})
-        tagged = helper_git(repo, "rev-list", "-n", "1", "0.6.0-alpha.1") if helper_git(repo, "tag", "-l") else ""
-        if accepted and (status != 0 or tagged != head):
-            return f"release.sh refused green check runs with {name} (exit {status}): {output.strip()[-300:]}"
-        if not accepted and (status == 0 or tagged):
-            return f"release.sh tagged green check runs with {name} (exit {status}): {output.strip()[-300:]}"
-    return None
-
-
-def helper_advisories_failure(script):
-    """An advisory against a crate of the workspace's, or of the native
-    client's, is refused with nothing made."""
-    for manifest in ("Cargo.toml", "apps/prism/Cargo.toml"):
-        repo = helper_repo(script, HELPER_BASE)
-        before = helper_state(repo)
-        status, output = run_helper(repo, "0.1.0", extra_env={"ADVISORIES": json.dumps({manifest: 1})})
-        if status == 0 or helper_state(repo) != before or "the advisories could not be read, or name a crate" not in output:
-            return f"release.sh went on over an advisory of {manifest}'s (exit {status}): {output.strip()[-300:]}"
-    return None
-
-
-def helper_bump_failure(script):
-    """The tag names the proved commit: a HEAD moved after the proof, while
-    the advisories are read, is refused, nothing tagged and no bump
-    committed, whether the proved commit declares the version already, needs
-    the bump, or the move is another agent's bump to that version; a bump
-    commit that is not the proved commit plus version lines declaring the
-    version (a hook adding another line, another file or another version, or
-    changing a file's mode, or another commit landing under it) is not
-    tagged; a bump of the files still behind, the workspace itself already
-    at the version, is tagged."""
-    for declared, version, meanwhile in (
-        ("0.6.0-alpha.1", "0.6.0-alpha.1", MOVES_HEAD),
-        (HELPER_BASE, "0.1.0", MOVES_HEAD),
-        ("0.0.1", "0.1.0", BUMPS_HEAD),
-    ):
-        repo = helper_repo(script, declared)
-        status, output = run_helper(repo, version, extra_env={"MEANWHILE": meanwhile})
-        tags = helper_git(repo, "tag", "-l")
-        moved = helper_git(repo, "log", "-1", "--format=%s")
-        if status == 0 or tags or moved != "another agent" or "HEAD moved from the proved" not in output:
-            return (
-                f"release.sh asked for {version} on a commit declaring {declared} went on after HEAD moved during the proof "
-                f"(exit {status}, tags {tags!r}, last commit {moved!r}): {output.strip()[-300:]}"
-            )
-    # A hook that changes the bump as it is committed.
-    for name, change in (
-        ("a line other than the version", "echo '# not a version line' >> apps/prism/Cargo.lock; git add apps/prism/Cargo.lock"),
-        ("another version", "sed -i 's/version = \"0.1.0\"/version = \"9.9.9\"/' crates/teller/fuzz/Cargo.lock; git add crates/teller/fuzz/Cargo.lock"),
-        ("a mode change", "chmod +x Cargo.toml; git add Cargo.toml"),
-        ("another file", "echo 'version = \"0.1.0\"' > beside.toml; git add beside.toml"),
-        ("another file's version", "echo 'version = \"0.1.0\"' > other.toml; git add other.toml"),
-    ):
-        repo = helper_repo(script, HELPER_BASE, {"other.toml": f'version = "{HELPER_BASE}"\n'})
-        write(os.path.join(repo, ".git", "hooks", "pre-commit"), f"#!/bin/sh\n{change}\n", 0o755)
-        head = helper_git(repo, "rev-parse", "HEAD")
-        status, output = run_helper(repo, "0.1.0")
-        if status == 0 or helper_git(repo, "tag", "-l") or helper_git(repo, "rev-parse", "HEAD") != head:
-            return f"release.sh tagged a bump commit a hook gave {name} (exit {status}): {output.strip()[-300:]}"
-    # A git that lands another commit on HEAD right before the bump's.
-    real = shutil.which("git")
-    wrap = folder("landing")
-    write(os.path.join(wrap, "git"), f"""#!/usr/bin/env bash
-if [ "$1" = commit ] && [ "$2" = --only ]; then
-  landed=$("{real}" commit-tree "HEAD^{{tree}}" -p HEAD -m landed) && "{real}" update-ref HEAD "$landed" || exit 1
-fi
-exec "{real}" "$@"
-""", 0o755)
-    repo = helper_repo(script, HELPER_BASE)
-    status, output = run_helper(repo, "0.1.0", bin_dir=wrap)
-    if status == 0 or helper_git(repo, "tag", "-l"):
-        return f"release.sh tagged a bump commit whose parent is not the proved commit (exit {status}): {output.strip()[-300:]}"
-    # What a pull request that bumped the workspace and its own lockfile left.
-    repo = helper_repo(script, HELPER_BASE)
-    behind = HELPER_LOCKS[1:]
-    plant(repo, {path: text for path, text in helper_version_files("0.1.0").items() if path not in behind})
-    helper_git(repo, "commit", "-qam", "the workspace first")
-    helper_git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
-    head = helper_git(repo, "rev-parse", "HEAD")
-    status, output = run_helper(repo, "0.1.0")
-    changed = sorted(helper_git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "0.1.0").splitlines())
-    if status != 0 or not declares_at(repo, "0.1.0", "0.1.0") or changed != sorted(behind) or helper_git(repo, "rev-parse", "0.1.0^{commit}^") != head:
-        return f"release.sh did not tag a bump of the files still behind the version (exit {status}, changed {changed!r}): {output.strip()[-300:]}"
-    return None
-
-
-def helper_push_failure(script):
-    """--push from a detached HEAD at main's head moves origin's main to
-    the bump and pushes the tag, by full refs; on a HEAD that declares the
-    version already it pushes the tag and leaves main; an origin that
-    refuses the tag takes neither, the push being atomic, and it fails
-    without saying Pushed!. A HEAD that is not main's head on origin
-    (behind it, ahead of it, or with no origin to read) is refused with
-    nothing made, with or without --push, before its proof or the advisories
-    are read; a main that moves after the proof, while the advisories are
-    read, is refused before the commit."""
-    for declared, version in ((HELPER_BASE, "0.1.0"), ("0.6.0-alpha.1", "0.6.0-alpha.1")):
-        repo = helper_repo(script, declared)
-        head = helper_git(repo, "rev-parse", "HEAD")
-        helper_git(repo, "checkout", "-q", "--detach")
-        status, output = run_helper(repo, version, args=["--push"])
-        tagged = helper_git(repo, "rev-parse", f"{version}^{{commit}}")
-        main = helper_git(helper_origin(repo), "rev-parse", "main")
-        remote_tag = helper_git(helper_origin(repo), "rev-parse", f"{version}^{{commit}}")
-        expected_main = head if declared == version else tagged
-        if status != 0 or "Pushed!" not in output or main != expected_main or remote_tag != tagged:
-            return (
-                f"release.sh --push of {version} from a detached HEAD declaring {declared} exits {status}, origin's main "
-                f"{main!r} (expected {expected_main!r}), its tag {remote_tag!r} (expected {tagged!r}): {output.strip()[-300:]}"
-            )
-    repo = helper_repo(script, HELPER_BASE)
-    head = helper_git(repo, "rev-parse", "HEAD")
-    write(os.path.join(helper_origin(repo), "hooks", "update"), '#!/bin/sh\ncase "$1" in refs/tags/*) exit 1 ;; esac\n', 0o755)
-    status, output = run_helper(repo, "0.1.0", args=["--push"])
-    main = helper_git(helper_origin(repo), "rev-parse", "main")
-    if status == 0 or "Pushed!" in output or main != head or helper_git(helper_origin(repo), "tag", "-l"):
-        return (
-            f"release.sh --push to an origin refusing the tag exits {status}, origin's main {main!r} "
-            f"(expected {head!r}, untouched), its tags {helper_git(helper_origin(repo), 'tag', '-l')!r}: {output.strip()[-300:]}"
-        )
-
-    def behind(repo):
-        helper_git(repo, "commit", "-q", "--allow-empty", "-m", "merged after")
-        helper_git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
-        helper_git(repo, "checkout", "-q", "--detach", "HEAD~1")
-
-    def ahead(repo):
+    def off_main(repo):
         helper_git(repo, "commit", "-q", "--allow-empty", "-m", "not on main")
 
-    def no_origin(repo):
-        helper_git(repo, "remote", "remove", "origin")
-
-    for name, move, args, said in (
-        ("behind main", behind, ["--push"], "is not main's head on origin"),
-        ("ahead of main", ahead, [], "is not main's head on origin"),
-        ("with no origin", no_origin, ["--push"], "origin's main could not be read"),
-    ):
-        repo = helper_repo(script, HELPER_BASE)
-        move(repo)
+    cases = [
+        (f"the version {version!r}, which is none", "declares 0.6.0-alpha.1, not", None, {"version": version})
+        for version in refused if version and not version.startswith("-")
+    ] + [
+        ("another version than HEAD declares", "Write it with scripts/release/bump.sh", None, {"version": "0.6.0-alpha.2"}),
+        ("a file changed and not committed", "is not as HEAD has it",
+         lambda repo: plant(repo, {"Cargo.toml": helper_version_files("0.6.0-alpha.2")["Cargo.toml"]}), {"version": "0.6.0-alpha.2"}),
+        ("a file staged and not committed", "is not as HEAD has it",
+         lambda repo: (plant(repo, {"Cargo.toml": helper_version_files("0.6.0-alpha.2")["Cargo.toml"]}), helper_git(repo, "add", ".")), {}),
+        ("a tag that is there", "already exists", git("tag", at), {}),
+        # A release without its written note.
+        ("no --notes", "usage:", None, {"notes": None}),
+        ("an empty notes file", "holds no note", None, {"notes": ""}),
+        ("a notes file of blank lines", "holds no note", None, {"notes": " \n\t\n"}),
+        ("a notes file that is not there", "cannot be read", None, {"notes": None, "args": ["--notes", os.path.join(scratch(), "no-such-notes.md")]}),
+        ("a note one byte over 64 KiB", "more than a release note's", None, {"notes": "x" * 65537}),
+        # The commit, by scripts/ci/release-commit.sh, and every check of it.
+        ("a commit that is not on main", "is not on main", off_main, {"args": ["--push"]}),
+        ("no origin to read", "main could not be read", git("remote", "remove", "origin"), {}),
+        ("a red run of full.yml", "not completed success", None, {"env": {"GH_FULL_RUNS": full_runs(("completed", "success"), ("completed", "failure"))}}),
+        ("no run of full.yml", "nothing proves it", None, {"env": {"GH_FULL_RUNS": full_runs()}}),
+        ("another workflow's red run", "is not proved green on GitHub", None, {"env": {"GH_CHECK_RUNS": HELPER_GREEN_RUNS.replace("success", "failure")}}),
+    ]
+    reason = next((r for r in together(tags, accepted) + together(refuses, cases) if r), None)
+    if reason:
+        return reason
+    for manifest in ("Cargo.toml", "apps/prism/Cargo.toml"):
+        repo = helper_repo({RELEASE_SH: script}, at)
         before = helper_state(repo)
-        ran = repo + "-advisories-read"
-        status, output = run_helper(repo, "0.1.0", args=args, extra_env={"MEANWHILE": f"touch '{ran}'"})
-        if status == 0 or helper_state(repo) != before or said not in output or os.path.exists(ran):
-            return (
-                f"release.sh on a HEAD {name} ({' '.join(args) or 'no flags'}) exits {status}, changed the repository "
-                f"{helper_state(repo) != before} or read the advisories {os.path.exists(ran)}: {output.strip()[-300:]}"
-            )
-    repo = helper_repo(script, HELPER_BASE)
-    before = helper_state(repo)
-    status, output = run_helper(repo, "0.1.0", extra_env={"MEANWHILE": MOVES_MAIN})
-    if status == 0 or helper_state(repo) != before or "Main moved during the proof" not in output:
-        return f"release.sh went on after main moved after the proof (exit {status}): {output.strip()[-300:]}"
+        status, output = run_helper(repo, at, extra_env={"ADVISORIES": json.dumps({manifest: 1})})
+        if status == 0 or helper_state(repo) != before or "the advisories could not be read, or name a crate" not in output:
+            return f"release.sh went on over an advisory of {manifest}'s (exit {status}): {output.strip()[-300:]}"
+    # Main may be ahead of the commit, and HEAD may move once it is proved:
+    # the tag names what was proved, and --push pushes it alone: not main, and
+    # not the tag of a release before it that nobody pushed, which git takes
+    # along where it is told to follow tags.
+    repo = helper_repo({RELEASE_SH: script}, at)
+    helper_git(repo, "config", "push.followTags", "true")
+    helper_git(repo, "tag", "-a", "0.5.0", "-m", "Release 0.5.0")
+    helper_git(repo, "commit", "-q", "--allow-empty", "-m", "the release")
+    head = helper_git(repo, "rev-parse", "HEAD")
+    helper_git(repo, "commit", "-q", "--allow-empty", "-m", "merged after")
+    helper_git(repo, "push", "-q", "--no-follow-tags", "origin", "HEAD:refs/heads/main")
+    main = helper_git(repo, "rev-parse", "HEAD")
+    helper_git(repo, "checkout", "-q", "--detach", head)
+    status, output = run_helper(repo, at, args=["--push"], extra_env={"MEANWHILE": MOVES_HEAD})
+    origin = helper_origin(repo)
+    pushed = helper_git(origin, "rev-parse", f"{at}^{{commit}}"), helper_git(origin, "rev-parse", "main"), helper_git(origin, "tag", "-l")
+    if status != 0 or "Pushed: " not in output or pushed != (head, main, at):
+        return f"release.sh --push of a commit behind main exits {status}, its tag, main and every tag on origin {pushed}, not {(head, main, at)}: {output.strip()[-300:]}"
+    repo = helper_repo({RELEASE_SH: script}, at)
+    write(os.path.join(helper_origin(repo), "hooks", "update"), "#!/bin/sh\nexit 1\n", 0o755)
+    status, output = run_helper(repo, at, args=["--push"])
+    if status == 0 or "Pushed: " in output or "the push failed" not in output:
+        return f"release.sh --push to an origin that refuses the tag exits {status}: {output.strip()[-300:]}"
     return None
 
 
-def helper_with_cargo(script):
-    """The bump with the real cargo writing the lockfiles, of crates it
-    reads, where this machine has one: the tagged commit changes the version
-    lines alone, and cargo takes every lockfile of it as it is. None where it
-    holds or there is no cargo."""
+RELEASE_SH_MUTANTS = [
+    ("another version tagged", lambda t: t.replace('if [ "$DECLARED" != "$VERSION" ]; then', "if false; then", 1)),
+    ("a changed checkout let through", lambda t: t.replace('if [ -n "$(git status --porcelain --untracked-files=no)" ]; then', "if false; then", 1)),
+    ("what git does not track refused", lambda t: t.replace("--porcelain --untracked-files=no", "--porcelain", 1)),
+    ("the commit unasked", lambda t: t.replace('scripts/ci/release-commit.sh "$HEAD_SHA" || exit 1', ":", 1)),
+    ("the commit's answer unread", lambda t: t.replace('scripts/ci/release-commit.sh "$HEAD_SHA" || exit 1', 'scripts/ci/release-commit.sh "$HEAD_SHA" || :', 1)),
+    ("the other workflows unread", lambda t: t.replace('if [ -n "$NOT_GREEN" ]; then', "if false; then", 1)),
+    ("the workspace's advisories unread", lambda t: t.replace("if ! cargo deny --locked check advisories ||", "if", 1)),
+    ("the native client's advisories unread",
+     lambda t: t.replace("  ! cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories; then", "  false; then", 1)),
+    ("the tag on what HEAD is by then", lambda t: t.replace('"$VERSION" "$HEAD_SHA" -F', '"$VERSION" HEAD -F', 1)),
+    ("main pushed beside the tag",
+     lambda t: t.replace("PUBLISH=(git push --no-follow-tags origin ", 'PUBLISH=(git push --no-follow-tags --force origin "$HEAD_SHA:refs/heads/main" ', 1)),
+    ("another release's tag taken along", lambda t: t.replace("PUBLISH=(git push --no-follow-tags ", "PUBLISH=(git push ", 1)
+     .replace('To publish it: ${PUBLISH[*]}', 'To publish it: git push --no-follow-tags ${PUBLISH[*]:2}', 1)),
+    ("a failed push that passes", lambda t: t.replace("  echo \"  ${PUBLISH[*]}\"\n  exit 1\n", "  echo \"  ${PUBLISH[*]}\"\n", 1)),
+    ("an empty note let through", lambda t: t.replace(""" || ! grep -q '[^[:space:]]' <<<"$NOTE"; then""", "; then", 1)),
+    ("the tag without the note", lambda t: t.replace('-F "$TAG_MESSAGE"', '-m "Release $VERSION"')),
+    ("the note's size unbounded", lambda t: t.replace('if [ "$(wc -c <"$NOTES")" -gt "$NOTE_LIMIT" ]; then', "if false; then", 1)),
+    ("the note's lines cleaned up by git", lambda t: t.replace("git tag -a --cleanup=verbatim", "git tag -a")),
+]
+
+
+def bump_failure(script):
+    """bump.sh, run in disposable repositories: each accepted version is
+    written in the files that declare it and in no other line, and nothing is
+    committed or tagged; what is no release version changes nothing; files
+    still behind are brought along; and a lockfile Cargo left behind is named.
+    The first failure, or None."""
+    accepted, refused = version_vectors()
+
+    def holds(repo, version):
+        return all(read_text(os.path.join(repo, path)) == text for path, text in helper_version_files(version).items())
+
+    def writes(version):
+        repo = helper_repo({BUMP_SH: script}, "0.0.1" if version == HELPER_BASE else HELPER_BASE)
+        status, output = run_in(repo, BUMP_SH, [version])
+        if status != 0 or not holds(repo, version):
+            return f"bump.sh of {version!r} exits {status}, or did not write it: {output.strip()[-300:]}"
+        changed = [line[3:] for line in helper_git(repo, "status", "--porcelain").splitlines()]
+        if [helper_git(repo, "rev-list", "--count", "HEAD"), helper_git(repo, "tag", "-l")] != ["1", ""] or len(changed) != len(HELPER_FILES):
+            return f"bump.sh of {version!r} committed, tagged or changed another file: {changed}"
+        return None
+
+    def refuses(version):
+        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+        before = helper_state(repo)
+        status, output = run_in(repo, BUMP_SH, [version])
+        return None if status != 0 and helper_state(repo) == before else f"bump.sh of {version!r} exits {status} or changed a file: {output.strip()[-300:]}"
+
+    reason = next((r for r in together(writes, accepted) + together(refuses, [*refused, '0.1.0" # ']) if r), None)
+    if reason:
+        return reason
+    for args in ([], ["0.1.0", "0.2.0"]):
+        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+        if run_in(repo, BUMP_SH, args)[0] != 64 or helper_state(repo)[2]:
+            return f"bump.sh {' '.join(args)} is no usage error, or changed a file"
+    # The workspace and its own lockfile are at the version already.
+    behind = HELPER_LOCKS[1:]
+    repo = helper_repo({BUMP_SH: script}, HELPER_BASE, {path: text for path, text in helper_version_files("0.1.0").items() if path not in behind})
+    status, output = run_in(repo, BUMP_SH, ["0.1.0"])
+    if status != 0 or not holds(repo, "0.1.0"):
+        return f"bump.sh did not bring the files along that are behind (exit {status}): {output.strip()[-300:]}"
+    for lock in HELPER_LOCKS:
+        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+        status, output = run_in(repo, BUMP_SH, ["0.1.0"], {"LEFT_BEHIND": lock})
+        if status == 0 or f"{lock} records prima {HELPER_BASE}, not 0.1.0" not in output:
+            return f"bump.sh passes over {lock}, which Cargo left behind (exit {status}): {output.strip()[-300:]}"
+    return None
+
+
+def bump_with_cargo(script):
+    """bump.sh with the real cargo writing the lockfiles, of crates it
+    reads, where this machine has one: it changes the version lines alone,
+    and cargo takes every lockfile of it as it is. None where it holds or
+    there is no cargo."""
     cargo = shutil.which("cargo")
     if cargo is None:
         return None
     crates = {**helper_crates(), "rust-toolchain.toml": read_text("rust-toolchain.toml")}
     # The locks as cargo writes them, which hold no crate of the registry's.
     without = {path: text.replace("\n" + HELPER_ELSEWHERE, "") for path, text in helper_version_files(HELPER_BASE).items()}
-    repo = helper_repo(script, HELPER_BASE, {**crates, **without})
+    repo = helper_repo({BUMP_SH: script}, HELPER_BASE, {**crates, **without})
     home = {"HOME": os.environ.get("HOME", repo), "CARGO_NET_OFFLINE": "true"}
-    status, output = run_helper(repo, "0.1.0-rc.1", extra_env={**home, "REAL_CARGO": cargo})
+    status, output = run_in(repo, BUMP_SH, ["0.1.0-rc.1"], {**home, "REAL_CARGO": cargo})
     if status != 0:
-        return f"release.sh with this machine's cargo exits {status}: {output.strip()[-300:]}"
-    changed = helper_git(repo, "diff", "-U0", "HEAD~1", "0.1.0-rc.1").splitlines()
+        return f"bump.sh with this machine's cargo exits {status}: {output.strip()[-300:]}"
+    changed = helper_git(repo, "diff", "-U0").splitlines()
     lines = {line for line in changed if line[:1] in "+-" and line[:3] not in ("+++", "---")}
     if lines != {f'-version = "{HELPER_BASE}"', '+version = "0.1.0-rc.1"'}:
-        return f"release.sh with this machine's cargo tagged a commit changing {sorted(lines)}"
+        return f"bump.sh with this machine's cargo changes {sorted(lines)}"
     for at in ("", *(f"{one}/" for one in HELPER_BESIDE)):
         held = subprocess.run([cargo, "metadata", "--locked", "--format-version", "1", "--manifest-path", at + "Cargo.toml"],
                               cwd=repo, env={**helper_env(repo), **home}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
@@ -2112,51 +2233,13 @@ def helper_with_cargo(script):
     return None
 
 
-RELEASE_RULE = "RELEASE=" + BASH_RULE
-RELEASE_SH_MUTANTS = [
-    ("the rule without pre-releases", lambda t: t.replace(RELEASE_RULE, "RELEASE=" + BARE_RULE, 1)),
-    ("the rule unanchored at its end", lambda t: t.replace(RELEASE_RULE, RELEASE_RULE.replace("?$'", "?'"), 1)),
-    ("no LC_ALL=C", lambda t: t.replace('(LC_ALL=C; [[ "$VERSION" =~ $RELEASE ]])', '[[ "$VERSION" =~ $RELEASE ]]', 1)),
-    (
-        "the version unchecked",
-        lambda t: t.replace('(LC_ALL=C; [[ "$VERSION" =~ $RELEASE ]])', '(LC_ALL=C; [[ "$VERSION" =~ $RELEASE ]] || :)', 1),
-    ),
-    (
-        "uncommitted version edits let through",
-        lambda t: t.replace('if [ -n "$(git status --porcelain -- "${VERSION_FILES[@]}")" ]; then', "if false; then", 1),
-    ),
-    ("full.yml's run unread", lambda t: t.replace('if [ "$FULL_RUN" != "completed success" ]; then', "if false; then", 1)),
-    ("the workspace's advisories unread", lambda t: t.replace("if ! cargo deny --locked check advisories ||", "if", 1)),
-    ("the native client's advisories unread",
-     lambda t: t.replace("  ! cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories; then", "  false; then", 1)),
-    ("a lockfile left behind", lambda t: t.replace(" crates/teller/fuzz/Cargo.lock)", ")", 1)),
-    ("a bump on a moved HEAD", lambda t: t.replace('if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then', "if false; then", 1)),
-    ("the bump's lines unread", lambda t: t.replace("""  ! grep -vxF "+version = """, """  : || ! grep -vxF "+version = """, 1)),
-    ("the bump's versions unread", lambda t: t.replace(' || ! all_declare "$BUMP"; then', "; then", 1)
-        .replace("""grep -vxF "+version = \\"$VERSION\\"" <<<""", """grep -vE '^[+]version = "[^"]*"$' <<<""", 1)),
-    ("the bump's modes unread", lambda t: t.replace("""  [ -z "$(awk '!(substr($1, 2) == $2 && $5 == "M")' <<< "$raw")" ] || return 1\n""", "", 1)),
-    ("the bump's files unread",
-     lambda t: t.replace("""  [ -z "$(grep -vxF -f <(printf '%s\\n' "${VERSION_FILES[@]}") <<< "$names")" ] || return 1\n""", "", 1)),
-    (
-        "the bump's parent unread",
-        lambda t: t.replace('if [ "$(git rev-parse "$BUMP^")" != "$HEAD_SHA" ] || ! version_only', "if ! version_only", 1),
-    ),
-    (
-        "the bump held to every version file",
-        lambda t: t.replace(
-            '[ -n "$names" ] || return 1',
-            """[ "$(LC_ALL=C sort <<< "$names")" = "$(printf '%s\\n' "${VERSION_FILES[@]}" | LC_ALL=C sort)" ] || return 1""",
-            1,
-        ),
-    ),
-    ("the push not atomic", lambda t: t.replace("git push --atomic origin", "git push origin", 1)),
-    ("the push naming HEAD", lambda t: t.replace('"$TAGGED:refs/heads/main"', "HEAD", 1)),
-    ("main's head unread before the proof", lambda t: t.replace("main_is_head || exit 1", ":", 1)),
-    ("main's head unread after the proof", lambda t: t.replace("if ! main_is_head; then", "if false; then", 1)),
-    ("an empty note let through", lambda t: t.replace(""" || ! grep -q '[^[:space:]]' <<<"$NOTE"; then""", "; then", 1)),
-    ("the tag without the note", lambda t: t.replace('-F "$TAG_MESSAGE"', '-m "Release $VERSION"')),
-    ("the note's size unbounded", lambda t: t.replace('if [ "$(wc -c <"$NOTES")" -gt "$NOTE_LIMIT" ]; then', "if false; then", 1)),
-    ("the note's lines cleaned up by git", lambda t: t.replace("git tag -a --cleanup=verbatim", "git tag -a")),
+BUMP_MUTANTS = [
+    ("the version unchecked", lambda t: t.replace('declared=$(scripts/release/version.sh "$bumped")', 'declared=$version', 1)),
+    ("a version that ends its own line", lambda t: t.replace('[ "$declared" = "$version" ] ||', ": ||", 1)),
+    ("a lockfile left out", lambda t: t.replace(" crates/teller/fuzz/Cargo.lock)", ")", 1)),
+    ("the lockfiles unread", lambda t: t.replace('sys.exit("\\n".join(wrong) or None)', "", 1)),
+    ("the version written in another line", lambda t: t.replace(r"(?m)(^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = ", r"(?m)(^edition = ", 1)),
+    ("a commit of its own", lambda t: t + "git commit -qam bump\n"),
 ]
 
 
@@ -2435,9 +2518,12 @@ def checks_through_the_build(wf):
 
 
 def no_image_jobs(wf):
-    for job in ("images", "hosting", "merge"):
+    gone = ("images", "hosting", "merge")
+    for job in gone:
         del wf["jobs"][job]
-    wf["jobs"]["release"]["needs"].remove("merge")
+    for job in wf["jobs"].values():
+        if "needs" in job:
+            job["needs"] = [n for n in needs_of(job) if n not in gone]
 
 
 def no_tag_job(wf):
@@ -2461,12 +2547,6 @@ def merged_by_pattern(wf):
     wf["jobs"]["release"]["steps"].insert(at, download)
 
 
-def loaded_under_the_registry(wf):
-    build_ = job_step(wf, "images", "build-push-action")["with"]
-    build_["outputs"] = build_["outputs"].replace("name=cyfr-scan/", "name=ghcr.io/cyfrworks/")
-    job_step(wf, "images", "trivy-action")["with"]["image-ref"] = "ghcr.io/cyfrworks/${{ matrix.image }}:${{ matrix.arch }}"
-
-
 def row(wf, image):
     return next(r for r in wf["jobs"]["images"]["strategy"]["matrix"]["include"] if r.get("image") == image)
 
@@ -2474,7 +2554,7 @@ def row(wf, image):
 BUILD = "build-push-action"
 MAY_FAIL = {"continue_on_error": True}
 PUBLISHES_NOTES = {
-    "needs": ["version", *CHECKS], "if": HERE, "timeout-minutes": 5, "permissions": {"contents": "write"},
+    "needs": ["version", *CHECKS], "if": FOR_A_TAG, "timeout-minutes": 5, "permissions": {"contents": "write"},
     "runs-on": "ubuntu-latest", "steps": [{"run": "gh release create x"}]}
 
 
@@ -2501,24 +2581,26 @@ def image_job_mutants(job):
         ("a scan that may fetch from a registry", change_step(job, "trivy-action", lambda s: s.pop("env"))),
         ("a scan whose findings never fail it", give(job, "trivy-action", exit_code="0")),
         ("a scan of another image", give(job, "trivy-action", image_ref=PUSHED)),
+        ("a scanner from a cache other jobs write", withhold(job, "trivy-action", "cache")),
         ("a scan of its critical findings alone", give(job, "trivy-action", severity="CRITICAL")),
         ("a scan allowed to fail", put_on(job, "trivy-action", **MAY_FAIL)),
         ("a scan run only if", put_on(job, "trivy-action", if_="matrix.arch == 'amd64'")),
-        ("no scanned-is-pushed step", remove_step(job, "scanned-is-pushed")),
-        ("|| : after the scanned-is-pushed check", replace_in_step(job, "scanned-is-pushed", '"$DIGEST"\n', '"$DIGEST" || :\n')),
-        ("no boot of the loaded image", remove_step(job, "image-boots.sh")),
+        ("the image loaded beside its push", give(job, BUILD, outputs=f"type=docker,name={PULLED}\n{BUILD_OUTPUTS}\n")),
+        ("the image set out by a tag", put_on(job, "candidate-image.sh", run='docker pull "$PUSHED:latest" && docker tag "$PUSHED:latest" "$SET_OUT"')),
+        ("no image set out", remove_step(job, "candidate-image.sh")),
+        ("the image set out once it is scanned", move_step(job, "candidate-image.sh", "image-boots.sh")),
+        ("|| : after the image's pull", put_on(job, "candidate-image.sh", run=PULL["run"] + " || :")),
+        ("the pull of another digest than the build's", change_step(job, "candidate-image.sh", lambda s: s["env"].update(DIGEST="${{ steps.home.outputs.digest }}"))),
+        ("another digest handed on than what was scanned and started",
+         change_step(job, "digest/$ARCH", lambda s: s["env"].update(DIGEST="${{ steps.other.outputs.digest }}"))),
+        ("no boot of the pushed image", remove_step(job, "image-boots.sh")),
         ("the boot on amd64 alone", put_on(job, "image-boots.sh", if_="matrix.arch == 'amd64'")),
         ("the boot after the digest's upload", move_step(job, "image-boots.sh", None)),
-        ("the boot of an image the build did not load", put_on(job, "image-boots.sh", env={"IMAGE": "${{ matrix.image }}", "LOADED": PUSHED})),
+        ("the boot of an image that was not pulled", put_on(job, "image-boots.sh", env={"IMAGE": "${{ matrix.image }}", "SET_OUT": "cyfr:ci"})),
         ("a boot step that runs nothing", put_on(job, "image-boots.sh", run="true")),
         ("a digest upload that may be empty", give(job, "upload-artifact", if_no_files_found="warn")),
-        ("no switch to the containerd image store", remove_step(job, STORE_SWITCH)),
-        ("the store switch after buildx's setup", move_step(job, STORE_SWITCH, "login-action")),
-        ("the store switch after the build", move_step(job, STORE_SWITCH, "trivy-action")),
-        ("the store switch with an if:", put_on(job, STORE_SWITCH, if_="runner.arch == 'X64'")),
-        ("continue-on-error on the store switch", put_on(job, STORE_SWITCH, **MAY_FAIL)),
-        ("|| true after the store switch", put_on(job, STORE_SWITCH, run=STORE_SWITCH + " || true\n")),
-        ("a store switch that only checks", put_on(job, STORE_SWITCH, run=STORE_SWITCH + " --check\n")),
+        ("BuildKit by a tag that moves", withhold(job, "setup-buildx-action", "driver-opts")),
+        ("another BuildKit than the file names", replace_in_step(job, "buildkit.sh", "$(scripts/ci/buildkit.sh)", "moby/buildkit:latest")),
     ]]
 
 
@@ -2527,8 +2609,9 @@ MUTANTS = [
     # The workflow and its graph.
     ("another name", lambda wf: wf.update(name="Publish")),
     ("no pre-release tag starts the workflow", lambda wf: wf["on" if "on" in wf else True]["push"].update(tags=TAG_FILTERS[:1])),
-    ("the workflow started by hand", lambda wf: wf["on" if "on" in wf else True].update(workflow_dispatch=None)),
-    ("the concurrency group publish", lambda wf: wf["concurrency"].update(group="publish")),
+    ("the workflow started by a push to main", lambda wf: wf["on" if "on" in wf else True]["push"].update(branches=["main"])),
+    *[(f"a candidate that goes on to {job}", on_job(job, lambda j: j.update({"if": HERE}))) for job in ("merge", "release", "provenance", "tags")],
+    ("two publications at a time", lambda wf: wf["concurrency"].update(group="publish-${{ github.ref }}")),
     ("a run that a later one cancels", lambda wf: wf["concurrency"].update({"cancel-in-progress": True})),
     ("broad default permissions", lambda wf: wf.update(permissions={"contents": "write", "packages": "write"})),
     ("another registry", lambda wf: wf["env"].update(REGISTRY="ghcr.io/other")),
@@ -2537,6 +2620,7 @@ MUTANTS = [
     ("a check dropped from the merge's needs", needs_dropped("merge", "security")),
     ("a check dropped from the CLI release's needs", needs_dropped("release", "suites")),
     ("a check dropped from the provenance's needs", needs_dropped("provenance", "keeper-ci")),
+    ("a check dropped from the tags' needs", needs_dropped("tags", "suites")),
     ("the merge reaching the checks only through the build", checks_through_the_build),
     ("the merge without the hosting machine's image", needs_dropped("merge", "hosting")),
     ("the merge runs always()", on_job("merge", lambda j: j.update({"if": "${{ always() }}"}))),
@@ -2554,6 +2638,10 @@ MUTANTS = [
         suites=j["strategy"]["matrix"]["include"][0]["suites"].replace(" seed", "")))),
     ("suites given to no machine of their own", on_job("suites", lambda j: j["with"].pop("runner"))),
     ("the suites allowed to fail", on_job("suites", lambda j: j.update({"continue-on-error": True}))),
+    ("the suites on images of their own", on_job("suites", lambda j: j["with"].pop("candidate"))),
+    ("the suites on images of their own, said", on_job("suites", lambda j: j["with"].update(candidate=False))),
+    ("the suites beside the builds of what they run", needs_dropped("suites", "images")),
+    ("the suites beside the hosting machine's build", needs_dropped("suites", "hosting")),
     # The secrets.
     ("another secret read", put_on("release", "goreleaser-action", env={
         **GORELEASER_STEP["env"], "HOMEBREW_TAP_TOKEN": "${{ secrets.HOMEBREW_TAP_TOKEN }}"})),
@@ -2568,6 +2656,14 @@ MUTANTS = [
     ("continue-on-error on the tag comparison", put_on(TAG_JOB, "version.sh", **MAY_FAIL)),
     ("continue-on-error on the tag check job", on_job(TAG_JOB, lambda j: j.update({"continue-on-error": True}))),
     ("an inexact tag comparison", replace_in_step(TAG_JOB, "version.sh", '"$GITHUB_REF_NAME" != ', '"${GITHUB_REF_NAME#v}" != ')),
+    ("a tag taken for a candidate's branch", replace_in_step(TAG_JOB, "version.sh", '"$GITHUB_EVENT_NAME" = push', '"$GITHUB_EVENT_NAME" = tag')),
+    ("a commit that nothing proves", remove_step(TAG_JOB, "release-commit.sh")),
+    ("the commit's proof after the tag's comparison", move_step(TAG_JOB, "release-commit.sh", "release-note.sh")),
+    ("the commit's proof of main's head and not of the tag's", put_on(TAG_JOB, "release-commit.sh", run='scripts/ci/release-commit.sh origin/main')),
+    ("the commit's proof with an if:", put_on(TAG_JOB, "release-commit.sh", if_="github.event_name == 'push'")),
+    ("continue-on-error on the commit's proof", put_on(TAG_JOB, "release-commit.sh", **MAY_FAIL)),
+    ("the commit alone checked out, without what was released before", withhold(TAG_JOB, "actions/checkout", "fetch-depth")),
+    ("another version handed on", on_job(TAG_JOB, lambda j: j["outputs"].update(version="${{ github.ref_name }}"))),
     ("a tag mismatch that exits 0", replace_in_step(TAG_JOB, "version.sh", "exit 1\nfi", "exit 0\nfi")),
     ("the version read from another file", replace_in_step(TAG_JOB, "version.sh", "$(scripts/release/version.sh)", "$(scripts/release/version.sh apps/prism/Cargo.toml)")),
     ("GITHUB_REF_NAME fixed on the tag comparison", put_on(TAG_JOB, "version.sh", env={"GITHUB_REF_NAME": "1.2.3"})),
@@ -2583,7 +2679,6 @@ MUTANTS = [
     ("the home's image from another file", lambda wf: row(wf, "cyfr").update(file="scripts/release/enterprise.Dockerfile")),
     ("no AppArmor profile loaded for the Locus image", remove_step("images", "apparmor-profile.sh")),
     ("the home's image given the hosting program", give("images", BUILD, build_contexts="hosting=enterprise")),
-    ("the loaded image named under the registry", loaded_under_the_registry),
     ("no APT_REFRESH build argument", withhold("images", BUILD, "build-args")),
     ("an APT_REFRESH that is not the archive's key", replace_in_step("images", KEY, "$(scripts/apt-key.sh)", "2026-10-15")),
     ("an APT_REFRESH read for the home's image alone", put_on("images", KEY, if_="matrix.image == 'cyfr'")),
@@ -2591,7 +2686,9 @@ MUTANTS = [
     ("an APT_REFRESH step after the build", move_step("images", KEY, None)),
     ("an exit before the APT_REFRESH key", replace_in_step("images", KEY, "apt_key=", "exit 0\napt_key=")),
     ("the APT_REFRESH key overwritten after it", replace_in_step("images", KEY, '"$GITHUB_OUTPUT"', '"$GITHUB_OUTPUT"\necho "key=2026-01-01" >> "$GITHUB_OUTPUT"')),
-    ("the browser unproved on arm64", remove_step("images", "browser.py")),
+    ("whose programs run in Locus unproved", remove_step("images", "kept_home.py")),
+    ("whose programs run in Locus proved on arm64 alone", put_on("images", "kept_home.py", if_=IS_LOCUS + " && matrix.arch == 'arm64'")),
+    ("whose programs run in Locus proved on an image that was not pulled", put_on("images", "kept_home.py", env={"SET_OUT": "cyfr-locus:ci"})),
     # The hosting machine's image.
     ("the hosting machine's image beside the home's", needs_dropped("hosting", "images")),
     ("the hosting machine's image on the home's of another release",
@@ -2614,12 +2711,27 @@ MUTANTS = [
     ("a merged digest upload that may be empty", give("merge", "upload-artifact", if_no_files_found="warn")),
     ("a merged digest that is not merge-image.sh's", put_on("merge", "merged/digest", env={"DIGEST": "${{ needs.images.outputs.digest }}"})),
     ("the merged digest recorded before the merge", move_step("merge", "merged/digest", "merge-image.sh")),
+    ("the merge given the version's name", replace_in_step("merge", "merge-image.sh", '"$IMAGE" ', '"$IMAGE" "$GITHUB_REF_NAME" ')),
+    ("the version named in the merge", add_step("merge", {"name": "x", "env": {"IMAGE": PUSHED}, "run": NAME_RUN})),
+    # The tags.
+    ("no tags", lambda wf: wf["jobs"].pop("tags")),
+    ("the tags moved before the release is signed", needs_dropped("tags", "release")),
+    ("the tags moved before the provenance", needs_dropped("tags", "provenance")),
+    ("the tags of an image that was built apart", put_on("tags", "tag-image.sh", run='scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat digests/amd64)"')),
+    ("the tags by another run's digest", give("tags", "download-artifact", run_id="1")),
+    ("no tag of the hosting machine's image", on_job("tags", lambda j: j["strategy"]["matrix"]["image"].remove(ENTERPRISE))),
+    ("a digest that is gone when the tags are given again", give("merge", "upload-artifact", retention_days=1)),
+    ("a build's digest that is gone when the merge is run again", give("images", "upload-artifact", retention_days=1)),
+    ("a tag that may fail", put_on("tags", "tag-image.sh", **MAY_FAIL)),
+    ("contents: write on the tags", on_job("tags", lambda j: j["permissions"].update(contents="write"))),
     # The CLI release.
     ("packages: write on the CLI release", on_job("release", lambda j: j["permissions"].update(packages="write"))),
     ("the CLI release without the merge", needs_dropped("release", "merge")),
     ("the merged digests downloaded by pattern", merged_by_pattern),
     ("one merged digest not downloaded", lambda wf: wf["jobs"]["release"]["steps"].remove(
         next(s for s in wf["jobs"]["release"]["steps"] if s.get("with", {}).get("name") == f"merged-{ENTERPRISE}"))),
+    ("the CLI compiled from a cache other jobs write", withhold("release", "setup-go", "cache")),
+    ("the CLI compiled from a cache other jobs write, said", give("release", "setup-go", cache=True)),
     ("another cosign", give("release", "cosign-installer", cosign_release="v3.0.0")),
     ("the scaffold packed without the digests", put_on("release", "scaffold.sh", run="scripts/release/scaffold.sh apps/codex/cyfr-scaffold.tar.gz\n")),
     ("the scaffold packed again after the validation",
@@ -2629,17 +2741,35 @@ MUTANTS = [
     ("the hosting image's schema not asked", replace_in_step("release", "manifest.sh", ' "$REGISTRY/cyfr-enterprise@$enterprise"', "")),
     ("the hosting image's schema read from a tag",
      replace_in_step("release", "manifest.sh", "cyfr-enterprise@$enterprise", "cyfr-enterprise:$GITHUB_REF_NAME")),
+    ("the schema not archived", remove_step("release", "schema-archive.py")),
+    ("the schema archived of a tag's image", replace_in_step("release", "schema-archive.py", '"$REGISTRY/cyfr@$cyfr"', '"$REGISTRY/cyfr:$GITHUB_REF_NAME"')),
+    ("the schema archived once the release is signed", move_step("release", "schema-archive.py", "release-note.sh")),
+    ("the schema archived without the manifest's fingerprint", replace_in_step("release", "schema-archive.py", '"$schema"', '"$(scripts/release/schema.sh)"')),
     ("no manifest validation", remove_step("release", "--manifest")),
     ("the manifest validation with an if:", put_on("release", "--manifest", if_="github.event_name == 'push'")),
     ("the manifest validated inside the checkout", replace_in_step("release", "--manifest", '"$RUNNER_TEMP/release/release.json"', "apps/codex/release.json")),
     ("the manifest signed before its validation", move_step("release", "sign-blob", "--manifest")),
+    ("a release that is tried again on the answer of its first try", remove_step("release", "release-commit.sh")),
+    ("the commit asked about once the manifest is signed", move_step("release", "release-commit.sh", "release-note.sh")),
+    ("a release that follows one its suites never saw", remove_step("release", "proved-against.sh")),
+    ("the last release asked about once the manifest is signed", move_step("release", "proved-against.sh", "release-note.sh")),
+    ("the last release asked about on the first try alone", put_on("release", "proved-against.sh", if_="github.run_attempt == 1")),
+    ("continue-on-error on the last release's question", put_on("release", "proved-against.sh", **MAY_FAIL)),
+    ("the last release compared with itself", replace_in_step("release", "proved-against.sh", '"$RUNNER_TEMP/proved/proved-against"', '<(scripts/ci/last-schema.sh schema)')),
+    ("the commit asked about before the manifest is written", move_step("release", "release-commit.sh", "scaffold.sh")),
+    ("the commit asked about again on the first try alone", put_on("release", "release-commit.sh", if_="github.run_attempt == 1")),
+    ("continue-on-error on the commit's second proof", put_on("release", "release-commit.sh", **MAY_FAIL)),
+    ("the release job without the right to read the runs", on_job("release", lambda j: j["permissions"].pop("actions"))),
+    ("the release job without what was released before", withhold("release", "actions/checkout", "fetch-depth")),
+    ("the tags held back by a red run once the release is out",
+     add_step("tags", {"name": "x", "env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN})),
     ("no manifest signature", remove_step("release", "sign-blob")),
     ("a manifest signature without --bundle", replace_in_step("release", "sign-blob", "--bundle", "--output-signature")),
     ("a manifest signed into the legacy bundle", replace_in_step("release", "sign-blob", " --new-bundle-format", "")),
     ("the manifest signed once", replace_in_step("release", "sign-blob", "scripts/ci/retry.sh ", "")),
     ("the manifest's bundle under another name", replace_in_step("release", "sign-blob", "release.json.sigstore.json", "release.json.bundle")),
     ("the release note not written", remove_step("release", "release-note.sh")),
-    ("the release note written after GoReleaser", move_step("release", "release-note.sh", "attest-build-provenance")),
+    ("the release note written after GoReleaser", move_step("release", "release-note.sh", None)),
     ("GoReleaser before the manifest's signature", move_step("release", "goreleaser-action", "sign-blob")),
     ("GoReleaser without the release note", give("release", "goreleaser-action", args="release --clean")),
     ("GoReleaser's notes from another file", give("release", "goreleaser-action", args="release --clean --release-notes ${{ runner.temp }}/release/other.md")),
@@ -2647,8 +2777,19 @@ MUTANTS = [
     ("no RELEASE_MANIFEST_DIR on GoReleaser", change_step("release", "goreleaser-action", lambda s: s["env"].pop("RELEASE_MANIFEST_DIR"))),
     ("a RELEASE_MANIFEST_DIR that is not the manifest's",
      change_step("release", "goreleaser-action", lambda s: s["env"].update(RELEASE_MANIFEST_DIR="${{ runner.temp }}"))),
-    ("no attestation of the checksums", remove_step("release", "attest-build-provenance")),
-    ("the provenance of other files", replace_in_step("release", "checksum_file", '"Checksum"', '"Archive"')),
+    # What comes after the publication.
+    ("the checksums attested by the job that publishes", lambda wf: wf["jobs"]["release"]["steps"].append(wf["jobs"]["attest"]["steps"].pop(3))),
+    ("the digests told by the job that publishes", on_job("release", lambda j: j.update(outputs={"hashes": "x"}))),
+    ("the release published once more to attest it", add_step("attest", {"uses": "goreleaser/goreleaser-action@" + "0" * 40})),
+    ("the attestation before the release", lambda wf: (needs_dropped("attest", "release")(wf), wf["jobs"]["release"]["needs"].append("attest"))),
+    ("no attestation of the checksums", remove_step("attest", "attest-build-provenance")),
+    ("checksums attested that nobody verified", replace_in_step(
+        "attest", "published-checksums.sh", PUBLISHED_RUN, 'gh release download "$GITHUB_REF_NAME" --pattern checksums.txt --output "$RUNNER_TEMP/checksums.txt"')),
+    ("the checksums of another release", replace_in_step("attest", "published-checksums.sh", '"$GITHUB_REF_NAME"', '"$(scripts/ci/published-releases.sh | head -n 1)"')),
+    ("the attestation of what this run has and did not publish", give("attest", "attest-build-provenance", subject_path="apps/codex/dist/checksums.txt")),
+    ("the provenance of other files", replace_in_step("attest", "hashes=", "checksums.txt", "other.txt")),
+    ("contents: write on the attestation", on_job("attest", lambda j: j["permissions"].update(contents="write"))),
+    ("a check dropped from the attestation's needs", needs_dropped("attest", "security")),
     # The provenance.
     ("the provenance of another job's output", on_job("provenance", lambda j: j["with"].update({"base64-subjects": "x"}))),
     ("another provenance generator", on_job("provenance", lambda j: j.update(uses=PROVENANCE.replace("v2.1.0", "main")))),
@@ -2690,7 +2831,7 @@ CI_BUILD_MUTANTS = [
     ("the older home's image made with a plain docker build", built_otherwise(
         "suites.yml", "update-old-home", run="docker build -t cyfr:old .")),
     ("the arm64 Locus image made with docker buildx build", built_otherwise(
-        "locus-arm64.yml", "pinned-programs", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
+        "locus-arm64.yml", "image", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
     ("another action that builds an image", lambda workflows, actions: actions.update(
         planted={"runs": {"using": "composite", "steps": [{"uses": "docker/build-push-action@v7"}]}})),
     ("the action's key the UTC date", action_key(lambda s: s.update(run=s["run"].replace("$(scripts/apt-key.sh)", "$(date -u +%F)")))),
@@ -2700,19 +2841,101 @@ CI_BUILD_MUTANTS = [
     ("the action's build without APT_REFRESH", action_build(lambda s: s["with"].pop("build-args"))),
     ("the action's Locus image from the home's Dockerfile", action_build(lambda s: s["with"].update(file="Dockerfile"))),
     ("the action's home image given the hosting program", action_build(lambda s: s["with"].update({"build-contexts": "hosting=enterprise"}))),
+    ("the action's BuildKit by a tag that moves", on_action(lambda runs: ci_step(runs, lambda s: "setup-buildx" in str(s.get("uses"))).pop("with"))),
     ("the action building a second time with no key", on_action(lambda runs: runs["steps"].append(
         {"name": "Build again", "shell": "bash", "run": "docker build -f Dockerfile.locus ."}))),
 ]
 
 
+def on_suite(job, change):
+    return lambda suites, action: change(suites["jobs"][job])
+
+
+def step_of(job, holds):
+    return next(s for s in job["steps"] if holds(s))
+
+
+def swap(job, holds, step):
+    """The job's step that `holds`, made `step`."""
+    def change(its):
+        found = step_of(its, holds)
+        found.clear()
+        found.update(copy.deepcopy(step))
+
+    return on_suite(job, change)
+
+
+def drop(job, holds):
+    return on_suite(job, lambda j: j["steps"].remove(step_of(j, holds)))
+
+
+def add(job, step, at):
+    return on_suite(job, lambda j: j["steps"].insert(at, copy.deepcopy(step)))
+
+
+def builds_here(step):
+    return step.get("uses") == IMAGE_BUILD
+
+
+def loads_the_home(step):
+    return step.get("uses") == IN_ITS_PLACE[HOME]["uses"]
+
+
+def sets_out(step):
+    return step.get("uses") == CANDIDATE
+
+
+def on_candidate(change):
+    return lambda suites, action: change(action["runs"]["steps"])
+
+
+# Each puts another image in the place of the one a release's run pushed, and
+# is refused by check_candidate.
+CANDIDATE_MUTANTS = [
+    ("Locus's image built for a release's proofs", swap("backends-machine", builds_here, {k: v for k, v in IN_ITS_PLACE[LOCUS].items() if k != "if"})),
+    ("the release's Locus image not set out", drop("builder", sets_out)),
+    ("the home's image as this run built it for a release's proofs",
+     swap("teller", loads_the_home, {k: v for k, v in IN_ITS_PLACE[HOME].items() if k != "if"})),
+    ("the release's home image not set out", drop("chat", sets_out)),
+    ("the home's image set out as Locus's", swap("compose-locus", sets_out, {**SET_OUT[LOCUS], "with": {"image": "cyfr", "tag": LOCUS}})),
+    ("another image given the home's name", add("chat", {"run": "docker tag alpine cyfr:ci"}, -1)),
+    ("the slice on programs of its own", on_suite("slice", lambda j: step_of(j, lambda s: "proof.mjs" in str(s.get("run"))).pop("env"))),
+    ("the home beside a Locus on programs of its own", on_suite("slice", lambda j: step_of(j, lambda s: "locus.sh" in str(s.get("run")))["env"].pop("RELEASE_BOOT_IMAGE"))),
+    ("the custody of a teller of its own", on_suite("custody", lambda j: step_of(j, lambda s: "proof.py" in str(s.get("run"))).update(
+        run="python3 -I crates/teller/tests/custody-proof/proof.py --runs 1"))),
+    ("a runner of its own", drop("locus-bins", lambda s: "runner.sh take" in str(s.get("run")))),
+    ("a job more that nobody says the images of", lambda suites, action: suites["jobs"].update(more={"steps": []})),
+    ("a job of sources that builds an image", add("codex", {"uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}, 0)),
+    *[(f"{proof} on a daemon of its own", swap(name, lambda s, proof=proof: proof in str(s.get("run")), {
+        "name": "Test", "run": proof, "env": {"RELEASE_BOOT_IMAGE": HOME}})) for proof, name in HOSTING_PROOFS.items()],
+    ("the home's image pulled where the hosting machine's has it", add("homes", SET_OUT[HOME], 1)),
+    ("the home's image as this run built it, for no other to be made on", drop("homes", lambda s: s.get("run") == IN_ITS_PLACE[HOSTS]["run"])),
+    ("the homes' browsers on no proof", drop("homes", lambda s: "multi-home-smoke" in str(s.get("run")))),
+    ("the hosting machine's image made again for a release", add("homes", {"run": IN_ITS_PLACE[HOSTS]["run"]}, -1)),
+    ("the hosting machine's image made for a release, in its place", swap("hosting", lambda s: "hosting-image.sh" in str(s.get("run")), {"run": IN_ITS_PLACE[HOSTS]["run"]})),
+    *[(f"the release's hosting image not set out, in {job}", on_suite(job, lambda j: j["steps"].remove(step_of(j, lambda s: HOSTS in str(s.get("with")))))) for job in ("hosting", "homes")],
+    ("which release was proved against not handed on", on_suite("update", lambda j: j["steps"].pop())),
+    ("which release was proved against not written down", on_suite("update", lambda j: j["steps"][-2].update(
+        run=j["steps"][-2]["run"].replace(' --record "$RUNNER_TEMP/proved-against"', "")))),
+    ("which release was proved against handed on though the proof failed", on_suite("update", lambda j: j["steps"][-1].update({"if": "always()"}))),
+    ("which release was proved against gone when the release is tried again", on_suite("update", lambda j: j["steps"][-1]["with"].update({"retention-days": 1}))),
+    ("suites that are a release's unless they are not", lambda suites, action: suites["on" if "on" in suites else True]["workflow_call"]["inputs"]["candidate"].update(default=True)),
+    ("the candidate by a tag of the registry's", on_candidate(lambda steps: steps[1].update(run='docker pull "ghcr.io/cyfrworks/$IMAGE:latest" && docker tag "ghcr.io/cyfrworks/$IMAGE:latest" "$TAG"'))),
+    ("the candidate by amd64's digest on both", on_candidate(lambda steps: steps[0]["with"].update(name="digest-${{ inputs.image }}-amd64"))),
+    ("the candidate by a digest the merge does not read", on_candidate(lambda steps: steps[0]["with"].update(name="proved-${{ inputs.image }}-" + ARCH_HERE))),
+    ("the candidate that may not be there", on_candidate(lambda steps: steps[1].update({"continue-on-error": True}))),
+]
+
+
+ADVISORIES_MUTANTS = [
+    ("a candidate whose advisories nobody reads", on_job("workspace-advisories", lambda j: j.update({"if": j["if"].replace(" || github.event_name == 'workflow_dispatch'", "")}))),
+    ("a tag whose advisories nobody reads", on_job("workspace-advisories", lambda j: j.update({"if": "github.event_name == 'schedule'"}))),
+    ("the native client's advisories unread", lambda wf: wf["jobs"]["workspace-advisories"]["steps"].pop()),
+]
+
+
 # Mutants of suites.yml's tooling job, each refused by check_publish_test.
 SUITES_MUTANTS = [
-    ("no switch to the containerd image store", remove_step("tooling", STORE_SWITCH)),
-    ("the store switch after the publication test", move_step("tooling", STORE_SWITCH, None)),
-    ("the store switch with an if:", put_on("tooling", STORE_SWITCH, if_="runner.arch == 'X64'")),
-    ("continue-on-error on the store switch", put_on("tooling", STORE_SWITCH, **MAY_FAIL)),
-    ("|| true after the store switch", put_on("tooling", STORE_SWITCH, run=STORE_SWITCH + " || true\n")),
-    ("a store switch that only checks", put_on("tooling", STORE_SWITCH, run=STORE_SWITCH + " --check\n")),
     ("no publication test", remove_step("tooling", PUBLISH_TEST)),
     ("continue-on-error on the publication test", put_on("tooling", PUBLISH_TEST, **MAY_FAIL)),
     ("the tooling job by another word", on_job("tooling", lambda j: j.update({"if": TOOLING.replace("tooling", "tools")}))),
@@ -2740,6 +2963,8 @@ def attach(change):
 
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
+    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop(1)),
+    ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop()),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),
@@ -2801,9 +3026,12 @@ def graph_mode():
 
     real, full, suites, codex_ci, goreleaser = map(loaded, (RELEASE, FULL, SUITES, CODEX_CI, GORELEASER))
     files, ci = dockerfiles(), ci_build_sources()
+    candidate, security = (suites, ci[1]["candidate-image"]), ci[0]["security.yml"]
     for name, reason in [
         ("release.yml", refusal(real, full)),
         ("suites.yml", check_publish_test(suites, full)),
+        ("the images the suites run on", check_candidate(*candidate)),
+        ("security.yml", check_advisories(security)),
         ("the Dockerfiles", check_apt_layers(files)),
         ("CI's image builds", check_ci_builds(*ci)),
         (".goreleaser.yml", check_goreleaser(goreleaser) or check_ignored(CHECKOUT_WRITES)),
@@ -2820,6 +3048,8 @@ def graph_mode():
         failures.append("the graph check refused an allowed condition")
     failures += documents_accepted("release.yml", real, MUTANTS, lambda wf: refusal(wf, full))
     failures += documents_accepted("suites.yml", suites, SUITES_MUTANTS, lambda wf: check_publish_test(wf, full))
+    failures += documents_accepted("the images the suites run on", candidate, CANDIDATE_MUTANTS, lambda mutant: check_candidate(*mutant))
+    failures += documents_accepted("security.yml", security, ADVISORIES_MUTANTS, check_advisories)
     failures += documents_accepted("codex-ci.yml", codex_ci, REHEARSAL_MUTANTS, lambda wf: check_rehearsal(wf, real))
     failures += documents_accepted("CI's image builds", ci, CI_BUILD_MUTANTS, lambda mutant: check_ci_builds(*mutant))
     failures += documents_accepted(".goreleaser.yml", goreleaser, GORELEASER_MUTANTS, check_goreleaser)
@@ -2878,9 +3108,10 @@ def graph_mode():
     failures += held(SCAFFOLD_SH, SCAFFOLD_MUTANTS, lambda script: scaffold_failure(script, version))
     failures += held(SCHEMA_SH, SCHEMA_MUTANTS, lambda script: manifest_steps_failure({SCHEMA_SH: script}, version))
     failures += held(MANIFEST_SH, MANIFEST_MUTANTS, lambda script: manifest_steps_failure({MANIFEST_SH: script}, version))
+    failures += held(BUMP_SH, BUMP_MUTANTS, bump_failure)
     failures += held(RELEASE_SH, RELEASE_SH_MUTANTS, helper_failure)
     failures += held(RELEASE_NOTE_SH, RELEASE_NOTE_MUTANTS, release_note_failure)
-    reason = helper_with_cargo(read_text(RELEASE_SH))
+    reason = bump_with_cargo(read_text(BUMP_SH))
     failures += [reason] if reason else []
     found, modes = manifest_mode_failures(version)
     failures += found
@@ -2892,13 +3123,13 @@ def graph_mode():
     accepted, no_versions = version_vectors()
     print(
         f"tag pipeline ok: release.yml, suites.yml's publication test, .goreleaser.yml and its rehearsal, CI's image builds and "
-        f"the Dockerfiles; the tag check run in {tags} cases, the scaffold and release.sh for {len(accepted)} versions and against "
+        f"the Dockerfiles; the tag check run in {tags} cases, the scaffold, bump.sh and release.sh for {len(accepted)} versions and against "
         f"{len(no_versions)}, release.json made and refused, the release note, and {modes} manifest-mode cases, under {range_locale()}, "
         f"{'with' if shutil.which('cargo') else 'without'} the real cargo; "
-        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, "
+        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, {len(CANDIDATE_MUTANTS)} of the images it runs on, {len(ADVISORIES_MUTANTS)} of security.yml, "
         f"{len(REHEARSAL_MUTANTS)} of codex-ci.yml, {len(CI_BUILD_MUTANTS)} of CI's image builds, {len(GORELEASER_MUTANTS)} of .goreleaser.yml, "
         f"{len(layers)} of the Dockerfiles, {len(VERSION_SH_MUTANTS)} of version.sh, {len(SCAFFOLD_MUTANTS)} of scaffold.sh, "
-        f"{len(SCHEMA_MUTANTS)} of schema.sh, {len(MANIFEST_MUTANTS)} of manifest.sh, {len(RELEASE_SH_MUTANTS)} of release.sh and "
+        f"{len(SCHEMA_MUTANTS)} of schema.sh, {len(MANIFEST_MUTANTS)} of manifest.sh, {len(BUMP_MUTANTS)} of bump.sh, {len(RELEASE_SH_MUTANTS)} of release.sh and "
         f"{len(RELEASE_NOTE_MUTANTS)} of release-note.sh; {vectors} manifest vectors and {versions} versions held to the rule, which "
         f"{len(RULE_MUTANTS)} other rules and {len(file_mutants)} mutants of the vector file fail"
     )

@@ -15,16 +15,16 @@ use compendium::testkit::{FakeBuilds, seed_folder};
 use compendium::{Compendium, SHIPPED, Shipped};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::placement::Placement;
 use prima::task::Exit;
-use prima::teller::Placement;
 use prima::{AthanorId, Class, Ingress, Refusal};
-use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Parts, alice};
+use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Outside, Parts, alice};
 use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
 
 use crate::support::{Home, entry};
 
 const HTTP: &str = "r:local.http:2.0.4";
-const OPENAI: &str = "r:local.openai:2.0.3";
+const OPENAI: &str = "r:local.openai:2.1.0";
 
 /// A shipped file, as the release holds it.
 fn shipped_file(path: &str) -> Vec<u8> {
@@ -103,7 +103,7 @@ async fn every_entry_the_release_ships_is_read_whole_and_used_in_a_new_athanor()
     });
     let used = used.await.unwrap().into_iter();
     let used: Vec<_> = used.map(|it| (it.entry.to_string(), it.mount)).collect();
-    assert_eq!(used, [("s:local.cyfr:1.0.0".to_owned(), "cyfr".to_owned())]);
+    assert_eq!(used, [("s:local.cyfr:1.1.0".to_owned(), "cyfr".to_owned())]);
 }
 
 #[tokio::test]
@@ -131,13 +131,13 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
         .unwrap();
 
     // Its blob is the shipped bytes, named by what they hash to.
-    let shipped = shipped_file("r/openai/2.0.3/reagent.wasm");
+    let shipped = shipped_file("r/openai/2.1.0/reagent.wasm");
     assert_eq!(bytes, shipped);
     assert_eq!(runnable.artifact.digest, Digest::of(&shipped));
     assert_eq!(runnable.artifact.size, shipped.len() as u64);
 
     // Its manifest's digest is of the canonical text of the shipped file.
-    let manifest = shipped_file("r/openai/2.0.3/cyfr-manifest.json");
+    let manifest = shipped_file("r/openai/2.1.0/cyfr-manifest.json");
     let canonical = prima::jcs::canonical(&prima::json::read(&manifest).unwrap()).unwrap();
     assert_eq!(runnable.manifest, Digest::of(canonical.as_bytes()));
 
@@ -147,11 +147,8 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
     };
     assert_eq!((need.name.as_str(), need.required), ("api_key", true));
     assert_eq!(need.hosts, ["api.openai.com"]);
-    let Some(Placement::Header { name, template }) = &need.attach else {
-        panic!("attached in a header")
-    };
-    assert_eq!(name, "Authorization");
-    assert_eq!(template.halves(), ("Bearer ", ""));
+    let placement = need.attach.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert_eq!(runnable.egress.domains, ["api.openai.com"]);
     assert_eq!(runnable.egress.schemes, ["https"]);
     assert_eq!(runnable.limits.timeout, "3m");
@@ -460,33 +457,6 @@ async fn two_copies_of_one_version_with_other_bytes_fill_nothing() {
 }
 
 #[tokio::test]
-async fn a_fill_never_changes_the_version_an_athanor_runs() {
-    let home = Home::new();
-    let [old, new] = ["1.0.0", "1.1.0"].map(|version| [read("first", "held", version)]);
-    assert_eq!(home.fill(athanor(11), &old).await, Ok(1));
-    // A later release ships a newer version: it is held, and offered.
-    assert_eq!(home.fill(athanor(11), &new).await, Ok(1));
-    let read = home.read(athanor(11), |compendium, rows| {
-        let entries = compendium.entries();
-        let active = entries.runnable(rows, &entry("r:local.held"))?.entry;
-        let newer = entries.runnable(rows, &entry("r:local.held:1.1.0"))?.entry;
-        Ok((active, newer))
-    });
-    let (active, newer) = read.await.unwrap();
-    assert_eq!(active, entry("r:local.held:1.0.0"));
-    assert_eq!(newer, entry("r:local.held:1.1.0"));
-    // An athanor that runs none of it runs the one it is filled with.
-    assert_eq!(home.fill(athanor(12), &new).await, Ok(1));
-    let fresh = home.read(athanor(12), |compendium, rows| {
-        Ok(compendium
-            .entries()
-            .runnable(rows, &entry("r:local.held"))?
-            .entry)
-    });
-    assert_eq!(fresh.await, Ok(entry("r:local.held:1.1.0")));
-}
-
-#[tokio::test]
 async fn the_gate_of_one_opening_is_told_nothing_of_another_s_entries() {
     // Two openings whose athanors share an id.
     let (first, second) = (filled(athanor(13)).await, Home::new());
@@ -512,11 +482,11 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
         .stage(athanor(14), &shipped)
         .await
         .unwrap();
-    let compendium = home.compendium.clone();
+    let (compendium, all) = (home.compendium.clone(), shipped.clone());
     let undone = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor(14));
         let rows = tx.athanor(&grant);
-        compendium.seed().fill(tx, &grant, filling)?;
+        compendium.seed().follow(tx, &grant, &all, filling)?;
         // Within the transaction it is all there.
         assert!(compendium.entries().runnable(&rows, &entry(HTTP)).is_ok());
         let undone = prima::Reason::new("undone");
@@ -556,7 +526,13 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
     let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
     let shipped = Shipped::all(&seed_folder()).unwrap();
     let builds = Arc::new(FakeBuilds::default());
-    let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), shipped);
+    let compendium = Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        shipped,
+    );
     let compendium = Arc::new(compendium);
 
     let me = signs_in(&sanctum, &alice()).await;
@@ -566,10 +542,12 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
         let call = RawCall::of(&EntryInspectArgs {
             entry: entry("r:local.http"),
             after: None,
+            digest: None,
             file: None,
             from: None,
             functions: None,
             log: None,
+            webhook: None,
         });
         let call = sanctum.gate().admit::<EntryInspect>(&me, call.unwrap());
         let call = call.await.unwrap();

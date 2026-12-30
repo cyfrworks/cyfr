@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 
 use prima::b64;
 use prima::dest::{HostPattern, Method, PathPrefix, Scheme, Target};
+use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind};
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -84,7 +85,11 @@ fn near() -> impl Strategy<Value = Binding> {
             select(vec![Scheme::Https, Scheme::Https, Scheme::Http]),
             select(vec![443, 443, 8443]),
         ),
-        (any::<bool>(), 1..3u64),
+        (
+            any::<bool>(),
+            1..3u64,
+            select(vec!["authorization: Bearer {}", "x-api-key: {}"]),
+        ),
         prop::sample::select(vec![
             CredentialKind::ApiKey,
             CredentialKind::ApiKey,
@@ -92,11 +97,12 @@ fn near() -> impl Strategy<Value = Binding> {
         ]),
     )
         .prop_map(
-            |(hosts, methods, paths, (scheme, port), (disclosable, revision), kind)| {
+            |(hosts, methods, paths, (scheme, port), (disclosable, revision, placement), kind)| {
                 let mut near = binding();
                 near.kind = kind;
                 near.disclosable = disclosable;
                 near.revision = revision;
+                near.placement = Some(Placement::declared(placement));
                 near.destination.scheme = scheme;
                 near.destination.port = port;
                 near.destination.methods = methods;
@@ -145,7 +151,7 @@ proptest! {
     #[test]
     fn no_cut_of_an_output_lets_a_secret_through(
         secret in "[!-~é ]{4,24}",
-        said in vec((any::<prop::sample::Index>(), "[a-z =%\\\\\"]{0,6}"), 1..8),
+        said in vec((any::<prop::sample::Index>(), "[a-z =%\\\\\"\n]{0,6}"), 1..8),
         cuts in cuts(),
     ) {
         let forms = forms(&secret);
@@ -155,12 +161,12 @@ proptest! {
             text.push_str(between);
             text.push_str(form.get(&forms));
         }
-        let mut stream = mask.stream();
+        let mut lagging = mask.lagging();
         let mut masked = Vec::new();
         for piece in pieces(text.as_bytes(), &cuts) {
-            masked.extend(stream.push(piece));
+            masked.extend(lagging.push(piece));
         }
-        masked.extend(stream.finish());
+        masked.extend(lagging.finish());
         for form in &forms {
             prop_assert!(!holds(&masked, form), "a form of {} bytes is left", form.len());
         }

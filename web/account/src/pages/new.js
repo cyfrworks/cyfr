@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// /account/new#name=&request=: an account made in this browser (plan §7).
+// /account/new#name=&request=: an account made in this browser, by a
+// person who came by themselves or, with `request=`, from a CYFR's sign-in
+// the sign page sent along. The CYFR waits a few minutes for its answer, and
+// saving a recovery code may take longer, so the request's time stops nothing
+// here: once the name is the account's, the page answers a request that still
+// lasts, with the passkey just made and no other, and leads back from a late
+// one to the CYFR, which asks anew. Either way it names the CYFR first: the
+// link here may be anybody's.
 //
 // The order: the name is checked at the registry and the policy, when the
 // registry names one, accepted by a checkbox beside its terms, drawn in the
@@ -18,7 +25,9 @@
 // request is sent at most once, since its nonce is spent once: one sent
 // before, or past its expiry, is signed again with the same body, so a
 // resume never accepts a version the person did not; a newer version the
-// registry asks for is asked of the person again. The name step reads the
+// registry asks for is asked of the person again. A request refused as one too
+// many is not sent again before the time the server gave, by this page, loaded
+// again or not, or by another tab. The name step reads the
 // handle first, so a claim whose response was lost is reconciled: ours is
 // done, another's asks for a new name, free signs a fresh claim. The recovery key stays in page memory until the name is
 // reconciled; a resume in a new tab asks for the code to re-derive it.
@@ -32,10 +41,11 @@ import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here} from "./common.js"
-import {goBack, readSigned, sign} from "./sign.js"
+import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
-import {readTerms} from "../network.js"
-import {$, attempt, copyCode, drawCode, only, say, tell, words} from "../view.js"
+import {readConfig, readTerms} from "../network.js"
+import {parseFragment, readRequest} from "../sign_in.js"
+import {$, attempt, copyCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
@@ -54,7 +64,8 @@ async function showTerms(doc, env, policy, ids) {
   const link = $(doc, ids.link)
   const box = $(doc, ids.box)
   link.href = policy.url
-  $(doc, ids.version).textContent = `, version ${policy.version}`
+  // A version ends in its text's SHA-256, whose first 8 digits are enough to see.
+  $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`
   box.hidden = true
   try {
     const {title, markdown: text} = await readTerms(policy.url, env.fetch)
@@ -65,6 +76,13 @@ async function showTerms(doc, env, policy, ids) {
   } catch (_error) {
     // The link to policy.url stays.
   }
+}
+
+/** The name `typed` spells, as a registry holds it: throws `name_empty` or `name_invalid`. */
+function readName(typed) {
+  const name = typed.trim().toLowerCase()
+  if (!name) refuse("name_empty")
+  return isHandle(name) ? name : refuse("name_invalid")
 }
 
 export class Creation {
@@ -83,12 +101,13 @@ export class Creation {
     this.attempt = null
   }
 
-  /** Whether `name` can be claimed: resolves, or throws `name_invalid` or `name_taken`. */
-  async check(name) {
-    if (!isHandle(name)) refuse("name_invalid")
+  /** The name `typed`, which can be claimed: throws as `readName` does, or `name_taken`. */
+  async check(typed) {
+    const name = readName(typed)
     const found = await this.registry.handle(name)
     if (found.answer) refuse("name_taken")
     if (found.error !== "handle_not_found") refuse(found.error)
+    return name
   }
 
   /**
@@ -141,13 +160,18 @@ export class Creation {
 
   /** A new name for an account whose name was taken meanwhile; its claim is signed when sent. */
   rename(name) {
-    if (!isHandle(name)) refuse("name_invalid")
     this.keep({name, claim: null})
   }
 
   /** The person accepted the policy this page's configuration names now, the registry having asked for it. */
   acceptPolicy() {
     this.keep({accepted: this.config.policy.version, accept: null})
+  }
+
+  /** The account made and its passkey, as `sign` takes them: no other the browser holds may answer for it. */
+  made() {
+    const {identifier, add_key: {key}} = this.attempt
+    return {identifier, key}
   }
 
   keep(fields) {
@@ -167,31 +191,52 @@ export class Creation {
   }
 
   async register() {
-    await this.directory.register(this.attempt.genesis)
+    await this.asks("register", () => this.directory.register(this.attempt.genesis))
   }
 
   async append() {
-    await this.directory.append(this.attempt.identifier, this.attempt.add_key)
+    await this.asks("append", () => this.directory.append(this.attempt.identifier, this.attempt.add_key))
+  }
+
+  // Send the attempt's request `what`, unless the server said to wait and that
+  // is not over: then what is left of it is refused here. A wait longer than
+  // the page holds a button for is not kept, nor one a changed clock makes so.
+  async asks(what, send) {
+    const {identifier, waits = {}} = this.attempt
+    const left = Math.max(waits[what] ?? 0, this.attempts.waits(identifier)[what] ?? 0) - this.env.now()
+    if (left > 0 && left <= LONGEST_HOLD_S * 1000) refuse("rate_limited", {wait: Math.ceil(left / 1000)})
+    try {
+      return await send()
+    } catch (error) {
+      const wait = error.reason === "rate_limited" ? error.detail.wait : undefined
+      if (wait <= LONGEST_HOLD_S) this.keep({waits: {...this.attempt.waits, [what]: this.env.now() + wait * 1000}})
+      throw error
+    }
   }
 
   async name() {
     const {identifier, name} = this.attempt
-    const found = await this.registry.handle(name)
+    const found = await this.asks("lookup", () => this.registry.handle(name))
     if (found.answer) {
       if (found.answer.identifier === identifier) return
       refuse("name_taken")
     }
     if (found.error !== "handle_not_found") refuse(found.error)
     const {accepted, accept} = this.attempt
-    if (accepted !== null && !accept?.done) {
-      await this.send("accept", "policy.accept", {policy_version: accepted})
-      this.keep({accept: {...this.attempt.accept, done: true}})
-    }
     try {
-      await this.send("claim", "handle.claim", {handle: name})
+      if (accepted !== null && !accept?.done) {
+        await this.asks("accept", () => this.send("accept", "policy.accept", {policy_version: accepted}))
+        this.keep({accept: {...this.attempt.accept, done: true}})
+      }
+      await this.asks("claim", () => this.send("claim", "handle.claim", {handle: name}))
     } catch (error) {
       if (error instanceof Refusal && error.reason === "handle_taken") refuse("name_taken")
-      if (error instanceof Refusal && error.reason === "policy_required") refuse("policy_changed")
+      if (error instanceof Refusal && error.reason === "policy_required") {
+        // The terms this page showed are no longer the current ones: the ones
+        // to show next are read anew.
+        this.config = {...this.config, policy: (await readConfig(this.env.origin, this.env.fetch)).policy}
+        refuse("policy_changed")
+      }
       throw error
     }
   }
@@ -226,7 +271,7 @@ export async function run(doc, env) {
   let request = null
   let creation
   try {
-    if (params.get("request")) request = readSigned(params.get("request"), env.now())
+    if (params.get("request")) request = readRequest(parseFragment(params.get("request")))
     if (request && request.purpose !== "sign_in") refuse("bad_link")
     creation = await Creation.open(env)
   } catch (error) {
@@ -247,12 +292,34 @@ export async function run(doc, env) {
   accept.addEventListener("change", ready)
   ready()
 
-  const finish = () => only(doc, request ? "done-return" : "done")
+  if (request) showAsked(doc, "return-what", request)
+  // The name is the account's: the page's address is from here on the one its
+  // new passkey is used at, so that loaded again it makes no second account.
+  const finish = () => {
+    env.readdress(request ? `sign#${params.get("request")}` : "devices")
+    if (!request) return only(doc, "done")
+    if (!isLate(request, env.now())) return only(doc, "done-return")
+    showWayBack(doc, request)
+    only(doc, "done-late")
+  }
 
+  // The box for terms that changed is empty each time they are shown, and the
+  // button waits for it.
+  const acceptAgain = $(doc, "accept-again")
+  const again = $(doc, "policy-again-submit")
+  const readyAgain = () => (again.disabled = !acceptAgain.checked)
+  const askAgain = () => {
+    acceptAgain.checked = false
+    readyAgain()
+  }
+  acceptAgain.addEventListener("change", readyAgain)
+  askAgain()
+
+  const retry = $(doc, "retry")
   const proceed = async () => {
     only(doc, "working")
     say(doc, "working-error", "")
-    $(doc, "retry").hidden = true
+    retry.hidden = true
     try {
       await creation.submit()
       finish()
@@ -264,12 +331,14 @@ export async function run(doc, env) {
       }
       if (error instanceof Refusal && error.reason === "policy_changed" && creation.config.policy) {
         showTerms(doc, env, creation.config.policy, TERMS_AGAIN)
-        $(doc, "accept-again").checked = false
+        askAgain()
         only(doc, "policy-again")
         return
       }
       say(doc, "working-error", words(error))
-      $(doc, "retry").hidden = false
+      retry.hidden = false
+      holdFor(doc, [retry], "working-error", error)
+      focusOn($(doc, "working-error"))
     }
   }
 
@@ -293,8 +362,7 @@ export async function run(doc, env) {
 
   create.addEventListener("click", () =>
     attempt(doc, create, "choose-error", async () => {
-      const name = nameInput.value.trim().toLowerCase()
-      await creation.check(name)
+      const name = await creation.check(nameInput.value)
       const code = await creation.begin(name)
       drawCode(doc, $(doc, "code"), code)
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
@@ -310,30 +378,24 @@ export async function run(doc, env) {
       await proceed()
     })
   )
-  $(doc, "retry").addEventListener("click", proceed)
+  retry.addEventListener("click", () => (stillWaits(doc, retry, "working-error") ? undefined : proceed()))
 
   const rename = $(doc, "rename-submit")
   rename.addEventListener("click", () =>
     attempt(doc, rename, "rename-error", async () => {
-      const name = $(doc, "rename-name").value.trim().toLowerCase()
-      await creation.check(name)
-      creation.rename(name)
+      creation.rename(await creation.asks("lookup", () => creation.check($(doc, "rename-name").value)))
       await proceed()
     })
   )
 
-  const acceptAgain = $(doc, "accept-again")
-  const again = $(doc, "policy-again-submit")
-  const readyAgain = () => (again.disabled = !acceptAgain.checked)
-  acceptAgain.addEventListener("change", readyAgain)
-  readyAgain()
   again.addEventListener("click", () =>
     attempt(doc, again, "policy-again-error", async () => {
+      if (!acceptAgain.checked) return
       creation.acceptPolicy()
       await proceed()
     })
   )
 
   const go = $(doc, "continue")
-  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env))))
+  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env, creation.made()))))
 }

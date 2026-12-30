@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A program at its terminal: a person opens it, types there, has it shown
-//! as large as their screen, and closes it.
+//! as large as their screen, and closes it. Any other session of a program is
+//! ended here too, whoever it was opened for: the program is its person's.
 //!
 //! It is theirs and no page's: whoever of theirs comes back to it reads on.
 //! What is typed is given to the program once. Where the service did not
@@ -16,9 +17,9 @@ use prima::{Class, Reason, Refusal, RunId, Seq, b64};
 use sanctum::{Admitted, Event, Grant, Items, Repeat, Source};
 
 use super::held::Live;
-use super::output::Told;
+use super::output::{Told, ended_by};
 use super::rows::{self, Program, Session};
-use super::sessions::{Enter, Wants, entering, over, settle};
+use super::sessions::{Does, Enter, Wants, entering, over, settle};
 use super::{NO_SESSION, Programs};
 use crate::Opus;
 use crate::core::session::{Over, State};
@@ -26,6 +27,7 @@ use crate::locus::backends::MAX_CHUNK_BYTES;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Asked as Answer;
 use crate::locus::backends::message::Size;
+use crate::locus::brain::SIGN_IN_WORD;
 use crate::ops::program::{self, Way, Written, WrittenEnded};
 use crate::ops::{ProgramOutput, ProgramSession};
 
@@ -37,14 +39,16 @@ const NOT_TYPED: Refusal = Refusal::new(
 const WORDS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("program_arguments_invalid"),
-    "A word after a program's command holds no character that is not shown.",
+    "A word after a program's command holds no character that is not shown, and none goes with its sign-in.",
 );
 
 /// What came of one act at a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acted {
     /// This session was opened.
-    Opened(RunId),
+    /// This session, of its program as it is at this revision, where that is
+    /// known.
+    Opened(RunId, Option<u64>),
     /// It was typed, sized or closed.
     Done(RunId),
 }
@@ -71,9 +75,15 @@ impl Programs<'_> {
         let program = op.args().program.clone();
         match &op.args().act {
             program::Act::Open(open) => {
-                let argv = open.arguments.clone().unwrap_or_default();
+                let mut argv = open.arguments.clone().unwrap_or_default();
                 if !argv.iter().all(|word| is_shown(word)) {
                     return Err(WORDS);
+                }
+                if open.sign_in.is_some() {
+                    if !argv.is_empty() {
+                        return Err(WORDS);
+                    }
+                    argv.push(SIGN_IN_WORD.to_owned());
                 }
                 let wants = Wants {
                     program,
@@ -87,10 +97,11 @@ impl Programs<'_> {
                     call_key: op.key().map(|key| key.key().to_owned()),
                     person: op.person(),
                     standing: op.standing(),
-                    repairs: true,
+                    does: open.sign_in.map_or(Does::Terminal, Does::SignIn),
                 };
                 let live = self.opus.opens(wants, enter).await?;
-                Ok(Acted::Opened(live.goes_on().id))
+                let live = live.goes_on();
+                Ok(Acted::Opened(live.id, Some(live.revision)))
             }
             program::Act::Write(write) => {
                 let bytes = b64::decode(&write.base64).ok_or(NOT_TYPED)?;
@@ -124,16 +135,19 @@ impl Programs<'_> {
     }
 
     /// What the call `op` opened when it was first made. Of anything else it
-    /// did nobody knows.
+    /// did nobody knows. Its program is what the session runs for as long as it
+    /// is at the version the session was opened at.
     pub(crate) fn opened(
         rows: &impl arca::ScopedRead,
         op: &Repeat<ProgramSession>,
-    ) -> Result<RunId, Refusal> {
+    ) -> Result<Acted, Refusal> {
         let opens = matches!(op.args().act, program::Act::Open(_));
         let opened = opens.then(|| rows::session_by_key(rows, op.key().key()));
         let opened = opened.transpose()?.flatten();
         let opened = opened.ok_or(Repeat::<ProgramSession>::unanswerable())?;
-        Ok(opened.id)
+        let program = rows::program_of(rows, &opened.server)?;
+        let runs = program.filter(|it| it.epoch == opened.epoch);
+        Ok(Acted::Opened(opened.id, runs.map(|it| it.revision)))
     }
 
     /// The terminal `session` of `program`, if whoever `enter`s may use it
@@ -149,14 +163,15 @@ impl Programs<'_> {
         self.opus.admits(id, None, enter, of).await
     }
 
-    /// Ends the terminal `id` of `program`. One that ended is closed.
+    /// Ends the session `id` of `program`, whatever it is used as. One that
+    /// ended is closed.
     async fn closes(&self, id: RunId, program: String, enter: Enter) -> Result<(), Refusal> {
         let held = self.opus.held.clone();
         let closed = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let rows = tx.athanor(&enter(tx)?);
             let session = rows::session(&rows, id)?.ok_or(NO_SESSION)?;
             let of = rows::program_of(&rows, &session.server)?.ok_or(NO_SESSION)?;
-            if !terminal_of(program)(&of, &session) {
+            if of.name != program {
                 return Err(NO_SESSION);
             }
             settle(&held, tx, &rows, id, &Over::CLOSED).map(drop)
@@ -202,10 +217,7 @@ impl Opus {
     pub(super) async fn given(&self, live: &Live, given: Answer<Given>) -> Result<(), Refusal> {
         match given {
             Ok(Given::Running) => Ok(()),
-            Ok(Given::Ended(by)) => {
-                let ended = by.map_or(Over::exited(None), |_| Over::MEMORY);
-                Err(over(Some(&ended)))
-            }
+            Ok(Given::Ended(by)) => Err(over(Some(&ended_by(by, None)))),
             Err(undone) => Err(self.meets(live, undone).await),
         }
     }

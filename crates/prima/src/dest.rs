@@ -91,6 +91,16 @@ pub enum Scheme {
     Http,
 }
 
+impl Scheme {
+    /// As an address and a destination spell it.
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Https => "https",
+            Self::Http => "http",
+        }
+    }
+}
+
 name_only!(Scheme, Method);
 object_only!(Destination);
 
@@ -216,7 +226,41 @@ impl Destination {
             && is_host(target.host, 1)
             && self.hosts.iter().any(|host| host.covers(target.host))
             && is_plain_path(target.path)
-            && (self.paths.is_empty() || self.paths.iter().any(|path| path.covers(target.path)))
+            && (self.has_every_path() || self.paths.iter().any(|path| path.covers(target.path)))
+    }
+
+    /// Whether every path of its hosts is covered, however that is spelled: by
+    /// naming none, or by `/`.
+    pub fn has_every_path(&self) -> bool {
+        self.paths.is_empty() || self.paths.iter().any(|path| path.0.is_empty())
+    }
+
+    /// What goes to no host by no method: a secret that is sent nowhere.
+    pub const fn nowhere() -> Self {
+        Self {
+            hosts: Vec::new(),
+            scheme: Scheme::Https,
+            port: 443,
+            methods: Vec::new(),
+            paths: Vec::new(),
+        }
+    }
+
+    /// Whether there is a request that both cover.
+    pub fn meets(&self, other: &Self) -> bool {
+        let is_on = |host: &HostPattern| {
+            let mut others = other.hosts.iter();
+            others.any(|it| it.is_within(host) || host.is_within(it))
+        };
+        let is_at = |path: &PathPrefix| {
+            let mut others = other.paths.iter();
+            others.any(|it| it.covers(&path.0) || path.covers(&it.0))
+        };
+        self.scheme == other.scheme
+            && self.port == other.port
+            && self.methods.iter().any(|it| other.methods.contains(it))
+            && self.hosts.iter().any(is_on)
+            && (self.has_every_path() || other.has_every_path() || self.paths.iter().any(is_at))
     }
 
     /// Whether every request this covers, `other` covers too. Narrowing a
@@ -232,8 +276,8 @@ impl Destination {
                 .hosts
                 .iter()
                 .all(|host| other.hosts.iter().any(|wider| host.is_within(wider)))
-            && (other.paths.is_empty()
-                || !self.paths.is_empty()
+            && (other.has_every_path()
+                || !self.has_every_path()
                     && self
                         .paths
                         .iter()
@@ -403,6 +447,65 @@ mod tests {
             &[Post],
             &[]
         )));
+    }
+
+    /// Naming no path and naming `/` are one: neither is wider than the other,
+    /// and each is wider than any path below.
+    #[test]
+    fn every_path_is_one_thing_however_it_is_spelled() {
+        let of = |paths: &[&str]| to(&["a.example"], &[Method::Post], paths);
+        let every = [of(&[]), of(&["/"]), of(&["/v1", "/"])];
+        for one in &every {
+            assert!(one.covers(&post("a.example", "/any/where")), "{one:?}");
+            for other in &every {
+                assert!(one.is_within(other), "{one:?} in {other:?}");
+            }
+            assert!(of(&["/v1"]).is_within(one), "{one:?}");
+            assert!(!one.is_within(&of(&["/v1"])), "{one:?}");
+        }
+    }
+
+    #[test]
+    fn two_meet_where_one_request_can_go_with_both() {
+        use Method::{Get, Post};
+        let base = to(
+            &["*.example.com", "b.test"],
+            &[Get, Post],
+            &["/v1", "/v2/a"],
+        );
+        for other in [
+            base.clone(),
+            to(&["a.example.com"], &[Post], &[]),
+            to(&["a.example.com"], &[Post], &["/"]),
+            to(&["c.test", "b.test"], &[Get], &["/v1/chat"]),
+            to(&["*.a.example.com"], &[Get], &["/v2"]),
+        ] {
+            assert!(base.meets(&other) && other.meets(&base), "{other:?}");
+        }
+        for other in [
+            to(&["example.com"], &[Post], &[]),
+            to(&["b.test"], &[Method::Delete], &[]),
+            to(&["b.test"], &[Post], &["/v10", "/v2/b"]),
+            Destination {
+                port: 8443,
+                ..base.clone()
+            },
+            Destination {
+                scheme: Scheme::Http,
+                ..base.clone()
+            },
+            Destination::nowhere(),
+        ] {
+            assert!(!base.meets(&other) && !other.meets(&base), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn nowhere_covers_nothing_and_nothing_is_within_it() {
+        let nowhere = Destination::nowhere();
+        assert!(!nowhere.covers(&post("a.example", "/")));
+        let somewhere = to(&["a.example"], &[Method::Post], &["/v1"]);
+        assert!(!somewhere.is_within(&nowhere));
     }
 
     #[test]

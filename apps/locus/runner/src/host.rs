@@ -12,7 +12,7 @@
 //! `never`, when the call is uncertain at once, its effect perhaps done; a
 //! second loss is lost. A `413` is final, too large: the same body is
 //! refused again. An answer that opens and is nested past
-//! `crate::wire::MAX_DEPTH` is final, too deep: the same answer comes
+//! `prima::json::MAX_DEPTH` is final, too deep: the same answer comes
 //! again. A refusal naming `unknown_version`, plain at any version
 //! or sealed, is a host at another version, final and lost. CYFR's own
 //! answers are never asked again. A body past the host's bound is too
@@ -41,13 +41,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use prima::b64;
 use prima::json::MAX_SAFE_INTEGER;
 use prima::locus::envelope::{MAX_BODY_BYTES, Retry};
-use prima::locus::host_api::{ANSWER_WITHIN_MS, CallFields, Callback, Half};
+use prima::locus::host_api::{self, ANSWER_WITHIN_MS, CallFields, Callback, Half};
 use prima::locus::worker::{Attempt, AttemptKeys};
-use serde_json::{Map, Value};
+use serde::Serialize;
+use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::recipient::Recipient;
-use crate::wire::{self, Answer, Json, Unread, parse, read_answer, request_body};
+use crate::wire::{self, Answer, Json, Unread, parse, read_answer};
 
 /// How long an answer is waited for before the try is lost.
 pub const ANSWER_WITHIN: Duration = Duration::from_millis(ANSWER_WITHIN_MS);
@@ -161,7 +162,7 @@ impl Place {
 
 /// The length of the sealed body a host call `op` with `args` posts, which
 /// is past the host's bound when it is past `MAX_BODY_BYTES`.
-pub fn sealed_len(op: Callback, args: &Map<String, Value>) -> usize {
+pub fn sealed_len<A: Serialize + ?Sized>(op: Callback, args: &A) -> usize {
     prima::seal::sealed_len(wire::request_len(op.name(), args))
 }
 
@@ -220,6 +221,9 @@ pub struct Caller {
 pub enum Reading {
     /// The answer's value.
     Ok(Json),
+    /// A child CYFR admits: what admits it, which the relay's service read too,
+    /// and the answer beside that.
+    Admitted { admits: Json, answer: Json },
     /// A credential's value, opened.
     Disclosed(Zeroizing<String>),
     /// A large answer's value, as its text: the answer's opened text, and
@@ -249,6 +253,7 @@ impl std::fmt::Debug for Reading {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Reading::Ok(_) => f.write_str("Ok(..)"),
+            Reading::Admitted { .. } => f.write_str("Admitted(..)"),
             Reading::Disclosed(_) => f.write_str("Disclosed(..)"),
             Reading::Raw { .. } => f.write_str("Raw(..)"),
             Reading::Refused(name) => f.debug_tuple("Refused").field(name).finish(),
@@ -272,7 +277,7 @@ pub enum Outcome {
     Uncertain,
     /// The body is past the host's bound, refused before it was read.
     TooLarge,
-    /// The answer opened, and is nested past `crate::wire::MAX_DEPTH`: the
+    /// The answer opened, and is nested past `prima::json::MAX_DEPTH`: the
     /// same answer comes again, so the call is not asked again, and its
     /// attempt ends.
     TooDeep,
@@ -287,19 +292,13 @@ enum Try {
     Lost,
 }
 
-/// Make the call `op` with `args`, through `post`: once, and once more
-/// after a lost answer when its class allows.
-pub async fn call(
-    post: &mut impl Post,
-    caller: &Caller,
-    op: Callback,
-    args: &Map<String, Value>,
-) -> Outcome {
-    let body = request_body(op.name(), args);
-    match attempt(post, caller, op, &body).await {
+/// Make the call `op` whose body (`wire::request_body`) is `body`, through
+/// `post`: once, and once more after a lost answer when its class allows.
+pub async fn call(post: &mut impl Post, caller: &Caller, op: Callback, body: &str) -> Outcome {
+    match attempt(post, caller, op, body).await {
         Try::Final(outcome) => outcome,
         Try::Lost if op.retry() == Retry::Never => Outcome::Uncertain,
-        Try::Lost => match attempt(post, caller, op, &body).await {
+        Try::Lost => match attempt(post, caller, op, body).await {
             Try::Final(outcome) => outcome,
             Try::Lost => Outcome::Lost,
         },
@@ -367,14 +366,51 @@ pub(crate) fn opened(
     fields.open(&keys.seal, Half::Answer, sealed).ok()
 }
 
+/// An opened answer, and what admits a child beside it where it admits one.
+type Admission = (Option<Zeroizing<Vec<u8>>>, Zeroizing<Vec<u8>>);
+
+/// What `sealed` holds as the answer to the `admit_child` `fields` names, and
+/// what admits the child beside it, each opened as what it is.
+fn admission(keys: &AttemptKeys, fields: &CallFields, sealed: &[u8]) -> Option<Admission> {
+    let sealed = std::str::from_utf8(sealed).ok()?;
+    let (admits, answer) = match host_api::admission_parts(sealed) {
+        Some((admits, answer)) => {
+            let admits = fields.open(&keys.seal, Half::Admits, admits).ok()?;
+            (Some(admits), answer)
+        }
+        None => (None, sealed),
+    };
+    let answer = fields.open(&keys.seal, Half::Answer, answer).ok()?;
+    Some((admits, answer))
+}
+
+/// `reading`, with the child that `admits` admits: an answer that grants one
+/// and nothing that admits it, or the other way about, is none.
+fn admitted(admits: Option<Zeroizing<Vec<u8>>>, reading: Reading) -> Result<Reading, Unanswered> {
+    match (admits, reading) {
+        (Some(admits), Reading::Ok(answer)) => match answered(Callback::AdmitChild, admits)? {
+            Reading::Ok(admits) => Ok(Reading::Admitted { admits, answer }),
+            _ => Err(Unanswered::Lost),
+        },
+        (Some(_), _) => Err(Unanswered::Lost),
+        (None, reading) => Ok(reading),
+    }
+}
+
 fn read(caller: &Caller, op: Callback, fields: &CallFields, reached: Reached) -> Try {
     match reached.status {
         200 => {
-            let plain = opened(&caller.keyed.keys, fields, &reached.body);
+            let keys = &caller.keyed.keys;
+            let plain = if op == Callback::AdmitChild {
+                admission(keys, fields, &reached.body)
+            } else {
+                opened(keys, fields, &reached.body).map(|plain| (None, plain))
+            };
             // The sealed text goes as soon as it is opened.
             drop(reached);
             match plain {
-                Some(plain) => match answered(op, plain)
+                Some((admits, plain)) => match answered(op, plain)
+                    .and_then(|reading| admitted(admits, reading))
                     .and_then(|reading| disclosed(caller, op, fields, reading))
                 {
                     Ok(reading) => Try::Final(Outcome::Answered(reading)),
@@ -432,7 +468,7 @@ pub enum Unanswered {
     Lost,
     /// It is a host's at another version of the wire.
     OtherVersion,
-    /// It is nested past `crate::wire::MAX_DEPTH`.
+    /// It is nested past `prima::json::MAX_DEPTH`.
     TooDeep,
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,6 +32,7 @@ type signedSections struct {
 	RemoveDisk   json.RawMessage `json:"remove_disk"`
 	Open         json.RawMessage `json:"open"`
 	OpenTerminal json.RawMessage `json:"open_terminal"`
+	OpenApart    json.RawMessage `json:"open_apart"`
 	OpenPacks    json.RawMessage `json:"open_packs"`
 	Send         json.RawMessage `json:"send"`
 	Recv         json.RawMessage `json:"recv"`
@@ -129,7 +131,7 @@ func signedOf(t *testing.T) map[string]json.RawMessage {
 	return map[string]json.RawMessage{
 		"hello": s.Hello, "reconcile": s.Reconcile, "sync": s.Sync, "renew": s.Renew, "release": s.Release,
 		"status": s.Status, "home": s.Home, "homes": s.Homes, "remove_disk": s.RemoveDisk, "open": s.Open,
-		"open_terminal": s.OpenTerminal, "open_packs": s.OpenPacks, "send": s.Send, "recv": s.Recv,
+		"open_terminal": s.OpenTerminal, "open_apart": s.OpenApart, "open_packs": s.OpenPacks, "send": s.Send, "recv": s.Recv,
 		"input": s.Input, "output": s.Output, "resize": s.Resize, "packs_hold": s.PacksHold,
 		"packs_put": s.PacksPut, "close": s.Close,
 	}
@@ -170,8 +172,8 @@ func TestTheProtocolsDataAndBoundsAreTheVectors(t *testing.T) {
 		"line_charge_bytes": LineChargeBytes, "max_session_bytes": MaxSessionBytes, "max_recv_wait_ms": MaxRecvWaitMs,
 		"close_wait_ms": CloseWaitMs, "stop_grace_ms": StopGraceMs, "remove_disk_wait_ms": RemoveDiskWaitMs, "max_status_owners": MaxStatusOwners,
 		"max_status_answer_bytes": MaxStatusAnswerBytes, "max_pack_part_bytes": MaxPackPartBytes, "max_programs": MaxPrograms,
-		"max_sessions": MaxSessions, "max_argv": MaxArgv, "max_key_bytes": MaxKeyBytes, "max_command_bytes": MaxCommandBytes,
-		"max_nonces": MaxNonces, "nonce_window_ms": NonceWindowMs, "stderr_tail_bytes": StderrTailBytes,
+		"max_sessions": MaxSessions, "max_argv": MaxArgv, "max_refused_hosts": MaxRefusedHosts, "max_key_bytes": MaxKeyBytes, "max_command_bytes": MaxCommandBytes,
+		"max_nonces": MaxNonces, "nonce_window_ms": NonceWindowMs, "stderr_tail_bytes": StderrTailBytes, "stderr_end_bytes": StderrEndBytes,
 		"stderr_tail_slack_bytes": StderrTailSlackBytes, "crash_window_ms": CrashWindowMs, "max_crashes": MaxCrashes,
 		"max_lease_ms": MaxLeaseMs, "max_idle_ms": MaxIdleMs,
 	}
@@ -231,7 +233,7 @@ func TestEverySignedMessageVerifiesHeaderFirstUnderItsKindsKey(t *testing.T) {
 	k := NewKeys(rootKey(t, v.KeyHex))
 	builds := NewKeys(rootKey(t, v.BuildsKeyHex))
 	control := []string{"hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"}
-	invoke := []string{"open", "open_terminal", "open_packs", "send", "recv", "input", "output", "resize", "packs_hold", "packs_put", "close"}
+	invoke := []string{"open", "open_terminal", "open_apart", "open_packs", "send", "recv", "input", "output", "resize", "packs_hold", "packs_put", "close"}
 	for _, name := range append(append([]string{}, control...), invoke...) {
 		var c struct {
 			Body   string          `json:"body"`
@@ -438,6 +440,128 @@ func TestACredentialSplitAnywhereNeverPasses(t *testing.T) {
 	}
 }
 
+// Values that overlap are one mask wherever the output is cut, and no piece of
+// one stands beside it.
+func TestTerminalMaskingCoversValuesThatOverlap(t *testing.T) {
+	const text = "x abcdefghijklmnopqr done"
+	for cut := 0; cut <= len(text); cut++ {
+		m := NewMasker([]string{"abcdefghij", "cdefghijklmn", "mnopqrst", "klmnopqr"})
+		got := string(m.Chunk([]byte(text[:cut]))) + string(m.Chunk([]byte(text[cut:]))) + string(m.End())
+		if want := "x " + maskMarker + " done"; got != want {
+			t.Fatalf("cut at %d released %q, want %q", cut, got, want)
+		}
+	}
+}
+
+// What only began a value that overlaps a masked one is released once it is
+// none, and masked where the output ends before that.
+func TestTerminalMaskingHoldsWhatCouldStillOverlap(t *testing.T) {
+	m := NewMasker([]string{"abcdefghij", "cdefghijklmn"})
+	if got := string(m.Chunk([]byte("abcdefghij"))); got != maskMarker {
+		t.Fatalf("first write released %q, want %q", got, maskMarker)
+	}
+	if got := m.End(); len(got) != 0 {
+		t.Fatalf("with nothing held the end released %q", got)
+	}
+	if got := m.Chunk([]byte("kl")); len(got) != 0 {
+		t.Fatalf("second write released %q", got)
+	}
+	if got := string(m.End()); got != maskMarker {
+		t.Fatalf("the end released %q, want %q", got, maskMarker)
+	}
+	if got := string(m.Chunk([]byte("!"))); got != "kl!" {
+		t.Fatalf("third write released %q", got)
+	}
+}
+
+func TestTerminalMaskingWaitsForALongerMatchAtTheSameStart(t *testing.T) {
+	m := NewMasker([]string{"abcdefgh", "abcdefghijk"})
+	if got := m.Chunk([]byte("abcdefghij")); len(got) != 0 {
+		t.Fatalf("first write released %q", got)
+	}
+	if got := string(m.Chunk([]byte("k done"))); got != maskMarker+" done" {
+		t.Fatalf("second write released %q, want %q", got, maskMarker+" done")
+	}
+}
+
+func TestTerminalMaskingExtendsAHeldPrefixWithoutRebuildingIt(t *testing.T) {
+	const length = 32 << 10
+	value := strings.Repeat("a", length-1) + "b"
+	m := NewMasker([]string{value})
+	if got := string(m.Chunk([]byte(value))); got != maskMarker {
+		t.Fatalf("first complete value released %q", got)
+	}
+	const held = 31 << 10
+	if got := m.Chunk([]byte(value[:held])); len(got) != 0 {
+		t.Fatalf("the unfinished value released %d bytes", len(got))
+	}
+	one := []byte("a")
+	pieces := 0
+	if allocs := testing.AllocsPerRun(16, func() {
+		if got := m.Chunk(one); len(got) != 0 {
+			t.Fatalf("the unfinished value released %d bytes", len(got))
+		}
+		pieces++
+	}); allocs != 0 {
+		t.Fatalf("one byte extending a held prefix allocated %g times", allocs)
+	}
+	if got := string(m.Chunk([]byte(value[held+pieces:]))); got != maskMarker {
+		t.Fatalf("completing the value released %q", got)
+	}
+}
+
+func TestTerminalMaskingBoundsByteComparisons(t *testing.T) {
+	const longest = 32 << 10
+	longValues := make([]string, 30)
+	common := strings.Repeat("a", longest-2)
+	for i := range longValues {
+		longValues[i] = common + strconv.Itoa(10+i)
+	}
+
+	counted := func(values []string, comparisons *int) *Masker {
+		m := NewMasker(values)
+		for i := range m.matches {
+			m.matches[i].comparisons = comparisons
+		}
+		return m
+	}
+
+	t.Run("many replacements in one write", func(t *testing.T) {
+		short := strings.Repeat("a", minMaskedBytes)
+		values := append(append([]string(nil), longValues...), short)
+		piece := strings.Repeat(strings.Repeat("a", 4*len(short))+"!", 128)
+		compared := 0
+		m := counted(values, &compared)
+		want := strings.Repeat(maskMarker+"!", 128)
+		if got := string(m.Chunk([]byte(piece))); got != want {
+			t.Fatalf("the write released %d bytes, want %d", len(got), len(want))
+		}
+		// Count both matching and failure-table comparisons. A fresh
+		// pass over the suffix after every replacement cannot fit.
+		bound := 6 * len(values) * len(piece)
+		if compared == 0 || compared > bound {
+			t.Fatalf("the write compared %d bytes, budget %d", compared, bound)
+		}
+	})
+
+	t.Run("one byte after a long held prefix", func(t *testing.T) {
+		compared := 0
+		m := counted(longValues, &compared)
+		if got := m.Chunk([]byte(common[:31<<10])); len(got) != 0 {
+			t.Fatalf("the unfinished value released %d bytes", len(got))
+		}
+		before := compared
+		if got := m.Chunk([]byte("a")); len(got) != 0 {
+			t.Fatalf("the unfinished value released %d bytes", len(got))
+		}
+		// Each candidate can compare the new byte and learn one more
+		// failure-table entry. None visits the held bytes again.
+		if work, bound := compared-before, 3*len(longValues); work == 0 || work > bound {
+			t.Fatalf("one byte used %d comparisons, budget %d", work, bound)
+		}
+	})
+}
+
 // maskTree is a JSON value with every string in it masked, an object's
 // member names among them, as Prima's mask/2 masks a term: the masking
 // vector's input is a tree, which no service of this package masks.
@@ -484,7 +608,7 @@ func TestMaskingTakesTheLongestValueFirstByItsBytes(t *testing.T) {
 	}
 }
 
-// Lines, Buffer and Masker hold a session's output or an owner's
+// Output and masking types hold a session's output or an owner's
 // credentials, and print none of it under any verb.
 func TestNoHolderOfCredentialsPrintsThem(t *testing.T) {
 	secret := "sk-canary-0123456789"
@@ -493,7 +617,7 @@ func TestNoHolderOfCredentialsPrintsThem(t *testing.T) {
 	buffer := NewBuffer(false)
 	buffer.Append([]byte(secret))
 	buffer.Stderr([]byte(secret))
-	for _, v := range []any{NewMasker([]string{secret}), lines, buffer, *buffer} {
+	for _, v := range []any{NewMasker([]string{secret}), lines, buffer, *buffer, buffer.StderrSnapshot()} {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%T"} {
 			shown := fmt.Sprintf(verb, v)
 			if strings.Contains(shown, secret) || strings.Contains(shown, "sk-canary") || strings.Contains(shown, hex.EncodeToString([]byte("sk-canary"))) || strings.Contains(shown, "0x73, 0x6b, 0x2d") {

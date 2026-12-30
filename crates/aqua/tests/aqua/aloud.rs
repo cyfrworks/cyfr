@@ -12,7 +12,10 @@ use aqua::testkit::delivers;
 use arca::{Delivery, Lane};
 use opus::RunState;
 use opus::testkit::Scripted;
-use prima::{CardId, PersonId, ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef};
+use prima::{
+    CardId, PersonId, ScopeId, ScopeSet, SharedThreadId, ThreadCardId, ThreadId, ThreadRef,
+};
+use sanctum::ops::system::Card;
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{self, alice, bob, numbered};
 use sanctum::{Caller, Place, RawCall, RawSubject};
@@ -59,6 +62,18 @@ impl Seated {
 
     /// The card `who` is asked on now, and its revision.
     async fn card_of(&self, who: &Caller) -> Option<(CardId, u64)> {
+        let shown = self.asked_of(who).await?;
+        Some((shown.card, shown.revision))
+    }
+
+    /// What the card Alice is asked on shows her under `label`.
+    async fn shown(&self, label: &str) -> String {
+        let shown = self.asked_of(&self.alice).await.expect("she is asked");
+        let of_it = shown.facts.into_iter().filter(|it| it.label == label);
+        of_it.map(|it| it.value).collect()
+    }
+
+    async fn asked_of(&self, who: &Caller) -> Option<Card> {
         let gate = self.home.sanctum.gate();
         let every = RawSubject(to_raw_value(&json!({})).unwrap().into());
         let cards = gate.open::<SystemCards>(who, every).await.unwrap();
@@ -66,7 +81,7 @@ impl Seated {
         let mut cards = Box::pin(cards.unwrap());
         let mut next: prima::task::BoxFuture<'_, _> = Box::pin(cards.next());
         let shown = super::turns::until_it_waits(&mut next).await??;
-        Some((shown.data.card, shown.data.revision))
+        Some(shown.data)
     }
 
     /// Alice answers the card she is asked on, and her turn hears of it.
@@ -212,6 +227,85 @@ async fn what_draws_on_her_own_is_said_aloud_only_once_she_allowed_it() {
     let hers = testing::athanor_kept(&seated.home.sanctum, seated.person()).await;
     let drawn = seated.drew_on(&seated.alice, own).await;
     assert_eq!(drawn, ScopeSet::from_iter([ScopeId::Athanor(hers), here]));
+}
+
+/// She answers for every word that others will read, so she is shown every one.
+/// What a card has no room for is said to nobody, she is not asked about its
+/// beginning, and her Aqua is told so and goes on.
+#[tokio::test]
+async fn she_is_shown_all_that_would_be_said_aloud_or_is_not_asked() {
+    let aloud = |body: &str| calls("say_aloud", &json!({ "body": body }).to_string());
+    let much = format!("{}and the last word", "Hello. ".repeat(3_000));
+    let whole = format!("{}and the last word", "Hello. ".repeat(900));
+    let script = Scripted::default()
+        .then(ended(&aloud(&much)))
+        .then(ended(&aloud(&whole)))
+        .then(ended(&says("Said.")));
+    let seated = seated(script).await;
+    let own = seated.asks("Tell them all of it").await;
+    // In its own words for what it does, and not in those for any line.
+    assert!(seated.told().contains("Say or put less at once."));
+    assert_eq!(seated.read().await, Vec::<String>::new());
+    assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
+    assert_eq!(seated.shown("Words").await, whole);
+    seated.answers("allow_once").await;
+    seated.home.carry().await;
+    assert_eq!(seated.read().await, [format!("aqua: {whole}")]);
+}
+
+/// Two layouts of the same cards are two questions, and read as two: a card
+/// that is named by another is told by its number, and one that is taken out of
+/// what it was inside is not told as one that is put into a card of some name.
+#[tokio::test]
+async fn she_is_shown_which_card_goes_where() {
+    let puts = |monday: &str, tuesday: &str, inside: &str| {
+        let group =
+            |name: &str, title: &str| json!({ "as": name, "card_kind": "group", "title": title });
+        let task = json!({
+            "card_kind": "task", "title": "Wash up",
+            "text": "By four.\nInside: card 2 here", "inside": inside,
+        });
+        let cards = [group(monday, "Monday"), group(tuesday, "Tuesday"), task];
+        calls(
+            "put_cards",
+            &json!({ "beside": true, "cards": cards }).to_string(),
+        )
+    };
+    let mut seen = Vec::new();
+    for script in [
+        puts("day", "nothing", "day"),
+        puts("nothing", "day", "day"),
+        puts("day", "nothing", "nothing"),
+    ] {
+        let seated = seated(Scripted::default().then(ended(&script))).await;
+        seated.asks("Put them there").await;
+        assert_eq!(
+            seated.shown("Card").await,
+            "1, a new one2, a new one3, a new one"
+        );
+        seen.push(seated.shown("Shows").await);
+    }
+    assert!(seen[0].contains("; Inside: card 1 here"), "{}", seen[0]);
+    assert!(seen[1].contains("; Inside: card 2 here"), "{}", seen[1]);
+    assert_eq!(
+        seen[1], seen[2],
+        "the same layout by other names is the same"
+    );
+    // What it wrote itself is told from what is said of it.
+    let text = r#"Text: "By four.\nInside: card 2 here""#;
+    assert!(seen[0].contains(text), "{}", seen[0]);
+
+    // Of one there is already every part that is set is told, and which it is.
+    let there = ThreadCardId::mint(1, numbered(3));
+    let changes = json!({ "card": there, "base": 7, "choices": ["Yes", "No"], "inside": "" });
+    let changes = json!({ "beside": true, "cards": [changes] }).to_string();
+    let script = Scripted::default().then(ended(&calls("put_cards", &changes)));
+    let seated = seated(script).await;
+    seated.asks("Change it there").await;
+    let card = format!("1, {there} as it was at 7");
+    assert_eq!(seated.shown("Card").await, card);
+    let shows = r#"Choices: ["Yes","No"]; Inside: no card any more"#;
+    assert_eq!(seated.shown("Shows").await, shows);
 }
 
 /// What was said aloud in a thread is answered there by another: his turn
@@ -417,6 +511,55 @@ async fn a_turn_asked_beside_a_thread_ends_when_its_person_sits_there_no_more() 
     assert_eq!(seated.read().await, Vec::<String>::new());
 }
 
+/// She left and was seated again before anybody heard that she had: what she
+/// asks beside the thread since goes on.
+#[tokio::test]
+async fn a_turn_asked_beside_since_its_person_sits_there_again_goes_on() {
+    let seated = seated(Scripted::default().then(Ok(RunState::Running))).await;
+    let home = &seated.home;
+    let people = [seated.person(), seated.bob.person().unwrap()];
+    testing::unseated(&home.sanctum, seated.person()).await;
+    testing::sits(&home.sanctum, seated.thread, &people).await;
+    let aside = json!({ "body": "Hi", "thread": seated.thread, "aside": true });
+    let sent = home.send(&seated.alice, "a1", aside).await;
+    let MessageSendAnswer::Sent {
+        thread: ThreadRef::Own(own),
+        ..
+    } = sent.unwrap()
+    else {
+        panic!("it is said to her own Aqua")
+    };
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    for _ in 0..4 {
+        delivers(&home.aqua, "aqua.seat").await.unwrap();
+    }
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    assert!(!seated.own(own).await.contains(&"Stopped".to_owned()));
+    // Once she leaves again, it ends.
+    testing::unseated(&home.sanctum, seated.person()).await;
+    for _ in 0..4 {
+        delivers(&home.aqua, "aqua.seat").await.unwrap();
+    }
+    assert_eq!(carried.await, prima::task::Exit::Done);
+    assert_eq!(seated.own(own).await.last().unwrap(), "Stopped");
+}
+
+/// Her seat is gone while her account cannot be read: the turn that was asked
+/// beside the thread ends all the same, the first time that is heard.
+#[tokio::test]
+async fn a_seat_that_is_lost_while_its_persons_account_is_unread_ends_the_turn_too() {
+    let script = Scripted::default().then(ended(&says_aloud()));
+    let seated = seated(script).await;
+    let own = seated.asks("Tell them hello").await;
+    let sanctum = &seated.home.sanctum;
+    testing::pauses(sanctum, seated.person()).await;
+    testing::unseated(sanctum, seated.person()).await;
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    testing::resumes(sanctum, seated.person()).await;
+    assert_eq!(seated.own(own).await.last().unwrap(), "Stopped");
+}
+
 /// What she asked beside the thread while her Aqua was at something else
 /// waits its turn. If she sits there no more by then, it is not answered:
 /// nothing is asked beside a thread its asker does not read.
@@ -456,6 +599,7 @@ async fn what_was_asked_beside_and_waited_is_not_answered_once_she_sits_there_no
         delivers(&home.aqua, "aqua.seat").await.unwrap();
     }
     assert_eq!(carried.await, prima::task::Exit::Done);
+    super::assistant::hears(home, "aqua.next").await;
     // Neither is answered, and no brain was asked the second.
     assert!(home.begun().is_none());
     assert_eq!(home.runs.started().len(), 1);
@@ -563,4 +707,24 @@ async fn where_a_card_beside_stands_is_read_as_the_threads() {
     let drawn = seated.drew_on(&seated.bob, his).await;
     let read = [ScopeId::Athanor(own), ScopeId::Shared(seated.thread)];
     assert_eq!(drawn, ScopeSet::from_iter(read));
+}
+
+/// She left and is back, and what she asks since goes on, though that she had left
+/// is tried again after that.
+#[tokio::test]
+async fn a_turn_of_somebody_who_is_back_goes_on_once_their_leaving_is_tried_again() {
+    let script = Scripted::default().then(ended(&says_aloud()));
+    let seated = seated(script).await;
+    let sanctum = &seated.home.sanctum;
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    testing::unseated(sanctum, seated.person()).await;
+    let left = aqua::testkit::gives_up(&seated.home.aqua, "aqua.seat").await;
+    let both = [seated.person(), seated.bob.person().unwrap()];
+    testing::sits(sanctum, seated.thread, &both).await;
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    let own = seated.asks("Tell them hello").await;
+    assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
+    sanctum.store().retry(left).await.unwrap();
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
 }

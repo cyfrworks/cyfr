@@ -59,7 +59,10 @@ func (e *Engine) redactor() *redactor {
 func (e *Engine) publishedNames() []string { return publishedNames(e.dir) }
 
 func publishedNames(dir string) []string {
-	names := []string{projectName(dir)}
+	var names []string
+	if n, err := namingOf(dir); err == nil && n.name != "" {
+		names = append(names, n.name)
+	}
 	files, _ := defaultFileSet(dir)
 	for _, f := range files {
 		data, err := os.ReadFile(filepath.Join(dir, f))
@@ -79,8 +82,8 @@ func publishedNames(dir string) []string {
 }
 
 // engineWords are the names and words the engine itself says: its
-// services, the modes, the settings the boot reads by name.
-var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, readKeys)
+// services, the modes, the settings a head is read from (ReadHead).
+var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, headKeys(), trustKeys)
 
 // plainSettings are the settings of .env beside the head's that say where a
 // file is or which port is opened, each with whether a value is one: such a
@@ -97,6 +100,7 @@ var plainSettings = map[string]func(value string) bool{
 	HTTPSPortVar:              func(v string) bool { return portOf(v) != "" },
 	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
 	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
+	ProjectVar:                projectPattern.MatchString,
 }
 
 // fromRoot is the beginning of a path from the root of a disk, as either kind of

@@ -75,23 +75,83 @@ type Group struct {
 	// and unheld that it does not, which nothing here changes.
 	held   bool
 	unheld error
+	// trial is the one that is under way, or nil.
+	trial *trial
+}
+
+// trial is the storage being asked whether it holds a write to its condition,
+// once for all who wait to know. There is one at a time, until what came of it is
+// known: what it has found of the storage already may be yet to be said.
+type trial struct {
+	// over is closed once err is what came of it.
+	over chan struct{}
+	err  error
+	// These are the group's mu's: waits is how many wait for it, and given whether it
+	// was given up since nobody did, by ends.
+	waits int
+	given bool
+	ends  context.CancelFunc
 }
 
 // Ready fails unless the storage answers, and holds a write to what is to be
-// so for it. That it does is asked until it was once.
+// so for it. That it does is asked until it was once, for all who wait for it
+// together. Each of them waits as long as it has itself.
 func (g *Group) Ready(ctx context.Context) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.held || g.unheld != nil {
-		return g.unheld
+	for {
+		g.mu.Lock()
+		if g.held || g.unheld != nil {
+			defer g.mu.Unlock()
+			return g.unheld
+		}
+		if ctx.Err() != nil {
+			defer g.mu.Unlock()
+			return fmt.Errorf("%w: %w", ErrSilent, context.Cause(ctx))
+		}
+		if g.trial == nil {
+			g.trial = g.tries()
+		}
+		now := g.trial
+		now.waits++
+		g.mu.Unlock()
+		over := false
+		select {
+		case <-now.over:
+			over = true
+		case <-ctx.Done():
+		}
+		g.mu.Lock()
+		if now.waits--; now.waits == 0 && !over {
+			now.given = true
+			now.ends()
+		}
+		given := now.given
+		g.mu.Unlock()
+		if over && !(given && errors.Is(now.err, ErrSilent)) {
+			return now.err
+		}
+		// It was given up before this one asked, and says nothing: there is another.
 	}
-	ctx, done := context.WithTimeout(ctx, 2*smallWithin)
-	defer done()
-	err := Probe(ctx, prefixed{g.Storage, g.Prefix}, g.Node)
-	if g.held = err == nil; errors.Is(err, ErrUnheld) {
-		g.unheld = err
-	}
-	return err
+}
+
+// tries begins a trial. It is called with mu.
+func (g *Group) tries() *trial {
+	ctx, ends := context.WithTimeout(context.Background(), 2*smallWithin)
+	now := &trial{over: make(chan struct{}), ends: ends}
+	go func() {
+		defer ends()
+		now.err = Probe(ctx, prefixed{g.Storage, g.Prefix}, g.Node)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		switch {
+		case now.err == nil:
+			g.held = true
+		case errors.Is(now.err, ErrUnheld):
+			g.unheld = now.err
+		}
+		g.trial = nil
+		close(now.over)
+	}()
+	return now
 }
 
 // of is what is the home's own.
@@ -183,7 +243,8 @@ func asks(head []byte, size int64) (a asked, err error) {
 	default:
 		return a, errAsked
 	}
-	if err != nil || len(said) > 0 || size > mostBody || size > 0 && a.op != "put" {
+	if err != nil || len(said) > 0 || size > mostBody || size > 0 && a.op != "put" ||
+		a.key == claimKey && size > mostClaim {
 		return a, errAsked
 	}
 	return a, nil
@@ -324,7 +385,6 @@ func (g *Group) Claim(ctx context.Context, home string) (*Claim, string, error) 
 		return nil, "", failed("reading the home's claim", is)
 	}
 	defer body.Close()
-	const mostClaim = 64 << 10
 	text, err := io.ReadAll(io.LimitReader(body, mostClaim+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrSilent, err)

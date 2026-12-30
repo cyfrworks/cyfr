@@ -296,6 +296,96 @@
         }
       ]
     },
+    "toolserver.check": {
+      "answers": {
+        "checked": {
+          "least": {
+            "checked": {
+              "server": "a",
+              "state": "unasked"
+            }
+          },
+          "most": {
+            "checked": {
+              "reason": "program",
+              "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "state": "failing"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "server": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "server": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "server left out"
+        },
+        {
+          "args": {
+            "server": null
+          },
+          "expect": "refused",
+          "why": "server null"
+        },
+        {
+          "args": {
+            "server": ""
+          },
+          "expect": "refused",
+          "why": "server empty"
+        },
+        {
+          "args": {
+            "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "server one character past its most"
+        },
+        {
+          "args": {
+            "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "server at its most"
+        },
+        {
+          "args": {
+            "server": 1
+          },
+          "expect": "refused",
+          "why": "server a number"
+        }
+      ]
+    },
     "toolserver.create": {
       "answers": {
         "created": {
@@ -1304,6 +1394,111 @@
         }
       ]
     },
+    "toolserver.inspect": {
+      "answers": {
+        "server": {
+          "least": {
+            "server": {
+              "at": {
+                "url": {
+                  "url": "aaaaaaaaa"
+                }
+              },
+              "revision": 1,
+              "server": "a"
+            }
+          },
+          "most": {
+            "server": {
+              "at": {
+                "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": 9007199254740991,
+              "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "tools": {
+                "$repeat": [
+                  [
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  ],
+                  24
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "server": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "server": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "server left out"
+        },
+        {
+          "args": {
+            "server": null
+          },
+          "expect": "refused",
+          "why": "server null"
+        },
+        {
+          "args": {
+            "server": ""
+          },
+          "expect": "refused",
+          "why": "server empty"
+        },
+        {
+          "args": {
+            "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "server one character past its most"
+        },
+        {
+          "args": {
+            "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "server at its most"
+        },
+        {
+          "args": {
+            "server": 1
+          },
+          "expect": "refused",
+          "why": "server a number"
+        }
+      ]
+    },
     "toolserver.list": {
       "answers": {
         "servers": {
@@ -1321,12 +1516,7 @@
                       "reached": {
                         "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                       },
-                      "reason": {
-                        "$repeat": [
-                          "a",
-                          1024
-                        ]
-                      },
+                      "reason": "program",
                       "revision": 9007199254740991,
                       "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "state": "failing",
@@ -1364,12 +1554,18 @@
         "tools": {
           "least": {
             "tools": {
+              "count": 0,
+              "state": "unasked",
               "tools": []
             }
           },
           "most": {
             "tools": {
+              "count": 1000,
               "next": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "reason": "program",
+              "state": "failing",
               "tools": {
                 "$repeat": [
                   [

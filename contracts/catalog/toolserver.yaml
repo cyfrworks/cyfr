@@ -30,6 +30,7 @@ operations:
         tools: { $ref: "#/$defs/Patterns" }
     answers:
       created: { $ref: "#/$defs/Kept" }
+    comes_to: { created: done }
     words:
       title: Connect this server
       sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
@@ -60,10 +61,45 @@ operations:
         tools: { $ref: "#/$defs/Patterns" }
     answers:
       updated: { $ref: "#/$defs/Kept" }
+    comes_to: { updated: done }
     words:
       title: Change this server
       sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
-      labels: { server: Called, seen: Changed from, at: At, tools: Tools }
+      labels: { server: Called, at: At, tools: Tools }
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`. A credential is named by its entry, and its secret is never said.
+  toolserver.inspect:
+    summary: How a tool server of yours is reached, and what it may offer.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server]
+      properties:
+        server: { $ref: "#/$defs/Name" }
+    answers:
+      server:
+        type: object
+        additionalProperties: false
+        required: [server, revision, at]
+        properties:
+          server: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
+          at: { $ref: "#/$defs/At" }
+          # Without it, every one.
+          tools: { $ref: "#/$defs/Patterns" }
+    words:
+      title: How this server is set up
+      labels: { server: Server }
 
   toolserver.list:
     summary: The tool servers you connected, what one of them offers, or one of its tools.
@@ -99,13 +135,21 @@ operations:
       tools:
         type: object
         additionalProperties: false
-        required: [tools]
+        required: [tools, count, state]
         properties:
+          # Those it last said it has, of those it may offer.
           tools:
             type: array
             maxItems: 64
             items: { $ref: "#/$defs/Offered" }
           next: { $ref: "#/$defs/ToolName" }
+          # How many there are in all, and of which list: a piece that is of
+          # another goes with none of the pieces before it.
+          count: { type: integer, minimum: 0, maximum: 1000 }
+          of: { $ref: "#/$defs/Digest" }
+          # How it stands, as the list of servers says it.
+          state: { $ref: "#/$defs/ServerState" }
+          reason: { $ref: "#/$defs/FailingFor" }
       tool:
         type: object
         additionalProperties: false
@@ -118,6 +162,39 @@ operations:
     words:
       title: Tool servers
       labels: { server: Server, tool: Tool, after: After }
+
+  # At once, however long nobody used it, and it is answered once that is
+  # known. It counts as a use: the server is asked now and then from here on.
+  toolserver.check:
+    summary: Ask a tool server of yours again what it offers.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server]
+      properties:
+        server: { $ref: "#/$defs/Name" }
+    answers:
+      checked:
+        type: object
+        additionalProperties: false
+        required: [server, state]
+        properties:
+          server: { $ref: "#/$defs/Name" }
+          state: { $ref: "#/$defs/ServerState" }
+          reason: { $ref: "#/$defs/FailingFor" }
+    comes_to: { checked: done }
+    words:
+      title: Ask this server again
+      labels: { server: Server }
 
   toolserver.delete:
     summary: Disconnect a tool server.
@@ -143,8 +220,10 @@ operations:
         required: [server]
         properties:
           server: { $ref: "#/$defs/Name" }
+    comes_to: { deleted: done }
     words:
       title: Disconnect this server
+      sentence: Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that no other server is stops serving, and stays under Programs with its folder.
       labels: { server: Server }
 
   # One whose answer was lost is not called again: asked for once more under
@@ -198,6 +277,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { returned: { done_unless: failed }, asked: asked }
     words:
       title: Use this tool
       labels: { server: Server, tool: Tool, arguments: With, declared: Declared }
@@ -279,11 +359,21 @@ $defs:
             additionalProperties: false
             required: [program]
             properties: { program: { $ref: "#/$defs/Name" } }
-      state: { type: string, enum: [unasked, connected, failing] }
-      # What it, or this CYFR, last said of why it is failing.
-      reason: { type: string, minLength: 1, maxLength: 1024 }
+      state: { $ref: "#/$defs/ServerState" }
+      reason: { $ref: "#/$defs/FailingFor" }
       # How many it offers, of those it may.
       tools: { type: integer, minimum: 0, maximum: 1000 }
+  # Unasked until it answers for the first time as it is set up now.
+  ServerState: { type: string, enum: [unasked, connected, failing] }
+  # Why it is failing, as this CYFR found it: nothing answers there in time; it
+  # says that it cannot; it does not take its credential, or there is none to
+  # send; CYFR sends nothing to its address; it sends whoever asks to another;
+  # what it answers is not read; it has more tools than are kept of those it may
+  # offer; its list of them all is longer than is read, whichever those are; or
+  # the program it is did not run.
+  FailingFor:
+    type: string
+    enum: [unreachable, troubled, credential, address, moved, unreadable, too_many, too_long, program]
   Offered:
     type: object
     additionalProperties: false

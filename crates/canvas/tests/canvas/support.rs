@@ -140,7 +140,7 @@ impl Came {
                 Ok(serde_json::from_str(answered.get()).unwrap()),
                 answered.read,
             ),
-            Err(why) => Self(Err(why.refusal().clone()), ScopeSet::new()),
+            Err(why) => Self(Err(why.refusal().clone()), why.read().clone()),
         }
     }
 

@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::authority::{Authority, OnceOnly, Settlement};
-use crate::model::{Case, Family, Field, Object, Operation, Stream, Type, halves, pascal};
+use crate::model::{Case, ComesTo, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::{shape, written};
 
 /// Each owner's families: every one is one crate's, and no crate holds a
@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 32] = [
+const OF_OPERATIONS: [Rule<Operation>; 38] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -176,6 +176,31 @@ const OF_OPERATIONS: [Rule<Operation>; 32] = [
     ("recorded: false is for a read alone", |_, op| {
         !op.recorded && !is_read(op)
     }),
+    // A person is told of each call what came of it, and only its owner knows
+    // which answer says that nothing did.
+    (
+        "what is recorded says what came of it: comes_to needs each of its answers and no other",
+        |_, op| {
+            let said: BTreeSet<_> = op.comes_to.iter().map(|(name, _)| name).collect();
+            op.recorded && said != op.answers.iter().map(|(name, _)| name).collect()
+        },
+    ),
+    (
+        "the answer asked comes to asked, and no other does: its person is asked, and nothing done",
+        |_, op| {
+            let is_asked = |comes_to: &ComesTo| *comes_to == ComesTo::Word("asked".to_owned());
+            let mut said = op.comes_to.iter();
+            said.any(|(answer, comes_to)| (answer == "asked") != is_asked(comes_to))
+        },
+    ),
+    (
+        "comes_to is of what is recorded: nothing is kept of any other answer",
+        |_, op| !op.recorded && !op.comes_to.is_empty(),
+    ),
+    (
+        "done_unless names a boolean that its answer always has",
+        |family, op| !fails_by_a_boolean(family, op),
+    ),
     ("a read reduces no authority", |_, op| {
         op.reduces_authority != "false" && is_read(op)
     }),
@@ -261,10 +286,52 @@ const OF_OPERATIONS: [Rule<Operation>; 32] = [
         "a destructive operation needs a resource whose argument is required",
         |_, op| op.effect == "destructive" && !names_resource(op),
     ),
-    ("words label an argument there is none of", |_, op| {
+    ("words label an argument there is none of", |family, op| {
         let mut labels = op.words.labels.keys();
-        labels.any(|name| op.args.field(name).is_none())
+        labels.any(|name| !is_member(family, &op.args, name))
     }),
+    (
+        "words label a member of an argument that has no label",
+        |_, op| {
+            let labels = &op.words.labels;
+            let mut whole = labels.keys().filter_map(|name| name.split_once('.'));
+            whole.any(|(argument, _)| !labels.contains_key(argument))
+        },
+    ),
+    (
+        "message_content needs required plain text, an optional list, and ordered scalar ranges",
+        |family, op| {
+            op.args.message_content.as_ref().is_some_and(|rule| {
+                let words = op.args.field(&rule.words).is_some_and(|field| {
+                    field.required
+                        && matches!(
+                            family.resolved(&field.kind),
+                            Type::Text {
+                                rust: None,
+                                min: 0,
+                                ..
+                            }
+                        )
+                });
+                let files = op.args.field(&rule.attachments).is_some_and(|field| {
+                    !field.required && matches!(family.resolved(&field.kind), Type::List { .. })
+                });
+                let scalars = rule.blank_ranges.iter().all(|&[first, last]| {
+                    first <= last && (last < 0xd800 || first > 0xdfff) && last <= 0x10ffff
+                });
+                let ordered = rule
+                    .blank_ranges
+                    .windows(2)
+                    .all(|pair| pair[0][1] < pair[1][0]);
+                !words
+                    || !files
+                    || !scalars
+                    || !ordered
+                    || rule.blank_ranges.is_empty()
+                    || !rule.has_words("a")
+            })
+        },
+    ),
     (
         "a sealed secret is labelled or the resource: either is shown to a person",
         |family, op| {
@@ -438,6 +505,22 @@ fn answers_asked(family: &Family, op: &Operation) -> bool {
         let card = card.map(|card| family.resolved(&card.kind));
         name == "asked"
             && matches!(card, Some(Type::Text { rust: Some(rust), .. }) if rust == CARD_TYPE)
+    })
+}
+
+/// Whether every answer that says itself that it failed does by a boolean it
+/// always has.
+fn fails_by_a_boolean(family: &Family, op: &Operation) -> bool {
+    op.comes_to.iter().all(|(answer, comes_to)| {
+        let ComesTo::DoneUnless(failed) = comes_to else {
+            return true;
+        };
+        let kind = op.answers.iter().find(|(name, _)| name == answer);
+        let Some(Type::Object(object)) = kind.map(|(_, kind)| kind) else {
+            return false;
+        };
+        let failed = object.field(failed).filter(|failed| failed.required);
+        failed.is_some_and(|failed| matches!(family.resolved(&failed.kind), Type::Boolean))
     })
 }
 
@@ -778,6 +861,31 @@ fn names_athanor(family: &Family, args: &Object) -> bool {
 }
 
 /// Whether `kind`, or anything a value of it holds, is sealed.
+/// Whether `args` has what `path` names: an argument, or what it holds, each
+/// name after a dot a member or a case of the one before.
+fn is_member(family: &Family, args: &Object, path: &str) -> bool {
+    let mut names = path.split('.');
+    let first = names.next().and_then(|name| args.field(name));
+    let mut found = first.map(|field| &field.kind);
+    for name in names {
+        found = found.and_then(|kind| match family.resolved(kind) {
+            Type::Object(object) => object.field(name).map(|field| &field.kind),
+            Type::OneOf(cases) => {
+                let case = cases.iter().find(|(case, _)| case == name);
+                case.map(|(_, kind)| kind)
+            }
+            Type::Ref(_)
+            | Type::Text { .. }
+            | Type::Enum(_)
+            | Type::Integer { .. }
+            | Type::Boolean
+            | Type::List { .. }
+            | Type::Document { .. } => None,
+        });
+    }
+    found.is_some()
+}
+
 fn holds_secret(family: &Family, kind: &Type) -> bool {
     holds(
         family,

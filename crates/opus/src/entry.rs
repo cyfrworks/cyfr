@@ -26,6 +26,7 @@ impl Consumer for Removals {
         subscribes: &[ENTRY_DEACTIVATED, ENTRY_REMOVED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What starts an entry that was switched off or removed was not paused.",
     };
     const REDUCES_AUTHORITY: bool = true;
 
@@ -44,7 +45,7 @@ impl Consumer for Removals {
         let (rows, entry) = (tx.athanor(&grant), entry.unversioned());
         // One that was removed or switched off, and runs again by now, starts
         // as it did.
-        if triggers::is_used(opus, &rows, &entry)? {
+        if compendium::is_used(&rows, &entry)? {
             return Ok(Reaction::Done);
         }
         let entry = entry.to_string();

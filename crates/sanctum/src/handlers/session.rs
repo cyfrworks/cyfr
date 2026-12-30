@@ -21,7 +21,7 @@ use crate::people::end_session;
 use crate::rows::{DeviceRow, DeviceState};
 use crate::{Admitted, Sanctum};
 
-/// The most sessions, and the most devices, one listing says.
+/// The most sessions, and the most devices, one page says.
 pub(super) const MAX_LISTED: usize = 64;
 
 const NO_SESSION: Refusal = Refusal::new(
@@ -48,16 +48,18 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// A device that is let in, or was removed. One that waits is asked about
-/// elsewhere.
+/// A device that is let in, is suspended or was removed. One that waits is
+/// asked about elsewhere.
 fn listed(row: DeviceRow) -> Option<Device> {
     let state = match row.state {
         DeviceState::Waiting => return None,
         DeviceState::Admitted => State::Admitted,
+        DeviceState::Removed if row.suspended => State::Suspended,
         DeviceState::Removed => State::Removed,
     };
     Some(Device {
         at: row.at,
+        calls_itself: row.calls_itself,
         device: row.kid.to_string(),
         name: row.name,
         state,
@@ -69,8 +71,12 @@ impl SessionHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Control, move |tx| {
             drop(call.enter(tx)?);
-            let session = call.session().ok_or(NO_SESSION)?;
-            let row = core.rows(tx).session(session.id())?.ok_or(NO_SESSION)?;
+            // A device is in none: it locks what it unlocked.
+            call.session().ok_or(NO_SESSION)?;
+            let row = core.rows(tx).session(call.args().session)?;
+            // Anybody else's is no session to them.
+            let own = row.filter(|row| row.person == call.person());
+            let row = own.ok_or(NO_SESSION)?;
             end_session(&core, tx, row)?;
             Ok(SessionEndAnswer::Ended {})
         }))
@@ -102,11 +108,24 @@ impl SessionHandlers for Sanctum {
                 opened_at: row.opened_at,
                 session: row.id,
             });
-            let mut devices = rows.devices_of(call.person())?;
-            devices.sort_by_key(|row| std::cmp::Reverse(row.at));
-            let devices = devices.into_iter().filter_map(listed);
+            let devices = rows.devices_of(call.person())?.into_iter();
+            let mut devices: Vec<_> = devices.filter_map(listed).collect();
+            // What may act, or may again, is before what is only history.
+            devices.sort_by(|one, other| {
+                let place = |it: &Device| (it.state == State::Removed, std::cmp::Reverse(it.at));
+                let (one_, other_) = (place(one), place(other));
+                one_.cmp(&other_)
+                    .then_with(|| one.device.cmp(&other.device))
+            });
+            if let Some(after) = &call.args().after {
+                let last = devices.iter().position(|it| it.device == *after);
+                devices.drain(..last.map_or(0, |at| at + 1));
+            }
+            let more = devices.len() > MAX_LISTED;
+            devices.truncate(MAX_LISTED);
             Ok(SessionListAnswer::Listed {
-                devices: devices.take(MAX_LISTED).collect(),
+                devices,
+                more,
                 sessions: sessions.collect(),
             })
         }))

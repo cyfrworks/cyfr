@@ -37,6 +37,7 @@ pub mod mask;
 pub mod model;
 pub mod net;
 pub mod op;
+pub mod placement;
 pub mod refusal;
 pub mod seal;
 pub mod secret;
@@ -54,5 +55,5 @@ pub use id::{
 };
 pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, OriginRule, Peer};
 pub use op::{Catalog, OpDecl, OpName, Operation, Plane, Stream, StreamDecl, StreamName};
-pub use refusal::{Class, GateRejection, Reason, Refusal, Stage};
+pub use refusal::{Class, GateRejection, GuestCase, Reason, Refusal, Stage};
 pub use secret::Secret;

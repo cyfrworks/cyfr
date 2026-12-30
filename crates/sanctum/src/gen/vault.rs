@@ -12,7 +12,9 @@ pub mod vault {
         pub destination: ::prima::dest::Destination,
         pub entry: ::prima::EntryId,
         pub name: String,
+        pub placement: ::prima::placement::Placement,
         pub provider: String,
+        pub returns: Returns,
         pub revision: u64,
         #[serde(
             default,
@@ -29,9 +31,10 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for VaultAuthorizeArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.destination)?;
+            ::prima::op::check_within("destination", &self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            ::prima::op::check_written("placement", &self.placement, 3, 512)?;
             ::prima::op::check_text("provider", &self.provider, 1, 80)?;
             ::prima::op::check_integer(
                 "revision",
@@ -41,9 +44,14 @@ pub mod vault {
             )?;
             if let Some(value) = &self.scopes {
                 ::prima::op::check_len("scopes", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::check_text("scopes", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "scopes",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("scopes", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -82,19 +90,30 @@ pub mod vault {
             }),
             labels: &[
                 ("destination", "Where it may be sent"),
+                ("destination.hosts", "CYFR sends it only to"),
+                ("destination.methods", "With these kinds of request"),
+                ("destination.paths", "At these paths, and all below them"),
+                ("destination.port", "At port"),
+                ("destination.scheme", "Sent over"),
                 ("name", "Name"),
+                ("placement", "Sent as, with {} for the secret"),
                 ("provider", "Provider"),
                 ("scopes", "What it asks the provider for"),
             ],
+            as_written: &[],
             summary: "Connect an account that you sign in to at its provider.",
             args_schema: None,
             title: "Connect this account",
             sentence: Some(
-                "What it lets CYFR do is sent only to the addresses below, and nobody can read it back.",
+                "Below is where CYFR uses it, and where its tokens come from.",
             ),
         };
         type Args = VaultAuthorizeArgs;
         type Answer = VaultAuthorizeAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -150,6 +169,7 @@ pub mod vault {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "The key a new secret is sealed to, and whose vault it goes in.",
             args_schema: None,
             title: "Add a credential",
@@ -228,6 +248,7 @@ pub mod vault {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "Your credentials, and where each may be sent.",
             args_schema: None,
             title: "Credentials",
@@ -235,6 +256,74 @@ pub mod vault {
         };
         type Args = VaultListArgs;
         type Answer = VaultListAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// The providers you can connect an account at.
+    pub struct VaultProviders;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct VaultProvidersArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<String>,
+    }
+    ::prima::object_only!(VaultProvidersArgs);
+    impl ::std::fmt::Debug for VaultProvidersArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("VaultProvidersArgs")
+        }
+    }
+    impl ::prima::op::Bounded for VaultProvidersArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_text("after", value, 1, 80)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum VaultProvidersAnswer {
+        #[serde(rename = "providers")]
+        Providers { more: bool, providers: Vec<ProviderHere> },
+    }
+    ::prima::object_only!(VaultProvidersAnswer);
+    impl ::std::fmt::Debug for VaultProvidersAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("VaultProvidersAnswer")
+        }
+    }
+    impl ::prima::Operation for VaultProviders {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("vault.providers");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[],
+            as_written: &[],
+            summary: "The providers you can connect an account at.",
+            args_schema: None,
+            title: "Providers",
+            sentence: None,
+        };
+        type Args = VaultProvidersArgs;
+        type Answer = VaultProvidersAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -250,11 +339,22 @@ pub mod vault {
             skip_serializing_if = "Option::is_none"
         )]
         pub client: Option<Client>,
-        pub destination: ::prima::dest::Destination,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub destination: Option<::prima::dest::Destination>,
         pub disclosable: bool,
         pub entry: ::prima::EntryId,
         pub kind: CredentialKind,
         pub name: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub placement: Option<::prima::placement::Placement>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -273,11 +373,16 @@ pub mod vault {
     impl ::prima::op::Bounded for VaultPutArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.client {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("client", value)?;
             }
-            ::prima::op::Bounded::check(&self.destination)?;
+            if let Some(value) = &self.destination {
+                ::prima::op::check_within("destination", value)?;
+            }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            if let Some(value) = &self.placement {
+                ::prima::op::check_written("placement", value, 3, 512)?;
+            }
             if let Some(value) = &self.provider {
                 ::prima::op::check_text("provider", value, 1, 80)?;
             }
@@ -287,7 +392,7 @@ pub mod vault {
                 1,
                 9007199254740991,
             )?;
-            ::prima::op::Bounded::check(&self.sealed)?;
+            ::prima::op::check_within("sealed", &self.sealed)?;
             Ok(())
         }
     }
@@ -325,21 +430,33 @@ pub mod vault {
             }),
             labels: &[
                 ("client", "Client"),
+                ("client.exchange_url", "Its tokens come from"),
+                ("client.id", "This CYFR is known there as"),
+                ("client.sign_in_url", "People sign in at"),
                 ("destination", "Where it may be sent"),
+                ("destination.hosts", "CYFR sends it only to"),
+                ("destination.methods", "With these kinds of request"),
+                ("destination.paths", "At these paths, and all below them"),
+                ("destination.port", "At port"),
+                ("destination.scheme", "Sent over"),
                 ("disclosable", "Whether code may see it"),
                 ("kind", "Kind"),
                 ("name", "Name"),
+                ("placement", "Sent as, with {} for the secret"),
                 ("provider", "Provider"),
             ],
+            as_written: &[],
             summary: "Store a credential, or replace what one holds.",
             args_schema: None,
             title: "Store this credential",
-            sentence: Some(
-                "It is sent only to the addresses below, and nobody can read it back.",
-            ),
+            sentence: Some("Below is where CYFR sends it, and who can read it."),
         };
         type Args = VaultPutArgs;
         type Answer = VaultPutAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -397,6 +514,7 @@ pub mod vault {
                 kind: "vault_entry",
             }),
             labels: &[("entry", "Credential")],
+            as_written: &[],
             summary: "End a credential for good.",
             args_schema: None,
             title: "End this credential",
@@ -404,11 +522,15 @@ pub mod vault {
         };
         type Args = VaultRevokeArgs;
         type Answer = VaultRevokeAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
     }
-    /// Rename a credential, make it the one used first, or narrow where it may be sent.
+    /// Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
     pub struct VaultUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -425,6 +547,12 @@ pub mod vault {
             skip_serializing_if = "Option::is_none"
         )]
         pub destination: Option<::prima::dest::Destination>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub disclosable: Option<bool>,
         pub entry: ::prima::EntryId,
         #[serde(
             default,
@@ -442,7 +570,7 @@ pub mod vault {
     impl ::prima::op::Bounded for VaultUpdateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.destination {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("destination", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             if let Some(value) = &self.name {
@@ -486,16 +614,22 @@ pub mod vault {
             labels: &[
                 ("default", "Used first"),
                 ("destination", "Where it may be sent"),
+                ("disclosable", "Whether code may see it"),
                 ("entry", "Credential"),
                 ("name", "Name"),
             ],
-            summary: "Rename a credential, make it the one used first, or narrow where it may be sent.",
+            as_written: &[],
+            summary: "Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.",
             args_schema: None,
             title: "Change this credential",
             sentence: None,
         };
         type Args = VaultUpdateArgs;
         type Answer = VaultUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -549,8 +683,19 @@ pub mod vault {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Entry {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub client: Option<Client>,
         pub default: bool,
-        pub destination: ::prima::dest::Destination,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub destination: Option<::prima::dest::Destination>,
         pub disclosable: bool,
         pub entry: ::prima::EntryId,
         pub kind: EntryKind,
@@ -560,8 +705,20 @@ pub mod vault {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub placement: Option<::prima::placement::Placement>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub provider: Option<String>,
         pub revision: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub scopes: Option<Vec<String>>,
         pub state: EntryState,
     }
     ::prima::object_only!(Entry);
@@ -572,9 +729,17 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for Entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.destination)?;
+            if let Some(value) = &self.client {
+                ::prima::op::check_within("client", value)?;
+            }
+            if let Some(value) = &self.destination {
+                ::prima::op::check_within("destination", value)?;
+            }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            if let Some(value) = &self.placement {
+                ::prima::op::check_written("placement", value, 3, 512)?;
+            }
             if let Some(value) = &self.provider {
                 ::prima::op::check_text("provider", value, 1, 80)?;
             }
@@ -584,6 +749,17 @@ pub mod vault {
                 1,
                 9007199254740991,
             )?;
+            if let Some(value) = &self.scopes {
+                ::prima::op::check_len("scopes", value.len(), 0, 64)?;
+                ::prima::op::check_each(
+                    "scopes",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("scopes", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
+            }
             Ok(())
         }
     }
@@ -647,8 +823,20 @@ pub mod vault {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub placement: Option<::prima::placement::Placement>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub provider: Option<String>,
         pub revision: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub shareable: Option<Shareable>,
         pub state: EntryState,
     }
     ::prima::object_only!(Listed);
@@ -660,11 +848,19 @@ pub mod vault {
     impl ::prima::op::Bounded for Listed {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
-            ::prima::op::check_len("hosts", self.hosts.len(), 1, 16)?;
-            for item in &self.hosts {
-                ::prima::op::check_text("hosts", item, 1, 255)?;
-            }
+            ::prima::op::check_len("hosts", self.hosts.len(), 0, 16)?;
+            ::prima::op::check_each(
+                "hosts",
+                &self.hosts,
+                |item| {
+                    ::prima::op::check_text("hosts", item, 1, 255)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            if let Some(value) = &self.placement {
+                ::prima::op::check_written("placement", value, 3, 512)?;
+            }
             if let Some(value) = &self.provider {
                 ::prima::op::check_text("provider", value, 1, 80)?;
             }
@@ -677,6 +873,40 @@ pub mod vault {
             Ok(())
         }
     }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProviderHere {
+        pub provider: String,
+    }
+    ::prima::object_only!(ProviderHere);
+    impl ::std::fmt::Debug for ProviderHere {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProviderHere")
+        }
+    }
+    impl ::prima::op::Bounded for ProviderHere {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("provider", &self.provider, 1, 80)?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Returns {
+        #[serde(rename = "browser")]
+        Browser,
+        #[serde(rename = "native")]
+        Native,
+    }
+    ::prima::name_only!(Returns);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Sealed {
@@ -698,6 +928,23 @@ pub mod vault {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Shareable {
+        #[serde(rename = "now")]
+        Now,
+        #[serde(rename = "narrowed")]
+        Narrowed,
+    }
+    ::prima::name_only!(Shareable);
     /// What answers for `vault`. `cyfrd` binds each method to its name.
     pub trait VaultHandlers: Send + Sync + 'static {
         /// Connect an account that you sign in to at its provider.
@@ -718,6 +965,14 @@ pub mod vault {
             &self,
             call: ::sanctum::Admitted<VaultList>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultListAnswer, ::prima::Refusal>>;
+        /// The providers you can connect an account at.
+        fn providers(
+            &self,
+            call: ::sanctum::Admitted<VaultProviders>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<VaultProvidersAnswer, ::prima::Refusal>,
+        >;
         /// Store a credential, or replace what one holds.
         fn put(
             &self,
@@ -733,7 +988,7 @@ pub mod vault {
             &self,
             call: ::sanctum::Admitted<VaultRevoke>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultRevokeAnswer, ::prima::Refusal>>;
-        /// Rename a credential, make it the one used first, or narrow where it may be sent.
+        /// Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
         fn update(
             &self,
             call: ::sanctum::Admitted<VaultUpdate>,
@@ -745,6 +1000,7 @@ pub mod vault {
             .with::<VaultAuthorize>()
             .with::<VaultIntake>()
             .with::<VaultList>()
+            .with::<VaultProviders>()
             .with::<VaultPut>()
             .with::<VaultRevoke>()
             .with::<VaultUpdate>()
@@ -753,6 +1009,7 @@ pub mod vault {
 pub use vault::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs, VaultHandlers, VaultIntake,
     VaultIntakeAnswer, VaultIntakeArgs, VaultList, VaultListAnswer, VaultListArgs,
-    VaultPut, VaultPutAnswer, VaultPutArgs, VaultRevoke, VaultRevokeAnswer,
-    VaultRevokeArgs, VaultUpdate, VaultUpdateAnswer, VaultUpdateArgs,
+    VaultProviders, VaultProvidersAnswer, VaultProvidersArgs, VaultPut, VaultPutAnswer,
+    VaultPutArgs, VaultRevoke, VaultRevokeAnswer, VaultRevokeArgs, VaultUpdate,
+    VaultUpdateAnswer, VaultUpdateArgs,
 };

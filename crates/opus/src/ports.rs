@@ -4,18 +4,20 @@
 //! What Opus answers for the crates below it, and what it asks of the home it
 //! is in.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 use arca::AthanorRead;
+use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
-use prima::teller::{RequestHead, SendLimits};
-use prima::{Generation, Refusal, RunId, ScopeSet};
-use sanctum::{Attached, BegunBy, ToolFacts, ToolProxy};
+use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId, ThreadId};
+use sanctum::cards::{Defining, Definition};
+use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
+use crate::{EgressPolicy, Programs, toolservers, webhooks};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -36,36 +38,6 @@ impl Names for SystemNames {
     }
 }
 
-/// One request that carries no credential, as Opus decided that it goes.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Unattached {
-    /// Its URL is an http or https one, whose host is the name the other end
-    /// is to be known by.
-    pub head: RequestHead,
-    /// The one address it goes to, of those its host is at.
-    pub address: SocketAddr,
-    pub limits: SendLimits,
-    pub body: Vec<u8>,
-}
-
-/// What is sent, and never what it says.
-impl std::fmt::Debug for Unattached {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?} and a body of {} bytes", self.head, self.body.len())
-    }
-}
-
-/// What sends a request out of the home that carries no credential: one that
-/// does goes by the teller. Opus speaks TLS to nobody, and `cyfrd`
-/// implements it.
-pub trait OutwardHttp: Send + Sync {
-    /// Sends `request` once, to its address and nowhere else, and answers
-    /// what came back as it came: a redirect is an answer like any other. A
-    /// refusal of class `uncertain` says that it may have left, and any other
-    /// that it did not.
-    fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
-}
-
 /// A connection to a home's Locus, whose other end proved to be it.
 pub struct DialedLocus {
     pub from: Box<dyn AsyncRead + Send + Unpin>,
@@ -74,11 +46,40 @@ pub struct DialedLocus {
     pub exporter: [u8; 32],
 }
 
-/// Why a home is not on its Locus.
+/// A role of a Locus that is asked over a connection of its own, one for each
+/// question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LocusRole {
+    Builds,
+    /// The one that runs people's programs.
+    Backends,
+}
+
+impl LocusRole {
+    /// What its Locus certifies it as.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Builds => "builds",
+            Self::Backends => "backends",
+        }
+    }
+}
+
+/// The bytes of a connection, both ways.
+pub trait Bytes: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Bytes for T {}
+
+/// A connection to a role, whose other end proved to be it.
+pub type RoleBytes = Box<dyn Bytes>;
+
+/// Why a home is not on its Locus, or does not reach a role of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoLocus {
     /// No connection to it could be made, and why.
     Unreached(String),
+    /// Whoever answers there did not prove to be it, and why.
+    Another(String),
     /// It does not take this home, or this opening of it.
     Refused(Unwelcome),
     /// It said nothing that reads.
@@ -88,8 +89,20 @@ pub enum NoLocus {
 /// What dials the home's Locus. Opus speaks TLS to nobody, and `cyfrd`
 /// implements it.
 pub trait LocusDial: Send + Sync {
-    /// Makes one connection, or says why there is none.
-    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>>;
+    /// Makes one connection to its runtime, or says why there is none.
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>>;
+    /// Makes one connection to its role `role`, which listens at the host and
+    /// port `at`, or says why there is none, in a time of its own.
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>>;
+    /// Whom it takes for the Locus, where whoever placed the home there said.
+    /// None for the home's own, which says so itself.
+    fn whom(&self) -> Option<&Identities> {
+        None
+    }
     /// What came of a dial, once the Locus answered the home on it or did not.
     fn comes_to(&self, told: Result<(), &NoLocus>);
     /// Whether `signature` is of `statement`, by the key that the Locus called
@@ -145,7 +158,8 @@ pub trait LocusPlaces: Send + Sync {
 }
 
 /// Which attempt of each run is open, and what else goes on for a person by
-/// itself, as the rows it is asked in say: a transfer of theirs, and asking a
+/// itself, as the rows it is asked in say: looking after their runs that
+/// are over, a transfer of theirs, and asking a
 /// tool server of theirs what it offers while that server is as it was.
 pub struct Fences;
 
@@ -153,7 +167,8 @@ impl Fences {
     /// Whether `run` is one of `rows` and `attempt` is the one it has open
     /// at the time of the transaction `rows` are read in: not one that
     /// ended, was taken over, or never was, and not one nobody holds any
-    /// more, whether or not anything has ended it yet. What a person's
+    /// more, whether or not anything has ended it yet. What looks after
+    /// their runs is open in the transaction that does. What a person's
     /// transfers go on as is open while there is one of theirs to see to, and
     /// a session of a program until it ended or another holds it.
     pub fn holds(
@@ -163,9 +178,28 @@ impl Fences {
         attempt: Generation,
     ) -> Result<bool, Refusal> {
         Ok(crate::rows::holds(rows, run, attempt)?
+            || crate::kept::holds(rows, run, attempt)?
             || crate::files::holds(rows, run, attempt)?
             || crate::programs::holds(rows, run, attempt)?
             || crate::toolservers::holds(rows, run, attempt)?)
+    }
+
+    /// The place among the home's records of what asked for `run`, a run or a
+    /// session of a program, while `attempt` is the one it has open. None for
+    /// whatever else goes on as an attempt: what the home does by itself with
+    /// what is a person's already, such as putting files they accepted in their
+    /// places.
+    pub fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        run: RunId,
+        attempt: Generation,
+    ) -> Result<Option<Seq>, Refusal> {
+        if !crate::rows::holds(rows, run, attempt)? && !crate::programs::holds(rows, run, attempt)?
+        {
+            return Ok(None);
+        }
+        Ok(crate::rows::asked_by(rows, run)?)
     }
 
     /// Everything `run` was shown so far, while `attempt` is the one it has
@@ -200,6 +234,22 @@ impl Fences {
     }
 }
 
+/// Who waits for how a run ended, beside whoever hears of ends from the outbox:
+/// what it returned is kept until they have it. Their threads have names, which
+/// it says as well. `aqua` implements it.
+pub trait RunReaders: Send + Sync {
+    /// Whether anything of this athanor still waits for `run`.
+    fn waits(&self, rows: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal>;
+
+    /// What `thread`, one of this athanor's own, is called to its person, who
+    /// is asked about a note in it. None where nobody has it.
+    fn called(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<String>, Refusal>;
+}
+
 /// The tools outside servers offer, as each last declared them.
 pub struct ToolTable;
 
@@ -210,6 +260,38 @@ impl ToolProxy for ToolTable {
         server: &str,
         tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
-        crate::toolservers::declared(rows, server, tool)
+        toolservers::declared(rows, server, tool)
+    }
+}
+
+/// What a person defined here, as their rows have it, and where it may be.
+pub struct DefinitionTable {
+    pub egress: EgressPolicy,
+}
+
+impl Definitions for DefinitionTable {
+    fn shows(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        operation: &OpName,
+        args: &str,
+        lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+    ) -> Result<Defining, Refusal> {
+        webhooks::may_be_made(rows, operation, args)?;
+        let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
+        let shown = match shown {
+            None => Programs::shows(&self.egress, rows, operation, args, lost, fits)?,
+            of_a_server => of_a_server,
+        };
+        Ok(shown.unwrap_or_default())
+    }
+
+    fn called(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        standing: StandingId,
+    ) -> Result<Option<String>, Refusal> {
+        Ok(crate::triggers::called(rows, standing)?)
     }
 }

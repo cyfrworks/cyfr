@@ -102,6 +102,9 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := u.engine.Take(ctx); err != nil {
+		return engineFailure(err)
+	}
 	if len(u.running) > 0 {
 		// A join waiting for approval would enrol the machine while the
 		// stack is down for the snapshot, as in an update.
@@ -292,8 +295,20 @@ type snapshotManifest struct {
 	Scaffold []string `json:"scaffold"`
 	// TakenBy is the command that took the snapshot, update or backup
 	// (updater.command).
-	TakenBy  string `json:"taken_by"`
-	Complete bool   `json:"complete"`
+	TakenBy string `json:"taken_by"`
+	// HomesSize and HomesSHA256 are the size and the SHA-256 digest of the
+	// archive of the folders programs keep, which a restore holds it to
+	// before anything stops (checkHomes).
+	HomesSize   *int64 `json:"homes_size"`
+	HomesSHA256 string `json:"homes_sha256"`
+	// Modes are the permissions of docker-compose.yml, as the part compose,
+	// and of each of ownerFiles the snapshot holds, "0" and three octal
+	// digits: the snapshot's own files are 0600 each.
+	Modes map[string]string `json:"modes"`
+	// Lists are, where the snapshot was taken on Windows, who may open them and
+	// .env and the file of certificates there (savedLists), by their parts.
+	Lists    map[string]string `json:"lists,omitempty"`
+	Complete bool              `json:"complete"`
 }
 
 // notARecord is a snapshot.json that is no snapshot's.
@@ -311,7 +326,8 @@ func readRecord(dir string) (snapshotManifest, error) {
 	fields := map[string]any{}
 	record := reflect.ValueOf(&m).Elem()
 	for i := range record.NumField() {
-		fields[record.Type().Field(i).Tag.Get("json")] = record.Field(i).Addr().Interface()
+		name, _, _ := strings.Cut(record.Type().Field(i).Tag.Get("json"), ",")
+		fields[name] = record.Field(i).Addr().Interface()
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
@@ -392,9 +408,10 @@ func (m snapshotManifest) taken() string {
 // of certificates .env names (readStorage), the folders programs keep
 // (readHomes), the link service's relay region when it keeps one
 // (readLinkRegion), the scaffold files managed names (scaffold.IsManaged)
-// as they stand, .env and the compose file as the command read it, then
-// snapshot.json, which `cyfr restore` reads. Directories are 0700 and files
-// 0600. backups/ holds a .gitignore ignoring all of it,
+// as they stand, .env, the compose file as the command read it and the
+// person's files beside it (readOwnerFiles), then snapshot.json, which
+// `cyfr restore` reads. Its folder is this account's alone (access.MkdirPrivate),
+// directories in it 0700 and files 0600. backups/ holds a .gitignore ignoring all of it,
 // since a snapshot holds the keyring. cyfr update and cyfr backup both
 // take it.
 func (u *updater) takeSnapshot(release string, managed []string) error {
@@ -404,14 +421,14 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err := u.keptReady(context.WithoutCancel(u.ctx)); err != nil {
 		return err
 	}
-	if err := os.Mkdir(snapshotsFolder, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := access.MkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	if err := writeNewFile(filepath.Join(snapshotsFolder, ".gitignore"), []byte(backupsIgnore)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	dir := filepath.Join(snapshotsFolder, now.Format("20060102T150405Z"))
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := access.MkdirPrivate(dir); err != nil {
 		return err
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
@@ -425,10 +442,20 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err != nil {
 		return err
 	}
+	record := snapshotManifest{
+		Version:        release,
+		TakenAt:        now.Format(time.RFC3339),
+		StorageAdapter: storageAdapter,
+		Scaffold:       managed,
+		TakenBy:        u.command,
+		Complete:       true,
+	}
 	if c.kept != nil {
-		if err := u.readHomes(dir); err != nil {
+		size, sum, err := u.readHomes(dir)
+		if err != nil {
 			return keptRefused{err}
 		}
+		record.HomesSize, record.HomesSHA256 = &size, sum
 		parts = append(parts, "homes")
 	}
 	held, err := u.readLinkRegion(dir)
@@ -450,21 +477,26 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	parts = append(parts, ".env")
 	// The compose file as the command read it, so a restore puts the
 	// release's image lines back with the rest.
-	if err := writeNewFile(filepath.Join(dir, "compose"), u.compose.original); err != nil {
+	if err := writeNewFile(filepath.Join(dir, composePart), u.compose.original); err != nil {
 		return err
 	}
-	parts = append(parts, "compose")
-
-	record := snapshotManifest{
-		Version:        release,
-		TakenAt:        now.Format(time.RFC3339),
-		Parts:          parts,
-		StorageAdapter: storageAdapter,
-		Scaffold:       managed,
-		TakenBy:        u.command,
-		Complete:       true,
+	parts = append(parts, composePart)
+	owned, modes, err := readOwnerFiles(dir)
+	if err != nil {
+		return err
 	}
-	if err := checkTaken(dir, record, u.retired); err != nil {
+	parts = append(parts, owned...)
+
+	record.Parts, record.Modes = parts, modes
+	files := map[string]string{".env": ".env", composePart: composeName}
+	for _, name := range owned {
+		files[name] = name
+	}
+	if values, err := access.ReadEnvValues(".env"); err == nil && slices.Contains(parts, rootsPart) {
+		files[rootsPart] = rootsFile(values)
+	}
+	record.Lists = savedLists(files)
+	if err := u.keepNamed(checkTaken(dir, record, u.retired)); err != nil {
 		return err
 	}
 	if len(u.retired) > 0 {
@@ -508,7 +540,8 @@ func copyScaffold(names []string, dst string) error {
 	}
 	defer root.Close()
 	for _, name := range names {
-		info, err := root.Lstat(name)
+		osName := filepath.FromSlash(name)
+		info, err := root.Lstat(osName)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -518,11 +551,11 @@ func copyScaffold(names []string, dst string) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%s is not a regular file", name)
 		}
-		target := filepath.Join(dst, name)
+		target := filepath.Join(dst, osName)
 		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 			return err
 		}
-		in, err := root.Open(name)
+		in, err := root.Open(osName)
 		if err != nil {
 			return err
 		}
@@ -559,7 +592,7 @@ func (u *updater) readLinkRegion(dir string) (bool, error) {
 	ctx, cancel := u.detached(composeRunTimeout)
 	defer cancel()
 	listed, err := u.dockerOutput(ctx, "volume", "ls", "-q",
-		"--filter", "label=com.docker.compose.project="+access.ProjectName("."),
+		"--filter", "label=com.docker.compose.project="+u.engine.Project(),
 		"--filter", "label=com.docker.compose.volume="+linkStateVolume)
 	if err != nil {
 		return false, fmt.Errorf("docker could not list the volume the link keeps its relay region in (%v)", err)

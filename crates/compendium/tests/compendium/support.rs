@@ -25,7 +25,7 @@ use compendium::{
 };
 use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
 use sanctum::testing::{
-    AllowGate, FakeCustody, Inline, LiveGate, NoQuota, Parts, athanor_of, people, person,
+    AllowGate, FakeCustody, Inline, LiveGate, NoQuota, Outside, Parts, athanor_of, people, person,
 };
 use sanctum::{Admitted, Caller, RawCall, Sanctum};
 use serde::Serialize;
@@ -51,6 +51,10 @@ pub struct Home {
     pub sanctum: Arc<Sanctum>,
     pub compendium: Arc<Compendium>,
     pub tasks: Arc<Inline>,
+    /// `me`, in the one session they call in.
+    pub me: Caller,
+    /// Whoever is asked without a credential.
+    pub outside: Outside,
 }
 
 impl Home {
@@ -96,14 +100,29 @@ impl Home {
             tasks: tasks.clone(),
             ..parts
         };
+        Self::started_by(tasks, builds, parts, sanctum)
+    }
+
+    /// The same, where `parts` have who starts its tasks. `tasks` are those a
+    /// test awaits.
+    pub fn started_by(
+        tasks: Arc<Inline>,
+        builds: Arc<dyn BuildRunner>,
+        parts: Parts,
+        sanctum: impl FnOnce(Parts) -> Sanctum,
+    ) -> Self {
         let parts = parts.with_domains(&[compendium::DOMAIN, HEARD]);
         let sanctum = Arc::new(sanctum(parts));
         let quota = Arc::new(NoQuota);
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let outside = Outside::default();
+        let outward = Arc::new(outside.clone());
+        let compendium = Compendium::new(sanctum.clone(), builds, outward, quota, Vec::new());
         Self {
             sanctum,
             compendium: Arc::new(compendium),
             tasks,
+            me: person(me()),
+            outside,
         }
     }
 
@@ -122,7 +141,7 @@ impl Home {
 
     /// A call of `O` the Gate let `me` make.
     pub async fn admit<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
-        self.admit_as(&person(me()), args).await
+        self.admit_as(&self.me, args).await
     }
 
     pub async fn admit_as<O: Operation<Args: Serialize>>(
@@ -194,8 +213,12 @@ impl Home {
         at: u64,
         files: &[(&str, &str)],
     ) -> Result<SourceWriteAnswer, Refusal> {
-        let mut answer = SourceWriteAnswer::Changed { revision: at };
-        for (at, (path, text)) in (at..).zip(files) {
+        let mut answer = SourceWriteAnswer::Written { revision: at };
+        for (path, text) in files {
+            // Each at what the one before it answered.
+            let SourceWriteAnswer::Written { revision: at } = answer else {
+                break;
+            };
             let content = Some(Content::Text((*text).to_owned()));
             answer = self.write_one(named, at, path, content).await?;
         }
@@ -292,6 +315,7 @@ impl Consumer for Hears {
         subscribes: &KINDS,
         cursors: "heard_cursors",
         parked: "heard_parked",
+        undone: "It is not heard.",
     };
 
     fn react<'x>(&self, _tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

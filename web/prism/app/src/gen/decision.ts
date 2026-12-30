@@ -16,10 +16,14 @@ export interface Decision {
   actor: "person" | "standing" | "run" | "turn";
   admitted: boolean;
   at: number;
+  came_to: "done" | "begun" | "asked" | "nothing" | "failed" | "refused" | "unsigned" | "unknown";
   class?: string;
   decision: number;
   ended_at?: number;
+  more?: number;
   operation: string;
+  title?: string;
+  why?: string;
 }
 
 export interface Operations {

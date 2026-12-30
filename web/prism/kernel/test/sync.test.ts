@@ -7,7 +7,9 @@ import { test } from "node:test";
 import { utf8 } from "../src/bytes.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
-import { BUILT, FakeStore, type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
+import { VAULT_PUT } from "../../test/fixture-calls.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
+import { BUILT, FakeStore, type Json, OTHER, SESSION, keeps, settle, wired, wiredWithMalformedCalls } from "./fakes.ts";
 
 const confirm = {
   class: "confirmation_required",
@@ -46,7 +48,7 @@ test("eight socket calls can wait for answers, with the kernel's calls first in 
   sync.start();
   home.greet();
   const calls = () => home.sent.filter(({ t }) => t === "call").map(({ id }) => id);
-  for (let id = 1; id <= 10; id++) void sync.call("message.send", {}, `k${id}`, undefined, false, false);
+  for (let id = 1; id <= 10; id++) void sync.call("message.send", { body: "hi" }, `k${id}`, undefined, false, false);
   for (let id = 11; id <= 12; id++) void sync.call("session.list", {}, `k${id}`);
   const active = [1, 2, 3, 4, 5, 6, 7, 8];
   assert.deepEqual(calls(), active);
@@ -71,10 +73,10 @@ test("a call is answered what was done, or why not and with which card", async (
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const waits = sync.call("vault.put", { entry: "e" }, "k1");
-  const unread = sync.call("vault.put", { entry: "e" }, "k2");
-  const again = sync.call("vault.put", { entry: "e" }, "k1", confirm.card);
-  assert.deepEqual(home.sent.at(-1), { t: "call", id: 3, op: "vault.put", args: { entry: "e" }, idem: "k1", confirmation: confirm.card });
+  const waits = sync.call("vault.put", VAULT_PUT, "k1");
+  const unread = sync.call("vault.put", VAULT_PUT, "k2");
+  const again = sync.call("vault.put", VAULT_PUT, "k1", confirm.card);
+  assert.deepEqual(home.sent.at(-1), { t: "call", id: 3, op: "vault.put", args: VAULT_PUT, idem: "k1", confirmation: confirm.card });
 
   home.say({ t: "ret", id: 1, refusal: confirm });
   home.say({ t: "ret", id: 2, refusal: { ...confirm, card: undefined } });
@@ -178,7 +180,7 @@ test("what no frame holds is refused before it is kept, so nothing of it is ever
     assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "unsendable", "surface"]);
     assert.equal(sync.sub("thread.events", args, on, 4), undefined);
   }
-  const half = (await sync.call("message.send", {}, "k\ud83d")) as Json;
+  const half = (await sync.call("message.send", { body: "hi" }, "k\ud83d")) as Json;
   assert.equal(half.refusal.reason, "unsendable");
   assert.deepEqual(told.posted, []);
   // A cursor near the frame's edge is counted at its longest, so no later place makes the stream too large to ask for again.
@@ -262,7 +264,7 @@ test("a session's end asks nothing of the next one: what its hooks and streams d
   const id = sync.sub("thread.events", { thread: "t" }, {
     ev() {},
     end() {
-      outcomes.push(sync.call("message.send", {}, "k1"));
+      outcomes.push(sync.call("message.send", { body: "hi" }, "k1"));
       sync.unsub(id);
     },
   }, 1) as number;
@@ -277,7 +279,7 @@ test("an answer that says both what was done and why not says nothing, and what 
   const heard: unknown[] = [];
   sync.start();
   home.greet();
-  const both = sync.call("vault.put", { entry: "e" }, "k1");
+  const both = sync.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: 1, ok: { stored: {} }, refusal: confirm });
   const outcome = (await both) as Json;
   assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.card], ["corrupt", "unreadable_answer", undefined]);
@@ -451,7 +453,7 @@ test("a stream the home ends is over", () => {
 });
 
 test("a call that is more than a frame holds is made once at the home's own door for one, under its key", async () => {
-  const { sync, home, told } = wired();
+  const { sync, home, told } = wiredWithMalformedCalls("message.send");
   sync.start();
   const args = { body: "x".repeat(FRAME_BYTES) };
   assert.equal(((await wired().sync.call("message.send", args, "k1")) as Json).refusal.reason, "no_session");
@@ -474,7 +476,7 @@ test("a call that is more than a frame holds is made once at the home's own door
 });
 
 test("the home's door takes a body of a megabyte, however long the call's other words are, and not one byte more", async () => {
-  const { sync, home, told } = wired();
+  const { sync, home, told } = wiredWithMalformedCalls("message.send");
   sync.start();
   home.greet();
   told.door = { ok: true, json: async () => ({ sent: {} }) };
@@ -497,8 +499,8 @@ test("a call the home answers once is sent once: its answer lost with the socket
   sync.start();
   home.greet();
   const card = confirm.card;
-  const paired = sync.call("channel.pair", { platform: "telegram", bot: "e" }, "k1", card, true);
-  const stored = sync.call("vault.put", { entry: "e" }, "k2", card);
+  const paired = sync.call("channel.pair", { platform: "telegram", bot: fixtureId("ent", 1) }, "k1", card, true);
+  const stored = sync.call("vault.put", VAULT_PUT, "k2", card);
   assert.equal(home.sent.filter(({ t }) => t === "call").length, 2);
 
   // The socket drops before either is answered.
@@ -507,7 +509,7 @@ test("a call the home answers once is sent once: its answer lost with the socket
   assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["uncertain", "uncertain", "surface"]);
 
   // One asked while there is no socket was never sent, so it is sent once there is one.
-  const queued = sync.call("channel.pair", { platform: "telegram", bot: "f" }, "k3", card, true);
+  const queued = sync.call("channel.pair", { platform: "telegram", bot: fixtureId("ent", 2) }, "k3", card, true);
   clock.advance(250);
   home.greet();
   assert.deepEqual(
@@ -530,11 +532,12 @@ test("a call too large for the socket that has to be signed for is this tab's to
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
+  confirmations.session(SESSION);
   const args = { path: "data/a", content: { text: "x".repeat(300_000) } };
   told.door = { ok: false, json: async () => confirm };
   assert.deepEqual(await confirmations.call("file.write", args, "k1"), { refusal: confirm });
-  assert.equal(confirmations.holds(confirm.card), true);
+  assert.equal(keeps(store, confirm.card), true);
   told.door = { ok: true, json: async () => ({ written: {} }) };
   const signed = confirmations.signed(confirm.card, 1, "signed");
   await settle();
@@ -543,7 +546,7 @@ test("a call too large for the socket that has to be signed for is this tab's to
   home.say({ t: "ret", id: settles.id, ok: { settled: {} } });
   assert.deepEqual((await signed).outcome, { ok: { written: {} } });
   assert.deepEqual(told.posted.at(-1), ["/api/v2/call/file.write", JSON.stringify(args), { "idempotency-key": "k1", "cyfr-confirmation": confirm.card }]);
-  assert.equal(confirmations.holds(confirm.card), false);
+  assert.equal(keeps(store, confirm.card), false);
 });
 
 test("a call that is more than a frame holds waits for its home to be known, on each connection alike", async () => {
@@ -601,7 +604,7 @@ test("a call that waits is made at no door of a home that is another's, or of an
 
 test("a posted call crosses a socket loss once and ends with the session", async () => {
   for (const session of [SESSION, OTHER]) {
-    const { sync, home, told, clock } = wired();
+    const { sync, home, told, clock } = wiredWithMalformedCalls("message.send");
     let resolve = (_: unknown) => {};
     const pending = new Promise<unknown>((done) => { resolve = done; });
     told.door = { ok: true, json: () => pending };

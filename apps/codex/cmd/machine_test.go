@@ -6,11 +6,8 @@ package cmd
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -23,7 +20,6 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
-	"github.com/cyfr/codex/internal/version"
 )
 
 // standIn is a machine for prepareMachine, a fresh Ubuntu 26.04 unless a
@@ -32,17 +28,15 @@ import (
 // sudo would show its own password prompt.
 type standIn struct {
 	supported, running, reachableAfter bool
-	reachable, displayManager          bool
+	reachable                          bool
 	passwordless, noTerminal           bool
 	arch, system                       string
 	installed, member, process         []string
-	// app is the release the installed CYFR app's cyfr answers, "" none.
-	app                      string
-	administrator            []string
-	applied                  [][]string
-	applyErr, authErr        error
-	authenticated, forgotten int
-	prompt                   func()
+	administrator                      []string
+	applied                            [][]string
+	applyErr, authErr                  error
+	authenticated, forgotten           int
+	prompt                             func()
 	// refused is what docker writes where it does not answer.
 	refused string
 	// appArmor is the kernel enforcing AppArmor, loaded the names of the
@@ -81,10 +75,7 @@ func standInMachine(t *testing.T) *standIn {
 			t.Fatalf("%s is reachable at %s: no test of the machine may run it", program, found)
 		}
 	}
-	// The CYFR app of this cyfr's version is installed, unless a test says
-	// otherwise, so `cyfr access screen on` fetches nothing.
-	s := &standIn{supported: true, arch: "amd64", system: "linux", administrator: []string{"sudo"},
-		installed: []string{appPackage}, app: version.Version}
+	s := &standIn{supported: true, arch: "amd64", system: "linux", administrator: []string{"sudo"}}
 	saved, savedTerminal, savedPerson, savedInput, savedSg := machine, askTerminal, personAtTerminal, askInput, sgProgram
 	t.Cleanup(func() {
 		machine, askTerminal, personAtTerminal, askInput, sgProgram = saved, savedTerminal, savedPerson, savedInput, savedSg
@@ -104,10 +95,7 @@ func standInMachine(t *testing.T) *standIn {
 	}
 	machine.dockerHere = func(context.Context) (bool, error) { return true, nil }
 	machine.installed = func(pkg string) bool { return slices.Contains(s.installed, pkg) }
-	machine.appRelease = func() string { return s.app }
-	machine.appPresent = func() bool { return slices.Contains(s.installed, appPackage) }
 	machine.running = func() bool { return s.running }
-	machine.displayManager = func() bool { return s.displayManager }
 	machine.system = func() string { return s.system }
 	machine.groups = func(_ context.Context, account string) []string {
 		if account == "" {
@@ -193,26 +181,6 @@ func interruptAtSudo(t *testing.T, authenticate *func() error) context.Context {
 	return ctx
 }
 
-// initProjectOnScreen makes the working directory CYFR's folder for a
-// first run (cyfr up), with a compose file and the fake engine, on a
-// machine that can show CYFR, at a terminal, whose Docker answers this
-// account.
-func initProjectOnScreen(t *testing.T) (*standIn, *fakeStack) {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(newInitProject(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(dir)
-	if err := os.WriteFile("docker-compose.yml", []byte("services: {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	engine := useFakeEngine(t)
-	s := standInMachine(t)
-	s.reachable = true
-	return s, engine
-}
-
 // fakeSudoRecord marks a run of this test binary as the sudo fakeSudo put
 // on PATH: it appends its arguments, as one line, to the file the variable
 // names and runs nothing. -k answers 0, -n 1 (a password is needed), -v
@@ -244,24 +212,19 @@ const fakeGroupDump = "CYFR_CMD_TEST_GROUP_DUMP"
 // scenario's fakeDocker does, a call's <key>.out on stdout, <key>.err on
 // stderr and <key>.exit its status, its argv appended to log, and runs
 // nothing.
-const fakeDockerAnswers = "CYFR_CMD_TEST_FAKE_DOCKER"
+const fakeDockerAnswers = "CODEX_TEST_FAKE_DOCKER"
 
 // fakeRecord marks a run of this test binary as a curl or an sh a test put
-// on PATH only to see that nothing runs it, or as the installed CYFR app
-// cyfr setup opens: it appends its name and arguments, as one line, to the
-// file the variable names, and runs nothing.
+// on PATH only to see that nothing runs it: it appends its name and
+// arguments, as one line, to the file the variable names, and runs nothing.
 const fakeRecord = "CYFR_CMD_TEST_FAKE_RECORD"
 
-// fakeBrewDir marks a run of this test binary as the brew fakeBrew put on
-// PATH, its state in the folder the variable names (runFakeBrew).
-const fakeBrewDir = "CYFR_CMD_TEST_FAKE_BREW"
-
 // runStandIn is this test binary run as the stand-in its name says, sudo,
-// sg, docker, brew, curl, sh or CYFR, when the test that started it set that
-// stand-in's record; ok is false for any other run.
+// sg, docker, curl or sh, when the test that started it set that stand-in's
+// record; ok is false for any other run.
 func runStandIn() (status int, ok bool) {
 	switch name := filepath.Base(os.Args[0]); {
-	case (name == "curl" || name == "sh" || name == "CYFR") && os.Getenv(fakeRecord) != "":
+	case (name == "curl" || name == "sh") && os.Getenv(fakeRecord) != "":
 		f, err := os.OpenFile(os.Getenv(fakeRecord), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			return 3, true
@@ -271,8 +234,6 @@ func runStandIn() (status int, ok bool) {
 			return 3, true
 		}
 		return 0, true
-	case name == "brew" && os.Getenv(fakeBrewDir) != "":
-		return runFakeBrew(os.Getenv(fakeBrewDir), strings.Join(os.Args[1:], " ")), true
 	case name == "docker" && os.Getenv(fakeDockerAnswers) != "":
 		return runFakeDocker(os.Getenv("FAKE_DOCKER_DIR"), os.Args[1:]), true
 	case name == "sudo" && os.Getenv(fakeSudoRecord) != "":
@@ -302,52 +263,6 @@ func runStandIn() (status int, ok bool) {
 		return status, true
 	}
 	return 0, false
-}
-
-// runFakeBrew records each run in dir's log, answers --prefix with dir,
-// `list --cask cyfr` as installed and `list --cask --versions cyfr` with
-// dir's version file, which `upgrade --cask cyfr` sets to dir's upgrade-to
-// file; `update` succeeds and anything else fails.
-func runFakeBrew(dir, args string) int {
-	f, err := os.OpenFile(filepath.Join(dir, "log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return 3
-	}
-	_, err = f.WriteString(args + "\n")
-	if f.Close() != nil || err != nil {
-		return 3
-	}
-	switch args {
-	case "--prefix":
-		fmt.Println(dir)
-	case "list --cask --versions cyfr":
-		v, err := os.ReadFile(filepath.Join(dir, "version"))
-		if err != nil {
-			return 3
-		}
-		fmt.Println("cyfr " + strings.TrimSpace(string(v)))
-	case "info --cask --json=v2 cyfr":
-		to, err := os.ReadFile(filepath.Join(dir, "offers"))
-		sum, serr := os.ReadFile(filepath.Join(dir, "sha256"))
-		if err != nil || serr != nil {
-			return 3
-		}
-		fmt.Printf("{\"formulae\":[],\"casks\":[{\"token\":\"cyfr\",\"version\":%q,\"sha256\":%q}]}\n", strings.TrimSpace(string(to)), strings.TrimSpace(string(sum)))
-	case "list --cask cyfr", "update":
-	case "upgrade --cask cyfr":
-		// Homebrew's own refresh of its taps, between the update's check
-		// of the cask and this upgrade, is off.
-		if os.Getenv("HOMEBREW_NO_AUTO_UPDATE") != "1" {
-			return 9
-		}
-		to, err := os.ReadFile(filepath.Join(dir, "upgrade-to"))
-		if err != nil || os.WriteFile(filepath.Join(dir, "version"), to, 0o644) != nil {
-			return 3
-		}
-	default:
-		return 1
-	}
-	return 0
 }
 
 // runFakeDocker answers args from dir: a compose call by its subcommand
@@ -410,43 +325,6 @@ func dockerStandIn(t *testing.T, dir string) {
 	if found, err := exec.LookPath("docker"); err != nil || found != filepath.Join(dir, "docker") {
 		t.Fatalf("PATH's docker is %q (%v), not the stand-in", found, err)
 	}
-}
-
-// folderState is every entry under dir, by path: its kind and mode, a
-// link's target, a file's size and content digest.
-func folderState(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	state := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		entry := info.Mode().String()
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			entry += " -> " + target
-		case info.Mode().IsRegular():
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			entry += fmt.Sprintf(" %d %x", len(data), sha256.Sum256(data))
-		}
-		state[path] = entry
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return state
 }
 
 func runFakeSudo(record string) int {

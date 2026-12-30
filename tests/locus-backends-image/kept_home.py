@@ -24,13 +24,17 @@ requests signed as CYFR signs them (harness.py):
   is on the PATH of their others and of no one else's: another person's
   program has a /work of its own, empty of it, under another uid, and finds
   neither the person's home nor their disk.
+- A session opened apart has its home alone: nothing of the person's /work,
+  on its PATH or off it, and what it installs lands in that home.
+- A `node` of the person's own runs in place of the image's, and a
+  `cyfr-stub` of theirs never in place of CYFR's; `--namesakes` proves this
+  alone, on an image of either architecture.
 - No session reaches the kept homes' root: on what the kernel holds (the
   session's own mount table), the kept volume is in its space only as its
   own home, at that home's path, and its disk's work folder, at /work;
   under the root it sees the path to its home alone, and no record.
-- Two rows of one program, as Aqua's two browsers are, run in two homes
-  of the person's one disk under its one uid: the cookies and storage one
-  keeps in its profile the other neither reads, lists nor writes.
+- Two rows of one program run in two homes of the person's one disk under
+  its one uid: what one keeps the other neither reads, lists nor writes.
 - A home past its row's `home_max_bytes` has its sessions ended within the
   measuring period, is reported over its cap, and refuses an open
   `home_over_cap` until a reset, which leaves it empty under its uid.
@@ -54,7 +58,7 @@ requests signed as CYFR signs them (harness.py):
   resize reaches the process, the person's typed line (ending in a carriage
   return) reaches the command, and the session ends with it.
 
-Prerequisites: harness.py's. Usage: tests/locus-backends-image/kept_home.py IMAGE
+Prerequisites: harness.py's. Usage: tests/locus-backends-image/kept_home.py [--namesakes] IMAGE
 """
 
 import json
@@ -78,11 +82,13 @@ THEIRS = "mcp_kept-theirs"
 # A tool the person installs for every program of theirs, where npm puts one.
 TOOL = ('mkdir -p "$NPM_CONFIG_PREFIX/bin" && printf "#!/bin/sh\\necho shared-tool\\n" > "$XDG_BIN_HOME/their-tool" '
         '&& chmod 0755 "$XDG_BIN_HOME/their-tool" && echo "$NPM_CONFIG_PREFIX $XDG_BIN_HOME"')
-# Two rows of one program, each a home: the person's browser and the one kept apart.
-BROWSER, APART = (f"mcp_kept-{name}" for name in ("browser", "apart"))
+# Two rows of one program, each a home: the person's own and the one kept apart.
+OWN, APART = (f"mcp_kept-{name}" for name in ("own", "apart"))
 # A profile as Chrome keeps one: its cookies and its storage, in the home's folder.
 PROFILE = ('mkdir -p "$HOME/profile/Default/Local Storage" && echo {name}-cookie > "$HOME/profile/Default/Cookies" '
            '&& echo {name}-store > "$HOME/profile/Default/Local Storage/leveldb" && echo done')
+# A row whose home holds programs of the person's own by the names of the image's.
+NAMESAKES = "mcp_kept-namesakes"
 CAP = 8 * 1024 * 1024
 # What the measure may let through past the cap: what ten seconds write.
 MEASURE_S = 10
@@ -137,11 +143,27 @@ def whoami(c, owner, program="probe", key="mcp", home_id=None):
     return json.loads(result["content"][0]["text"])
 
 
+def namesakes(c):
+    """A person's own `node` runs in place of the image's, and their own `cyfr-stub` never in place of CYFR's."""
+    # The session's own program is the image's node, and runs before there is another.
+    ran = sh(c, OWNER, 'mkdir -p "$HOME/.local/bin" && cd "$HOME/.local/bin" && for t in node cyfr-stub; do '
+                       'printf "#!/bin/sh\\necho own-$t\\n" > $t && chmod 0755 $t || exit 1; done; '
+                       'node; command -v node; cyfr-stub --socket none </dev/null && command -v cyfr-stub',
+             key="namesakes", home_id=NAMESAKES)
+    expect(ran["stdout"] == f"own-node\n{home_of(OWNER, NAMESAKES)}/.local/bin/node\n/opt/cyfr/bin/cyfr-stub\n",
+           "a kept program finds and runs the person's own node, and CYFR's cyfr-stub though they have one too", ran)
+    c.close(OWNER, c.mcp(OWNER, "probe", key="namesakes", home_id=NAMESAKES).session)
+
+
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: kept_home.py IMAGE")
+    args = sys.argv[1:]
+    only_namesakes = args[:1] == ["--namesakes"]
+    if only_namesakes:
+        args = args[1:]
+    if len(args) != 1:
+        sys.exit("usage: kept_home.py [--namesakes] IMAGE")
     require_docker()
-    stack = Stack("locus-backends-kept-home", sys.argv[1])
+    stack = Stack("locus-backends-kept-home", args[0])
     try:
         stack.up()
         c = stack.controller()
@@ -150,6 +172,9 @@ def main():
         expect(status == 200, "an owner of three kept programs is synced", answer)
         status, answer, _ = c.sync(NEIGHBOUR, NEIGHBOUR_PROGRAMS)
         expect(status == 200, "a neighbour with a scratch program and a kept one is synced", answer)
+        if only_namesakes:
+            namesakes(c)
+            return
         pool = c.hello()[1]["pool"]
 
         # ————— a home of its own, on the person's disk, under its uid —————
@@ -208,10 +233,18 @@ def main():
         installed = sh(c, OWNER, TOOL, key="a", home_id=SHARED)
         expect(installed["stdout"] == "/work/.local /work/.local/bin\n",
                "npm's prefix and XDG_BIN_HOME are the person's /work, where a tool is installed", installed)
-        used = sh(c, OWNER, 'their-tool; command -v their-tool; echo "$PATH"', key="own", home_id=BROWSER)
+        used = sh(c, OWNER, 'their-tool; command -v their-tool; echo "$PATH"', key="own", home_id=OWN)
         expect(used["stdout"].startswith("shared-tool\n/work/.local/bin/their-tool\n/opt/cyfr/bin:")
-               and f":{home_of(OWNER, BROWSER)}/.local/bin:/work/.local/bin:" in used["stdout"],
+               and f":{home_of(OWNER, OWN)}/.local/bin:/work/.local/bin:" in used["stdout"],
                "the person's other program finds the tool on its PATH, after its own home's", used)
+        c.mcp(OWNER, "probe", key="apart", home_id=SHARED).opening = {"apart": True}
+        alone = sh(c, OWNER, 'echo "$NPM_CONFIG_PREFIX $XDG_BIN_HOME"; command -v their-tool || echo none; '
+                             'find /work -mindepth 1 2>/dev/null | head -n 1; '
+                             '(: > /work/left) 2>/dev/null && echo wrote || echo "no /work"; '
+                             'test -s "$HOME/kept.txt" && echo home', key="apart", home_id=SHARED)
+        own_local = f"{home_of(OWNER, SHARED)}/.local"
+        expect(alone["stdout"] == f"{own_local} {own_local}/bin\nnone\nno /work\nhome\n",
+               "a session apart has its home, and nothing of the person's /work", alone)
         theirs = whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)
         expect(theirs["uid"] != a["uid"] and KEPT_FIRST <= theirs["uid"] <= KEPT_LAST
                and theirs["home"] == home_of(NEIGHBOUR, THEIRS),
@@ -248,16 +281,19 @@ def main():
                "the disk and its work folder are the person's uid's, 0700; the records' folder and the person's "
                "record are the keeper's alone", owned.stdout + owned.stderr)
 
+        # ————— what a person has by the name of one of the image's —————
+        namesakes(c)
+
         # ————— two rows of one program: nothing crosses their homes —————
-        own = whoami(c, OWNER, key="own", home_id=BROWSER)
+        own = whoami(c, OWNER, key="own", home_id=OWN)
         apart = whoami(c, OWNER, key="apart", home_id=APART)
         expect(own["uid"] == apart["uid"] == a["uid"] and own["home"] != apart["home"]
                and {own["home_mode"], apart["home_mode"]} == {"700"},
                "two rows of one program run in two homes, 0700, of the person's disk, under its one uid", [own, apart])
-        for key, home in [("own", BROWSER), ("apart", APART)]:
+        for key, home in [("own", OWN), ("apart", APART)]:
             wrote = sh(c, OWNER, PROFILE.format(name=key), key=key, home_id=home)
             expect(wrote["stdout"] == "done\n", f"the {key} row keeps a profile in its home", wrote)
-        for key, home, other in [("own", BROWSER, apart["home"]), ("apart", APART, own["home"])]:
+        for key, home, other in [("own", OWN, apart["home"]), ("apart", APART, own["home"])]:
             crossed = sh(c, OWNER,
                          f'cat "{other}/profile/Default/Cookies" 2>&1; echo "rc=$?"; '
                          f'cat "{other}/profile/Default/Local Storage/leveldb" 2>&1; echo "rc=$?"; '
@@ -270,7 +306,7 @@ def main():
                    f"the {key} row neither reads, lists nor writes the other's cookies and storage", out)
         mine = sh(c, OWNER, 'cat "$HOME/profile/Default/Cookies"', key="apart", home_id=APART)
         expect(mine["stdout"] == "apart-cookie\n", "each row reads its own profile", mine)
-        for key, home in [("own", BROWSER), ("apart", APART)]:
+        for key, home in [("own", OWN), ("apart", APART)]:
             c.close(OWNER, c.mcp(OWNER, "probe", key=key, home_id=home).session)
 
         # ————— the disk bound —————
@@ -363,7 +399,7 @@ def main():
                [survivor, kept])
 
         # ————— a disk with no row keeps /work and its uid through the sweeps and a restart —————
-        for row in [SHARED, BROWSER, APART, CAPPED, SIGNED]:
+        for row in [SHARED, OWN, APART, NAMESAKES, CAPPED, SIGNED]:
             status, retired, _ = c.home(OWNER["athanor"], row, "retire")
             expect((status, retired["state"]) == (200, "absent"), f"{row}'s home is retired", retired)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once every row is retired")

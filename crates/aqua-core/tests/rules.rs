@@ -145,6 +145,8 @@ fn idle() -> TurnState {
             brain_calls: 4,
             tool_calls: 4,
         },
+        history: 0,
+        omitted_history: false,
         transcript: Transcript::default(),
         saying: Delta::default(),
         answering: false,
@@ -355,6 +357,7 @@ fn a_message_asks_the_brain_and_its_answer_ends_the_turn() {
     let request = BrainRequest {
         transcript: Transcript(vec![person("Hi")]),
         tools: idle().offered,
+        history: 0,
     };
     assert_eq!(decided, [Decision::CallBrain(request)]);
     assert_eq!(
@@ -675,6 +678,61 @@ fn a_canvas_is_asked_of_the_thread_the_turn_names_and_never_of_one_a_brain_does(
     assert_eq!(decided, [Decision::CallTool(named)]);
 }
 
+/// Files are offered, and taken back, in the shared thread the turn was asked
+/// beside and in no other: a brain says so, and never which thread that is.
+#[test]
+fn files_are_offered_in_the_thread_beside_and_nowhere_else() {
+    let there = beside().to_string();
+    for operation in ["file.offer", "file.withdraw"] {
+        let mut beside_it = asked();
+        beside_it.offered.0.push(operation.to_owned());
+        let alone = TurnState {
+            beside: None,
+            ..beside_it.clone()
+        };
+        let wrote = asks("c1", operation, r#"{"beside":true}"#);
+        let (_, decided) = step(&beside_it, TurnEvent::BrainToolCall(wrote.clone()));
+        let made = asks("c1", operation, &format!(r#"{{"thread":"{there}"}}"#));
+        assert_eq!(decided, [Decision::CallTool(made)]);
+        let named = asks("c1", operation, &format!(r#"{{"thread":"{there}"}}"#));
+        for (from, call) in [(&alone, wrote), (&beside_it, named)] {
+            let (state, decided) = step(from, TurnEvent::BrainToolCall(call));
+            assert_eq!((decided.len(), state.pending.len()), (0, 0));
+        }
+    }
+}
+
+/// The cards beside, and the files offered there, are listed by a brain that was
+/// told no id: it says so. What names no thread goes to the owner as it is.
+#[test]
+fn what_is_beside_is_listed_without_its_thread_s_id() {
+    let mut asked = asked();
+    let lists = ["card.list", "file.offers"];
+    asked.offered.0.extend(lists.map(str::to_owned));
+    let there = beside().to_string();
+    let alone = TurnState {
+        beside: None,
+        ..asked.clone()
+    };
+    for list in lists {
+        for (wrote, made) in [
+            (
+                r#"{"beside":true,"more":true}"#,
+                format!(r#"{{"more":true,"thread":"{there}"}}"#),
+            ),
+            ("{}", "{}".to_owned()),
+            (r#"{"thread":"x"}"#, r#"{"thread":"x"}"#.to_owned()),
+        ] {
+            let calls = asks("c1", list, wrote);
+            let (_, decided) = step(&asked, TurnEvent::BrainToolCall(calls));
+            assert_eq!(decided, [Decision::CallTool(asks("c1", list, &made))]);
+        }
+        let calls = asks("c1", list, r#"{"beside":true}"#);
+        let (state, decided) = step(&alone, TurnEvent::BrainToolCall(calls));
+        assert_eq!((decided.len(), state.pending.len()), (0, 0));
+    }
+}
+
 /// What its person allowed is made again as it was asked for, in the same
 /// thread, and is a call like the first.
 #[test]
@@ -880,6 +938,7 @@ fn a_home_that_opens_again_repeats_what_is_safe_and_says_what_is_not_known() {
         Decision::CallBrain(BrainRequest {
             transcript: state.transcript.clone(),
             tools: state.offered.clone(),
+            history: state.history,
         })
     };
     // The brain was being asked: it is asked again, the same.
@@ -982,10 +1041,41 @@ fn a_transcript_is_shortened_a_question_at_a_time() {
         person("b"),
         answer("2"),
     ];
-    let shorter = Transcript(whole.to_vec()).shorter().unwrap();
-    assert_eq!(shorter.0, whole[3..]);
-    assert_eq!(shorter.shorter(), None);
-    assert_eq!(Transcript::default().shorter(), None);
+    assert_eq!(Transcript(whole.to_vec()).history_cut(3), Some(1));
+    assert_eq!(Transcript(whole[1..].to_vec()).history_cut(2), Some(2));
+    assert_eq!(Transcript(whole[3..].to_vec()).history_cut(0), None);
+}
+
+#[test]
+fn shortening_keeps_the_context_and_calls_of_the_remaining_exchange() {
+    let keep = [
+        Message::Context {
+            body: "The shared thread".to_owned(),
+        },
+        person("What were they discussing?"),
+        Message::Aqua {
+            body: String::new(),
+            calls: vec![call("c1")],
+        },
+        Message::Tool {
+            call: CallId("c1".to_owned()),
+            outcome: ToolOutcome::Uncertain,
+        },
+    ];
+    let mut whole = vec![
+        Message::Note {
+            body: "A webhook".to_owned(),
+        },
+        Message::Aqua {
+            body: "An earlier reply".to_owned(),
+            calls: Vec::new(),
+        },
+    ];
+    whole.extend_from_slice(&keep);
+    let transcript = Transcript(whole);
+    let cut = transcript.history_cut(2).unwrap();
+    assert_eq!(transcript.0[cut..], keep);
+    assert_eq!(Transcript(keep.to_vec()).history_cut(0), None);
 }
 
 #[test]
@@ -1170,6 +1260,7 @@ fn nothing_a_brain_wrote_is_printed() {
         Decision::CallBrain(BrainRequest {
             transcript: state.transcript.clone(),
             tools: idle().offered,
+            history: state.history,
         }),
         Decision::PostMessage(NewMessage { body: text() }),
         Decision::SayAloud {

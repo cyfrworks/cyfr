@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,7 +127,8 @@ func TestRestoreProcessHelper(t *testing.T) {
 // restore at its read of the snapshot's configuration, before it can validate
 // and reject that config.
 // The compose file in place must still carry the durable bar to boot: the
-// snapshot's, which does not, is staged beside it and never in place.
+// snapshot's, which does not, is read in the restore's own copy and never in
+// place.
 func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 	requireCompose(t)
 	realDocker, err := exec.LookPath("docker")
@@ -152,8 +154,8 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got == compose {
 		t.Fatal("the snapshot's compose, which gives CYFR no bar, was put in place before its configuration was read")
 	}
-	if got := read(t, filepath.Join(r.project, stagedCompose)); got != compose {
-		t.Fatal("the snapshot's compose was not staged beside docker-compose.yml")
+	if copies := r.stages(); len(copies) != 1 || read(t, filepath.Join(copies[0], "snapshot", composePart)) != compose {
+		t.Fatalf("the snapshot's compose was not read in the restore's own copy: %v", copies)
 	}
 	if got := read(t, filepath.Join(r.project, "data/blobs/x")); got != "post-update bytes" {
 		t.Fatalf("unexpected data replacement before config: %q", got)
@@ -175,7 +177,7 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 	}
 	got := serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier)
 	if got != r.dir {
-		t.Fatalf("snapshot compose is live over post-update data, but real Compose gives boot %s=%q; host .env is barred and declaration never ran", restoreBarrier, got)
+		t.Fatalf("snapshot compose is live over post-update data, but real Compose gives boot %s=%q; the record bars it and declaration never ran", restoreBarrier, got)
 	}
 
 	// Run to its end, the restore refuses the snapshot whose compose file
@@ -184,55 +186,82 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.answer("config.nobar", "")
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "does not take CYFR_RESTORE_INCOMPLETE from .env") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got != before {
 		t.Error("the refused restore left another compose file in place")
 	}
-	if got := read(t, filepath.Join(r.project, stagedCompose)); got != "<absent>" {
-		t.Error("the refused restore left its staged compose file")
+	if copies := r.stages(); len(copies) != 0 {
+		t.Errorf("the restore that was killed, or the refused one, left its copy: %v", copies)
 	}
 }
 
-// All four default override filenames are tested with docker-compose.yml
-// as the sole base file. Explicit -f selection must resolve the same
-// configuration that a normal compose invocation sees after publication.
-func TestRestoreStagedComposeResolvesAsTheDefaultOverrideSet(t *testing.T) {
+// The configuration a restore reads before it puts the snapshot's compose files
+// in place is the one compose gives CYFR from then on, by whichever of its four
+// names the snapshot has an override: with the mounts and the settings the
+// override adds and what it includes, and with the .env.locus it needs, which the
+// folder it is put back in has not.
+func TestRestoreReadsTheConfigurationComposeThenRuns(t *testing.T) {
 	requireCompose(t)
 	base := string(shippedCompose(t))
-	for _, override := range []string{"compose.override.yml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml"} {
-		t.Run(override, func(t *testing.T) {
+	for _, override := range append([]string{""}, access.ComposeOverrideFiles...) {
+		t.Run(cmp.Or(override, "none"), func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			for name, content := range map[string]string{
-				"docker-compose.yml": base,
-				stagedCompose:        base,
-				".env":               restoreBarrier + "=/snapshot\n",
-				override:             "services:\n  " + access.CyfrService + ":\n    environment:\n      " + restoreBarrier + ": ''\n      CYFR_DATA_PATH: /custom-data\n",
-			} {
-				if err := os.WriteFile(name, []byte(content), 0600); err != nil {
-					t.Fatal(err)
-				}
+			at := t.TempDir()
+			held := map[string]string{composeName: "services: {before: {image: before}}\n", ".env": "", access.RestoreRecord: restoreBarrier + "=/snapshot\n", "beside.yml": "services: {beside: {image: beside, volumes: ['./own:/own']}}\n"}
+			saved := map[string]string{composePart: base, locusEnvFile: "LOCUS_OF_THE_SNAPSHOT=1\n"}
+			parts := map[string]bool{composePart: true, locusEnvFile: true}
+			if override != "" {
+				parts[override] = true
+				saved[override] = `include: [beside.yml]
+services:
+  ` + access.CyfrService + `:
+    environment:
+      CYFR_DATA_PATH: /custom-data
+  locus:
+    env_file: !override [{path: .env.locus, required: true}]
+    volumes: ["../elsewhere:` + keptRoot + `"]
+`
 			}
-			// A snapshot that holds no seccomp profile: publishCompose puts
-			// none in place.
-			r := &restorer{snap: &snapshotFiles{dir: t.TempDir()}}
-			args, err := r.stagedComposeArgs("config", "--format", "json")
-			if err != nil {
+			if err := os.Mkdir(filepath.Dir(access.RestoreRecord), 0700); err != nil {
 				t.Fatal(err)
 			}
-			staged := composeConfigOf(t, args...).Services[access.CyfrService]
-			if bar := serviceSetting(composeConfigOf(t, "compose", "-f", stagedCompose, "--project-directory", ".", "config", "--format", "json").Services[access.CyfrService].Environment, restoreBarrier); bar != "/snapshot" {
-				t.Fatalf("the staged file alone gives CYFR the bar %q", bar)
+			for dir, files := range map[string]map[string]string{".": held, at: saved} {
+				for name, content := range files {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
+			snap := &snapshotFiles{dir: at, at: at, parts: parts, modes: map[string]os.FileMode{composePart: 0o644, locusEnvFile: 0o600, override: 0o600}}
+			r := &restorer{updater: updater{head: access.Head{Profiles: []string{"locus"}}, engine: &fakeEngine{dir: "."}}, snap: snap}
+			if err := r.holdFolder(); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.putFolderFiles(false); err != nil {
+				t.Fatal(err)
+			}
+			staged := composeConfigOf(t, r.stagedComposeArgs("config", "--format", "json")...)
 			if err := r.publishCompose(); err != nil {
 				t.Fatal(err)
 			}
-			active := composeConfigOf(t, "compose", "config", "--format", "json").Services[access.CyfrService]
-			if !reflect.DeepEqual(staged.Environment, active.Environment) {
-				t.Fatalf("staged resolution differs from default Compose with %s: barrier staged=%q active=%q; data path staged=%q active=%q", override,
-					serviceSetting(staged.Environment, restoreBarrier), serviceSetting(active.Environment, restoreBarrier),
-					serviceSetting(staged.Environment, "CYFR_DATA_PATH"), serviceSetting(active.Environment, "CYFR_DATA_PATH"))
+			active := composeConfigOf(t, "compose", "-p", projectName("."), "--profile", "locus", "config", "--format", "json")
+			if !reflect.DeepEqual(staged, active) {
+				t.Fatalf("the restore read\n%+v\nand compose runs\n%+v", staged, active)
+			}
+			if _, there := active.Services["before"]; there {
+				t.Error("compose runs a service of the file before")
+			}
+			if bar := serviceSetting(staged.Services[access.CyfrService].Environment, restoreBarrier); bar != "/snapshot" {
+				t.Errorf("the configuration gives CYFR the bar %q", bar)
+			}
+			kept, problem := keptIn(staged)
+			if problem != "" || kept == nil || (kept.mount.Type == "bind") != (override != "") {
+				t.Errorf("the folders programs keep are on %+v (%s)", kept, problem)
+			}
+			if got := serviceSetting(staged.Services["locus"].Environment, "LOCUS_OF_THE_SNAPSHOT"); got != "1" {
+				t.Errorf("Locus is not given the snapshot's %s", locusEnvFile)
 			}
 		})
 	}
@@ -274,11 +303,7 @@ func TestRestoreStagedReadSelectsAsTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &restorer{updater: updater{head: head}}
-	staged, err := r.stagedComposeArgs("ps")
-	if err != nil {
-		t.Fatal(err)
-	}
+	staged := (&restorer{updater: updater{head: head, engine: e}, snap: &snapshotFiles{}}).stagedComposeArgs("ps")
 	selection := func(args []string) []string {
 		var kept []string
 		for i := 0; i+1 < len(args); i++ {
@@ -333,5 +358,55 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 	}
 	if after := treeOf(t, dir); !maps.Equal(after, before) {
 		t.Errorf("the project changed before the refusal:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Real Compose gives cyfrd the bar over a snapshot that is in place undeclared, by
+// the shipped compose file and by the one of an earlier release alike, also where
+// the restore that is run again ends by force at its first reading of the
+// configuration.
+func TestARetryCutShortKeepsTheBarInRealCompose(t *testing.T) {
+	requireCompose(t)
+	realDocker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, compose := range map[string][]byte{"shipped": shippedCompose(t), "earlier": askingEnv(t)} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, compose, nil, nil)
+			barred := func(when string) {
+				t.Helper()
+				cmd := exec.Command(realDocker, "compose", "--project-directory", r.project, "-f", composeName, "config", "--format", "json")
+				cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+					return strings.HasPrefix(v, "CYFR") || strings.HasPrefix(v, "COMPOSE_")
+				})
+				raw, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("%s: real compose config: %v", when, err)
+				}
+				var config composeConfig
+				if err := json.Unmarshal(raw, &config); err != nil {
+					t.Fatal(err)
+				}
+				if got := serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier); got != r.dir {
+					t.Errorf("%s, compose gives cyfrd the bar %q", when, got)
+				}
+				r.barred()
+			}
+			r.answer("mark.exit", "1")
+			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+				t.Fatalf("cyfr restore answered %v", err)
+			}
+			barred("undeclared")
+			r.answer("config.kill", "")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRestoreProcessHelper$", "-test.count=1")
+			cmd.Env = append(os.Environ(), "CYFR_TEST_RESTORE_SNAPSHOT="+r.dir)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("the restore run again was not killed: %v\n%s", err, out)
+			}
+			barred("run again and cut short")
+		})
 	}
 }

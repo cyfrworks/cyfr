@@ -70,8 +70,8 @@ const (
 
 // passedSignals are the signals the keeper may send a spawn: the stage's
 // waiter and the init pass each down to the command alone, so a program
-// that ends its own children first, as a driver closes its browser before
-// it says bye, is not overtaken. A SIGKILL ends the waiter, and the space
+// that ends its own children first, as a driver ends its harness before it
+// ends, is not overtaken. A SIGKILL ends the waiter, and the space
 // with it.
 var passedSignals = []os.Signal{unix.SIGTERM, unix.SIGINT, unix.SIGHUP, unix.SIGQUIT, unix.SIGUSR1, unix.SIGUSR2}
 
@@ -456,7 +456,7 @@ func bindWith(source, target string, set uint64) error {
 // /dev/shm; its own /tmp, /var/tmp and /run, the first two, and the sysfs,
 // those of its person's network where it shares them; its home, writable, where
 // it sees it (Spec.SeenHome), the only home it sees, and a kept home's work folder, writable, at
-// home.WorkPath: nothing else of the kept homes' root, so no other home,
+// home.WorkPath, but for one that is Apart: nothing else of the kept homes' root, so no other home,
 // no other disk and no record; given packs, its person's pack generation
 // read only at scrolls.Path in its own /run; and a machine's space also its
 // device, read only at its path, /dev/kvm and the folders of its own
@@ -468,6 +468,9 @@ func bindWith(source, target string, set uint64) error {
 // the space holds of it only the path to its own home.
 func buildFiles(spec Spec) error {
 	own, work, packs, machine := spec.Home, spec.Work, spec.Packs, spec.Machine
+	if spec.Apart {
+		work = ""
+	}
 	covered := spec.KeptRoot != "" && !Covered(spec.KeptRoot)
 	sys := -1
 	steps := []func() error{
@@ -951,8 +954,8 @@ func Init() int {
 // init is its pid namespace's first process, so its /proc lists every one.
 // A process is asked once with SIGTERM and given the rest of the keeper's
 // bound to end in its own turn, never asked again, since a second ask can
-// cut short the orderly end the first began (a browser writing its
-// cookies). Every endAgain it asks each process it has not yet asked, one
+// cut short the orderly end the first began (a program writing what it
+// keeps). Every endAgain it asks each process it has not yet asked, one
 // started or reparented since included, and it reaps what ends, until none
 // is left or the keeper's own bound on the group ends them all.
 func endTheRest() {

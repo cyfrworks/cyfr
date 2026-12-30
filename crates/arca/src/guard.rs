@@ -10,7 +10,8 @@ use std::sync::Arc;
 use prima::ScopeId;
 use rusqlite::hooks::{AuthAction, AuthContext};
 
-use crate::domain::{DomainSpec, Export, SearchIndex, Table, TableScope};
+use crate::domain::{DomainSpec, Export, RowBytes, SearchIndex, Shape, Table, TableScope};
+use crate::storage;
 
 /// The view of a tenant's table that shows one scope's rows.
 pub(crate) const OWN: &str = "own_";
@@ -142,13 +143,17 @@ pub(crate) const fn owner(scope: TableScope) -> Option<&'static str> {
 
 /// Everything a home's domains declared, by name. A name that is not here
 /// is Arca's own, SQLite's, or of nothing.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Names {
     tables: HashMap<&'static str, (&'static str, Table)>,
     indexes: Vec<(&'static str, &'static SearchIndex)>,
     /// Each domain, and those below it whose exported keys it may read.
     prefixes: Vec<(&'static str, &'static [&'static str])>,
     exports: Vec<&'static Export>,
+    row_bytes: Vec<&'static RowBytes>,
+    pub(crate) stored_bytes: String,
+    /// None where no row gives way.
+    pub(crate) yielding_bytes: Option<String>,
 }
 
 /// What SQLite calls a table, as its schema does.
@@ -165,11 +170,28 @@ impl Names {
         let indexes = domains
             .iter()
             .flat_map(|domain| domain.search.iter().map(|index| (domain.prefix, index)));
+        let row_bytes: Vec<_> = domains.iter().flat_map(|domain| domain.row_bytes).collect();
         Self {
             tables: tables.collect(),
             indexes: indexes.collect(),
             prefixes: domains.iter().map(|it| (it.prefix, it.after)).collect(),
             exports: domains.iter().flat_map(|domain| domain.exports).collect(),
+            stored_bytes: storage::sum(&row_bytes),
+            yielding_bytes: storage::yielding(&row_bytes),
+            row_bytes,
+        }
+    }
+
+    pub(crate) fn row_bytes(&self) -> &[&RowBytes] {
+        &self.row_bytes
+    }
+
+    pub(crate) fn charges(&self, shape: Shape) -> bool {
+        match shape {
+            Shape::Insert { table, .. } | Shape::Update { table, .. } => {
+                self.row_bytes.iter().any(|charge| charge.table == table)
+            }
+            _ => false,
         }
     }
 
@@ -205,7 +227,7 @@ impl Names {
             Mode::Own => true,
             Mode::Migration(domain) => self.migrates(domain, &asked.action),
             Mode::Declared { domain, withs } => self.reads(domain, withs, asked),
-            Mode::Change(domain) => self.changes(domain, &asked.action),
+            Mode::Change(domain) => self.changes(domain, asked),
             Mode::Search(index) => self.searches(index, &asked.action),
         }
     }
@@ -317,13 +339,29 @@ impl Names {
     /// Arca wrote the change, and the pieces of it were judged alone, so
     /// what is asked here is what it sets off: a foreign key reads the
     /// table it names, a cascade changes one of the same domain, and an
-    /// index follows its table.
-    fn changes(&self, domain: &'static str, action: &AuthAction<'_>) -> bool {
+    /// index follows its table. Arca's accounting triggers adjust only the
+    /// writer's temporary storage totals.
+    fn changes(&self, domain: &'static str, asked: &AuthContext<'_>) -> bool {
+        if matches!(
+            asked.action,
+            AuthAction::Read {
+                table_name: storage::TOTALS,
+                ..
+            } | AuthAction::Update {
+                table_name: storage::TOTALS,
+                ..
+            }
+        ) {
+            return asked.database_name == Some("temp")
+                && asked
+                    .accessor
+                    .is_some_and(|name| name.starts_with(storage::ACCOUNTS));
+        }
         let own = |name: &str| {
             let table = self.table(name).map(|(of, _)| of);
             table.or_else(|| self.index(name).map(|(of, _)| of)) == Some(domain)
         };
-        match action {
+        match &asked.action {
             AuthAction::Select | AuthAction::Recursive | AuthAction::Function { .. } => true,
             AuthAction::Read { table_name, .. } => {
                 let name = plain(table_name);

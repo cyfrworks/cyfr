@@ -9,8 +9,9 @@
 # scripts/ci/main-run.py and scripts/ci/reds.py (each against a stand-in gh),
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
-# scripts/release.sh's use of the seed guard and its proof that HEAD is
-# green (against a stand-in gh, through jq), for what several machines share,
+# scripts/release.sh's proof that every check of HEAD is green and
+# scripts/ci/release-commit.sh, which it and a release's own run ask
+# (each against a stand-in gh, through jq), for what several machines share,
 # each part of which one of them runs: the cases of a person's machine, the
 # workspace's crates and the runner's checks (it reads the workflows through
 # PyYAML), for the jobs of suites.yml that others need, for what lets a check
@@ -305,6 +306,42 @@ printf 'plain\n' > "$ra/reagent.wasm"
 printf 'source %s\nwasm %s\nrustc 1.100.0\n' "$(tree_digest "$ra/src")" "$(shasum -a 256 "$ra/reagent.wasm" | cut -d' ' -f1)" > "$ra/src/build.stamp"
 run "$stamp_check" "$ra" --check
 check stamp_ok
+
+# The build's own cases have a cargo and a rustc that only play them: the
+# binary holds what BUILT says.
+label="a build that holds a path below the builder's home is refused and not laid"
+stamp_repo
+mkdir -p "$scratch/bin" "$scratch/home/.cargo"
+cat > "$scratch/bin/cargo" <<'EOF'
+#!/bin/sh
+[ "$1" = build ] || exit 0
+[ -z "${FLAGS:-}" ] || printf '%s\n' "${RUSTFLAGS:-none}" "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' '\n' > "$FLAGS"
+mkdir -p target/wasm32-wasip2/release && printf '%s' "$BUILT" > target/wasm32-wasip2/release/model.wasm
+EOF
+cat > "$scratch/bin/rustc" <<'EOF'
+#!/bin/sh
+case "$1" in --print) echo /sysroot ;; -vV) echo "commit-hash: 0" ;; *) echo "rustc 1.100.0 (0)" ;; esac
+EOF
+chmod +x "$scratch/bin/cargo" "$scratch/bin/rustc"
+laid=$(cat "$ra/reagent.wasm")
+PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT="at $scratch/home/.cargo/a.rs" run "$stamp_check" "$ra" --feature one
+if [ "$code" -eq 1 ] && has_err "holds a path below $scratch/home" && [ "$(cat "$ra/reagent.wasm")" = "$laid" ]; then
+  PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT="at /cargo/a.rs" run "$stamp_check" "$ra" --feature one
+  if [ "$code" -eq 0 ] && [ "$(cat "$ra/reagent.wasm")" = "at /cargo/a.rs" ]; then pass "$label"; else fail "$label"; fi
+else
+  fail "$label"
+fi
+
+# Cargo splits RUSTFLAGS at its spaces, and CARGO_ENCODED_RUSTFLAGS at none.
+label="a build in a folder with a space in its name gives rustc each path whole"
+stamp_repo
+mv "$repo" "$scratch/a repo" && cd "$scratch/a repo" || exit 1
+at=$(pwd -P)
+PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT=built FLAGS="$scratch/flags" run "$stamp_check" "$ra" --feature one
+wants=$(printf '%s\n' none "--remap-path-prefix=$at/$ra/src=/reagent" \
+  "--remap-path-prefix=$(cd "$scratch/home/.cargo" && pwd -P)=/cargo" \
+  "--remap-path-prefix=/sysroot/lib/rustlib/src/rust=/rustc/0")
+if [ "$code" -eq 0 ] && [ "$(cat "$scratch/flags")" = "$wants" ]; then pass "$label"; else fail "$label"; fi
 
 label="the stamp check refuses a stamp naming a missing source"
 stamp_repo
@@ -692,7 +729,8 @@ for file, name, job_if, step_if, options in (
             print(f"{file} {name}'s step '{step['name']}' may be passed over or fail")
 for file in ("suites.yml", "fast-product.yml"):
     for name, job in yaml.safe_load(open(os.path.join(workflows, file)))["jobs"].items():
-        for step in job["steps"]:
+        # One that calls suites.yml has no steps, and its job there has.
+        for step in job.get("steps", []):
             for line in str(step.get("run", "")).splitlines():
                 # The native client's workspace is its own.
                 if "--workspace" in line and WHOLE not in line and "apps/prism/" not in line:
@@ -837,7 +875,7 @@ fixture_workflow() {
 trivy_scans() {
   python3 -I - "$1" <<'PY'
 import glob, os, re, sys, yaml
-INPUTS = {"version", "image-ref", "scan-type", "scan-ref", "scanners", "format", "exit-code", "severity",
+INPUTS = {"version", "cache", "image-ref", "scan-type", "scan-ref", "scanners", "format", "exit-code", "severity",
           "ignore-unfixed", "trivyignores"}
 IMAGE = {"severity": "CRITICAL,HIGH", "ignore-unfixed": "true", "trivyignores": ".trivyignore.yaml"}
 FS = {"secret": {}, "misconfig": {"severity": "CRITICAL,HIGH", "trivyignores": ".trivyignore.yaml"}}
@@ -1094,7 +1132,7 @@ CASES
 cache_boundary() {
   python3 -I - "$1" <<'PY'
 import glob, os, sys, yaml
-WRITERS = {("layer-cache.yml", "write"), ("release.yml", "images"), ("release.yml", "hosting"), ("release.yml", "merge")}
+WRITERS = {("layer-cache.yml", "write"), *(("release.yml", job) for job in ("images", "hosting", "merge", "tags"))}
 def writes_packages(perms):
     return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
 # GitHub runs a workflow file of either extension.
@@ -1733,82 +1771,21 @@ else
   fail "$label (the command line did not build)"
 fi
 
-# A command line that calls the tests' cheap key derivation, built as the
-# release builds it: the file is laid over the tree and never written to it.
-cat > "$scratch/cheap-caller.go" <<'GO'
-package main
-
-import "github.com/cyfr/codex/internal/holder"
-
-func init() { holder.CheapDerivationForTests() }
-GO
-printf '{"Replace":{"%s/apps/codex/zz_cheap_caller.go":"%s/cheap-caller.go"}}' "$root" "$scratch" > "$scratch/cheap-overlay.json"
-cheap_built=1
-(cd "$root/apps/codex" &&
-  CGO_ENABLED=0 go build -mod=readonly -overlay "$scratch/cheap-overlay.json" \
-    -ldflags "-s -w -X github.com/cyfr/codex/internal/version.Version=0.1.0" -o "$bins/cheap" .) > "$scratch/out" 2> "$scratch/err" || cheap_built=0
-code=$cheap_built
-
-label="release-binary-check refuses a binary that can reach the cheap key derivation"
-if [ "$cheap_built" = 1 ]; then
-  run "$binary_check" "$bins/cheap"
-  check refused "holds the tests' cheap key derivation"
-else
-  fail "$label (the command line did not build)"
-fi
-
-label="the cheap key derivation refuses by name in the command line built as the release builds it"
-if [ "$cheap_built" = 1 ]; then
-  "$bins/cheap" version > "$scratch/out" 2> "$scratch/err"
-  code=$?
-  if [ "$code" -ne 0 ] && grep -qF "panic: holder.CheapDerivationForTests: " "$scratch/err"; then pass "$label"; else fail "$label"; fi
-else
-  fail "$label (the command line did not build)"
-fi
-
-# --- scripts/release.sh runs the seed guard against the last tag ---
-
-# A seed repository whose base is tagged as a release, holding release.sh
-# and the seed guard as the repository does, so release.sh runs the guard
-# at its own path.
-release_repo() {
-  seed_repo
-  mkdir -p scripts/ci
-  cp "$root/scripts/release.sh" scripts/release.sh
-  cp "$seed_guard" scripts/ci/seed-guard.sh
-  commit "release scripts"
-  git tag 0.1.0
-  printf 'A release note.\n' > "$scratch/notes.md"
-}
-
-label="release.sh refuses a file replaced by a symlink in a version the last tag shipped"
-release_repo
-rm "$v1/a.txt"
-ln -s b.txt "$v1/a.txt"
-commit typechange
-run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
-if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && grep -qF "shipped by 0.1.0" "$scratch/out" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null; then pass "$label"; else fail "$label"; fi
-
-label="release.sh refuses a modified file in a version the last tag shipped"
-release_repo
-printf 'changed\n' > "$v1/a.txt"
-commit modify
-run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
-if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null; then pass "$label"; else fail "$label"; fi
-
 # --- scripts/release.sh's proof that HEAD is green on GitHub ---
+
+release_commit="$root/scripts/ci/release-commit.sh"
 
 # A stand-in gh answers HEAD's check runs and workflow runs from
 # $GH_PROOF/check-runs (id, suite, completed, status, conclusion, name) and
 # $GH_PROOF/runs (created, id, suite, status, conclusion, event, file), one
 # line per run, through the script's own -q expression, as gh applies it to
-# each page. A stand-in cargo stops the script at the first step after the
-# proof, so a passing proof makes nothing. The seed repository's main is
-# pushed to an origin of its own, so HEAD is main's head there.
+# each page, and full.yml's own run of it as green. A stand-in cargo stops the
+# script at the first step after the proof, so a passing proof makes nothing.
 mkdir -p "$scratch/proof-bin"
 cat > "$scratch/proof-bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
+[ "$1 $2 $3" != "api --paginate repos/cyfrworks/cyfr/releases?per_page=100" ] || exit 0
 [ "$1" = api ] || exit 1
 url=$2
 shift 2
@@ -1819,6 +1796,8 @@ done
 head=$(git rev-parse HEAD)
 null='if . == "-" then null else . end'
 case "$url" in
+  "repos/{owner}/{repo}/actions/workflows/full.yml/runs?event=push&branch=main&head_sha=$head&per_page=100")
+    echo '{"workflow_runs": [{"run_number": 1, "event": "push", "head_branch": "main", "status": "completed", "conclusion": "success", "html_url": "-"}]}' ;;
   "repos/{owner}/{repo}/commits/$head/check-runs?per_page=100")
     jq -Rn "{check_runs: [inputs | split(\" \") | {id: (.[0] | tonumber), check_suite: {id: (.[1] | tonumber)},
       completed_at: (.[2] | $null), status: .[3], conclusion: (.[4] | $null), name: (.[5:] | join(\" \"))}]}" "$GH_PROOF/check-runs" ;;
@@ -1834,7 +1813,14 @@ chmod +x "$scratch/proof-bin/gh" "$scratch/proof-bin/cargo"
 # Every case's HEAD holds a green run of full.yml (suite 1); $1 and $2 are the
 # case's further check runs and workflow runs.
 proof_case() {
-  release_repo
+  seed_repo
+  mkdir -p scripts/ci scripts/release
+  cp "$root/scripts/release.sh" scripts/
+  cp "$root/scripts/release/version.sh" scripts/release/
+  cp "$release_commit" "$seed_guard" "$root/scripts/ci/published-releases.sh" scripts/ci/
+  printf '[workspace.package]\nversion = "0.1.1"\n' > Cargo.toml
+  commit "release scripts"
+  printf 'A release note.\n' > "$scratch/notes.md"
   git init -q --bare "$repo.origin"
   git remote add origin "$repo.origin"
   git push -q origin main
@@ -1909,6 +1895,216 @@ proof_case $'3001 2 2026-12-08T03:40:00Z completed failure Fuzz\n2001 3 2026-12-
 2026-12-07T18:37:00Z 201 3 completed success schedule $weekly
 "
 check not_proved "completed failure Fuzz"
+
+# --- scripts/ci/release-commit.sh ---
+
+# A stand-in gh answers the runs of full.yml at one commit from $GH_RUNS
+# (number, status, conclusion, event, branch), and the pages of the releases
+# from $GH_PUBLISHED, each through the script's own expression. It fails where
+# there is no such file, and after the last page there is where the next one is
+# not to be had ($GH_PUBLISHED.cut).
+mkdir -p "$scratch/commit-bin"
+cat > "$scratch/commit-bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1 $2 $3 $4" = "api --paginate repos/cyfrworks/cyfr/releases?per_page=100 --jq" ]; then
+  jq -r "$5" "$GH_PUBLISHED"
+  [ ! -e "$GH_PUBLISHED.cut" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+  exit 0
+fi
+[ "$1 $2 $3" = "api repos/{owner}/{repo}/actions/workflows/full.yml/runs?event=push&branch=main&head_sha=$(git rev-parse "$GH_COMMIT^{commit}")&per_page=100 -q" ] ||
+  { echo "gh: stand-in does not answer $*" >&2; exit 1; }
+jq -Rn '{workflow_runs: [inputs | split(" ") | {run_number: (.[0] | tonumber), status: .[1],
+  conclusion: (.[2] | if . == "-" then null else . end), event: .[3], head_branch: .[4], html_url: "https://example.invalid/\(.[0])"}]}' "$GH_RUNS" | jq -r "$4"
+GH
+chmod +x "$scratch/commit-bin/gh"
+
+# published [VERSION...]: these are published, one after the other, each on a
+# page of its own beside a draft that is not.
+published() {
+  jq -cn '[{draft: true, published_at: null, tag_name: "9.9.9"}],
+    ($ARGS.positional | to_entries[] | [{draft: false, published_at: "2026-12-\(10 + .key)T00:00:00Z", tag_name: .value}])' \
+    --args "$@" > "$repo.published"
+}
+# A repository whose first commit was released as 0.1.0, with one commit on it
+# that ships a new version of a reagent, on main at an origin of its own.
+commit_repo() {
+  seed_repo
+  git tag 0.1.0
+  mkdir -p seed/entries/local/r/demo/1.0.2
+  printf 'three\n' > seed/entries/local/r/demo/1.0.2/a.txt
+  commit next
+  git init -q --bare "$repo.origin"
+  git remote add origin "$repo.origin"
+  git push -q origin main
+  published 0.1.0
+}
+# may_release COMMIT RUN...: asks for COMMIT, where full.yml has these runs.
+may_release() {
+  local commit=$1
+  shift
+  printf '%s\n' "$@" > "$repo.runs"
+  PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.runs" GH_PUBLISHED="$repo.published" GH_COMMIT="$commit" run "$release_commit" "$commit"
+}
+unproved() { [ "$code" -eq 1 ] && has_err "::error::" && has_err "$1"; }
+
+label="release-commit: a commit of main's that full.yml proved may be released"
+commit_repo
+may_release HEAD '7 completed success push main'
+if [ "$code" -eq 0 ] && grep -qF 'is on main, and proved by https://example.invalid/7; published releases its seed is held to: 1' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: main may have moved on since"
+git tag 0.1.1
+git commit -q --allow-empty -m later
+git push -q origin main
+git checkout -q 0.1.1
+may_release 0.1.1 '7 completed success push main'
+if [ "$code" -eq 0 ] && grep -qF 'held to: 1' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a commit whose release is published is not released again, nor once another came after it"
+published 0.1.0 0.1.1
+may_release 0.1.1 '7 completed success push main'
+unproved "release 0.1.1 is of this commit and is published"
+first=$?
+git tag 0.1.2 main
+published 0.1.0 0.1.1 0.1.2
+may_release 0.1.1 '7 completed success push main'
+if [ "$first" -eq 0 ] && unproved "run the failed jobs of its run alone (gh run rerun --failed)"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a commit that is not checked out is refused, for its seed is not what is compared"
+git checkout -q main
+may_release 0.1.1 '7 completed success push main'
+check unproved "is not what is checked out"
+
+label="release-commit: the first release has none before it, whatever tags there are"
+published
+may_release HEAD '7 completed success push main'
+if [ "$code" -eq 0 ] && grep -qF 'held to: 0' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a push's later green run is the verdict, and an earlier one is not"
+commit_repo
+may_release HEAD '8 completed success push main' '7 completed failure push main'
+first=$code
+may_release HEAD '8 completed failure push main' '7 completed success push main'
+if [ "$first" -eq 0 ] && unproved "is completed failure https://example.invalid/8, not completed success"; then pass "$label"; else fail "$label"; fi
+
+# As a release does that failed before it was published, and is tried again:
+# its first try found the run green, and that run has gone again since.
+label="release-commit: a run that has gone again since it was green has the verdict of its last attempt"
+commit_repo
+may_release HEAD '7 completed success push main'
+first=$code
+may_release HEAD '7 in_progress - push main'
+unproved "is in_progress - https://example.invalid/7, not completed success"
+second=$?
+may_release HEAD '7 completed failure push main'
+if [ "$first $second" = "0 0" ] && unproved "is completed failure https://example.invalid/7"; then pass "$label"; else fail "$label"; fi
+
+while IFS='|' read -r kind runs want; do
+  label="release-commit: $kind proves nothing"
+  may_release HEAD ${runs:+"${runs%%;*}"} ${runs:+"${runs##*;}"}
+  check unproved "$want"
+done <<'CASES'
+a run that has not ended|7 in_progress - push main|is in_progress - https://example.invalid/7, not completed success
+a cancelled run|7 completed cancelled push main|is completed cancelled
+a pull request's run, which is of its merge,|7 completed success pull_request main|has a run of full.yml, so nothing proves it
+a run that was started by hand|7 completed success workflow_dispatch main|has a run of full.yml, so nothing proves it
+a run started by hand after the push's was red|7 completed failure push main;8 completed success workflow_dispatch main|is completed failure https://example.invalid/7
+a push to another branch|7 completed success push side|has a run of full.yml, so nothing proves it
+CASES
+
+label="release-commit: runs that cannot be read prove nothing"
+PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.none" GH_PUBLISHED="$repo.published" GH_COMMIT=HEAD run "$release_commit" HEAD
+check unproved "the runs of full.yml could not be read"
+
+label="release-commit: a commit that is not on main is not released, whatever proved it"
+git checkout -q -b side
+git commit -q --allow-empty -m side
+git push -q origin side
+may_release HEAD '7 completed success push main'
+check unproved "is not on main"
+
+label="release-commit: a version of the seed that the release before shipped is as it was"
+commit_repo
+printf 'changed\n' > "$v1/a.txt"
+commit "change a shipped version"
+git commit -q --allow-empty -m "and one commit more"
+git push -q origin main
+may_release HEAD '7 completed success push main'
+if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$v1/a.txt"; then pass "$label"; else fail "$label"; fi
+
+# Three releases: 0.1.0 shipped a version, 0.2.0 was without it, and the third
+# has it again. A home that 0.1.0 opened keeps that release's bytes.
+seed_repo
+git tag 0.1.0
+git rm -q -r "$v1"
+commit "take a version out"
+git tag 0.2.0
+git init -q --bare "$repo.origin"
+git remote add origin "$repo.origin"
+published 0.1.0 0.2.0
+
+label="release-commit: a version that was taken out for a release comes back as it was"
+git checkout -q 0.1.0 -- "$v1"
+commit "bring it back"
+git push -q origin main
+may_release HEAD '7 completed success push main'
+if [ "$code" -eq 0 ] && grep -qF 'held to: 2' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+while IFS='|' read -r kind change path; do
+  label="release-commit: a version that was taken out for a release does not come back with $kind"
+  git reset -q --hard 0.2.0
+  git checkout -q 0.1.0 -- "$v1"
+  eval "$change"
+  commit "bring it back otherwise"
+  git push -q -f origin main
+  may_release HEAD '7 completed success push main'
+  if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$path"; then pass "$label"; else fail "$label"; fi
+done <<CASES
+other bytes|printf 'other bytes\n' > "$v1/a.txt"|$v1/a.txt
+a file less|rm "$v1/b.txt"|$v1/b.txt
+a file more|printf 'more\n' > "$v1/c.txt"|$v1/c.txt
+CASES
+
+label="release-commit: a release that was never published holds the seed to nothing"
+published 0.2.0
+may_release HEAD '7 completed success push main'
+if [ "$code" -eq 0 ]; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a published release whose tag is not here is refused, and not passed over"
+published 0.1.0 0.2.0
+git tag -d 0.1.0 > /dev/null
+may_release HEAD '7 completed success push main'
+check unproved "release 0.1.0 is published, and its tag is not in this checkout"
+
+label="release-commit: releases that cannot be read are no first release"
+rm "$repo.published"
+may_release HEAD '7 completed success push main'
+check unproved "the published releases could not be read"
+
+label="release-commit: releases that cannot be read to the last page are not taken for all there are"
+published 0.2.0
+: > "$repo.published.cut"
+may_release HEAD '7 completed success push main'
+check unproved "the published releases could not be read"
+rm "$repo.published.cut"
+
+label="published-releases: every page is read, and what is printed is latest first and no draft"
+printf '%s\n' '[{"draft":false,"published_at":"2026-12-02T00:00:00Z","tag_name":"0.1.1"},{"draft":true,"published_at":null,"tag_name":"0.3.0"}]' \
+  '[{"draft":false,"published_at":"2026-12-03T00:00:00Z","tag_name":"0.2.0-rc.1"},{"draft":false,"published_at":"2026-12-01T00:00:00Z","tag_name":"0.1.0"}]' > "$repo.pages"
+PATH="$scratch/commit-bin:$PATH" GH_PUBLISHED="$repo.pages" run "$root/scripts/ci/published-releases.sh"
+if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = "0.2.0-rc.1 0.1.1 0.1.0 " ]; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a checkout that lacks the history is refused, where the releases before are not seen"
+published 0.2.0
+git clone -q --depth 1 --branch main "file://$repo.origin" "$repo.shallow"
+cd "$repo.shallow" || exit 1
+may_release HEAD '7 completed success push main'
+check unproved "has not the whole history"
+
+label="release-commit: what is no commit is a usage error"
+run "$release_commit" nothing
+if [ "$code" -eq 64 ]; then pass "$label"; else fail "$label"; fi
 
 # --- scripts/ci/vocabulary.sh ---
 

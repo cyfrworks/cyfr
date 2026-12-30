@@ -30,7 +30,9 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -508,6 +510,86 @@ func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error
 		return is, err
 	}
 	return Stored{Claimed: true, Copied: claim.Base != nil, Settled: h.Group.Settled(claim)}, nil
+}
+
+// Whose asks the object storage for the home's claim: hostd.db may be from before the home was
+// kept there, or went to another node, and says neither then.
+func (h *Host) Whose(ctx context.Context, row store.Home) (is restored.Is, unasked bool, err error) {
+	if h.Group == nil {
+		if row.Replicated {
+			return is, false, errNoGroup
+		}
+		return restored.Of(h.Node, restored.Alone, "", 0, nil, identity.Handover{}), true, nil
+	}
+	claim, _, err := h.Group.Claim(ctx, row.ID)
+	if err != nil {
+		return is, false, err
+	}
+	return restored.Of(h.Node, restored.Alone, "", 0, claim, identity.Handover{}), false, nil
+}
+
+// Empties has the folder of the home's own files be as it was made.
+func (h *Host) Empties(row store.Home) error {
+	at, by := place(row.Folder), h.owners(row)
+	if err := os.RemoveAll(at.home()); err != nil {
+		return err
+	}
+	if err := os.Mkdir(at.home(), 0o700); err != nil {
+		return err
+	}
+	return errors.Join(at.own(by).give(by.machine), syncFolder(string(at)))
+}
+
+// ownFiles are the home's file and what SQLite has beside it, the file itself last, and asideAs is
+// what each is called while it is set aside.
+var ownFiles = []string{"home.db-wal", "home.db-shm", "home.db"}
+
+const asideAs = ".aside"
+
+// SetsAside has the home's file be out of the way, if one is here, and is whether one was. As long as
+// that is in its place the rest is asked again.
+func (h *Host) SetsAside(row store.Home) (bool, error) {
+	at := place(row.Folder).home()
+	if h.Lacks(row) {
+		return false, nil
+	}
+	if _, err := os.Lstat(filepath.Join(at, "home.db"+asideAs)); err == nil {
+		if err := h.Drops(row); err != nil { // It was set aside before this one came.
+			return false, err
+		}
+	}
+	return true, renames(at, "", asideAs)
+}
+
+// Returns has the file be in its place again that was set aside, unless one is there.
+func (h *Host) Returns(row store.Home) error {
+	at := place(row.Folder).home()
+	if _, err := os.Lstat(filepath.Join(at, "home.db"+asideAs)); !h.Lacks(row) || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return renames(at, asideAs, "")
+}
+
+// Drops deletes the file that was set aside.
+func (h *Host) Drops(row store.Home) error {
+	var failed error
+	for _, name := range ownFiles {
+		if err := os.Remove(filepath.Join(place(row.Folder).home(), name+asideAs)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
+}
+
+// renames has each of the home's files that is there be called by its name and the one ending in the
+// place of the other.
+func renames(folder, from, to string) error {
+	for _, name := range ownFiles {
+		if err := os.Rename(filepath.Join(folder, name+from), filepath.Join(folder, name+to)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return syncFolder(folder)
 }
 
 // Teller starts the home's teller, as its own user.

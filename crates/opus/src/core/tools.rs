@@ -5,12 +5,13 @@
 //! which addresses one may have, which of its tools are offered, what is
 //! kept of what it says of them, and when it is asked again.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
 use prima::{Class, Reason, Refusal};
 
+use crate::card::MAX_LINE_CHARS;
 use crate::core::Url;
 
 /// The most characters of a tool's name, of what it says of itself, and of
@@ -24,11 +25,6 @@ const MAX_SCHEMA_BYTES: usize = 64 * 1024;
 const MAX_KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The most tools one server offers.
 const MAX_TOOLS: usize = 1_000;
-
-/// How much one piece of what a tool is called with holds on a card, and how
-/// many of them it shows.
-const PIECE_CHARS: usize = 512;
-const PIECES: usize = 4;
 
 /// How long after it answered a server is asked again, and for how long
 /// after it was last used.
@@ -101,6 +97,33 @@ pub(crate) fn are_offered(patterns: Option<&[String]>, were: Option<&[String]>) 
         Some(was) => beginnings().any(|beginning| was.starts_with(beginning)),
         None => is_offered(Some(patterns), was),
     })
+}
+
+/// `pattern` as a card shows it: between quotes, so that a space at an end of
+/// it is seen. It is as it was written there: whoever writes the card down
+/// spells it as text needs once.
+pub(crate) fn quoted(pattern: &str) -> String {
+    format!("“{pattern}”")
+}
+
+/// What `patterns` were on one line, as many of them as it has room for and
+/// how many more there were.
+pub(crate) fn shortened(patterns: &[String]) -> String {
+    const MORE: usize = " and 24 more".len();
+    let whole = patterns.iter().map(|it| quoted(it)).collect::<Vec<_>>();
+    let mut line = String::new();
+    for (at, pattern) in whole.iter().enumerate() {
+        let between = if at == 0 { "" } else { ", " };
+        let last = at + 1 == whole.len();
+        let room = MAX_LINE_CHARS - if last { 0 } else { MORE };
+        // By what it takes written down, where a character may take several.
+        if json::write(&Value::Text(format!("{line}{between}{pattern}"))).len() > room {
+            return format!("{line} and {} more", whole.len() - at);
+        }
+        line.push_str(between);
+        line.push_str(pattern);
+    }
+    line
 }
 
 /// A character nobody sees where it stands: it controls something, turns
@@ -306,13 +329,17 @@ impl Declared {
             Some(_) => return None,
             None => Value::Object(Members::new()),
         };
-        let input_schema = json::write(&schema);
+        let mut input_schema = json::write(&schema);
         if input_schema.len() > MAX_SCHEMA_BYTES {
             return None;
         }
+        // It is kept, and in no more than it takes.
+        input_schema.shrink_to_fit();
         let description = tool.get("description").and_then(Value::as_text);
-        let description: Option<String> =
-            description.map(|text| text.chars().take(MAX_DESCRIPTION_CHARS).collect());
+        let description = description.map(|text| {
+            let end = text.char_indices().nth(MAX_DESCRIPTION_CHARS);
+            text[..end.map_or(text.len(), |(at, _)| at)].to_owned()
+        });
         let said = object([
             (
                 "description",
@@ -336,31 +363,47 @@ impl Declared {
     }
 }
 
-/// What is kept of the tools a server reached so `listed`, each with its
-/// schema: those that `patterns` name, in the order of their names. One
+/// What is kept of the tools of a server that is reached so, as it lists
+/// them: those that `patterns` name, each as its own bounded declaration. One
 /// that could not be used costs itself and no other, and of two of one name
 /// the first is meant.
-pub(crate) fn taken<'v>(
-    listed: impl IntoIterator<Item = (&'v Value, Option<&'v Value>)>,
-    patterns: Option<&[String]>,
-    reached: &str,
-) -> Result<Vec<Declared>, Refusal> {
-    let (mut kept, mut named, mut bytes) = (Vec::new(), BTreeSet::new(), 0);
-    for (tool, schema) in listed {
-        let Some(tool) = Declared::read(tool, schema, reached) else {
-            continue;
-        };
-        if !is_offered(patterns, &tool.tool) || !named.insert(tool.tool.clone()) {
-            continue;
-        }
-        bytes += tool.bytes();
-        kept.push(tool);
-        if kept.len() > MAX_TOOLS || bytes > MAX_KEPT_BYTES {
-            return Err(TOO_MANY_TOOLS);
+pub(crate) struct Taking<'t> {
+    patterns: Option<&'t [String]>,
+    reached: &'t str,
+    kept: BTreeMap<String, Declared>,
+    bytes: usize,
+}
+
+impl<'t> Taking<'t> {
+    pub(crate) fn of(patterns: Option<&'t [String]>, reached: &'t str) -> Self {
+        Self {
+            patterns,
+            reached,
+            kept: BTreeMap::new(),
+            bytes: 0,
         }
     }
-    kept.sort_by(|one, other| one.tool.cmp(&other.tool));
-    Ok(kept)
+
+    /// Takes the next, with its schema.
+    pub(crate) fn takes(&mut self, tool: &Value, schema: Option<&Value>) -> Result<(), Refusal> {
+        let Some(tool) = Declared::read(tool, schema, self.reached) else {
+            return Ok(());
+        };
+        if !is_offered(self.patterns, &tool.tool) || self.kept.contains_key(&tool.tool) {
+            return Ok(());
+        }
+        self.bytes += tool.bytes();
+        self.kept.insert(tool.tool.clone(), tool);
+        if self.kept.len() > MAX_TOOLS || self.bytes > MAX_KEPT_BYTES {
+            return Err(TOO_MANY_TOOLS);
+        }
+        Ok(())
+    }
+
+    /// All of them, in the order of their names.
+    pub(crate) fn kept(self) -> Vec<Declared> {
+        self.kept.into_values().collect()
+    }
 }
 
 /// Of exactly one use of `tool` of `server`: of the declaration it has now,
@@ -374,23 +417,6 @@ pub(crate) fn use_of(server: &str, tool: &Declared, arguments: &Value) -> Digest
         ("arguments", in_order(arguments)),
     ]);
     Digest::of(json::write(&used).as_bytes())
-}
-
-/// What a person is shown of `arguments`, in pieces, and how many characters
-/// there are past them. What nobody would see in it is spelled out.
-pub(crate) fn shown(arguments: &Value) -> (Vec<String>, usize) {
-    let mut text = String::new();
-    for c in json::write(arguments).chars() {
-        if is_unseen(c) {
-            text.extend(c.escape_unicode());
-        } else {
-            text.push(c);
-        }
-    }
-    let mut left = text.chars();
-    let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
-    let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
-    (pieces.collect(), left.count())
 }
 
 /// Of a whole list: of every declaration in it.
@@ -580,11 +606,11 @@ mod tests {
     fn kept(list: &str, patterns: Option<&[String]>) -> Result<Vec<Declared>, Refusal> {
         let list = value(list);
         let tools = list.as_list().unwrap().iter();
-        taken(
-            tools.map(|tool| (tool, tool.get("inputSchema"))),
-            patterns,
-            "there",
-        )
+        let mut taking = Taking::of(patterns, "there");
+        for tool in tools {
+            taking.takes(tool, tool.get("inputSchema"))?;
+        }
+        Ok(taking.kept())
     }
 
     #[test]
@@ -659,10 +685,9 @@ mod tests {
         }
         let tool = value(r#"{"name":"t"}"#);
         let at = |reached| {
-            taken([(&tool, None)], None, reached)
-                .unwrap()
-                .remove(0)
-                .digest
+            let mut taking = Taking::of(None, reached);
+            taking.takes(&tool, None).unwrap();
+            taking.kept().remove(0).digest
         };
         assert_ne!(at("here"), at("there"));
     }

@@ -35,17 +35,16 @@ pub enum OwnThreadKind {
 /// A person's files, which are kept beside this crate. Nothing is held by
 /// asking: whoever commits a copy asks again in that transaction.
 pub trait Files: Send + Sync {
-    /// The file of `rows` at `path`, if it is at the revision `seen`. One at
-    /// another is refused as `stale`, and one that is not there as
+    /// The file of `rows` at `path`. One that is not there is refused as
     /// `not_found`.
-    fn at(&self, rows: &AthanorRead<'_, '_>, path: &str, seen: Revision)
-    -> Result<FileAt, Refusal>;
+    fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal>;
 }
 
-/// One file as it stood at the revision that was asked for.
+/// One file as it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileAt {
     pub blob: BlobRef,
+    pub revision: Revision,
     pub size: u64,
     /// What whoever wrote it had read. Whoever copies it has read it too.
     pub drew_on: ScopeSet,

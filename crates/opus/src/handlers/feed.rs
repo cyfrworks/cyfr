@@ -7,8 +7,9 @@ use sanctum::{Admitted, Event, Grant, Source};
 
 use crate::Opus;
 use crate::ops::{
-    FeedDelete, FeedDeleteAnswer, FeedHandlers, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer,
-    FeedValues, feed,
+    FeedDelete, FeedDeleteAnswer, FeedHandlers, FeedInspect, FeedInspectAnswer, FeedList,
+    FeedListAnswer, FeedPause, FeedPauseAnswer, FeedResume, FeedResumeAnswer, FeedSet,
+    FeedSetAnswer, FeedValues, feed,
 };
 
 impl FeedHandlers for Opus {
@@ -19,8 +20,26 @@ impl FeedHandlers for Opus {
         Box::pin(async move { self.feeds().delete(call).await })
     }
 
+    fn inspect(
+        &self,
+        call: Admitted<FeedInspect>,
+    ) -> BoxFuture<'_, Result<FeedInspectAnswer, Refusal>> {
+        Box::pin(async move { self.feeds().inspect(call).await })
+    }
+
     fn list(&self, call: Admitted<FeedList>) -> BoxFuture<'_, Result<FeedListAnswer, Refusal>> {
         Box::pin(async move { self.feeds().list(call).await })
+    }
+
+    fn pause(&self, call: Admitted<FeedPause>) -> BoxFuture<'_, Result<FeedPauseAnswer, Refusal>> {
+        Box::pin(async move { self.feeds().pause(call).await })
+    }
+
+    fn resume(
+        &self,
+        call: Admitted<FeedResume>,
+    ) -> BoxFuture<'_, Result<FeedResumeAnswer, Refusal>> {
+        Box::pin(async move { self.feeds().resume(call).await })
     }
 
     fn set(&self, call: Admitted<FeedSet>) -> BoxFuture<'_, Result<FeedSetAnswer, Refusal>> {

@@ -16,7 +16,7 @@ use std::time::Duration;
 use arca::Lane;
 use compendium::{Compendium, Shipped};
 use opus::ops::{
-    ProgramCreate, ProgramHandlers, ProgramSession, RunHandlers, RunStart, RunStartAnswer,
+    ProgramCreate, ProgramHandlers, ProgramSession, RunGet, RunHandlers, RunStart, RunStartAnswer,
 };
 use opus::testkit::FakeLocus;
 use opus::testkit::locus::backends::{Does, Heard};
@@ -24,10 +24,12 @@ use opus::testkit::locus::homes::home;
 use opus::testkit::locus::worker::value;
 use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
-use prima::locus::host_api::Callback;
+use prima::locus::host_api::{BoundaryRefusal, Callback};
 use prima::testkit::{text, vectors};
 use prima::{Catalog, HomeId, Operation, PersonId, RunId};
-use sanctum::testing::{Inline, LineAnswer, NoQuota, Parts, athanor_of, lines, people, person};
+use sanctum::testing::{
+    Inline, LineAnswer, NoQuota, Outside, Parts, athanor_of, lines, people, person,
+};
 use sanctum::{RawCall, Sanctum, unrepeatable};
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -62,7 +64,7 @@ impl Home {
             tasks: tasks.clone(),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             entries: Arc::new(compendium::ports::Facts),
-            fences: Arc::new(RunFences),
+            fences: Arc::new(RunFences::default()),
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
@@ -71,7 +73,13 @@ impl Home {
         // Its builds run there too.
         let builds = locus.builds().client(id);
         let quota = Arc::new(NoQuota);
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         let me = people().seated[0];
         let shipped = Shipped::all(&seed()).unwrap();
@@ -174,7 +182,10 @@ async fn a_run_does_what_was_said_of_its_reagent_and_ends_so() {
                         guest.returns(&output).await.ok();
                     }
                     "failed" => drop(guest.fails(error).await.ok()),
-                    "refused" => drop(guest.is_refused(error).await.ok()),
+                    "refused" => {
+                        let reason = BoundaryRefusal::from_name(text(&outcome["reason"])).unwrap();
+                        drop(guest.is_refused(reason).await.ok());
+                    }
                     "abandoned" => drop(guest.is_abandoned(error).await.ok()),
                     other => panic!("nobody plays {other}"),
                 }
@@ -186,6 +197,22 @@ async fn a_run_does_what_was_said_of_its_reagent_and_ends_so() {
             "completed" => {
                 let output = value(&case["outcome"]["output"].to_string());
                 assert_eq!(ended, RunEnd::Completed(output));
+            }
+            "refused" => {
+                let reason = text(&case["outcome"]["reason"]);
+                let RunEnd::Failed(why) = ended else {
+                    panic!("a refused call ends failed: {ended:?}");
+                };
+                assert_eq!(why.reason.as_str(), reason);
+                let read = home
+                    .does::<RunGet>(json!({ "run": run }), |opus, call| {
+                        Box::pin(async move { RunHandlers::get(&*opus, call).await })
+                    })
+                    .await;
+                let view = &read["run"]["run"];
+                assert_eq!(view["state"], "failed", "{read}");
+                assert_eq!(view["call_refusal"], reason, "{read}");
+                assert!(view.get("reason").is_none(), "{read}");
             }
             "abandoned" => assert_eq!(ended, RunEnd::Uncertain),
             other => assert!(matches!(ended, RunEnd::Failed(_)), "{other}: {ended:?}"),

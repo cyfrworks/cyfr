@@ -13,8 +13,9 @@ use opus::{
     BrainPost, BrainPosted, BrainReply, BrainSaid, BrainSession, BrainStart, BrainStop, BrainTool,
     BrainUpdated, ProgramUser,
 };
-use prima::ThreadId;
 use prima::json::Members;
+use prima::op::{CameTo, Operation as _};
+use prima::{ScopeId, ScopeSet, SharedThreadId, ThreadId};
 use sanctum::Admitted;
 
 use super::*;
@@ -155,6 +156,30 @@ impl Home {
     }
 }
 
+/// A program says on what is in the scrolls its person uses, so whoever hears
+/// it has read what those were written from.
+#[tokio::test]
+async fn a_brain_was_given_scrolls_and_says_what_those_were_written_from() {
+    let home = Home::open().await;
+    FakeBrain::plays(&home.backends, COMMAND);
+    home.creates(&thinker()).await.unwrap();
+    const SUMS: &str = "s:local.sums:1.0.0";
+    home.has_scrolls(&[(SUMS, &[packs::SKILL])]).await;
+    let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    assert_eq!(brain.drew_on(), ScopeSet::new());
+    brain.end().await;
+
+    let from = ScopeSet::from_iter([ScopeId::Shared(SharedThreadId::mint(1, [7; 10]))]);
+    let (path, text) = packs::SKILL;
+    let sums = prima::EntryRef::parse(SUMS).unwrap();
+    let sums = compendium::testkit::scroll(&sums, &[(path, text.as_bytes())]);
+    let made = compendium::testkit::made_anew(&home.compendium, home.athanor(), sums, from.clone());
+    made.await.unwrap();
+    let brain = home.thinks(&home.turn(2, 1), starting()).await.unwrap();
+    assert_eq!(brain.drew_on(), from);
+    brain.end().await;
+}
+
 #[tokio::test]
 async fn a_brain_is_opened_for_a_turn_and_goes_on_with_the_next() {
     let (home, program) = Home::with_brain().await;
@@ -275,7 +300,7 @@ async fn whoever_has_the_turn_answers_its_calls_and_its_questions() {
     let replied = brain
         .reply("q", &BrainReply::Chosen("yes".to_owned()))
         .await;
-    assert_eq!(replied, Ok(BrainPosted::Taken));
+    assert_eq!(replied, Ok(opus::BrainReplied::Taken));
     assert_eq!(hears(&mut brain).await, "rests after p");
     assert_eq!(program.heard("answer").len(), 1);
     assert_eq!(program.heard("reply").len(), 1);
@@ -448,6 +473,20 @@ async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
         home.stands().await.1.unwrap(),
         "What runs your programs stopped answering."
     );
+}
+
+/// A post with possible delivery stays among the brain's uncertain posts.
+#[tokio::test(start_paused = true)]
+async fn a_brain_post_with_uncertain_delivery_is_never_retried() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    home.backends.refuses(Operation::Send, Code::Uncertain);
+    let no = brain.post(saying("p", "Once.")).await.unwrap_err();
+    assert_eq!(no.class, Class::Uncertain);
+    let (_, left) = over(&mut brain).await;
+    assert_eq!(left.uncertain, ["p"]);
+    assert!(program.heard("post").is_empty());
 }
 
 /// The service refused it, so the program surely was not given it.
@@ -701,10 +740,10 @@ async fn the_service_is_told_which_brain_only_waits() {
     assert!(!home.backends.waits(&process));
 }
 
-/// It began something by itself, as it rests or just before: whoever waits
-/// for that is told once, and the turn that goes on with it hears of it.
+/// It began something by itself, as it rests or just before: the turn that
+/// goes on with it hears of it.
 #[tokio::test]
-async fn a_brain_that_wakes_is_told_of_and_goes_on() {
+async fn a_brain_that_wakes_goes_on() {
     for rests_first in [true, false] {
         let (home, _) = Home::with_brain().await;
         let _speaks = home.speaks();
@@ -722,11 +761,6 @@ async fn a_brain_that_wakes_is_told_of_and_goes_on() {
             assert_eq!(hears(&mut brain).await, "woke");
             assert_eq!(brain.rest().await, None);
         }
-        let woke = home.opus.programs().woke().await;
-        assert_eq!(
-            (woke.person, &*woke.program, woke.thread),
-            (home.me, "thinker", thread(1))
-        );
         let turn = home.turn(2, 1);
         let mut brain = home
             .thinks(&turn, going_on("session-1", &[]))
@@ -838,7 +872,7 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
                     let forgot = programs.forgets(&by, "thinker", "session-1").await;
                     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
                 }
-                "updating" => assert!(programs.updates(&by, "thinker").await.is_ok()),
+                "updating" => assert!(programs.updates(&by, "thinker", 1).await.is_ok()),
                 "showing" => {
                     let mut shown = home.watches("thinker", terminal, None).await.unwrap();
                     assert!(shows(&mut shown).await.contains("hello"));
@@ -904,7 +938,7 @@ async fn an_update_ends_what_rests_of_the_program() {
     hears(&mut brain).await;
     brain.rest().await;
     let op = home.asking().await;
-    let updated = home.opus.programs().updates(&op, "thinker").await;
+    let updated = home.opus.programs().updates(&op, "thinker", 1).await;
     let changed = BrainUpdated::Changed {
         before: Some("1.2.3".to_owned()),
         now: Some("1.3.0".to_owned()),
@@ -918,6 +952,132 @@ async fn an_update_ends_what_rests_of_the_program() {
     assert_eq!(program.heard("start").len(), 2);
 }
 
+impl Home {
+    async fn installs(&self, program: &str, seen: u64) -> Result<Value, GateRejection> {
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ProgramInstall>(
+            &self.who,
+            raw(&json!({ "program": program, "seen": seen })),
+            |call| Box::pin(async move { ProgramHandlers::install(&*first, call).await }),
+            |call| Box::pin(async move { again.install_repeat(call).await }),
+        );
+        Ok(read(answered.await?.get()))
+    }
+}
+
+/// Its person has a program for thinking installed by the driver, and is told
+/// what came of it. A program that no driver starts has no such thing, and
+/// what they looked at is what is installed: nothing starts for a program that
+/// was changed since, or that would lose it at once.
+#[tokio::test]
+async fn a_person_has_a_program_for_thinking_installed() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let done = home.installs("thinker", 1).await.unwrap();
+    let expected =
+        json!({ "done": { "program": "thinker", "did": "updated", "version": "1.3.0" } });
+    assert_eq!(done, expected);
+    assert_eq!(program.heard("update").len(), 1);
+    let mut nowhere = thinker();
+    nowhere["program"] = "nowhere".into();
+    nowhere["folder"] = json!({ "scratch": {} });
+    home.creates(&nowhere).await.unwrap();
+    home.creates(&shell()).await.unwrap();
+    for (name, seen, why) in [
+        ("thinker", 2, "program_changed"),
+        ("nowhere", 2, "program_keeps_no_folder"),
+        ("shell", 3, "program_no_brain"),
+    ] {
+        let no = home.installs(name, seen).await.unwrap_err();
+        assert_eq!(refused(&no), (Class::Conflict, why), "{name}");
+    }
+    assert_eq!(program.heard("update").len(), 1);
+}
+
+/// What installs a program is its maker's. It has the folder the program
+/// keeps, and nothing else that the program has of its person's.
+#[tokio::test]
+async fn what_installs_a_program_has_its_folder_and_nothing_else() {
+    let home = Home::open().await;
+    let program = FakeBrain::scripted(&home.backends, COMMAND, |_| None);
+    let mut args = thinker();
+    args["environment"] = json!([{ "name": "TZ", "is": { "text": "UTC" } }]);
+    home.creates(&args).await.unwrap();
+    let _speaks = home.speaks();
+    home.installs("thinker", 1).await.unwrap();
+    let op = home.asking().await;
+    home.opus.programs().status(&op, "thinker").await.unwrap();
+    assert_eq!(program.heard("update").len(), 1);
+    let starts = program.starts();
+    let [installs, asks] = &starts[..] else {
+        panic!("each is a process of its own");
+    };
+    assert!(installs.apart && !asks.apart);
+    assert!(installs.environment.is_empty() && installs.packs.is_none());
+    assert_eq!(asks.environment["TZ"], "UTC");
+    assert_eq!(installs.process.home_id, asks.process.home_id);
+}
+
+/// A person signs in to a program for thinking by its maker's own way, at a
+/// terminal of it. Any other program has none, and it is the one they looked at
+/// that they sign in to: none opens for one that was changed since, or that
+/// would forget it at once.
+#[tokio::test]
+async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
+    let (home, _) = Home::with_brain().await;
+    home.creates(&shell()).await.unwrap();
+    let mut nowhere = thinker();
+    nowhere["program"] = "nowhere".into();
+    nowhere["folder"] = json!({ "scratch": {} });
+    home.creates(&nowhere).await.unwrap();
+    let signs_in = |name: &str, seen: u64, arguments: Value| {
+        let open = json!({ "columns": 80, "rows": 24, "sign_in": seen, "arguments": arguments });
+        raw(&json!({ "program": name, "act": { "open": open } }))
+    };
+    home.acts(signs_in("thinker", 1, json!([]))).await.unwrap();
+    let start: Start = home.backends.running().remove(0).1;
+    assert_eq!(start.argv, ["cyfr-sign-in"]);
+    assert!(!start.apart);
+    for (name, seen, why) in [
+        ("shell", 2, "program_no_brain"),
+        ("thinker", 2, "program_changed"),
+        ("nowhere", 3, "program_keeps_no_folder"),
+    ] {
+        let no = home.acts(signs_in(name, seen, json!([]))).await;
+        let no = no.unwrap_err();
+        assert_eq!(refused(&no), (Class::Conflict, why), "{name}");
+    }
+    assert_eq!(home.backends.running().len(), 1);
+    let words = signs_in("thinker", 1, json!(["--help"]));
+    let no = home.acts(words).await.unwrap_err();
+    assert_eq!(refused(&no).1, "program_arguments_invalid");
+}
+
+/// A program that was not installed says why in its own words, apart from why
+/// that is to the home.
+#[tokio::test]
+async fn a_program_that_is_not_installed_says_why() {
+    let (home, _) = Home::thinking(|told| {
+        let refused = json!({
+            "t": "refused", "id": told["id"], "reason": "Failed to fetch package information",
+            "program": "available", "version": "2.1.337",
+        });
+        (told["t"] == "update").then(|| vec![refused])
+    })
+    .await;
+    let _speaks = home.speaks();
+    let answer = home.installs("thinker", 1).await.unwrap();
+    // It failed, and left another version than there was.
+    assert_eq!(answer["not_done"]["version"], "2.1.337");
+    assert_eq!(answer["not_done"]["why"], "failed");
+    // Its record says so too, and of one whose end nobody heard not that it was done.
+    let came_to = ProgramInstall::comes_to(&serde_json::from_value(answer.clone()).unwrap());
+    assert_eq!(came_to, Some(CameTo::Failed));
+    assert_eq!(ProgramInstall::IF_CHANGED, None);
+    let says = answer["not_done"]["says"].as_str().unwrap();
+    assert_eq!(says, "Failed to fetch package information");
+}
+
 /// An update or a removal nobody heard the end of may have been done, and a
 /// question never was.
 #[tokio::test(start_paused = true)]
@@ -928,7 +1088,7 @@ async fn a_program_that_does_not_answer_is_asked_nothing_again() {
     let programs = home.opus.programs();
     let no = programs.models(&op, "thinker").await.unwrap_err();
     assert_eq!(no.class, Class::Timeout);
-    let no = programs.updates(&op, "thinker").await.unwrap_err();
+    let no = programs.updates(&op, "thinker", 1).await.unwrap_err();
     assert_eq!(no.class, Class::Uncertain);
     // It said nothing twice, which holds the next start back.
     home.clock.advance_ms(2_000);

@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,13 +43,17 @@ type fakeStack struct {
 
 	holder string
 
-	openErr              error
-	resume               []access.Receipt
-	resumeErr            error
-	headErr              error
+	openErr   error
+	resume    []access.Receipt
+	resumeErr error
+	headErr   error
+	// owner, when set, answers whose the project is.
+	owner                func() error
 	composeErr           error
 	checkErr             error
 	status               access.Status
+	locusWall            string
+	locusWallErr         error
 	cancelErr, forgetErr error
 	holdErr, releaseErr  error
 	startReceipt         access.Receipt
@@ -98,9 +104,9 @@ func readStackFiles(dir string) stackFiles {
 // terminal commands ask on for none.
 func useFakeEngine(t *testing.T) *fakeStack {
 	t.Helper()
-	savedOpen, savedOpenAs, savedTerminal, savedInput := openEngine, openEngineAs, askTerminal, askInput
+	savedOpen, savedTerminal, savedInput := openEngine, askTerminal, askInput
 	t.Cleanup(func() {
-		openEngine, openEngineAs, askTerminal, askInput = savedOpen, savedOpenAs, savedTerminal, savedInput
+		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
 	})
 	forgetSetup(t)
 	return installFakeEngine(t)
@@ -120,12 +126,6 @@ func installFakeEngine(t *testing.T) *fakeStack {
 			return nil, err
 		}
 		return &fakeEngine{s: s, dir: abs}, nil
-	}
-	openEngineAs = func(dir, project string) (stackEngine, error) {
-		if err := s.openErr; err != nil {
-			return nil, err
-		}
-		return &fakeEngine{s: s, dir: dir, project: project}, nil
 	}
 	askTerminal = func() bool { return false }
 	askInput = strings.NewReader("")
@@ -174,7 +174,7 @@ func okReceipt(op string) access.Receipt {
 func composeKeyInEnv(path string) string {
 	var keys []string
 	for name := range envAssignments(path) {
-		if strings.HasPrefix(name, "COMPOSE_") {
+		if strings.HasPrefix(name, "COMPOSE_") && name != access.ProjectVar {
 			keys = append(keys, name)
 		}
 	}
@@ -213,9 +213,6 @@ func (s *fakeStack) held() string {
 type fakeEngine struct {
 	s   *fakeStack
 	dir string
-	// project is compose's project where it was opened by name
-	// (openEngineAs); otherwise dir's.
-	project string
 	// locked is whether this engine holds the lock, which ComposeArgs
 	// needs.
 	locked            bool
@@ -355,11 +352,44 @@ func (e *fakeEngine) DeclaredProfiles(ctx context.Context) ([]string, error) {
 }
 
 // name is compose's project of the engine.
-func (e *fakeEngine) name() string {
-	if e.project != "" {
-		return e.project
+func (e *fakeEngine) name() string { return projectName(e.dir) }
+
+func (e *fakeEngine) Project() string { return e.name() }
+
+func (e *fakeEngine) CheckOwner(context.Context) error {
+	if e.s.owner != nil {
+		return e.s.owner()
 	}
-	return access.ProjectName(e.dir)
+	return nil
+}
+
+func (e *fakeEngine) SayMoved(*access.Moved) {}
+
+func (e *fakeEngine) Take(context.Context) error { return nil }
+
+func (e *fakeEngine) Reserve(context.Context) error { return nil }
+
+// Volumes asks the scenario's docker as the engine does.
+func (e *fakeEngine) Volumes(ctx context.Context) ([]string, error) {
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + e.name()}})
+	return strings.Fields(string(res.Stdout)), err
+}
+
+// projectName is the project of the folder dir as its .env gives it, and a name
+// of its own of one with none.
+func projectName(dir string) string {
+	values, err := access.ReadEnvValues(filepath.Join(dir, ".env"))
+	if name := values[access.ProjectVar]; err != nil || name != "" {
+		return cmp.Or(name, "cyfr-0123456789ab")
+	}
+	abs, _ := filepath.Abs(dir)
+	return strings.TrimLeft(regexp.MustCompile(`[^a-z0-9_-]`).ReplaceAllString(strings.ToLower(filepath.Base(abs)), ""), "_-")
+}
+
+// ofFolder is env as a restore into the folder dir, whose .env stated no name,
+// leaves it: of the project the folder is named after.
+func ofFolder(dir, env string) string {
+	return env + access.ProjectVar + "=" + filepath.Base(dir) + "\n"
 }
 
 // composePrefixArgs is the engine's compose selection for head h of the
@@ -373,7 +403,7 @@ func composePrefixArgs(project string, h access.Head) []string {
 	return full
 }
 
-// Head is ResolveBoot over .env's own read, as the engine's Head is.
+// Head is ReadHead over .env's own read, as the engine's Head is.
 func (e *fakeEngine) Head() (access.Head, error) {
 	if e.s.headErr != nil {
 		return access.Head{}, e.s.headErr
@@ -388,9 +418,7 @@ func (e *fakeEngine) Head() (access.Head, error) {
 			return access.Head{}, err
 		}
 	}
-	env := envAssignments(path)
-	b, err := access.ResolveBoot(access.BootInput{File: env, Process: env, Release: true})
-	return b.Head, err
+	return access.ReadHead(envAssignments(path))
 }
 
 func (e *fakeEngine) HeadForRestore() (access.Head, error) {
@@ -464,6 +492,19 @@ func (e *fakeEngine) Runs(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return slices.ContainsFunc(e.s.status.Containers, access.Container.Running), nil
+}
+
+// LocusWall returns the scripted wall result when set, queries the scripted
+// Locus container through the fake docker when status includes one, and
+// otherwise defaults to WallGiven for unrelated fake-engine tests.
+func (e *fakeEngine) LocusWall(ctx context.Context) (string, error) {
+	if e.s.locusWall != "" || e.s.locusWallErr != nil {
+		return e.s.locusWall, e.s.locusWallErr
+	}
+	if slices.ContainsFunc(e.s.status.Containers, func(c access.Container) bool { return c.Service == readerService }) {
+		return access.QueryLocusWall(ctx, e.s.status.Containers, e.Docker())
+	}
+	return access.WallGiven, nil
 }
 
 // StartImages answers the images of the services h selects, read as
@@ -564,7 +605,7 @@ func (e *fakeEngine) derive(t access.Target, joinID string) (access.Derivation, 
 	if env["CYFR_BROWSER"] == access.BrowserProxy {
 		cur.Publish = env["CYFR_PROXY_PUBLISH"]
 	}
-	cur.Trusted = env["CYFR_TRUSTED_PROXY_HOPS"] != "" || env["CYFR_TRUSTED_PROXY_CIDRS"] != ""
+	cur.Trusted = env["CYFR_TRUSTED_PROXY_HOPS"] == "1"
 	cur.Link = env["CYFR_LINK"] == access.LinkOn
 	var join *access.Join
 	if j, ok := e.s.joined[joinID]; ok && t.Browser == access.BrowserTailnet {
@@ -856,6 +897,11 @@ func useRealEngine(t *testing.T, d access.Docker) {
 	saved, savedTerminal := openEngine, askTerminal
 	t.Cleanup(func() { openEngine, askTerminal = saved, savedTerminal })
 	askTerminal = func() bool { return false }
+	if d == nil {
+		// This computer's own Docker keeps no mark of a test's stack.
+		t.Cleanup(func() { exec.Command("docker", "volume", "rm", projectName(".")+markSuffix).Run() })
+	}
+	d = marked(d)
 	openEngine = func(dir string) (stackEngine, error) {
 		e, err := access.Open(dir, d)
 		if err != nil {

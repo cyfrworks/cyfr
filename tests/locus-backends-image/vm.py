@@ -76,10 +76,11 @@ which hold nothing of the container's /probe mount.
 - Routes and names: one person's two programs, given different hosts, run
   in one VM; each reaches its own host and is refused the other's at once,
   on the guest's own route of that session, while the host's guard holds
-  the VM's one route to both. A session's names are answered through the
-  VM's card and the host's guard (Docker's answer for the stack's own
-  service name), and another person's session finds nothing of the first
-  person's disk, image or homes.
+  the VM's one route to both. A session has the name of its own host and no
+  other, the other session's among them, while one given no hosts is
+  answered through the VM's card and the host's guard (Docker's answer for
+  the stack's own service name); and another person's session finds nothing
+  of the first person's disk, image or homes.
 - One computer: what shared.py's walk finds of a person's sessions in
   the Locus container is so in their VM, the keeper's loss included, after
   which their disk holds none of the temporary files. Temporary files that
@@ -636,7 +637,7 @@ def volume_image_stat(stack, image, owner):
 
 def vmm_group(uid):
     """The group a person's VM's VMM runs in: under the backends role's group in work, named by its disk's uid."""
-    return f"{imagesuite.work_group(ROLE)}/keeper-{uid}/bound"
+    return f"{imagesuite.work_group(ROLE)}/machines/keeper-{uid}/bound"
 
 
 def vmm_memory(stack, uid):
@@ -807,30 +808,39 @@ def boot_identity(image):
 
 NPM, ONE_ONE = "registry.npmjs.org", "one.one.one.one"
 NPM_ROW, ONE_ROW = "mcp_vm-npm", "mcp_vm-one"
+# A public host that has an IPv6 address alone, which no session reaches.
+SIX_ONLY = "ipv6.google.com"
 
 
 def routes_and_names(image):
     """One person's sessions with different hosts are each held to their own by name in one VM, and the VM to the hosts
-    of both by the host's guard; names are answered through it; another person finds nothing of theirs."""
+    of both by the host's guard; each has its own host's name alone; another person finds nothing of theirs."""
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     stack = wall_stack("routes", image)
     person, other = owner_of("vm-routes"), owner_of("vm-neighbour")
     try:
         up_wall(stack)
-        c = synced(stack, [(person, [vm_probe("npm", hosts=[NPM]), vm_probe("one", hosts=[ONE_ONE])]),
+        c = synced(stack, [(person, [vm_probe("npm", hosts=[NPM, SIX_ONLY]), vm_probe("one", hosts=[ONE_ONE])]),
                            (other, [vm_probe()])])
-        # Each session's own host and address, the other's, and a name of neither's that its own address serves too.
-        sessions = [("npm", NPM_ROW, NPM, NPM, "1.1.1.1", "www.cloudflare.com"),
-                    ("one", ONE_ROW, ONE_ONE, "1.1.1.1", NPM, "cloudflare-dns.com")]
+        # Each session's own host and address, and a name of neither's that its own address serves too.
+        sessions = [("npm", NPM_ROW, NPM, NPM, "www.cloudflare.com"), ("one", ONE_ROW, ONE_ONE, "1.1.1.1", "cloudflare-dns.com")]
         boots = {boot_id(c, person, "k", row, program) for program, row, *_ in sessions}
         expect(len(boots) == 1, "the person's two programs run in one VM", boots)
-        named = sh(c, person, f"getent hosts {SERVICE}", "k", NPM_ROW, "npm")
+        named = sh(c, other, f"getent hosts {SERVICE}", "k", row_of(other), "probe")
         expect(named["status"] == 0 and SERVICE in named["stdout"],
-               f"a session's names are answered through the host's guard: Docker's answer for {SERVICE}", named)
+               f"the names of a session without hosts are answered through the host's guard: Docker's answer for {SERVICE}", named)
+        for program, row, _name, _at, beside in sessions:
+            theirs = next(n for p, _r, n, *_ in sessions if p != program)
+            stray = sh(c, person, f"for n in {theirs} {beside} {SERVICE}; do getent hosts $n; echo $?; done", "k", row, program)
+            expect(stray["stdout"].split() == ["2"] * 3,
+                   f"the {program} session has no name of the other session's host, {beside} or {SERVICE}", stray)
         npm = sh(c, person, f"getent ahostsv4 {NPM} | awk '{{print $1}}' | sort -u", "k", NPM_ROW, "npm")
         npm_addrs = npm["stdout"].split()
         expect(npm["status"] == 0 and npm_addrs and "1.1.1.1" not in npm_addrs,
                f"{NPM} resolves in the VM to addresses of its own", npm)
+        six = sh(c, person, f"getent ahostsv4 {SIX_ONLY}; echo $?; getent -A ahostsv6 {SIX_ONLY} | grep -c :", "k", NPM_ROW, "npm")
+        expect(six["stdout"].split()[0] == "2" and int(six["stdout"].split()[1]) > 0,
+               f"and {SIX_ONLY}, which has an IPv6 address alone, keeps the session from nothing", six)
         # The VM's route is the host's one that names either host's address, whichever slot it took.
         def person_route():
             routes = guard_routes(stack)
@@ -843,7 +853,8 @@ def routes_and_names(image):
         expect(any("-d 1.1.1.1/32" in r for r in rules) and any(f"-d {a}/32" in r for r in rules for a in npm_addrs)
                and all(" -j DNAT --to-destination " in r for r in rules if "-d 1.1.1.1/32" in r),
                "which sends both sessions' hosts' addresses to its own listener", rules)
-        for program, row, name, at, theirs, beside in sessions:
+        for program, row, name, at, beside in sessions:
+            theirs = npm_addrs[0] if program == "one" else "1.1.1.1"
             codes = probes(c, person, CONNECT_PROBE, [f"{theirs}:443", f"{at}:80"], "k", row, program)
             expect(all(codes.get(t) in REFUSED for t in (f"{theirs}:443", f"{at}:80")),
                    f"the {program} session is refused the other session's host and its own host's port 80, at once", codes)
@@ -862,7 +873,7 @@ def routes_and_names(image):
             taken = sum(after[r] - before.get(r, 0) for r in after if r.startswith("-A CYFR_GUARD_SPLICED ") and f" -i {iface} " in r)
             expect(taken >= 1, "through the host's guard's own listener for the VM", {r: after[r] for r in after if "SPLICED" in r})
         if not offline:
-            met = probes(c, other, TLS_PROBE, [f"{beside}@{at}:443" for *_, at, _theirs, beside in sessions], "k", row_of(other), "probe")
+            met = probes(c, other, TLS_PROBE, [f"{beside}@{at}:443" for *_, at, beside in sessions], "k", row_of(other), "probe")
             expect(set(met.values()) == {"served"},
                    "a program without hosts is served those names at those addresses, so it is the name that is refused", met)
 
@@ -1675,7 +1686,12 @@ def sleeps_for_anothers_room(image):
     try:
         up_wall(stack, TIGHT_WORK)
         c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+        def renewed():
+            for owner in (a, b):
+                c.running(owner, lease_ms=60_000)
+
         a_boot = boot_id(c, a)
+        renewed()
         uid = disk_record(stack, a)["uid"]
         expect(hog(c, a, 64 * MIB, "k") == 64 * MIB, "a program holds 64 MiB")
         expect(sh(c, a, "echo kept > kept")["status"] == 0, "the session writes a file")
@@ -1691,8 +1707,10 @@ def sleeps_for_anothers_room(image):
         expect(sh(c, a, beats, "gone")["status"] == 0, "the second session's child writes")
         rest(c.mcp(a, "probe", key="gone", home_id=row_of(a)).session)
         asked = stack.logs().count(GIVE_WAY_SAID)
+        renewed()
         charged_at_reading(stack, uid, "the VM to be charged its reading")
         rest()
+        renewed()
         b_boot = boot_id(c, b, "b")
         expect(b_boot != a_boot and list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and not ended(c, a, session)
                and stack.logs().count(GIVE_WAY_SAID) == asked,
@@ -1701,6 +1719,7 @@ def sleeps_for_anothers_room(image):
         closed(c, a, "gone")
         expect(uid not in vmms(stack).values(), "a session closed while its VM sleeps ends, and wakes nothing", vmms(stack))
         closed(c, b, "b")
+        renewed()
         began = time.monotonic()
         expect(hog(c, a, 0, "k") == 64 * MIB and boot_id(c, a) == a_boot, "woken, it is where it was")
         print(f"put to sleep for another's start, it answered its next messages in {(time.monotonic() - began) * 1000:.0f} ms",
@@ -1712,11 +1731,13 @@ def sleeps_for_anothers_room(image):
         # A checkpoint someone wrote to: the session ends, and the next boots the disk.
         slept_disk, _, slept_vm = said_of_vm(stack, c, a, session)
         rest()
+        renewed()
         boot_id(c, b, "b2")
         expect(vmms(stack) and uid not in vmms(stack).values(), "it sleeps again", vmms(stack))
         spoiled = stack.observe(f"printf x | dd of=$(ls {CHECKPOINTS}/machines/*/vmstate) bs=1 seek=4096 conv=notrunc")
         expect(spoiled.returncode == 0, "the checkpoint is written to", spoiled.stderr)
         closed(c, b, "b2")
+        renewed()
         c.send(a, session, [json.dumps({"jsonrpc": "2.0", "id": 99, "method": "ping"})])
         eventually(lambda: ended(c, a, session), "the session of a checkpoint that is not what was saved to end")
         expect("its vmstate differs" in stack.logs(), "the keeper says why", stack.logs()[-2000:])
@@ -1767,7 +1788,17 @@ def ends_with_its_homes_secret(image):
             uid = disk_record(stack, a)["uid"]
             charged_at_reading(stack, uid, "the VM to be charged its reading")
             session = c.mcp(a, "probe", key=key, home_id=row_of(a)).session
+            sleeps = stack.logs().count(SLEEPS_SAID)
             expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+            status, answer = c.mcp(b, "probe", key=key, home_id=row_of(b)).request("tools/list", {})
+            if status == 409 and answer.get("error") == "capacity":
+                # Saving can outlast an admission wait. Wait for this VM to give up its charge before opening again.
+                renewed()
+                eventually(lambda: stack.logs().count(SLEEPS_SAID) > sleeps,
+                           "the first VM's checkpoint to be saved and its place released", timeout_s=60)
+                renewed()
+            else:
+                expect(status == 200 and "result" in answer, "the second VM's session opens", answer)
             b_boot = boot_id(c, b, key)
             expect(list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and len(saved_files(stack)) == 4
                    and disk_record(stack, a).get("resumable") is True, "one VM sleeps and the other runs",

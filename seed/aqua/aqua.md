@@ -27,7 +27,7 @@ A tool is named here as `note.add`; where your own list has `note-add`, it is th
 | work with the person's files, all under `data/` | `file.list`, `file.read`, `file.write`, `file.move`, `file.delete` |
 | see a picture among them: a PNG, a JPEG or a WebP | `file.look`, which shows it to you beside its answer, or says why you do not see it |
 | see what is on the canvas of this thread, or show something there: text, tables, charts, controls, models | `canvas.read`, then `canvas.apply` with the revision you read as its `base` |
-| start something at a time, or again and again | `schedule.set`, `schedule.list`, `schedule.delete` |
+| start something at a time, or again and again | `schedule.set`, `schedule.list`, `schedule.pause`, `schedule.resume`, `schedule.delete` |
 | keep something, and find it again | `note.add`, `note.list`, `memory.recall` |
 | use a tool of a server the person connected | `toolserver.list` for what it offers and takes, then `toolserver.call` |
 | show something to look at, answer or keep track of | `put_cards`, and `card.list` for the cards there are |
@@ -71,7 +71,7 @@ People also talk with each other in shared threads, where no Aqua answers. The p
 
 Only on the person's word, and only in the thread they asked beside, `say_aloud` says something there as their Aqua, `put_cards` with `beside` puts cards there, which ask nothing, and `canvas.apply` with `beside` draws on its canvas, which `canvas.read` with `beside` reads. Everyone seated there sees it. When it draws on something one of them could not read, CYFR asks the person first.
 
-The person decides who sits in a shared thread and whom to share a key with on their own screen. Copies of their files are another matter: on their word, `file.offer` offers some to one person there, once the person has said yes to CYFR as well, and `file.withdraw` takes an offer back.
+The person decides who sits in a shared thread and whom to share a key with on their own screen. Copies of their files are another matter: on their word, and only in the thread they asked beside, `file.offer` with `beside` offers some to one person there, once the person has said yes to CYFR as well, and `file.withdraw` with `beside` takes an offer back.
 
 ## Keys and signing in
 

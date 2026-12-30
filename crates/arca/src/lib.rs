@@ -27,6 +27,7 @@ mod holding;
 mod lease;
 mod objects;
 mod open;
+mod parked;
 mod plan;
 mod points;
 mod queue;
@@ -34,6 +35,7 @@ mod replica;
 mod reserve;
 mod schema;
 mod sql;
+mod storage;
 mod store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
@@ -44,15 +46,18 @@ mod witness;
 pub use aside::{Holder, schema_fingerprint};
 pub use blob::{BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, Quota, StagedBlob};
 pub use domain::{
-    BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape,
-    Statement, Statements, Table, TableScope,
+    BlobColumn, Change, Domain, DomainSpec, End, Export, Migration, Query, RowBytes, SearchIndex,
+    Shape, SourceColumn, Sourceless, Statement, Statements, Table, TableScope,
 };
+pub use engine::Watch;
 pub use error::StoreError;
 pub use event::{
-    Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Parked,
-    RECORDS_KEPT, Reaction, RecordKind, unheard,
+    Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, RECORDS_KEPT,
+    Reaction, RecordKind, Told, unheard,
 };
-pub use replica::{Replica, Upkeep};
+pub use parked::{Became, LOG_KEPT, Parked, SeenTo, Unseen};
+pub use replica::{CopyStatus, Replica, Upkeep};
+pub use storage::{RowQuota, StorageAllowance, StorageCeiling};
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,
     WallTime,
@@ -62,4 +67,4 @@ pub use tx::{
     Record, Row, ScopedRead, ScopedTx, SecurityRead, SecurityTx, SharedRead, SharedTx, Tx, Value,
     WriteTx,
 };
-pub use witness::{Access, AthanorGrant, PurgeCap, SeatCheck, SecurityCap, StandingRev};
+pub use witness::{AthanorGrant, EndingCap, PurgeCap, SeatCheck, SecurityCap, StandingRev};

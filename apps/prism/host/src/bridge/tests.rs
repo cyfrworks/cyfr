@@ -128,7 +128,7 @@ fn each_message_is_taken() {
         }
     };
     for (name, form) in [
-        ("secret_form", Form::Secret),
+        ("secret_form", Form::Secret(None)),
         ("pair_form", Form::Pair),
         ("share_form", Form::Share),
         ("security", Form::Security),
@@ -493,9 +493,14 @@ fn what_is_told_is_in_the_envelope() {
     };
     let mut home = json!({"t": "home", "home": {"origin": "https://alice.example",
         "name": "Alice", "epoch": 1, "activation": "", "state": "lost"}});
-    assert_eq!(json_of(&bridge.home(&says, None)), home);
+    assert_eq!(json_of(&bridge.home(&says, None, None)), home);
     home["draft"] = "Hel".into();
-    assert_eq!(json_of(&bridge.home(&says, Some("Hel"))), home);
+    assert_eq!(json_of(&bridge.home(&says, Some("Hel"), None)), home);
+    home["page"] = "settings".into();
+    assert_eq!(
+        json_of(&bridge.home(&says, Some("Hel"), Some(PageName::Settings))),
+        home
+    );
     let state = json!({"t": "sys_state", "open": true, "waiting": 2});
     assert_eq!(json_of(&Bridge::sys_state(true, 2)), state);
 }

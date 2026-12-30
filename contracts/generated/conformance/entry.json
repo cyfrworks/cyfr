@@ -453,12 +453,32 @@
               "build": {
                 "build": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "entry": "t:local.weather-lookup:0.5.0",
-                "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "reason": "other",
                 "state": "refused"
               },
               "changes": {},
               "described": {
                 "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "files": {
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "files": {
+                    "$repeat": [
+                      [
+                        {
+                          "bytes": 1048576,
+                          "path": {
+                            "$repeat": [
+                              "a",
+                              1024
+                            ]
+                          }
+                        }
+                      ],
+                      64
+                    ]
+                  },
+                  "more": true
+                },
                 "manifest": {},
                 "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               },
@@ -485,6 +505,18 @@
                 },
                 "more": true,
                 "revision": 9007199254740991
+              },
+              "unused": {
+                "$repeat": [
+                  [
+                    {
+                      "address": true,
+                      "default": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  64
+                ]
               },
               "versions": {
                 "$repeat": [
@@ -536,13 +568,48 @@
         "functions": {
           "least": {
             "functions": {
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "document": {},
               "version": "aaaaa"
             }
           },
           "most": {
             "functions": {
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "document": {},
+              "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
+        "held": {
+          "least": {
+            "held": {
+              "content": {
+                "text": ""
+              },
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "path": "a",
+              "version": "aaaaa"
+            }
+          },
+          "most": {
+            "held": {
+              "content": {
+                "base64": {
+                  "$repeat": [
+                    "a",
+                    43692
+                  ]
+                }
+              },
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "next": 1048576,
+              "path": {
+                "$repeat": [
+                  "a",
+                  1024
+                ]
+              },
               "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           }
@@ -566,6 +633,31 @@
               }
             }
           }
+        },
+        "webhook": {
+          "least": {
+            "webhook": {
+              "fills": "",
+              "is": "unused",
+              "others": []
+            }
+          },
+          "most": {
+            "webhook": {
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fills": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "is": "takes",
+              "next": 1048576,
+              "others": {
+                "$repeat": [
+                  [
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  ],
+                  64
+                ]
+              }
+            }
+          }
         }
       },
       "calls": [
@@ -584,6 +676,7 @@
                 1024
               ]
             },
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
             "file": {
               "$repeat": [
@@ -593,7 +686,8 @@
             },
             "from": 1048576,
             "functions": true,
-            "log": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            "log": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "webhook": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -614,6 +708,7 @@
                 1024
               ]
             },
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "t:local.weather-lookup:0.5.0",
             {
               "$repeat": [
@@ -623,7 +718,8 @@
             },
             1048576,
             true,
-            "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -684,6 +780,53 @@
           },
           "expect": "refused",
           "why": "after a number"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "digest left out"
+        },
+        {
+          "args": {
+            "digest": null,
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest null"
+        },
+        {
+          "args": {
+            "digest": "",
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest empty"
+        },
+        {
+          "args": {
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest one character past its most"
+        },
+        {
+          "args": {
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "digest at its most"
+        },
+        {
+          "args": {
+            "digest": 1,
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest a number"
         },
         {
           "args": {},
@@ -913,6 +1056,53 @@
           },
           "expect": "refused",
           "why": "log a number"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "webhook left out"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": null
+          },
+          "expect": "refused",
+          "why": "webhook null"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": ""
+          },
+          "expect": "refused",
+          "why": "webhook empty"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "webhook one character past its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "webhook at its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": 1
+          },
+          "expect": "refused",
+          "why": "webhook a number"
         }
       ]
     },
@@ -1457,6 +1647,27 @@
           "expect": "refused",
           "why": "registry a number"
         }
+      ],
+      "refuses": [
+        "credentials_unavailable",
+        "local_stays_home",
+        "pulls_open",
+        "registry_address_refused",
+        "registry_answer_unknown",
+        "registry_changed",
+        "registry_credential_gone",
+        "registry_credential_missing",
+        "registry_digest_wrong",
+        "registry_has_none",
+        "registry_image_invalid",
+        "registry_missing",
+        "registry_not_chosen",
+        "registry_refused",
+        "registry_took_down",
+        "registry_unavailable",
+        "registry_unreachable",
+        "signature_missing",
+        "signature_refused"
       ]
     },
     "entry.remove": {

@@ -79,6 +79,7 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
         LineKind::Credential {
             need,
             destination,
+            placement,
             to:
                 To {
                     method: _,
@@ -95,15 +96,24 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             } = destination;
             let hosts = hosts.iter().map(ToString::to_string);
             let paths = paths.iter().map(ToString::to_string);
-            let to = [need, host, path].into_iter().cloned();
-            to.chain(hosts).chain(paths).collect()
+            let placement = placement.to_string();
+            let to = [need, host, path, &placement].into_iter().cloned();
+            to.chain(hosts).chain(paths).collect::<Vec<_>>()
         }
         LineKind::Storage {
             path,
             action: _,
             declared,
         } => vec![path.clone(), declared.clone()],
-        LineKind::Secret { need, field, to: _ } => vec![need.clone(), field.clone()],
+        LineKind::Secret {
+            need,
+            field,
+            addresses,
+            to: _,
+        } => {
+            let said = [need, field].into_iter().chain(addresses);
+            said.cloned().collect()
+        }
         LineKind::Ask {
             action,
             summary,
@@ -120,6 +130,7 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             on,
             entry: _,
             registry,
+            elsewhere: _,
         } => {
             let registry = registry.iter().map(|it| it.address.clone());
             std::iter::once(on.clone()).chain(registry).collect()

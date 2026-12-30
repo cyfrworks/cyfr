@@ -80,12 +80,12 @@ func TestWatchdogRemovesOnlyTheContainerItsCallAsksFor(t *testing.T) {
 func TestTheEngineAsksTheWatchdogToRemoveOnlyWhatACallAsksFor(t *testing.T) {
 	h, _ := binaryHome(t, false)
 	argv := filepath.Join(t.TempDir(), "argv")
-	h.e.docker.(*systemDocker).watchdog = []string{"sh", "-c", `echo "$*" >> "$0"`, argv}
 	unlock, err := h.e.Lock("test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
+	h.e.docker.(*systemDocker).watchdog = []string{"sh", "-c", `echo "$*" >> "$0"`, argv}
 	if _, err := h.e.Docker().Run(bg, Call{Args: []string{"run", "-d", "--rm", "--name", "join"}}); err != nil {
 		t.Fatal(err)
 	}

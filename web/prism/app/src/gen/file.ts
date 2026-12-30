@@ -22,6 +22,7 @@ export type FileDeclineAnswer = { declined: Ended };
 export interface FileDeleteArgs {
   path: Path;
   seen?: Revision;
+  whole?: Digest;
 }
 export type FileDeleteAnswer = { asked: { card: CardId } } | { deleted: { files: Count } };
 
@@ -29,8 +30,9 @@ export type FileDeleteAnswer = { asked: { card: CardId } } | { deleted: { files:
 export interface FileListArgs {
   after?: FileName;
   folder: Path;
+  whole?: boolean;
 }
-export type FileListAnswer = { files: { files: Array<Listed>; next?: FileName } };
+export type FileListAnswer = { files: { files: Array<Listed>; next?: FileName; whole?: Whole } };
 
 /** Move or rename a file or a folder of yours. */
 export interface FileMoveArgs {
@@ -75,7 +77,7 @@ export interface FileWriteArgs {
   path: Path;
   seen?: Revision;
 }
-export type FileWriteAnswer = { asked: { card: CardId } } | { changed: { revision: Revision; size: Bytes } } | { written: { revision: Revision; size: Bytes } };
+export type FileWriteAnswer = { asked: { card: CardId } } | { changed: { revision: Revision; size: Bytes } } | { written: { already?: boolean; revision: Revision; size: Bytes } };
 
 export type Bytes = number;
 
@@ -84,6 +86,8 @@ export type CardId = string;
 export type Content = { text: string } | { base64: string };
 
 export type Count = number;
+
+export type Digest = string;
 
 export interface Ended {
   offer: OfferId;
@@ -134,6 +138,12 @@ export type SharedThreadId = string;
 
 export type Time = number;
 
+export interface Whole {
+  digest: Digest;
+  files: Count;
+  size: Bytes;
+}
+
 export interface Operations {
   "file.accept": { args: FileAcceptArgs; answer: FileAcceptAnswer };
   "file.decline": { args: FileDeclineArgs; answer: FileDeclineAnswer };
@@ -177,7 +187,8 @@ export const operations = {
     "words": {
       "labels": {
         "path": "File",
-        "seen": "Changed from"
+        "seen": "Changed from",
+        "whole": "All of it"
       },
       "title": "Delete this"
     }
@@ -187,7 +198,8 @@ export const operations = {
     "words": {
       "labels": {
         "after": "After",
-        "folder": "Folder"
+        "folder": "Folder",
+        "whole": "All of it"
       },
       "title": "Files"
     }

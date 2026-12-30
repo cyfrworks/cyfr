@@ -6,8 +6,6 @@
 
 #[path = "programs/brain.rs"]
 mod brain;
-#[path = "programs/browser.rs"]
-mod browser;
 #[path = "programs/chats.rs"]
 mod chats;
 #[path = "programs/crash.rs"]
@@ -28,6 +26,8 @@ mod looped;
 mod packs;
 #[path = "programs/placed.rs"]
 mod placed;
+#[path = "programs/refused_hosts.rs"]
+mod refused_hosts;
 #[path = "programs/resumed.rs"]
 mod resumed;
 #[path = "programs/server.rs"]
@@ -52,10 +52,10 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
-    ProgramUpdate, program::Written,
+    ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInspect,
+    ProgramInstall, ProgramList, ProgramOutput, ProgramRefusals, ProgramSession, ProgramUpdate,
+    program::Written,
 };
-use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::locus::worker::Root;
@@ -65,8 +65,8 @@ use prima::{
     StandingId, TurnId, b64,
 };
 use sanctum::testing::{
-    AllowGate, Directory, FakeCustody, Inline, LiveGate, NoQuota, Parts, alice, athanor_kept,
-    athanor_of, bob, people, person,
+    AllowGate, Directory, FakeCustody, Inline, LiveGate, NoQuota, Outside, Parts, alice,
+    athanor_kept, athanor_of, bob, people, person,
 };
 use sanctum::{
     Caller, Event, Execution, ExecutionFences, Foundation, RawCall, RawSubject, Sanctum, Source,
@@ -76,7 +76,7 @@ use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use self::teller::Teller;
-use crate::support::{Runtime, SERVICE, signed_in, signs};
+use crate::support::{Runtime, SERVICE, raised, signed_in, signs};
 
 /// How the last session opened of `program` stands, as it is listed.
 fn stands(program: &Value) -> (String, Option<String>) {
@@ -123,6 +123,17 @@ impl ExecutionFences for Open {
             Execution::Turn { turn, fence } => {
                 Ok(self.0.0.lock().unwrap().get(&turn) == Some(&fence))
             }
+        }
+    }
+
+    fn asked_by(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<prima::Seq>, Refusal> {
+        match execution {
+            Execution::Run { run, attempt } => opus::ports::Fences.asked_by(rows, run, attempt),
+            Execution::Turn { .. } => Ok(None),
         }
     }
 }
@@ -296,6 +307,9 @@ impl Home {
             custody,
             fences: Arc::new(Open(turns.clone())),
             tools: Arc::new(opus::ports::ToolTable),
+            definitions: Arc::new(opus::ports::DefinitionTable {
+                egress: opus::EgressPolicy::default(),
+            }),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
@@ -303,7 +317,13 @@ impl Home {
         let (sanctum, lease) = gate(parts);
         let sanctum = Arc::new(sanctum);
         let builds = Arc::new(FakeBuilds::default());
-        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            Arc::new(NoQuota),
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         let locus = LocusClient::new(backends.home(), own);
         let locus = Arc::new(locus);
@@ -314,6 +334,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let me = people().seated[0];
         Self {
@@ -387,6 +408,41 @@ impl Home {
         Ok(read(answered.await?.get()))
     }
 
+    /// Empties the folder `seen` of the program `name`.
+    async fn empties(&self, name: &str, seen: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramEmpty>(
+            &self.who,
+            raw(&json!({ "program": name, "seen": seen })),
+            |call| Box::pin(async move { ProgramHandlers::empty(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    /// How full the folder is that the program `name` keeps.
+    async fn keeps(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramFolder>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::folder(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    async fn inspects(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramInspect>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::inspect(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
     /// The programs of whoever asks, if they may.
     async fn asks_for_them(&self) -> Result<Vec<Value>, GateRejection> {
         let first = self.opus.clone();
@@ -412,11 +468,15 @@ impl Home {
     }
 
     async fn acts(&self, raw: RawCall) -> Result<Value, GateRejection> {
+        self.acts_as(&self.who, raw).await
+    }
+
+    async fn acts_as(&self, who: &Caller, raw: RawCall) -> Result<Value, GateRejection> {
         // No two things happen at one time, so that the last one is told.
         self.clock.advance_ms(1);
         let (first, again) = (self.opus.clone(), self.opus.clone());
         let answered = self.sanctum.gate().answer::<ProgramSession>(
-            &self.who,
+            who,
             raw,
             |call| Box::pin(async move { ProgramHandlers::session(&*first, call).await }),
             |call| Box::pin(async move { again.session_repeat(call).await }),

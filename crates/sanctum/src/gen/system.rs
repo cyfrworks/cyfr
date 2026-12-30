@@ -60,6 +60,7 @@ pub mod system {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "What you allowed or denied for good.",
             args_schema: None,
             title: "Standing answers",
@@ -123,6 +124,7 @@ pub mod system {
                 kind: "standing_answer",
             }),
             labels: &[("answer", "Answer")],
+            as_written: &[],
             summary: "Have something you allowed a reagent for good hold for any that asks it.",
             args_schema: None,
             title: "Allow this for any reagent",
@@ -132,6 +134,10 @@ pub mod system {
         };
         type Args = SystemBroadenArgs;
         type Answer = SystemBroadenAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -186,6 +192,7 @@ pub mod system {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "A change of yours that waits for your signature.",
             args_schema: None,
             title: "Waits for your signature",
@@ -249,6 +256,7 @@ pub mod system {
                 kind: "standing_answer",
             }),
             labels: &[("answer", "Answer")],
+            as_written: &[],
             summary: "Take back something you allowed or denied for good.",
             args_schema: None,
             title: "Forget this answer",
@@ -256,6 +264,10 @@ pub mod system {
         };
         type Args = SystemForgetArgs;
         type Answer = SystemForgetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -309,6 +321,7 @@ pub mod system {
             recorded: true,
             resource: None,
             labels: &[("item", "What")],
+            as_written: &[],
             summary: "Have something of yours that was suspended be in use again.",
             args_schema: None,
             title: "Use this again",
@@ -316,6 +329,10 @@ pub mod system {
         };
         type Args = SystemReenableArgs;
         type Answer = SystemReenableAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -390,6 +407,7 @@ pub mod system {
                 kind: "card",
             }),
             labels: &[],
+            as_written: &[],
             summary: "Answer a card.",
             args_schema: None,
             title: "Answer",
@@ -397,6 +415,10 @@ pub mod system {
         };
         type Args = SystemSettleArgs;
         type Answer = SystemSettleAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -490,6 +512,7 @@ pub mod system {
         pub answer: String,
         pub caller: String,
         pub line: AnswerLine,
+        pub may_be_for_any: bool,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -596,6 +619,12 @@ pub mod system {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Card {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub asked_at: Option<u64>,
         pub card: ::prima::CardId,
         #[serde(
             default,
@@ -654,6 +683,14 @@ pub mod system {
     }
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.asked_at {
+                ::prima::op::check_integer(
+                    "asked_at",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             ::prima::op::check_written("card", &self.card, 41, 41)?;
             if let Some(value) = &self.deadline {
                 ::prima::op::check_integer(
@@ -664,9 +701,14 @@ pub mod system {
                 )?;
             }
             ::prima::op::check_len("facts", self.facts.len(), 0, 32)?;
-            for item in &self.facts {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "facts",
+                &self.facts,
+                |item| {
+                    ::prima::op::check_within("facts", item)?;
+                    Ok(())
+                },
+            )?;
             if let Some(value) = &self.link {
                 ::prima::op::check_text("link", value, 1, 512)?;
             }

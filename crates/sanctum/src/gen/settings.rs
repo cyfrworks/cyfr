@@ -50,6 +50,7 @@ pub mod settings {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "How this CYFR is set up, and the most it lets anyone have.",
             args_schema: None,
             title: "Settings",
@@ -77,7 +78,7 @@ pub mod settings {
     }
     impl ::prima::op::Bounded for SettingsUpdateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.caps)?;
+            ::prima::op::check_within("caps", &self.caps)?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),
@@ -117,6 +118,7 @@ pub mod settings {
             recorded: true,
             resource: None,
             labels: &[("caps", "The most anyone may have")],
+            as_written: &[],
             summary: "Change the most this CYFR lets anyone have.",
             args_schema: None,
             title: "Change settings",
@@ -124,6 +126,10 @@ pub mod settings {
         };
         type Args = SettingsUpdateArgs;
         type Answer = SettingsUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

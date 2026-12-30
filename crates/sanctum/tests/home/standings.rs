@@ -5,6 +5,7 @@
 //! of.
 
 use arca::{AthanorGrant, WriteTx};
+use prima::SessionId;
 use prima::teller::CredentialKind;
 use sanctum::authority::StandingKind;
 use sanctum::ops::{ChannelCreate, ChannelRevoke, ChannelUpdate};
@@ -488,16 +489,18 @@ async fn a_chats_token_is_said_once_and_kept_as_a_hash() {
         };
         home.creates(&me, raw).await
     };
-    // It is made under a signature, whose card says who reads what is said
-    // there.
+    // It is made under a signature, whose card says what whoever holds the
+    // token can do with it.
     let card = asked(ask(None).await);
     let shown = home.card(&me, card).await;
-    assert_eq!(shown.title, "Connect another chat app");
+    assert_eq!(shown.title, "Connect a script or app of your own");
     let sentence = shown.sentence.unwrap();
-    assert!(sentence.contains("can read every message"), "{sentence}");
+    for can in ["writes as you", "any thread you sit in", "stop", "refuse"] {
+        assert!(sentence.contains(can), "{sentence}");
+    }
     let facts = shown.facts.iter();
     let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
-    assert_eq!(facts, [("Chat app", "WeChat")]);
+    assert_eq!(facts, [("Name", "WeChat")]);
     answer(home.signs(&me, &alice(), card).await);
     let made = answer(ask(Some(card)).await);
     let made = made["created"].as_object().unwrap();
@@ -768,7 +771,14 @@ async fn a_registry_credential_is_allowed_no_chat() {
             .admit::<SystemSettle>(&chat, raw(settle));
         let (call, cards) = (call.await.unwrap(), home.sanctum.cards());
         let store = home.sanctum.store();
-        let asked = store.read(move |tx| cards.registry(tx, &call, entry));
+        let asked = store.read(move |tx| {
+            cards.registry(
+                tx,
+                &call,
+                entry,
+                &Placement::declared("authorization: Bearer {}"),
+            )
+        });
         let refused = (Class::Forbidden, "registry_not_its_person".to_owned());
         assert_eq!(asked.await.map(drop).map_err(short), Err(refused));
     }
@@ -1179,7 +1189,7 @@ async fn whoever_leaves_is_told_of_with_every_standing_that_ends_with_them() {
     assert_eq!(home.records(STANDING_CHANGED, before), []);
 
     let account = || raw(json!({ "account": bob().identifier }));
-    use sanctum::ops::{DoorAllow, DoorDeny, DoorHandlers};
+    use sanctum::ops::{DoorDeny, DoorHandlers};
     answer(call!(home, &me, DoorDeny, DoorHandlers::deny, account()));
     let expected = vec![
         changed(None, 2, "suspended"),
@@ -1192,7 +1202,7 @@ async fn whoever_leaves_is_told_of_with_every_standing_that_ends_with_them() {
     answer(call!(home, &me, DoorDeny, DoorHandlers::deny, account()));
     assert_eq!(home.records(STANDING_CHANGED, before + 3), []);
     for _ in 0..2 {
-        answer(call!(home, &me, DoorAllow, DoorHandlers::allow, account()));
+        super::door::lets_back(&home, &me, &bob()).await;
         let owed = home.records(STANDING_CHANGED, before + 3);
         assert_eq!(owed, [changed(None, 3, "reenabled")]);
     }
@@ -1320,7 +1330,7 @@ async fn whoever_waits_for_their_account_still_takes_away_what_is_theirs() {
         &me,
         SessionEnd,
         SessionHandlers::end,
-        raw(json!({}))
+        raw(json!({ "session": me.session().unwrap().id() }))
     ));
     // Both are gone for good, whenever the account is read again.
     home.directory.reachable(true);
@@ -1348,7 +1358,7 @@ async fn whoever_is_here_by_a_chat_alone_is_followed_and_waits_as_anyone() {
         &me,
         SessionEnd,
         SessionHandlers::end,
-        raw(json!({}))
+        raw(json!({ "session": me.session().unwrap().id() }))
     ));
     home.directory.asked();
     testing::follow_all(&home.sanctum).await;
@@ -1583,4 +1593,56 @@ async fn a_person_with_many_chats_is_told_of_every_one_page_after_page() {
         past,
         json!({ "channels": { "channels": [], "more": false } })
     );
+}
+
+/// Whoever has no place left for a call asks whether it only takes authority
+/// away: by what its operation declares, and by what the call says where that
+/// decides.
+#[tokio::test]
+async fn a_call_that_only_takes_away_is_told_by_what_it_says() {
+    let home = home();
+    let me = home.alice().await;
+    let (chat, _) = home.connects_chat(&me, "WeChat").await;
+    let unknown = StandingId::mint(1, [9; 10]);
+    let gate = home.sanctum.gate();
+    // A change that waits for its signature.
+    let card = asked(home.creates(&me, raw(json!({ "label": "a" }))).await);
+    let settles =
+        |card: CardId, verdict: &str| json!({ "card": card, "revision": 0, "verdict": verdict });
+    let none = CardId::mint(1, [1; 10]);
+    let session = SessionId::mint(1, [1; 10]);
+    for (name, args, wanted) in [
+        ("session.end", json!({ "session": session }), true),
+        ("channel.revoke", json!({ "channel": unknown }), true),
+        ("channel.list", json!({}), false),
+        ("channel.create", json!({ "label": "a" }), false),
+        (
+            "channel.update",
+            json!({ "channel": chat, "paused": true }),
+            true,
+        ),
+        (
+            "channel.update",
+            json!({ "channel": chat, "paused": false }),
+            false,
+        ),
+        (
+            "channel.update",
+            json!({ "channel": unknown, "paused": true }),
+            false,
+        ),
+        ("channel.update", json!({ "channel": chat }), false),
+        ("channel.update", json!({}), false),
+        ("system.settle", settles(card, "cancel"), true),
+        ("system.settle", settles(card, "sign"), false),
+        ("system.settle", settles(none, "cancel"), false),
+        ("system.settle", json!({}), false),
+        ("nothing.here", json!({}), false),
+    ] {
+        let (name, call) = (OpName::declared(name), raw(args.clone()));
+        let is = gate.only_takes_away(&me, &name, &call).await;
+        assert_eq!(is, wanted, "{name} {args}");
+        let nobody = Caller::Anonymous(Ingress::Loopback);
+        assert!(!gate.only_takes_away(&nobody, &name, &call).await);
+    }
 }

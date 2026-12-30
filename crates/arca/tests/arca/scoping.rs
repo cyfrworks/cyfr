@@ -3,12 +3,20 @@
 
 //! What a statement may reach, and what a transaction shows it.
 
-use arca::{Changed, Migration, Purged, SearchIndex, Statement};
+use arca::{Changed, Migration, Purged, SearchIndex, Sourceless, Statement};
 
 use super::*;
 
 const fn table(name: &'static str, scope: TableScope) -> Table {
     Table { name, scope }
+}
+
+/// Nobody writes a word in `table`.
+const fn numbers(table: &'static str) -> Sourceless {
+    Sourceless {
+        table,
+        why: "A test's own rows.",
+    }
 }
 
 /// A list for a test's process, however long that is.
@@ -252,6 +260,7 @@ fn made(sql: &'static str, tables: &'static [Table]) -> Option<String> {
         tables,
         exports: &[],
         blobs: &[],
+        row_bytes: &[],
         search: &[],
         statements: &[],
         emits: &[],
@@ -459,6 +468,7 @@ fn a_domain_below_is_told_by_its_whole_name() {
         tables,
         exports,
         blobs: &[],
+        row_bytes: &[],
         search: &[],
         statements: &[],
         emits: &[],
@@ -524,6 +534,7 @@ impl Domain for Low {
             key: &["n"],
         },
     ];
+    const SOURCELESS: &'static [Sourceless] = &[numbers("low_rows"), numbers("low_kept")];
     const SEARCH: &'static [arca::SearchIndex] = &[];
 }
 
@@ -543,6 +554,7 @@ impl Domain for High {
               FOREIGN KEY (scope_id, n) REFERENCES low_rows (scope_id, n)) STRICT",
     }];
     const TABLES: &'static [Table] = &[table("high_rows", TableScope::Either)];
+    const SOURCELESS: &'static [Sourceless] = &[numbers("high_rows")];
     const SEARCH: &'static [arca::SearchIndex] = &[];
 }
 
@@ -687,6 +699,7 @@ async fn a_purge_deletes_rows_that_refer_to_their_own_primary_key() {
                   FOREIGN KEY (scope_id, above) REFERENCES tree_rows) STRICT",
         }];
         const TABLES: &'static [Table] = &[table("tree_rows", TableScope::Either)];
+        const SOURCELESS: &'static [Sourceless] = &[numbers("tree_rows")];
         const SEARCH: &'static [arca::SearchIndex] = &[];
     }
     arca::statements! { Tree;
@@ -886,6 +899,7 @@ fn a_table_is_of_the_domain_with_the_longest_name_it_begins_with() {
         tables: &[table("note_deep_rows", TableScope::Either)],
         exports: &[],
         blobs: &[],
+        row_bytes: &[],
         search: &[],
         statements: &[],
         emits: &[],

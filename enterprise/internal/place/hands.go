@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
@@ -119,7 +118,7 @@ func (p *Pool) erases(ctx context.Context, of seat) error {
 	if is {
 		return errors.New("the home is open")
 	}
-	came, _, err := p.tells(ctx, of.home, of.node, asksForget, ask{}, func(after int64) (int64, error) { return p.Rows.Withdraw(of.home, of.node, after) })
+	came, _, err := p.tells(ctx, of.home, of.node, asksForget, ask{}, true, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Withdraw(of.home, of.node, heard) })
 	switch {
 	case err != nil:
 		return err
@@ -143,9 +142,6 @@ func (p *Pool) erases(ctx context.Context, of seat) error {
 // The row stays, as of a home that has closed: nothing that was said before is heeded
 // after, and no home is ever given the id of another.
 func (r *runs) erases(c store.Credential, public ed25519.PublicKey, shown [][]byte) reply {
-	if c.Epoch <= 0 || c.Epoch >= homesock.Greatest {
-		return reply{Is: failed, Why: "it is of an epoch that there is none of"}
-	}
 	wrong := func(err error) reply {
 		r.Log.Error("what a home of another node keeps here is not deleted", "home", c.Home, "node", c.By, "why", err)
 		return reply{Is: failed, Why: "what the home keeps there cannot be deleted"}
@@ -213,7 +209,7 @@ func (r *runs) counts(c store.Credential, err error, wrong func(error) reply) re
 	var last *store.Behind
 	switch {
 	case errors.As(err, &last):
-		return reply{Is: behind, Epoch: last.Epoch}
+		return reply{Is: behind, Term: last.Term, Epoch: last.Epoch}
 	case errors.As(err, new(*store.Elses)):
 		return r.isAnothers(c)
 	case errors.Is(err, store.ErrOwn):
@@ -252,8 +248,10 @@ func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home
 			return rows.Bind(home, self, to)
 		}
 		return err
-	case err != nil || was.By == to:
+	case err != nil:
 		return err
+	case was.By == to:
+		return rows.Rebind(home, self, to) // It may have no later epoch left.
 	}
 	err = withdraws(rows, locus, was)
 	if errors.Is(err, store.ErrOwn) {

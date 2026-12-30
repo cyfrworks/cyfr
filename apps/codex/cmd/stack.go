@@ -100,9 +100,17 @@ func neverBooted() bool {
 // container that mounts nothing and has no network, unless it is own, this
 // cyfr's release's, there is none, or there is no database
 // (errNothingToAsk). An own cyfrd that runs and does not answer has nothing
-// to say against its release either.
+// to say against its release either. No other folder's cyfrd is asked
+// (access.Engine.CheckOwner).
 func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
-	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+access.ProjectName("."), "--filter", "label=com.docker.compose.service="+access.CyfrService, "--filter", "label=com.docker.compose.oneoff=False", "--filter", "status=running")
+	e, err := openEngine(".")
+	if err == nil {
+		err = e.CheckOwner(ctx)
+	}
+	if err != nil {
+		return "", engineFailure(err)
+	}
+	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+e.Project(), "--filter", "label=com.docker.compose.service="+access.CyfrService, "--filter", "label=com.docker.compose.oneoff=False", "--filter", "status=running")
 	if err != nil {
 		return "", err
 	}
@@ -146,12 +154,14 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
-	c, barredBy, err := readStack(raw)
+	c, _, err := readStack(raw)
 	if err != nil {
 		return fmt.Errorf("%v, so cyfr %s cannot snapshot it; %s", err, u.command, u.unchanged(nothingWasChanged))
 	}
-	if barredBy != "" {
-		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in .env), so CYFR may hold the snapshot's data undeclared; run 'cyfr restore %s' again before cyfr %s; %s", barredBy, restoreBarrier, barredBy, u.command, u.unchanged(nothingWasChanged))
+	if barredBy, in := standingBar(".env"); barredBy != "" {
+		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in %s), so CYFR may hold the snapshot's data undeclared; run 'cyfr restore %s' again before cyfr %s; %s", barredBy, restoreBarrier, in, barredBy, u.command, u.unchanged(nothingWasChanged))
+	} else if in != "" {
+		return errUnreadBar
 	}
 	if f, err := os.Open(".env"); err != nil {
 		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; %s", u.command, err, u.unchanged(nothingWasChanged))
@@ -164,7 +174,7 @@ func (u *updater) readConfig() error {
 
 // readStack is the stack `docker compose config --format json` wrote as raw:
 // what a snapshot reads of it and a restore writes, and the snapshot whose
-// bar its CYFR's service takes from .env, "" for none.
+// bar its CYFR's service is given, "" for none.
 func readStack(raw string) (*stackConfig, string, error) {
 	var config composeConfig
 	if err := json.Unmarshal([]byte(raw), &config); err != nil {
