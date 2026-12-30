@@ -1067,6 +1067,48 @@ func eventually(t *testing.T, what string, is func() bool) {
 	}
 }
 
+// What is put down for a later removal is there to remove: starts against a
+// store that takes no folder, however many, put down nothing, and a refused
+// put's folder that would not go does, once, and goes with the person's next
+// start.
+func TestOnlyAFolderThatWasMadeIsLeftForTheNextStart(t *testing.T) {
+	role := &Owner{}
+	blocked := New(home.Kept{Root: t.TempDir()})
+	if err := os.WriteFile(filepath.Join(blocked.kept.Root, home.PacksDir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := digestOf("a")
+	for i := range 20 {
+		lifetime := fmt.Sprintf("lt_%d", i)
+		if held, err := blocked.Hold("ath_1", lifetime, d); held || err != nil {
+			t.Fatalf("a hold where no folder can be: held %t, %v", held, err)
+		}
+		if _, err := blocked.Put(role, "ath_1", lifetime, d, 0, false, nil); !errors.Is(err, ErrNoStore) {
+			t.Fatalf("a put where no folder can be: %v", err)
+		}
+	}
+	if len(blocked.left) != 0 || len(blocked.puts) != 0 {
+		t.Errorf("after 20 refused starts the store keeps %v to remove and %d puts", blocked.left, len(blocked.puts))
+	}
+
+	s := newStore(t)
+	if _, err := s.Put(role, "ath_1", "lt_1", d, 0, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.remove = func(string) error { return errors.New("the disk does not answer") }
+	s.End(role)
+	if got := entries(t, s.kept.PacksOf("ath_1")); len(got) != 1 || len(s.left["ath_1"]) != 1 {
+		t.Fatalf("the ended put's folder: %v there, %v to remove", got, s.left["ath_1"])
+	}
+	s.remove = removeTree
+	if _, err := s.Hold("ath_1", "lt_2", d); err != nil {
+		t.Fatal(err)
+	}
+	if got := entries(t, s.kept.PacksOf("ath_1")); len(got) != 0 || len(s.left) != 0 {
+		t.Errorf("after the next start: %v there, %v to remove", got, s.left)
+	}
+}
+
 // A generation the disk would not let go refuses that start, and goes with the
 // person's next: a put under way beside it stays.
 func TestAGenerationThatWouldNotGoGoesWithTheNextStart(t *testing.T) {

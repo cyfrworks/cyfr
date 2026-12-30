@@ -218,10 +218,13 @@ type putKey struct{ athanor, digest, lifetime string }
 // keeper's (Sweep). settled closes once it has left the register.
 type put struct {
 	// mu serializes its parts.
-	mu      sync.Mutex
-	key     putKey
-	owner   *Owner
-	dir     string
+	mu    sync.Mutex
+	key   putKey
+	owner *Owner
+	dir   string
+	// made says dir is there, the put's to remove: from its making (prepare)
+	// until it is its generation (place).
+	made    bool
 	next    uint64
 	pipe    *io.PipeWriter
 	result  chan error
@@ -739,7 +742,11 @@ func (s *Store) prepare(p *put) error {
 	if err := os.Chmod(person, 0o711); err != nil {
 		return err
 	}
-	return os.Mkdir(p.dir, 0o700)
+	if err := os.Mkdir(p.dir, 0o700); err != nil {
+		return err
+	}
+	p.made = true
+	return nil
 }
 
 // takes starts p's clocks, its folders made as err says, and answers why it
@@ -822,8 +829,16 @@ func (s *Store) settle(p *put, why error) {
 	}
 	_ = p.pipe.CloseWithError(why)
 	<-p.exited
-	_ = s.empty(p.key.athanor, p.dir)
+	s.unmake(p)
 	s.leave(p)
+}
+
+// unmake removes p's folder where it has one (made): its claimant's, once
+// nothing makes it or writes to it.
+func (s *Store) unmake(p *put) {
+	if p.made {
+		_ = s.empty(p.key.athanor, p.dir)
+	}
 }
 
 // commit claims p, makes its files read only, syncs, and renames its
@@ -852,8 +867,7 @@ func (s *Store) commit(p *put, d string) error {
 	if err == nil {
 		err = s.place(p, d)
 	}
-	// Renamed, nothing is left there to remove.
-	_ = s.empty(p.key.athanor, p.dir)
+	s.unmake(p)
 	return err
 }
 
@@ -875,6 +889,8 @@ func (s *Store) place(p *put, d string) error {
 	if err != nil && !errors.Is(err, fs.ErrExist) && !errors.Is(err, unix.ENOTEMPTY) {
 		return err
 	}
+	// Renamed, it is the generation's; beside another's it is still p's.
+	p.made = err != nil
 	s.holdLocked(athanor, p.key.lifetime, d)
 	return nil
 }
