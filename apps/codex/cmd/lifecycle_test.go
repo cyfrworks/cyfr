@@ -283,6 +283,7 @@ func TestImagesFromCompose(t *testing.T) {
 // it by a variable, only where the profile that starts them is.
 func TestTheStackPullsTheLocusImageOnce(t *testing.T) {
 	const image = "ghcr.io/cyfrworks/cyfr-locus:latest"
+	const unsetImage = "${CYFR_LOCUS_IMAGE:-cyfr-locus-unset.invalid/cyfr-locus}"
 	released := filepath.Join(t.TempDir(), "docker-compose.yml")
 	if err := os.WriteFile(released, repotest.Stack(t), 0o644); err != nil {
 		t.Fatal(err)
@@ -295,8 +296,8 @@ func TestTheStackPullsTheLocusImageOnce(t *testing.T) {
 	}{
 		{"a release's", released, image, nil, 1},
 		{"a release's, at a domain", released, image, []string{"domain"}, 1},
-		{"the repository's", checkout, "${CYFR_LOCUS_IMAGE:-" + image + "}", nil, 0},
-		{"the repository's with Locus", checkout, "${CYFR_LOCUS_IMAGE:-" + image + "}", []string{"locus"}, 1},
+		{"the repository's", checkout, unsetImage, nil, 0},
+		{"the repository's with Locus", checkout, unsetImage, []string{"locus"}, 1},
 	} {
 		images := imagesFromCompose(c.file, c.profiles)
 		n := 0

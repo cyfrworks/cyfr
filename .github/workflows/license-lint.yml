@@ -25,7 +25,9 @@ concurrency:
 
 jobs:
   spdx-headers:
-    runs-on: ubuntu-latest
+    # On arm64, since no processor matters to it: a machine of that kind is
+    # mostly free at once, and one of the others is waited for.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

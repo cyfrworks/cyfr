@@ -852,7 +852,7 @@ func TestAStartDuringTheRemovalOfWhatWasSharedHasItsOwn(t *testing.T) {
 	alone := p.request(t, "alone", p.two)
 	alone.Shared = false
 	p.handleSpawn(t, alone)
-	browser := p.opened(t, "alone")
+	other := p.opened(t, "alone")
 	a := p.open(t, "a", p.one)
 	a.do(t, "echo old > /tmp/note")
 
@@ -878,7 +878,7 @@ func TestAStartDuringTheRemovalOfWhatWasSharedHasItsOwn(t *testing.T) {
 		t.Errorf("once the old one's is removed the new session has %q", got)
 	}
 	b.end(t)
-	browser.end(t)
+	other.end(t)
 	p.nothingLeft(t)
 }
 
@@ -890,7 +890,7 @@ func TestSessionsThatStartAndEndAtTheSameMoment(t *testing.T) {
 	alone := p.request(t, "alone", p.two)
 	alone.Shared = false
 	p.handleSpawn(t, alone)
-	browser := p.opened(t, "alone")
+	other := p.opened(t, "alone")
 	// Every relay is read to its end as it comes.
 	go func() {
 		for {
@@ -945,8 +945,8 @@ for i in $(seq 200); do test "$(%[2]s read 127.0.0.1:%[3]d)" = %[1]s && exit 0; 
 			}
 		}
 	}
-	p.release(t, browser.id)
-	browser.ended(t)
+	p.release(t, other.id)
+	other.ended(t)
 	p.nothingLeft(t)
 }
 
