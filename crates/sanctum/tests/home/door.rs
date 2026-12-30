@@ -959,7 +959,10 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     // It is said to be over, and there is nothing left to erase.
     let shown = door(&home, &admin, "people").await;
     let his = his(&shown).unwrap();
-    assert_eq!((&his["state"], &his["bytes"]), (&json!("erased"), &json!(0)));
+    assert_eq!(
+        (&his["state"], &his["bytes"]),
+        (&json!("erased"), &json!(0))
+    );
     let card = asked(erase(raw(named())).await);
     answer(home.signs(&admin, &alice(), card).await);
     let nobody = at(Class::NotFound, "person_not_found", Stage::Handler);
