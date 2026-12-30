@@ -456,6 +456,53 @@ func TestAnAdmittedJustBeforeTheEndIsNotLive(t *testing.T) {
 	close(hold)
 }
 
+// What the guard says by itself of one space ends no other's admit: a route is
+// live with such a word unread behind its admitted, and is withdrawn over the
+// same connection. The guard's close is seen behind the word all the same.
+func TestARouteIsLiveWithAnotherSpacesWordUnread(t *testing.T) {
+	v := loadVectors(t)
+	g := startScripted(t, "net:[7]")
+	told := make(chan struct{}, 1)
+	c := NewClient(g.path, "net:[7]", nil, func(string, protocol.RefusedHost) { told <- struct{}{} })
+	read := make(chan struct{})
+	c.answered = func() { <-read }
+	netns, udp, tcp := descriptors(t)
+	const other = "ffeeddccbbaa99887766554433221100"
+	var r Route
+	done := make(chan error, 1)
+	go func() { var err error; r, err = c.Admit(other, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
+	conn := g.accept(t)
+	request(t, conn)
+	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: other})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	say := func() {
+		t.Helper()
+		if _, err := conn.Write(v.Unreached); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say()
+	if !c.Live(r) {
+		t.Fatal("a route is not live because the guard said something of another space")
+	}
+	read <- struct{}{}
+	<-told
+	go func() { done <- c.Clear(other, r) }()
+	request(t, conn)
+	answer(t, conn, Message{Type: TypeCleared, SpawnID: other})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	say()
+	conn.Close()
+	if c.Live(r) {
+		t.Fatal("a route is live though the guard closed its connection behind a word unread")
+	}
+	close(read)
+}
+
 // settled waits until c holds no connection: the one it held has ended and
 // its end has been handled.
 func settled(t *testing.T, c *Client) {

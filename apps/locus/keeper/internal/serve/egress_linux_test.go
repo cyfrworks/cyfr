@@ -630,7 +630,7 @@ func TestAReleaseJustBeforeTheGuardsEndIsKilledByIt(t *testing.T) {
 }
 
 // An admitted whose connection is no longer live at the release refuses the
-// spawn: its command never runs.
+// spawn: its command never runs, and the guard is asked to withdraw its route.
 func TestAnAdmittedOfAConnectionNotLiveRefusesTheSpawn(t *testing.T) {
 	k := routedKeeper(t)
 	marker := filepath.Join(filepath.Dir(k.homes), "ran")
@@ -638,7 +638,9 @@ func TestAnAdmittedOfAConnectionNotLiveRefusesTheSpawn(t *testing.T) {
 	k.guard.dead = true
 	k.guard.mu.Unlock()
 	k.handleSpawn(t, spawnRequest(t, k.attach, "d", `touch `+marker, map[string]string{}, false, 64<<20))
-	k.expect(t, protocol.NewReleased(k.refusedMade(t, "d", protocol.CodeGuardUnavailable)))
+	spawnID := k.refusedMade(t, "d", protocol.CodeGuardUnavailable)
+	k.expect(t, protocol.NewReleased(spawnID))
+	k.guard.waitOps(t, spawnID, guard.TypeAdmit, guard.TypeClear)
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the command of a route not live ran: %v", err)
 	}

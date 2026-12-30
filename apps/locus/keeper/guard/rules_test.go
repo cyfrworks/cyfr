@@ -317,16 +317,20 @@ func aRoute(reach string) *route {
 // a route of the island's reach passes the public Internet, one of reach
 // hosts nothing public, its hosts' public IPv4 addresses sent to its listener
 // at port 443, each once, and none that every space is refused, that is
-// private or that is a private host's (the chain judges those), a role's its port
-// forwarded in, and a private role every private address but the route range
-// and what every space is refused, cyfr's addresses among it.
+// private or that is a private host's (the chain judges those), and no private
+// host's port 53, a role's its port forwarded in, and a private role every
+// private address but the route range and what every space is refused, cyfr's
+// addresses among it.
 func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 	st := static{rng: "10.213.0.0/16", targets: []string{"10.9.8.0/24", "fd12:3456::/64", "172.18.0.9"}}
 	head := "*filter\n:CYFR_GUARD_R3 - [0:0]\n:CYFR_GUARD_P3 - [0:0]\n" +
 		"-A CYFR_GUARD_P3 -m connmark --mark 0 -j CONNMARK --set-mark 7\n-A CYFR_GUARD_P3 -j ACCEPT\n" +
 		"-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"
 	other := "-A CYFR_GUARD_R3 -o sp+ -j REJECT --reject-with icmp-admin-prohibited\n"
-	held := "-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n-A CYFR_GUARD_R3 -d 10.9.8.0/24 -j CYFR_GUARD_P3\n" +
+	refuse := "-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n"
+	noDNS := "-A CYFR_GUARD_R3 -p udp --dport 53 -j REJECT --reject-with icmp-admin-prohibited\n" +
+		"-A CYFR_GUARD_R3 -p tcp --dport 53 -j REJECT --reject-with tcp-reset\n"
+	private := "-A CYFR_GUARD_R3 -d 10.9.8.0/24 -j CYFR_GUARD_P3\n" +
 		"-A CYFR_GUARD_R3 -d 172.18.0.9 -j CYFR_GUARD_P3\n-A CYFR_GUARD_R3 -j CYFR_GUARD_PRIVATE\n"
 	jumps := "-A CYFR_GUARD_ROUTES -i sp3 -j CYFR_GUARD_R3\n" +
 		"-A CYFR_GUARD_REPLIES -o sp3 -m connmark --mark 7 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT\n"
@@ -350,19 +354,19 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 	unsent := ":CYFR_GUARD_T3 - [0:0]\n"
 	role := aRoute(ReachRole)
 	role.port = 4101
-	private := aRoute(ReachRole)
-	private.port, private.private = 4101, true
+	privateRole := aRoute(ReachRole)
+	privateRole.port, privateRole.private = 4101, true
 	for _, c := range []struct {
 		name string
 		r    *route
 		st   static
 		want string
 	}{
-		{"island", aRoute(ReachIsland), st, head + other + held + "-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + "COMMIT\n"},
-		{"hosts", hosts, st, head + other + held +
+		{"island", aRoute(ReachIsland), st, head + other + refuse + private + "-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + "COMMIT\n"},
+		{"hosts", hosts, st, head + other + refuse + noDNS + private +
 			"-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n" + jumps + taken + "COMMIT\n" + sent(sending)},
-		{"role", role, st, head + roleReply + other + held + "-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + roleIn + "COMMIT\n" + forward},
-		{"private role", private, st, head + roleReply + other +
+		{"role", role, st, head + roleReply + other + refuse + private + "-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + roleIn + "COMMIT\n" + forward},
+		{"private role", privateRole, st, head + roleReply + other +
 			"-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n-A CYFR_GUARD_R3 -d 10.213.0.0/16 -j REJECT --reject-with icmp-admin-prohibited\n" +
 			"-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + roleIn + "COMMIT\n" + forward},
 	} {
@@ -393,10 +397,10 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 	// What a machine's route passed unread, under a reach of island, is reset.
 	unread := "-A CYFR_GUARD_R3 -p tcp -m conntrack --ctstate ESTABLISHED -j REJECT --reject-with tcp-reset\n"
 	last := "-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n"
-	if got, want := routeRules(&machineHosts, st), head+other+held+unread+last+jumps+taken+"COMMIT\n"+sources+sent(sending); got != want {
+	if got, want := routeRules(&machineHosts, st), head+other+refuse+noDNS+private+unread+last+jumps+taken+"COMMIT\n"+sources+sent(sending); got != want {
 		t.Errorf("a machine's hosts route is not a space's, its unread connections' reset and its sources' line:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := changeRules(&machineHosts, st), "*nat\n"+sending+"COMMIT\n*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+held+unread+last+"COMMIT\n"; got != want {
+	if got, want := changeRules(&machineHosts, st), "*nat\n"+sending+"COMMIT\n*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+refuse+noDNS+private+unread+last+"COMMIT\n"; got != want {
 		t.Errorf("a change to hosts:\n%s\nwant:\n%s", got, want)
 	}
 }
