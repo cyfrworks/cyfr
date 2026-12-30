@@ -584,24 +584,30 @@ async fn a_loss_is_told_in_a_chat_that_follows_no_thread() {
 }
 
 /// Somebody may write before they send their code, and is answered. What the
-/// platform says became of that answer holds up no code, before it or with it.
+/// platform says became of that answer holds up no code that comes with it. By
+/// itself, that it was lost is to be said again for as long as the channel
+/// waits, and that it arrived is not.
 #[tokio::test]
-async fn a_report_of_what_arrived_holds_up_no_code() {
-    for at_once in [true, false] {
-        let mut chats = Chats::posted(|custody| custody).await;
-        let (channel, code) = chats.pairs().await;
-        assert_eq!(chats.posts(channel, "77 m1 Hello?").await.status, 200);
-        assert_eq!(chats.hears().await.1, NOT_PAIRED);
-        let code = format!("77 m2 {code}");
-        let posts = if at_once {
-            vec![format!("there sent-1\n{code}")]
-        } else {
-            vec!["there sent-1".to_owned(), code]
-        };
-        for post in posts {
-            assert_eq!(chats.posts(channel, &post).await.status, 200, "{post}");
+async fn a_report_holds_up_no_code() {
+    for (report, status) in [("there sent-1", 200), ("lost sent-1", 503), ("sent-1", 503)] {
+        for at_once in [true, false] {
+            let mut chats = Chats::posted(|custody| custody).await;
+            let (channel, code) = chats.pairs().await;
+            assert_eq!(chats.posts(channel, "77 m1 Hello?").await.status, 200);
+            assert_eq!(chats.hears().await.1, NOT_PAIRED);
+            let code = format!("77 m2 {code}");
+            if at_once {
+                // The report is of a message that no chat was told anything by.
+                chats.reports(channel, &format!("{report}\n{code}")).await;
+            } else {
+                let reply = chats.posts(channel, report).await;
+                assert_eq!(reply.status, status, "{report}");
+                assert_eq!(chats.posts(channel, &code).await.status, 200);
+            }
+            assert_eq!(chats.hears().await.1, paired_on("WhatsApp"), "{report}");
+            chats.reports(channel, report).await;
+            chats.hears_nothing().await;
         }
-        assert_eq!(chats.hears().await.1, paired_on("WhatsApp"));
     }
 }
 

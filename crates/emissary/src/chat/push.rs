@@ -178,6 +178,8 @@ impl Gateway {
         let bot = bot.ok_or(LATER)?;
         // What this bridge does not know is none the better for coming again.
         let pushed = bridge.parse_push(&RawPush { body }).unwrap_or_default();
+        let channels = sanctum.channels();
+        let mut losses = Vec::new();
         for each in pushed {
             let (message, word) = match each {
                 Pushed::Said(message) => {
@@ -189,12 +191,16 @@ impl Gateway {
                 Pushed::Refused(message) => (message, Word::Refused),
                 Pushed::Arrived(message) => (message, Word::Arrived),
             };
-            let channels = sanctum.channels();
-            let takes = channels.takes_more_than_a_code(&posted).await;
-            if word == Word::Arrived && takes.is_err() {
-                // There is nothing to do about it, and it holds up no code.
-                continue;
+            match channels.takes_more_than_a_code(&posted).await {
+                Ok(()) => self.hears(&bot, &message, word).await?,
+                // There is nothing to do about one that arrived.
+                Err(_) if word == Word::Arrived => {}
+                // It may be followed by the very code the channel waits for.
+                Err(_) => losses.push((message, word)),
             }
+        }
+        for (message, word) in losses {
+            let takes = channels.takes_more_than_a_code(&posted).await;
             takes.map_err(|why| refused(&why))?;
             self.hears(&bot, &message, word).await?;
         }
