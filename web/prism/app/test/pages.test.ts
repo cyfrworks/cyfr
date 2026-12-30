@@ -12,7 +12,7 @@ import { automation } from "../src/automation.ts";
 import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
-import { el } from "../src/dom.ts";
+import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import type { Ground } from "../src/parts.ts";
@@ -156,6 +156,24 @@ test("what is remembered is read a page at a time, found by what it is about, an
   assert.deepEqual([kernel.asked("memory.recall"), memory.classed("row").map((row) => row.tagged("strong")[0]?.textContent)], [[{ about: "the blog" }], ["About the blog"]]);
   await twice(memory, "Forget this");
   assert.deepEqual(kernel.asked("memory.forget"), [{ memory: "m1" }]);
+});
+
+test("what asks for a second press waits for it however long that takes, and no longer than its person stays with it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  page();
+  let done = 0;
+  const made = sure("Remove", () => void done++) as unknown as Page;
+  made.click();
+  t.mock.timers.tick(3_600_000);
+  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+
+  made.click();
+  made.dispatch("blur");
+  assert.equal(made.textContent, "Remove");
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
 });
 
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
