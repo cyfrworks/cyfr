@@ -938,6 +938,52 @@ async fn an_account_that_was_renamed_meanwhile_keeps_its_name() {
     }
 }
 
+/// An account that is connected again is used first by the rule of any other
+/// credential that takes the place of one: it stays so where it goes as it
+/// did, and is so no more where it goes elsewhere in a request, where another
+/// may be first already. Its card says so, and the choice is held to it once
+/// its person is back.
+#[tokio::test]
+async fn an_account_connected_again_is_used_first_only_where_it_was() {
+    let home = home();
+    let me = home.connected(None).await;
+    let mut second = an_account_called(SECOND, "Second");
+    second["placement"] = json!("?token={}");
+    let state = home.sent(&me, second.clone()).await;
+    home.tells(tokens("tokens of the second", None, None));
+    home.back(&me, &state).await.unwrap();
+    for entry in [ACCOUNT, SECOND] {
+        let first = json!({ "entry": entry, "default": true });
+        answer(home.update(&me, first).await);
+    }
+    let first = async || {
+        let is_first = async |entry| home.whole(&me, entry).await["default"].take();
+        [is_first(ACCOUNT).await, is_first(SECOND).await]
+    };
+    assert_eq!(first().await, [json!(true), json!(true)]);
+
+    let says = async |args: &Value| {
+        let card = asked(home.authorize(&me, raw(args.clone())).await);
+        let facts = home.card(&me, card).await.facts;
+        facts.into_iter().any(|it| it.label == "Used first")
+    };
+    second["revision"] = json!(2);
+    assert!(!says(&second).await);
+    let state = home.sent(&me, second.clone()).await;
+    home.tells(tokens("tokens of the second, again", None, None));
+    home.back(&me, &state).await.unwrap();
+    assert_eq!(first().await, [json!(true), json!(true)]);
+
+    // The first one is used first of those that go in this place.
+    second["revision"] = json!(3);
+    second["placement"] = json!("authorization: Bearer {}");
+    assert!(says(&second).await);
+    let state = home.sent(&me, second).await;
+    home.tells(tokens("tokens of the second, elsewhere", None, None));
+    home.back(&me, &state).await.unwrap();
+    assert_eq!(first().await, [json!(true), json!(false)]);
+}
+
 /// Whoever puts another client in the place of one is told how many accounts
 /// have to be connected again: those of its ID at its token address, whoever's
 /// they are. Another secret of the same client cuts nobody off.
