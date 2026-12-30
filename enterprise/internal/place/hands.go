@@ -124,7 +124,7 @@ func (p *Pool) handed(ctx context.Context) (map[seat]string, error) {
 		if !known {
 			var failed error
 			if owner, failed = p.Owner(ctx, one.Home); failed != nil {
-				err = failed
+				owner, err = "", failed // Whatever it says beside that.
 			}
 			whose[one.Home] = owner
 		}
