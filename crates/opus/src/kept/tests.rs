@@ -1009,6 +1009,10 @@ impl RunReaders for Unsure {
     fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
         Err(StoreError::Timeout.into())
     }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// What could not be done of a run by a clock that was ahead is done no sooner
