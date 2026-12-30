@@ -358,6 +358,39 @@ func TestARestoreIsSaidAndHoldsWhomTheNodeTrusts(t *testing.T) {
 	}
 }
 
+// undeclared has `node unbar` not declare the restore of a home, or of every home where none is
+// named: since it is another node's by its claim, which is said, or since its files are lost.
+func undeclared(t *testing.T, root, home string, others bool) {
+	t.Helper()
+	args := []string{"node", "unbar"}
+	if home != "" {
+		args = append(args, home)
+	}
+	out, said, exit := types(t, root, args...)
+	if others && (exit != operator.Done || out != "CYFR_RESTORE_DECLARED=0\n" || !strings.Contains(said, "no restore of it is declared: the home's claim names the node")) || !others && exit == operator.Done {
+		t.Errorf("it ended with %d, printed %q, and said %s", exit, out, said)
+	}
+}
+
+// askedBy is the transfer of the home by which the node that has it by its claim is asked whether
+// it does.
+func askedBy(t *testing.T, root, home string) (id string) {
+	t.Helper()
+	eventually(t, "the other node is asked", func() bool {
+		var all []struct{ ID, Home, State string }
+		if err := json.Unmarshal([]byte(does(t, root, "transfer", "list", "--json")), &all); err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range all {
+			if one.Home == home && one.State == "claimed" {
+				id = one.ID
+			}
+		}
+		return id != ""
+	})
+	return id
+}
+
 // The machine had a home that another node stands by for, and the home's files are lost. Its
 // restore is not to be declared, and it is not removed while that node stands by: that ends
 // while the restore is under way, whoever has the home by then, and the restore ends after it.
@@ -391,9 +424,7 @@ func TestALostHomeThatANodeStandsByForHoldsUpNoRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			a = must(t, first, args...)
-			if _, _, exit := types(t, first, "node", "unbar", home); exit == operator.Done {
-				t.Error("the restore of a home that is lost is declared")
-			}
+			undeclared(t, first, home, taken)
 			refuses(t, first, "standby clear", "home", "remove", home, "--yes")
 			refuses(t, first, "a restore was under way", "standby", "set", home, "--to", to)
 			does(t, first, "standby", "clear", home)
@@ -474,15 +505,20 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			a = must(t, first, args...)
-			if _, _, exit := types(t, first, "node", "unbar", home); exit == operator.Done {
-				t.Error("the restore of a home that is lost is declared")
-			}
+			undeclared(t, first, home, one.handed)
 			if one.out {
 				does(t, first, "node", "untrust", to)
 			}
 			if one.handed {
 				refuses(t, first, "No restore waits for it any more", "transfer", "abandon", id)
-				refuses(t, first, "handed to the other node", "transfer", "abandon", id)
+				id := askedBy(t, first, home)
+				if one.out {
+					// Whether that node has it is never heard, so it is its operator's to end.
+					does(t, first, "transfer", "abandon", id)
+					does(t, first, "home", "remove", home, "--yes")
+				} else {
+					refuses(t, first, "handed to the other node", "transfer", "abandon", id)
+				}
 			} else {
 				does(t, first, "transfer", "abandon", id)
 				if row := stateOf(t, first, home); row != "barred" {
@@ -494,8 +530,8 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 			// whom the operator has taken out.
 			if !one.out || one.handed {
 				_, said, exit := types(t, first, "node", "unbar")
-				if one.out && (exit != operator.NotDone || !strings.Contains(said, "no home is held")) || !one.out && exit != operator.Done ||
-					strings.Contains(said, "not declared: "+home) != one.handed || strings.Contains(said, "trusted again") == one.out {
+				if exit != operator.Done ||
+					strings.Contains(said, "not declared: "+home) != (one.handed && !one.out) || strings.Contains(said, "trusted again") == one.out {
 					t.Errorf("it ended with %d, and said %s", exit, said)
 				}
 			}
@@ -507,10 +543,7 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 			a.ends(a.terminate)
 			a = must(t, first, args...)
 			if one.handed {
-				comes(t, first, id, "done")
-				if is := stateOf(t, first, home); is != "" {
-					t.Errorf("it is %s here still", is)
-				}
+				eventually(t, "nothing of it is here", func() bool { return stateOf(t, first, home) == "" })
 				if _, err := os.Lstat(kept); err != nil {
 					t.Errorf("what the node that has it keeps here: %v", err)
 				}
@@ -592,18 +625,20 @@ func TestAHomeThatLeftSinceTheBackupIsLetGoOfByTheUsualSteps(t *testing.T) {
 			if out {
 				does(t, first, "node", "untrust", to)
 			}
-			if printed := does(t, first, "node", "unbar"); !strings.HasSuffix(printed, "CYFR_RESTORE_DECLARED=1\n") {
-				t.Errorf("it printed %q", printed)
-			}
+			undeclared(t, first, "", true)
 			if _, status := a.ask("home.example"); status == http.StatusOK {
 				t.Error("it opens where it was")
 			}
 			a.ends(a.terminate)
 			a = must(t, first, args...)
-			comes(t, first, id, "done")
-			if is := stateOf(t, first, home); is != "" {
-				t.Errorf("it is %s here still", is)
+			if out {
+				// It waits for the word of a node that is not heard, and its operator ends that.
+				if out := does(t, first, "transfer", "abandon", askedBy(t, first, home)); !strings.Contains(out, "is not this node's by its claim") {
+					t.Errorf("it printed %q", out)
+				}
+				does(t, first, "home", "remove", home, "--yes")
 			}
+			eventually(t, "nothing of it is here", func() bool { return stateOf(t, first, home) == "" })
 			creates(t, first, "home.example")
 			if !out {
 				does(t, first, "node", "untrust", to)
@@ -736,6 +771,51 @@ func TestAHomeIsHadBackFromAMachineThatLostIt(t *testing.T) {
 			b.ends(b.terminate)
 		})
 	}
+}
+
+// A machine took a home over from another that was down, and is put back to before it stood by for
+// it: nothing of the home is there. It says so, and the first, which was never put back and has all
+// that opens the home, has it back by its operator's word.
+func TestAHomeIsHadBackFromAMachineThatTookItOverAndLostIt(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	does(t, first, "home", "replicate", home)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	b.ends(b.terminate)
+	puts := copied(t, second)
+	b = must(t, second, others...)
+	does(t, first, "standby", "set", home, "--to", to)
+	current(t, first, second)
+	a.ends(a.terminate)
+	takesOver(t, second, home, time.Now())
+	b.ends(b.terminate)
+	puts()
+	b = must(t, second, others...)
+	does(t, second, "node", "unbar")
+	b.ends(b.terminate)
+	b = must(t, second, others...)
+	a = must(t, first, args...)
+	id := askedBy(t, first, home)
+	eventually(t, "it says what to do", func() bool { _, why := state(t, first, id); return strings.Contains(why, "transfer abandon "+id) })
+	if out := does(t, first, "transfer", "abandon", id); !strings.Contains(out, "stays here") {
+		t.Errorf("it printed %q", out)
+	}
+	if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("it answers %d as %+v where it is", status, is)
+	}
+	if claim := claimOf(t, bucket, home); claim == nil || claim.Owner == to || claim.OfferedTo != "" {
+		t.Errorf("its claim is %+v", claim)
+	}
+	if _, status := b.ask("home.example"); status == http.StatusOK {
+		t.Error("it is open there too")
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
 }
 
 // As the backup was made a node stood by for a home, or was about to be handed one. The operator

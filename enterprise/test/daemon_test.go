@@ -715,8 +715,8 @@ func TestAHomeWhoseFilesWerePutBackIsHeldToItsWitness(t *testing.T) {
 	if _, err := n.Bar(t.Context(), home.ID); err != nil {
 		t.Fatal(err)
 	}
-	if declared, _, err := n.Unbar(t.Context(), home.ID); err != nil || len(declared) != 1 {
-		t.Fatalf("%v, %v", declared, err)
+	if is, err := n.Unbar(t.Context(), home.ID); err != nil || len(is.Declared) != 1 {
+		t.Fatalf("%v, %v", is.Declared, err)
 	}
 	if err := n.Open(t.Context(), home.ID); err != nil {
 		t.Fatal(err)

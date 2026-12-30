@@ -354,6 +354,20 @@ func (n *Node) Rests(ctx context.Context, id string, do func(context.Context) er
 	return n.held(ctx, id, []store.State{store.Closed, store.Barred}, func(ctx context.Context, _ *Home) error { return do(ctx) })
 }
 
+// Renews has nothing be left of the files that were put back of a home which comes to this node
+// again, where a restore of them was declared: what object storage has is not put over those.
+func (n *Node) Renews(ctx context.Context, id string) error {
+	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
+		home.mu.Lock()
+		declared := home.declared
+		home.mu.Unlock()
+		if !declared {
+			return nil
+		}
+		return n.Machine.Empties(home.told())
+	})
+}
+
 // Arrive opens a home that came to this node, for the first time here, and
 // answers once it is open: only then does its name lead to it. One that was open
 // here since it came is as it is.

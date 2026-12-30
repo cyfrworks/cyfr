@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -300,6 +301,12 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 		if leased > 0 {
 			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
 		}
+		if home.isHeld() {
+			// What it has elsewhere is deleted only if it is this node's.
+			if _, _, err := home.asked(ctx); err != nil {
+				return err
+			}
+		}
 		if err := home.move(Deleted, func(store.State) error { return n.Rows.Delete(id) }); err != nil {
 			return err
 		}
@@ -377,6 +384,22 @@ func (n *Node) Bar(ctx context.Context, ids ...string) (held []string, err error
 // Declared is a home whose restore was declared, and the restore's id.
 type Declared struct{ Home, Restore string }
 
+// Unbarred is what came of the homes that were to be declared.
+type Unbarred struct {
+	Declared []Declared
+	// Skipped are the ids of the homes that were not held, where all were asked for.
+	Skipped []string
+	// Elsewhere are those that are another node's by their claims, or nobody's. No restore of
+	// them is declared, and none waits for them: they open here for nobody.
+	Elsewhere []Another
+	// Unasked is whether nobody could be asked for a claim, since this node has no object
+	// storage.
+	Unasked bool
+}
+
+// Another is a home that is not this node's by its claim, and what that says.
+type Another struct{ Home, Why string }
+
 // ErrNoneHeld is of a restore that no home waits for.
 var ErrNoneHeld = errors.New("no home is held for a restore, and none was declared")
 
@@ -384,24 +407,27 @@ var ErrNoneHeld = errors.New("no home is held for a restore, and none was declar
 // opened again; and of each that is held and on its way to another node, which is on it
 // still, and opens here by its restore if it stays. Without an id it is every one there is,
 // and where there are homes and none is held that is an error: whoever restored them would
-// take it that all is declared. Those that were declared before one failed are answered too,
-// and with every one there is also skipped: the ids of the homes that were not held.
-func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, skipped []string, err error) {
+// take it that all is declared. What was done before one failed is answered too.
+//
+// The home's claim is asked for first, whatever is written down of the home here: it may have
+// been put in the object storage since, and be open on another node. Where that does not answer
+// the home stays as it is.
+func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error) {
 	all, err := n.chosen(ids, store.Removed)
 	if err != nil {
-		return nil, nil, err
+		return is, err
 	}
 	if len(ids) == 0 {
 		there := len(all)
 		all = slices.DeleteFunc(all, func(home *Home) bool {
 			held := home.listed().State == store.Barred || home.isHeld()
 			if !held {
-				skipped = append(skipped, home.row.ID)
+				is.Skipped = append(is.Skipped, home.row.ID)
 			}
 			return !held
 		})
 		if there > 0 && len(all) == 0 {
-			return nil, skipped, ErrNoneHeld
+			return is, ErrNoneHeld
 		}
 	}
 	for _, home := range all {
@@ -410,6 +436,18 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 			from = append(from, store.Moving)
 		}
 		err := home.put(ctx, from, func(ctx context.Context) error {
+			whose, unasked, err := home.asked(ctx)
+			if err != nil {
+				return err
+			}
+			is.Unasked = is.Unasked || unasked
+			if whose.What == restored.Elsewhere {
+				if err := home.letsGo(); err != nil {
+					return err
+				}
+				is.Elsewhere = append(is.Elsewhere, Another{home.row.ID, whose.Why})
+				return nil
+			}
 			restore, err := n.Machine.Declare(ctx, home.told())
 			if err != nil {
 				return err
@@ -417,14 +455,43 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 			if err := home.declare(); err != nil {
 				return err
 			}
-			declared = append(declared, Declared{home.row.ID, restore})
+			is.Declared = append(is.Declared, Declared{home.row.ID, restore})
 			return nil
 		})
 		if err != nil {
-			return declared, skipped, fmt.Errorf("%s: %w", home.row.ID, err)
+			return is, fmt.Errorf("%s: %w", home.row.ID, err)
 		}
 	}
-	return declared, skipped, nil
+	return is, nil
+}
+
+// asked is what a home that was put back is by its claim, and has it be known as one that is
+// kept in object storage where it has one. Whoever does something by the home's row asks that
+// first, and has the home aside.
+func (h *Home) asked(ctx context.Context) (is restored.Is, unasked bool, err error) {
+	if is, unasked, err = h.node.Machine.Whose(ctx, h.told()); err != nil {
+		return is, unasked, fmt.Errorf("whose the home is by now is not known, and it is held as before: %w", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if is.Claimed && !h.replicated {
+		if err := h.node.Rows.Replicate(h.row.ID, true); err != nil {
+			return is, unasked, err
+		}
+		h.replicated = true
+	}
+	return is, unasked, nil
+}
+
+// letsGo has no restore wait for the home any more.
+func (h *Home) letsGo() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.node.Rows.LetsGo(h.row.ID); err != nil {
+		return err
+	}
+	h.held = false
+	return nil
 }
 
 func (h *Home) isHeld() bool {

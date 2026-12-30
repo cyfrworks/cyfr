@@ -47,6 +47,10 @@ type node struct {
 	is *Status
 	// held are the other nodes that are held for a restore.
 	held []string
+	// elsewhere are the homes that are other nodes' by their claims, and unasked is whether
+	// there is nobody to ask.
+	elsewhere []homes.Another
+	unasked   bool
 }
 
 var errDamaged = errors.New("its files are damaged\nand it cannot be opened")
@@ -124,12 +128,13 @@ func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
 	return held, n.do("bar", strings.Join(ids, " "))
 }
 
-func (n *node) Unbar(_ context.Context, ids ...string) ([]homes.Declared, []string, error) {
-	declared := []homes.Declared{{Home: one, Restore: "rst_one"}}
+func (n *node) Unbar(_ context.Context, ids ...string) (homes.Unbarred, error) {
+	is := homes.Unbarred{Declared: []homes.Declared{{Home: one, Restore: "rst_one"}}, Elsewhere: n.elsewhere, Unasked: n.unasked}
 	if len(ids) == 0 {
-		return declared, []string{two}, nil
+		is.Skipped = []string{two}
+		return is, nil
 	}
-	return declared, nil, n.do("unbar", strings.Join(ids, " "))
+	return is, n.do("unbar", strings.Join(ids, " "))
 }
 
 // Trusts has the one that is held be trusted again.

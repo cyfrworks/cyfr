@@ -215,7 +215,7 @@ func (s *Store) runs(at string, said []string, left, isNew bool) error {
 	var found *Found
 	err := s.writes(func(tx *sql.Tx) error {
 		if !left && !isNew {
-			if _, err := tx.Exec(held + ";\n" + nobodys + ";\n" + olds); err != nil {
+			if _, err := tx.Exec(held + ";\n" + nobodys + ";\n" + olds + ";\nUPDATE run SET misses = 1"); err != nil {
 				return err
 			}
 			found = new(Found)
@@ -286,6 +286,18 @@ func (s *Store) Trusts() (nodes []string, err error) {
 
 // ErrHolds is of a restore that homes wait for yet.
 var ErrHolds = errors.New("homes are held for a restore yet, and no other node is trusted before `cyfr-hostd node unbar` has declared each, or `cyfr-hostd home remove` taken it away")
+
+// Misses is whether this node may have homes by their claims of which nothing is here, since
+// hostd.db was put back, and nobody was told of those yet. Missed is that they were.
+func (s *Store) Misses() (is bool, err error) {
+	return is, s.db.QueryRow("SELECT misses FROM run").Scan(&is)
+}
+
+func (s *Store) Missed() error { return s.one("run", "UPDATE run SET misses = 0") }
+
+// LetsGo writes down of a home that no restore waits for it, though none is declared: it is not
+// this node's by its claim. It stays barred, or on its way.
+func (s *Store) LetsGo(id string) error { return s.change(id, "held = 0") }
 
 // Declared writes down that the restore of a home is declared that was barred, or that is
 // held and on its way: it is closed, if it was barred, and its next opening here runs the

@@ -4,6 +4,7 @@
 package standby
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -53,7 +54,7 @@ func (s *side) backup() (back func()) {
 		as(kept, s.root)
 		s.rests = true
 		s.starts()
-		if _, _, err := s.Unbar(s.Context()); err != nil && !errors.Is(err, homes.ErrNoneHeld) {
+		if _, err := s.Unbar(s.Context()); err != nil && !errors.Is(err, homes.ErrNoneHeld) {
 			s.Error(err)
 		}
 		if _, err := s.rows.Trusts(); err != nil {
@@ -61,6 +62,17 @@ func (s *side) backup() (back func()) {
 		}
 		s.again()
 	}
+}
+
+// claims has something be done before a home is claimed.
+type claims struct {
+	Homes
+	before func()
+}
+
+func (c claims) Claim(ctx context.Context, id, version string) error {
+	c.before()
+	return c.Homes.Claim(ctx, id, version)
 }
 
 // over waits until the standby of the home is over on the node, and so.
@@ -266,6 +278,8 @@ func TestLine10TheNodeThatStandsByGoesOn(t *testing.T) {
 // This node had taken the home over since. Its claim says so, and nothing that is here: its
 // operator does. The home opens here again by that, or is not stood by for any more.
 func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
+	// It is this node's on the disk before it opens, as any that is taken over: nobody else's word
+	// of it counts here from then on.
 	t.Parallel()
 	for name, opens := range map[string]bool{"it is taken over again": true, "it is cleared": false} {
 		t.Run(name, func(t *testing.T) {
@@ -285,8 +299,15 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 				t.Errorf("it opens by the claim alone: %v", err)
 			}
 			if opens {
+				var as store.StandbyState
+				b.wraps = func(is Homes) Homes { return claims{is, func() { as = b.stand(home).State }} }
+				b.again()
+				b.says(home, "standby takeover "+home)
 				if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 					t.Fatal(err)
+				}
+				if as != store.StandbyTaking {
+					t.Errorf("it is claimed while it is %s", as)
 				}
 				b.over(home, store.StandbyTaken, "took the home over")
 				if is := b.is(); is.Home != home || is.Generation <= was.Generation || is.Teller.Keyring != was.Teller.Keyring {

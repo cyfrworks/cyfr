@@ -34,6 +34,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -441,7 +442,7 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 			return err
 		}
 		next.State = store.StandbyTaken
-		if err := e.ends(t, next, "the node took the home over: `cyfr-hostd home remove` takes away what is here of it"); err != nil {
+		if err := e.ends(t, next, "the node took the home over. "+restored.Removes); err != nil {
 			return err
 		}
 		e.Log.Warn("a home was taken over by the node that stood by for it, and does not open here any more", "standby", row.ID, "home", row.Home, "node", row.Node)
