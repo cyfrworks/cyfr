@@ -67,7 +67,7 @@ IMAGE_PROGRAMS = {
         "usr/local/bin/cyfr-guest": go_program(f"{KEEPER}/cmd/cyfr-guest"),
         **{
             f"opt/cyfr/bin/{name}": go_program(f"{KEEPER}/cmd/{name}")
-            for name in ("cyfr-stub", "cyfr-browser", "cyfr-claude-code", "cyfr-codex", "cyfr-acp")
+            for name in ("cyfr-stub", "cyfr-claude-code", "cyfr-codex", "cyfr-acp")
         },
     },
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -61,6 +62,15 @@ type Store struct {
 	keeper string
 	host   Host
 	key    [32]byte
+	// room guards the promises to saves in progress, by their folders.
+	room     sync.Mutex
+	reserved map[string]reservation
+}
+
+type reservation struct {
+	uid     int
+	bytes   uint64
+	initial uint64 // bytes already allocated to the checkpoint files at admission
 }
 
 // Open opens the store on the volume mounted at root, for the start keeper of
@@ -299,23 +309,95 @@ func (s *Store) Check(folders ...string) error {
 	return nil
 }
 
-// Room answers nil where the volume has bytes free, and an eighth of itself
-// beside them.
-func (s *Store) Room(bytes uint64) error {
+// Reserve promises space for bytes of guest memory, the VMM state and the
+// manifest while leaving an eighth of the volume free. The caller releases
+// the promise once the save has completed or its partial files have been
+// discarded. Blocks the save has allocated are already reflected in the
+// volume's free space, so only the rest of each promise is subtracted.
+func (s *Store) Reserve(folder string, uid int, bytes uint64) (release func(), err error) {
+	if filepath.Dir(folder) != filepath.Join(s.root, machinesDir) {
+		return nil, fmt.Errorf("%s is no folder of the store", folder)
+	}
 	f, err := s.open(s.root, unix.O_PATH)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
+	s.room.Lock()
+	defer s.room.Unlock()
+	if _, held := s.reserved[folder]; held {
+		return nil, fmt.Errorf("%s already has a checkpoint reservation", folder)
+	}
+	initial, err := s.allocated(folder, uid)
+	if err != nil {
+		return nil, err
+	}
+	var pending uint64
+	for path, hold := range s.reserved {
+		allocated, err := s.allocated(path, hold.uid)
+		var written uint64
+		if err == nil {
+			written = allocated - min(allocated, hold.initial)
+		}
+		pending += hold.bytes - min(hold.bytes, written)
+	}
+	// Read free space after sampling the other saves. New writes after a
+	// sample still count against the reservation as well as the free space.
 	var st unix.Statfs_t
 	if err := unix.Fstatfs(int(f.Fd()), &st); err != nil {
-		return err
+		return nil, err
 	}
 	block := uint64(st.Bsize)
-	if free, keep := st.Bavail*block, st.Blocks*block/8; free < bytes+keep {
-		return fmt.Errorf("%d MiB are free on it, and a checkpoint of %d MiB leaves less than an eighth of it", free>>20, bytes>>20)
+	free, keep := st.Bavail*block, st.Blocks*block/8
+	available := free - min(free, keep)
+	available -= min(available, pending)
+	// The manifest's MAC and its directory also take filesystem blocks.
+	overhead := uint64(maxStateBytes+maxManifestBytes) + 2*block
+	if bytes > available || overhead > available-bytes {
+		return nil, fmt.Errorf("a checkpoint with %d MiB of memory does not fit in the %d MiB available above the volume reserve", bytes>>20, available>>20)
 	}
-	return nil
+	if s.reserved == nil {
+		s.reserved = make(map[string]reservation)
+	}
+	s.reserved[folder] = reservation{uid: uid, bytes: bytes + overhead, initial: initial}
+	return sync.OnceFunc(func() {
+		s.room.Lock()
+		defer s.room.Unlock()
+		delete(s.reserved, folder)
+	}), nil
+}
+
+// allocated counts the physical blocks in what the VMM writes, without
+// following links or crossing a mount. The memory file may be sparse.
+func (s *Store) allocated(folder string, uid int) (bytes uint64, err error) {
+	err = home.AsFileIDs(uid, uid, func() error {
+		dir, err := s.open(folder, unix.O_PATH)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		for _, name := range []string{memoryFile, stateFile} {
+			f, err := s.file(dir, name, unix.O_PATH)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			var st unix.Stat_t
+			err = unix.Fstat(int(f.Fd()), &st)
+			_ = f.Close()
+			if err != nil {
+				return err
+			}
+			if st.Mode&unix.S_IFMT != unix.S_IFREG || int(st.Uid) != uid || st.Nlink != 1 {
+				return fmt.Errorf("%s is not a checkpoint file of uid %d's alone", f.Name(), uid)
+			}
+			bytes += uint64(st.Blocks) * 512
+		}
+		return nil
+	})
+	return bytes, err
 }
 
 // Folder makes a folder for one VMM of uid's.
@@ -595,8 +677,14 @@ func (s *Store) write(in *os.File, name string, files map[string][]byte) error {
 // code is checked before anything of it is read, and every digest before
 // anything is given to a VMM.
 func (s *Store) Verify(ctx context.Context, now Manifest, folder, image string, uid int) (Manifest, error) {
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, err
+	}
 	dir := s.manifestDir(home.Person(now.Athanor), now.Sequence)
 	if err := s.Check(folder, dir); err != nil {
+		return Manifest{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return Manifest{}, err
 	}
 	in, err := s.open(dir, unix.O_PATH)
