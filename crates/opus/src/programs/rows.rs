@@ -139,9 +139,9 @@ pub(super) fn as_signed(
     way: Option<Way>,
     definition: &Definition,
 ) -> Result<Option<cards::Program>, StoreError> {
-    let shown = definition.shown().map(|(entry, field)| {
-        let field = field.to_owned();
-        cards::EntryField { entry, field }
+    let shown = definition.shown().map(|(entry, named)| {
+        let named = named.map(str::to_owned);
+        cards::EntryField { entry, named }
     });
     let environment: Vec<_> = shown.collect();
     let keys = definition.keys.iter().map(|key| cards::ProgramKey {

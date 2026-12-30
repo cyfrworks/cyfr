@@ -581,7 +581,17 @@ impl fmt::Debug for ProgramKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryField {
     pub entry: EntryId,
-    pub field: String,
+    /// The field as it was named. Of a credential that has one value it need
+    /// not be.
+    pub named: Option<String>,
+}
+
+impl EntryField {
+    /// The field that is shown: where none was named, the one that whatever is
+    /// no bundle is disclosed by.
+    pub fn field(&self) -> &str {
+        self.named.as_deref().unwrap_or("value")
+    }
 }
 
 /// Which one, and never where it is or what it holds.

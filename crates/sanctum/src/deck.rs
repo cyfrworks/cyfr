@@ -29,8 +29,8 @@ use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
-    Definition, Disclosure, EntryField, Fact, Lent, Line, LineKind, Program, ProgramKey,
-    StorageAction, ToolServer, Withdrawal, preview, unshowable,
+    Definition, Disclosure, Fact, Lent, Line, LineKind, Program, ProgramKey, StorageAction,
+    ToolServer, Withdrawal, preview, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -163,6 +163,11 @@ const PLACED_ELSEWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_placed_elsewhere"),
     "That credential is sent another way.",
+);
+const FIELD_UNSAID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("credential_field_unsaid"),
+    "A bundle holds several secrets. Say which of its fields the program is given.",
 );
 const NOT_FOR_SERVER: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -1148,6 +1153,7 @@ pub(crate) fn fresh(
     }
     // Nobody is asked, or asked again, for what cannot be done.
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
+    standings::may_be_signed(&rows, found.athanor, decl, asked)?;
     crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
@@ -1269,7 +1275,8 @@ pub(crate) fn defining<'x>(
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Stands, Refusal> {
-    if decl.fresh != Some(Fresh::ProgramDefinition) {
+    let is_judged = [Fresh::ProgramDefinition, Fresh::CredentialIssuance];
+    if !decl.fresh.is_some_and(|row| is_judged.contains(&row)) {
         return Ok(Stands::default());
     }
     let args = json::write(&Value::Object(asked.0.clone()));
@@ -1282,6 +1289,10 @@ pub(crate) fn defining<'x>(
         .definitions
         .shows(&owned, &decl.name, &args, &lost, &fits);
     let Defining { first, given } = shown?;
+    // The card of a webhook says what it was asked with, and that alone.
+    if first.is_empty() && given.is_empty() {
+        return Ok(Stands::default());
+    }
     let mut credentials = Vec::new();
     for id in given {
         let entry = own_entry(&rows, athanor, id, |_| true)?;
@@ -1319,10 +1330,10 @@ pub(crate) fn lost(
         }
         Definition::Program(it) => {
             let caller = Defined::Program(&it.server).caller(&it.definition);
-            for EntryField { entry, field } in &it.environment {
-                let asked = (&caller, &*secret_line(*entry, field, &[]));
-                let its = (*entry, None);
-                found(*entry, given(core, rows, athanor, asked, its, read))?;
+            for shown in &it.environment {
+                let asked = (&caller, &*secret_line(shown.entry, shown.field(), &[]));
+                let its = (shown.entry, None);
+                found(shown.entry, given(core, rows, athanor, asked, its, read))?;
             }
             for key in &it.keys {
                 let asked = (&caller, &*attached_line(key.entry, &key.url));
@@ -3011,11 +3022,15 @@ pub(crate) fn given_to(
             });
         }
         Definition::Program(it) => {
-            for EntryField { entry, field } in &it.environment {
+            for shown in &it.environment {
+                let field = shown.field();
                 if !is_shown(field, MAX_NAME_CHARS) {
                     return Err(UNSHOWN);
                 }
-                let entry = own_entry(rows, athanor, *entry, read)?.ok_or(NO_CREDENTIAL)?;
+                let entry = own_entry(rows, athanor, shown.entry, read)?.ok_or(NO_CREDENTIAL)?;
+                if shown.named.is_none() && entry.kind == CredentialKind::Bundle {
+                    return Err(FIELD_UNSAID);
+                }
                 given.push(Given {
                     line: secret_line(entry.id, field, &[]),
                     about: format!("Show {field} of {}", entry.name),
@@ -3256,7 +3271,7 @@ pub(crate) fn define(
         Definition::Program(it) => {
             // What its environment holds is given first, in its order.
             let mut shown = it.environment.iter().zip(&given);
-            shown.all(|(it, given)| shown_as_one(signed, &given.entry, &it.field))
+            shown.all(|(it, given)| shown_as_one(signed, &given.entry, it.field()))
                 && it.keys.iter().all(|key| shown_at(signed, key))
         }
     };
@@ -3397,15 +3412,12 @@ fn environment<'p>(
     program: &'p Program,
 ) -> Result<Vec<(String, EntryRow, &'p str)>, Refusal> {
     let caller = Defined::Program(&program.server).caller(&program.definition);
-    let each = program
-        .environment
-        .iter()
-        .map(|EntryField { entry, field }| {
-            let line = secret_line(*entry, field, &[]);
-            let its = (*entry, None);
-            let entry = given(core, rows, athanor, (&caller, &line), its, read)?;
-            Ok((line, entry, field.as_str()))
-        });
+    let each = program.environment.iter().map(|shown| {
+        let line = secret_line(shown.entry, shown.field(), &[]);
+        let its = (shown.entry, None);
+        let entry = given(core, rows, athanor, (&caller, &line), its, read)?;
+        Ok((line, entry, shown.field()))
+    });
     each.collect()
 }
 

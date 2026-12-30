@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
-use crate::{EgressPolicy, Programs, toolservers};
+use crate::{EgressPolicy, Programs, toolservers, webhooks};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -269,6 +269,7 @@ impl Definitions for DefinitionTable {
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
         fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
+        webhooks::may_be_made(rows, operation, args)?;
         let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
         let shown = match shown {
             None => Programs::shows(rows, operation, args, lost, fits)?,

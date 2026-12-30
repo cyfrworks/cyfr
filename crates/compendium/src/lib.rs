@@ -73,7 +73,7 @@ pub use registry::{Published, Pulled, Registries, Unpublished};
 pub use scroll::{ActiveScroll, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
-pub use started::{DELIVERY_ARGUMENT, Start, described, takes_delivery};
+pub use started::{DELIVERY_ARGUMENT, Start, content, described, is_used, start, takes_delivery};
 pub use version::{Embedded, Origin, Provenance, VersionId};
 
 /// Compendium's tables, the records its commits owe and its own consumers,
@@ -165,22 +165,14 @@ impl Core {
         self.sanctum.store()
     }
 
-    /// The version `entry` names in `rows`, or the refusal of one that is
-    /// not there, or that is switched off where it names none.
+    /// The version `entry` names in `rows` (`rows::held`), or in a test the one
+    /// it lists.
     fn held(&self, rows: &impl arca::ScopedRead, entry: &EntryRef) -> Result<rows::Held, Refusal> {
         #[cfg(feature = "testkit")]
         if let Some(shelf) = &self.listed {
             return shelf.held(entry).ok_or(rows::NOT_FOUND);
         }
-        if let Some(held) = rows::find(rows, entry)? {
-            return Ok(held);
-        }
-        let is_there = entry.version().is_none() && rows::origin(rows, entry)?.is_some();
-        Err(if is_there {
-            rows::NOT_ACTIVE
-        } else {
-            rows::NOT_FOUND
-        })
+        rows::held(rows, entry)
     }
 
     /// What the person of `rows` changed of the defaults of `entry`, which is

@@ -172,7 +172,7 @@ fn docs() -> ToolServer {
 fn coder() -> Program {
     let field = |entry, field: &str| EntryField {
         entry: id(entry),
-        field: field.to_owned(),
+        named: Some(field.to_owned()),
     };
     Program {
         name: "coder".to_owned(),
@@ -220,7 +220,7 @@ fn adds(program: &Program) -> Value {
     let variables = program.environment.iter().enumerate();
     let variables: Vec<_> = variables
         .map(|(nth, it)| {
-            let shown = json!({ "entry": it.entry, "field": it.field });
+            let shown = json!({ "entry": it.entry, "field": it.field() });
             json!({ "name": format!("V{nth}"), "is": { "credential": shown } })
         })
         .collect();
@@ -588,7 +588,7 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
         .await;
     let field = |entry: &str, field: &str| EntryField {
         entry: id(entry),
-        field: field.to_owned(),
+        named: Some(field.to_owned()),
     };
     let holds = |environment: Vec<EntryField>| Program {
         environment,
@@ -875,7 +875,7 @@ async fn a_definition_is_given_only_what_was_signed_for_with_it() {
     let holds = |entry| Program {
         environment: vec![EntryField {
             entry,
-            field: "api_key".to_owned(),
+            named: Some("api_key".to_owned()),
         }],
         ..coder()
     };
@@ -1013,7 +1013,7 @@ async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
 
     let changes: [fn(&mut Program, &mut SessionOwner); 6] = [
         |it, _| it.definition = digest("coder, changed"),
-        |it, _| it.environment[0].field = "secret".to_owned(),
+        |it, _| it.environment[0].named = Some("secret".to_owned()),
         |it, _| it.environment[0].entry = id(KEY),
         |_, to| to.server = "srv_2".to_owned(),
         // The two agree, and it is no program of his.
@@ -1461,7 +1461,7 @@ impl Mailer {
         }
         let field = |entry, field: &str| EntryField {
             entry: id(entry),
-            field: field.to_owned(),
+            named: Some(field.to_owned()),
         };
         let program = Program {
             environment: vec![

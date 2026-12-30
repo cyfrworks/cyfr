@@ -323,7 +323,7 @@ impl Feeds<'_> {
         let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
-            let function = triggers::function(&opus, &rows, &args.entry, &args.function);
+            let function = triggers::function(&rows, &args.entry, &args.function);
             let (version, _) = function?;
             let name = binding.name.clone();
             let before = named(&rows, &name)?;

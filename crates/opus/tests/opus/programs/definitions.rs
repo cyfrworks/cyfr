@@ -730,8 +730,10 @@ async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody
         placement: Some(Placement::declared("authorization: Bearer {}")),
         ..readable(6)
     };
+    let bundle = readable(7);
     let key = CredentialKind::ApiKey;
     for (whose, kind, kept) in [
+        (home.me, CredentialKind::Bundle, bundle.clone()),
         (home.me, key, readable(1)),
         (home.me, key, ended),
         (home.me, key, unread),
@@ -763,12 +765,16 @@ async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody
         args
     };
     home.signs_for(&adds("claude", &json!({})), false).await;
+    let bundled = json!({ "entry": bundle.entry });
+    let of_bundle = |shown: &Value| json!({ "environment": [{ "name": "TOKEN", "is": { "credential": shown } }] });
     // Number 9 is nobody's.
     let hidden = [2, 3, 4, 5, 9].map(|number| (shows(number), "no_credential_fits"));
     let unsent = [2, 4, 5, 9].map(|number| (asks(number, there), "no_credential_fits"));
     let elsewhere = [
         (asks(1, "https://else.example"), "no_credential_fits"),
         (asks(6, there), "credential_placed_elsewhere"),
+        // Which of its secrets a program is given is said, or none is.
+        (of_bundle(&bundled), "credential_field_unsaid"),
     ];
     for (given, expected) in hidden.into_iter().chain(unsent).chain(elsewhere) {
         let no = home.creates(&adds("other", &given)).await.unwrap_err();
@@ -778,8 +784,18 @@ async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody
         let no = home.update(raw(&changed)).await.unwrap_err();
         assert_eq!(refused(&no).1, expected, "{given}");
     }
-    // What fits is asked about.
-    for given in [shows(1), shows(6), asks(1, there), asks(3, there)] {
+    // What fits is asked about: of a bundle one that is named, whatever it is
+    // called.
+    let mut named = bundled;
+    named["field"] = "value".into();
+    let fits = [
+        shows(1),
+        shows(6),
+        asks(1, there),
+        asks(3, there),
+        of_bundle(&named),
+    ];
+    for given in fits {
         let asked = home.creates(&adds("other", &given)).await.unwrap_err();
         assert!(asked.card().is_some(), "{given}");
     }
@@ -1025,11 +1041,6 @@ async fn a_signature_is_for_one_program_and_for_each_field_it_shows() {
         confirmation: Some(card),
         ..raw(args)
     };
-    // One of several fields is named, or none of them is shown.
-    let whole = of("reports", None);
-    let card = signs(raw(&whole), false).await;
-    let no = home.create(with(card, &whole)).await.unwrap_err();
-    assert_eq!(refused(&no), (Class::Conflict, "confirmation_not_signed"));
     let password = of("reports", Some("password"));
     let card = signs(raw(&password), false).await;
     // The same signature makes no other program, and shows no other field.
