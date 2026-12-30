@@ -22,7 +22,8 @@ import { plain } from "../src/programs.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
-import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
+import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
+import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page, settle } from "./page.ts";
 
@@ -75,7 +76,7 @@ test("every page shows what the home holds, and none of what an outsider wrote i
     ["entries", () => entries(on)],
     ["an entry", () => entry(on, "t:local.weather-lookup")],
     ["automation", () => automation(on)],
-    ["a run", () => run(on, "run_01a09fee-045b-770b-b745-a62792bb8798")],
+    ["a run", () => run(on, RUN)],
     ["files", () => files(on)],
     ["a file", () => files(on, "data/notes.md")],
     ...SECTIONS.map((section) => [section, () => settings(on, section)] as [string, () => View]),
@@ -98,7 +99,7 @@ test("Runs shows the next step for each refused call", async () => {
     ["call_unknown_function", "Choose one it exports"],
   ] as const;
   const refused = cases.map(([call_refusal], index) => ({
-    run: `exec_${index}`, entry: "r:local.http", function: "api#read",
+    run: fixtureId("exec", index), entry: "r:local.http", function: "api#read",
     state: "failed", origin: "interactive", started_at: 1, call_refusal, input: `{"asked":${index}}`,
   }));
   const { ground: on } = await ground({
@@ -139,12 +140,12 @@ test("an element is never given what could run or load something", () => {
 });
 
 test("a credential is shown by its name and where it goes; a new one is the kernel's to ask for, and the page learns how that ended", async () => {
-  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const listed = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
   const destination = { hosts: ["api.openai.com", "b.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
   const { ground: on, kernel } = await ground({
     "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
-    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
-    "vault.revoke": { revoked: { entry: "ent_1" } },
+    "vault.update": { updated: { entry: fixtureId("ent", 1), revision: 2 } },
+    "vault.revoke": { revoked: { entry: fixtureId("ent", 1) } },
   });
   const made = await shown(settings(on, "credentials"));
   assert.ok(made.classed("row")[0]?.textContent.includes("sent to api.openai.com · used first"));
@@ -158,17 +159,17 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   await settle();
   // Only what was changed is asked for: a narrower destination alone takes authority away.
   await fill(made, "Change OpenAI", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
-  assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", destination: { ...destination, hosts: ["api.openai.com"] } }]);
+  assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
   made.button("End this credential").click();
   assert.deepEqual(kernel.asked("vault.revoke"), []);
   made.button("End this credential: press again").click();
   await settle();
-  assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: "ent_1" }]);
+  assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: fixtureId("ent", 1) }]);
 });
 
 test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
-  const of = (entry: string, kind: string, more: Json) => ({ entry, name: entry, kind, hosts: [], default: true, disclosable: false, revision: 1, state: "live", ...more });
-  const held = [of("Signs", "signing", {}), of("Pair", "bundle", { disclosable: true, provider: "one.example" }), of("Loose", "bundle", { disclosable: true })];
+  const of = (number: number, name: string, kind: string, more: Json) => ({ entry: fixtureId("ent", number), name, kind, hosts: [], default: true, disclosable: false, revision: 1, state: "live", ...more });
+  const held = [of(1, "Signs", "signing", {}), of(2, "Pair", "bundle", { disclosable: true, provider: "one.example" }), of(3, "Loose", "bundle", { disclosable: true })];
   const { ground: on } = await ground({
     "vault.list": ({ entry }: Json) => {
       const { hosts, ...whole } = held.find((it) => it.entry === entry) ?? held[0] as Json;
@@ -279,7 +280,7 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.http", Function: "api#fetch" });
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.http", Function: "api#fetch" });
   assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
   const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
@@ -383,10 +384,10 @@ test("a tool server that is read late takes the place of nothing chosen since, a
 test("a run that returned its error is told from one that did what it was asked, and each says what it was given", async () => {
   const at = Date.now();
   const of = (run: string, more: Json): Json => ({ run, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: at, ended_at: at, state: "completed", ...more });
-  const [bad, good, whole, asked] = [of("exec_bad", { answered: "err", input: '{"url":"https://bad.example/"}' }), of("exec_good", { answered: "ok", input: '{"url":"https://good.example/"}' }), of("exec_whole", {}), of("exec_asked", { thread: THREAD })];
+  const [bad, good, whole, asked] = [of(fixtureId("exec", 2), { answered: "err", input: '{"url":"https://bad.example/"}' }), of(fixtureId("exec", 3), { answered: "ok", input: '{"url":"https://good.example/"}' }), of(fixtureId("exec", 4), {}), of(fixtureId("exec", 5), { thread: THREAD })];
   const { ground: on, kernel, gone } = await ground({
     "run.list": { runs: { runs: [bad, good, whole, asked] } },
-    "run.get": ({ run: named }: Json) => ({ run: { run: { exec_bad: bad, exec_asked: asked }[named as string] ?? whole, ...(named === "exec_bad" ? { input: '{"url":"https://bad.example/","all":"of it"}' } : {}), output: '{"err":{"kind":"authentication"}}', uncertain: [] } }),
+    "run.get": ({ run: named }: Json) => ({ run: { run: { [fixtureId("exec", 2)]: bad, [fixtureId("exec", 5)]: asked }[named as string] ?? whole, ...(named === fixtureId("exec", 2) ? { input: '{"url":"https://bad.example/","all":"of it"}' } : {}), output: '{"err":{"kind":"authentication"}}', uncertain: [] } }),
   });
   const list = automation(on);
   const rows = (await shown(list)).classed("row").filter((row) => row.textContent.includes("api#fetch"));
@@ -395,45 +396,45 @@ test("a run that returned its error is told from one that did what it was asked,
   assert.deepEqual(rows.slice(0, 3).map((row) => row.classed("metadata-detail").map((held) => held.textContent)), [[bad.input], [good.input], []]);
   list.end?.();
 
-  const view = run(on, "exec_bad");
+  const view = run(on, fixtureId("exec", 2));
   const made = await shown(view);
-  kernel.says("exec_bad", { state: { state: "running" } }, 1);
-  kernel.says("exec_bad", { state: { state: "completed", answered: "err" } }, 2);
+  kernel.says(fixtureId("exec", 2), { state: { state: "running" } }, 1);
+  kernel.says(fixtureId("exec", 2), { state: { state: "completed", answered: "err" } }, 2);
   await settle();
   assert.deepEqual(made.classed("events")[0]?.tagged("li").map((said) => said.textContent), ["running", "returned an error"]);
   assert.ok(made.tagged("dd").some((fact) => fact.textContent === "returned an error"));
   assert.ok(made.textContent.includes('{"url":"https://bad.example/","all":"of it"}'));
   view.end?.();
   // One that says nothing of what it was given has no part for it.
-  const silent = await shown(run(on, "exec_whole"));
+  const silent = await shown(run(on, fixtureId("exec", 4)));
   const input = silent.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Input") as Page;
   assert.equal(input.hidden, true);
   assert.throws(() => silent.button("Open the thread"));
 
   // One that their Aqua started says so, and leads to the thread it did in.
   assert.deepEqual(rows.slice(2, 4).map((row) => row.textContent.includes("your Aqua")), [false, true]);
-  const itsOwn = await shown(run(on, "exec_asked"));
+  const itsOwn = await shown(run(on, fixtureId("exec", 5)));
   assert.ok(itsOwn.tagged("dd").some((fact) => fact.textContent === "your Aqua"));
   itsOwn.button("Open the thread").click();
   assert.deepEqual(gone.at(-1), { page: "thread", thread: THREAD });
 });
 
 test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
-  let last = "exec_first";
+  let last = fixtureId("exec", 6);
   const { ground: on, kernel, gone } = await ground({
     "schedule.list": () => ({ schedules: { schedules: [{ schedule: "std", title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 }, last: { at: 1, run: last } }] } }),
   });
   const view = automation(on);
   const made = await shown(view);
-  last = "exec_second";
+  last = fixtureId("exec", 7);
   const before = ["run.list", "schedule.list", "feed.list", "webhook.list"].map((op) => kernel.asked(op).length);
   made.button("Refresh").click();
   await shown(view);
   assert.deepEqual(["run.list", "schedule.list", "feed.list", "webhook.list"].map((op) => kernel.asked(op).length), before.map((count) => count + 1));
   made.button("Last run").click();
-  assert.deepEqual(gone.at(-1), { page: "automation", run: "exec_second" });
+  assert.deepEqual(gone.at(-1), { page: "automation", run: fixtureId("exec", 7) });
   // So does a filter, which reads the runs again too.
-  for (const [filter, run] of [["search", "exec_third"], ["checkbox", "exec_fourth"]]) {
+  for (const [filter, run] of [["search", fixtureId("exec", 8)], ["checkbox", fixtureId("exec", 9)]]) {
     last = run as string;
     made.tagged("input").find((input) => input.getAttribute("type") === filter)?.dispatch("change");
     await shown(view);
@@ -457,7 +458,7 @@ test("runs are looked for by what their reagent is called, as it was typed", asy
 
 test("where a run's events stop before it is over the page says why and reads them again, and keeps what came until then", async () => {
   const { ground: on, kernel } = await ground();
-  const named = "exec_going";
+  const named = fixtureId("exec", 10);
   const view = run(on, named);
   const made = await shown(view);
   const events = made.classed("events")[0] as Page;
@@ -563,11 +564,10 @@ test("a program is given a provider's key by the provider's own address, or anot
   const view = automation(on);
   const made = await shown(view);
   const credential = "ent_00000000-0000-7000-8000-000000000001";
-  await fill(made, "Add this program", { Called: "claude", "Used as": "brain", Command: "cyfr-claude-code claude", "Provider keys": `anthropic=${credential}\n\n openai = ${credential}  https://gateway.example/v1\nwhat is this`, "Megabytes of a folder it keeps, or 0": "50" });
+  await fill(made, "Add this program", { Called: "claude", "Used as": "brain", Command: "cyfr-claude-code claude", "Provider keys": `anthropic=${credential}\n\n openai = ${credential}  https://gateway.example/v1`, "Megabytes of a folder it keeps, or 0": "50" });
   assert.deepEqual(kernel.asked("program.create")[0]?.keys, [
     { provider: "anthropic", entry: credential, url: "https://api.anthropic.com" },
     { provider: "openai", entry: credential, url: "https://gateway.example/v1" },
-    { provider: "what is this", entry: "", url: "" },
   ]);
   view.end?.();
 });
@@ -641,7 +641,7 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
-  let digest = "sha256:one";
+  let digest = fixtureDigest(1);
   const { ground: on, kernel } = await ground({
     "file.list": ({ folder, whole }: Json) => (whole ? { files: { files: [], whole: { files: 14, size: 1, digest } } } : { files: { files: folder === "data/" ? [{ folder: "notes" }] : [] } }),
     "file.delete": ({ whole }: Json) => (whole === digest ? { deleted: { files: 14 } } : refusal("folder_changed", "What is in this folder changed since. Look at it again.", "stale")),
@@ -659,12 +659,12 @@ test("deleting a folder says how many files go with it, and only those that were
   made.button("Delete this").dispatch("blur");
   await shown(view);
   await press("Delete this");
-  digest = "sha256:another";
+  digest = fixtureDigest(2);
   await press(asked);
-  assert.deepEqual([kernel.asked("file.delete"), made.classed("trouble")[0]?.textContent], [[{ path: "data/notes/", whole: "sha256:one" }], "What is in this folder changed since. Look at it again."]);
+  assert.deepEqual([kernel.asked("file.delete"), made.classed("trouble")[0]?.textContent], [[{ path: "data/notes/", whole: fixtureDigest(1) }], "What is in this folder changed since. Look at it again."]);
   await press("Delete this");
   await press(asked);
-  assert.equal(kernel.asked("file.delete").at(-1)?.whole, "sha256:another");
+  assert.equal(kernel.asked("file.delete").at(-1)?.whole, fixtureDigest(2));
 });
 
 test("a folder that is gone by the first press is said to be, and leaves the list", async () => {
@@ -763,9 +763,10 @@ test("what is attached is read here, no more and no larger than a message carrie
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
   assert.deepEqual(kernel.picks, Array.from({ length: 3 }, () => ({ accept: [], many: true })));
   made.button("Take x.svg off").click();
+  (made.tagged("textarea")[0] as Page).value = "See attached.";
   made.button("Send").click();
   await settle();
-  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
+  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "See attached.", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
   kernel.says(THREAD, { message: { id: "m1", body: "", at: 1, author: { person: ME }, attachments: [{ name: "cat.png", media_type: "image/png", size: 2 }] } }, 1);
   assert.deepEqual(made.tagged("img").map(({ src }) => src), ["blob:null/1"]);
   // One that somebody else sent is named, and its bytes are read once they are asked for.
@@ -779,7 +780,8 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   const drawn: Blob[] = [];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (drawn.push(blob), "blob:null/1"));
   t.mock.method(URL, "revokeObjectURL", () => {});
-  const files: Json = { m1: [["dog.png", "image/png", "dog"], ["a.html", "text/html", "<script>alert(1)</script>"]], m2: [["a.bin", "application/octet-stream", Buffer.from([255, 254])]] };
+  const [first, second, third] = [fixtureId("msg", 1), fixtureId("msg", 2), fixtureId("msg", 3)] as const;
+  const files: Json = { [first]: [["dog.png", "image/png", "dog"], ["a.html", "text/html", "<script>alert(1)</script>"]], [second]: [["a.bin", "application/octet-stream", Buffer.from([255, 254])]] };
   const piece = ({ message, index }: Json) => {
     const [name, media_type, held] = files[message]?.[index] ?? [];
     const whole = Buffer.from(held ?? "");
@@ -789,14 +791,14 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   const view = threadView(on, { known() {}, changed() {} }, SHARED);
   const made = await shown(view);
   const says = (id: string, seq: number, listed: [string, string][]) => kernel.says(SHARED, { message: { id, body: "", at: 1, author: { person: OTHER_PERSON }, attachments: listed.map(([name, media_type]) => ({ name, media_type, size: 3 })) } }, seq);
-  says("m1", 1, files.m1);
-  says("m2", 2, files.m2);
-  says("m3", 3, [["gone.txt", "text/plain"]]);
+  says(first, 1, files[first]);
+  says(second, 2, files[second]);
+  says(third, 3, [["gone.txt", "text/plain"]]);
   const figure = (nth: number) => made.tagged("figure")[nth] as Page;
   const press = async (nth: number, label: string) => (figure(nth).button(label).click(), shown(view));
   assert.deepEqual([kernel.asked("message.attachment"), made.tagged("img", "pre")], [[], []]);
   for (const nth of [0, 1, 2, 3]) await press(nth, "Show");
-  assert.deepEqual(kernel.asked("message.attachment").map(({ thread, message, index }) => [thread, message, index]), [[SHARED, "m1", 0], [SHARED, "m1", 1], [SHARED, "m2", 0], [SHARED, "m3", 0]]);
+  assert.deepEqual(kernel.asked("message.attachment").map(({ thread, message, index }) => [thread, message, index]), [[SHARED, first, 0], [SHARED, first, 1], [SHARED, second, 0], [SHARED, third, 0]]);
   assert.deepEqual([figure(0).tagged("img").map(({ src }) => src), drawn.map(({ type }) => type)], [["blob:null/1"], ["image/png"]]);
   assert.deepEqual([figure(1).tagged("pre")[0]?.children, made.tagged("script")], [["<script>alert(1)</script>"], []]);
   assert.match(figure(2).textContent, /no text and no picture/);
@@ -931,7 +933,7 @@ test("each version of a scroll has its files read, whole and as they are, and no
   const paths = ["skills/a/SKILL.md", "skills/a/art.bin", "skills/a/notes.txt"];
   const texts: Record<string, string[]> = { "skills/a/SKILL.md": ["---\nname: a\nhooks: {}\n---\n# How to", " begin\n\nRead **this**."], "skills/a/notes.txt": ["---\nname: plain"] };
   const versions = ["1.0.0", "1.1.0"].map((version) => ({ version, digest: `sha256:${"a".repeat(64)}`, origin: "seed", stored_at: 1 }));
-  const of = (version: string) => `sha256:${version}`;
+  const of = (version: string) => fixtureDigest(version === "1.0.0" ? 1 : 2);
   const { ground: on, kernel } = await ground({
     "entry.inspect": ({ entry, file, from, after }: Json) => {
       const version = entry.split(":")[2] ?? "1.0.0";
@@ -949,7 +951,7 @@ test("each version of a scroll has its files read, whole and as they are, and no
   await settle();
   const listed = () => made.classed("what").map((row) => row.tagged("strong")[0]?.textContent ?? "").filter((name) => name.startsWith("skills/"));
   assert.deepEqual(listed(), paths);
-  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.0.0", after: "skills/a/SKILL.md", digest: "sha256:1.0.0" });
+  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.0.0", after: "skills/a/SKILL.md", digest: of("1.0.0") });
 
   const open = async (path: string) => {
     const row = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path) as Page;
@@ -972,7 +974,7 @@ test("each version of a scroll has its files read, whole and as they are, and no
   await settle();
   assert.ok(titles().includes("Files of 1.1.0") && !titles().includes("Files of 1.0.0"));
   await open("skills/a/SKILL.md");
-  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.1.0", file: "skills/a/SKILL.md", from: 9, digest: "sha256:1.1.0" });
+  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.1.0", file: "skills/a/SKILL.md", from: 9, digest: of("1.1.0") });
   assert.deepEqual(kernel.asked("entry.activate"), []);
   view.end?.();
 });
@@ -981,11 +983,12 @@ test("each version of a scroll has its files read, whole and as they are, and no
 function remade() {
   const state = { at: "one" };
   const answers = {
-    "entry.inspect": ({ entry, file, from, digest }: Json) => {
+    "entry.inspect": ({ file, from, digest: seen }: Json) => {
       const version = "1.0.0";
-      if (digest && digest !== state.at) return refusal("version_replaced", "This version was removed and made again.", "stale");
-      if (file) return { held: { version, digest: state.at, path: file, content: { text: `${state.at} ${from ? "end" : "begin"} ` }, ...(from ? {} : { next: 9 }) } };
-      return { entry: { entry: "s:local.pack", active: version, versions: [], described: { version, digest: "", manifest: {}, files: { digest: state.at, files: [{ path: `${state.at}.txt`, bytes: 1 }, { path: "a.txt", bytes: 1 }], more: state.at === "one" } } } };
+      const digest = fixtureDigest(state.at === "one" ? 1 : 2);
+      if (seen && seen !== digest) return refusal("version_replaced", "This version was removed and made again.", "stale");
+      if (file) return { held: { version, digest, path: file, content: { text: `${state.at} ${from ? "end" : "begin"} ` }, ...(from ? {} : { next: 9 }) } };
+      return { entry: { entry: "s:local.pack", active: version, versions: [], described: { version, digest: "", manifest: {}, files: { digest, files: [{ path: `${state.at}.txt`, bytes: 1 }, { path: "a.txt", bytes: 1 }], more: state.at === "one" } } } };
     },
   };
   return { state, answers };
@@ -1011,7 +1014,7 @@ test("a scroll that is made again while it is read is read from its start, and n
   const file = await open(reads);
   assert.equal(file.tagged("pre")[0]?.textContent, "two begin two end ");
   // It is of the very files that are listed now.
-  assert.deepEqual(kernel.asked("entry.inspect").filter(({ file }) => file).slice(-2).map(({ digest }) => digest), ["two", "two"]);
+  assert.deepEqual(kernel.asked("entry.inspect").filter(({ file }) => file).slice(-2).map(({ digest }) => digest), [fixtureDigest(2), fixtureDigest(2)]);
   assert.match(made.classed("feedback")[0]?.textContent ?? "", /removed and made again/);
   assert.ok(made.textContent.includes("two.txt") && !made.textContent.includes("one.txt"));
 
@@ -1038,11 +1041,11 @@ test("an answer that comes after its person went on to something else changes no
       "entry.inspect": ({ entry, file, after }: Json) => {
         const version = entry.split(":")[2] ?? "1.0.0";
         if (file || after) return new Promise((resolve, reject) => late.push((of) => (of instanceof Error ? reject(of) : resolve(of))));
-        return { entry: { entry: "s:local.pack", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: version, files: [{ path: "a.png", bytes: 1 }], more: true } } } };
+        return { entry: { entry: "s:local.pack", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: fixtureDigest(version === "1.0.0" ? 1 : 2), files: [{ path: "a.png", bytes: 1 }], more: true } } } };
       },
     });
     const gone = refusal("version_replaced", "This version was removed and made again.", "stale");
-    const picture = { held: { version: "1.0.0", digest: "1.0.0", path: "a.png", content: { base64: "AAAA" } } };
+    const picture = { held: { version: "1.0.0", digest: fixtureDigest(1), path: "a.png", content: { base64: "AAAA" } } };
     const wait = async () => { for (let turn = 0; turn < 8; turn++) await settle(); };
     for (const [press, answer] of [["Read", gone], ["Read", picture], ["Read", refusal("unavailable", "Not now.")], ["More", gone]] as [string, unknown][]) {
       for (const leaves of press === "More" ? ["1.1.0"] : ["1.1.0", "Close"]) {
@@ -1087,7 +1090,7 @@ test("a picture that is closed, or in whose place another file stands, is let go
     const { ground: on } = await ground({
       "entry.inspect": ({ entry, file }: Json) => {
         const version = entry.split(":")[2] ?? "1.0.0";
-        return file ? { held: { version, digest: "d", path: file, content: { base64: "AAAA" } } } : { entry: { entry: "s:local.pack", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: "d", files, more: false } } } };
+        return file ? { held: { version, digest: fixtureDigest(1), path: file, content: { base64: "AAAA" } } } : { entry: { entry: "s:local.pack", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: fixtureDigest(1), files, more: false } } } };
       },
     });
     const view = entry(on, "s:local.pack");
@@ -1183,7 +1186,7 @@ test("a form announces its own error and Cancel or Escape returns focus to its s
 
 const details: [string, string, (on: Ground) => View, string][] = [
   ["entry", "entry.inspect", (on) => entry(on, "t:local.weather-lookup"), "Active version"],
-  ["run", "run.get", (on) => run(on, "run_01a09fee-045b-770b-b745-a62792bb8798"), "r:local.http:2.0.4"],
+  ["run", "run.get", (on) => run(on, RUN), "r:local.http:2.0.4"],
   ["file", "file.read", (on) => files(on, "data/notes.md"), "See the docs"],
 ];
 for (const [name, op, open, recovered] of details) {

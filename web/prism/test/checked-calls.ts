@@ -13,6 +13,9 @@ afterEach(() => {
 
 export function checkedCall(op: string, args: unknown): string | undefined {
   const why = callProblem(op, args);
-  if (why) faults.push(why);
+  if (why && !faults.includes(why)) {
+    faults.push(why);
+    console.error(why);
+  }
   return why;
 }
