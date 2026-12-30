@@ -101,8 +101,13 @@ case $path in
   workflows/one-check.yml/runs\?branch=*)
     branch=${path#*branch=} branch=${branch%%&*}
     headers
+    while [ -e "$GH/list-waits" ]; do sleep 1; done
+    # An answer that breaks off says nothing, though it began well.
+    if read -r broken 2>/dev/null <"$GH/broken" && [ "$broken" -gt 0 ]; then echo "$((broken - 1))" >"$GH/broken"; exit 1; fi
     for run in "$GH"/[0-9]*; do [ "$(cat "$run/branch" 2>/dev/null)" != "$branch" ] || late "$run" || echo "run ${run##*/} https://github.invalid/runs/${run##*/}"; done ;;
-  runs/*/cancel) path=${path%/cancel}; touch "$GH/${path#runs/}/stopped" ;;
+  runs/*/cancel)
+    if [ -e "$GH/no-cancel" ]; then printf 'HTTP/2.0 500 Internal Server Error\r\n\r\n{}'; echo 'gh: it cannot' >&2; exit 1; fi
+    path=${path%/cancel}; touch "$GH/${path#runs/}/stopped" ;;
   runs/*/logs) headers; path=${path%/logs}; python3 -I -c 'import sys, zipfile
 with zipfile.ZipFile(sys.stdout.buffer, "w") as archive:
     archive.write(sys.argv[1], "0_The command.txt")
@@ -354,6 +359,89 @@ ends 5 ''
 LOST=1 LATE=4 exits 5 check -- bash -c 'exit 5'
 ends 5 ''
 [ "$(dispatched)" = 1 ] || fail 'one that GitHub does not list at once is started again'
+
+begin 'a start that GitHub never answered for is not made again, and it is said that it may be running'
+for late in 5 6 1000; do
+  : >"$GH/calls"
+  want=125
+  [ "$late" -ge 6 ] || want=5
+  LOST=1 LATE=$late exits "$want" check -- bash -c 'exit 5'
+  [ "$(dispatched)" = 1 ] || fail "with $late answers that do not list it: $(dispatched) starts"
+done
+branch=$(sed -n 's/.*it may be running, or start yet.* the branch \([^ ,]*\),.*/\1/p' "$S/err")
+[ -n "$branch" ] || fail "it says: $(cat "$S/err")"
+[ -n "$(git ls-remote origin "refs/heads/$branch")" ] || fail 'the branch it would be of is taken away'
+git ls-remote origin | cut -f2 | xargs git push --quiet --delete origin
+soon gone
+# Who asks for the same after that is told so asks for another.
+: >"$GH/calls"
+exits 5 check -- bash -c 'exit 5'
+[ "$(dispatched)" = 1 ] || fail 'it is not started when it is asked for again'
+soon gone
+
+begin 'an answer that breaks off does not say that there is no run'
+echo 9 >"$GH/broken"
+: >"$GH/calls"
+LOST=1 exits 5 check -- bash -c 'exit 5'
+[ "$(cat "$GH/broken")" = 0 ] && [ "$(dispatched)" = 1 ] || fail "$(dispatched) starts, with $(cat "$GH/broken") answers left to break off"
+soon gone
+
+begin 'one that was not found while nobody waited is looked for again when the same is asked'
+rm -f "$S/open"
+: >"$GH/calls"
+touch "$GH/list-waits"
+LOST=1 LATE=1000 held "$S/open" bash -c 'exit 5' && one=$last
+soon left_with starting
+kill -TERM "$one"
+exits 143 wait "$one"
+rm "$GH/list-waits"
+soon left_with status
+# A check of anything else leaves it.
+exits 0 check -- true
+left_with starting || fail 'another check took it away'
+echo 0 | tee "$GH"/[0-9]*/late >/dev/null
+touch "$S/open"
+exits 5 check -- bash -c 'exit 5'
+[ "$(dispatched)" = 2 ] || fail 'it is started again'
+soon gone
+
+begin 'a start that is not answered for is found before it is stopped, or it is said that it was not'
+rm -f "$S/open" "$GH"/*/stopped
+: >"$GH/calls"
+touch "$GH/list-waits"
+LOST=1 LATE=2 held "$S/open" bash -c 'exit 5' && one=$last
+soon grep -q 'runs?branch=' "$GH/calls"
+exits 0 check --stop & stops=$!
+soon left_with stop
+rm "$GH/list-waits"
+exits 125 wait "$one"
+exits 0 wait "$stops"
+grep -qx '==> github-check: the run is stopped' "$S/said.$one" || fail "it says: $(cat "$S/said.$one")"
+[ "$(find "$GH" -name stopped | wc -l)" = 1 ] && [ "$(dispatched)" = 1 ] || fail 'the run it started goes on'
+soon gone
+# Never found, and nobody but who stops it hears of it.
+touch "$GH/list-waits"
+LOST=1 LATE=1000 held "$S/open" bash -c 'exit 5' && one=$last
+soon left_with starting
+kill -TERM "$one"
+exits 143 wait "$one"
+(exits 1 check --stop) & stops=$!
+soon left_with stop
+rm "$GH/list-waits"
+exits 0 wait "$stops"
+grep -q 'so it could not be stopped: it may be running' "$S/err" || fail "--stop says: $(cat "$S/err")"
+[ -n "$(git ls-remote origin)" ] || fail 'the branch it would be of is taken away'
+git ls-remote origin | cut -f2 | xargs git push --quiet --delete origin
+rm -rf "$S"/kept/*
+# Found, and GitHub does not stop it.
+touch "$GH/no-cancel"
+held "$S/open" bash -c 'exit 5' && one=$last && soon runs "$one"
+# Who waits is told, and --stop where it is there first.
+check --stop || :
+exits 125 wait "$one"
+grep -q 'could not be stopped, and may go on: gh: it cannot' "$S/said.$one" || fail "it says: $(cat "$S/said.$one")"
+rm "$GH/no-cancel"
+soon gone
 
 begin 'a command that did not run or did not end is 125, with what the log has'
 REFUSED=1 exits 125 check -- true

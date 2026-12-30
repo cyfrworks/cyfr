@@ -46,7 +46,10 @@
 # outright: scripts/lib/github-run.sh follows it, in a process of its own, and
 # keeps its place. The same command, asked again of the same commit from the
 # same worktree, takes that run over, or its result for a day; one that did not
-# run or did not end has none, and is run again. A run that somebody still waits
+# run or did not end has none, and is run again. Where GitHub was asked to start
+# a run and its answer was lost, the run is looked for and never asked for again:
+# if none is found, that is said, with the branch it would be of, and whoever
+# asks for the same after that starts another. A run that somebody still waits
 # for is nobody else's, so that the same check can run twice at once. A check
 # that still waits here is over with whoever asked for it.
 #
@@ -57,7 +60,9 @@
 # is over. A run then goes on, and is read when GitHub answers again.
 #
 # --stop stops the runs of this worktree: of the command, if one is given, on
-# REF, and else all of them. Whoever waits for one gets 125. Nothing else stops
+# REF, and else all of them. Whoever waits for one gets 125, and is told if it
+# could not be stopped; of one that nobody waits for --stop says so itself, and
+# ends with 1. Nothing else stops
 # a run that GitHub has; and a pattern for pkill(1) finds everybody's checks on
 # this machine, not one's own.
 #
@@ -147,15 +152,28 @@ asker=''
 gone() { mv "$1" "$KEPT.new.$$" && rm -rf "$KEPT.new.$$"; }
 
 if $stop; then
-  found=0
+  told=()
   for run in "$KEPT".[0-9a-f]*; do
     [ "$(cat "$run/tree" 2>/dev/null)" = "$tree" ] && [ ! -e "$run/status" ] || continue
     [ -z "$command" ] || [[ ${run#"$KEPT".} == "$key".* ]] || continue
     : >"$run/stop" && followed "$run"
-    found=$((found + 1))
+    told+=("$run")
   done
-  tell "$found told to stop"
-  exit 0
+  tell "${#told[@]} told to stop"
+  # How each ended is told to who waits for it, who takes its folder away, or
+  # else here. One whose start is looked for takes a minute and more.
+  failed=0
+  for run in ${told[@]+"${told[@]}"}; do
+    for _ in $(seq 180); do [ -d "$run" ] && [ ! -e "$run/status" ] || break; sleep 1; done
+    if [ -e "$run/goes-on" ]; then
+      tail -n 1 "$run/said" >&2
+      failed=1
+    elif [ -d "$run" ] && [ ! -e "$run/status" ]; then
+      tell "after three minutes this one is not stopped yet, and still will be: $(cat "$run/command" 2>/dev/null)"
+      failed=1
+    fi
+  done
+  exit "$failed"
 fi
 
 finish() {
@@ -179,17 +197,19 @@ printf '_START=%s\n' "$$"
   tell 'what is not committed here is not in it'
 
 # Whether folder $1 has nothing to give: its run did not end, or did so a day
-# ago, or just when it was told to stop.
+# ago, or just when it was told to stop. That there may be a run which was not
+# found is kept for a day, for who asks for the same.
 spent() {
-  [ -e "$1/status" ] &&
-    { [ -e "$1/stop" ] || [ "$(cat "$1/status")" = 125 ] || [ -n "$(find "$1/status" -mmin +1440)" ]; }
+  [ -e "$1/status" ] || return 1
+  [ -z "$(find "$1/status" -mmin +1440)" ] || return 0
+  [ ! -e "$1/starting" ] && { [ -e "$1/stop" ] || [ "$(cat "$1/status")" = 125 ]; }
 }
 # What nobody waits for. This command's on this commit is taken over, however far
 # it is. Of the others the lock of `asker` is taken only where nothing follows
 # them: to what does it says that somebody waits.
 for each in "$KEPT".[0-9a-f]*; do
   own=false
-  [[ ${each#"$KEPT".} != "$key".* ]] || [ -e "$each/stop" ] || own=true
+  [[ ${each#"$KEPT".} != "$key".* ]] || { [ -e "$each/stop" ] && [ ! -e "$each/status" ]; } || own=true
   if ! $own && [ ! -e "$each/status" ]; then
     followed "$each" unasked
     continue
@@ -201,6 +221,8 @@ for each in "$KEPT".[0-9a-f]*; do
     elif $own; then
       run=$each
       tell "$ref ($commit) has a run of this command already, which nobody waits for"
+      # One that was not found is looked for again.
+      [ ! -e "$each/starting" ] || rm -f "$each/stop" "$each/goes-on" "$each/status"
       break
     fi
   fi
