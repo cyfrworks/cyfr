@@ -397,7 +397,9 @@ func TestANodeThatWasTakenAwayHoldsUpNoHome(t *testing.T) {
 	does(t, root, "home", "replicate", id)
 	eventually(t, "it is placed", func() bool { return a.places("home.example", asksPlace)["is"] == "placed" })
 	does(t, root, "home", "close", id)
-	does(t, keeper, "node", "drain")
+	if _, said, exit := types(t, keeper, "node", "drain"); exit != operator.Done {
+		t.Fatalf("it does not drain: %s", said)
+	}
 	eventually(t, "it is drained", func() bool { _, _, exit := types(t, keeper, "node", "drained", idK); return exit == operator.Done })
 	does(t, root, "node", "drained", idK)
 	page := "group/places/" + id
