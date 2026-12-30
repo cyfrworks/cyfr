@@ -55,7 +55,7 @@ func TestEveryControlAnswerIsWrittenAsItsBytes(t *testing.T) {
 
 func TestEverySessionAnswerIsWrittenAsItsBytes(t *testing.T) {
 	v := loadCodec(t)
-	for _, answer := range []string{v.Open.Answer, v.Open.AnswerVM, v.Open.AnswerEnded, v.OpenTerminal.Answer, v.OpenPacks.Answer} {
+	for _, answer := range []string{v.Open.Answer, v.Open.AnswerVM, v.Open.AnswerEnded, v.OpenTerminal.Answer, v.OpenApart.Answer, v.OpenPacks.Answer} {
 		writesAs(t, answer, WriteOpen)
 	}
 	for _, answer := range []string{v.Send.Answer, v.Send.AnswerMemory, v.Input.Answer, v.Resize.Answer} {
@@ -196,8 +196,8 @@ func TestACapacityForRoomCarriesWhatHoldsThePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":13}` ||
-		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":13}` {
+	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":14}` ||
+		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":14}` {
 		t.Errorf("written as %s and %s", none, empty)
 	}
 }

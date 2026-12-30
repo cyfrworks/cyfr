@@ -50,6 +50,7 @@ fn every_section_has_its_reader() {
         "lifetime",
         "literal_env_names",
         "open",
+        "open_apart",
         "open_packs",
         "open_terminal",
         "output",
@@ -404,7 +405,7 @@ fn what_is_said_of_a_vm_reads_whole_or_not_at_all() {
 #[test]
 fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
     let vectors = vectors("locus_backends");
-    let sections = ["open_terminal", "open_packs"];
+    let sections = ["open_apart", "open_terminal", "open_packs"];
     let sections = Operation::SESSION
         .map(Operation::name)
         .into_iter()
@@ -440,6 +441,7 @@ fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
                 assert_eq!(open.size, is_terminal.then_some(terminal));
                 assert_eq!(open.process.mode == Mode::Terminal, is_terminal);
                 assert_eq!(open.packs.is_some(), section == "open_packs");
+                assert_eq!(open.apart, section == "open_apart");
             }
             Say::Send { rests, .. } => {
                 assert!(rests);

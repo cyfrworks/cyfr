@@ -1998,6 +1998,7 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		Home:     sp.home,
 		Work:     sp.work,
 		Kept:     sp.kept,
+		Apart:    req.Apart,
 		Argv:     req.Argv,
 		Env:      req.Env,
 		Limits:   limits(sp.kept, req.Rlimits),

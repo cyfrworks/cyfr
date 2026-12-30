@@ -586,7 +586,7 @@ func WriteClosed() []byte {
 }
 
 // WriteRefusal writes the body a refusal is answered with,
-// {"version": 13, "error": code}, at its status (Status). code is one of
+// {"version": 14, "error": code}, at its status (Status). code is one of
 // the wire's codes; another is a fault of its caller, which Prima's
 // code/1 refuses too.
 func WriteRefusal(code string) []byte {
@@ -617,7 +617,7 @@ func WriteCapacity(held protocol.Held) ([]byte, error) {
 	return b, nil
 }
 
-// WriteHealth writes the health probe's answer, {"version": 13}: the
+// WriteHealth writes the health probe's answer, {"version": 14}: the
 // service's answer carries nothing else.
 func WriteHealth() []byte {
 	return mustWrite(map[string]any{"version": Version})

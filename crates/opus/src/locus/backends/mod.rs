@@ -28,7 +28,7 @@ use prima::teller::SessionOwner;
 use message::Owner;
 
 /// The version every body and every answer carries.
-pub const VERSION: u64 = 13;
+pub const VERSION: u64 = 14;
 
 /// What every key is derived over and every signature begins with.
 pub const LABEL: &str = "cyfr-locus/v1/backends";

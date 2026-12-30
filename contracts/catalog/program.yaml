@@ -211,8 +211,10 @@ operations:
       labels: { program: Program }
 
   # The program's own updater, or its maker's installer where it is missing,
-  # in the folder it keeps. It takes as long as that does. One whose answer
-  # was lost may have been done, and is not done again.
+  # in the folder it keeps and with nothing else of its person's. It is of the
+  # program at the revision `seen`, and of none that keeps no folder. It takes
+  # as long as it does. One whose answer was lost may have been done, and is not
+  # done again.
   program.install:
     summary: Install a program your Aqua thinks with, or bring it up to date.
     effect: execute
@@ -227,9 +229,11 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [program]
+      required: [program, seen]
       properties:
         program: { $ref: "#/$defs/Name" }
+        # The revision it was at as its person asked for this.
+        seen: { $ref: "#/$defs/Revision" }
     answers:
       done:
         type: object
@@ -512,6 +516,9 @@ $defs:
         type: array
         maxItems: 64
         items: { type: string, maxLength: 4096 }
+      # Its maker's own sign-in in its place, for one that your Aqua thinks
+      # with. No words go with it.
+      sign_in: { type: boolean }
   Write:
     type: object
     additionalProperties: false

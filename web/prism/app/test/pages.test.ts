@@ -573,8 +573,8 @@ test("what a program said last stays where it ended while nothing was read of it
 
 const KEYS = "Provider keys, which the program never sees";
 /** The page of programs over one that `is` so, which is the one there is. */
-async function programming(is: () => Json = () => ({})) {
-  const program = { program: "shell", way: "brain", command: "bash", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [], ended: [] };
+async function programming(is: () => Json = () => ({}), folder: Json = { scratch: {} }) {
+  const program = { program: "shell", way: "brain", command: "bash", revision: 3, folder, environment: [], keys: [], sessions: [], ended: [] };
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.inspect": async () => ({ program: { program: "shell", way: "brain", revision: 7, ...(await is()) } }), "program.create": { created: { program: "p", revision: 1 } }, "program.update": { updated: { program: "shell", revision: 8 } } });
   const view = automation(on);
   return { made: await shown(view), kernel, end: () => view.end?.() };
@@ -671,7 +671,7 @@ test("a program that can no longer be used says so, and is there to be removed",
 });
 
 test("a program for thinking is installed from its row, and what came of it is said", async () => {
-  const { made, kernel, end } = await programming();
+  const { made, kernel, end } = await programming(undefined, { kept: { megabytes: 64 } });
   const install = async (answer: unknown) => {
     kernel.answers["program.install"] = answer;
     made.button("Install or update").click();
@@ -679,11 +679,24 @@ test("a program for thinking is installed from its row, and what came of it is s
     return ["feedback", "trouble"].map((name) => made.classed(name).map(({ textContent }) => textContent).join(""));
   };
   assert.deepEqual(await install({ done: { program: "shell", did: "installed", version: "1.3.0" } }), ["It is installed: 1.3.0.", ""]);
-  assert.deepEqual(kernel.asked("program.install"), [{ program: "shell" }]);
+  assert.deepEqual(kernel.asked("program.install"), [{ program: "shell", seen: 3 }]);
   const [, why] = await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } });
   assert.match(why ?? "", /^It was not installed\. .* It said: “Failed to fetch package information”$/);
-  // It is signed in to where it is typed to.
-  assert.ok(made.button("Sign in at its terminal"));
+  // It is signed in to by its maker's own way, and has a terminal beside that.
+  kernel.answers["program.session"] = { opened: { session: "s1" } };
+  for (const label of ["Sign in", "Open a terminal"]) {
+    made.button(label).click();
+    await settle();
+  }
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: true }, { columns: 100, rows: 30 }]);
+  end();
+});
+
+test("a program for thinking that keeps no folder is not installed, and says why", async () => {
+  const { made, end } = await programming();
+  for (const label of ["Install or update", "Sign in"]) assert.throws(() => made.button(label));
+  assert.match(made.textContent, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
+  assert.ok(made.button("Open a terminal"));
   end();
 });
 

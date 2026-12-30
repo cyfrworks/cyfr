@@ -32,6 +32,7 @@ type signedSections struct {
 	RemoveDisk   json.RawMessage `json:"remove_disk"`
 	Open         json.RawMessage `json:"open"`
 	OpenTerminal json.RawMessage `json:"open_terminal"`
+	OpenApart    json.RawMessage `json:"open_apart"`
 	OpenPacks    json.RawMessage `json:"open_packs"`
 	Send         json.RawMessage `json:"send"`
 	Recv         json.RawMessage `json:"recv"`
@@ -130,7 +131,7 @@ func signedOf(t *testing.T) map[string]json.RawMessage {
 	return map[string]json.RawMessage{
 		"hello": s.Hello, "reconcile": s.Reconcile, "sync": s.Sync, "renew": s.Renew, "release": s.Release,
 		"status": s.Status, "home": s.Home, "homes": s.Homes, "remove_disk": s.RemoveDisk, "open": s.Open,
-		"open_terminal": s.OpenTerminal, "open_packs": s.OpenPacks, "send": s.Send, "recv": s.Recv,
+		"open_terminal": s.OpenTerminal, "open_apart": s.OpenApart, "open_packs": s.OpenPacks, "send": s.Send, "recv": s.Recv,
 		"input": s.Input, "output": s.Output, "resize": s.Resize, "packs_hold": s.PacksHold,
 		"packs_put": s.PacksPut, "close": s.Close,
 	}
@@ -232,7 +233,7 @@ func TestEverySignedMessageVerifiesHeaderFirstUnderItsKindsKey(t *testing.T) {
 	k := NewKeys(rootKey(t, v.KeyHex))
 	builds := NewKeys(rootKey(t, v.BuildsKeyHex))
 	control := []string{"hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"}
-	invoke := []string{"open", "open_terminal", "open_packs", "send", "recv", "input", "output", "resize", "packs_hold", "packs_put", "close"}
+	invoke := []string{"open", "open_terminal", "open_apart", "open_packs", "send", "recv", "input", "output", "resize", "packs_hold", "packs_put", "close"}
 	for _, name := range append(append([]string{}, control...), invoke...) {
 		var c struct {
 			Body   string          `json:"body"`

@@ -61,6 +61,8 @@ pub(crate) struct Live {
     pub(super) is_shown: bool,
     /// whether it is run with its person's packs,
     pub(super) loads_packs: bool,
+    /// whether it has its folder and nothing else of its person's,
+    pub(super) apart: bool,
     /// and the providers it asks with a key it is shown nothing of. A program
     /// that is given others is another version, which ends this.
     pub(super) asks: Vec<Key>,
@@ -113,6 +115,7 @@ pub(super) struct New {
     pub(super) way: Way,
     pub(super) is_shown: bool,
     pub(super) loads_packs: bool,
+    pub(super) apart: bool,
     pub(super) asks: Vec<Key>,
     pub(super) folder: Option<String>,
     pub(super) process_key: String,
@@ -134,6 +137,7 @@ impl Live {
             way: new.way,
             is_shown: new.is_shown,
             loads_packs: new.loads_packs,
+            apart: new.apart,
             kept: (!new.asks.is_empty()).then(Kept::default),
             asks: new.asks,
             folder: new.folder,
@@ -696,6 +700,7 @@ pub(super) mod tests {
             way,
             is_shown,
             loads_packs: false,
+            apart: false,
             asks: Vec::new(),
             folder: None,
             process_key: "one".to_owned(),

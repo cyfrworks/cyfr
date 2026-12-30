@@ -282,6 +282,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ProgramInstallArgs {
         pub program: String,
+        pub seen: u64,
     }
     ::prima::object_only!(ProgramInstallArgs);
     impl ::std::fmt::Debug for ProgramInstallArgs {
@@ -292,6 +293,12 @@ pub mod program {
     impl ::prima::op::Bounded for ProgramInstallArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("program", &self.program, 1, 40)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -973,6 +980,12 @@ pub mod program {
         pub arguments: Option<Vec<String>>,
         pub columns: u64,
         pub rows: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub sign_in: Option<bool>,
     }
     ::prima::object_only!(Open);
     impl ::std::fmt::Debug for Open {

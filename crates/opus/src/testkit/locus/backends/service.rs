@@ -1073,6 +1073,7 @@ impl State {
     fn start_of(&self, of: &OwnerVersion, open: &Open, program: &Program) -> Start {
         let owner = self.owners.get(&of.owner);
         let variables = owner.and_then(|it| it.environment.get(&program.name));
+        let variables = variables.filter(|_| !open.apart);
         let mut environment = variables.cloned().unwrap_or_default();
         if open.process.mode == Mode::Terminal {
             let term = environment.entry("TERM".to_owned());
@@ -1086,6 +1087,7 @@ impl State {
             environment,
             size: open.size,
             packs: open.packs,
+            apart: open.apart,
         }
     }
 

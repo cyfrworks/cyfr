@@ -39,7 +39,7 @@ const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = ""
 const DID = { installed: "It is installed", updated: "It is up to date now", unchanged: "It was up to date", unknown: "It was done, and the program does not say which version it is" };
 const NOT_DONE = {
   failed: "It was not installed. See that it may reach its maker's hosts and that its folder has room, and try again.",
-  signed_out: "It wants to be signed in to first. Sign in at its terminal, and try again.",
+  signed_out: "It wants to be signed in to first. Press “Sign in”, and try again.",
   unsupported: "It cannot be installed or updated from here. Do it at its terminal, by its maker's own instructions.",
 };
 
@@ -51,12 +51,12 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   ends.push(() => close());
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
   /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
-  const installs = (program: string, again: () => unknown) => {
+  const installs = (program: string, seen: number, again: () => unknown) => {
     const label = "Install or update";
     const made = button(label, async () => {
       made.disabled = true;
       made.textContent = "Installing, which may take minutes…";
-      const answer = await page.does(() => kernel.call("program.install", { program }));
+      const answer = await page.does(() => kernel.call("program.install", { program, seen }));
       made.disabled = false;
       made.textContent = label;
       if (!answer) return;
@@ -69,12 +69,14 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const list: Listing = page.list(
     async () => ({ items: (await kernel.call("program.list", {})).programs.programs }),
     (program, again) => {
-      const { program: name, command, way, sessions, ended } = program;
+      const { program: name, command, way, sessions, ended, folder, revision } = program;
+      const [thinks, keeps] = [way === "brain", "kept" in folder];
       return row(
         name,
-        metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
-        way === "brain" && installs(name, again),
-        way && way !== "mcp" && button(way === "brain" ? "Sign in at its terminal" : "Open a terminal", () => open(name)),
+        metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !keeps && "It keeps no folder, so nothing can be installed in it and no sign-in stays. Change it to keep one."),
+        thinks && keeps && installs(name, revision, again),
+        thinks && keeps && button("Sign in", () => open(name, { sign_in: true })),
+        way && way !== "mcp" && button("Open a terminal", () => open(name)),
         ...sessions.map(({ session }) => button(`Watch ${session}`, () => watch(name, session))),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
@@ -111,8 +113,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   }
   const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
 
-  async function open(program: string): Promise<void> {
-    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: size } }));
+  async function open(program: string, as: { sign_in?: true } = {}): Promise<void> {
+    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
     if (answer && "opened" in answer) watch(program, answer.opened.session);
     void list.again();
   }

@@ -270,7 +270,7 @@ func TestAStatusIsMadeOnceThereIsRoomForIt(t *testing.T) {
 		t.Fatal(got.Raw)
 	}
 	r.setRoom(lb.MaxStatusAnswerBytes)
-	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":13}` {
+	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":14}` {
 		t.Fatalf("a status given room once its owner was released answered %s", got.Raw)
 	}
 }

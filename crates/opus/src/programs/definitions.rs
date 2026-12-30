@@ -17,7 +17,7 @@ use sanctum::{Admitted, Repeat};
 use serde::Serialize;
 
 use super::rows::{self, Program, Session};
-use super::sessions::{MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down};
+use super::sessions::{CHANGED_SINCE, MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
 use crate::card::{Listed, Stands, said, text, until_now};
 use crate::core::program::{Definition, check_name};
@@ -42,11 +42,6 @@ const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_limit"),
     "You have as many programs as you may. Remove one first.",
-);
-const CHANGED_SINCE: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("program_changed"),
-    "The program was changed meanwhile. Look at it again.",
 );
 
 const ENVIRONMENT: Listed = Listed {

@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 18` and a `type`.
+// one JSON object per line, each carrying `"v": 19` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,54 +15,54 @@
 //
 // Client to keeper:
 //
-//	{"v":18,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":18,"type":"drop","place":…}
-//	{"v":18,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":18,"type":"rest","place":…,"rests":…}
-//	{"v":18,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":18,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":18,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":18,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":18,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":18,"type":"pool","id":…,"pool":…}
-//	{"v":18,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":18,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":18,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":18,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":18,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":18,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":18,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":18,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":18,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":18,"type":"identity","id":…}
-//	{"v":18,"type":"home_key","id":…,"home_id":…,"service":…}
-//	{"v":18,"type":"vouch","id":…,"boot":…,"public_key":…}
-//	{"v":18,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
+//	{"v":19,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":19,"type":"drop","place":…}
+//	{"v":19,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":19,"type":"rest","place":…,"rests":…}
+//	{"v":19,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":19,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":19,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":19,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":19,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":19,"type":"pool","id":…,"pool":…}
+//	{"v":19,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":19,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":19,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":19,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":19,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":19,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":19,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":19,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":19,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":19,"type":"identity","id":…}
+//	{"v":19,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":19,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":19,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
 //
 // Keeper to client:
 //
-//	{"v":18,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":18,"type":"assigned","id":…}
-//	{"v":18,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":18,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":18,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":18,"type":"give_way","place":…}
-//	{"v":18,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
-//	{"v":18,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":18,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":18,"type":"released","spawn_id":…}
-//	{"v":18,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":18,"type":"home_made","id":…,"uid":…}
-//	{"v":18,"type":"home_measured","id":…,"bytes":…}
-//	{"v":18,"type":"home_retired","id":…}
-//	{"v":18,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":18,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":18,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":18,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":18,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":18,"type":"home_keyed","id":…,"key":…}
-//	{"v":18,"type":"vouched","id":…,"name":…,"signature":…}
-//	{"v":18,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
+//	{"v":19,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":19,"type":"assigned","id":…}
+//	{"v":19,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":19,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":19,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":19,"type":"give_way","place":…}
+//	{"v":19,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
+//	{"v":19,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":19,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":19,"type":"released","spawn_id":…}
+//	{"v":19,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":19,"type":"home_made","id":…,"uid":…}
+//	{"v":19,"type":"home_measured","id":…,"bytes":…}
+//	{"v":19,"type":"home_retired","id":…}
+//	{"v":19,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":19,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":19,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":19,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":19,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":19,"type":"home_keyed","id":…,"key":…}
+//	{"v":19,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":19,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -414,7 +414,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 18
+const Version = 19
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -857,6 +857,9 @@ type Request struct {
 	// Shared has a HomeKept spawn that names no hosts share its person's one
 	// network and temporary files.
 	Shared bool `json:"shared,omitempty"`
+	// Apart has a HomeKept spawn see its own kept home and nothing else of its
+	// person's: no work folder, no packs and nothing that others share.
+	Apart bool `json:"apart,omitempty"`
 	// Home is the id of the kept home a HomeKept spawn or a home request
 	// names (home.ValidID).
 	Home string `json:"home,omitempty"`
@@ -1339,8 +1342,8 @@ func validateAthanorMax(req *Request) error {
 }
 
 func validateSpawn(req *Request) error {
-	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "shared", "pty", "hosts", "packs") {
-		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, shared, pty, hosts and packs")
+	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "shared", "apart", "pty", "hosts", "packs") {
+		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, shared, apart, pty, hosts and packs")
 	}
 	if p := req.Packs; p != nil && (!athanorPattern.MatchString(p.Athanor) || !digestPattern.MatchString(p.Digest)) {
 		return errors.New("packs must name an athanor and a set digest")
@@ -1406,8 +1409,8 @@ func validateHome(req *Request) error {
 	}
 	switch mode {
 	case HomeScratch:
-		if req.present["home"] || req.present["home_max_bytes"] || req.present["shared"] {
-			return errors.New("home, home_max_bytes and shared need home_mode " + HomeKept)
+		if req.present["home"] || req.present["home_max_bytes"] || req.present["shared"] || req.present["apart"] {
+			return errors.New("home, home_max_bytes, shared and apart need home_mode " + HomeKept)
 		}
 		return nil
 	case HomeKept:
@@ -1419,6 +1422,9 @@ func validateHome(req *Request) error {
 	}
 	if b := req.HomeMaxBytes; b != nil && (*b < 1 || *b > MaxHomeBytes) {
 		return fmt.Errorf("home_max_bytes must be within 1..%d", uint64(MaxHomeBytes))
+	}
+	if req.Apart && (req.Shared || req.Packs != nil) {
+		return errors.New("a spawn that is apart shares nothing and has no packs")
 	}
 	return nil
 }

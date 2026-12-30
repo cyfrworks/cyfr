@@ -30,6 +30,7 @@ export type ProgramInspectAnswer = { program: { command: Command; environment: E
 /** Install a program your Aqua thinks with, or bring it up to date. */
 export interface ProgramInstallArgs {
   program: Name;
+  seen: Revision;
 }
 export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unchanged" | "unknown"; program: Name; version?: string } } | { not_done: { program: Name; says: string; why: "failed" | "signed_out" | "unsupported" } };
 
@@ -112,6 +113,7 @@ export interface Open {
   arguments?: Array<string>;
   columns: Columns;
   rows: Rows;
+  sign_in?: boolean;
 }
 
 export interface Program {
