@@ -62,18 +62,21 @@ pub fn from_wire(source: &mut [u8]) -> Secret<Vec<u8>> {
     secret
 }
 
-/// The most stack that one cipher or one MAC writes below `leaving_nothing`'s
-/// frame on any backend picked at run time on x86_64, in a debug or a release
-/// build: 18,912 bytes at most, those of AES-GCM over VAES-512 in a debug
-/// build, rounded up to five pages.
-const STACK_BYTES: usize = 20 * 1024;
+/// The stack that is zeroed below `leaving_nothing`'s frame: more than one
+/// cipher or one MAC writes there, on x86_64 and on arm64, in a debug or a
+/// release build and on any backend picked at run time. The most that was
+/// measured is about 26,200 bytes, those of AES-GCM over VAES-512 in a debug
+/// build for a message of 1 KiB or more, and the deepest copy of a key lay
+/// 18,096 bytes down.
+const STACK_BYTES: usize = 28 * 1024;
 
 /// What `work` gives, once the stack that it used is zeroed. A library makes
 /// copies of the key it is given there, whole or in a form the key is read
 /// back from, and they stand in the thread's stack after the call until
 /// something happens to write over them. `work` puts what is secret of its
 /// own answer into memory the caller holds, since what it returns is moved
-/// through frames that this does not reach.
+/// through frames that this does not reach. The processor's registers are not
+/// cleared: one may hold a piece of a key until other code uses it.
 #[inline(never)]
 pub(crate) fn leaving_nothing<T>(work: impl FnOnce() -> T) -> T {
     let done = below(work);
