@@ -361,6 +361,10 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
         // What a movement moves is not at rest, and neither is anything below it.
         for (const track of clip.tracks) instance.root.getObjectByProperty("uuid", track.name.slice(0, track.name.indexOf(".")))?.traverse((object) => void (object.userData.moving = true));
       }
+      // The renderer works out a skinned part's bounds at its first frame alone, and skips what they say is out of view. One that moves is drawn whatever they say, and an avatar may move any it has.
+      instance.root.traverse((object) => {
+        if (object instanceof SkinnedMesh && (avatar || [object, ...object.skeleton.bones].some(({ userData }) => userData.moving === true))) object.frustumCulled = false;
+      });
       parts.set(view.node, instance.nodes);
       within.add(owner);
       objects.set(view.node, owner);

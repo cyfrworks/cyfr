@@ -11,6 +11,7 @@ import { test } from "node:test";
 
 import { type BufferGeometry, CompressedTexture, Frustum, type Intersection, Matrix4, Mesh, PerspectiveCamera, Raycaster, type Skeleton, SkinnedMesh, Vector3 } from "three";
 
+import type { Extensions } from "../src/canvas/extensions.ts";
 import { inspectGlb } from "../src/canvas/glb.ts";
 import { buildModel, textureOf } from "../src/canvas/gltf3d.ts";
 import { chosen, pickOf, pointing } from "../src/canvas/pick.ts";
@@ -23,11 +24,11 @@ const SCENE = view("yard", { scene: { ground: "grid", unit: "m" } }, { rect: { x
 const within = (node: string, is: NodeView["is"], more: Partial<NodeView> = {}) => view(node, is, { inside: "yard", ...more });
 
 /** A scene of `nodes`, the model among them made from `file`. */
-async function scene(nodes: NodeView[], file?: Uint8Array, whole = true) {
+async function scene(nodes: NodeView[], file?: Uint8Array, whole = true, avatar?: Extensions["avatar"]) {
   const read = file ? inspectGlb(file, DESK, 16) : undefined;
   if (read && "refused" in read) throw new Error(read.refused);
   const model = read ? await buildModel(read.ok) : undefined;
-  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), pictures: new Map() });
+  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), pictures: new Map(), ...(avatar ? { avatar } : {}) });
   /** What a ray from `from`, looking down -Z, picks. */
   const pick = (from: [number, number, number]): { node: string; pick: Pick } | undefined => {
     const met = castRay(built, new Raycaster(new Vector3(...from), new Vector3(0, 0, -1)), () => whole);
@@ -108,27 +109,55 @@ test("a skinned part that its bones have carried away is met where it is drawn, 
   assert.deepEqual([pick([4.75, 0.25, 5])?.pick.world, pick([2.75, 0.25, 5])], [{ x: 4_750_000, y: 250_000, z: 0 }, undefined]);
 });
 
-test("a press while a skinned part is out of the picture leaves it drawn when it comes back", async () => {
-  // A camera close on where the plate stands at rest, and whether the renderer finds the plate in its picture.
+/** Whether the renderer draws each skinned part of a scene for a camera close on the plate where it stands with its left edge at `x`. */
+function drawnAt(built: Built, x: number): boolean[] {
   const camera = new PerspectiveCamera(25, 1, 0.05, 20);
-  camera.position.set(2.5, 0.5, 4);
+  camera.position.set(x + 0.5, 0.5, 4);
   camera.updateMatrixWorld(true);
   const seen = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  const drawn = (built: Built) => skinnedIn(built).map((part) => !part.frustumCulled || part.intersectsFrustum(seen));
+  return skinnedIn(built).map((part) => !part.frustumCulled || part.intersectsFrustum(seen));
+}
 
-  const { built, pick } = await scene([bracket({ plays: "Carry" })], plate(carry));
-  assert.deepEqual(drawn(built), [true]);
-  play(built, 0.75);
-  assert.equal(pick([2.75, 0.25, 5]), undefined);
-  play(built, 0.25);
-  assert.deepEqual([drawn(built), pick([2.75, 0.25, 5])?.node], [[true], "bracket"]);
+test("a skinned part that is carried into the picture is drawn there, whatever moves it and wherever it was pressed for before", async () => {
+  /** Hangs the bone from an arm, which "Carry" moves in its place. */
+  const arm = (file: GlbFile) => {
+    carry(file);
+    file.json.nodes.push({ name: "arm", children: [1] });
+    file.json.scenes[0].nodes = [0, 2];
+    file.json.animations[0].channels[0].target.node = 2;
+  };
+  for (const [by, change] of Object.entries({ "its bone": carry, "what its bone hangs from": arm })) {
+    const { built, pick } = await scene([bracket({ plays: "Carry" })], plate(change));
+    // The first frame is drawn with the plate at two metres, off to the side of a camera that looks at five.
+    drawnAt(built, 5);
+    play(built, 0.75);
+    assert.deepEqual([drawnAt(built, 5), pick([2.75, 0.25, 5]), pick([5.75, 0.25, 5])?.node], [[true], undefined, "bracket"], `carried by ${by}`);
+    // And it is drawn where it began, once it is back there.
+    play(built, 0.25);
+    assert.deepEqual([drawnAt(built, 2), pick([2.75, 0.25, 5])?.node], [[true], "bracket"], `carried by ${by}`);
+  }
 
-  // Nor does a press before its first frame say where it is drawn from then on.
-  const early = await scene([bracket({ plays: "Carry" })], plate(carry));
-  play(early.built, 0.75);
-  assert.equal(early.pick([2.75, 0.25, 5]), undefined);
-  play(early.built, 0.25);
-  assert.deepEqual(drawn(early.built), [true]);
+  // So is an avatar's, whose bones its own runtime moves.
+  const { built } = await scene([bracket()], plate(carry), true, (_, { nodes }) => ({ update: () => void nodes[1]?.position.setX(3), dispose: () => {} }));
+  drawnAt(built, 5);
+  built.avatars[0]?.update(0.75);
+  built.scene.updateMatrixWorld(true);
+  assert.deepEqual(drawnAt(built, 5), [true]);
+});
+
+test("a skinned part that nothing moves is drawn in the picture, and skipped out of it", async () => {
+  const still = await scene([bracket()], plate(carry));
+  assert.deepEqual([drawnAt(still.built, 2), drawnAt(still.built, 5)], [[true], [false]]);
+
+  // What plays beside it, and moves none of its bones, changes nothing of that.
+  const beside = await scene([bracket({ plays: "Carry" })], plate((file) => {
+    carry(file);
+    file.json.nodes.push({ name: "lamp" });
+    file.json.scenes[0].nodes = [0, 1, 2];
+    file.json.animations[0].channels[0].target.node = 2;
+  }));
+  play(beside.built, 0.75);
+  assert.deepEqual([beside.built.mixers.length, drawnAt(beside.built, 2), drawnAt(beside.built, 5)], [1, [true], [false]]);
 });
 
 test("a press on a large skinned model looks at the few points near the ray, and at none of a part that is hidden or far off", async () => {
