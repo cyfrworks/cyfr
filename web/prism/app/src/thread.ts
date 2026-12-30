@@ -13,6 +13,7 @@ import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./ge
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
 import { stopped } from "./stopped.ts";
+import { givenAt } from "../../shared/src/names.ts";
 
 /** Something said. */
 export interface Said {
@@ -25,7 +26,7 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` as long as it is not known which turn it came of. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
+/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
 export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard });
 
 export interface State {
@@ -75,6 +76,10 @@ export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, ove
 /** A turn that is not over. */
 const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
 
+/** Whether it is something an Aqua said. */
+const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
+const madeAt = (item: Item): number => ("said" in item ? (item.said.at ?? 0) : item.card.at);
+
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
 
@@ -86,8 +91,8 @@ export class Thread {
   #live: boolean;
   /** Nobody looks at it any more: what was on its way changes nothing and reads nothing. */
   #ended = false;
-  /** How its turns changed, each at its place. */
-  #changes: { place: number; turn: TurnChange }[] = [];
+  /** How each of its turns changed last, at its place, and when it was begun. The home says no more of them to whoever reads the thread anew. */
+  #changes: { place: number; turn: TurnChange; begun: number }[] = [];
   readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #changed: (state: State) => void;
 
@@ -193,32 +198,39 @@ export class Thread {
 
   #apply(event: ThreadEvent, place: number): void {
     if ("turn" in event) return this.#turns(event.turn, place);
-    if ("card" in event) return this.#hear({ place, ...this.#whose(place), card: event.card });
+    if ("card" in event) return this.#hear({ place, ...this.#whose({ place, card: event.card }), card: event.card });
     const { id, author, body, at, attachments } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
-    this.#hear({ place, ...("aqua" in author ? this.#whose(place) : {}), said: { id, mine, body, author, at, ...(attachments ? { attachments } : {}) } });
+    const said = { id, mine, body, author, at, ...(attachments ? { attachments } : {}) };
+    this.#hear({ place, ...("aqua" in author ? this.#whose({ place, said }) : {}), said });
   }
 
   /**
-   * Whose what stands at `place` is, of those who answer here. It is said before its turn changes again, and a turn
-   * that is over is held with its last change alone: so it is of the turn that changed next, or else of the one that goes on.
+   * Whose `item` is, of those who answer here. A turn says its last words with its end, right before it. Of all else the home
+   * does not say which turn it came of: it may be any that was begun by then and changed since, or goes on, as one that waits
+   * while another is answered. Where those are not all of one, it is nobody's.
    */
-  #whose(place: number): { member?: string; unsigned?: true } {
-    const last = this.#changes.at(-1);
-    const of = this.#changes.find((change) => change.place > place) ?? (last && GOES_ON.includes(last.turn.state) ? last : undefined);
-    if (!of) return { unsigned: true };
-    return of.turn.member === undefined ? {} : { member: of.turn.member };
+  #whose(item: Item): { member?: string; unsigned?: true } {
+    const { place } = item;
+    const next = this.#changes.find((change) => change.place > place);
+    const between = () => this.state.items.filter((one) => one.place > place && one.place < (next?.place ?? 0) && isWord(one)).length;
+    const isLast = "said" in item && next?.turn.state === "answered" && between() === next.place - place - 1;
+    const of = isLast ? [next] : this.#changes.filter((change) => change.begun <= madeAt(item) && (change.place > place || GOES_ON.includes(change.turn.state)));
+    const [who, ...others] = new Set(of.map(({ turn }) => turn.member));
+    if (of.length === 0 || others.length > 0) return { unsigned: true };
+    return who === undefined ? {} : { member: who };
   }
 
   #turns(turn: TurnChange, place: number): void {
-    const before = this.#changes.findLast((change) => change.place < place)?.place ?? -1;
-    this.#changes = [...this.#changes.filter((change) => change.place !== place), { place, turn }].sort((one, other) => one.place - other.place);
+    const begun = givenAt(turn.id);
+    this.#changes = [...this.#changes.filter((change) => change.turn.id !== turn.id), { place, turn, begun }].sort((one, other) => one.place - other.place);
     const items = this.state.items.map((item) => {
-      if (item.place <= before || item.place >= place || !("card" in item || (item.said.author && "aqua" in item.said.author))) return item;
-      const { member, unsigned: _, ...is } = item;
-      const of = this.#whose(item.place);
+      // What was there before the turn is none of its.
+      if (madeAt(item) < begun || !("card" in item || isWord(item))) return item;
+      const { member, unsigned, ...is } = item;
+      const of = this.#whose(item);
       // What was signed rightly is the thing it was, and is not drawn anew.
-      return item.unsigned || of.member !== member ? ({ ...is, ...of } as Item) : item;
+      return of.unsigned !== unsigned || of.member !== member ? ({ ...is, ...of } as Item) : item;
     });
     this.#set({ turn: this.#changes.at(-1)?.turn ?? turn, items });
   }
