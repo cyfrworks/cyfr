@@ -10,10 +10,10 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 
 use aqua_core::{
-    Board, BrainEnd, BrainRequest, CANVAS_APPLY, CallId, CardEdit, CardLink, CardOf, CardsSpec,
-    Decision, Delta, EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place,
-    Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall,
-    ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
+    Board, BrainEnd, BrainRequest, CallId, CardEdit, CardLink, CardOf, CardsSpec, Decision, Delta,
+    EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place, Pointed,
+    ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall, ToolOutcome,
+    Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
 use opus::Opus;
@@ -1034,17 +1034,20 @@ impl Turns<'_, '_, '_> {
         for row in &pending {
             let decision = decided(&turn.state, row).ok_or(NOT_DECIDED)?;
             let repeatable = match &decision {
-                // A run that was started is found again by its key. What was
-                // drawn is known again by its own only for as long as the
-                // Gate keeps it: past that the key is free, and would draw
-                // it once more.
+                // What it started is known, and is waited for.
+                Decision::CallTool(_) if row.run.is_some() => true,
+                // A call is known again by its key only for as long as the
+                // Gate keeps that: past it the key is free, and the same
+                // would be done once more.
                 Decision::CallTool(call) => {
                     let age = self.rows.now().0.saturating_sub(row.at.0);
-                    let is_kept = call.operation != CANVAS_APPLY || age < IDEMPOTENCY_RETENTION_MS;
-                    is_kept
-                        && OpName::parse(&call.operation)
-                            .and_then(|name| catalog.operation(&name))
-                            .is_none_or(|decl| decl.replay != Replay::Never)
+                    let decl =
+                        OpName::parse(&call.operation).and_then(|name| catalog.operation(&name));
+                    decl.is_none_or(|decl| match decl.replay {
+                        Replay::Safe => true,
+                        Replay::Keyed => age < IDEMPOTENCY_RETENTION_MS,
+                        Replay::Never => false,
+                    })
                 }
                 _ => true,
             };
@@ -1166,9 +1169,13 @@ impl Turns<'_, '_, '_> {
     }
 
     pub(crate) fn turn(&self, id: TurnId) -> Result<TurnRow, Refusal> {
+        self.find(id)?.ok_or(NOT_DECIDED)
+    }
+
+    /// The turn `id` of the person these rows are of, if there is one.
+    pub(crate) fn find(&self, id: TurnId) -> Result<Option<TurnRow>, Refusal> {
         let id = id.to_string();
-        let row = self.rows.one(TURN, [("turn", Value::Text(&id))])?;
-        row.ok_or(NOT_DECIDED)
+        Ok(self.rows.one(TURN, [("turn", Value::Text(&id))])?)
     }
 
     /// Everything `events` do to `turn`: what is decided is written, and

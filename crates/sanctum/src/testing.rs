@@ -1058,14 +1058,23 @@ pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: 
 
 impl AllowGate {
     pub fn sanctum(self, parts: Parts) -> Sanctum {
+        parts.assemble(self.judge())
+    }
+
+    /// The same over `base`, for a home that is kept in a folder.
+    pub fn over(self, base: Foundation, parts: Parts) -> Sanctum {
+        Sanctum::assemble(base, self.judge(), parts.ports())
+    }
+
+    fn judge(self) -> Box<dyn Judge> {
         let lines = self.lines.map(|lines| Mutex::new(lines.into()));
-        parts.assemble(Box::new(Allow {
+        Box::new(Allow {
             people: people(),
             rights: self.rights,
             decisions: self.decisions,
             signatures: self.signatures,
             lines,
-        }))
+        })
     }
 
     /// One admitted call of `O` by `caller`, in a home of its own. An attempt

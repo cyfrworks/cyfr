@@ -23,12 +23,12 @@ use prima::{
     CardId, Class, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
     SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
-use sanctum::testing::{self, NoQuota, alice, athanor_of, bob, people, person};
+use sanctum::testing::{self, NoQuota, Parts, alice, athanor_of, bob, people, person};
 use sanctum::{Admitted, Caller, RawCall, StandingChange, StandingChanged};
 use serde_json::{Value, json};
 
 use super::live::{live, signs_in};
-use super::turns::{Home, calls, ended, home, lines, me, raw, says, turn};
+use super::turns::{Home, calls, ended, home, home_with, lines, me, raw, says, turn};
 
 /// The call `O` of `args` as `who`, under `key`, as the Gate lets it in.
 pub(super) async fn admitted<O: Operation>(
@@ -931,6 +931,43 @@ async fn a_run_that_ended_while_nobody_carried_its_turn_has_the_turn_carried_on(
         read[1..],
         lines([(3, "aqua: It says hello."), (4, "Answered")])
     );
+}
+
+/// A home that was closed for longer than the Gate keeps a key knows the run
+/// it had started by its own name: it waits for that one, and starts no other.
+#[tokio::test]
+async fn a_run_a_home_was_closed_on_is_waited_for_however_long_that_was_ago() {
+    let script = Scripted::default()
+        .then(ended(&super::turns::reads_a_page()))
+        .then(Ok(RunState::Running))
+        .then(ended(&says("It says hello.")));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = home.say("k1", "What does example.com say?").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    drop(carried);
+
+    clock.advance_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    let run = home.runs.started()[1].run;
+    let page = json!({ "ok": { "title": "Example", "content": "Hello" } });
+    let page = prima::json::read(page.to_string().as_bytes()).unwrap();
+    home.runs.ends(run, opus::RunEnd::Completed(page));
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    let asked = home.runs.started();
+    assert_eq!(asked.len(), 3);
+    let told = prima::json::write(&asked[2].input);
+    assert!(told.contains("Example"), "{told}");
+    // Their session is over by then as well, and they read it in this one.
+    clock.set_back_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    let read = home.read(me(), thread).await;
+    assert_eq!(read.last().unwrap().1, "Answered");
 }
 
 #[tokio::test]

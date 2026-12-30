@@ -276,17 +276,21 @@ async fn a_turn_that_ends_at_a_card_holds_it_and_one_stopped_before_it_does_not(
 /// The home is closed on a call that was made and not answered. The one that
 /// opens within the time the Gate keeps its key makes it again, under it.
 /// Later than that a drawing may be there and the key is free, so it is not
-/// made again, and the brain is told that nobody knows. Any other call goes
-/// by its declaration alone, however long that was ago.
+/// made again, and the brain is told that nobody knows. So it is with every
+/// call that is known again by its key, and one that only reads is made again
+/// however long that was ago.
 #[tokio::test]
-async fn a_drawing_a_home_was_closed_on_is_made_again_while_its_key_is_kept_and_never_after() {
+async fn a_call_a_home_was_closed_on_is_made_again_while_its_key_is_kept_and_never_after() {
     let drawing = ("canvas-apply", r#"{"base":3}"#);
     let note = ("note-add", r#"{"body":"Milk"}"#);
+    let list = ("thread-list", "{}");
     for ((tool, args), away, again) in [
         (drawing, 0, true),
         (drawing, IDEMPOTENCY_RETENTION_MS - 1, true),
         (drawing, IDEMPOTENCY_RETENTION_MS, false),
-        (note, IDEMPOTENCY_RETENTION_MS, true),
+        (note, IDEMPOTENCY_RETENTION_MS - 1, true),
+        (note, IDEMPOTENCY_RETENTION_MS, false),
+        (list, IDEMPOTENCY_RETENTION_MS, true),
     ] {
         let script = Scripted::default()
             .then(ended(&calls(tool, args)))
