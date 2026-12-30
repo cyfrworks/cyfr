@@ -242,6 +242,13 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(dialog.querySelectorAll("h2")[0]?.textContent, "That was not done");
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
 
+  // What gives nothing to pass on is said done by what its card was called, and nothing is said of a call no card named.
+  forms.done({ op: "program.add", args: {}, idem: "k" }, { ok: { added: {} } }, "Add this program");
+  assert.deepEqual(dialog.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2), ["Done", "Add this program"]);
+  forms.end();
+  forms.done({ op: "program.add", args: {}, idem: "k" }, { ok: { added: {} } });
+  assert.equal(dialog.open, false);
+
   // A pairing whose answer was lost is not sent again: its person may start another.
   const lost = { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } } as const;
   forms.done({ op: "vault.put", args: {}, idem: "k" }, lost);

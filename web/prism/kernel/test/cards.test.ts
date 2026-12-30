@@ -7,10 +7,13 @@ import { test } from "node:test";
 
 import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, watchedBy, wired } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, settle, watchedBy, wired } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
 const CARD = vectors.confirm.card as string;
+
+/** When the home made the card `CARD`, by the home's clock: its id says so. */
+const MINTED = Number.parseInt(CARD.slice(5).replaceAll("-", "").slice(0, 12), 16);
 
 const line: Card = {
   card: "card_01a09fee-045c-770b-b745-a62792bb8799",
@@ -33,6 +36,7 @@ const fresh: Card = {
   title: "Store this credential",
   facts: [{ label: "Name", value: "OpenAI", untrusted: false }],
   verdicts: ["cancel", "sign"],
+  deadline: MINTED + 300_000,
   signing: "eyJwdXJwb3NlIjoiY29uZmlybSJ9",
 };
 
@@ -71,7 +75,10 @@ function layered() {
   const left: string[] = [];
   const states: [boolean, number][] = [];
   let now = 1000;
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url));
+  /** The time of day by this browser's clock, which is not the home's: it is years ahead of when the home says it made its cards. */
+  const day = { now: 1_900_000_000_000 };
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => day.now);
+  confirmations.session(SESSION);
   const guard = new Guard(() => now);
   /** The kernel's window, and whether it has the focus. */
   const page = document.createElement("window");
@@ -79,17 +86,13 @@ function layered() {
   guard.watch(window, () => window.away);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
-      return undefined;
-    },
+    sign: (card) => confirmations.sign(card),
     state: (open, waiting) => void states.push([open, waiting]),
     guard,
   });
   const dialog = layer.dialog as unknown as FakeElement;
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, page, window, hand: hand(page), wait: (ms: number) => void (now += ms) };
+  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -425,7 +428,7 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
   await refused();
 
   // Nor is one a call the tab's storage was made to hold under such a name.
-  const kept = '{"op":"channel.create","args":{},"idem":"k2"}';
+  const kept = JSON.stringify({ op: "channel.create", args: {}, idem: "k2", session_id: SESSION, since: 0 });
   store.setItem("cyfr.waiting", `{${none.map((name) => `${JSON.stringify(name)}:${kept}`).join(",")}}`);
   await refused();
   // And storage that holds no calls at all holds none.
@@ -457,8 +460,10 @@ test("a tab whose storage cannot be read holds no call and was left for nothing"
 test("what the tab's storage holds under a card that is no call is not signed for: no signature is spent on it", async () => {
   const { home, store, confirmations } = layered();
   const sent = home.sent.length;
-  const call = { op: "vault.put", args: { entry: "e" }, idem: "k1" };
+  const call = { op: "vault.put", args: { entry: "e" }, idem: "k1", session_id: SESSION, since: 0 };
   const none: unknown[] = [null, 7, {}, "vault.put", [], [call], true];
+  // A call that says no session it was made in, or anything else than a time or a title beside it.
+  none.push({ op: call.op, args: call.args, idem: call.idem }, { ...call, session_id: 7 }, { ...call, since: undefined }, { ...call, since: "now" }, { ...call, lasts: "long" }, { ...call, lasts: 1.5 }, { ...call, title: 7 });
   // A call with a part missing, or of another kind than a call's.
   none.push({ op: call.op, args: call.args }, { op: call.op, idem: call.idem }, { args: call.args, idem: call.idem });
   none.push({ ...call, op: 7 }, { ...call, idem: null }, { ...call, args: null }, { ...call, args: [] }, { ...call, args: "{}" });
@@ -519,7 +524,8 @@ test("a change is signed on the account's pages, settled, and made again to the 
   const { sync, home: later } = wired();
   sync.start();
   later.greet();
-  const back = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const back = new Confirmations(sync, store, "https://accounts.example", () => {}, () => 1_900_000_000_000);
+  back.session(SESSION);
   assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3 });
   assert.equal(back.returned(), undefined);
   const done = back.signed(CARD, 3, "c2lnbmVk");
@@ -532,7 +538,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   const again = later.sent.at(-1) as Json;
   assert.equal(JSON.stringify({ ...again, id: repeated.id }), repeated.frame);
   later.say({ t: "ret", id: again.id, ok: { stored: { entry: "e", revision: 1 } } });
-  assert.deepEqual(await done, { asked: { op: asked.op, args: asked.args, idem: asked.idem }, outcome: { ok: { stored: { entry: "e", revision: 1 } } } });
+  assert.deepEqual(await done, { asked: { op: asked.op, args: asked.args, idem: asked.idem }, title: fresh.title, outcome: { ok: { stored: { entry: "e", revision: 1 } } } });
 
   // It is made once: signed again, nothing waits for the card, and nothing is sent.
   assert.deepEqual(await back.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } });
@@ -853,6 +859,69 @@ test("a link is followed by the middle button as by the left one: by a press onc
   // The right button's click is no press, and nothing of the guard's.
   assert.equal(link.dispatch("auxclick", { pointerId: 1, button: 2 }).defaultPrevented, false);
   assert.equal(pressed, 1);
+});
+
+/** A tab that asked for a change and left to have its card signed: what it kept, and the home it comes back to. */
+async function leftToSign() {
+  const { layer, button, home, store, confirmations, wait, day } = layered();
+  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await settle();
+  layer.take(fresh);
+  wait(GUARD_MS);
+  button("Sign").click();
+  const { sync, home: later } = wired();
+  sync.start();
+  later.greet();
+  /** The page it comes back to, in the session `session`. */
+  const back = (session: string) => {
+    const page = new Confirmations(sync, store, "https://accounts.example", () => {}, () => day.now);
+    page.session(session);
+    return page;
+  };
+  return { store, later, back, day, kept: () => JSON.parse(store.getItem("cyfr.waiting") ?? "{}") as Json };
+}
+
+test("a call is kept with the session it was made in and when its card came, and from when the card is signed with how long the home gave it", async () => {
+  const { kept, day } = await leftToSign();
+  assert.deepEqual(kept(), { [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1", session_id: SESSION, since: day.now, lasts: 300_000, title: fresh.title } });
+});
+
+test("what was signed is not used in another session than asked for it: nothing is settled, and the tab keeps that call no longer", async () => {
+  const { later, back, kept } = await leftToSign();
+  // Somebody else signed in meanwhile: the page that comes back is theirs.
+  const theirs = back(OTHER);
+  assert.deepEqual(kept(), {});
+  assert.equal(theirs.holds(CARD), false);
+  const { outcome } = await theirs.signed(CARD, 3, "c2lnbmVk");
+  assert.deepEqual("refusal" in outcome && [outcome.refusal.reason, outcome.refusal.message], ["session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again."]);
+  assert.equal(later.sent.some(({ t }) => t === "call"), false);
+});
+
+test("what was signed once its card had waited as long as the home gave it is not used, whatever the browser's clock says the time is", async () => {
+  const late = await leftToSign();
+  late.day.now += 300_000;
+  const { outcome } = await late.back(SESSION).signed(CARD, 3, "c2lnbmVk");
+  assert.deepEqual("refusal" in outcome && [outcome.refusal.reason, outcome.refusal.message], ["signed_late", "This waited too long to be signed, so it was not done. Ask for it again."]);
+  assert.deepEqual([late.kept(), late.later.sent.some(({ t }) => t === "call")], [{}, false]);
+
+  const timely = await leftToSign();
+  timely.day.now += 300_000 - 1;
+  void timely.back(SESSION).signed(CARD, 3, "c2lnbmVk");
+  assert.equal((timely.later.sent.at(-1) as Json).op, "system.settle");
+});
+
+test("a card that ends with nobody waiting for it here takes the call the tab kept for it", async () => {
+  for (const ended of [{ state: "expired" }, { state: "withdrawn" }, { state: "settled", verdict: "cancel" }, { state: "settled", verdict: "sign" }] as const) {
+    const { home, confirmations, store } = layered();
+    void confirmations.call("vault.put", { entry: "e" }, "k1");
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+    await settle();
+    void confirmations.heard(fresh);
+    assert.equal(confirmations.holds(CARD), true);
+    void confirmations.heard({ ...fresh, ...ended, revision: 4 });
+    assert.deepEqual([confirmations.holds(CARD), store.getItem("cyfr.waiting")], [false, "{}"], ended.state);
+  }
 });
 
 test("a tab that did not ask for a change neither signs nor settles its card", async () => {

@@ -513,8 +513,8 @@ pub trait Presence: Send + Sync {
 
 **In a browser** the account pages sign, so the kernel's document is replaced on the way:
 
-- **What is kept.** Before leaving, the kernel writes `{op, args, idem, session_id, deadline}` under the card's ID in its own tab's session storage. `args` are exactly what was sent: for a secret, the sealed message. No plaintext, signature, or cookie is kept, and none of it is logged.
-- **On return** the kernel clears the fragment, then requires that this tab holds an entry for the card the signed fragment names, that `ready` names the same `session_id`, and that the card's deadline has not passed. It settles with `signed`, then repeats the call with its `idem` and the card.
+- **What is kept.** The kernel writes `{op, args, idem, session_id, since, lasts, title}` under the card's ID in its own tab's session storage: the call, the session that made it, when the call was answered with its card by the browser's own clock, and, from when the card is signed, how long the home gave the card and the card's title. `lasts` is the card's deadline less the moment its ID says it was made, both by the home's clock. `args` are exactly what was sent: for a secret, the sealed message. No plaintext, signature, or cookie is kept, and none of it is logged.
+- **On return** the kernel clears the fragment, then requires that this tab holds an entry for the card the signed fragment names, that `ready` names the same `session_id`, and that the card has not waited as long as the home gave it. The wait is the time that passed in the browser since `since`, so a clock that is wrong refuses nothing. It settles with `signed`, then repeats the call with its `idem` and the card, and says what came of it: what the call gave where that is something to pass on, otherwise the card's title as done. A return that fails a requirement settles nothing, makes no call, and says why.
 - **Ownership.** Only the tab that made the call signs and settles its card. Any other tab shows the card, says where it waits, and offers *cancel*.
 - **The entry ends** when the card is settled or cancelled, at its deadline, on `revoke`, and when the session changes.
 

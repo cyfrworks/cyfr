@@ -277,7 +277,7 @@ test("the application stays across reconnects, and its streams end when the acti
 test("back from the account's pages, only the tab that asked settles the card and makes the call", async () => {
   // The originating tab: it holds the call, and left to sign its card.
   const store = new FakeStore();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1" } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1", session_id: SESSION, since: 0 } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
   const origin = await document_({ store, fragment: "c2lnbmVk" });
   origin.home.greet();
@@ -307,6 +307,47 @@ test("back from the account's pages, only the tab that asked settles the card an
   await settle();
   assert.deepEqual([plain.posts, plain.home.sent.some(({ t }) => t === "call")], [[], false]);
   for (const kernel of [origin, stranger, plain]) kernel.end();
+});
+
+/** A tab that comes back from the account's pages with a signature for the call `kept`, into the session `session`. */
+async function comesBack(kept: Json, session = SESSION) {
+  const store = new FakeStore();
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "program.add", args: { name: "notes" }, idem: "k1", session_id: SESSION, since: Date.now(), title: "Add this program", ...kept } }));
+  store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
+  const kernel = await document_({ store, fragment: "c2lnbmVk" });
+  kernel.home.greet("app1", "act_1", session);
+  await settle();
+  const said = () => kernel.form.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2);
+  return { ...kernel, said, calls: () => kernel.home.sent.filter(({ t }) => t === "call") };
+}
+
+test("back with a signature, the kernel says that what was signed for is done, whatever it was", async () => {
+  const kernel = await comesBack({});
+  const [settled] = kernel.calls();
+  kernel.home.say({ t: "ret", id: settled?.id, ok: {} });
+  await settle();
+  const again = kernel.calls()[1] as Json;
+  assert.deepEqual([again.op, again.idem, again.confirmation], ["program.add", "k1", CARD]);
+  kernel.home.say({ t: "ret", id: again.id, ok: { added: { program: "notes" } } });
+  await settle();
+  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["Done", "Add this program"]]);
+  kernel.end();
+});
+
+test("a signature that comes back into another session, or after its card waited longer than the home gave it, settles nothing and makes no call", async () => {
+  const theirs = await comesBack({}, OTHER);
+  assert.deepEqual([theirs.calls(), theirs.said()], [[], ["That was not done", "You signed in again since you asked for this, so it was not done. Ask for it again."]]);
+  assert.equal(theirs.store.getItem("cyfr.waiting"), "{}");
+  theirs.end();
+
+  const late = await comesBack({ since: Date.now() - 1000, lasts: 1000 });
+  assert.deepEqual([late.calls(), late.said()], [[], ["That was not done", "This waited too long to be signed, so it was not done. Ask for it again."]]);
+  assert.equal(late.store.getItem("cyfr.waiting"), "{}");
+  late.end();
+
+  const timely = await comesBack({ since: Date.now() - 1000, lasts: 60_000 });
+  assert.deepEqual(timely.calls().map(({ op }) => op), ["system.settle"]);
+  timely.end();
 });
 
 test("a sign-in's return is exchanged at the door before the socket opens", async () => {
@@ -340,7 +381,7 @@ test("a link that sets up a home or invites to it is signed for, and its word go
     // The tab had left to sign in, and kept something of whoever was here before.
     const store = new FakeStore();
     store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
-    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1" } }));
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1", session_id: SESSION, since: 0 } }));
     const kernel = await document_({ store, page, fragment: word });
     assert.deepEqual([kernel.address(), kernel.posts, [...store.held]], [page, [], []]);
     assert.deepEqual([kernel.signIn.textContent, kernel.signIn.hidden, kernel.status.textContent, kernel.home.sockets.length], [says, false, "", 0]);
@@ -462,7 +503,7 @@ test("another session's ready drops all that the last one showed, and shows what
   app.send({ t: "host", id: 2, act: "share_form" });
   app.send({ t: "op", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" });
   await settle();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1" } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1", session_id: SESSION, since: 0 } }));
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
   assert.deepEqual([kernel.frames().length, kernel.form.open, kernel.system.open], [1, true, true]);
 
@@ -489,7 +530,7 @@ test("another session's ready drops all that the last one showed, and shows what
 test("the application opens no form over a card, and what the kernel says over one is put beneath it, its guard begun anew", async () => {
   // Back from signing: the kernel says what was stored, and a card waits too.
   const store = new FakeStore();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1" } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1", session_id: SESSION, since: 0 } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
   const kernel = await document_({ store, fragment: "c2lnbmVk" });
   kernel.home.greet("app1");
@@ -545,7 +586,7 @@ test("a revoke with a card open and a newer application waiting never makes a fr
 
 test("a revoke while a signed card is being settled opens nothing over sign-in afterwards", async () => {
   const store = new FakeStore();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "channel.pair", args: { platform: "telegram", bot: "e" }, idem: "k1" } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "channel.pair", args: { platform: "telegram", bot: "e" }, idem: "k1", session_id: SESSION, since: 0 } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
   const kernel = await document_({ store, fragment: "c2lnbmVk" });
   kernel.home.greet();
@@ -683,12 +724,12 @@ test("a call whose card nobody waits for here is not made again when the card is
   await until(() => calls().length === 1);
   kernel.home.say({ t: "ret", id: calls()[0]?.id, refusal: signs });
   await until(() => !kernel.form.open);
-  // The page that comes back from signing makes it. Made here too, it would be made twice.
+  // Only a page that comes back with the card's signature makes it. Made here too, it would be made twice.
   assert.ok(kernel.store.held.get("cyfr.waiting")?.includes(CARD));
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { card: CARD, revision: 2, kind: "fresh_confirmation", state: "settled", title: "Share this", facts: [], verdicts: [], verdict: "sign" } });
   await settle();
   assert.equal(calls().length, 1);
-  assert.ok(kernel.store.held.get("cyfr.waiting")?.includes(CARD), "and it is kept for that page");
+  assert.equal(kernel.store.held.get("cyfr.waiting"), "{}", "and a card that is over is signed no more: the call kept for it is dropped");
   kernel.end();
 });
 

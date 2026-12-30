@@ -10,7 +10,7 @@ import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
-import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
+import { Confirmations, type Door, type Handoff, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
@@ -139,11 +139,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const bar = new Bar(guard, () => layer.open || forms.dialog.open);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
-      return undefined;
-    },
+    sign: (card) => confirmations.sign(card),
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
       if (open) return;
@@ -165,6 +161,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     signIn.hidden = true;
     signedIn.hidden = false;
     browser.arrived();
+    confirmations.session(told.session_id);
     // Another activation is another run of the home, whose streams have ended by now.
     activation = told.activation;
     shown?.tell(home());
@@ -175,9 +172,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
-      void confirmations.signed(card, revision, signed).then(({ asked, outcome }) => {
+      void confirmations.signed(card, revision, signed).then(({ asked, title, outcome }) => {
         if (began !== session) return;
-        forms.done(asked, outcome);
+        forms.done(asked, outcome, title);
         layer.raise();
       });
     }

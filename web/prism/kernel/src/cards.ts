@@ -38,6 +38,8 @@ export interface Card {
   sentence?: string;
   facts: Fact[];
   verdicts: Verdict[];
+  /** Until when it may be answered, in milliseconds since 1970. */
+  deadline?: number;
   /** What it was answered with, once it was. */
   verdict?: Verdict;
   /** What the account's pages sign, with `sign` among the verdicts. */
@@ -292,7 +294,7 @@ const said = (value: unknown) => typeof value === "string" && value !== "";
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, signing, line, payload } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -302,6 +304,7 @@ export function readCard(value: unknown): Card | undefined {
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
     [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
+    (deadline === undefined || Number.isSafeInteger(deadline)) &&
     Array.isArray(offered) &&
     offered.every((verdict) => may.includes(verdict)) &&
     // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done.

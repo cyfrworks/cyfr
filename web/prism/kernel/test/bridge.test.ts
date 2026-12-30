@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { CREDIT } from "../src/sync.ts";
 import { bridged } from "./bridged.ts";
-import { type FakeElement, type Json, settle } from "./fakes.ts";
+import { type FakeElement, type Json, SESSION, settle } from "./fakes.ts";
 
 test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
   const { says, told, sent } = bridged();
@@ -215,7 +215,8 @@ test("an application's call that waits for a card is kept, and made again with t
   await settle();
   // The bridge keeps the request open while the trusted card waits.
   assert.deepEqual(told, []);
-  assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), { [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1" } });
+  const { since, ...kept } = JSON.parse(store.getItem("cyfr.waiting") ?? "{}")[CARD];
+  assert.deepEqual([kept, typeof since], [{ op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION }, "number"]);
   assert.equal(confirmations.holds(CARD), true);
 
   // A settled card on the trusted stream repeats the call under the same key.

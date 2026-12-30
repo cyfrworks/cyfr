@@ -131,8 +131,8 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed. */
-  done(asked: Asked | undefined, outcome: Outcome): void {
+  /** Says what became of a call that was made again once its card was signed: what it gave where it gives something to pass on, and otherwise that what its card was called (`signed`) is done. */
+  done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     if ("refusal" in outcome) {
       // A pairing whose answer was lost is not asked for twice: its person starts one again.
       const again = outcome.refusal.class === "uncertain" && asked?.op === "channel.pair";
@@ -145,7 +145,7 @@ export class Forms {
       "channel.pair": ["Send this code to your bot", given.code],
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
-    const [title, what] = said[asked?.op ?? ""] ?? [];
+    const [title, what] = said[asked?.op ?? ""] ?? ["Done", signed];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word } = given;
     const posts = word

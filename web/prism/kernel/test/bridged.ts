@@ -9,7 +9,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import type { Posted } from "../src/sync.ts";
 import type { FromHost, ToApp } from "../src/wire/port.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, SESSION, fakeDocument, settle, wired } from "./fakes.ts";
 import "./gathered.ts";
 
 /** A door for a call that answers each piece it is asked for as a test says. */
@@ -44,6 +44,7 @@ export function bridged({ agreed = true } = {}) {
   const guard = new Guard(() => performance.now());
   const card = { waits: false };
   const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
+  confirmations.session(SESSION);
   const forms = new Forms(confirmations, () => card.waits, guard);
   const bar = new Bar(guard, () => card.waits || forms.dialog.open);
   const door = new Door();
