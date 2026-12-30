@@ -150,16 +150,17 @@ impl Door {
         }
     }
 
-    /// `args`, about the caller's own session where they end one: each home
-    /// has another.
-    async fn own(&self, name: &str, args: &Value) -> Value {
-        match name == "session.end" && args["session"].is_string() && self.token.is_none() {
+    /// `args`, which an example has it `accepted` with, about the caller's own
+    /// session where they end one: each home has another. What is to be
+    /// refused is asked for as it is written.
+    async fn own(&self, name: &str, (args, accepted): (&Value, bool)) -> Value {
+        match name == "session.end" && accepted && self.token.is_none() {
             true => self.house.ends(&self.cookie).await,
             false => args.clone(),
         }
     }
 
-    async fn by_http(&mut self, name: &str, args: &Value, key: &str) -> Came {
+    async fn by_http(&mut self, name: &str, args: (&Value, bool), key: &str) -> Came {
         let args = &self.own(name, args).await;
         let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
         let ask = ask.header("idempotency-key", key);
@@ -177,7 +178,7 @@ impl Door {
         Came::Refused(said)
     }
 
-    async fn by_socket(&mut self, name: &str, args: &Value, key: &str) -> Came {
+    async fn by_socket(&mut self, name: &str, args: (&Value, bool), key: &str) -> Came {
         self.calls += 1;
         let args = &self.own(name, args).await;
         let call = json!({
@@ -198,7 +199,7 @@ impl Door {
 /// two homes alike, and answers how many were made.
 async fn both_doors(chat: bool, names: &[&str]) -> usize {
     let (mut http, mut socket) = (Door::of(chat).await, Door::of(chat).await);
-    let mut made = 0;
+    let (mut made, mut written) = (0, 0);
     for name in names {
         let mut examples = examples(name);
         // Whatever ends a session is asked for last, and once.
@@ -211,8 +212,8 @@ async fn both_doors(chat: bool, names: &[&str]) -> usize {
             }
             made += 1;
             let key = format!("k{made}");
-            let over_http = http.by_http(name, &args, &key).await;
-            let over_socket = socket.by_socket(name, &args, &key).await;
+            let over_http = http.by_http(name, (&args, accepted), &key).await;
+            let over_socket = socket.by_socket(name, (&args, accepted), &key).await;
             // What is no object is no body of a call's over HTTP, which says
             // so before the Gate reads it as no arguments of the operation.
             if !args.is_object() {
@@ -234,8 +235,15 @@ async fn both_doors(chat: bool, names: &[&str]) -> usize {
             if !accepted && let Came::Refused(why) = &over_http {
                 assert_eq!(why["class"], "invalid_argument", "{name} {args}");
             }
-            let over = matches!(over_http, Came::Answered(_)) && *name == "session.end";
-            if over && !chat {
+            if *name == "session.end" && !chat {
+                let refused = matches!(over_http, Came::Refused(_));
+                assert_eq!(refused, !accepted, "{args}: {over_http:?}");
+                if refused {
+                    written += 1;
+                    continue;
+                }
+                // Every other example of it was asked for by now.
+                assert!(written > 5, "{written}");
                 // The socket of a session that ended says so, and closes.
                 let told = json!({ "t": "revoke", "reason": "ended" });
                 assert_eq!(socket.kernel.next().await, Heard::Said(told));

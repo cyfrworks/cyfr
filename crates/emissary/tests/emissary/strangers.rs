@@ -50,6 +50,13 @@ fn stops() -> Ask {
     Ask::post("/api/v2/call/thread.stop", &json!({ "thread": THREAD })).header("origin", ORIGIN)
 }
 
+/// A call that takes nothing away.
+fn says() -> Ask {
+    Ask::post("/api/v2/call/message.send", &json!({ "body": "Hi" }))
+        .header("origin", ORIGIN)
+        .header("idempotency-key", "k")
+}
+
 /// That `reply` says to come again in a moment.
 fn is_crowded(reply: &Reply) {
     assert_eq!(reply.status, 429, "{reply:?}");
@@ -317,7 +324,7 @@ async fn a_client_is_its_whole_network_and_an_installation_is_itself() {
 async fn a_session_waits_for_so_many_calls_and_every_other_calls_on() {
     let (house, crowds) = home().await;
     let other = house.signs_in_from(ELSEWHERE, &alice()).await;
-    let calls = |cookie: &str| stops().header("cookie", cookie);
+    let calls = |cookie: &str| says().header("cookie", cookie);
     let mut held = Vec::new();
     for _ in 0..64 {
         held.push(house.begins(CROWDS, calls(&crowds)).await);
@@ -333,7 +340,7 @@ async fn a_session_waits_for_so_many_calls_and_every_other_calls_on() {
     assert_eq!(answered.status, 200, "{answered:?}");
     // One whose body comes is answered, and makes room for another.
     let mut first = held.remove(0);
-    let body = json!({ "thread": THREAD }).to_string();
+    let body = json!({ "body": "Hi" }).to_string();
     first.write_all(body.as_bytes()).await.unwrap();
     assert_eq!(Reply::next(&mut first).await.status, 200);
     let until = Instant::now() + WITHIN;
@@ -341,4 +348,81 @@ async fn a_session_waits_for_so_many_calls_and_every_other_calls_on() {
         assert!(Instant::now() < until, "no place is free again");
         sleep(Duration::from_millis(2)).await;
     }
+}
+
+/// Whoever has all the places they may ends their session all the same, and
+/// whatever else only takes authority away goes through: by a few places
+/// beside, which are counted as any other. Which call that is goes by what it
+/// says, and not by its name.
+#[tokio::test]
+async fn what_only_takes_away_has_a_few_places_of_its_own() {
+    const TAKES: usize = 8;
+    let house = House::taking(TAKES, FakeCustody::default(), Vec::new());
+    house.alice().await;
+    let crowds = house.signs_in_from(ELSEWHERE, &alice()).await;
+    let other = house.signs_in_from(ELSEWHERE, &alice()).await;
+    let (chat, _) = house.chat(&crowds).await;
+    let calls = |cookie: &str, name: &str, args: &serde_json::Value| {
+        let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
+        from(
+            CROWDS,
+            ask.header("origin", ORIGIN).header("cookie", cookie),
+        )
+    };
+    let mut held = Vec::new();
+    for _ in 0..TAKES / 2 {
+        held.push(house.begins(CROWDS, says().header("cookie", &crowds)).await);
+    }
+    let until = Instant::now() + WITHIN;
+    while house
+        .asks(PROXY, from(CROWDS, says().header("cookie", &crowds)))
+        .await
+        .status
+        == 200
+    {
+        assert!(Instant::now() < until, "there is always a place more");
+        sleep(Duration::from_millis(2)).await;
+    }
+    // One of them pauses the chat, and the other has it go on.
+    let pauses = json!({ "channel": chat, "paused": true });
+    let goes_on = json!({ "channel": chat, "paused": false });
+    let paused = house
+        .asks(PROXY, calls(&crowds, "channel.update", &pauses))
+        .await;
+    assert_eq!(paused.status, 200, "{paused:?}");
+    is_crowded(
+        &house
+            .asks(PROXY, calls(&crowds, "channel.update", &goes_on))
+            .await,
+    );
+
+    // Those that say nothing have the two places there are beside, and no
+    // more of the listener than that. They are free again once they were
+    // waited for.
+    let ends = house.ends(&crowds).await;
+    let mut slow = Vec::new();
+    for _ in 0..TAKES {
+        slow.push(
+            house
+                .begins(CROWDS, calls(&crowds, "session.end", &ends))
+                .await,
+        );
+    }
+    let mut refused = 0;
+    for mut one in slow {
+        let reply = timeout(WITHIN, Reply::next(&mut one)).await.unwrap();
+        match reply.why().1.as_str() {
+            "too_many_at_once" => refused += 1,
+            why => assert_eq!(why, "body_too_slow"),
+        }
+    }
+    assert_eq!(refused, TAKES - 2);
+    let answered = house
+        .asks(PROXY, from(CROWDS, says().header("cookie", &other)))
+        .await;
+    assert_eq!(answered.status, 200, "{answered:?}");
+    let ended = house
+        .asks(PROXY, calls(&crowds, "session.end", &ends))
+        .await;
+    assert_eq!(ended.status, 200, "{ended:?}");
 }

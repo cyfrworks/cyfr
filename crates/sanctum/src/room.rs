@@ -12,6 +12,7 @@ use serde_json::value::RawValue;
 use crate::gate::{Found, Met};
 use crate::ops::channel::ChannelUpdateArgs;
 use crate::ops::pairing::{PairingSettleArgs, PairingSettleArgsVerdict as Verdict};
+use crate::ops::system::{SystemSettleArgs, Verdict as Said};
 use crate::ops::vault::VaultUpdateArgs;
 use crate::rows::DeviceState;
 use crate::tables::Rows;
@@ -63,6 +64,22 @@ pub(crate) fn only_takes_away(
         },
         _ => Ok(false),
     }
+}
+
+/// The same of a call that nothing else is held by: an answer to a card takes
+/// away where it says no, whichever card it is.
+pub(crate) fn only_says_no(
+    rows: &Rows<'_, '_>,
+    decl: &OpDecl,
+    found: &Found,
+    said: &RawValue,
+) -> Result<bool, Refusal> {
+    if decl.reduces_authority != Reduces::ByCard {
+        return only_takes_away(rows, decl, found, said);
+    }
+    let answer = serde_json::from_str::<SystemSettleArgs>(said.get());
+    let verdict = answer.ok().map(|answer| answer.verdict);
+    Ok(matches!(verdict, Some(Said::Deny | Said::Cancel)))
 }
 
 /// Whether a home whose storage is as `reserve` says takes a call of `decl`,

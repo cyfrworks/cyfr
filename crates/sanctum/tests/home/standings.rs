@@ -5,6 +5,7 @@
 //! of.
 
 use arca::{AthanorGrant, WriteTx};
+use prima::SessionId;
 use prima::teller::CredentialKind;
 use sanctum::authority::StandingKind;
 use sanctum::ops::{ChannelCreate, ChannelRevoke, ChannelUpdate};
@@ -1583,4 +1584,56 @@ async fn a_person_with_many_chats_is_told_of_every_one_page_after_page() {
         past,
         json!({ "channels": { "channels": [], "more": false } })
     );
+}
+
+/// Whoever has no place left for a call asks whether it only takes authority
+/// away: by what its operation declares, and by what the call says where that
+/// decides.
+#[tokio::test]
+async fn a_call_that_only_takes_away_is_told_by_what_it_says() {
+    let home = home();
+    let me = home.alice().await;
+    let (chat, _) = home.connects_chat(&me, "WeChat").await;
+    let unknown = StandingId::mint(1, [9; 10]);
+    let gate = home.sanctum.gate();
+    let settles = |verdict: &str| {
+        let card = CardId::mint(1, [1; 10]);
+        json!({ "card": card, "revision": 0, "verdict": verdict })
+    };
+    let session = SessionId::mint(1, [1; 10]);
+    for (name, args, wanted) in [
+        ("session.end", json!({ "session": session }), true),
+        ("channel.revoke", json!({ "channel": unknown }), true),
+        ("channel.list", json!({}), false),
+        ("channel.create", json!({ "label": "a" }), false),
+        (
+            "channel.update",
+            json!({ "channel": chat, "paused": true }),
+            true,
+        ),
+        (
+            "channel.update",
+            json!({ "channel": chat, "paused": false }),
+            false,
+        ),
+        (
+            "channel.update",
+            json!({ "channel": unknown, "paused": true }),
+            false,
+        ),
+        ("channel.update", json!({ "channel": chat }), false),
+        ("channel.update", json!({}), false),
+        ("system.settle", settles("deny"), true),
+        ("system.settle", settles("cancel"), true),
+        ("system.settle", settles("allow_once"), false),
+        ("system.settle", settles("sign"), false),
+        ("system.settle", json!({}), false),
+        ("nothing.here", json!({}), false),
+    ] {
+        let (name, call) = (OpName::declared(name), raw(args.clone()));
+        let is = gate.only_takes_away(&me, &name, &call).await;
+        assert_eq!(is, wanted, "{name} {args}");
+        let nobody = Caller::Anonymous(Ingress::Loopback);
+        assert!(!gate.only_takes_away(&nobody, &name, &call).await);
+    }
 }

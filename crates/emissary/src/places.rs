@@ -116,11 +116,19 @@ impl Shares {
 /// chat's or their device's sockets, and the calls it waits for over HTTP.
 /// Each has its own bound, and together they are at most half of what a
 /// listener takes of one peer, so that one of them leaves room for others.
+/// Beside that half there are a few places for calls that only take authority
+/// away.
 pub(crate) struct Holders {
     all: Arc<Places<Holder>>,
     sockets: Arc<Places<Holder>>,
     calls: Arc<Places<Holder>>,
+    takes_away: Arc<Places<Holder>>,
 }
+
+/// The most places of one holder's for calls that only take authority away.
+/// Of a listener that takes few it is a quarter of what it takes of one peer,
+/// and never none.
+const MAX_TAKING_AWAY: usize = 4;
 
 impl Holders {
     pub(crate) fn of(of_a_peer: usize) -> Self {
@@ -129,6 +137,7 @@ impl Holders {
             all: places((of_a_peer / 2).max(1)),
             sockets: places(MAX_SOCKETS),
             calls: places(MAX_CALLS),
+            takes_away: places((of_a_peer / 4).clamp(1, MAX_TAKING_AWAY)),
         }
     }
 
@@ -140,6 +149,12 @@ impl Holders {
     /// The same for a call.
     pub(crate) fn call(&self, holder: &Holder) -> Option<Held> {
         self.one(&self.calls, holder)
+    }
+
+    /// A place beside those for a call that only takes authority away.
+    pub(crate) fn takes_away(&self, holder: &Holder) -> Option<Held> {
+        let place = self.takes_away.one(holder.clone())?;
+        Some(Box::new(place))
     }
 
     fn one(&self, of: &Arc<Places<Holder>>, holder: &Holder) -> Option<Held> {
@@ -306,5 +321,26 @@ mod tests {
         assert_eq!(most(8, true), (4, 0));
         assert_eq!(most(8, false), (4, 0));
         assert_eq!(most(1, true), (1, 0));
+    }
+
+    /// Those that only take authority away find a few places beside, however
+    /// many ordinary ones are taken, and no more than that: another holder
+    /// still comes in.
+    #[test]
+    fn what_takes_away_has_a_few_places_beside() {
+        for (of_a_peer, few) in [(1, 1), (4, 1), (8, 2), (16, 4), (512, 4)] {
+            let (holders, own) = (Holders::of(of_a_peer), Holder::Device("own".to_owned()));
+            let mut held = Vec::new();
+            held.extend(std::iter::from_fn(|| holders.call(&own)));
+            held.extend(std::iter::from_fn(|| holders.socket(&own)));
+            let ordinary = held.len();
+            held.extend(std::iter::from_fn(|| holders.takes_away(&own)));
+            assert_eq!(held.len() - ordinary, few, "{of_a_peer}");
+            assert!(of_a_peer < 3 || held.len() < of_a_peer, "{of_a_peer}");
+            let other = Holder::Device("other".to_owned());
+            assert!(holders.takes_away(&other).is_some());
+            held.pop();
+            assert!(holders.call(&own).is_none() && holders.takes_away(&own).is_some());
+        }
     }
 }

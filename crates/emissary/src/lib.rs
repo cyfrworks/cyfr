@@ -115,9 +115,11 @@ impl Home {
         declared.is_none_or(|decl| decl.door != Door::Http)
     }
 
-    /// Whether a call of `name` takes authority away, or does where what it is
-    /// asked says so. None of those is refused for want of a place: whoever
-    /// holds all there are of a session would keep it so.
+    /// Whether a call of `name` may be one that only takes authority away,
+    /// which its operation declares. Whether this very one does is asked once
+    /// it is there (`Gate::only_takes_away`). None that does is refused for
+    /// want of an ordinary place: whoever holds all there are of a session
+    /// would keep it so.
     fn may_take_away(&self, name: &OpName) -> bool {
         let declared = self.sanctum.gate().catalog().operation(name);
         declared.is_some_and(|decl| decl.reduces_authority != Reduces::No)

@@ -539,6 +539,78 @@ async fn a_socket_is_gone_a_second_after_what_it_is_had_by() {
     }
 }
 
+/// What waited when a session ended is written to nobody, though its reader
+/// takes all there is within the second that is left: what was on its way by
+/// then, the answer to whoever ended it by this socket, and that it is over.
+#[tokio::test]
+async fn nothing_that_waited_is_said_once_a_session_is_over() {
+    for signs_out_here in [true, false] {
+        let house = House::new();
+        let cookie = house.alice().await;
+        let mut kernel = stops_reading(&house, &cookie).await;
+        let ends = house.ends(&cookie).await;
+        let stops = json!({
+            "t": "call", "id": 7, "op": "thread.stop", "args": { "thread": THREAD }, "idem": "a",
+        });
+        kernel.says(&stops).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if signs_out_here {
+            let call = json!({
+                "t": "call", "id": 9, "op": "session.end", "args": ends, "idem": "k",
+            });
+            kernel.says(&call).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        } else {
+            let other = house.signs_in(&sanctum::testing::alice()).await;
+            let ended = house.calls(&other, "session.end", &ends).await;
+            assert_eq!(ended.status, 200, "{ended:?}");
+        }
+        let mut said = Vec::new();
+        loop {
+            match kernel.next().await {
+                Heard::Said(frame) => said.push(frame),
+                Heard::Closed(code) => {
+                    assert_eq!(code, Some(1000));
+                    break;
+                }
+            }
+        }
+        // The stream's own items were on their way before.
+        said.retain(|frame| frame["t"] != "ev");
+        let told = json!({ "t": "revoke", "reason": "ended" });
+        assert_eq!(said.pop(), Some(told));
+        let answered: Vec<_> = said.iter().map(|frame| &frame["id"]).collect();
+        let wanted = if signs_out_here { vec![9] } else { Vec::new() };
+        assert_eq!(answered, wanted, "{said:?}");
+    }
+}
+
+/// Many streams at once find no more room than one: whatever is written out
+/// for them is within the one bound, and each item is said once.
+#[tokio::test(start_paused = true)]
+async fn many_streams_wait_within_the_same_bound() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    for id in 1..=64 {
+        kernel.says(&reads(id, 1_024)).await;
+    }
+    let long = "x".repeat(60_000);
+    for _ in 0..4 {
+        house.thread.aqua_says(&long);
+    }
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let mut said = std::collections::BTreeSet::new();
+    for _ in 0..64 * 4 {
+        let frame = kernel.hears().await;
+        assert!(
+            said.insert((frame["id"].as_u64(), frame["seq"].as_u64())),
+            "{}",
+            frame["id"]
+        );
+    }
+}
+
 /// A place is its connection's, and is given back with it: whoever closes one
 /// end while the home still writes to the other has it still.
 #[tokio::test(start_paused = true)]
@@ -582,7 +654,8 @@ async fn a_session_leaves_room_for_another_of_a_home_that_takes_few() {
         200
     );
     held.push(Kernel::ready(&house, &crowds).await);
-    let refused = house.calls(&crowds, "thread.stop", &stops).await;
+    let refused = house.calls(&crowds, "message.send", &json!({ "body": "Hi" }));
+    let refused = refused.await;
     assert_eq!(
         (refused.status, refused.why().1.as_str()),
         (429, "too_many_at_once")

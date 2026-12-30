@@ -10,19 +10,21 @@
 //! same: whoever made it asks again under its key.
 
 use std::collections::BTreeMap;
+use std::future::poll_fn;
 use std::io::Cursor;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use arca::{Store, WallTime};
 use hyper::body::Bytes;
 use prima::op::Lane;
 use prima::task::{Canceller, Token};
-use prima::{Class, Operation as _, Reason, Refusal, Seq, Stage, StreamName};
-use sanctum::ops::SessionEnd;
-use sanctum::{Caller, Ends, Event, RawSubject, Subscription, Tracked};
+use prima::{Class, Operation as _, Reason, Refusal, Seq, SessionId, Stage, StreamName};
+use sanctum::ops::{SessionEnd, SessionEndArgs};
+use sanctum::{Caller, Ends, Event, RawCall, RawSubject, Subscription, Tracked};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{sleep, timeout, timeout_at};
@@ -277,6 +279,7 @@ impl Socket {
             Some(session) => session.ends(self.home.sanctum.store()).or(&let_go),
             None => Ends::by(let_go),
         };
+        self.out.is_had_by(ends.clone());
         let ends = self.clone().ends(ends);
         self.home.tasks.effect("sync.session", Box::pin(ends));
 
@@ -330,9 +333,10 @@ impl Socket {
             true => sync::SESSION_EXPIRED,
             false => sync::SESSION_ENDED,
         };
-        // Whoever ended their session by a call of this socket is answered
-        // first, as they are over HTTP. What they are told after it is within
-        // the same moment.
+        // Nothing that waited is written from here on. Whoever ended their
+        // session by a call of this socket is answered first all the same, as
+        // they are over HTTP. What they are told after it is within the same
+        // moment.
         let until = self.out.last().leaves(REVOKED_WITHIN);
         let answered = timeout_at(until, self.leaves.acquire()).await;
         self.out.revoke(sync::revoke(reason));
@@ -372,23 +376,32 @@ impl Socket {
         }
         let one = match self.calls.clone().try_acquire_owned() {
             Ok(one) => Some(one),
-            Err(_) if self.home.may_take_away(&name) => {
+            Err(_) => {
+                let gate = self.home.sanctum.gate();
+                if !gate.only_takes_away(caller, &name, &raw).await {
+                    return answers(Err(BUSY.into()));
+                }
                 self.takes_away.clone().acquire_owned().await.ok()
             }
-            Err(_) => return answers(Err(BUSY.into())),
         };
+        let own = caller.session().map(|session| session.id());
+        let ends_own = name == SessionEnd::NAME && own.is_some() && ends(&raw) == own;
         let (socket, caller) = (self.clone(), caller.clone());
         let work = async move {
             let gate = socket.home.sanctum.gate();
-            let leaving = match name == SessionEnd::NAME {
+            let leaving = match ends_own {
                 true => socket.leaves.clone().acquire_owned().await.ok(),
                 false => None,
             };
             let outcome = gate.dispatch(&caller, name, raw).await;
-            socket.out.say(Lane::System, Ret::of(id, outcome).write());
-            // A socket that closes writes nothing that still waits.
+            let ret = Ret::of(id, outcome).write();
+            // The one answer that goes out once the session is over, and what
+            // is told after it waits until it has.
             if leaving.is_some() {
+                socket.out.answers_last(ret);
                 socket.out.settled().await;
+            } else {
+                socket.out.say(Lane::System, ret);
             }
             drop((one, leaving));
         };
@@ -509,41 +522,61 @@ impl Socket {
                     () = credits.take() => {}
                 }
             }
-            let item = tokio::select! {
-                biased;
-                () = over.cancelled() => return (REVOKED, last),
-                () = &mut ended => return (REVOKED, last),
-                item = opened.items.next() => item,
+            let (item, kept) = {
+                let mut next = opened.items.next();
+                loop {
+                    let mut room = pin!(self.out.room());
+                    room.as_mut().enable();
+                    // It is asked for an item only while there is room for the
+                    // largest, which is given back where none is there yet.
+                    let comes = poll_fn(|cx| {
+                        let kept = match lane {
+                            Lane::System => None,
+                            Lane::Interactive | Lane::Bulk => match self.out.keeps_room() {
+                                None => return Poll::Ready(None),
+                                kept => kept,
+                            },
+                        };
+                        next.as_mut().poll(cx).map(|item| Some((item, kept)))
+                    });
+                    tokio::select! {
+                        biased;
+                        () = over.cancelled() => return (REVOKED, last),
+                        () = &mut ended => return (REVOKED, last),
+                        comes = comes => if let Some(comes) = comes {
+                            break comes;
+                        },
+                    }
+                    tokio::select! {
+                        biased;
+                        () = over.cancelled() => return (REVOKED, last),
+                        () = &mut ended => return (REVOKED, last),
+                        () = room => {}
+                    }
+                }
             };
             let Some(Event { seq, data }) = item else {
                 return (if ends.have_come() { REVOKED } else { ENDED }, last);
             };
-            let mut waits = Some(sync::ev(id, seq, &data));
-            while let Some(text) = waits.take() {
-                let mut room = pin!(self.out.room());
-                room.as_mut().enable();
-                {
-                    // Held while it is said, so that it is not said of a
-                    // stream its reader has just let go.
-                    let _streams = self.streams();
-                    if over.is_cancelled() {
-                        return (REVOKED, last);
-                    }
-                    waits = self.out.item(lane, id, &ends, text).err();
+            {
+                // Held while it is said, so that it is not said of a stream
+                // its reader has just let go.
+                let _streams = self.streams();
+                if over.is_cancelled() {
+                    return (REVOKED, last);
                 }
-                if waits.is_none() {
-                    break;
-                }
-                tokio::select! {
-                    biased;
-                    () = over.cancelled() => return (REVOKED, last),
-                    () = &mut ended => return (REVOKED, last),
-                    () = room => {}
-                }
+                let text = sync::ev(id, seq, &data);
+                self.out.item(lane, id, &ends, (text, kept));
             }
             last = Some(seq);
         }
     }
+}
+
+/// The session a call of `session.end` is to end, where it names one.
+fn ends(call: &RawCall) -> Option<SessionId> {
+    let args = serde_json::from_str::<SessionEndArgs>(call.args.get());
+    args.ok().map(|args| args.session)
 }
 
 fn ended(why: Broken) -> Closing {

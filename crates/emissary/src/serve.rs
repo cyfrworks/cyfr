@@ -44,8 +44,8 @@ use crate::{AsyncConn, Home, auth, device, kernel, link, socket};
 const MAX_CALL_BYTES: usize = 1024 * 1024;
 /// How long a body may take to come.
 pub(crate) const BODY_WITHIN: Duration = Duration::from_secs(30);
-/// The same of a call that may take authority away, where its caller has all
-/// the places they may: it holds a connection beyond those.
+/// The same of a call that may only take authority away, where its caller has
+/// all the ordinary places they may: it has one of the few beside those.
 const TAKES_AWAY_WITHIN: Duration = Duration::from_secs(3);
 
 pub(crate) type Answer = Response<Whole>;
@@ -357,21 +357,22 @@ async fn route<C: AsyncConn>(
             let name = rest.first().and_then(|name| OpName::parse(name));
             let name = name.ok_or(kernel::NOT_OFFERED)?;
             // Its body has yet to come, and its answer to be taken.
-            let (place, within) = match Holder::of(&caller) {
+            let (place, takes_away) = match Holder::of(&caller) {
                 None => {
                     let stranger: Held = Box::new(arrived.stranger(home)?);
-                    (Some(stranger), BODY_WITHIN)
+                    (stranger, false)
                 }
                 Some(holder) => match home.holders.call(&holder) {
-                    Some(place) => (Some(place), BODY_WITHIN),
-                    // It finds no place, and is let in for as long as it
-                    // takes to say what it takes away.
-                    None if home.may_take_away(&name) => (None, TAKES_AWAY_WITHIN),
+                    Some(place) => (place, false),
+                    None if home.may_take_away(&name) => {
+                        let beside = home.holders.takes_away(&holder);
+                        (beside.ok_or(kernel::BUSY)?, true)
+                    }
                     None => return Err(kernel::BUSY.into()),
                 },
             };
-            let answered = call(home, &asking, &caller, (name, within), request).await?;
-            return Ok(answered.map(|body| body.keeping(place)));
+            let answered = call(home, &asking, &caller, (name, takes_away), request).await?;
+            return Ok(answered.map(|body| body.keeping(Some(place))));
         }
         Admission::Door(Door::Sync) => {
             let asking = Asking::of(arrived, &reached, headers)?;
@@ -590,12 +591,12 @@ pub(crate) fn object<'b, T: Deserialize<'b>>(body: &'b [u8]) -> Result<T, Refusa
 }
 
 /// One operation: its arguments are the body, and what goes beside them its
-/// headers.
+/// headers. One with a place that `takes_away` has to do that, and no more.
 async fn call(
     home: &Home,
     asking: &Asking,
     caller: &Caller,
-    (name, within): (OpName, Duration),
+    (name, takes_away): (OpName, bool),
     request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     let beside = |header: &HeaderName| {
@@ -614,6 +615,10 @@ async fn call(
     let confirmation = beside(&CONFIRMATION).map_err(|()| NOT_JSON)?;
     let confirmation = confirmation.map(|card| CardId::parse(&card));
     let confirmation = confirmation.transpose().map_err(|_| NOT_JSON)?;
+    let within = match takes_away {
+        true => TAKES_AWAY_WITHIN,
+        false => BODY_WITHIN,
+    };
     let body = body_of(request, JSON, (MAX_CALL_BYTES, within)).await?;
     let args: Box<RawValue> = object(&body)?;
     let call = RawCall {
@@ -621,8 +626,12 @@ async fn call(
         confirmation,
         ..RawCall::new(args.into())
     };
+    let gate = home.sanctum.gate();
+    if takes_away && !gate.only_takes_away(caller, &name, &call).await {
+        return Err(kernel::BUSY.into());
+    }
     let ends_one = name == SessionEnd::NAME;
-    let answered = home.sanctum.gate().dispatch(caller, name, call).await?;
+    let answered = gate.dispatch(caller, name, call).await?;
     let answer = Box::<str>::from(answered.answer);
     let mut answer = json(StatusCode::OK, String::from(answer));
     // Where it was the page's own that ended, it keeps its cookie no more.

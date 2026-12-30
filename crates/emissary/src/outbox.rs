@@ -5,13 +5,16 @@
 //! goes out before anything in a higher one, however long that has waited.
 //!
 //! A stream's items are only ever put here against credit its reader gave,
-//! and only where there is room for them. What nobody gave credit for, as an
+//! and only where there is room for them: it is kept before one is written
+//! out, so that none waits anywhere else. What nobody gave credit for, as an
 //! answer or that a stream is over, finds room or closes the socket: whoever
 //! leaves so much lying is let go, comes back and reads its streams on from
 //! where it was.
 //!
 //! An item keeps the right it was read by for as long as it is here, whether
-//! or not its stream still goes on. Once that is over it is written no more.
+//! or not its stream still goes on. Once that is over it is written no more,
+//! and once the right its reader has the socket by is, nothing is but what
+//! tells them so.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -28,7 +31,12 @@ use crate::socket::{Closing, MAX_SYNC_FRAME_BYTES};
 pub(crate) const MAX_SYSTEM_PENDING: usize = 32;
 /// The most bytes that wait in all three lanes: what the first holds when it
 /// is full of the largest frames.
-const MAX_WAITING_BYTES: usize = MAX_SYSTEM_PENDING * (MAX_SYNC_FRAME_BYTES + size_of::<Queued>());
+const MAX_WAITING_BYTES: usize = MAX_SYSTEM_PENDING * LARGEST;
+/// What the largest frame takes of that.
+const LARGEST: usize = MAX_SYNC_FRAME_BYTES + size_of::<Queued>();
+/// The most of it that is for items: a largest frame's room is left to
+/// whatever nobody gave credit for.
+const MAX_ITEM_BYTES: usize = MAX_WAITING_BYTES - LARGEST;
 
 /// One thing to be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +53,9 @@ struct Queued {
     /// When the right it was read by is over. None for what is the socket's
     /// own to say, or was read by the right its reader has the socket by.
     by: Option<Ends>,
+    /// Whether it is said though the right its reader has the socket by is
+    /// over: the answer to whoever ended it, and that it is.
+    is_last: bool,
     saying: Saying,
 }
 
@@ -53,7 +64,15 @@ impl Queued {
         Self {
             of: None,
             by: None,
+            is_last: false,
             saying,
+        }
+    }
+
+    const fn last(text: String) -> Self {
+        Self {
+            is_last: true,
+            ..Self::own(Saying::Text(text))
         }
     }
 
@@ -74,6 +93,12 @@ struct State {
     lanes: [VecDeque<Queued>; 3],
     /// What all of the lanes hold.
     bytes: usize,
+    /// What is kept for items that are being asked for, and whether another
+    /// found no room for it.
+    kept: usize,
+    is_wanted: bool,
+    /// The right its reader has the socket by. None until that is known.
+    had_by: Option<Ends>,
     /// Nothing is added once this is set.
     closing: Option<Closing>,
 }
@@ -103,7 +128,7 @@ impl State {
             self.lanes = Default::default();
             self.bytes = 0;
             if let Some(text) = last {
-                self.put(Lane::System, Queued::own(Saying::Text(text)));
+                self.put(Lane::System, Queued::last(text));
             }
             self.closing = Some(why);
         }
@@ -119,7 +144,7 @@ impl State {
             return;
         }
         let is_full = lane == Lane::System && self.lanes[0].len() >= MAX_SYSTEM_PENDING;
-        if is_full || self.bytes + queued.bytes() > MAX_WAITING_BYTES {
+        if is_full || self.bytes + self.kept + queued.bytes() > MAX_WAITING_BYTES {
             return self.close(None, Closing::Overrun);
         }
         self.put(lane, queued);
@@ -127,9 +152,10 @@ impl State {
 
     /// What is written next, which its reader may still have, and until when.
     fn next(&mut self) -> Option<(Saying, Option<Ends>)> {
+        let is_over = |right: &Option<Ends>| right.as_ref().is_some_and(Ends::have_come);
         while let Some(next) = self.lanes.iter_mut().find_map(VecDeque::pop_front) {
             self.bytes -= next.bytes();
-            if !next.by.as_ref().is_some_and(Ends::have_come) {
+            if next.is_last || !is_over(&self.had_by) && !is_over(&next.by) {
                 return Some((next.saying, next.by));
             }
         }
@@ -141,6 +167,29 @@ impl State {
             lane.retain(|queued| queued.of != Some(of));
         }
         self.bytes = self.lanes.iter().flatten().map(Queued::bytes).sum();
+    }
+}
+
+/// Room among what waits, for one item.
+pub(crate) struct Kept<'a>(&'a Outbox);
+
+impl Kept<'_> {
+    /// Gives it back to `state`, which is held.
+    fn is_given_back(self, state: &mut State) {
+        state.kept -= LARGEST;
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Kept<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.kept -= LARGEST;
+        let is_wanted = std::mem::take(&mut state.is_wanted);
+        drop(state);
+        if is_wanted {
+            self.0.written.notify_waiters();
+        }
     }
 }
 
@@ -169,27 +218,51 @@ impl Outbox {
         self.change(|state| state.add(Lane::System, Queued::own(Saying::Pong(ping))));
     }
 
-    /// Says an item of the stream `of`, which was read by the right that ends
-    /// with `by`, or answers it where it has to wait for room. One of the
-    /// first lane waits for none.
-    pub(crate) fn item(&self, lane: Lane, of: u64, by: &Ends, text: String) -> Result<(), String> {
-        let (of, by) = (Some(of), Some(by.clone()));
-        let queued = Queued {
-            of,
-            by,
-            saying: Saying::Text(text),
-        };
+    /// Says what is to go out though its reader's right to the socket is over
+    /// by then: what they are answered who ended it.
+    pub(crate) fn answers_last(&self, text: String) {
+        self.change(|state| state.add(Lane::System, Queued::last(text)));
+    }
+
+    /// The right its reader has the socket by. Once that is over nothing that
+    /// waits is written.
+    pub(crate) fn is_had_by(&self, right: Ends) {
+        self.change(|state| state.had_by = Some(right));
+    }
+
+    /// Room for the largest item there is, until it is said or this is let go
+    /// of. None where there is not so much: `room` says when to ask again.
+    pub(crate) fn keeps_room(&self) -> Option<Kept<'_>> {
         let mut state = self.state();
-        let waits = lane != Lane::System
-            && state.closing.is_none()
-            && state.bytes + queued.bytes() > MAX_WAITING_BYTES;
-        if let (true, Saying::Text(text)) = (waits, queued.saying.clone()) {
-            return Err(text);
+        if state.closing.is_none() && state.bytes + state.kept + LARGEST > MAX_ITEM_BYTES {
+            state.is_wanted = true;
+            return None;
         }
-        state.add(lane, queued);
-        drop(state);
-        self.changed();
-        Ok(())
+        state.kept += LARGEST;
+        Some(Kept(self))
+    }
+
+    /// Says an item of the stream `of`, which was read by the right that ends
+    /// with `by`, in the room that was kept for it. One of the first lane has
+    /// none.
+    pub(crate) fn item(
+        &self,
+        lane: Lane,
+        of: u64,
+        by: &Ends,
+        (text, kept): (String, Option<Kept<'_>>),
+    ) {
+        let queued = Queued {
+            of: Some(of),
+            by: Some(by.clone()),
+            ..Queued::own(Saying::Text(text))
+        };
+        self.change(|state| {
+            if let Some(kept) = kept {
+                kept.is_given_back(state);
+            }
+            state.add(lane, queued);
+        });
     }
 
     /// Ready once something was written or taken back since this was asked,
@@ -278,9 +351,15 @@ mod tests {
         ready(outbox.next()).map(|(saying, _)| saying)
     }
 
+    /// Says an item in room that is kept for it.
+    fn says(outbox: &Outbox, lane: Lane, (of, by): (u64, &Ends), said: String) {
+        let kept = outbox.keeps_room();
+        assert!(kept.is_some());
+        outbox.item(lane, of, by, (said, kept));
+    }
+
     fn item(outbox: &Outbox, lane: Lane, of: u64, said: &str) {
-        let by = Ends::default();
-        outbox.item(lane, of, &by, said.to_owned()).unwrap();
+        says(outbox, lane, (of, &Ends::default()), said.to_owned());
     }
 
     /// Everything that would be written now, in its order.
@@ -395,8 +474,7 @@ mod tests {
         let (over, revoked) = prima::task::Token::new();
         let seat = Ends::by(revoked);
         for said in ["a", "b"] {
-            let said = said.to_owned();
-            outbox.item(Lane::Interactive, 1, &seat, said).unwrap();
+            says(&outbox, Lane::Interactive, (1, &seat), said.to_owned());
         }
         item(&outbox, Lane::Interactive, 2, "c");
         let (saying, by) = ready(outbox.next()).unwrap();
@@ -455,37 +533,73 @@ mod tests {
         assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
     }
 
-    /// Whoever gave room for an item is sent it once there is some. What
-    /// nobody gave room for closes the socket.
+    /// Once the right its reader has the socket by is over they are written
+    /// nothing that waited, but the answer to whoever ended it and that it is.
     #[test]
-    fn an_item_waits_for_room_and_an_answer_does_not() {
+    fn what_waits_is_dropped_with_the_right_the_socket_is_had_by() {
+        let outbox = Outbox::default();
+        outbox.say(Lane::System, "ready".to_owned());
+        let (over, revoked) = prima::task::Token::new();
+        outbox.is_had_by(Ends::by(revoked));
+        outbox.say(Lane::System, "an answer".to_owned());
+        assert_eq!(next(&outbox), Some(text("ready")));
+        item(&outbox, Lane::Interactive, 1, "an item");
+        outbox.pong(vec![1]);
+        over.cancel();
+        outbox.say(Lane::System, "another answer".to_owned());
+        assert_eq!(next(&outbox), None);
+        assert_eq!(outbox.state().bytes, 0);
+        outbox.say(Lane::System, "one more".to_owned());
+        outbox.answers_last("it is ended".to_owned());
+        assert_eq!(next(&outbox), Some(text("it is ended")));
+        outbox.revoke("over".to_owned());
+        let last = [text("over"), Saying::Close(Closing::Done)];
+        assert_eq!(all(&outbox), last);
+    }
+
+    /// Room is kept for the largest item before one is asked for, and what
+    /// waits is never more than its bound, with that. What nobody gave room
+    /// for finds what is left to it, or closes the socket.
+    #[test]
+    fn room_is_kept_for_an_item_and_an_answer_has_its_own() {
         let outbox = Outbox::default();
         let by = Ends::default();
         let largest = || "x".repeat(MAX_SYNC_FRAME_BYTES);
-        for _ in 0..MAX_SYSTEM_PENDING {
-            outbox.item(Lane::Bulk, 1, &by, largest()).unwrap();
-        }
-        let waits = outbox.item(Lane::Interactive, 2, &by, "waits".to_owned());
-        assert_eq!(waits, Err("waits".to_owned()));
+        let fills = || {
+            while let Some(kept) = outbox.keeps_room() {
+                outbox.item(Lane::Bulk, 1, &by, (largest(), Some(kept)));
+            }
+        };
+        let holds = || {
+            let state = outbox.state();
+            state.bytes + state.kept
+        };
+        fills();
+        assert_eq!(holds(), MAX_ITEM_BYTES);
         let mut room = pin!(outbox.room());
         room.as_mut().enable();
         assert_eq!(ready(room.as_mut()), None);
         assert_eq!(next(&outbox), Some(text(&largest())));
         assert_eq!(ready(room), Some(()));
-        outbox
-            .item(Lane::Interactive, 2, &by, waits.unwrap_err())
-            .unwrap();
-        assert_eq!(next(&outbox), Some(text("waits")));
-        outbox.drop_items(1);
-        assert_eq!(outbox.state().bytes, 0);
 
-        for _ in 0..MAX_SYSTEM_PENDING {
-            outbox.item(Lane::Bulk, 1, &by, largest()).unwrap();
-        }
+        // What is kept is nobody else's, and is there again once it is let
+        // go of: whoever found none is told.
+        let kept = outbox.keeps_room().unwrap();
+        assert_eq!(holds(), MAX_ITEM_BYTES);
+        let mut room = pin!(outbox.room());
+        room.as_mut().enable();
+        assert!(outbox.keeps_room().is_none());
+        drop(kept);
+        assert_eq!(ready(room), Some(()));
+        fills();
+        assert_eq!(holds(), MAX_ITEM_BYTES);
+
+        outbox.say(Lane::Interactive, largest());
         assert!(outbox.state().closing.is_none());
+        assert_eq!(holds(), MAX_WAITING_BYTES);
         outbox.say(Lane::Interactive, "1 is over".to_owned());
         assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
         // Nothing waits for a socket that closes.
-        assert_eq!(outbox.item(Lane::Bulk, 1, &by, largest()), Ok(()));
+        assert!(outbox.keeps_room().is_some());
     }
 }
