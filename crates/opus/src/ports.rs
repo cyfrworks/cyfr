@@ -173,16 +173,19 @@ impl Fences {
             || crate::toolservers::holds(rows, run, attempt)?)
     }
 
-    /// The place among the home's records of what asked for `run`, while
-    /// `attempt` is the one it has open. None for what goes on as an attempt
-    /// and is no run.
+    /// The place among the home's records of what asked for `run`, a run or a
+    /// session of a program, while `attempt` is the one it has open. None for
+    /// whatever else goes on as an attempt: what the home does by itself with
+    /// what is a person's already, such as putting files they accepted in their
+    /// places.
     pub fn asked_by(
         &self,
         rows: &AthanorRead<'_, '_>,
         run: RunId,
         attempt: Generation,
     ) -> Result<Option<Seq>, Refusal> {
-        if !crate::rows::holds(rows, run, attempt)? {
+        if !crate::rows::holds(rows, run, attempt)? && !crate::programs::holds(rows, run, attempt)?
+        {
             return Ok(None);
         }
         Ok(crate::rows::asked_by(rows, run)?)

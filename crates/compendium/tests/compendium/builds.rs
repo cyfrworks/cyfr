@@ -6,8 +6,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use arca::AthanorRead;
+use arca::testkit::Clock;
+use arca::{AthanorRead, Lane};
 use compendium::ops::build::{Build, BuildState};
+use compendium::ops::entry::BuildState as BuildStands;
 use compendium::ops::source::Content;
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildToolchains,
@@ -15,18 +17,22 @@ use compendium::ops::{
     BuildValidateArgs, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs,
     SourceHandlers, SourceWrite, SourceWriteAnswer, SourceWriteArgs,
 };
-use compendium::ports::Fences;
+use compendium::ports::{Facts, Fences};
 use compendium::testkit::FakeBuilds;
 use compendium::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Provenance, Shipped, Toolchain,
 };
 use prima::task::BoxFuture;
-use prima::{Class, Refusal, RunId};
-use sanctum::testing::{FakeCustody, NoQuota, Parts, athanor_of, people, person};
-use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
+use prima::{Class, Operation, Refusal, RunId};
+use sanctum::testing::{
+    Directory, FakeCustody, Inline, LiveGate, NoQuota, Parts, alice, athanor_of, closes_account,
+    people, person,
+};
+use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum};
+use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::seed::{EMPTY_WIT, component};
+use crate::seed::{EMPTY_WIT, component, signs_in};
 use crate::support::{Home, entry, me};
 
 const MANIFEST: &str = r#"{"name":"made","publisher":"local","version":"1.0.0"}"#;
@@ -860,4 +866,143 @@ async fn a_version_of_ones_own_does_not_stop_a_release() {
     // What a release shipped before is never another thing in the next.
     let refused = follow(vec![read("other", "new")]).await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "version_immutable");
+}
+
+/// A home whose Gate decides by its own rows, and whoever signs in to it.
+struct Live {
+    sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
+    tasks: Arc<Inline>,
+    clock: Clock,
+    who: Caller,
+}
+
+impl Live {
+    async fn new(builds: Arc<dyn BuildRunner>) -> Self {
+        let tasks = Arc::new(Inline::default());
+        let parts = Parts {
+            entries: Arc::new(Facts),
+            fences: Arc::new(Fences),
+            directory: Arc::new(Directory::holding(&[&alice()])),
+            catalog: compendium::ops::declare(prima::Catalog::default()),
+            tasks: tasks.clone(),
+            ..Parts::default()
+        };
+        let clock = parts.clock.clone();
+        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
+        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+        let who = signs_in(&sanctum, &alice()).await;
+        Self {
+            sanctum,
+            compendium: Arc::new(compendium),
+            tasks,
+            clock,
+            who,
+        }
+    }
+
+    async fn admits<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
+        let raw = RawCall::of(&args).unwrap();
+        let admitted = self.sanctum.gate().admit(&self.who, raw).await;
+        admitted.unwrap_or_else(|why| panic!("{}: {why}", O::NAME))
+    }
+
+    /// Orders a build, some time after whatever was ordered before.
+    async fn compiles(&self) {
+        self.clock.advance_ms(1);
+        let args = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let call = self.admits::<BuildCompile>(args).await;
+        ordered(
+            BuildHandlers::compile(&*self.compendium, call)
+                .await
+                .unwrap(),
+        );
+    }
+
+    /// Her account is closed, and served again: she signs in anew.
+    async fn comes_back(&mut self) {
+        let sanctum = self.sanctum.clone();
+        let closed = self.sanctum.store().write(Lane::Control, move |tx| {
+            closes_account(&sanctum, tx, &alice().identifier)
+        });
+        closed.await.unwrap();
+        self.who = signs_in(&self.sanctum, &alice()).await;
+    }
+
+    /// How the last build stands and why, and how many versions there are.
+    async fn stands(&self) -> (BuildStands, Option<String>, usize) {
+        let args = EntryInspectArgs {
+            entry: entry("r:local.made"),
+            after: None,
+            digest: None,
+            file: None,
+            from: None,
+            functions: None,
+            log: None,
+        };
+        let call = self.admits::<EntryInspect>(args).await;
+        let answer = EntryHandlers::inspect(&*self.compendium, call).await;
+        let EntryInspectAnswer::Entry {
+            build, versions, ..
+        } = answer.unwrap()
+        else {
+            panic!("an entry")
+        };
+        let build = build.expect("it was ordered");
+        (build.state, build.reason, versions.len())
+    }
+}
+
+/// A build that was ordered before its person's account was closed, whether it
+/// waits or runs as that happens, ends once she is back and stores nothing. One
+/// she orders then is built.
+#[tokio::test]
+async fn a_build_from_before_its_person_s_account_was_closed_stores_nothing() {
+    for runs in [false, true] {
+        let of = FakeBuilds::sources(&sources(MANIFEST));
+        let made = FakeBuilds::default().builds(of, Ok(output("built")));
+        let builds = Arc::new(Held(made, AtomicUsize::new(0), Default::default()));
+        let mut home = Live::new(builds.clone()).await;
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        for (at, (path, text)) in (0..).zip(files) {
+            let args = SourceWriteArgs {
+                entry: entry("r:local.made"),
+                at,
+                path: path.to_owned(),
+                content: Some(Content::Text(text.to_owned())),
+                remove: None,
+            };
+            let call = home.admits::<SourceWrite>(args).await;
+            let written = SourceHandlers::write(&*home.compendium, call).await;
+            assert!(written.is_ok());
+        }
+        home.compiles().await;
+        let (tasks, [held, goes]) = (home.tasks.clone(), &builds.2);
+        if runs {
+            let meanwhile = async {
+                held.notified().await;
+                home.comes_back().await;
+                goes.notify_one();
+            };
+            tokio::join!(tasks.settle(), meanwhile);
+        } else {
+            home.comes_back().await;
+            tasks.settle().await;
+        }
+        assert_eq!(builds.1.load(Ordering::SeqCst), usize::from(runs));
+        let (state, why, versions) = home.stands().await;
+        assert!(state == BuildStands::Refused);
+        assert_eq!((why.as_deref(), versions), (Some("abandoned"), 0));
+
+        // The first that is run is held back, which this may be.
+        goes.notify_one();
+        home.compiles().await;
+        tasks.settle().await;
+        let (state, _, versions) = home.stands().await;
+        assert!(state == BuildStands::Built);
+        assert_eq!(versions, 1);
+    }
 }

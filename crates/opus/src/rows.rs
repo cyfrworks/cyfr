@@ -913,7 +913,8 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
     HomeRows::run(rows, ADD_LIVE, live).map(drop)
 }
 
-/// The place among the home's records of what asked for `run`, which is open.
+/// The place among the home's records of what asked for `run`, which is open: a
+/// run, or a session of a program.
 pub(crate) fn asked_by(rows: &impl ScopedRead, run: RunId) -> Result<Option<Seq>, StoreError> {
     let run = run.to_string();
     let record: Option<Count> = rows.one(ASKED_BY, [("run_id", Value::Text(&run))])?;

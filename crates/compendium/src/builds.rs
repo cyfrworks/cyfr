@@ -18,15 +18,15 @@ use std::fmt;
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Charge, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError, Tx,
-    Value, WriteTx,
+    AthanorTx, BlobRef, Charge, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob,
+    StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::BoxFuture;
 use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
-    ScopeId, StandingId,
+    ScopeId, Seq, StandingId,
 };
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
@@ -42,9 +42,9 @@ use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null
 use crate::scroll;
 use crate::sources::{self, Sources, TREE_BOUNDS, Tree};
 use crate::tables::{
-    ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
-    ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS, RUN_BUILD,
-    SET_ORDER,
+    ADD_BUILD, ADD_ORDER, ASKED_BY, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER,
+    END_BUILD, ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS,
+    RUN_BUILD, SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
 use crate::{Core, Put, lock};
@@ -409,6 +409,13 @@ pub(crate) fn is_open(
     Ok(open.is_some_and(|open| open.0 > 0))
 }
 
+/// The place among the home's records of what ordered `build`, which is open.
+pub(crate) fn asked_by(rows: &impl ScopedRead, build: RunId) -> Result<Option<Seq>, Refusal> {
+    let build = build.to_string();
+    let record: Option<Count> = rows.one(ASKED_BY, [("build", Value::Text(&build))])?;
+    Ok(record.map(|record| Seq(record.0)))
+}
+
 fn sources_holder(build: RunId) -> HolderId {
     HolderId(format!("build:{build}:sources"))
 }
@@ -579,25 +586,24 @@ impl Order {
     /// The rows of whoever ordered it, if they may still be there and it is
     /// open.
     fn enter<'x>(&self, core: &Core, tx: &impl Tx<'x>) -> Result<arca::AthanorGrant<'x>, Refusal> {
-        let claim = Execution::Run {
+        core.sanctum
+            .enter_execution(tx, self.person, self.claim(), self.standing)
+    }
+
+    const fn claim(&self) -> Execution {
+        Execution::Run {
             run: self.build,
             attempt: self.generation,
-        };
-        core.sanctum
-            .enter_execution(tx, self.person, claim, self.standing)
+        }
     }
 
     /// Ends an order whose right to go on ended, and its build with it, in
     /// the rows of its own person: they may be here still though the chat they
-    /// ordered it from is not. Nothing it made is kept. Where they are not
+    /// ordered it from is not, or though their account was closed since. Nothing it made is kept. Where they are not
     /// either, the order stays, lapsed, for the first who finds them let in
     /// again: the next opening, or `end_lapsed`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
-        let theirs = Self {
-            standing: None,
-            ..*self
-        };
-        match theirs.enter(core, tx) {
+        match core.sanctum.looks_after(tx, self.person, self.claim()) {
             Ok(grant) => {
                 let rows = tx.athanor(&grant);
                 if let Some(row) = build(&rows, self.build)? {
@@ -812,7 +818,7 @@ fn libraries(
 }
 
 fn queue(
-    rows: &impl ScopedTx,
+    rows: &AthanorTx<'_, '_>,
     tx: &WriteTx<'_>,
     order: &Order,
     op: &Admitted<BuildCompile>,
@@ -862,6 +868,7 @@ fn queue(
             ("standing", text_or_null(standing.as_deref())),
             ("generation", Value::Integer(generation)),
             ("scope", Value::Text(&scope)),
+            ("record", Value::Integer(number(rows.last_record()?.0)?)),
         ],
     )?;
     Ok(())

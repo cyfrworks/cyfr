@@ -227,6 +227,8 @@ A scroll, and a tincture that names no build tool, have the toolchain `static`: 
 
 If the process crashes between the `BuildRunner::run` call and the commit, the order stays `running`; on the next startup, Compendium reruns it and closes the row. Build execution is replay-safe.
 
+An order keeps the place of what ordered it among the home's outbox records (`compendium_orders.record`). One whose person's account was closed after that ends as `abandoned` and stores nothing, whether it waits or runs as that happens, also where the account is served again by then (`ExecutionFences::asked_by`, [Sanctum](sanctum.md) §4.7).
+
 ### 4.9 Seed loading
 
 The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.0.3, and `openrouter` 2.0.4) and one scroll (`cyfr` 1.0.0), CYFR's own instructions and the reagent guide.

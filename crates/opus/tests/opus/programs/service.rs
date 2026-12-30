@@ -289,6 +289,64 @@ async fn nothing_runs_for_a_person_who_is_let_in_no_more() {
     assert!(home.backends.running().is_empty());
 }
 
+/// The account of the home's person is closed.
+async fn is_closed(home: &Home) {
+    let account = sanctum::testing::account(&home.sanctum, home.me).await;
+    let (sanctum, store) = (home.sanctum.clone(), home.sanctum.store());
+    let closed = store.write(arca::Lane::Control, move |tx| {
+        sanctum::testing::closes_account(&sanctum, tx, &account)
+    });
+    closed.await.unwrap();
+}
+
+/// Nor does one begin whose process was asked for before and runs only once they
+/// are back: it ends, and its process with it.
+#[tokio::test]
+async fn a_session_that_opened_as_its_person_s_account_was_closed_does_not_begin() {
+    let home = Home::live().await;
+    home.backends.plays("the-shell", || echoes);
+    home.signs_for(&shell(), false).await;
+    home.backends.holds(Operation::Open);
+    let meanwhile = async {
+        home.backends.until_heard(Operation::Open).await;
+        is_closed(&home).await;
+        sanctum::testing::resumes(&home.sanctum, home.me).await;
+        home.backends.lets_go(Operation::Open);
+    };
+    let (opened, ()) = tokio::join!(home.opens("shell"), meanwhile);
+    assert!(opened.is_err());
+    let ended = Some("What opened this may act here no more.".to_owned());
+    let home = home.signed_in().await;
+    assert_eq!(home.stands().await, ("ended".to_owned(), ended));
+    let _speaks = home.speaks();
+    home.backends.until_running(0).await;
+}
+
+/// A session from before its person's account was closed is no more theirs than
+/// anybody's once they are back: the first who uses it ends it, though whatever
+/// ends sessions by itself has not looked yet. One they open then goes on.
+#[tokio::test]
+async fn a_session_from_before_its_person_s_account_was_closed_goes_on_no_more() {
+    let home = Home::live().await;
+    home.backends.plays("the-shell", || echoes);
+    home.signs_for(&shell(), false).await;
+    let session = home.opens("shell").await.unwrap();
+    assert!(home.types("shell", session, "ls").await.is_ok());
+    is_closed(&home).await;
+    let home = home.signed_in().await;
+    assert_eq!(home.stands().await, ("open".to_owned(), None));
+    let no = home.types("shell", session, "ls").await.unwrap_err();
+    assert_eq!(no.refusal().reason.as_str(), "session_ended");
+    let ended = Some("What opened this may act here no more.".to_owned());
+    assert_eq!(home.stands().await, ("ended".to_owned(), ended));
+
+    let anew = home.opens("shell").await.unwrap();
+    assert!(home.types("shell", anew, "ls").await.is_ok());
+    let _speaks = home.speaks();
+    home.backends.until_running(1).await;
+    assert!(home.types("shell", anew, "ls").await.is_ok());
+}
+
 // --- The home's own openings, and what goes for good ---
 
 /// What an earlier opening of the home left is ended by the next, which the

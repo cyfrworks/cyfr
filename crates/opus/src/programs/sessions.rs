@@ -241,9 +241,10 @@ pub(super) fn settle_anywhere(
         run: id,
         attempt: of.generation,
     };
-    // What it was started by may act no more, and that is no reason to
-    // leave it open: ending it takes away and gives nothing.
-    match opus.sanctum.enter_execution(tx, of.person, claim, None) {
+    // What it was started by may act no more, or its person's account was
+    // closed since, and that is no reason to leave it open: ending it takes
+    // away and gives nothing.
+    match opus.sanctum.looks_after(tx, of.person, claim) {
         Ok(grant) => settle(&opus.held, tx, &tx.athanor(&grant), id, over),
         Err(why) if undecided(&why) => Err(why),
         Err(_) => {
@@ -506,6 +507,17 @@ impl Opus {
         }
     }
 
+    /// Whether what the session goes on by stands still, whoever uses it now:
+    /// one from before its person's account was closed is not theirs to go on
+    /// with once they are back.
+    fn still_stands(&self, tx: &WriteTx<'_>, live: &Live) -> Result<bool, Refusal> {
+        match self.as_session(live)(tx) {
+            Ok(_) => Ok(true),
+            Err(why) if undecided(&why) => Err(why),
+            Err(_) => Ok(false),
+        }
+    }
+
     /// Enters the rows of whoever answers for the session, for as long as it
     /// goes on and they are let in.
     pub(super) fn as_session(&self, live: &Live) -> Enter {
@@ -565,13 +577,23 @@ impl Opus {
         let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
             let owner = enter(tx)?;
             let program = stands(&tx.athanor(&owner), id, by, of)?;
-            if let Some(live) = held.filter(|live| live.is_shared()) {
+            let Some(live) = held else {
+                return Ok(Some(tx.now().0));
+            };
+            if !opus.still_stands(tx, &live)? {
+                return Ok(None);
+            }
+            if live.is_shared() {
                 opus.may_still_have(tx, &owner, &program, &live, false)?;
             }
-            Ok::<_, Refusal>(tx.now().0)
+            Ok::<_, Refusal>(Some(tx.now().0))
         });
         let now = admitted.await?;
         let live = self.held.live(id).ok_or(SESSION_OVER)?;
+        let Some(now) = now else {
+            self.ends(&live, Over::RIGHT_ENDED).await;
+            return Err(over(live.over()));
+        };
         live.uses(now);
         Ok(live)
     }
@@ -595,6 +617,9 @@ impl Opus {
             let owner = enter(tx)?;
             let rows = tx.athanor(&owner);
             let program = stands(&rows, taken.id, Some(by), |_, _| true)?;
+            if !opus.still_stands(tx, &taken)? {
+                return Err(over(Some(&Over::RIGHT_ENDED)));
+            }
             if !opus.may_still_have(tx, &owner, &program, &taken, is_busy)? {
                 return Err(over(Some(&Over::RENEWED)));
             }

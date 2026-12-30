@@ -75,8 +75,10 @@ arca::statements! { OpusTables;
     ADD_LIVE = insert opus_live (run_id, athanor_id, person_id, standing_id, generation, opening,
         runner, claim_until, lease_until, deadline, settling, ended, refusal, written, closed_digest,
         closed_answer, kill_owed, kept_until, record);
-    // What asked for a run that is open, by its place among the home's records.
-    ASKED_BY = query "SELECT l.record AS n FROM opus_live l WHERE l.run_id = :run_id";
+    // What asked for a run or a session of a program that is open, by its place
+    // among the home's records.
+    ASKED_BY = query "SELECT l.record AS n FROM opus_live l WHERE l.run_id = :run_id
+        UNION ALL SELECT a.record AS n FROM opus_attached a WHERE a.session_id = :run_id LIMIT 1";
     GIVE_OUT = update opus_live set "deadline = :deadline" where "run_id = :run_id AND ended IS NULL";
     CLAIM = update opus_live set "runner = :runner, lease_until = :lease_until"
         where "run_id = :run_id AND ended IS NULL AND runner IS NULL";
@@ -698,7 +700,7 @@ arca::statements! { OpusTables;
         WHERE a.ended IS NULL AND a.athanor_id = :athanor_id AND (:standing_id IS NULL OR a.standing_id = :standing_id)
         ORDER BY a.session_id";
     ADD_ATTACHED = insert opus_attached (session_id, athanor_id, person_id, standing_id, server_id, generation, epoch,
-        opening, folder_id, process_key, mode, lifetime, ended, written, close_owed);
+        opening, folder_id, process_key, mode, lifetime, ended, written, close_owed, record);
     ASK_ATTACHED = update opus_attached set "lifetime = :lifetime" where "session_id = :session_id AND ended IS NULL";
     TAKE_ATTACHED = update opus_attached set "generation = :generation" where "session_id = :session_id AND ended IS NULL";
     // The first end stands. One that was asked for is to be closed, whatever came of asking.
