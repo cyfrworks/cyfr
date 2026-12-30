@@ -9,7 +9,7 @@ import { el } from "../dom.ts";
 import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/registry.ts";
 import type { Listed } from "../gen/vault.ts";
 import { Choices, type Field, type Ground, Missing, type Page, empty, part, picker, pill, row, turns } from "../parts.ts";
-import { fitting, goesTo, hostOf, listed, misfit, whole } from "./credentials.ts";
+import { UNREAD, fitting, goesTo, hostOf, listed, misfit, whole } from "./credentials.ts";
 
 /** What stands for no credential, which is a choice of its own. */
 const NONE = "none";
@@ -47,19 +47,21 @@ export function registries(ground: Ground, page: Page): void {
       const why = el("p", { class: "quiet", role: "status", hidden: "" });
       const trouble = el("p", { class: "row-trouble", role: "alert" });
       /** Why the registry cannot be asked with `chosen`: everything of one is read, and below its own address. */
-      const wrong = async (chosen: string) => {
+      const wrong = async (chosen: string, unread?: string) => {
         if (chosen === stood || chosen === NONE) return undefined;
         const held = await whole(ground, chosen);
-        return held && misfit(held, { url: address(), methods: ["GET", "HEAD"], path: "/v2/" });
+        return held ? misfit(held, { url: address(), methods: ["GET", "HEAD"], path: "/v2/", as: READ_AS }) : unread;
       };
       const isLast = turns();
       const shows = async () => {
         const isMine = isLast();
-        why.textContent = `You keep none that goes to ${hostOf(address())}. Add one under Settings, Credentials.`;
+        why.textContent = `You keep none ${hostOf(address()) ? `that goes to ${hostOf(address())}` : "for a registry"}. Add one under Settings, Credentials.`;
         why.hidden = now().length > 0;
         trouble.textContent = "";
-        const says = await wrong(one.read() ?? NONE);
-        if (isMine()) trouble.textContent = says ?? "";
+        const says = await wrong(one.read() ?? NONE, UNREAD);
+        if (!isMine()) return;
+        if (says !== UNREAD) trouble.textContent = says ?? "";
+        else [why.textContent, why.hidden] = [UNREAD, false];
       };
       const one = picker("Credential", choices, { value: stood ?? NONE, chose: () => void shows() });
       const follows = () => {

@@ -66,10 +66,14 @@ export interface Asked {
   url: string;
   methods: readonly string[];
   path?: string;
+  /** Where in a request it is read. */
+  as: string;
 }
+/** Said beside one that was chosen and could not be looked into. */
+export const UNREAD = "Where this one may go could not be read, so your CYFR says it once this is sent. Choose it again to look once more.";
 
 /** Why the credential `is` cannot be used for what is `asked`, or nothing where it can: its home says the same once it is sent. */
-export function misfit({ name, destination }: Entry, { url, methods, path }: Asked): string | undefined {
+export function misfit({ name, destination, placement }: Entry, { url, methods, path, as }: Asked): string | undefined {
   const to = placeOf(url);
   if (!to || !destination) return undefined;
   const { scheme, port, hosts, paths } = destination;
@@ -77,6 +81,7 @@ export function misfit({ name, destination }: Entry, { url, methods, path }: Ask
   if (!goesTo(hosts, to.host)) return `${name} does not go to ${to.host}. ${instead}`;
   if (scheme !== to.scheme || port !== to.port) return `${name} goes to ${scheme} at port ${port}, and this address is ${to.scheme} at port ${to.port}. ${instead}`;
   if (!methods.every((method) => (destination.methods as string[]).includes(method))) return `${name} goes with ${destination.methods.join(", ")}, and this is asked with ${methods.join(" and ")}. ${instead}`;
+  if (placement !== as) return `${name} is sent ${placement ? `as ${placement}` : "nowhere"}, and this is read as ${as}. ${instead}`;
   if (path === undefined || paths.length === 0) return undefined;
   const below = `${to.path.replace(/\/$/, "")}${path}`;
   const isBelow = paths.some((of) => below.startsWith(`${of.replace(/\/$/, "")}/`) || of.startsWith(below));
@@ -89,14 +94,16 @@ export async function whole({ kernel }: Pick<Ground, "kernel">, entry: string): 
   return answer && "entry" in answer ? answer.entry.entry : undefined;
 }
 
-/** What a person stored, for every part of a page that one is chosen in: read once, and once more as another is stored. */
+/** What a person stored, for every part of a page that one is chosen in: read as a part asks for it, and once more as another is stored. */
 export class Stored {
   readonly #ground: Ground;
   readonly #page: Page;
   #all: readonly Listed[] = [];
   #reads: Promise<void> | undefined;
-  /** All that is known of each that was asked after: whatever it is stays for as long as the list does. */
-  readonly #whole = new Map<string, { reads: Promise<Entry | undefined>; is?: Entry | undefined }>();
+  /** All that was known of each as it was last looked into, or that it could not be read. */
+  readonly #known = new Map<string, Entry | "unread">();
+  /** Each that is being looked into. Only that is shared: whatever is stored may be replaced under its own id at any time. */
+  readonly #looks = new Map<string, Promise<Entry | undefined>>();
   readonly #lists = new Map<Choices, () => boolean>();
   /** One is being signed for. */
   #isAwaited = false;
@@ -129,24 +136,33 @@ export class Stored {
     return this.#all.find((one) => one.entry === entry)?.kind;
   }
 
-  /** All that is known of `entry` by now. `then` is called once more is. */
-  known(entry: string, then: () => void): Entry | undefined {
-    const held = this.#whole.get(entry);
-    if (!held) void this.whole(entry).then((is) => is && then());
-    return held?.is;
+  /** `entry` was chosen: what was known of it was of before. */
+  chose(entry: string): void {
+    this.#known.delete(entry);
   }
 
+  /** All that is known of `entry` since it was chosen, or that it could not be read. `then` is called once either is so. */
+  known(entry: string, then: () => void): Entry | "unread" | undefined {
+    const known = this.#known.get(entry);
+    if (known === undefined) void this.whole(entry).then(then);
+    return known;
+  }
+
+  isUnread(entry: string): boolean {
+    return this.#known.get(entry) === "unread";
+  }
+
+  /** Looks into `entry`, as it is now. */
   whole(entry: string): Promise<Entry | undefined> {
-    const there = this.#whole.get(entry);
-    if (there) return there.reads;
-    const held: { reads: Promise<Entry | undefined>; is?: Entry | undefined } = { reads: whole(this.#ground, entry) };
-    this.#whole.set(entry, held);
-    void held.reads.then((is) => {
-      held.is = is;
-      // Whoever asks after it could not be read has it read once more.
-      if (!is && this.#whole.get(entry) === held) this.#whole.delete(entry);
+    const going = this.#looks.get(entry);
+    if (going) return going;
+    const looks = whole(this.#ground, entry).then((is) => {
+      this.#known.set(entry, is ?? "unread");
+      this.#looks.delete(entry);
+      return is;
     });
-    return held.reads;
+    this.#looks.set(entry, looks);
+    return looks;
   }
 
   /** Has the kernel ask for another. It is signed for in the kernel's own dialog, which says nothing here: it is there once its person is back. */
@@ -159,16 +175,11 @@ export class Stored {
     return (this.#reads ??= listed(this.#ground).then((now) => {
       if (now.some(({ entry }) => !this.#all.some((one) => one.entry === entry))) this.#isAwaited = false;
       this.#all = now;
-    }).catch((error: unknown) => {
-      // Whoever asks after it could not be read has it read once more.
-      this.#reads = undefined;
-      throw error;
-    }));
+    }).finally(() => void (this.#reads = undefined)));
   }
 
   async #again(): Promise<void> {
-    this.#reads = undefined;
-    this.#whole.clear();
+    this.#known.clear();
     for (const [choices, isThere] of this.#lists) if (!isThere()) this.#lists.delete(choices);
     await Promise.all([...this.#lists.keys()].map((choices) => choices.again()));
   }

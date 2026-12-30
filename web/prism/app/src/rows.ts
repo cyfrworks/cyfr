@@ -32,9 +32,11 @@ export interface Picks {
   choices: Choices;
   /** The rest of the row was changed. */
   follows(): void;
+  /** Its person chose `chosen`. */
+  chose?(chosen: string): void;
   /** Whether what is `chosen` is for the row as it stands. What is not is chosen no more. */
   keeps(chosen: string): boolean;
-  /** Said under the row where nothing fits: what is missing, and the way to come by it. */
+  /** Said under the row where nothing fits: what is missing, and the way to come by it. Or what else is to be known of the choice. */
   lacks(): Child[] | undefined;
 }
 
@@ -64,7 +66,7 @@ function partOf({ name, label, like, options, long, pick, of }: Column, row: () 
   if (pick) {
     const picks = pick(row, written, isThere);
     const { choices } = picks;
-    const one = picker(label, choices, { value: was });
+    const one = picker(label, choices, { value: was, chose: () => picks.chose?.(one.read() ?? "") });
     const fits = () => {
       const chosen = one.read();
       if (chosen !== undefined && choices.state === "whole" && !picks.keeps(chosen)) one.empties();
