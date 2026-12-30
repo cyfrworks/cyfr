@@ -116,6 +116,9 @@ operations:
       required: [account]
       properties:
         account: { $ref: "#/$defs/Account" }
+        # How what they kept stood as whoever lets them back in was told of it
+        # (`Member.state`). Where it stands otherwise by now nobody is let in.
+        state: { type: string, enum: [archived, erased] }
     answers:
       allowed:
         type: object

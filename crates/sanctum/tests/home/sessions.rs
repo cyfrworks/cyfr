@@ -108,7 +108,7 @@ impl Unlocked {
 
 impl Home {
     /// `account`'s device says hello at `origin`, and signs in.
-    async fn says_hello(
+    pub(super) async fn says_hello(
         &self,
         account: &Account,
         origin: &str,

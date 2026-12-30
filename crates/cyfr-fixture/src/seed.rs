@@ -163,7 +163,10 @@ impl Seeding {
     async fn allows(&self, administrator: &str, identifier: &str) -> Result<(), Failed> {
         let by = &self.named(administrator)?.caller;
         let account = identifier.to_owned();
-        let args = DoorAllowArgs { account };
+        let args = DoorAllowArgs {
+            account,
+            state: None,
+        };
         let sanctum = &self.open.sanctum;
         let allowed = call!(self.open, sanctum, by, DoorAllow, args, DoorHandlers::allow);
         allowed.await.map(drop)

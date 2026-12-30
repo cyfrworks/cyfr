@@ -605,7 +605,7 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
   assert.ok(says().every((said) => said === ""));
   only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
-  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused/, await presses(1, "Let back in"));
+  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused.* A one-to-one thread opens again, with what was said in it, once either of the two starts it anew\.$/, await presses(1, "Let back in"));
   only(1, /deleted for good/, await presses(1, erase));
   only(4, /^What they kept was erased/, await presses(4, "Let back in"));
   // Of somebody who left nothing here, nothing is said to stay.
@@ -783,7 +783,7 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   const { ground: on, kernel } = await ground({
     "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: after ? { more: false, people: [member(100), rook()] } : { more: true, people: [member(1), member(2)] } }),
     "door.deny": () => (([isIn, state] = [false, "archived"]), { denied: { account: rook().account } }),
-    "door.allow": () => ((isIn = true), { allowed: { account: rook().account } }),
+    "door.allow": ({ state: told }: Json) => (told === state ? ((isIn = true), { allowed: { account: rook().account } }) : KEPT_CHANGED),
   });
   const made = await shown(settings(on, "people"));
   made.button("More").click();
@@ -800,25 +800,29 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   state = "erased";
   row().button("Let back in: press again").click();
   for (let turn = 0; turn < 6; turn++) await settle();
-  // What was promised is not so any more: nobody was let in by it, and they are asked anew.
-  assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false);
+  // What was promised is not so any more: the home is told what that was, lets nobody in by it, and they are asked anew.
+  assert.deepEqual([kernel.asked("door.allow"), isIn], [[{ account: rook().account, state: "archived" }], false]);
   assert.equal(row().classed("row-says")[0]?.textContent, "They were not let in yet: what they kept was erased.");
   assert.deepEqual(await does("Let back in"), [4, "@rook was let back in. What they kept was erased, and they begin anew.", ""]);
   assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
   assert.ok(kernel.calls.filter(([op, { after }]) => op === "door.list" && after).length > 0);
 });
 
+/** What a home answers whose administrator was told otherwise of what somebody kept than it is by now. */
+const KEPT_CHANGED = refusal("athanor_changed", "What they kept here changed. Look at them again.", "stale");
+
 test("a second press that changes nothing says so by how the home says they stand by then", async () => {
   const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
-  const by: [string, Json[], string, string][] = [
-    ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They were let back in already. They find what they kept.", ""],
-    ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They were let back in already. What they kept was erased, and they begin anew.", ""],
-    ["being erased", [{ ...rook, state: "purging" }], "They were not let in: what they kept is being erased. They can be once that is done.", ""],
-    ["on a piece of the list that is not read", [], "", "Nothing was changed. Look for @rook in the list again."],
+  const erasing = refusal("athanor_erasing", "What they kept here is being erased. Let them in once that is done.", "conflict");
+  const by: [string, Json[], unknown, string, string][] = [
+    ["let in by another", [{ ...rook, admitted: true, state: "live" }], KEPT_CHANGED, "They were let back in already. They find what they kept.", ""],
+    ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], KEPT_CHANGED, "They were let back in already. What they kept was erased, and they begin anew.", ""],
+    ["being erased", [{ ...rook, state: "purging" }], erasing, "They were not let in: what they kept is being erased. They can be once that is done.", ""],
+    ["on a piece of the list that is not read", [], KEPT_CHANGED, "", "Nothing was changed. Look for @rook in the list again."],
   ];
-  for (const [how, now, inRow, beneath] of by) {
+  for (const [how, now, says, inRow, beneath] of by) {
     let people: Json[] = [rook];
-    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
+    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }), "door.allow": () => says });
     const made = await shown(settings(on, "people"));
     made.button("Let back in").click();
     people = now;
@@ -826,7 +830,7 @@ test("a second press that changes nothing says so by how the home says they stan
     for (let turn = 0; turn < 6; turn++) await settle();
     const everyone = made.classed("part")[0] as Page;
     assert.deepEqual([everyone.classed("row-says").map(({ textContent }) => textContent).join(), everyone.classed("feedback")[0]?.textContent], [inRow, beneath], how);
-    assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false, how);
+    assert.deepEqual(kernel.asked("door.allow"), [{ account: rook.account, state: "archived" }], how);
   }
 });
 

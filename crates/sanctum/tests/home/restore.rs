@@ -123,10 +123,18 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         "sanctum_answers" if row["verdict"] == "allow" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
-            // One that was let in or waited then is let back in with a passkey.
+            // One that was let in or waited then is let back in with a passkey,
+            // and one that was let in waits for that.
             if row["state"] != "removed" {
+                let suspended = if row["state"] == "admitted" { "1" } else { "0" };
+                set(&mut row, "suspended", suspended);
                 set(&mut row, "put_out", "1");
+                let now = arca::testkit::clock().now().0;
+                set(&mut row, "at", &now.to_string());
             }
+            // It is let in by nothing until its person's account was read again.
+            let unread = row["put_out"].clone();
+            set(&mut row, "unread", &unread);
             set(&mut row, "state", "removed");
             set(&mut row, "certificate", "NULL");
         }
@@ -168,8 +176,6 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
                 return None;
             }
             set(&mut row, "state", "suspended");
-            // It is good for nothing until its person's account was read again.
-            set(&mut row, "unread", "1");
         }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {
@@ -902,6 +908,7 @@ async fn a_checklist_waits_for_whoever_may_come_back_and_tells_them_only_what_is
     told.sort();
     let all = [
         "Suspended credentials",
+        "Suspended devices",
         "Suspended chats",
         "Suspended schedules",
         "Suspended webhooks",

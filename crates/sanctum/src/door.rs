@@ -18,6 +18,7 @@ use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
 
 use crate::events::{StandingChange, StandingChanged, standing_changed};
 use crate::gate::NOWHERE;
+use crate::ops::door::DoorAllowArgsState;
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
 use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
@@ -48,6 +49,11 @@ const ERASING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("athanor_erasing"),
     "What they kept here is being erased. Let them in once that is done.",
+);
+const KEPT_CHANGED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("athanor_changed"),
+    "What they kept here changed. Look at them again.",
 );
 const NOT_REMOVED: Refusal = Refusal::new(
     Class::Conflict,
@@ -134,15 +140,28 @@ pub(crate) fn place_changed(
 
 /// Lets `named` in: it comes in when it next signs in. Someone the home had
 /// removed is let in again, and their athanor opens as it was. Nothing that
-/// ended when they left comes back.
+/// ended when they left comes back. Where whoever lets them in was `told` how
+/// what they kept stood, it stands so still, or nothing is changed.
 pub(crate) fn allow(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     by: PersonId,
-    named: &str,
+    (named, told): (&str, Option<DoorAllowArgsState>),
 ) -> Result<(String, Option<PersonId>), Refusal> {
     let (rows, now, named) = (core.rows_mut(tx), tx.now().0, account(named)?);
     let known = rows.person_of(&named)?;
+    if let Some(told) = told {
+        let kept = known.as_ref().map(|row| rows.athanor_of(row.id));
+        let stands = match kept.transpose()?.flatten().map(|it| it.state) {
+            None => told == DoorAllowArgsState::Erased,
+            Some(AthanorState::Archived) => told == DoorAllowArgsState::Archived,
+            Some(AthanorState::Live) => false,
+            Some(AthanorState::Purging) => return Err(ERASING),
+        };
+        if !stands {
+            return Err(KEPT_CHANGED);
+        }
+    }
     if let Some(mut person) = known.clone().filter(|row| !row.admitted) {
         let mut athanor = rows.athanor_of(person.id)?;
         if let Some(athanor) = &mut athanor {

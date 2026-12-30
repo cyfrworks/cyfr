@@ -6,10 +6,33 @@
 pub mod door {
     /// Let an account into this CYFR.
     pub struct DoorAllow;
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum DoorAllowArgsState {
+        #[serde(rename = "archived")]
+        Archived,
+        #[serde(rename = "erased")]
+        Erased,
+    }
+    ::prima::name_only!(DoorAllowArgsState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct DoorAllowArgs {
         pub account: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub state: Option<DoorAllowArgsState>,
     }
     ::prima::object_only!(DoorAllowArgs);
     impl ::std::fmt::Debug for DoorAllowArgs {

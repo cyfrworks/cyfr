@@ -458,6 +458,8 @@ fn things(
             signer: admitted.then(|| digest("an account's key")),
             state,
             put_out: at == 4,
+            suspended: at == 4,
+            unread: false,
             at: 2,
         })?;
     }
@@ -482,7 +484,6 @@ fn things(
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
-            unread: suspended,
             at: 2,
         })?;
     }

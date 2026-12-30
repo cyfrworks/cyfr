@@ -987,6 +987,68 @@ async fn a_slower_reading_of_an_account_never_replaces_one_that_read_further() {
     assert_eq!(refused(gone).1, "signature_refused");
 }
 
+/// Whoever lets somebody back in says what they were told of what that person
+/// kept. Where another administrator had it erased since, nobody is let in and
+/// nothing is changed, until they are told that and say so.
+#[tokio::test]
+async fn nobody_is_let_back_in_to_less_than_their_administrator_was_told() {
+    let home = home();
+    let admin = home.alice().await;
+    let member = bob_joins(&home, &admin).await;
+    let person = json!(person_of(&member));
+    let account = || bob().identifier;
+    let allows = async |told: &str| {
+        let args = raw(json!({ "account": account(), "state": told }));
+        call!(home, &admin, DoorAllow, DoorHandlers::allow, args)
+    };
+    let stands = async || {
+        let shown = door(&home, &admin, "people").await;
+        let mut people = shown.as_array().unwrap().iter();
+        let his = people.find(|it| it["person"] == person).unwrap();
+        let rules = door(&home, &admin, "rules").await;
+        let rule = rules.as_array().unwrap().iter();
+        let mut rule = rule.filter(|it| it["account"] == json!(account()));
+        let rule = rule.next().map(|it| it["rule"].clone());
+        (his["admitted"].clone(), his["state"].clone(), rule)
+    };
+    let let_in = json!({ "allowed": { "account": account(), "person": person } });
+    let changed = at(Class::Stale, "athanor_changed", Stage::Handler);
+
+    keeps_out(&home, &admin, &bob()).await;
+    let archived = (json!(false), json!("archived"), Some(json!("deny")));
+    assert_eq!(why(allows("erased").await), changed);
+    assert_eq!(stands().await, archived);
+    assert_eq!(answer(allows("archived").await), let_in);
+    // Another let him in meanwhile: he is here, and that is not what was asked.
+    let here = (json!(true), json!("live"), Some(json!("allow")));
+    assert_eq!(why(allows("archived").await), changed);
+    assert_eq!(stands().await, here);
+
+    keeps_out(&home, &admin, &bob()).await;
+    home.clock.advance_ms(KEPT_MS);
+    let people = home.sanctum.people();
+    let opened = people.sign_in(signed(&home, &alice()).await).await.unwrap();
+    let admin = caller_of(&home, opened).await;
+    let allows = async |told: &str| {
+        let args = raw(json!({ "account": account(), "state": told }));
+        call!(home, &admin, DoorAllow, DoorHandlers::allow, args)
+    };
+    let named = || json!({ "account": account() });
+    let card = asked(erases(&home, &admin, raw(named())).await);
+    answer(home.signs(&admin, &alice(), card).await);
+    answer(erases(&home, &admin, with(card, named())).await);
+    let busy = at(Class::Conflict, "athanor_erasing", Stage::Handler);
+    for told in ["archived", "erased"] {
+        assert_eq!(why(allows(told).await), busy);
+    }
+    while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+    assert_eq!(why(allows("archived").await), changed);
+    let gone = people.sign_in(signed(&home, &bob()).await).await;
+    assert_eq!(told(gone), said(ERASED));
+    assert_eq!(answer(allows("erased").await), let_in);
+    assert!(people.sign_in(signed(&home, &bob()).await).await.is_ok());
+}
+
 #[tokio::test]
 async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begin_again() {
     let home = home();

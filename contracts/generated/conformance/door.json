@@ -28,7 +28,8 @@
         },
         {
           "args": {
-            "account": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "account": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "state": "erased"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -43,7 +44,8 @@
         },
         {
           "args": [
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "erased"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -87,6 +89,47 @@
           },
           "expect": "refused",
           "why": "account a number"
+        },
+        {
+          "args": {
+            "account": "a"
+          },
+          "expect": "accepted",
+          "why": "state left out"
+        },
+        {
+          "args": {
+            "account": "a",
+            "state": null
+          },
+          "expect": "refused",
+          "why": "state null"
+        },
+        {
+          "args": {
+            "account": "a",
+            "state": ""
+          },
+          "expect": "refused",
+          "why": "state empty"
+        },
+        {
+          "args": {
+            "account": "a",
+            "state": "x_other"
+          },
+          "expect": "refused",
+          "why": "state none of its words"
+        },
+        {
+          "args": {
+            "account": "a",
+            "state": {
+              "archived": null
+            }
+          },
+          "expect": "refused",
+          "why": "state an object of its word"
         }
       ]
     },

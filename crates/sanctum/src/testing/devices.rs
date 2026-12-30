@@ -58,6 +58,8 @@ pub async fn has_device(
             signer: None,
             state,
             put_out: false,
+            suspended: false,
+            unread: false,
             at: now,
         })?;
         if let Some(connection) = connection.filter(|_| state == DeviceState::Admitted) {

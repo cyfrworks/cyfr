@@ -6,6 +6,7 @@
 /** Let an account into this CYFR. */
 export interface DoorAllowArgs {
   account: Account;
+  state?: "archived" | "erased";
 }
 export type DoorAllowAnswer = { allowed: { account: Account; person?: PersonId } };
 

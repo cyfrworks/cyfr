@@ -150,7 +150,8 @@ impl DoorHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             let by = administrator(&core, tx, &call)?;
-            let (account, person) = allow(&core, tx, by.id, &call.args().account)?;
+            let args = call.args();
+            let (account, person) = allow(&core, tx, by.id, (&args.account, args.state))?;
             Ok(DoorAllowAnswer::Allowed { account, person })
         }))
     }

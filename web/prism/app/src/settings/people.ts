@@ -12,6 +12,7 @@
 import { el, sure } from "../dom.ts";
 import { words } from "../catalog.ts";
 import type { Member, Rule } from "../gen/door.ts";
+import { Refused } from "../kernel.ts";
 import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
 import type { Me } from "../people.ts";
 import { type Drawn, type Viewer, viewed } from "./viewer.ts";
@@ -52,7 +53,7 @@ function stands({ admitted, state }: Member): HTMLElement[] {
 /** What would come of removing somebody, and of letting them back in, by what the home has of them. */
 const REMOVES_YOU = "You are signed out everywhere. What you share and schedule stops. You leave every shared thread, and your one-to-one threads close. What you kept stays sealed until an administrator lets you back in.";
 const REMOVES_NOTHING = "They cannot sign in any more. Nothing of theirs is kept here.";
-const COMES_BACK = "They find what they kept, and what others still share with them works again. What they shared does not, and what they scheduled stays paused until they turn it on. Shared threads and administration do not come back by themselves.";
+const COMES_BACK = "They find what they kept, and what others still share with them works again. What they shared does not, and what they scheduled stays paused until they turn it on. Shared threads and administration do not come back by themselves. A one-to-one thread opens again, with what was said in it, once either of the two starts it anew.";
 const BEGINS_ANEW = "What they kept was erased, and they begin anew. What others still share with them works again.";
 const KEEPS_OUT = "They cannot come in, by an invitation either.";
 /** What came of either, by how the home says they stand after it. */
@@ -98,15 +99,18 @@ function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: ()
     const answer = await kernel.call("door.list", { show: "people", ...(after ? { after } : {}) });
     return "people" in answer ? answer.people : { people: [], more: false };
   };
-  /** Lets `member` back in, of the piece `after`. Its person is told what they find, and somebody else may have that erased before they press again: so the home is asked then, and where it says otherwise nothing is done, and they are told and asked anew. */
-  const returns = ({ account, state }: Member, after: string | undefined) => {
+  /** Lets whoever is of `account` back in. Its administrator is told what they find by the `state` of that, and somebody else may have it erased before they press again: so the home is told what they were, and where it stands otherwise nothing is done, and they are told and asked anew. */
+  const returns = (account: string, state: "archived" | "erased") => {
     const made = sure("Let back in", async () => {
       made.disabled = true;
       const came = await page.does(async () => {
-        const now = (await piece(after)).people.find((one) => one.account === account);
-        if (!now || now.admitted || now.state !== state) return wasNotLetIn;
-        await kernel.call("door.allow", { account });
-        return wasLetIn;
+        try {
+          await kernel.call("door.allow", { account, state });
+          return wasLetIn;
+        } catch (error) {
+          if (error instanceof Refused && ["athanor_changed", "athanor_erasing"].includes(error.refusal.reason)) return wasNotLetIn;
+          throw error;
+        }
       });
       made.disabled = false;
       if (came) await tells(account, came);
@@ -120,20 +124,19 @@ function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: ()
   const list = page.list(
     async (after) => {
       const names = after === undefined ? new Called() : here;
-      const items: { member: Member; names: Called; after: string | undefined }[] = [];
+      const items: { member: Member; names: Called }[] = [];
       let next = after;
       for (let left = after === undefined ? Math.max(pieces, 1) : 1; left > 0; left--) {
         const { people, more } = await piece(next);
         names.add(people, people.find(({ person }) => person === me.person)?.account);
-        const from = next;
-        items.push(...people.map((member) => ({ member, names, after: from })));
+        items.push(...people.map((member) => ({ member, names })));
         next = more ? people.at(-1)?.account : undefined;
         if (next === undefined) break;
       }
       pieces = after === undefined ? Math.max(pieces, 1) : pieces + 1;
       return { items, next };
     },
-    ({ member, names, after }) => {
+    ({ member, names }) => {
       here = names;
       const { person, account, admitted, administrator, state, bytes: kept, erasable, erasable_at } = member;
       const made = row(
@@ -141,7 +144,7 @@ function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: ()
         el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
         admitted && page.act(administrator ? "door.demote" : "door.promote", { account }, again),
         admitted && page.act("door.deny", { account }, () => tells(account, wasRemoved), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined),
-        !admitted && state !== "purging" && returns(member, after),
+        !admitted && (state === "archived" || state === "erased") && returns(account, state),
         erasable && page.act("athanor.erase", { account }, again),
       );
       rows.set(account, { row: made, member });
