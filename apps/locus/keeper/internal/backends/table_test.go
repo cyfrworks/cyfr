@@ -6,6 +6,7 @@ package backends
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"runtime"
 	"strings"
@@ -357,6 +358,32 @@ func TestACloseArrivingDuringARefusedOpensDropWaitsForIt(t *testing.T) {
 		return r.c.Close(t, o, map[string]any{"program": "fetch", "home_id": "vlt_one", "key": "k", "mode": "run", "lifetime": r.c.Lifetime(1)})
 	})
 	noAnswer(t, closed, "the close, while the refused open's drop was not done,")
+}
+
+// A home that is full stays so for a program that gives it no more room, and is
+// measured anew for one that does.
+func TestAFullHomeIsOpenedAgainOnceItHasMoreRoom(t *testing.T) {
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"home_measure": json.RawMessage(`[{"bytes":1000},{"bytes":1000}]`)}})
+	at := func(version uint64, most int) lb.Owner {
+		o := r.c.Owner("ath_a", "mcp_a", version)
+		r.sync(t, o, 600_000, program("kept", map[string]any{"home_max_bytes": most}))
+		return o
+	}
+	opens := func(o lb.Owner, n int) string {
+		return r.openOf(t, o, n, map[string]any{"home_id": "vlt_one", "key": fmt.Sprint("k", n)}).Code()
+	}
+	o := at(1, 1000)
+	for n := 1; n <= 2; n++ {
+		if code := opens(o, n); code != "home_over_cap" {
+			t.Fatalf("a full home was opened: %q", code)
+		}
+	}
+	if code := opens(at(2, 1000), 3); code != "home_over_cap" {
+		t.Fatalf("as full as before it was opened: %q", code)
+	}
+	if code := opens(at(3, 2000), 4); code != "" {
+		t.Fatalf("with more room it answered %q", code)
+	}
 }
 
 // The sweep asks no measure of a home retired since it listed it: before

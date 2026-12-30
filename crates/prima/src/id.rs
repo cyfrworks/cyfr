@@ -107,6 +107,12 @@ macro_rules! ids {
                 parse_uuid(Self::PREFIX, text).map(Self)
             }
 
+            /// When it was made, in Unix milliseconds: what `mint` was told.
+            pub fn minted_at(self) -> u64 {
+                let bytes = self.0.as_bytes();
+                bytes[..6].iter().fold(0, |at, byte| at << 8 | u64::from(*byte))
+            }
+
             /// The same in `COMPACT_CHARS` characters, for what has no room
             /// for the text. It does not say which kind of id it is.
             pub fn compact(self) -> String {
@@ -244,8 +250,8 @@ text_serde!(ScopeId);
 pub struct ScopeSet(BTreeSet<ScopeId>);
 
 impl ScopeSet {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self(BTreeSet::new())
     }
 
     pub fn insert(&mut self, scope: ScopeId) {

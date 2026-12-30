@@ -264,6 +264,14 @@ impl Roster {
     }
 }
 
+/// Said to whoever comes with a word of their own through what is kept for
+/// somebody else's device.
+pub(crate) const ANOTHERS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("installation_anothers"),
+    "This installation waits for somebody else to come back. Use another one: what you brought is still good.",
+);
+
 /// How far `peer` reaches at `now`, as `rows` have it.
 fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
     if let Some(row) = rows.link_peer(peer)? {
@@ -278,7 +286,7 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
         if admitted && !row.suspended && device_stands {
             return Ok(Reach::Standing(row.person));
         }
-        // That key alone is a way back for its person, whatever else is open.
+        // Its person's device waits there for them, whatever else is open.
         if admitted && row.suspended {
             return Ok(Reach::Joining);
         }
@@ -303,7 +311,9 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
 /// them or their `device` in through it. A peer that stands already stays
 /// whose it is, and one they came through by a browser alone is the first
 /// device's of theirs that is let in through it: it stands for as long as
-/// that is, and is its way back.
+/// that is. One that a restore suspended is kept for the one person and the one
+/// device it was of, and nobody else who comes through it is let in: whatever
+/// they brought is good at another.
 pub(crate) fn came_through(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -312,6 +322,15 @@ pub(crate) fn came_through(
     device: Option<Digest>,
 ) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    if let Some(row) = rows.link_peer(peer)?.filter(|row| row.suspended) {
+        if row.person != person || device.is_some() && device != row.device {
+            return Err(ANOTHERS);
+        }
+        // By a browser they are let in, and it waits for their device.
+        if device.is_none() {
+            return Ok(());
+        }
+    }
     let stands = match reach_in(&rows, peer, now)? {
         Reach::Standing(_) => rows.link_peer(peer)?,
         _ => None,
@@ -326,6 +345,7 @@ pub(crate) fn came_through(
             person,
             device,
             suspended: false,
+            unread: false,
             at: now,
         },
     };

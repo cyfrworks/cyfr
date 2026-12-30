@@ -26,6 +26,7 @@ use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord, RECORDS_KEPT};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
+use crate::parked::LOG_KEPT;
 use crate::plan::{Plan, Plans, Purge};
 use crate::points::Point;
 use crate::replica::{Read, Shared, Tail};
@@ -162,6 +163,12 @@ pub(crate) struct Engine {
     /// as it was opened. None of one that has the home aside, and counts none.
     pub(crate) reduced_before: Option<u64>,
     pub(crate) faults: Faults,
+}
+
+/// A part of the open transaction, as it began.
+pub(crate) struct Part {
+    /// How many rows were changed before it.
+    changed: u64,
 }
 
 /// A statement by its domain and its name. Two domains may each have one of a
@@ -525,6 +532,40 @@ impl Engine {
         why
     }
 
+    /// Begins a part of the open transaction.
+    pub(crate) fn part(&self) -> Result<Part, StoreError> {
+        self.apart("SAVEPOINT apart")?;
+        Ok(Part {
+            changed: self.db.changed() - self.had_changed.get(),
+        })
+    }
+
+    /// Has what was done since the last part began be the transaction's own.
+    pub(crate) fn keeps(&self) -> Result<(), StoreError> {
+        self.apart("RELEASE apart")
+    }
+
+    /// Undoes all that was done since `part` began.
+    pub(crate) fn undoes(&self, part: &Part) -> Result<(), StoreError> {
+        // What broke it was too many bytes of rows that are undone here.
+        let quota = |why: &mut StoreError| *why == StoreError::StorageQuota;
+        self.broken.borrow_mut().take_if(quota);
+        self.apart("ROLLBACK TO apart")?;
+        self.apart("RELEASE apart")?;
+        self.had_changed.set(self.db.changed() - part.changed);
+        Ok(())
+    }
+
+    /// Where a part cannot be begun or ended nothing of the transaction is good
+    /// any more. It is no statement that a panic is counted at.
+    fn apart(&self, how: &'static str) -> Result<(), StoreError> {
+        self.going()?;
+        let done = self.db.batch(how).map_err(|why| self.broke("apart", &why));
+        done.inspect_err(|why| {
+            self.broken.replace(Some(why.clone()));
+        })
+    }
+
     /// One of Arca's own statements, inside a transaction.
     pub(crate) fn own<T>(
         &self,
@@ -664,9 +705,20 @@ impl Engine {
     }
 
     /// Deletes up to `PRUNED` records that every consumer of their kind has
-    /// passed, that nobody ever parked and that are older than `RECORDS_KEPT`,
+    /// passed, that nobody has parked and that are older than `RECORDS_KEPT`,
     /// and says how many. One of a kind that nobody hears is owed to nobody.
+    /// What was written down of records that were given up on goes with
+    /// them, once it is older than `LOG_KEPT`.
     pub(crate) fn prune_some(&self, now: WallTime) -> Result<usize, StoreError> {
+        let kept = u64::try_from(LOG_KEPT.as_millis()).unwrap_or(u64::MAX);
+        if let Some(before) = now.0.checked_sub(kept) {
+            self.own("outbox_log", |db| {
+                db.run(
+                    &self.plans.prune.log,
+                    params![number(before)?, PRUNED as i64],
+                )
+            })?;
+        }
         let kept = u64::try_from(RECORDS_KEPT.as_millis()).unwrap_or(u64::MAX);
         let Some(before) = now.0.checked_sub(kept) else {
             return Ok(0);

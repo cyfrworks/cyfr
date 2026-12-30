@@ -59,7 +59,7 @@ struct Owners {
     /// Whether what the next call was answered is lost.
     loses: AtomicBool,
     /// What the next calls that start no run are answered, in order.
-    says: Mutex<VecDeque<Answered>>,
+    says: Mutex<VecDeque<Outcome>>,
     /// What happens before the next of those calls is answered.
     answering: Mutex<VecDeque<Meanwhile>>,
     /// Whether a file a turn writes is decided by the home's own rows.
@@ -138,7 +138,7 @@ impl Handlers for Owners {
                 if let Some(first) = first {
                     first().await;
                 }
-                Ok(said)
+                said
             });
         }
         let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
@@ -603,12 +603,18 @@ impl Home {
     /// The next call that starts no run is answered `answer`, having read
     /// `read`.
     pub(crate) fn tool_says(&self, answer: &serde_json::Value, read: ScopeSet) {
-        self.owners.says.lock().unwrap().push_back(Answered {
+        self.owners.says.lock().unwrap().push_back(Ok(Answered {
             place: None,
             is_repeat: false,
             answer: to_raw_value(answer).unwrap(),
             read,
-        });
+        }));
+    }
+
+    /// That call is refused so, which was told from `read`.
+    pub(crate) fn tool_refuses(&self, why: Refusal, read: ScopeSet) {
+        let why = GateRejection::from(why).told_from(read);
+        self.owners.says.lock().unwrap().push_back(Err(why));
     }
 
     /// What happens once the next call that starts no run was made, before
@@ -925,6 +931,27 @@ async fn a_message_is_answered_with_what_a_tool_found() {
     assert_eq!(keys, ["1", "2", "3"]);
 }
 
+/// A turn that is told why a call was not made has read what that was told
+/// from, as it has of an answer.
+#[tokio::test]
+async fn a_turn_has_read_what_a_refusal_was_told_from() {
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(ended(&says("It is taken.")));
+    let home = home(script);
+    let studio = ScopeId::Shared(prima::SharedThreadId::mint(1, [9; 10]));
+    let taken = Refusal::new(Class::Conflict, Reason::new("taken"), "Someone has it.");
+    home.tool_refuses(taken, ScopeSet::from_iter([studio]));
+    let thread = home.say("k1", "Read it").await;
+    home.carry().await;
+    assert_eq!(home.tools_asked(), ["note.list"]);
+    let told = json::write(&home.runs.started()[1].input);
+    assert!(told.contains("Someone has it."), "{told}");
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let read = home.drew(turn(&home, thread).await).await;
+    assert_eq!(read, ScopeSet::from_iter([own, studio]));
+}
+
 /// The turn of what `me` was told last.
 pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     let mut events = home.events(&person(me()), thread, None).await.unwrap();
@@ -1198,6 +1225,129 @@ async fn what_is_said_while_a_turn_goes_on_is_answered_after_it() {
     let told = json::write(told);
     let order = ["First", "One.", "Second"].map(|said| told.find(said).unwrap());
     assert!(order.is_sorted(), "{told}");
+}
+
+#[tokio::test]
+async fn pending_messages_over_the_model_limit_are_answered_in_order() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    let thread = home.say("first", "Begin.").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    for n in 1..=9 {
+        let body = format!("Pending {n}: {}", "a".repeat(29_980));
+        assert_eq!(home.say(&format!("pending-{n}"), &body).await, thread);
+    }
+    home.answers(0, &says("Begun.")).await;
+    assert_eq!(carried.await, Exit::Done);
+    home.carry().await;
+
+    let started = home.runs.started();
+    assert_eq!(started.len(), 3);
+    let first = json::write(&started[1].input);
+    let rest = json::write(&started[2].input);
+    let order = (1..=8).map(|n| first.find(&format!("Pending {n}:")).unwrap());
+    assert!(order.is_sorted());
+    assert!(!first.contains("Pending 9:"));
+    assert!(rest.contains("Pending 9:"));
+}
+
+const HISTORY_NOTICE: &str = "aqua: I left out some of your earlier messages to fit this request.";
+
+fn history_answers() -> Scripted {
+    (0..8).fold(Scripted::default(), |script, _| {
+        script.then(ended(&says("Noted.")))
+    })
+}
+
+async fn long_history(home: &Home) -> ThreadId {
+    let body = "a".repeat(30_000);
+    let mut thread = home.say("history-0", &body).await;
+    home.carry().await;
+    for n in 1..8 {
+        thread = home.say(&format!("history-{n}"), &body).await;
+        home.carry().await;
+    }
+    assert!(
+        !home
+            .read(me(), thread)
+            .await
+            .iter()
+            .any(|(_, body)| body == HISTORY_NOTICE)
+    );
+    thread
+}
+
+#[tokio::test]
+async fn no_history_notice_is_said_when_the_key_is_refused() {
+    let home = home(history_answers().then(Ok(RunState::Running)));
+    let thread = long_history(&home).await;
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    home.answers(
+        8,
+        &json!({ "err": { "kind": "secret-denied", "message": "No key." } }),
+    )
+    .await;
+    assert_eq!(carried.await, Exit::Done);
+
+    let read = home.read(me(), thread).await;
+    assert!(
+        !waiting
+            .iter()
+            .chain(&read)
+            .any(|(_, body)| body == HISTORY_NOTICE)
+    );
+    assert_eq!(read.last().unwrap().1, "Failed");
+    assert_eq!(
+        unanswered(&home, thread).await,
+        Some(Unanswered::KeyMissing)
+    );
+}
+
+#[tokio::test]
+async fn a_turn_says_once_when_older_person_messages_are_left_out() {
+    let script = history_answers()
+        .then(ended(&reads_a_page()))
+        .then(ended(&json!({ "ok": "A page" })))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = long_history(&home).await;
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    assert!(!waiting.iter().any(|(_, body)| body == HISTORY_NOTICE));
+
+    let id = *turns_of(&home, thread).await.last().unwrap();
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    assert_eq!(home.fence(me(), id).await, Some(2));
+    home.answers(10, &says("Checked.")).await;
+    home.carry().await;
+
+    let read = home.read(me(), thread).await;
+    assert_eq!(
+        read.iter()
+            .filter(|(_, body)| body == HISTORY_NOTICE)
+            .count(),
+        1
+    );
+    let end: Vec<_> = read
+        .iter()
+        .rev()
+        .take(3)
+        .map(|(_, body)| body.as_str())
+        .collect();
+    assert_eq!(end, ["Answered", "aqua: Checked.", HISTORY_NOTICE]);
+    assert_eq!(home.runs.started().len(), 11);
 }
 
 #[tokio::test]
@@ -1864,6 +2014,49 @@ async fn a_reader_who_missed_more_than_is_sent_again_is_told_so() {
     assert_eq!(from(1).await.map(drop).unwrap_err().class, Class::Stale);
 }
 
+/// A chat reads what was said and done from it alone. However much else its
+/// person says in the same thread, it missed nothing by that, and nor did it by
+/// much of its own that is there to be read. It did where some of that is further
+/// back than whoever comes anew is told, and goes on from where they do.
+#[tokio::test]
+async fn a_chat_misses_nothing_by_what_is_said_elsewhere() {
+    let home = home(Scripted::default());
+    let chat = channel(prima::StandingId::mint(1, [1; 10]), me());
+    let says = async |who: &Caller, from: usize, many: usize| {
+        for number in from..from + many {
+            let key = format!("k{number}");
+            let sent = home.send(who, &key, json!({ "body": "Hi" })).await;
+            assert!(sent.is_ok());
+        }
+    };
+    let thread = home.say("k", "Hello").await;
+    says(&chat, 0, 1).await;
+    let whole = home.events(&chat, thread, None).await.unwrap();
+    let its = waiting(&mut { whole }).await;
+    assert!(!its.is_empty());
+    let last = Some(Seq(its.last().unwrap().0));
+    let after = async |after| home.events(&chat, thread, after).await;
+    says(&person(me()), 1, 510).await;
+    assert!(waiting(&mut after(last).await.unwrap()).await.is_empty());
+    let missed = home.events(&person(me()), thread, last).await.map(drop);
+    assert_eq!(missed.unwrap_err().class, Class::Stale);
+
+    says(&chat, 511, 100).await;
+    let anew = waiting(&mut after(None).await.unwrap()).await;
+    assert!(anew.len() >= 100 && anew[0].0 > 510);
+    assert_eq!(waiting(&mut after(last).await.unwrap()).await, anew);
+
+    says(&person(me()), 611, 510).await;
+    let missed = after(last).await.map(drop);
+    assert_eq!(missed.unwrap_err().class, Class::Stale);
+    let mut fresh = after(None).await.unwrap();
+    assert!(waiting(&mut fresh).await.is_empty());
+    let through = fresh.from().unwrap();
+    assert!(through > Seq(anew.last().unwrap().0));
+    let mut resumed = after(Some(through)).await.unwrap();
+    assert!(waiting(&mut resumed).await.is_empty());
+}
+
 #[tokio::test]
 async fn what_was_said_and_done_is_captured_with_what_it_was_drawn_from() {
     let elsewhere = ScopeId::Shared(people().thread);
@@ -1934,12 +2127,8 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         .then(ended(&calls("note-list", "{}")))
         .then(ended(&says("It says hello.")));
     let home = home(script);
-    home.owners.says.lock().unwrap().push_back(Answered {
-        place: None,
-        answer: to_raw_value(&json!({ "found": "Hello" })).unwrap(),
-        read: ScopeSet::from_iter([lent, shared]),
-        is_repeat: false,
-    });
+    let read = ScopeSet::from_iter([lent, shared]);
+    home.tool_says(&json!({ "found": "Hello" }), read);
     let thread = home.say("k1", "Hi").await;
     let turn = turn(&home, thread).await;
     home.carry().await;

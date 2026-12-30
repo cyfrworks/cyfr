@@ -22,6 +22,7 @@ impl Consumer for Seats {
         subscribes: &[SEAT_CHANGED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "Turns beside a thread that their person left were not stopped by this.",
     };
     /// It ends what someone began beside a thread they read no more.
     const REDUCES_AUTHORITY: bool = true;

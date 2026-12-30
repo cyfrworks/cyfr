@@ -116,28 +116,32 @@ impl Opus {
             () = tokio::time::sleep_until(until) => None,
             () = gone.cancelled() => None,
         };
-        let told = match outcome {
-            Some(Ok(done)) => Some(Ok(done)),
-            Some(Err(why)) => refused(&why).map(Err),
-            None => None,
+        let (told, read) = match outcome {
+            Some(Ok(done)) => {
+                let read = done.read.clone();
+                (Some(Ok(done)), read)
+            }
+            Some(Err(why)) => (refused(&why).map(Err), why.read().clone()),
+            None => (None, prima::ScopeSet::new()),
         };
-        self.tool_answered(of, told).await
+        self.tool_answered(of, told, read).await
     }
 
     /// Writes down what came of a tool's call and gives its place back. What
-    /// it was answered is the run's only once the run is written down as
-    /// having read all of it; where that cannot be written, or nobody can say
-    /// what came of the call, it is answered nothing: what it did stands, and
-    /// a refusal would say that it did not.
-    async fn tool_answered(&self, of: Of, told: Option<Result<Answered, Answer>>) -> Answer {
+    /// it was told is the run's only once the run is written down as having
+    /// read all that was told from, `read`. Where that cannot be written, or
+    /// nobody can say what came of the call, it is answered nothing: what it
+    /// did stands, and a refusal would say that it did not.
+    async fn tool_answered(
+        &self,
+        of: Of,
+        told: Option<Result<Answered, Answer>>,
+        read: prima::ScopeSet,
+    ) -> Answer {
         let known = if told.is_some() {
             Known::Answered
         } else {
             Known::Unknown
-        };
-        let read = match &told {
-            Some(Ok(done)) => done.read.clone(),
-            Some(Err(_)) | None => prima::ScopeSet::new(),
         };
         let written = self.step(move |tx| {
             let live = of.live(tx, false)?;

@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use prima::Generation;
 use prima::mask::Forms;
+use prima::placement::Placement;
 use prima::teller::{
-    Answer, Control, CredentialKind, Flow, Frame, Held, INJECT_WITHIN_MS, Owed, RequestHead,
-    TellerRefusal, Template,
+    Answer, Control, Flow, Frame, Held, INJECT_WITHIN_MS, Owed, RequestHead, TellerRefusal,
+    Template,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, WriteHalf};
 use tokio::time::{Instant, sleep_until};
@@ -129,8 +130,9 @@ impl Side {
 }
 
 impl Teller {
-    /// Every rule a socket is held to: a `send`'s, and then that its
-    /// message has one place for the token.
+    /// Every rule a socket is held to: a `send`'s, then that its token was
+    /// sealed to open one, and that its message has the token's place where
+    /// that is sealed to be.
     fn ready_to_open(&self, job: &Socket) -> Result<(Ready, Forms, Message), TellerRefusal> {
         let token = self.opened(job.generation, &job.held)?;
         let binding = &job.held.binding;
@@ -139,10 +141,13 @@ impl Teller {
         }
         let carries = Carries::Upgrade;
         let ready = request::ready(binding, &self.policy, carries, &job.head, job.address)?;
-        let is_chat = binding.kind == CredentialKind::Chat;
-        let text = token.attached(None).filter(|_| is_chat);
-        let text = text.ok_or(TellerRefusal::KindRefused)?;
-        let message = websocket::message(&job.message, text)?;
+        let placement = binding.placement.as_ref();
+        let placement = placement.filter(|placement| placement.takes(binding.kind));
+        let member = placement.and_then(Placement::in_a_socket);
+        let (member, text) = member
+            .zip(token.attached())
+            .ok_or(TellerRefusal::KindRefused)?;
+        let message = websocket::message(&job.message, member, text)?;
         Ok((self.dialed(ready), document::forms(&[token]), message))
     }
 

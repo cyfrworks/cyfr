@@ -40,39 +40,123 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
+/** How wide a note may be, to be read well, and what it keeps clear of the edges and of its button. */
+const NOTE = { widest: 480, clear: 8, gap: 4 };
+
+/** Puts `note` at `made`: beneath it, or above where there is more room, and to the side that has more. It lies over all of the page, so nothing there cuts it off or moves by it. One that is longer than its room is scrolled. */
+function places(note: HTMLElement, made: HTMLElement): void {
+  const { left, right, top, bottom } = made.getBoundingClientRect();
+  const { clientWidth: wide, clientHeight: high } = document.documentElement;
+  const isEnd = left + right > wide;
+  const [above, beneath] = [top, high - bottom].map((room) => room - NOTE.gap - NOTE.clear) as [number, number];
+  Object.assign(note.style, {
+    maxWidth: `${Math.min(NOTE.widest, (isEnd ? right : wide - left) - NOTE.clear)}px`,
+    maxHeight: "none",
+    left: isEnd ? "auto" : `${left}px`,
+    right: isEnd ? `${wide - right}px` : "auto",
+  });
+  const isOver = note.offsetHeight > beneath && above > beneath;
+  Object.assign(note.style, {
+    maxHeight: `${isOver ? above : beneath}px`,
+    top: isOver ? "auto" : `${bottom + NOTE.gap}px`,
+    bottom: isOver ? `${high - top + NOTE.gap}px` : "auto",
+  });
+}
+
+/** What a first press found: what the second would do, to what was `seen` then, and what `comes` of it. Or why that is not known, or what is done `instead` where there is nothing to ask. */
+export type Found<Seen> = { label: string; seen: Seen; comes?: Child } | { trouble: string } | { instead(): unknown };
+/** What a button that asks twice says, and what its first press reads: it `reads` meanwhile. */
+export interface Asks<Seen> {
+  comes?: Child;
+  reads?: string;
+  /** It reads, and changes nothing on the page: its person may have turned to something else there by the time it is done. */
+  look?(): Promise<Found<Seen> | undefined>;
+}
+/** Notes have ids of their own, by which their buttons are described. */
+let notes = 0;
+/** How far a key moves what a note says that is longer than its room: by a line, or by the most of what is seen. */
+const MOVES: Record<string, (seen: number) => number> = { ArrowDown: () => 40, ArrowUp: () => -40, PageDown: (seen) => seen * 0.9, PageUp: (seen) => seen * -0.9 };
+
 /**
- * A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in.
- * With `look` the first press reads what would be done, which the button then says, and the second does it to what was `seen` then.
+ * A button for what cannot be taken back: a first press asks, and a second does it. A sandboxed page has no dialog to ask in.
+ * It stays as it is where it is, so that the second press is on what the first was on. What it reads, what it asks and what stood in the way is said in a note at it.
+ * From the first press on it is over once its person turns to something else, presses Escape, or has the page be another size or scroll the button elsewhere: whatever is still read counts for nothing, and the next press is a first one.
  */
-export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unknown, look?: () => Promise<{ label: string; seen: Seen } | undefined>): HTMLButtonElement {
-  let asks: { seen: Seen } | undefined;
-  /** Which look is the last: an older one, or one whose person has turned away, asks nothing. */
-  let looks = 0;
+export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unknown, { comes, reads = "One moment…", look }: Asks<Seen> = {}): HTMLButtonElement {
+  /** The first press there was, with what the second does it to once that is asked for. */
+  let first: { note: HTMLElement; at: DOMRect; asks?: { seen: Seen } } | undefined;
   const settle = () => {
-    asks = undefined;
-    looks++;
-    made.textContent = label;
+    if (!first) return;
+    first.note.remove();
+    first = undefined;
+    removeEventListener("resize", settle);
+    removeEventListener("scroll", scrolled, true);
+    for (const name of ["aria-label", "aria-describedby"]) made.removeAttribute(name);
     made.classList.remove("sure");
   };
-  const ask = (label: string, seen: Seen) => {
-    asks = { seen };
-    made.textContent = `${label}: press again`;
-    made.classList.add("sure");
+  // A scroll is told of after it was, so one that ended before the press is told of after it.
+  const scrolled = () => {
+    const { left, top } = made.getBoundingClientRect();
+    if (left !== first?.at.left || top !== first.at.top) settle();
+  };
+  const begins = () => {
+    settle();
+    const id = `asks-${++notes}`;
+    const note = el("div", { class: "asks", id, role: "status", popover: "manual" });
+    made.parentElement?.append(note);
+    note.showPopover();
+    made.setAttribute("aria-describedby", id);
+    addEventListener("resize", settle);
+    addEventListener("scroll", scrolled, true);
+    return (first = { note, at: made.getBoundingClientRect() });
   };
   const made = button(label, async () => {
-    if (asks) {
-      const { seen } = asks;
+    if (first?.asks) {
+      const { seen } = first.asks;
       settle();
       return run(seen);
     }
     // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.
-    made.focus();
-    if (!look) return ask(label, undefined as Seen);
-    const mine = ++looks;
-    const found = await look();
-    if (found && mine === looks) ask(found.label, found.seen);
+    made.focus({ preventScroll: true });
+    const mine: NonNullable<typeof first> = begins();
+    const says = (...parts: Child[]) => {
+      mine.note.replaceChildren(...parts.filter((part) => part !== undefined && part !== false));
+      places(mine.note, made);
+    };
+    let found: Found<Seen> | undefined = { label, seen: undefined as Seen, comes };
+    if (look) {
+      says(reads);
+      found = await look();
+      // Another press, or its person's turning away, was the end of this one.
+      if (first !== mine) return;
+      if (!found) return settle();
+      if ("trouble" in found) return says(found.trouble);
+      if ("instead" in found) {
+        settle();
+        return found.instead();
+      }
+    }
+    const asks = `${found.label}: press again`;
+    says(el("strong", {}, asks), found.comes);
+    mine.asks = { seen: found.seen };
+    made.setAttribute("aria-label", asks);
+    made.classList.add("sure");
   });
   made.addEventListener("blur", settle);
+  made.addEventListener("keydown", (event) => {
+    // A key that is held down is one press, however often it is told.
+    if (event.repeat && (event.key === "Enter" || event.key === " ")) return event.preventDefault();
+    if (!first) return;
+    const { note } = first;
+    const move = note.scrollHeight > note.clientHeight ? MOVES[event.key] : undefined;
+    if (move) {
+      event.preventDefault();
+      note.scrollBy(0, move(note.clientHeight));
+    }
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    settle();
+  });
   return made;
 }
 
@@ -94,4 +178,6 @@ export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
 export interface View {
   element: HTMLElement;
   end?(): void;
+  /** The home is in reach, or out of it, and may have begun again since. */
+  reach?(live: boolean, restarted: boolean): void;
 }

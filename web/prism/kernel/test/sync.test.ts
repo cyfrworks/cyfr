@@ -9,7 +9,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
 import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
-import { BUILT, FakeStore, type Json, OTHER, SESSION, settle, wired, wiredWithMalformedCalls } from "./fakes.ts";
+import { BUILT, FakeStore, type Json, OTHER, SESSION, keeps, settle, wired, wiredWithMalformedCalls } from "./fakes.ts";
 
 const confirm = {
   class: "confirmation_required",
@@ -533,10 +533,11 @@ test("a call too large for the socket that has to be signed for is this tab's to
   home.greet();
   const store = new FakeStore();
   const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
+  confirmations.session(SESSION);
   const args = { path: "data/a", content: { text: "x".repeat(300_000) } };
   told.door = { ok: false, json: async () => confirm };
   assert.deepEqual(await confirmations.call("file.write", args, "k1"), { refusal: confirm });
-  assert.equal(confirmations.holds(confirm.card), true);
+  assert.equal(keeps(store, confirm.card), true);
   told.door = { ok: true, json: async () => ({ written: {} }) };
   const signed = confirmations.signed(confirm.card, 1, "signed");
   await settle();
@@ -545,7 +546,7 @@ test("a call too large for the socket that has to be signed for is this tab's to
   home.say({ t: "ret", id: settles.id, ok: { settled: {} } });
   assert.deepEqual((await signed).outcome, { ok: { written: {} } });
   assert.deepEqual(told.posted.at(-1), ["/api/v2/call/file.write", JSON.stringify(args), { "idempotency-key": "k1", "cyfr-confirmation": confirm.card }]);
-  assert.equal(confirmations.holds(confirm.card), false);
+  assert.equal(keeps(store, confirm.card), false);
 });
 
 test("a call that is more than a frame holds waits for its home to be known, on each connection alike", async () => {

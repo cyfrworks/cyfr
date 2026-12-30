@@ -38,7 +38,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 
 use super::held::{Holds, Live, lock};
 use super::output::{Line, Written};
-use super::sessions::{Enter, SESSION_OVER, Wants};
+use super::sessions::{Does, Enter, SESSION_OVER, Wants};
 use super::{NOT_KNOWN, Programs, UNANSWERED};
 use crate::Opus;
 use crate::core::session::Over;
@@ -667,7 +667,7 @@ impl AsServer {
                 person: self.person,
                 // It is its person's, whoever asks it something first.
                 standing: None,
-                repairs: false,
+                does: Does::Work,
             },
             enter: self.enter.clone(),
             greeting,

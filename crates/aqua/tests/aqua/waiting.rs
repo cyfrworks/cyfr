@@ -102,6 +102,60 @@ async fn a_schedule_that_fires_ends_no_turn_that_waits_and_is_answered_after_it(
 }
 
 #[tokio::test]
+async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
+    use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
+
+    let script = Scripted::default()
+        .then(keeps_a_note())
+        .then(ended(&says("Kept.")))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let (thread, _) = waits_at(&home, card(5)).await;
+    let schedule = schedule(&home, thread, "A scheduled note").await;
+    let text = "花".repeat(3_974);
+    for n in 1..=22 {
+        let note = format!("Scheduled pending {n:02}: {text}");
+        let settings = json!({
+            "schedule": schedule,
+            "title": "Say it",
+            "when": { "at": 4_102_444_800_000_u64 },
+            "starts": { "thread": { "thread": thread, "note": note } },
+        });
+        let call = super::assistant::admitted::<ScheduleSet>(
+            &home,
+            me(),
+            &format!("pending-{n}"),
+            &settings,
+        )
+        .await;
+        assert!(matches!(
+            home.opus.set(call).await.unwrap(),
+            ScheduleSetAnswer::Set { schedule: current, .. } if current == schedule
+        ));
+        fires(&home, schedule, n).await;
+    }
+    assert!(home.begun().is_none());
+    keeps(&home);
+    settles(&home, card(5), true).await;
+    home.carry().await;
+
+    let requests = home.asked_for(prima::model::CHAT);
+    assert_eq!(requests.len(), 4);
+    let first = requests[2].to_string();
+    let rest = requests[3].to_string();
+    let marker = |n: usize| format!("Scheduled pending {n:02}:");
+    let count = (1..=22).take_while(|n| first.contains(&marker(*n))).count();
+    assert!((1..22).contains(&count));
+    let first_order = (1..=count).map(|n| first.find(&marker(n)).unwrap());
+    assert!(first_order.is_sorted());
+    assert!((count + 1..=22).all(|n| !first.contains(&marker(n))));
+    let rest_order = (count + 1..=22).map(|n| rest.find(&marker(n)).unwrap());
+    assert!(rest_order.is_sorted());
+}
+
+#[tokio::test]
 async fn a_build_that_ends_ends_no_turn_that_waits_and_not_the_one_that_ordered_it() {
     let script = Scripted::default()
         .then(keeps_a_note())
@@ -115,6 +169,7 @@ async fn a_build_that_ends_ends_no_turn_that_waits_and_not_the_one_that_ordered_
         entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
         by: prima::Actor::Turn { id, person: me() },
         built: true,
+        drew_on: prima::ScopeSet::new(),
     };
     let source = "build-1".to_owned();
     owes(&home, compendium::BUILD_ENDED, source, json!(built)).await;
@@ -631,6 +686,7 @@ async fn is_built(home: &Home, id: TurnId) {
         entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
         by: prima::Actor::Turn { id, person: me() },
         built: true,
+        drew_on: prima::ScopeSet::new(),
     };
     let source = "build-1".to_owned();
     owes(home, compendium::BUILD_ENDED, source, json!(built)).await;

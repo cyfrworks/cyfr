@@ -118,17 +118,13 @@ async fn writes(rig: &Rig, held: &Held, many: usize) -> Vec<JoinHandle<Heedless>
 /// One request to `address` with a body of so many `bytes`.
 async fn sends(rig: &Rig, held: &Held, address: SocketAddr, bytes: u64) -> Heedless {
     let scheme = held.binding.destination.scheme.word();
-    let Attach {
-        head, placement, ..
-    } = request(scheme, address.port(), address, "");
+    let Attach { head, .. } = request(scheme, address.port(), address, "");
     let send = Job::Send {
         generation: OPENING,
         binding: held.binding.clone(),
         envelope: held.envelope.clone(),
         head,
         address,
-        placement,
-        field: None,
         limits: SendLimits {
             request_bytes: bytes,
             response_bytes: 1 << 30,

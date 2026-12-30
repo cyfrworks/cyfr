@@ -6,10 +6,13 @@
 package serve
 
 import (
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +83,7 @@ func knows(t *testing.T, folder locushomes.Folder, home, digit string) {
 }
 
 func placeOf(id, kind, athanor string) string {
-	return `{"v":18,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
+	return `{"v":21,"type":"place","id":"` + id + `","kind":"` + kind + `","athanor":"` + athanor + `"}`
 }
 
 // spawnFor is a spawn in the place, without a process: what is asked of it is
@@ -102,15 +105,15 @@ func TestAPlaceIsOfAHomeThatIsKnownHere(t *testing.T) {
 	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"))
 	k.expect(t, unknown("p1"), unknown("p2"))
 	knows(t, folder, aHome, "a")
-	const warm = `{"v":18,"type":"place","id":"p4","kind":"warm"}`
+	const warm = `{"v":21,"type":"place","id":"p4","kind":"warm"}`
 	write(t, client, placeOf("p1", "run", aHome+"/ath_1"), placeOf("p2", "run", "ath_1"), placeOf("p3", "run", otherHome+"/ath_1"), warm)
 	k.expect(t, placedRunner("p1"), unknown("p2"), unknown("p3"), placedOf("p4", protocol.KindWarm))
-	write(t, client, `{"v":18,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
-		`{"v":18,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"ath_1"}`,
-		`{"v":18,"type":"assign","id":"a3","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
+	write(t, client, `{"v":21,"type":"assign","id":"a1","place":"p4","kind":"run","athanor":"`+otherHome+`/ath_1"}`,
+		`{"v":21,"type":"assign","id":"a2","place":"p4","kind":"run","athanor":"ath_1"}`,
+		`{"v":21,"type":"assign","id":"a3","place":"p4","kind":"run","athanor":"`+aHome+`/ath_2"}`)
 	k.expect(t, unknown("a1"), unknown("a2"), protocol.NewAssigned("a3"))
 	k.c.role.spec.Floor = false
-	write(t, client, `{"v":18,"type":"place","id":"p5","kind":"build"}`)
+	write(t, client, `{"v":21,"type":"place","id":"p5","kind":"build"}`)
 	k.expect(t, unknown("p5"))
 }
 
@@ -181,6 +184,10 @@ func TestEachRoleIsGivenItsOwnKeyOfAHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	shows, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	seen := map[string]bool{}
 	for _, r := range []struct{ name, service string }{{"runtime", "wrk_a"}, {"builds", ""}, {"backends", ""}} {
 		k.c.role.spec.Name, k.c.role.spec.Homes, k.c.role.spec.Kept = r.name, r.name == "runtime", r.name == "backends"
@@ -194,11 +201,11 @@ func TestEachRoleIsGivenItsOwnKeyOfAHome(t *testing.T) {
 			t.Fatalf("%s's key is another's, or the secret", r.name)
 		}
 		seen[text] = true
-		write(t, client, `{"v":18,"type":"home_key","id":"k","home_id":"`+aHome+`"`+service+`}`)
+		write(t, client, `{"v":21,"type":"home_key","id":"k","home_id":"`+aHome+`"`+service+`}`)
 		k.expect(t, protocol.NewHomeKeyed("k", text))
-		write(t, client, `{"v":18,"type":"home_key","id":"o","home_id":"`+otherHome+`"`+service+`}`)
+		write(t, client, `{"v":21,"type":"home_key","id":"o","home_id":"`+otherHome+`"`+service+`}`)
 		k.expect(t, refused("o", protocol.CodeUnknownHome))
-		write(t, client, `{"v":18,"type":"identity","id":"i"}`)
+		write(t, client, `{"v":21,"type":"identity","id":"i"}`)
 		if r.name == "runtime" {
 			seed := k.s.locus.Seed()
 			k.expect(t, protocol.NewIdentified("i", k.s.locus.Name, hex.EncodeToString(seed[:])))
@@ -207,20 +214,42 @@ func TestEachRoleIsGivenItsOwnKeyOfAHome(t *testing.T) {
 		}
 		// Of who this Locus is the programs' role has the word alone, for its own
 		// key, and never the key that is said by.
-		write(t, client, `{"v":18,"type":"vouch","id":"v","boot":"`+boot+`","public_key":"`+own.Public()+`"}`)
+		write(t, client, `{"v":21,"type":"vouch","id":"v","boot":"`+boot+`","public_key":"`+own.Public()+`"}`)
 		if r.name == "backends" {
 			k.expect(t, protocol.NewVouched("v", k.s.locus.Name, k.s.locus.Sign(said)))
 		} else {
 			k.expect(t, refused("v", protocol.CodeUnavailable))
 		}
+		// The key a role shows its homes is certified for the role whose channel
+		// this is, and not for the one that has this Locus's own to show.
+		write(t, client, `{"v":21,"type":"certify","id":"c","public_key":"`+macenvelope.EncodeURL(shows)+`"}`)
+		if r.name == "runtime" {
+			k.expect(t, refused("c", protocol.CodeUnavailable))
+			continue
+		}
+		line, _, err := k.channel.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := protocol.ParseReply(line)
+		certified, is := reply.(protocol.Certified)
+		if err != nil || !is {
+			t.Fatalf("%s's key is answered %+v, %v", r.name, reply, err)
+		}
+		made, _ := macenvelope.DecodeURL(certified.Certificate)
+		its, err := x509.ParseCertificate(made)
+		if err != nil || !shows.Equal(its.PublicKey) || !slices.Equal(its.DNSNames, []string{r.name}) || its.IsCA ||
+			!ed25519.Verify(k.s.locus.Key().Public().(ed25519.PublicKey), its.RawTBSCertificate, its.Signature) {
+			t.Fatalf("%s's certificate is %+v, %v", r.name, its, err)
+		}
 	}
 	k.s.mu.Lock()
 	k.s.cfg.Locus, k.s.locus = "", locushomes.Identity{}
 	k.s.mu.Unlock()
-	write(t, client, `{"v":18,"type":"home_key","id":"k","home_id":"`+aHome+`"}`)
+	write(t, client, `{"v":21,"type":"home_key","id":"k","home_id":"`+aHome+`"}`)
 	k.expect(t, refused("k", protocol.CodeUnavailable))
 	k.c.role.spec.Kept = true
-	write(t, client, `{"v":18,"type":"vouch","id":"v","boot":"`+boot+`","public_key":"`+own.Public()+`"}`)
+	write(t, client, `{"v":21,"type":"vouch","id":"v","boot":"`+boot+`","public_key":"`+own.Public()+`"}`)
 	k.expect(t, refused("v", protocol.CodeUnavailable))
 }
 

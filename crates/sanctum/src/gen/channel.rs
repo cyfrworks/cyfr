@@ -434,6 +434,8 @@ pub mod channel {
         PersonDenied,
         #[serde(rename = "athanor_archived")]
         AthanorArchived,
+        #[serde(rename = "token_unfit")]
+        TokenUnfit,
     }
     ::prima::name_only!(ChannelReason);
     #[derive(

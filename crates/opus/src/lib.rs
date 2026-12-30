@@ -16,6 +16,7 @@ compile_error!("opus's `testkit` feature is for tests: a release build must not 
 mod asked;
 mod builds;
 mod canvas;
+mod card;
 mod core;
 mod entry;
 mod feeds;
@@ -62,7 +63,9 @@ pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
 pub use loci::Loci;
 pub use locus::{LocusClient, LocusEndpoint};
-pub use ports::{DialedLocus, LocusDial, LocusPlaces, NoLocus, NoPlace, Placed, Room};
+pub use ports::{
+    DialedLocus, LocusDial, LocusPlaces, LocusRole, NoLocus, NoPlace, Placed, RoleBytes, Room,
+};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
     BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
@@ -128,6 +131,8 @@ pub struct Opus {
     links: Arc<toolservers::Links>,
     /// Who may still wait for how a run ended.
     readers: Arc<dyn ports::RunReaders>,
+    /// Which runs somebody read of late.
+    lately: Arc<kept::Lately>,
     /// The room each person has at the teller.
     places: Arc<places::Places>,
 }
@@ -144,6 +149,7 @@ impl Opus {
     ) -> Self {
         let blobs = sanctum.store().blobs(quota);
         let loci = loci.into();
+        let lately = Arc::new(kept::Lately::opened(sanctum.store().now().0));
         let tree = Arc::new(files::run::Kept {
             sanctum: sanctum.clone(),
             blobs: blobs.clone(),
@@ -165,6 +171,7 @@ impl Opus {
             unsaid: Arc::default(),
             links: Arc::default(),
             readers,
+            lately,
             places: Arc::default(),
         }
     }
@@ -250,6 +257,6 @@ impl Opus {
         self.sanctum
             .consumes(files::LostSeats(self.sanctum.clone()));
         self.sanctum.consumes(purge::Purge(self.as_ref().clone()));
-        self.sanctum.consumes(usage::Counted);
+        self.sanctum.consumes(usage::Counted(self.sanctum.clone()));
     }
 }

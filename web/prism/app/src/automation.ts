@@ -12,7 +12,7 @@ import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
 import { credentialChoices } from "./settings/credentials.ts";
-import { MINUTES, type Starting, often, reagentChoices, target, timed } from "./starting.ts";
+import { MINUTES, type Starting, often, target, timed, usedReagents } from "./starting.ts";
 import { ownChoices } from "./threads.ts";
 
 /** What a feed's result has to be, for whoever writes that down. */
@@ -33,7 +33,7 @@ async function hears(kernel: Ground["kernel"], { entry, function: called, input 
 
 export function automation(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Automation", "See what ran and manage what starts it.");
+  const page = new Page(ground, "Automation", "See what ran and manage what starts it.", "Press New schedule to have a reagent, or your Aqua, start at times you choose. A feed asks a reagent again and again, and a webhook starts something when another service calls.");
   const ends: (() => void)[] = [];
 
   // What a schedule last started is a run of this list: they are read again together.
@@ -43,9 +43,9 @@ export function automation(ground: Ground): View {
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
   const threads = new Choices("You have no thread of your own but the days'. Begin one first.");
   const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
-  void threads.offer(ownChoices(ground));
-  void secrets.offer(credentialChoices(ground, "signing"));
-  const used = reagentChoices(ground);
+  void threads.offer(() => ownChoices(ground));
+  void secrets.offer(() => credentialChoices(ground, "signing"));
+  const used = usedReagents(ground);
   /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. A webhook's function is given what was sent. */
   const starting = (is?: Reagent, more: Partial<Starting> = {}): Field[] => [
     target(ground, { used, optional: true, ...more }, is),
@@ -141,7 +141,7 @@ export function automation(ground: Ground): View {
   const held = new Map<string, HTMLElement>();
   const results = reading(kernel, "your feeds", "feed.values", {}, {
     item({ name, label, at, result }) {
-      held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
+      held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value))));
       values.replaceChildren(...held.values());
       values.hidden = false;
     },

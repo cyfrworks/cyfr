@@ -105,6 +105,82 @@ pub mod toolserver {
         }
     }
     impl ::prima::op::Keyed for ToolserverCall {}
+    /// Ask a tool server of yours again what it offers.
+    pub struct ToolserverCheck;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ToolserverCheckArgs {
+        pub server: String,
+    }
+    ::prima::object_only!(ToolserverCheckArgs);
+    impl ::std::fmt::Debug for ToolserverCheckArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ToolserverCheckArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ToolserverCheckArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("server", &self.server, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ToolserverCheckAnswer {
+        #[serde(rename = "checked")]
+        Checked {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            reason: Option<FailingFor>,
+            server: String,
+            state: ServerState,
+        },
+    }
+    ::prima::object_only!(ToolserverCheckAnswer);
+    impl ::std::fmt::Debug for ToolserverCheckAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ToolserverCheckAnswer")
+        }
+    }
+    impl ::prima::Operation for ToolserverCheck {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("toolserver.check");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Execute,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "server",
+                kind: "toolserver",
+            }),
+            labels: &[("server", "Server")],
+            summary: "Ask a tool server of yours again what it offers.",
+            args_schema: None,
+            title: "Ask this server again",
+            sentence: None,
+        };
+        type Args = ToolserverCheckArgs;
+        type Answer = ToolserverCheckAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Connect a server whose tools your Aqua and your reagents may use.
     pub struct ToolserverCreate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -249,7 +325,9 @@ pub mod toolserver {
             summary: "Disconnect a tool server.",
             args_schema: None,
             title: "Disconnect this server",
-            sentence: None,
+            sentence: Some(
+                "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that no other server is stops serving, and stays under Programs with its folder.",
+            ),
         };
         type Args = ToolserverDeleteArgs;
         type Answer = ToolserverDeleteAnswer;
@@ -397,12 +475,26 @@ pub mod toolserver {
         },
         #[serde(rename = "tools")]
         Tools {
+            count: u64,
             #[serde(
                 default,
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
             next: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            of: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            reason: Option<FailingFor>,
+            state: ServerState,
             tools: Vec<Offered>,
         },
     }
@@ -620,6 +712,37 @@ pub mod toolserver {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum FailingFor {
+        #[serde(rename = "unreachable")]
+        Unreachable,
+        #[serde(rename = "troubled")]
+        Troubled,
+        #[serde(rename = "credential")]
+        Credential,
+        #[serde(rename = "address")]
+        Address,
+        #[serde(rename = "moved")]
+        Moved,
+        #[serde(rename = "unreadable")]
+        Unreadable,
+        #[serde(rename = "too_many")]
+        TooMany,
+        #[serde(rename = "too_long")]
+        TooLong,
+        #[serde(rename = "program")]
+        Program,
+    }
+    ::prima::name_only!(FailingFor);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Kept {
@@ -697,6 +820,41 @@ pub mod toolserver {
             Ok(())
         }
     }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Server {
+        pub reached: ServerReached,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub reason: Option<FailingFor>,
+        pub revision: u64,
+        pub server: String,
+        pub state: ServerState,
+        pub tools: u64,
+    }
+    ::prima::object_only!(Server);
+    impl ::std::fmt::Debug for Server {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Server")
+        }
+    }
+    impl ::prima::op::Bounded for Server {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_within("reached", &self.reached)?;
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                1,
+                9007199254740991,
+            )?;
+            ::prima::op::check_text("server", &self.server, 1, 40)?;
+            ::prima::op::check_integer("tools", i128::from(self.tools), 0, 1000)?;
+            Ok(())
+        }
+    }
     #[derive(
         Clone,
         Copy,
@@ -716,44 +874,6 @@ pub mod toolserver {
         Failing,
     }
     ::prima::name_only!(ServerState);
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Server {
-        pub reached: ServerReached,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub reason: Option<String>,
-        pub revision: u64,
-        pub server: String,
-        pub state: ServerState,
-        pub tools: u64,
-    }
-    ::prima::object_only!(Server);
-    impl ::std::fmt::Debug for Server {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Server")
-        }
-    }
-    impl ::prima::op::Bounded for Server {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_within("reached", &self.reached)?;
-            if let Some(value) = &self.reason {
-                ::prima::op::check_text("reason", value, 1, 1024)?;
-            }
-            ::prima::op::check_integer(
-                "revision",
-                i128::from(self.revision),
-                1,
-                9007199254740991,
-            )?;
-            ::prima::op::check_text("server", &self.server, 1, 40)?;
-            ::prima::op::check_integer("tools", i128::from(self.tools), 0, 1000)?;
-            Ok(())
-        }
-    }
     /// What answers for `toolserver`. `cyfrd` binds each method to its name.
     pub trait ToolserverHandlers: Send + Sync + 'static {
         /// Use a tool of a server you connected.
@@ -771,6 +891,14 @@ pub mod toolserver {
         ) -> ::prima::task::BoxFuture<
             '_,
             Result<ToolserverCallAnswer, ::prima::Refusal>,
+        >;
+        /// Ask a tool server of yours again what it offers.
+        fn check(
+            &self,
+            call: ::sanctum::Admitted<ToolserverCheck>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ToolserverCheckAnswer, ::prima::Refusal>,
         >;
         /// Connect a server whose tools your Aqua and your reagents may use.
         fn create(
@@ -833,6 +961,7 @@ pub mod toolserver {
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
         catalog
             .with::<ToolserverCall>()
+            .with::<ToolserverCheck>()
             .with::<ToolserverCreate>()
             .with::<ToolserverDelete>()
             .with::<ToolserverInspect>()
@@ -841,9 +970,10 @@ pub mod toolserver {
     }
 }
 pub use toolserver::{
-    ToolserverCall, ToolserverCallAnswer, ToolserverCallArgs, ToolserverCreate,
-    ToolserverCreateAnswer, ToolserverCreateArgs, ToolserverDelete,
-    ToolserverDeleteAnswer, ToolserverDeleteArgs, ToolserverHandlers, ToolserverInspect,
-    ToolserverInspectAnswer, ToolserverInspectArgs, ToolserverList, ToolserverListAnswer,
-    ToolserverListArgs, ToolserverUpdate, ToolserverUpdateAnswer, ToolserverUpdateArgs,
+    ToolserverCall, ToolserverCallAnswer, ToolserverCallArgs, ToolserverCheck,
+    ToolserverCheckAnswer, ToolserverCheckArgs, ToolserverCreate, ToolserverCreateAnswer,
+    ToolserverCreateArgs, ToolserverDelete, ToolserverDeleteAnswer, ToolserverDeleteArgs,
+    ToolserverHandlers, ToolserverInspect, ToolserverInspectAnswer,
+    ToolserverInspectArgs, ToolserverList, ToolserverListAnswer, ToolserverListArgs,
+    ToolserverUpdate, ToolserverUpdateAnswer, ToolserverUpdateArgs,
 };

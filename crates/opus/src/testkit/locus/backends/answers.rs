@@ -234,10 +234,15 @@ fn reading<T>(
     if let Some(Ended {
         exit_code,
         ended_by,
-    }) = reading.ended
+        errors,
+    }) = &reading.ended
     {
         members.extend(exit_code.map(|it| ("exit_code", u64::from(it).into())));
         members.extend(ended_by.map(|it| ("ended_by", it.name().into())));
+        members.extend(errors.as_ref().map(|it| match it {
+            Reported::Scratch { stderr_tail } => ("stderr_tail", stderr_tail.as_str().into()),
+            Reported::Kept { stderr_bytes } => ("stderr_bytes", (*stderr_bytes).into()),
+        }));
     }
     members
 }

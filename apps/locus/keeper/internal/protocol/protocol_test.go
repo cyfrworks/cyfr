@@ -349,7 +349,7 @@ func TestHomeFieldsAreDecoded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if kept.HomeMode != HomeKept || kept.Home != "0f1e2d3c4b5a69788796a5b4c3d2e1f0" ||
-		kept.HomeMaxBytes == nil || *kept.HomeMaxBytes != 1<<30 || kept.Pty != nil || kept.Shared {
+		kept.HomeMaxBytes == nil || *kept.HomeMaxBytes != 1<<30 || kept.Pty != nil || kept.Shared || kept.Apart {
 		t.Fatalf("kept spawn decoded to %+v", kept)
 	}
 	shared, err := ParseRequest(v.HomeRequests[len(v.HomeRequests)-1])
@@ -410,30 +410,30 @@ func TestHomeRequestBounds(t *testing.T) {
 		line string
 		ok   bool
 	}{
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a","home":"vlt_a-1"}`, true},
-		{`{"v":18,"type":"home_reset","id":"1","athanor":"ath_a","home":"` + longest + `"}`, true},
-		{`{"v":18,"type":"home_reset","id":"1","athanor":"ath_a","home":"` + longest + `a"}`, false},
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a","home":"_a"}`, false},
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a","home":"a.b"}`, false},
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a","home":""}`, false},
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a"}`, false},
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","pool":"backends"}`, false},
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","home_mode":"kept"}`, false},
-		{`{"v":18,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","uid":1}`, false},
-		{`{"v":18,"type":"home_make","home":"k"}`, false},
-		{`{"v":18,"type":"home_list","id":"1"}`, true},
-		{`{"v":18,"type":"home_list","id":"1","after":"k"}`, true},
-		{`{"v":18,"type":"home_list","id":"1","after":""}`, false},
-		{`{"v":18,"type":"home_list","id":"1","after":"k","home":"k"}`, false},
-		{`{"v":18,"type":"pool","id":"1","pool":"backends","home":"k"}`, false},
-		{`{"v":18,"type":"pool","id":"1","pool":"backends","pty":{"rows":24,"cols":80}}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a","home":"vlt_a-1"}`, true},
+		{`{"v":21,"type":"home_reset","id":"1","athanor":"ath_a","home":"` + longest + `"}`, true},
+		{`{"v":21,"type":"home_reset","id":"1","athanor":"ath_a","home":"` + longest + `a"}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a","home":"_a"}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a","home":"a.b"}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a","home":""}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a"}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","pool":"backends"}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","home_mode":"kept"}`, false},
+		{`{"v":21,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","uid":1}`, false},
+		{`{"v":21,"type":"home_make","home":"k"}`, false},
+		{`{"v":21,"type":"home_list","id":"1"}`, true},
+		{`{"v":21,"type":"home_list","id":"1","after":"k"}`, true},
+		{`{"v":21,"type":"home_list","id":"1","after":""}`, false},
+		{`{"v":21,"type":"home_list","id":"1","after":"k","home":"k"}`, false},
+		{`{"v":21,"type":"pool","id":"1","pool":"backends","home":"k"}`, false},
+		{`{"v":21,"type":"pool","id":"1","pool":"backends","pty":{"rows":24,"cols":80}}`, false},
 	} {
 		req, err := ParseRequest([]byte(c.line))
 		if c.ok != (err == nil) {
 			t.Errorf("%s: request %+v, refusal %+v", c.line, req, err)
 		}
 	}
-	spawn := `{"v":18,"type":"spawn","id":"1","place":"pl-1","pool":"backends","argv":["x"],"attach":{"path":"/run/a.sock","token":"` + strings.Repeat("a", 64) + `"}`
+	spawn := `{"v":21,"type":"spawn","id":"1","place":"pl-1","pool":"backends","argv":["x"],"attach":{"path":"/run/a.sock","token":"` + strings.Repeat("a", 64) + `"}`
 	for _, c := range []struct {
 		fields string
 		ok     bool
@@ -472,7 +472,7 @@ func TestAPageOfHomesFitsAFrame(t *testing.T) {
 	if len(line) > frame.MaxPayload {
 		t.Fatalf("a full page of homes is %d bytes, past a frame's %d", len(line), frame.MaxPayload)
 	}
-	if empty, _ := Encode(NewHomes("1", nil, "")); string(empty) != `{"v":18,"type":"homes","id":"1","homes":[]}`+"\n" {
+	if empty, _ := Encode(NewHomes("1", nil, "")); string(empty) != `{"v":21,"type":"homes","id":"1","homes":[]}`+"\n" {
 		t.Fatalf("an empty page is %s", empty)
 	}
 }
@@ -494,11 +494,15 @@ func TestSharedInvalidRequestsAreRefusedWithTheirCode(t *testing.T) {
 func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 	code, signal := 1, "SIGKILL"
 	atCap, byMachine, byEither := MemoryCap, MemoryMachine, MemoryEither
+	retired := NewExited("00112233445566778899aabbccddeeff", nil, &signal, nil)
+	retired.Retired = true
 	// A spawn in a person's VM its guest found no room for, refused once
 	// made with the guest's held: the person's own work in the VM alone.
 	vmNoMemory := NewNoMemory("sp-9", Held{Need: 384 << 20, Free: 128 << 20,
 		Mine: []Holding{{Kind: KindProgram, Subject: "mcp_one", Bytes: 4608 << 20}, {Kind: KindTerminal, Subject: "mcp_two", Bytes: 3 << 30}}})
 	vmNoMemory.SpawnID = "00112233445566778899aabbccddeeff"
+	// The first of locus_homes.json's.
+	certificate, _ := hex.DecodeString("308201453081f8a00302010202106a6e2281a6ccb070b879d01a553d38b3300506032b6570302f312d302b06035504030c246c6f635f6335366265636436623432356635343337323530303763386333643334343063301e170d3236313233313233353930305a170d3237303130323030303030305a3011310f300d060355040313066275696c6473302a300506032b65700321004fd099ccd47d7893dfe9ec24414ecb0d9b5420232aad30d91c465be33cbe65c4a3483046300e0603551d0f0101ff04040302078030130603551d25040c300a06082b06010505070301300c0603551d130101ff0402300030110603551d11040a300882066275696c6473300506032b6570034100400788ecb1b3cb3bb54d2e06365da88b2f2fe5b6f807f419a84ea0f7caa2ab595329f603a73f4fa2a106646c24760c7e56909c44ec6e9a7de9d0136424f80c00")
 	built := []any{
 		NewSpawned("7", "00112233445566778899aabbccddeeff", 20007, 41),
 		NewError("8", "", CodeCapacity),
@@ -506,6 +510,7 @@ func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 		NewError("", "00112233445566778899aabbccddeeff", CodeUnknownSpawn),
 		NewExited("00112233445566778899aabbccddeeff", &code, nil, nil),
 		NewExited("00112233445566778899aabbccddeeff", nil, &signal, nil),
+		retired,
 		NewReleased("00112233445566778899aabbccddeeff"),
 		NewPoolReply("9", "backends", 32, 30, 1),
 		NewExited("00112233445566778899aabbccddeeff", nil, &signal, &atCap),
@@ -550,6 +555,7 @@ func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 		NewAttested("64", &AttestedVM{Incarnation: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Checkpoint: 3, ID: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
 			Signature: "tmvGWqbLcYw9wcYINcIuBOuGmMRQnxWf9D6YOJnISyy5e2zPzPU7PNtq1NRMoGNRgk1wO1jGjUuTQ5yxfzoMBg"}),
 		NewAttested("65", nil),
+		NewCertified("66", certificate),
 	}
 	want := loadVectors(t).Replies
 	if len(want) != len(built) {
@@ -594,11 +600,11 @@ func TestAReportsAfterIsARev(t *testing.T) {
 		t.Fatalf("the vectors' reports are after %v", revs)
 	}
 	for _, line := range []string{
-		`{"v":18,"type":"report","id":"r","after":1.0}`,
-		`{"v":18,"type":"report","id":"r","after":1e3}`,
-		`{"v":18,"type":"report","id":"r","after":true}`,
-		`{"v":18,"type":"report","id":"r","after":null}`,
-		`{"v":18,"type":"home_list","id":"r","after":{"id":"k"}}`,
+		`{"v":21,"type":"report","id":"r","after":1.0}`,
+		`{"v":21,"type":"report","id":"r","after":1e3}`,
+		`{"v":21,"type":"report","id":"r","after":true}`,
+		`{"v":21,"type":"report","id":"r","after":null}`,
+		`{"v":21,"type":"home_list","id":"r","after":{"id":"k"}}`,
 	} {
 		if _, err := ParseRequest([]byte(line)); err == nil || err.Reply() != NewError("r", "", CodeBadRequest) {
 			t.Errorf("%s: refusal %+v", line, err)
@@ -682,7 +688,7 @@ func TestSharedPacksRepliesMatchTheEncoders(t *testing.T) {
 // of the request.
 func TestAPacksPutsLargestPartFitsALine(t *testing.T) {
 	data := base64.StdEncoding.EncodeToString(make([]byte, MaxPackPartBytes))
-	line := `{"v":18,"type":"packs_put","id":"` + strings.Repeat("i", 64) + `","athanor":"` + strings.Repeat("a", 256) +
+	line := `{"v":21,"type":"packs_put","id":"` + strings.Repeat("i", 64) + `","athanor":"` + strings.Repeat("a", 256) +
 		`","lifetime":"` + strings.Repeat("l", 128) + `","digest":"sha256:` + strings.Repeat("0", 64) + `","seq":65536,"last":true,"data":"` + data + `"}`
 	if len(line) > MaxLineBytes {
 		t.Fatalf("the largest put is %d bytes, past a line's %d", len(line), MaxLineBytes)
@@ -816,7 +822,7 @@ func TestASpawnNamesNoBound(t *testing.T) {
 			}
 		}
 	}
-	req, refused := ParseRequest([]byte(`{"v":18,"type":"place","id":"pl-5","kind":"terminal","athanor":"ath_one","athanor_max_bytes":2147483648}`))
+	req, refused := ParseRequest([]byte(`{"v":21,"type":"place","id":"pl-5","kind":"terminal","athanor":"ath_one","athanor_max_bytes":2147483648}`))
 	if refused != nil || req.AthanorMax == nil || *req.AthanorMax != 2<<30 {
 		t.Fatalf("a session's place with its athanor's ceiling: %+v, %+v", req, refused)
 	}
@@ -858,8 +864,8 @@ func TestRlimitsDefaultToTheCeilings(t *testing.T) {
 func TestMalformedJSONIsRefusedWithoutEchoingInput(t *testing.T) {
 	for _, line := range []string{
 		`not json`,
-		`{"v":18,"type":"pool","id":"1","pool":"backends"} {"v":2}`,
-		`{"v":18,"type":"spawn","id":"1","pool":"backends","argv":"secret-value"}`,
+		`{"v":21,"type":"pool","id":"1","pool":"backends"} {"v":2}`,
+		`{"v":21,"type":"spawn","id":"1","pool":"backends","argv":"secret-value"}`,
 		`[]`,
 		``,
 	} {
@@ -878,7 +884,7 @@ func TestMalformedJSONIsRefusedWithoutEchoingInput(t *testing.T) {
 }
 
 func TestEnvValueNeverAppearsInARefusal(t *testing.T) {
-	line := `{"v":18,"type":"spawn","id":"1","pool":"backends","argv":["x"],"env":{"TOKEN":"secret-value\u0000"},"memory_bytes":536870912,"attach":{"path":"/run/a.sock","token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}`
+	line := `{"v":21,"type":"spawn","id":"1","pool":"backends","argv":["x"],"env":{"TOKEN":"secret-value\u0000"},"memory_bytes":536870912,"attach":{"path":"/run/a.sock","token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}`
 	_, err := ParseRequest([]byte(line))
 	if err == nil {
 		t.Fatal("a NUL in an env value was accepted")
@@ -986,11 +992,11 @@ func TestALineThatIsNoReplyIsRefusedWithoutEchoingIt(t *testing.T) {
 	for _, line := range []string{
 		`{"v":8,"type":"released","spawn_id":"` + secret + `"}`,
 		`{"type":"released","spawn_id":"` + secret + `"}`,
-		`{"v":18,"type":"` + secret + `"}`,
-		`{"v":18,"type":"spawn","id":"` + secret + `"}`,
-		`{"v":18,"type":"released","spawn_id":"00112233445566778899aabbccddeeff","extra":"` + secret + `"}`,
-		`{"v":18,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"} {}`,
-		`{"v":18,"type":"placed","id":"` + secret + `","memory_bytes":"` + secret + `"}`,
+		`{"v":21,"type":"` + secret + `"}`,
+		`{"v":21,"type":"spawn","id":"` + secret + `"}`,
+		`{"v":21,"type":"released","spawn_id":"00112233445566778899aabbccddeeff","extra":"` + secret + `"}`,
+		`{"v":21,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"} {}`,
+		`{"v":21,"type":"placed","id":"` + secret + `","memory_bytes":"` + secret + `"}`,
 		`not json ` + secret,
 	} {
 		reply, err := ParseReply([]byte(line))
@@ -1057,7 +1063,7 @@ func TestSharedInvalidRepliesAreRefused(t *testing.T) {
 // A line past the protocol's bound is no reply, whatever it holds.
 func TestAReplyPastTheLineBoundIsRefused(t *testing.T) {
 	pad := strings.Repeat(" ", MaxLineBytes)
-	if _, err := ParseReply([]byte(`{"v":18,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"}` + pad)); err == nil {
+	if _, err := ParseReply([]byte(`{"v":21,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"}` + pad)); err == nil {
 		t.Fatal("a reply past the line bound was read")
 	}
 }

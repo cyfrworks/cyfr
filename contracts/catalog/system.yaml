@@ -248,6 +248,9 @@ $defs:
         maxItems: 6
         items: { $ref: "#/$defs/Verdict" }
       deadline: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # When it was asked, of one that was left for its person: they were not
+      # there.
+      asked_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       # What a settled card was answered.
       verdict: { $ref: "#/$defs/Verdict" }
       # With `sign` among the verdicts: the record the account's key signs.
@@ -277,7 +280,7 @@ $defs:
   Answer:
     type: object
     additionalProperties: false
-    required: [answer, line, verdict, caller, about]
+    required: [answer, line, verdict, caller, about, may_be_for_any]
     properties:
       answer: { $ref: "#/$defs/AnswerId" }
       line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
@@ -286,5 +289,7 @@ $defs:
       caller: { type: string, minLength: 1, maxLength: 200 }
       # What it is an answer about, in one line.
       about: { type: string, minLength: 1, maxLength: 255 }
+      # Whether its person may have it be for any reagent (`system.broaden`).
+      may_be_for_any: { type: boolean }
       # When it ends by itself. One without is good until it is forgotten.
       until: { type: integer, minimum: 0, maximum: 9007199254740991 }

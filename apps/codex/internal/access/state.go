@@ -35,6 +35,11 @@ const (
 	resolvedFront = "compose.resolved."
 )
 
+// RestoreRecord is the file of the project directory in which `cyfr restore`
+// says that it is not through: the bar it sets (CYFR_RESTORE_INCOMPLETE), which
+// docker-compose.yml gives cyfrd from there.
+const RestoreRecord = stateDir + "/restore.env"
+
 // Receipts are kept at least this long and at least this many, for the
 // status's last outcome and the recovery of an operation whose receipt
 // was written before its journal was removed.
@@ -84,6 +89,9 @@ func (e *Engine) ensureState() error {
 // rename survives a crash. A failure before the rename leaves the old
 // file; one after it leaves the new file, perhaps not yet durable.
 func (e *Engine) writeDurable(name string, data []byte, mode os.FileMode) error {
+	if err := e.still(); err != nil {
+		return err
+	}
 	return writeDurable(name, data, mode, e.failWrite)
 }
 
@@ -143,6 +151,9 @@ func isTemp(base, entry string) bool {
 // removeDurable removes the file at name, if it exists, and syncs its
 // directory.
 func (e *Engine) removeDurable(name string) error {
+	if err := e.still(); err != nil {
+		return err
+	}
 	if err := e.inject(name, "remove"); err != nil {
 		return err
 	}
@@ -350,6 +361,9 @@ func (e *Engine) prune() {
 		}
 	}
 	slices.SortFunc(all, func(a, b aged) int { return b.at.Compare(a.at) })
+	if e.still() != nil {
+		return
+	}
 	cutoff := e.now().Add(-receiptAge)
 	removed := false
 	for i, r := range all {
@@ -389,6 +403,9 @@ func (e *Engine) latestReceipt() (*Receipt, error) {
 // names: the temporary files of an interrupted write, and every
 // materialized configuration but the journal's.
 func (e *Engine) sweepStrays(j *journal) {
+	if e.still() != nil {
+		return
+	}
 	keep := map[string]bool{}
 	if j != nil {
 		for _, f := range j.Files {

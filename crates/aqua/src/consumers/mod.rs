@@ -79,6 +79,19 @@ pub(crate) async fn deliver(
     }
 }
 
+/// Has the consumer `name` give up on the next record it is owed, for a test.
+#[cfg(feature = "testkit")]
+pub(crate) async fn gives_up(engine: &Engine, name: &str) -> prima::Seq {
+    use arca::testkit::gives_up;
+
+    let store = engine.store();
+    match name {
+        "aqua.standing" => gives_up::<standing::Changes>(store).await,
+        "aqua.seat" => gives_up::<seat::Seats>(store).await,
+        _ => panic!("no test has {name} give up"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

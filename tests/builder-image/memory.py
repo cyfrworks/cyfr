@@ -159,7 +159,7 @@ exec npm run build
 """ % (HELD, HOLDING)
 MEASURE = {"holding": HOLDING, "poll_ms": 200, "margin_ms": 100, "grace_ms": 0}
 # The keeper's protocol: every line carries its version.
-V = 18
+V = 21
 
 # The room case. A build's allowance, the room it needs
 # and its least charge until ten seconds after its spawn; the pool's work,

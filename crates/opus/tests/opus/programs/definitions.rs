@@ -6,9 +6,10 @@
 use arca::testkit::by_hand;
 use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
-use sanctum::testing::{answers_kept, revokes, store};
+use sanctum::testing::{answers_kept, enters_anew, neighbour, revokes, store};
 
 use super::*;
 use crate::support::Folder;
@@ -64,7 +65,7 @@ async fn a_program_is_added_listed_changed_and_removed() {
     // What is left out is as it is for a new one, and how it is used stays.
     assert_eq!(
         (&listed["environment"], &listed["hosts"]),
-        (&json!([]), &json!([]))
+        (&json!([]), &Value::Null)
     );
     assert_eq!(listed["way"], "mcp");
 
@@ -114,7 +115,8 @@ async fn a_program_that_cannot_be_run_is_not_added() {
             "program_command_credential",
         ),
         ("hosts", json!(["*.example.com"]), "program_hosts"),
-        ("hosts", json!([]), "program_hosts"),
+        // No host at all is no list of them, and is not every one.
+        ("hosts", json!([]), "argument_out_of_bounds"),
         (
             "environment",
             json!([{ "name": "PATH", "is": { "text": "x" } }]),
@@ -264,11 +266,63 @@ async fn a_program_s_folder_is_removed_once_the_program_is() {
     speaks.cancel();
 }
 
-/// A removal only takes away: it is done though the home takes on nothing.
+/// A folder that is emptied is another one: what ran in it ends, what comes
+/// next finds it empty, and what was in it goes at the service. The program is
+/// as it was, and its person signs for nothing. It is the folder they looked at
+/// and no other that is emptied, however often that is said.
 #[tokio::test]
-async fn a_program_is_removed_though_the_disk_is_nearly_full() {
+async fn a_program_s_folder_is_emptied_and_the_program_goes_on() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    let speaks = home.speaks();
+    let full = async || home.keeps("shell").await.unwrap()["folder"]["bytes"].take();
+    assert_eq!(full().await, Value::Null, "nothing of it runs");
+    let session = home.opens("shell").await.unwrap();
+    let mut shown = home.watches("shell", session, None).await.unwrap();
+    assert_eq!(shows(&mut shown).await, "$ ");
+    let folder = || home.backends.running().remove(0).1.process.home_id.unwrap();
+    let had = folder();
+    home.backends.measures(&had, 7_000_000);
+    assert_eq!(full().await, 7_000_000);
+
+    let was = home.inspects("shell").await.unwrap();
+    // What it had is still to be let go of, and none of it is said of the next.
+    home.backends.holds(Operation::Release);
+    home.empties("shell", &had).await.unwrap();
+    assert_eq!(full().await, Value::Null);
+    home.backends.lets_go(Operation::Release);
+    assert_eq!(
+        shows(&mut shown).await,
+        "ended: The program's folder was emptied."
+    );
+    assert_eq!(home.inspects("shell").await.unwrap(), was);
+    home.backends.until_running(0).await;
+    home.opens("shell").await.unwrap();
+    let has = folder();
+    assert_ne!(has, had);
+    home.until_folders(&[&has]).await;
+    assert_eq!(full().await, Value::Null);
+    let no = home.empties("shell", &had).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_folder_changed"));
+    assert_eq!(folder(), has, "what runs in it goes on");
+    speaks.cancel();
+
+    let bare = json!({ "program": "bare", "way": "terminal", "command": "x",
+        "folder": { "scratch": {} } });
+    home.creates(&bare).await.unwrap();
+    let why = (Class::Conflict, "program_keeps_no_folder");
+    assert_eq!(refused(&home.empties("bare", &has).await.unwrap_err()), why);
+    assert_eq!(refused(&home.keeps("bare").await.unwrap_err()), why);
+}
+
+/// A removal only takes away, and so does emptying a folder: each is done
+/// though the home takes on nothing.
+#[tokio::test]
+async fn a_program_and_its_folder_are_removed_though_the_disk_is_nearly_full() {
     let home = Home::open().await;
     home.creates(&shell()).await.unwrap();
+    let keeps = async || home.keeps("shell").await.unwrap()["folder"]["folder"].take();
     home.clock.leave_free(0);
     arca::testkit::look_at_disk(home.sanctum.store());
     let mut second = shell();
@@ -277,6 +331,10 @@ async fn a_program_is_removed_though_the_disk_is_nearly_full() {
         home.creates(&second).await.unwrap_err().class(),
         Class::Unavailable
     );
+    let had = keeps().await;
+    let emptied = home.empties("shell", had.as_str().unwrap()).await;
+    emptied.unwrap();
+    assert_ne!(keeps().await, had);
     home.deletes("shell").await.unwrap();
     assert!(home.lists().await.is_empty());
 }
@@ -294,7 +352,30 @@ pub(super) fn destination() -> Destination {
     }
 }
 
+/// The key `number` of somebody's vault, which code may read.
+fn readable(number: u8) -> VaultEntry {
+    VaultEntry {
+        entry: EntryId::mint(1, [number; 10]),
+        revision: 1,
+        name: format!("Key {number}"),
+        destination: destination(),
+        placement: Some(Placement::declared("x-api-key: {}")),
+        disclosable: true,
+        live: true,
+        entered: 1,
+        expires_at: None,
+    }
+}
+
 impl Home {
+    /// Has its person keep the key `number`, and answers it.
+    async fn keeps_a_key(&self, number: u8) -> EntryId {
+        let kept = readable(number);
+        let entry = kept.entry;
+        store(&self.sanctum, self.me, CredentialKind::ApiKey, kept).await;
+        entry
+    }
+
     /// Signs for `call`, which is refused until it was, and has it made.
     pub(super) async fn signs_for(&self, args: &Value, seen: bool) -> Value {
         let asks = async |raw: RawCall| {
@@ -314,6 +395,521 @@ impl Home {
     }
 }
 
+/// A change replaces the whole of a program, so what it begins from says the
+/// whole of it: sent back as it was said, it takes and gives nothing.
+#[tokio::test]
+async fn a_program_said_back_as_it_was_inspected_stays_as_it_is() {
+    let home = Home::open().await;
+    let entry = EntryId::mint(1, [1; 10]);
+    let bare = json!({
+        "program": "bare", "way": "terminal", "command": "bash", "environment": [], "keys": [],
+        "folder": { "scratch": {} },
+    });
+    let full = json!({
+        "program": "full", "way": "brain", "command": "cyfr-claude-code claude",
+        "environment": [
+            { "name": "TZ", "is": { "text": "UTC" } },
+            { "name": "TOKEN", "is": { "credential": { "entry": entry, "field": "token" } } },
+        ],
+        "keys": [{ "provider": "anthropic", "url": "https://api.anthropic.com", "entry": entry }],
+        "folder": { "kept": { "megabytes": 64 } }, "hosts": ["api.example"],
+    });
+    // Each change, of whichever program, is at a revision of its own.
+    for (mut args, revision) in [(bare, 1), (full, 3)] {
+        home.creates(&args).await.unwrap();
+        let name = args["program"].as_str().unwrap().to_owned();
+        args["revision"] = json!(revision);
+        let inspected = home.inspects(&name).await.unwrap();
+        assert_eq!(inspected, json!({ "program": args }));
+
+        let mut again = inspected["program"].clone();
+        let whole = again.as_object_mut().unwrap();
+        let seen = whole.remove("revision").unwrap();
+        whole.remove("way");
+        whole.insert("seen".to_owned(), seen);
+        home.update(raw(&again)).await.unwrap();
+        args["revision"] = json!(revision + 1);
+        let inspected = home.inspects(&name).await.unwrap();
+        assert_eq!(inspected, json!({ "program": args }));
+    }
+    let no = home.inspects("none").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::NotFound, "program_not_found"));
+}
+
+impl Home {
+    /// What the card of `args` says first, before what its other arguments
+    /// say, each by its label.
+    async fn shows_first(&self, args: &Value) -> Vec<(String, String)> {
+        let asked = match args.get("seen") {
+            Some(_) => self.update(raw(args)).await,
+            None => self.create(raw(args)).await,
+        };
+        let card = asked.unwrap_err().card();
+        let card = card.unwrap_or_else(|| panic!("no card asks for {args}"));
+        let facts = raised(&self.sanctum, &self.who, card).await.facts;
+        let first = facts.into_iter().take_while(|fact| fact.label != "Called");
+        first.map(|fact| (fact.label, fact.value)).collect()
+    }
+}
+
+/// Whoever signs for a program is told what it runs and where it may reach,
+/// also where they named no host, and of a change what is new, before all that
+/// was there, and how each part of it was.
+#[tokio::test]
+async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
+    let home = Home::live().await;
+    let facts = |said: &[(&str, &str)]| -> Vec<(String, String)> {
+        let owned = |(label, said): &(&str, &str)| ((*label).to_owned(), (*said).to_owned());
+        said.iter().map(owned).collect()
+    };
+    const EVERY: (&str, &str) = ("May reach", "Every public host");
+    const RUNS: (&str, &str) = ("Command", "the-shell");
+    const NO_VARIABLE: (&str, &str) = ("Environment", "None");
+    const NO_KEY: (&str, &str) = ("Provider keys", "None");
+    const KEPT: (&str, &str) = ("Folder", "Kept, up to 64 megabytes");
+    let bare = [RUNS, NO_VARIABLE, NO_KEY, EVERY, KEPT];
+    assert_eq!(home.shows_first(&shell()).await, facts(&bare));
+    let mut named = shell();
+    named["hosts"] = json!(["a.example"]);
+    named["environment"] = json!([{ "name": "TZ", "is": { "text": "UTC" } }]);
+    let zone = r#"{"is":{"text":"UTC"},"name":"TZ"}"#;
+    let whole = [
+        RUNS,
+        ("Environment", zone),
+        NO_KEY,
+        ("May reach", "a.example"),
+        KEPT,
+    ];
+    assert_eq!(home.shows_first(&named).await, facts(&whole));
+    home.signs_for(&named, false).await;
+
+    let was = home.inspects("shell").await.unwrap()["program"].clone();
+    let entry = home.keeps_a_key(1).await;
+    let key = format!(r#"{{"is":{{"credential":{{"entry":"{entry}"}}}},"name":"KEY"}}"#);
+    let given = json!([
+        named["environment"][0],
+        serde_json::from_str::<Value>(&key).unwrap()
+    ]);
+    let changes: Vec<(Value, Vec<(&str, &str)>)> = vec![
+        (json!({}), whole.to_vec()),
+        (
+            json!({ "hosts": ["b.example", "a.example"] }),
+            vec![
+                ("May reach from now on", "b.example"),
+                RUNS,
+                whole[1],
+                NO_KEY,
+                whole[3],
+                KEPT,
+                ("Until now", "May reach: a.example"),
+            ],
+        ),
+        (
+            json!({ "hosts": null }),
+            vec![
+                ("May reach from now on", "Every public host"),
+                RUNS,
+                whole[1],
+                NO_KEY,
+                KEPT,
+                ("Until now", "May reach: a.example"),
+            ],
+        ),
+        (
+            json!({ "command": "sh", "environment": given }),
+            vec![
+                ("Command from now on", "sh"),
+                ("New in its environment", &key),
+                whole[1],
+                NO_KEY,
+                whole[3],
+                KEPT,
+                ("Until now", r#"Command: "the-shell""#),
+            ],
+        ),
+        (
+            json!({ "environment": [], "folder": { "kept": { "megabytes": 9 } } }),
+            vec![
+                ("Folder", "Kept, up to 9 megabytes"),
+                RUNS,
+                NO_VARIABLE,
+                NO_KEY,
+                whole[3],
+                (
+                    "Until now",
+                    "Also in its environment: TZ; Folder: 64 megabytes kept",
+                ),
+            ],
+        ),
+        // What goes with the folder is said before it does.
+        (
+            json!({ "folder": { "scratch": {} } }),
+            vec![
+                (
+                    "Folder",
+                    "None from now on. Everything in the one it keeps is erased, what it installed \
+                     and signed in to there too.",
+                ),
+                RUNS,
+                whole[1],
+                NO_KEY,
+                whole[3],
+                ("Until now", "Folder: 64 megabytes kept"),
+            ],
+        ),
+    ];
+    for (members, said) in changes {
+        let mut args = json!({
+            "program": "shell", "seen": 1, "command": was["command"],
+            "environment": was["environment"], "folder": was["folder"], "hosts": was["hosts"],
+        });
+        for (name, value) in members.as_object().unwrap() {
+            args[name] = value.clone();
+        }
+        if args["hosts"].is_null() {
+            args.as_object_mut().unwrap().remove("hosts");
+        }
+        assert_eq!(home.shows_first(&args).await, facts(&said), "{args}");
+    }
+}
+
+/// What stands behind a name that stays is told apart from what stood there:
+/// where a key is sent, and which credential or text a variable holds. A
+/// credential its person changed since is given again, under whatever name,
+/// and that too stands before what stays.
+#[tokio::test]
+async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
+    let home = Home::live().await;
+    let [one, model, other] = [1, 2, 3].map(|n: u8| EntryId::mint(1, [n; 10]));
+    let kinds = [
+        (CredentialKind::Bundle, None),
+        (CredentialKind::ApiKey, Some("x-api-key: {}")),
+    ];
+    for (entry, (kind, placed)) in [one, model].into_iter().zip(kinds) {
+        let entry = VaultEntry {
+            entry,
+            revision: 1,
+            name: format!("Its {entry}"),
+            destination: destination(),
+            placement: placed.map(Placement::declared),
+            disclosable: true,
+            live: true,
+            entered: 1,
+            expires_at: None,
+        };
+        store(&home.sanctum, home.me, kind, entry).await;
+    }
+    home.keeps_a_key(3).await;
+    let holds = |name: &str, entry: EntryId| json!({ "name": name, "is": { "credential": { "entry": entry, "field": "a; b" } } });
+    let zone = |of: &str| json!({ "name": "TZ", "is": { "text": of } });
+    let key =
+        |entry: EntryId, url: &str| json!({ "provider": "anthropic", "entry": entry, "url": url });
+    let (near, far) = ("https://api.example", "https://api.example/v1");
+    let of = |environment: Value, keys: Value| {
+        json!({
+            "program": "claude", "command": "cyfr-claude-code claude", "environment": environment,
+            "keys": keys, "folder": { "scratch": {} }, "hosts": ["a.example"],
+        })
+    };
+    let mut made = of(
+        json!([zone("UTC"), holds("TOKEN", one)]),
+        json!([key(model, near)]),
+    );
+    made["way"] = "brain".into();
+    home.signs_for(&made, false).await;
+    let shows = async |environment: Value, keys: Value| {
+        let mut args = of(environment, keys);
+        args["seen"] = 1.into();
+        home.shows_first(&args).await
+    };
+    // A row as a card has it: its members in the order of their names.
+    let row = |row: Value| serde_json::to_string(&row).unwrap();
+    let fact = |label: &str, value: String| (label.to_owned(), value);
+    let runs = fact("Command", "cyfr-claude-code claude".to_owned());
+    let reach = fact("May reach", "a.example".to_owned());
+    let folder = fact(
+        "Folder",
+        "None: what it writes is gone as each session ends".to_owned(),
+    );
+
+    let (moved, renewed) = (key(model, far), holds("TOKEN", other));
+    let shown = shows(json!([zone("CET"), renewed]), json!([moved])).await;
+    let new = format!("{}, {}", row(zone("CET")), row(renewed.clone()));
+    let was = format!(
+        r#"TZ: "UTC"; TOKEN: {one}, its field "a; b"; The key for anthropic: {model} at {near}"#
+    );
+    let expected = [
+        fact("New in its environment", new),
+        fact("New provider keys", row(moved.clone())),
+        runs.clone(),
+        reach.clone(),
+        folder.clone(),
+        fact("Until now", was),
+    ];
+    assert_eq!(shown, expected);
+
+    for changed in [one, model] {
+        enters_anew(&home.sanctum, changed).await;
+    }
+    let renamed = holds("API_TOKEN", one);
+    let new = holds("OTHER", other);
+    let shown = shows(json!([zone("UTC"), renamed, new]), json!([moved])).await;
+    let again = "Given again in its environment, after you took it back or changed it";
+    let expected = [
+        fact("New in its environment", row(new.clone())),
+        fact(again, row(renamed.clone())),
+        fact(
+            "Provider keys given again, after you took them back or changed them",
+            row(moved.clone()),
+        ),
+        runs.clone(),
+        fact("Environment", row(zone("UTC"))),
+        reach.clone(),
+        folder.clone(),
+        fact(
+            "Until now",
+            format!("Also in its environment: TOKEN; The key for anthropic: {model} at {near}"),
+        ),
+    ];
+    assert_eq!(shown, expected);
+
+    // One that is left out is given to nobody.
+    let shown = shows(json!([zone("UTC")]), json!([])).await;
+    let expected = [
+        runs,
+        fact("Environment", row(zone("UTC"))),
+        fact("Provider keys", "None".to_owned()),
+        reach,
+        folder,
+        fact(
+            "Until now",
+            "Also in its environment: TOKEN; Also a key for: anthropic".to_owned(),
+        ),
+    ];
+    assert_eq!(shown, expected);
+}
+
+/// Nobody is asked to sign for a program that would be refused once they had.
+#[tokio::test]
+async fn nobody_signs_for_a_program_that_cannot_be_run() {
+    let home = Home::live().await;
+    let mut wrong = shell();
+    wrong["hosts"] = json!(["https://a.example"]);
+    let no = home.creates(&wrong).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::InvalidArgument, "program_hosts"));
+    home.signs_for(&shell(), false).await;
+    let of = |seen: u64, command: &str| {
+        json!({ "program": "shell", "seen": seen, "command": command,
+            "folder": { "scratch": {} } })
+    };
+    let late = home.update(raw(&of(2, "sh"))).await.unwrap_err();
+    assert_eq!(refused(&late), (Class::Conflict, "program_changed"));
+    let wrong = home.update(raw(&of(1, "run vault:key"))).await.unwrap_err();
+    assert_eq!(
+        refused(&wrong),
+        (Class::InvalidArgument, "program_command_credential")
+    );
+}
+
+/// What a program cannot be given is said as it is named, added or changed,
+/// and nobody signs for it first: in its environment one that code may read,
+/// and for a provider one that is sent there as that reads it.
+#[tokio::test]
+async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody_signs() {
+    let home = Home::live().await;
+    let other = neighbour(&home.sanctum, 1).await;
+    let ended = VaultEntry {
+        live: false,
+        ..readable(2)
+    };
+    let unread = VaultEntry {
+        disclosable: false,
+        ..readable(3)
+    };
+    let elsewhere = VaultEntry {
+        placement: Some(Placement::declared("authorization: Bearer {}")),
+        ..readable(6)
+    };
+    let bundle = readable(7);
+    let key = CredentialKind::ApiKey;
+    for (whose, kind, kept) in [
+        (home.me, CredentialKind::Bundle, bundle.clone()),
+        (home.me, key, readable(1)),
+        (home.me, key, ended),
+        (home.me, key, unread),
+        (other, key, readable(4)),
+        (home.me, CredentialKind::Chat, readable(5)),
+        (home.me, key, elsewhere),
+    ] {
+        store(&home.sanctum, whose, kind, kept).await;
+    }
+    let shows = |number: u8| {
+        let shown = json!({ "entry": EntryId::mint(1, [number; 10]) });
+        json!({ "environment": [{ "name": "TOKEN", "is": { "credential": shown } }] })
+    };
+    let asks = |number: u8, url: &str| {
+        let entry = EntryId::mint(1, [number; 10]);
+        json!({ "keys": [{ "provider": "anthropic", "url": url, "entry": entry }] })
+    };
+    let there = "https://api.example";
+    let with = |given: &Value| {
+        let mut args = json!({ "program": "claude", "command": "cyfr-claude-code claude",
+            "folder": { "scratch": {} } });
+        let given = given.as_object().unwrap().clone();
+        args.as_object_mut().unwrap().extend(given);
+        args
+    };
+    let adds = |name: &str, given: &Value| {
+        let mut args = with(given);
+        (args["program"], args["way"]) = (name.into(), "brain".into());
+        args
+    };
+    home.signs_for(&adds("claude", &json!({})), false).await;
+    let bundled = json!({ "entry": bundle.entry });
+    let of_bundle = |shown: &Value| json!({ "environment": [{ "name": "TOKEN", "is": { "credential": shown } }] });
+    // Number 9 is nobody's.
+    let hidden = [2, 3, 4, 5, 9].map(|number| (shows(number), "no_credential_fits"));
+    let unsent = [2, 4, 5, 9].map(|number| (asks(number, there), "no_credential_fits"));
+    let elsewhere = [
+        (asks(1, "https://else.example"), "no_credential_fits"),
+        (asks(6, there), "credential_placed_elsewhere"),
+        // Which of its secrets a program is given is said, or none is.
+        (of_bundle(&bundled), "credential_field_unsaid"),
+    ];
+    for (given, expected) in hidden.into_iter().chain(unsent).chain(elsewhere) {
+        let no = home.creates(&adds("other", &given)).await.unwrap_err();
+        assert_eq!(refused(&no).1, expected, "{given}");
+        let mut changed = with(&given);
+        changed["seen"] = 1.into();
+        let no = home.update(raw(&changed)).await.unwrap_err();
+        assert_eq!(refused(&no).1, expected, "{given}");
+    }
+    // What fits is asked about: of a bundle one that is named, whatever it is
+    // called.
+    let mut named = bundled;
+    named["field"] = "value".into();
+    let fits = [
+        shows(1),
+        shows(6),
+        asks(1, there),
+        asks(3, there),
+        of_bundle(&named),
+    ];
+    for given in fits {
+        let asked = home.creates(&adds("other", &given)).await.unwrap_err();
+        assert!(asked.card().is_some(), "{given}");
+    }
+}
+
+/// A name that is taken and a program too many are said before anybody signs.
+#[tokio::test]
+async fn nobody_signs_for_a_program_there_is_no_place_for() {
+    let home = Home::live().await;
+    let named = |at: usize| {
+        let mut args = shell();
+        args["program"] = format!("p{at}").into();
+        args
+    };
+    home.signs_for(&named(0), false).await;
+    let no = home.creates(&named(0)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_exists"));
+    for at in 1..32 {
+        home.signs_for(&named(at), false).await;
+    }
+    let no = home.creates(&named(32)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_limit"));
+}
+
+/// However much a program is given and may reach, and might before, its card
+/// has room for what is new and wider beside it.
+#[tokio::test]
+async fn the_longest_change_of_a_program_is_shown_whole() {
+    let home = Home::live().await;
+    let hosts = |letter: &str| -> Vec<String> {
+        let label = letter.repeat(60);
+        let long = format!("{label}.{label}.{label}.{label}");
+        (10..22).map(|n| format!("{n}.{long}.ex")).collect()
+    };
+    let texts = [
+        "NODE_ENV",
+        "LOG_LEVEL",
+        "TZ",
+        "LANG",
+        "LC_ALL",
+        "NO_COLOR",
+        "DEBUG",
+    ];
+    let texts = |letter: &str| {
+        texts.map(|name| json!({ "name": name, "is": { "text": letter.repeat(400) } }))
+    };
+    let mut made = shell();
+    made["environment"] = json!(texts("s"));
+    made["hosts"] = json!(hosts("a"));
+    home.signs_for(&made, false).await;
+    for number in 10..17 {
+        home.keeps_a_key(number).await;
+    }
+    let shown = (10..17).map(|n: u8| {
+        let shown = json!({ "entry": EntryId::mint(1, [n; 10]), "field": "f".repeat(64) });
+        json!({ "name": format!("N{n}{}", "N".repeat(61)), "is": { "credential": shown } })
+    });
+    let environment: Vec<Value> = texts("t").into_iter().chain(shown).collect();
+    let args = json!({
+        "program": "shell", "seen": 1, "command": "c".repeat(512), "environment": environment,
+        "folder": { "kept": { "megabytes": 2_048 } }, "hosts": hosts("b"),
+    });
+    let facts = home.shows_first(&args).await;
+    let whole = |label: &str| facts.iter().filter(|(of, _)| of == label).count();
+    assert_eq!(whole("New in its environment"), environment.len());
+    assert_eq!(whole("May reach from now on"), 12);
+    // With its command, that it has no key, its folder and its name that is 30.
+    assert_eq!(whole("Until now"), 2);
+}
+
+/// A program that was signed for once can be signed for as it is once more,
+/// though every credential of it was changed since.
+#[tokio::test]
+async fn what_fits_a_card_once_fits_it_as_it_is_given_again() {
+    let home = Home::live().await;
+    let ids: Vec<_> = (10..19).map(|n: u8| EntryId::mint(1, [n; 10])).collect();
+    for entry in &ids {
+        let entry = VaultEntry {
+            entry: *entry,
+            revision: 1,
+            name: format!("Key {entry}"),
+            destination: destination(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
+            disclosable: true,
+            live: true,
+            entered: 1,
+            expires_at: None,
+        };
+        store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
+    }
+    let shown = ids.iter().enumerate().map(|(n, entry)| {
+        json!({ "name": format!("N{n}{}", "N".repeat(62)), "is": { "credential": { "entry": entry } } })
+    });
+    let hosts: Vec<_> = (10..22)
+        .map(|n| format!("{n}.{}.example", "h".repeat(40)))
+        .collect();
+    let mut args = json!({
+        "program": "shell", "way": "terminal", "command": "sh",
+        "environment": shown.collect::<Vec<_>>(), "folder": { "scratch": {} }, "hosts": hosts,
+    });
+    home.signs_for(&args, false).await;
+    for entry in ids {
+        enters_anew(&home.sanctum, entry).await;
+    }
+    args.as_object_mut().unwrap().remove("way");
+    args["seen"] = 1.into();
+    let facts = home.shows_first(&args).await;
+    let again = facts
+        .iter()
+        .filter(|(label, _)| label.starts_with("Given again"));
+    assert_eq!(again.count(), 9);
+    home.signs_for(&args, true).await;
+}
+
 /// With the Gate a home has: a program is given the credential its person
 /// signed for with it, by the definition they signed for and by no other,
 /// and none once they changed it, took it back or removed it.
@@ -325,6 +921,7 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
         revision: 1,
         name: "GitHub".to_owned(),
         destination: destination(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,
@@ -362,22 +959,36 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
     let mut changed = of("second");
     changed.as_object_mut().unwrap().remove("way");
     changed["seen"] = 1.into();
+    // What is entered in the credential's place since is another, and is given
+    // by no card of before.
+    let asks = async |call: RawCall| home.update(call).await.unwrap_err().card().unwrap();
+    let before = asks(raw(&changed)).await;
+    signs(&home.sanctum, &home.who, before).await;
+    enters_anew(&home.sanctum, key).await;
+    let signed = RawCall {
+        confirmation: Some(before),
+        ..raw(&changed)
+    };
+    let another = asks(signed).await;
+    assert_ne!(another, before);
+    let facts = raised(&home.sanctum, &home.who, another).await.facts;
+    let again = facts
+        .iter()
+        .find(|fact| fact.label.starts_with("Given again"));
+    let token = format!(r#"{{"is":{{"credential":{{"entry":"{key}"}}}},"name":"TOKEN"}}"#);
+    assert_eq!(again.map(|fact| &fact.value), Some(&token));
     home.signs_for(&changed, true).await;
     assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
     home.opens("github").await.unwrap();
 
-    // The credential ended: the program is not run without it.
-    revokes(&home.sanctum, key).await;
+    // The credential ended, once its person had signed for a change: the
+    // program is not run without it.
     changed["seen"] = 2.into();
-    let card = home
-        .update(raw(&changed))
-        .await
-        .unwrap_err()
-        .card()
-        .unwrap();
-    signs(&home.sanctum, &home.who, card).await;
+    let before = asks(raw(&changed)).await;
+    signs(&home.sanctum, &home.who, before).await;
+    revokes(&home.sanctum, key).await;
     let signed = RawCall {
-        confirmation: Some(card),
+        confirmation: Some(before),
         ..raw(&changed)
     };
     let no = home.update(signed).await.unwrap_err();
@@ -398,6 +1009,7 @@ async fn a_signature_is_for_one_program_and_for_each_field_it_shows() {
         revision: 1,
         name: "Database".to_owned(),
         destination: destination(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,
@@ -429,11 +1041,6 @@ async fn a_signature_is_for_one_program_and_for_each_field_it_shows() {
         confirmation: Some(card),
         ..raw(args)
     };
-    // One of several fields is named, or none of them is shown.
-    let whole = of("reports", None);
-    let card = signs(raw(&whole), false).await;
-    let no = home.create(with(card, &whole)).await.unwrap_err();
-    assert_eq!(refused(&no), (Class::Conflict, "confirmation_not_signed"));
     let password = of("reports", Some("password"));
     let card = signs(raw(&password), false).await;
     // The same signature makes no other program, and shows no other field.
@@ -466,6 +1073,7 @@ async fn a_program_whose_credential_ended_is_not_run() {
         revision: 1,
         name: "GitHub".to_owned(),
         destination: destination(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,
@@ -517,15 +1125,11 @@ async fn a_program_that_can_no_longer_be_used_is_there_to_be_removed() {
     assert_eq!(refused(&no), (Class::Conflict, "program_no_use"));
     let changed = json!({ "program": "web", "seen": 1, "command": "run",
         "folder": { "scratch": {} } });
-    let card = home.update(raw(&changed)).await.unwrap_err();
-    let card = card.card().unwrap();
-    signs(&home.sanctum, &home.who, card).await;
-    let signed = RawCall {
-        confirmation: Some(card),
-        ..raw(&changed)
-    };
-    let no = home.update(signed).await.unwrap_err();
-    assert_eq!(refused(&no), (Class::Conflict, "program_no_use"));
+    // Nobody is asked to sign for a change of it.
+    for no in [home.update(raw(&changed)).await, home.inspects("web").await] {
+        let no = no.unwrap_err();
+        assert_eq!(refused(&no), (Class::Conflict, "program_no_use"));
+    }
     assert_eq!(home.lists().await[1], unused);
 
     home.deletes("web").await.unwrap();

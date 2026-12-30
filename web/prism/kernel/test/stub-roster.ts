@@ -41,16 +41,17 @@ const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", 
 export function reads(op: string, args: Json): Json | undefined {
   switch (op) {
     case "athanor.get":
-      return { athanor: { administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798", bytes: 123_456, person: ME, state: "live" } };
+      return { athanor: { administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798", bytes: 123_456, person: ME, name: "me", name_read: true, state: "live" } };
     case "door.list":
-      if (args.show === "rules") return { rules: { more: false, rules: [{ account: "eve@example.com", rule: "deny" }] } };
+      if (args.show === "rules") return { rules: { more: false, rules: [{ account: "alice", person: ME, rule: "allow" }, { account: `per_${"5e".repeat(30)}c0de`, rule: "deny" }] } };
       if (args.show === "invitations") return { invitations: { more: false, invitations: [{ invitation: "i1", label: "Sam", expires_at: AT }] } };
-      return { people: { more: false, people: [{ account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, state: "live" }, { account: "bob", administrator: false, admitted: true, bytes: 2, person: OTHER_PERSON, state: "live" }] } };
+      return { people: { more: false, people: [{ account: "alice", administrator: true, admitted: true, bytes: 1, erasable: false, person: ME, name: "me", state: "live" }, { account: "bob", administrator: false, admitted: true, bytes: 2, erasable: false, person: OTHER_PERSON, name: "bob", state: "live" }] } };
     case "entry.search":
       return { entries: { more: false, entries: [{ entry: ENTRY.entry, active: "0.5.0", description: `Looks the weather up. ${HOSTILE}`, origin: "seed" }, { entry: "r:local.http", active: "2.0.4", description: "Fetches a page.", origin: "seed" }] } };
     case "entry.inspect":
       if (args.file && String(args.entry).split(":").length === 3) return { held: { content: { text: HOSTILE }, digest: DIGEST, path: args.file, version: args.entry.split(":")[2] } };
       if (args.file) return { file: { content: { text: HOSTILE }, path: args.file, revision: 3 } };
+      if (args.webhook) return { webhook: { is: args.webhook === "api#fetch" ? "takes" : "unknown", digest: DIGEST, fills: "webhook", others: ["api#fetch"] } };
       if (args.functions) return { functions: { document: { functions: [{ name: "api#fetch", json: true, params: [{ name: "url", type: "string" }, { name: "headers", type: { option: "string" } }] }] }, version: "2.0.4" } };
       return { entry: { ...ENTRY, entry: args.entry } };
     case "build.toolchains":
@@ -81,7 +82,9 @@ export function reads(op: string, args: Json): Json | undefined {
     case "webhook.list":
       return { webhooks: { webhooks: [{ webhook: STANDING, title: "Pushes", path: "/hooks/abc", starts: { reagent: "r:local.http" }, state: "active" }] } };
     case "program.list":
-      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, hosts: [], revision: 1, sessions: [], ended: [] }] } };
+      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, revision: 1, sessions: [], ended: [] }] } };
+    case "program.inspect":
+      return { program: { program: args.program, revision: 1, way: "terminal", command: "bash", environment: [{ name: "LANG", is: { text: "C" } }], keys: [], folder: { scratch: {} } } };
     case "program.refusals":
       return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
     case "share.list":
@@ -89,13 +92,15 @@ export function reads(op: string, args: Json): Json | undefined {
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":
-      return { listed: { devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
+      return { listed: { more: false, devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
     case "pairing.waiting":
       return { waiting: { devices: [] } };
     case "system.answers":
       return { answers: { answers: [], more: false } };
     case "crew.list":
       return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
+    case "crew.inspect":
+      return { crew: { crew: { name: args.name, revision: 1, retired: false, offered: false, release: args.name === "rules" ? { text: "Be kind." } : { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] }, ...(args.name === "Ada" ? { text: "You write." } : {}) } } };
     case "memory.list":
     case "memory.recall": {
       const memories = [{ memory: "m1", at: AT, kind: "aqua", text: args.about ? `About ${args.about}` : HOSTILE }];
@@ -104,7 +109,9 @@ export function reads(op: string, args: Json): Json | undefined {
     case "note.list":
       return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
     case "toolserver.list":
-      return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+      return args.server ? { tools: { state: "connected", count: 1, tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+    case "toolserver.check":
+      return { checked: { server: args.server, state: "connected" } };
     case "schedule.inspect":
       return { schedule: { schedule: args.schedule, revision: 1, title: "Morning", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: {} } }, exact: true } };
     case "feed.inspect":
@@ -121,8 +128,10 @@ export function reads(op: string, args: Json): Json | undefined {
       return { settings: { caps: { seats_per_thread: 20 }, revision: 1 } };
     case "decision.list":
       return { decisions: { decisions: [{ decision: 1, operation: "message.send", title: "Send a message", actor: "person", admitted: true, came_to: "done", at: AT, ended_at: AT }] } };
+    case "shared_thread.everyone":
+      return { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }] } };
     case "shared_thread.people":
-      return { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
+      return { people: { more: false, people: [ME, OTHER_PERSON] } };
     default:
       return undefined;
   }

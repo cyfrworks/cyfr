@@ -6,10 +6,10 @@ use prima::task::BoxFuture;
 use sanctum::{Admitted, Repeat};
 
 use crate::ops::{
-    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateAnswer,
-    ToolserverDelete, ToolserverDeleteAnswer, ToolserverHandlers, ToolserverInspect,
-    ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer, ToolserverUpdate,
-    ToolserverUpdateAnswer,
+    ToolserverCall, ToolserverCallAnswer, ToolserverCheck, ToolserverCheckAnswer, ToolserverCreate,
+    ToolserverCreateAnswer, ToolserverDelete, ToolserverDeleteAnswer, ToolserverHandlers,
+    ToolserverInspect, ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer,
+    ToolserverUpdate, ToolserverUpdateAnswer,
 };
 use crate::{Opus, ToolServers};
 
@@ -28,6 +28,13 @@ impl ToolserverHandlers for Opus {
     ) -> BoxFuture<'_, Result<ToolserverCallAnswer, Refusal>> {
         drop(call);
         Box::pin(async { Err(Repeat::<ToolserverCall>::unanswerable()) })
+    }
+
+    fn check(
+        &self,
+        call: Admitted<ToolserverCheck>,
+    ) -> BoxFuture<'_, Result<ToolserverCheckAnswer, Refusal>> {
+        Box::pin(async move { self.tool_servers().check(call).await })
     }
 
     fn create(

@@ -27,9 +27,16 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 )
+
+// overHTTP serves handler in the clear, as no role is served, for what a role does
+// whatever its service.
+func overHTTP(handler http.Handler, log *Log) serving {
+	return func(ln net.Listener) error { return server(handler, log).Serve(listener.Accepting(ln)) }
+}
 
 // helperEnv names the service a re-run of this test binary boots as the
 // runtime role (TestMain): its environment is otherwise the role's own.
@@ -496,12 +503,12 @@ func TestAHandlersPanicFailsItsRequestAlone(t *testing.T) {
 	}
 	var logged syncBuffer
 	go func() {
-		_ = Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = overHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/fails" {
 				panic("a handler failed")
 			}
 			w.WriteHeader(http.StatusNoContent)
-		}), NewLog(&logged, "info", "json"))
+		}), NewLog(&logged, "info", "json"))(ln)
 	}()
 	defer ln.Close()
 	base := "http://" + ln.Addr().String()

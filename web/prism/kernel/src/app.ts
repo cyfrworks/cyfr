@@ -15,7 +15,7 @@ import type { Forms } from "./forms.ts";
 import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
 import { type Outcome, type Seq, type Sync, unreadable } from "./sync.ts";
-import { type Fault, type FromHost, LIMITS, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
+import { type Fault, type FromHost, LIMITS, type Page, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
 
 /** What a bridge stands between. */
@@ -32,6 +32,10 @@ export interface Between {
   tell(message: FromHost, bytes?: ArrayBuffer[]): void;
   /** Holds what its person has not sent yet. */
   draft(draft: string): void;
+  /** Holds which page of the application its person is on. */
+  page(page: Page): void;
+  /** Which application this is, by the name its home gives it: a call of its that is signed for is its own to hear of afterwards. */
+  app: string;
 }
 
 /** What is open under a number of the application's: a call, a stream by the socket's number for it, or an `asset` or a `host`, which can be called off. */
@@ -104,6 +108,8 @@ export class Bridge {
     switch (message.t) {
       case "draft":
         return void this.#on.draft(message.draft);
+      case "page":
+        return void this.#on.page(message.page);
       case "unsub":
       case "credit":
       case "cancel":
@@ -180,7 +186,7 @@ export class Bridge {
     if (may("http", op)) return { refusal: fault("use_asset") };
     if (!may("operations", op)) return { refusal: fault("kernel_only") };
     const { calls, assets } = this.#on;
-    const outcome = await calls.held(op, args, idem, open.off.signal);
+    const outcome = await calls.held(op, args, idem, open.off.signal, this.#on.app);
     if (this.#open.get(id) === open) {
       if ("ok" in outcome) this.#seats(op, args, outcome.ok);
       else if (typeof args.thread === "string" && ["forbidden", "not_found"].includes(outcome.refusal.class)) assets.ended(args.thread);
@@ -319,7 +325,7 @@ export class Bridge {
 }
 
 /** The application's frame: sandboxed, with no permission and one port. `came` says that it has loaded all it was going to, whether or not that is an application. */
-export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void, came = () => {}): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } {
+export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void, came = () => {}): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } {
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
@@ -328,6 +334,8 @@ export function mount(stage: HTMLElement, app: string, heard: (data: unknown) =>
   stage.prepend(frame);
   return {
     tell: (message, bytes = []) => port.postMessage(message, bytes),
+    // Whether what is typed goes to the application: its frame has the focus of this page.
+    focused: () => document.activeElement === frame,
     // Its port first, then its page.
     unmount() {
       port.close();

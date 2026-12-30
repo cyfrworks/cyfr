@@ -40,7 +40,7 @@ impl Teller {
             return Err(TellerRefusal::KindRefused.into());
         }
         let secret = self.opened(job.generation, &job.held)?;
-        let key = secret.attached(None).ok_or(TellerRefusal::KindRefused)?;
+        let key = secret.attached().ok_or(TellerRefusal::KindRefused)?;
         let mut mac = match job.scheme {
             MacScheme::HmacSha256 => Hmac::<Sha256>::new_from_slice(key.as_bytes())
                 .expect("HMAC takes a key of any length"),

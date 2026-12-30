@@ -166,12 +166,12 @@
           }
         },
         "comes_to": {
-          "description": "What each answer of a recorded operation says came of the call, which is what its record keeps: `done` is what was asked, `begun` is what goes on, or what somebody has still to finish, `asked` is that nothing was done and its person is asked first, and `nothing` is that nothing was changed. `done_unless` names a boolean of the answer that says itself that it failed.",
+          "description": "What each answer of a recorded operation says came of the call, which is what its record keeps: `done` is what was asked, `begun` is what goes on, or what somebody has still to finish, `asked` is that nothing was done and its person is asked first, `nothing` is that nothing was changed, and `failed` is that whoever did it says that it failed, which does not say that nothing came of it. `done_unless` names a boolean of the answer that says itself that it failed.",
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/Word" },
           "additionalProperties": {
             "oneOf": [
-              { "enum": ["done", "begun", "asked", "nothing"] },
+              { "enum": ["done", "begun", "asked", "nothing", "failed"] },
               {
                 "type": "object",
                 "additionalProperties": false,
@@ -361,7 +361,8 @@
         "prima::ThreadCardId",
         "prima::ThreadId",
         "prima::ThreadRef",
-        "prima::TurnId"
+        "prima::TurnId",
+        "prima::placement::Placement"
       ]
     },
     "RustObject": {

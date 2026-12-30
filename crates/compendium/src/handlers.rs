@@ -9,15 +9,15 @@ use arca::ScopedRead;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
-use prima::{Class, EntryRef, Reason, Refusal, ScopeSet, b64};
+use prima::{Class, EntryRef, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
 use serde::de::DeserializeOwned;
 
 use crate::activation::Follows;
-use crate::asking::Acted;
+use crate::asking::{Acted, has_read};
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::bundle;
-use crate::entries::{self, Entries};
+use crate::entries;
 use crate::manifest::Manifest;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
@@ -34,7 +34,7 @@ use crate::registry::{Changed, Published, Stands};
 use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
-use crate::started::{DELIVERY_ARGUMENT, Start, takes_delivery};
+use crate::started::{self, DELIVERY_ARGUMENT, Start, takes_delivery};
 use crate::version::Origin;
 use crate::{Compendium, Core};
 
@@ -222,14 +222,13 @@ fn files_of<'h>(
 }
 
 /// What `entry.inspect` describes, as far as rows say, and the source whose
-/// files are still to be listed, and what was read in what it says of the
-/// changed defaults.
+/// files are still to be listed.
 fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
     (after, digest): (Option<&str>, Option<&str>),
-) -> Result<(EntryInspectAnswer, Option<sources::Tree>, ScopeSet), Refusal> {
+) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
     let held = match core.held(rows, asked) {
@@ -301,34 +300,35 @@ fn described(
             })
             .collect(),
     };
-    let sources = changes.map(|it| it.sources).unwrap_or_default();
-    Ok((answer, source, sources))
+    Ok((answer, source))
 }
 
 /// Whether a webhook may start `function` of `entry`, and what may be started
-/// so.
+/// so, `from` that one of them on.
 fn webhook(
-    core: &Arc<Core>,
     rows: &impl ScopedRead,
     entry: &EntryRef,
     function: &str,
+    from: Option<u64>,
 ) -> Result<EntryInspectAnswer, Refusal> {
-    let entries = Entries::new(core.clone());
     use entry::EntryInspectWebhookIs as Is;
-    let (is, at) = match entries.start(rows, entry, function)? {
+    let (is, at) = match started::start(rows, entry, function)? {
         Start::Unused => (Is::Unused, None),
         Start::Unknown(at) => (Is::Unknown, Some(at)),
         Start::Function(at, function) if takes_delivery(&function) => (Is::Takes, Some(at)),
         Start::Function(at, _) => (Is::TakesNone, Some(at)),
     };
+    let from = usize::try_from(from.unwrap_or_default()).map_err(|_| NO_PIECE)?;
+    let (others, more) = started::receiving(rows, entry, from, OTHERS)?;
     Ok(EntryInspectAnswer::Webhook {
         fills: DELIVERY_ARGUMENT.to_owned(),
         is,
         digest: at
-            .map(|at| entries.content(rows, &at))
+            .map(|at| started::content(rows, &at))
             .transpose()?
             .map(|it| it.to_string()),
-        others: entries.receiving(rows, entry, OTHERS)?,
+        next: more.then_some((from + others.len()) as u64),
+        others,
     })
 }
 
@@ -349,11 +349,13 @@ async fn inspect(
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
             let row = row.filter(|row| row.view.entry.unversioned() == asked.unversioned());
-            return Ok(Read::Log(build, row.ok_or(NO_BUILD)?.log));
+            let row = row.ok_or(NO_BUILD)?;
+            has_read(&call, &row.drew_on);
+            return Ok(Read::Log(build, row.log));
         }
         if let Some(path) = &call.args().file {
             if let Some(version) = asked.version() {
-                let held = of.held(&rows, asked)?;
+                let held = of.held_for(&call, &rows, asked)?;
                 let goes_on = from.is_some_and(|from| from > 0);
                 let files = files_of(&held, digest, goes_on)?;
                 if !files.iter().any(|it| it.path == *path) {
@@ -363,22 +365,21 @@ async fn inspect(
                 return Ok(Read::Held(version.to_owned(), path.clone(), archive));
             }
             let tree = sources::needed(&rows, asked)?;
+            has_read(&call, &tree.drew_on);
             return Ok(Read::File(path.clone(), tree));
         }
         if call.args().functions == Some(true) {
-            let held = of.held(&rows, asked)?;
+            let held = of.held_for(&call, &rows, asked)?;
             let functions = held.functions.ok_or(NO_FUNCTIONS)?;
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
+        has_read(&call, &entries::drew_on(&rows, asked)?);
         if let Some(function) = &call.args().webhook {
-            let answer = webhook(&of, &rows, asked, function)?;
+            let answer = webhook(&rows, asked, function, from)?;
             return Ok(Read::Entry(Box::new(answer), None));
         }
-        let (answer, source, written_from) = described(&of, &rows, asked, page)?;
-        for scope in written_from.iter() {
-            call.drew_on(*scope);
-        }
+        let (answer, source) = described(&of, &rows, asked, page)?;
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {
@@ -475,7 +476,10 @@ impl EntryHandlers for Compendium {
                 entry::Kind::Scroll => EntryKind::Scroll,
             });
             let found = entries::search(&rows, args.text.as_deref(), kind, args.after.as_ref());
-            let (found, more) = found?;
+            let (found, next) = found?;
+            // That there is more says that the next one matches too.
+            let told = found.iter().chain(&next);
+            told.for_each(|it| has_read(&call, &it.drew_on));
             let found = found.into_iter().map(|it| {
                 let (active, follows) = it.active.unzip();
                 entry::Found {
@@ -488,7 +492,7 @@ impl EntryHandlers for Compendium {
             });
             Ok(EntrySearchAnswer::Entries {
                 entries: found.collect(),
-                more,
+                more: next.is_some(),
             })
         }))
     }
@@ -626,6 +630,8 @@ impl BuildHandlers for Compendium {
             let read = core.store().read(move |tx| {
                 let rows = tx.athanor(&call.enter(tx)?);
                 let tree = sources::needed(&rows, &named)?;
+                // It may be told that its version is stored already.
+                has_read(&call, &entries::drew_on(&rows, &named)?);
                 Ok::<_, Refusal>((tree, rows::versions(&rows, &named)?))
             });
             let (tree, versions) = read.await?;

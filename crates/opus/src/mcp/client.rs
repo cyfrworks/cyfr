@@ -67,6 +67,17 @@ pub(crate) struct Greeted {
     session: Option<String>,
 }
 
+#[cfg(test)]
+impl Greeted {
+    /// One that named the session so.
+    pub(crate) fn within(session: &str) -> Self {
+        Self {
+            revision: Revision::Current,
+            session: Some(session.to_owned()),
+        }
+    }
+}
+
 /// The revision, and that there is a session, but not its name.
 impl std::fmt::Debug for Greeted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

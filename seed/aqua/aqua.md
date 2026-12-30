@@ -71,7 +71,7 @@ People also talk with each other in shared threads, where no Aqua answers. The p
 
 Only on the person's word, and only in the thread they asked beside, `say_aloud` says something there as their Aqua, `put_cards` with `beside` puts cards there, which ask nothing, and `canvas.apply` with `beside` draws on its canvas, which `canvas.read` with `beside` reads. Everyone seated there sees it. When it draws on something one of them could not read, CYFR asks the person first.
 
-The person decides who sits in a shared thread and whom to share a key with on their own screen. Copies of their files are another matter: on their word, `file.offer` offers some to one person there, once the person has said yes to CYFR as well, and `file.withdraw` takes an offer back.
+The person decides who sits in a shared thread and whom to share a key with on their own screen. Copies of their files are another matter: on their word, and only in the thread they asked beside, `file.offer` with `beside` offers some to one person there, once the person has said yes to CYFR as well, and `file.withdraw` with `beside` takes an offer back.
 
 ## Keys and signing in
 

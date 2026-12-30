@@ -465,6 +465,12 @@ pub mod entry {
             digest: Option<String>,
             fills: String,
             is: EntryInspectWebhookIs,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
             others: Vec<String>,
         },
     }

@@ -8,7 +8,8 @@
 import { el } from "./dom.ts";
 import type { Reagent, When } from "./gen/schedule.ts";
 import { type Arguments, type Described, given, labelled } from "./given.ts";
-import { type Choice, Choices, type Field, type Ground, Missing, picker } from "./parts.ts";
+import { Choices, type Field, type Ground, Missing, picker } from "./parts.ts";
+import type { Choice } from "../../shared/src/names.ts";
 
 /** The first of what an entry says of itself, as long as a line has room for. */
 function brief(description: string): string {
@@ -17,7 +18,7 @@ function brief(description: string): string {
 }
 
 /** The reagents a person uses, by name. One that was switched off starts nothing. */
-export async function reagentChoices({ kernel }: Ground): Promise<Choice[]> {
+async function reagents({ kernel }: Ground): Promise<Choice[]> {
   const found: Choice[] = [];
   for (let after: string | undefined, more = true; more; ) {
     const { entries } = await kernel.call("entry.search", { kind: "reagent", ...(after ? { after } : {}) });
@@ -28,9 +29,16 @@ export async function reagentChoices({ kernel }: Ground): Promise<Choice[]> {
   return found;
 }
 
+/** Those to choose from, for every form of a page. */
+export function usedReagents(ground: Ground): Choices {
+  const used = new Choices("You use no reagent. Choose a version of one under Entries first.");
+  void used.offer(() => reagents(ground));
+  return used;
+}
+
 /** What to choose from for whatever starts a reagent: `used` are the reagents there are, for every form of a page. */
 export interface Starting {
-  used: Promise<Choice[]>;
+  used: Choices;
   /** Only the functions that a webhook may start, which are given what was sent. */
   receives?: true;
   /** It runs one version for good, the one that is in use as it is chosen, and not whichever is. */
@@ -50,23 +58,35 @@ interface Looked {
   fills?: string | undefined;
 }
 
+/** Every function of `entry` a webhook may start, and the argument the home fills in. Which take a delivery is the home's rule: it says so whatever is asked for. */
+async function receiving(kernel: Ground["kernel"], entry: string): Promise<{ names: Set<string>; fills: string }> {
+  const names = new Set<string>();
+  for (let from: number | undefined, of: string | undefined; ; ) {
+    const answer = await kernel.call("entry.inspect", { entry, webhook: "none", ...(from ? { from } : {}) });
+    if (!("webhook" in answer)) throw new Missing(`${entry} could not be read.`);
+    const { others, digest, fills, next } = answer.webhook;
+    if (from !== undefined && digest !== of) throw new Missing(`${entry} was changed while it was read.`);
+    for (const name of others) names.add(name);
+    if (next === undefined) return { names, fills };
+    [from, of] = [next, digest];
+  }
+}
+
 async function look({ kernel }: Ground, entry: string, receives = false): Promise<Looked> {
   const at = entry.split(":")[2];
   const [whole, all, hook] = await Promise.all([
     kernel.call("entry.inspect", { entry }),
     kernel.call("entry.inspect", { entry, functions: true }),
-    // Which take a delivery is the home's rule: it says so whatever is asked for.
-    receives ? kernel.call("entry.inspect", { entry, webhook: "none" }) : undefined,
+    receives ? receiving(kernel, entry) : undefined,
   ]);
   if (!("entry" in whole) || !("functions" in all)) throw new Missing(`${entry} could not be read.`);
   const { functions = [] } = all.functions.document as { functions?: Described[] };
-  const webhook = hook && "webhook" in hook ? hook.webhook : undefined;
   return {
     version: at ?? all.functions.version,
     versions: whole.entry.versions.map(({ version }) => version),
-    functions: functions.filter(({ name, json }) => json && (!webhook || webhook.others.includes(name))),
+    functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))),
     examples: (whole.entry.described?.manifest as { examples?: Looked["examples"] } | undefined)?.examples ?? {},
-    fills: webhook?.fills,
+    fills: hook?.fills,
   };
 }
 
@@ -78,8 +98,6 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
   make() {
     const [publisher = "", name = "", began = ""] = is?.entry.split(":") ?? [];
     const base = is ? `${publisher}:${name}` : "";
-    const entries = new Choices("You use no reagent. Choose a version of one under Entries first.");
-    void entries.offer(used);
     const version = el("select", {});
     const called = el("select", {});
     const args = el("div", { class: "given" });
@@ -121,7 +139,7 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
       says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which is not there any more`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
       fill();
     };
-    const entry = picker("Reagent", entries, { value: base, ...(optional ? { optional } : {}), chose: () => {
+    const entry = picker("Reagent", used, { value: base, ...(optional ? { optional } : {}), chose: () => {
       isAnew = true;
       says(version, [["", ""]]);
       void read();

@@ -40,12 +40,18 @@ export type ToHost =
   | { t: "cancel"; id: number }
   /** What its person has not sent yet, for the host to hold. */
   | { t: "draft"; draft: string }
+  /** Which of its pages its person is on, for the host to hold. */
+  | { t: "page"; page: Page }
   | { t: "host"; id: number; act: "secret_form"; arg?: string }
   | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   /** An address, or plain text. */
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
+
+/** The application's pages, each by its name. A host holds the one its person is on, and never anything of what the page shows. */
+export const PAGES = ["thread", "entries", "automation", "files", "settings"] as const;
+export type Page = (typeof PAGES)[number];
 
 /** What a person saves: a file of their own, or one attached to a message. */
 export type Saved = { kind: "file"; path: string } | { kind: "attachment"; thread: string; message: string; index: number };
@@ -59,11 +65,14 @@ export type ToApp =
 /** The one home of this page, as the application is told it. `epoch` counts its sessions here. */
 export type Home = { origin: string; name: string; epoch: number; activation: string; state: "live" | "lost" };
 
+/** A call of the application's own that its person signed for and the home then refused: handed back to it once, so that what was filled in for it need not be typed again. */
+export type Refused = { op: string; args: Record<string, unknown> };
+
 /** The host to the application. */
 export type FromHost =
   | { epoch: number; msg: ToApp }
-  /** Whenever anything of the home changes. A draft it held comes with the first alone. */
-  | { t: "home"; home: Home; draft?: string }
+  /** Whenever anything of the home changes. A draft it held comes with the first alone, and so does the page its person was on. */
+  | { t: "home"; home: Home; draft?: string; page?: Page; refused?: Refused }
   /** That the host is asking, and how many cards wait: never what one says. */
   | { t: "sys_state"; open: boolean; waiting: number };
 
@@ -168,6 +177,7 @@ export function readToHost(data: unknown, epoch: number): ToHost | Fault {
 
 function isToHost(m: Held): boolean {
   if (m.t === "draft") return only(m, "t", "draft") && typeof m.draft === "string";
+  if (m.t === "page") return only(m, "t", "page") && (PAGES as readonly unknown[]).includes(m.page);
   if (!count(m.id)) return false;
   switch (m.t) {
     case "op":

@@ -12,16 +12,18 @@
 use std::time::Duration;
 
 use arca::{Lane, ReserveState, StoreError, WriteTx};
+use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
+use crate::devices::is_suspended;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::rows::{
-    AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, EntryState, Kept,
-    PersonRow, StandingRow, StandingState,
+    AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, DeviceRow,
+    EntryState, Kept, PersonRow, StandingRow, StandingState,
 };
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy};
@@ -33,7 +35,7 @@ const WITHIN: Duration = Duration::from_secs(2);
 const TITLE: &str = "This CYFR was restored";
 
 /// Room at the end of a fact for how many names it leaves out.
-const LEFT_OUT_CHARS: usize = 32;
+const LEFT_OUT_CHARS: usize = 48;
 /// The most characters of one name.
 const NAME_CHARS: usize = 255;
 
@@ -119,6 +121,9 @@ struct Group {
     names: Vec<String>,
     /// Whether an outsider named them.
     untrusted: bool,
+    /// The page that lists all of them, for a kind whose person is to answer
+    /// for each.
+    page: Option<&'static str>,
 }
 
 impl Group {
@@ -127,7 +132,18 @@ impl Group {
             label,
             names,
             untrusted: false,
+            page: None,
         }
+    }
+}
+
+/// What `device` calls itself, or the id of its key for one whose name
+/// cannot be shown.
+fn called(device: DeviceRow) -> String {
+    if is_name(&device.name) {
+        device.name
+    } else {
+        device.kid.to_string()
     }
 }
 
@@ -137,6 +153,18 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
     let entries = entries.filter(|entry| entry.state == EntryState::Suspended);
     let entries = entries.map(|entry| entry.name).collect();
     let mut groups = vec![Group::of("Suspended credentials", entries)];
+
+    let mut devices = Vec::new();
+    for device in rows.devices_of(person.id)? {
+        if is_suspended(rows, &device)? {
+            devices.push(called(device));
+        }
+    }
+    groups.push(Group {
+        untrusted: true,
+        page: Some("Security"),
+        ..Group::of("Suspended devices", devices)
+    });
 
     let of_a_kind = |kind| match kind {
         StandingKind::Channel => Group {
@@ -194,8 +222,8 @@ fn name(rows: &RowsMut<'_, '_>, standing: &StandingRow) -> Kept<Option<String>> 
 }
 
 /// `names` in as few lines as hold them, and in `most` at most: the last
-/// then says how many it leaves out.
-fn lines(names: &[String], most: usize) -> Vec<String> {
+/// then says how many it leaves out, and the `page` that has them all.
+fn lines(names: &[String], most: usize, page: Option<&str>) -> Vec<String> {
     let mut lines = vec![String::new()];
     for (at, name) in names.iter().enumerate() {
         let name: String = name.chars().take(NAME_CHARS).collect();
@@ -212,6 +240,9 @@ fn lines(names: &[String], most: usize) -> Vec<String> {
             *line = longer;
         } else if full {
             line.push_str(&format!(" and {} more", names.len() - at));
+            if let Some(page) = page {
+                line.push_str(&format!(", in {page}"));
+            }
             break;
         } else {
             lines.push(name);
@@ -226,7 +257,7 @@ fn facts(groups: &[Group]) -> Vec<ShownFact> {
     let mut facts = Vec::new();
     for (at, group) in groups.iter().enumerate() {
         let after = groups.len() - at - 1;
-        let lines = lines(&group.names, MAX_FACTS - facts.len() - after);
+        let lines = lines(&group.names, MAX_FACTS - facts.len() - after, group.page);
         facts.extend(lines.into_iter().map(|value| ShownFact {
             label: group.label.to_owned(),
             value,
@@ -307,13 +338,17 @@ mod tests {
     #[test]
     fn names_are_told_in_their_order_and_the_last_line_says_how_many_are_left() {
         let names = named(12, 100);
-        let whole = lines(&names, 9);
+        let whole = lines(&names, 9, None);
         assert_eq!(
             whole,
             [&names[..4], &names[4..8], &names[8..]].map(|it| it.join(", "))
         );
-        let cut = lines(&names, 2);
+        let cut = lines(&names, 2, None);
         let last = format!("{} and 4 more", names[4..8].join(", "));
-        assert_eq!(cut, [names[..4].join(", "), last]);
+        assert_eq!(cut, [names[..4].join(", "), last.clone()]);
+        // Where each is to be answered for, it says where they all are.
+        let cut = lines(&names, 2, Some("Security"));
+        assert_eq!(cut[1], format!("{last}, in Security"));
+        assert!(cut[1].chars().count() <= MAX_VALUE_CHARS);
     }
 }

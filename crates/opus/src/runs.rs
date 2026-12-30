@@ -503,6 +503,7 @@ impl Consumer for Settled {
         subscribes: &[CARD_SETTLED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "A run was not told how the card it waited at was answered.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -715,9 +716,10 @@ pub(crate) fn settle_anywhere(
     };
     rows::settling(&home, run)?;
     let attempt = live.generation;
-    // What it was started by may act no more, and that is no reason to
-    // leave it open: ending it takes away and gives nothing.
-    match sanctum.enter_execution(tx, live.person, Execution::Run { run, attempt }, None) {
+    // What it was started by may act no more, or its person's account was
+    // closed since, and that is no reason to leave it open: ending it takes
+    // away and gives nothing.
+    match sanctum.looks_after(tx, live.person, Execution::Run { run, attempt }) {
         Ok(grant) => settle(&tx.athanor(&grant), run, end, how),
         Err(why) if undecided(&why) => Err(why),
         Err(_) => {
@@ -763,6 +765,9 @@ impl Opus {
         let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
+            // Whether it is run at all says something of the entry.
+            let entry = opus.compendium.entries().drew_on(&rows, &args.entry)?;
+            entry.iter().for_each(|scope| op.drew_on(*scope));
             opus.begin(
                 &rows,
                 NewRun {

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! That nothing of a server is left once its athanor is erased, and nothing
-//! of another's goes.
+//! of another's goes, and which greeting of one is good.
 
 use std::sync::Arc;
 
@@ -53,6 +53,8 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
                 asked_at: None,
                 due_at: Some(1),
                 failed: 0,
+                looks: 0,
+                heard: 0,
             };
             rows::add_ask(&home, grant.athanor(), &ask)
         });
@@ -90,4 +92,56 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
     let (left, due) = left.await.unwrap();
     assert_eq!(left, [Ok((false, 0)), Ok((true, 7))]);
     assert_eq!(due, [owners[1]]);
+}
+
+/// Two looks at a server were kept, the later one last, and whoever had the
+/// first goes on after whoever had the second. It is spoken to as the second
+/// was greeted, and by whoever is next as nobody was where that one failed.
+#[tokio::test]
+async fn a_server_is_spoken_to_as_the_last_look_that_was_kept_found_it() {
+    let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
+    let Opening { store, .. } = opening_with_domains(&clock(), &domains);
+    let owner = athanor_of(people().seated[0]);
+    let made = store.write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&athanor(tx, owner));
+        let definition = Definition {
+            name: "github".to_owned(),
+            at: At::Program("tools".to_owned()),
+            patterns: None,
+            call_key: None,
+        };
+        rows::add(&rows, &definition, 1, RunId::mint(1, numbered(1)))?;
+        let [server, mut changed] = [(); 2].map(|()| rows::server(&rows, "github"));
+        // The same as it is made since.
+        if let Ok(Some(changed)) = &mut changed {
+            changed.revision = 2;
+        }
+        Ok::<_, StoreError>((server?.unwrap(), changed?.unwrap()))
+    });
+    let (server, changed) = made.await.unwrap();
+    let [first, second, used] = ["first", "second", "used"].map(Greeted::within);
+
+    let links = Links::default();
+    links.hears(&server, 1, Some(first.clone()));
+    assert_eq!(links.greeted(&server), Some(first.clone()));
+    links.hears(&server, 3, Some(second.clone()));
+    links.hears(&server, 2, Some(first.clone()));
+    assert_eq!(links.greeted(&server), Some(second));
+    // A session that ended is greeted anew, and an earlier look says nothing
+    // of that either.
+    links.forgets(&server);
+    links.hears(&server, 2, Some(first.clone()));
+    assert_eq!(links.greeted(&server), None);
+    links.greets(&server, used.clone());
+    links.hears(&server, 2, Some(first.clone()));
+    assert_eq!(links.greeted(&server), Some(used));
+    links.hears(&server, 5, None);
+    links.hears(&server, 4, Some(first.clone()));
+    assert_eq!(links.greeted(&server), None);
+    // One that was changed has looks and a greeting of its own.
+    links.hears(&changed, 6, Some(first.clone()));
+    links.hears(&server, 5, None);
+    links.forgets(&server);
+    assert_eq!(links.greeted(&server), None);
+    assert_eq!(links.greeted(&changed), Some(first));
 }

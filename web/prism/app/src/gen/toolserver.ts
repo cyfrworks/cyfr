@@ -12,6 +12,12 @@ export interface ToolserverCallArgs {
 }
 export type ToolserverCallAnswer = { asked: { card: CardId } } | { returned: { content: string; cut: boolean; failed: boolean } };
 
+/** Ask a tool server of yours again what it offers. */
+export interface ToolserverCheckArgs {
+  server: Name;
+}
+export type ToolserverCheckAnswer = { checked: { reason?: FailingFor; server: Name; state: ServerState } };
+
 /** Connect a server whose tools your Aqua and your reagents may use. */
 export interface ToolserverCreateArgs {
   at: At;
@@ -38,7 +44,7 @@ export interface ToolserverListArgs {
   server?: Name;
   tool?: ToolName;
 }
-export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { declared: Digest; description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { next?: ToolName; tools: Array<Offered> } };
+export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { declared: Digest; description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { count: number; next?: ToolName; of?: Digest; reason?: FailingFor; state: ServerState; tools: Array<Offered> } };
 
 /** Change how a tool server of yours is reached, or what it may offer. */
 export interface ToolserverUpdateArgs {
@@ -68,6 +74,8 @@ export type Digest = string;
 
 export type EntryId = string;
 
+export type FailingFor = "unreachable" | "troubled" | "credential" | "address" | "moved" | "unreadable" | "too_many" | "too_long" | "program";
+
 export interface Kept {
   revision: Revision;
   server: Name;
@@ -86,17 +94,20 @@ export type Revision = number;
 
 export interface Server {
   reached: { url: string } | { program: Name };
-  reason?: string;
+  reason?: FailingFor;
   revision: Revision;
   server: Name;
-  state: "unasked" | "connected" | "failing";
+  state: ServerState;
   tools: number;
 }
+
+export type ServerState = "unasked" | "connected" | "failing";
 
 export type ToolName = string;
 
 export interface Operations {
   "toolserver.call": { args: ToolserverCallArgs; answer: ToolserverCallAnswer };
+  "toolserver.check": { args: ToolserverCheckArgs; answer: ToolserverCheckAnswer };
   "toolserver.create": { args: ToolserverCreateArgs; answer: ToolserverCreateAnswer };
   "toolserver.delete": { args: ToolserverDeleteArgs; answer: ToolserverDeleteAnswer };
   "toolserver.inspect": { args: ToolserverInspectArgs; answer: ToolserverInspectAnswer };
@@ -120,6 +131,15 @@ export const operations = {
       "title": "Use this tool"
     }
   },
+  "toolserver.check": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "server": "Server"
+      },
+      "title": "Ask this server again"
+    }
+  },
   "toolserver.create": {
     "replay": "keyed",
     "words": {
@@ -138,6 +158,7 @@ export const operations = {
       "labels": {
         "server": "Server"
       },
+      "sentence": "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that no other server is stops serving, and stays under Programs with its folder.",
       "title": "Disconnect this server"
     }
   },

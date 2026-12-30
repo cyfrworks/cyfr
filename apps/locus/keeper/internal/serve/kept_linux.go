@@ -749,6 +749,7 @@ func (s *server) retireKept(sp *spawn, grace time.Duration, notify bool) {
 		// is gone, however a child of the spawn hides from its group's kill.
 		s.mu.Lock()
 		s.ending(sp)
+		s.endLeader(sp, grace)
 		s.keptMaps()
 		s.keptLive[uid]--
 		s.keptEnding[uid]++

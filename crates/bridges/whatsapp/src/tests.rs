@@ -228,7 +228,7 @@ fn what_the_bot_says_is_sent_as_it_is_and_what_is_refused_is_told_apart() {
                 .collect(),
             link,
         };
-        let played = played.plays();
+        let played = played.plays(&bridge());
         let sent = played.sends(&bridge(), out);
         let wanted = wanted.map(|id| Delivered {
             messages: vec![format!("wamid.MADEUP{id:023}")],
@@ -390,7 +390,7 @@ fn one_too_long_goes_in_parts_that_are_each_known() {
     ] {
         let steps = [sent(0, taken("w1")), sent(1, second)].concat();
         let steps = &steps[had * 2..];
-        let played = Transcript::of_steps("long", &serde_json::json!(steps)).plays();
+        let played = Transcript::of_steps("long", &serde_json::json!(steps)).plays(&bridge());
         let out = Outbound {
             chat: format!("100000000000002:{ROBIN}"),
             body: long.clone(),
@@ -408,7 +408,7 @@ fn one_too_long_goes_in_parts_that_are_each_known() {
 fn it_is_a_bridge_the_gateway_can_hold_and_is_asked_for_nothing() {
     let bridge: Box<dyn ChatBridge> = Box::new(bridge());
     assert_eq!(bridge.platform(), Platform::WhatsApp);
-    let played = Transcript::of_steps("nothing", &serde_json::json!([])).plays();
+    let played = Transcript::of_steps("nothing", &serde_json::json!([])).plays(&*bridge);
     assert_eq!(played.carries(&*bridge, None), Err(BridgeError::Malformed));
     assert_eq!(done(async { 1 }), 1);
 }
@@ -417,10 +417,19 @@ fn it_is_a_bridge_the_gateway_can_hold_and_is_asked_for_nothing() {
 /// a token that may go to one number alone is not one for every other.
 #[test]
 fn it_needs_a_token_that_may_go_where_it_sends_any_number_s_messages() {
-    let [Need { with, to }] = &bridge().needs()[..] else {
+    let needs = bridge().needs();
+    let [
+        Need {
+            with,
+            to,
+            placement,
+        },
+    ] = &needs[..]
+    else {
         panic!("it has one token")
     };
     assert_eq!(*with, Credential::Bot);
+    assert_eq!(placement.as_str(), "authorization: Bearer {}");
     let mut to_value = serde_json::to_value(to).unwrap();
     assert_eq!(to_value["hosts"], serde_json::json!(["graph.facebook.com"]));
     assert_eq!(to_value["methods"], serde_json::json!(["POST"]));

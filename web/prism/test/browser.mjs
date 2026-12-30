@@ -3,7 +3,9 @@
 
 // A real browser for Prism's proof and its measurements: this machine's
 // Chrome, headless, driven over the DevTools protocol with nothing but
-// Node. A page's frames are sandboxed and may live in processes of their
+// Node. Windows that take the focus from each other are real ones: those a
+// proof asks for by `windows`, on a display of their own where there is
+// Xvfb. A page's frames are sandboxed and may live in processes of their
 // own, so every frame is reached by the page it shows, never by its place.
 
 import { spawn } from "node:child_process";
@@ -74,13 +76,31 @@ export async function proof(run, deadline = 180_000) {
   await end(failed ? 1 : 0);
 }
 
-/** Opens a browser with one page, started with `flags` beside its own. One that does not open leaves nothing behind. */
-export async function browser({ flags = [] } = {}) {
-  const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
-  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
-    stdio: "ignore",
+/** A display of its own for a browser's windows, where this machine has Xvfb: its name, and what ends it. Nothing where it has none, and the windows open on the display there is. */
+async function display() {
+  const server = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  const number = await new Promise((resolve) => {
+    server.once("error", () => resolve(undefined));
+    server.once("exit", () => resolve(undefined));
+    server.stdio[3].once("data", (said) => resolve(String(said).trim()));
   });
-  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve));
+  return number === undefined ? undefined : { name: `:${number}`, end: () => void server.kill() };
+}
+
+/**
+ * Opens a browser with one page, started with `flags` beside its own. One
+ * that does not open leaves nothing behind. With `windows` its windows are
+ * real ones, of which one has the focus at a time: a headless browser's
+ * never take it from each other.
+ */
+export async function browser({ flags = [], windows = false } = {}) {
+  const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
+  const shown = windows ? await display() : undefined;
+  const chrome = spawn(CHROME, [...(windows ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
+    stdio: "ignore",
+    env: { ...process.env, ...(shown ? { DISPLAY: shown.name } : {}) },
+  });
+  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve)).finally(() => shown?.end());
   let over = false;
   let late;
   const fails = new Promise((_, reject) => {
@@ -137,6 +157,11 @@ async function opened(profile, isOver, ends) {
   const troubles = [];
   /** What the page's own sockets carried, in order: which way, and the text. */
   const carried = [];
+  /** The requests that are under way, by their ids: the page's session and the address each asks. A page that is gone, or shows another, waits for none of its own any more, and the browser does not say so of each. */
+  const under = new Map();
+  const drops = (session) => {
+    for (const [id, { by }] of under) if (by === session) under.delete(id);
+  };
   /** What each origin that no server has answers with. */
   const served = new Map();
   const send = (method, params = {}, sessionId) =>
@@ -169,18 +194,21 @@ async function opened(profile, isOver, ends) {
     if (method === "Target.attachedToTarget") void attached(params.sessionId);
     else if (method === "Target.detachedFromTarget") {
       contexts.delete(params.sessionId);
+      drops(params.sessionId);
       // A page that is gone answers nothing it was asked.
       for (const [id, { reject, sessionId }] of asked) if (sessionId === params.sessionId) asked.delete(id), reject(new Error("the page is gone"));
     }
     else if (method === "Runtime.executionContextCreated" && params.context.auxData?.isDefault) held?.set(params.context.id, params.context);
     else if (method === "Runtime.executionContextDestroyed") held?.delete(params.executionContextId);
-    else if (method === "Runtime.executionContextsCleared") held?.clear();
+    else if (method === "Runtime.executionContextsCleared") held?.clear(), drops(sessionId);
     else if (method === "Runtime.exceptionThrown") troubles.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
     else if (method === "Fetch.requestPaused") {
       const body = Buffer.from(served.get(new URL(params.request.url).origin) ?? "").toString("base64");
       const responseHeaders = [{ name: "content-type", value: "text/html; charset=utf-8" }];
       send("Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200, responseHeaders, body }, sessionId).catch(() => {});
     }
+    else if (method === "Network.requestWillBeSent") under.set(params.requestId, { by: sessionId, url: params.request.url });
+    else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") under.delete(params.requestId);
     else if (method === "Network.webSocketFrameSent") carried.push({ sent: true, text: params.response.payloadData });
     else if (method === "Network.webSocketFrameReceived") carried.push({ sent: false, text: params.response.payloadData });
     else if (method === "Log.entryAdded" && params.entry.level === "error") troubles.push(`${params.entry.text} ${params.entry.url ?? ""}`);
@@ -218,6 +246,8 @@ async function opened(profile, isOver, ends) {
   return {
     troubles,
     carried,
+    /** How many requests to `path` are under way. */
+    asking: (path) => [...under.values()].filter(({ url }) => new URL(url).pathname === path).length,
     /** Asks the browser itself something of the page. */
     devtools: (method, params) => send(method, params, page),
     /** Answers every request of the page's to `origin`, an https one that no server has, with the page `html`. */
@@ -239,6 +269,20 @@ async function opened(profile, isOver, ends) {
         const found = await frame(where);
         return found ? run(found.sessionId, found.contextId, fn, args).catch(() => false) : false;
       });
+    },
+    /** One press of the mouse at a place of the page's window. */
+    async press(x, y) {
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, page);
+    },
+    /** Types `text` as its person would, a letter at a time, to whatever has the keyboard. */
+    async type(text) {
+      for (const letter of text) {
+        // A new line is Enter.
+        const key = letter === "\n" ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } : { key: letter, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0) };
+        await send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: letter === "\n" ? "\r" : letter }, page);
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...key }, page);
+        await sleep(40);
+      }
     },
     /** The page as it is drawn now, as PNG bytes. */
     async screenshot() {

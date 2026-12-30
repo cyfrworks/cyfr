@@ -37,6 +37,12 @@ type stackEngine interface {
 	ResumeOwing(ctx context.Context) ([]access.Receipt, error)
 	Docker() access.Docker
 	Redactor() *access.Redactor
+	Project() string
+	CheckOwner(ctx context.Context) error
+	SayMoved(m *access.Moved)
+	Take(ctx context.Context) error
+	Reserve(ctx context.Context) error
+	Volumes(ctx context.Context) ([]string, error)
 	ComposeArgs(ctx context.Context, h access.Head, args ...string) ([]string, error)
 	DeclaredProfiles(ctx context.Context) ([]string, error)
 	Head() (access.Head, error)
@@ -166,13 +172,13 @@ func openLocked(ctx context.Context, command string, out io.Writer) (stackEngine
 // (access.Engine.ResumeOwing). first runs once the lock is held and before the
 // recovery, and its error ends the command there; back takes back what it did
 // where the command ends before openLockedOwing has answered an engine.
-func openLockedOwing(ctx context.Context, command string, out io.Writer, first func() error, back func()) (stackEngine, func(), []access.Receipt, error) {
+func openLockedOwing(ctx context.Context, command string, out io.Writer, first func(stackEngine) error, back func()) (stackEngine, func(), []access.Receipt, error) {
 	e, err := openEngine(".")
 	if err != nil {
 		return nil, nil, nil, engineFailure(err)
 	}
 	resume := func(ctx context.Context) ([]access.Receipt, error) {
-		err := first()
+		err := first(e)
 		var receipts []access.Receipt
 		if err == nil {
 			receipts, err = e.ResumeOwing(ctx)

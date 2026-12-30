@@ -166,6 +166,20 @@ func trustedLeaf(t *testing.T) (tls.Certificate, bool) {
 	return pair, true
 }
 
+// trustedCA is trustedLeaf for the CA itself, which signs what more a test needs.
+func trustedCA(t *testing.T) (tls.Certificate, bool) {
+	t.Helper()
+	if _, trusted := trustedLeaf(t); !trusted {
+		return tls.Certificate{}, false
+	}
+	ca := os.Getenv("SSL_CERT_FILE")
+	pair, err := tls.LoadX509KeyPair(ca, filepath.Join(filepath.Dir(ca), "ca-key.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair, true
+}
+
 // testCertificates writes a CA and a certificate for api.test it signs into
 // dir, and answers their files: the CA's, the certificate's and its key's.
 func testCertificates(t *testing.T, dir string) (ca, cert, key string) {
@@ -198,6 +212,11 @@ func testCertificates(t *testing.T, dir string) (ca, cert, key string) {
 		}
 		return path
 	}
+	caKeyDER, err := x509.MarshalECPrivateKey(caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("ca-key.pem", "EC PRIVATE KEY", caKeyDER)
 	return write("ca.pem", "CERTIFICATE", caDER), write("leaf.pem", "CERTIFICATE", leafDER),
 		write("leaf-key.pem", "EC PRIVATE KEY", leafKeyDER)
 }

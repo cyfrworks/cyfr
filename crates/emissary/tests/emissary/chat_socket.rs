@@ -5,6 +5,7 @@
 //! address the platform made, and over the teller's where a token goes in it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use prima::b64;
@@ -33,6 +34,9 @@ const OPENER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8801";
 struct Sockets {
     platform: Platform,
     request: SocketRequest,
+    /// Whether one that a token goes in is open. Nobody else hears of it: the
+    /// home sends nothing before the token.
+    is_open: Arc<AtomicBool>,
     /// One for each time the token may go in.
     greeted: Arc<Semaphore>,
     came: mpsc::UnboundedSender<Result<Came, BridgeError>>,
@@ -61,6 +65,7 @@ impl ChatBridge for Sockets {
             let mut socket = opened.inspect_err(|why| drop(self.came.send(Err(*why))))?;
             if matches!(self.request, SocketRequest::WithToken { .. }) {
                 socket.say("before".to_owned()).await?;
+                self.is_open.store(true, Ordering::Relaxed);
                 self.greeted.acquire().await.unwrap().forget();
                 let identified = socket.identifies().await;
                 identified.inspect_err(|why| drop(self.came.send(Err(*why))))?;
@@ -98,6 +103,7 @@ struct Opens {
     /// What a chat is paired with there.
     pairing: serde_json::Value,
     channel: StandingId,
+    is_open: Arc<AtomicBool>,
     greeted: Arc<Semaphore>,
     came: mpsc::UnboundedReceiver<Result<Came, BridgeError>>,
 }
@@ -109,10 +115,12 @@ impl Opens {
         script: impl FnOnce(FakeCustody) -> FakeCustody,
     ) -> Self {
         let (reports, came) = mpsc::unbounded_channel();
+        let is_open = Arc::new(AtomicBool::new(false));
         let greeted = Arc::new(Semaphore::new(0));
         let bridge = Sockets {
             platform,
             request,
+            is_open: is_open.clone(),
             greeted: greeted.clone(),
             came: reports,
         };
@@ -134,6 +142,7 @@ impl Opens {
             cookie,
             pairing: args,
             channel: StandingId::mint(1, [9; 10]),
+            is_open,
             greeted,
             came,
         };
@@ -161,6 +170,11 @@ impl Opens {
             let (cookie, args) = (&self.cookie, token(entry, 2));
             self.house.signed(cookie, "vault.put", &args).await;
         }
+    }
+
+    /// Waits until a socket that a token goes in is open.
+    async fn opened(&self) {
+        until("it is open", || self.is_open.load(Ordering::Relaxed)).await;
     }
 
     /// How often the teller was asked for a socket.
@@ -192,7 +206,7 @@ fn token(entry: &str, revision: u64) -> serde_json::Value {
             "hosts": ["slack.test", "slack.com"], "scheme": "https", "port": 443,
             "methods": ["GET", "POST"], "paths": [],
         },
-        "disclosable": false,
+        "placement": "authorization: Bearer {}", "disclosable": false,
         "sealed": {
             "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
         },
@@ -419,7 +433,7 @@ async fn no_token_goes_in_that_ended_since_the_socket_was_opened() {
         let script = |custody: FakeCustody| custody.goes_by(opened, Vec::new());
         let mut opens = Opens::new(Platform::Discord, with_token(), script).await;
         let custody = opens.house.custody.clone();
-        until("it is open", || !custody.heard().is_empty()).await;
+        opens.opened().await;
         opens.turns(BOT, how).await;
         opens.greeted.add_permits(1);
         assert_eq!(opens.came().await, Err(BridgeError::Ended), "{how}");
@@ -445,7 +459,7 @@ async fn no_socket_is_asked_for_by_a_token_that_ended_while_it_was_looked_up() {
         let _first = if platform == Platform::Slack {
             Some(house.dialed.next().await)
         } else {
-            until("it is open", || !house.custody.heard().is_empty()).await;
+            opens.opened().await;
             None
         };
         let (looked_up, asked) = (house.pinned.asked().len(), opens.asked());
@@ -526,5 +540,9 @@ async fn a_token_goes_in_by_the_teller_alone_and_where_the_bridge_says() {
     let at = |wanted: &dyn Fn(&Frame) -> bool| said.iter().position(wanted);
     let injected = at(&|it| *it == Flow::Inject.into()).expect("the token goes in");
     let first = at(&|it| matches!(it, Frame::Data(_))).expect("something is said");
-    assert!(first < injected, "it goes in where the bridge says");
+    assert!(injected < first, "nothing goes before the token");
+    let Frame::Data(first) = &said[first] else {
+        unreachable!()
+    };
+    assert_eq!(first.len(), frame(0x81, b"before").len() + 4, "it waited");
 }

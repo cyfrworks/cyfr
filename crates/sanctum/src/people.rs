@@ -46,12 +46,13 @@ use crate::events;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::link;
 use crate::live::whose;
+use crate::names;
 use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceState, Door, DoorRow, Paused, PersonRow, SessionRow, SetupRow,
-    StandingRow, StandingState,
+    AthanorRow, AthanorState, DeviceState, Door, DoorRow, Kept, Paused, PersonRow, SessionRow,
+    SetupRow, StandingRow, StandingState,
 };
 use crate::settings::Settings;
 use crate::shares;
@@ -160,10 +161,34 @@ const REFUSED: Refusal = Refusal::new(
     Reason::new("signature_refused"),
     "That did not sign you in. Try again.",
 );
+const PASSKEY_ALONE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("passkey_needed"),
+    "This is confirmed with your passkey alone. A device's key does not do.",
+);
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_admitted"),
-    "This home does not let this account in.",
+    "This CYFR does not let this account in.",
+);
+/// Said to whoever was let in and is no more, once a key of their account has
+/// signed: it is nobody else's to know. Who took them out is not said.
+const REMOVED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it. What you kept is still here.",
+);
+/// The same of someone whose athanor is being erased.
+const REMOVED_AND_ERASING: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it, and what you kept is being erased.",
+);
+/// The same once that is done.
+const REMOVED_AND_ERASED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it, and what you kept was erased.",
 );
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
@@ -554,6 +579,7 @@ pub(crate) async fn arrives(
         state,
         taken: taken(&entries)?,
         at: at.0,
+        answered: true,
         more: true,
     };
     Ok(kept(core, person, reading).await?.state.seq)
@@ -589,6 +615,8 @@ pub(crate) struct Reading {
     taken: Vec<(u64, Taken)>,
     /// When its directory last answered.
     at: u64,
+    /// Whether that was for this reading.
+    answered: bool,
     /// Whether its log says more than the home had of it.
     more: bool,
     /// What tells whether the account was closed since it began.
@@ -605,6 +633,7 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
         state,
         taken,
         at,
+        answered: true,
         more,
         began: began.clone(),
     })
@@ -634,6 +663,7 @@ async fn read_again(
                 state: held_of(person)?,
                 taken: Vec::new(),
                 at: person.read_at,
+                answered: false,
                 more: false,
                 began: began.clone(),
             })
@@ -680,6 +710,7 @@ pub(crate) async fn reading(
                 state,
                 taken,
                 at: core.store.now().0,
+                answered: true,
                 more: false,
                 began,
             }),
@@ -734,6 +765,9 @@ pub(crate) fn keep(
         rows.set_person(&row)?;
     } else {
         resume(&rows, row)?;
+    }
+    if reading.answered {
+        rows.read_since(person)?;
     }
     // What the home had read of the log by then ended what it was to end.
     let since = || reading.taken.iter().filter(|(seq, _)| *seq > held.seq);
@@ -1017,17 +1051,30 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
     }
 }
 
+/// Which of their account's keys a person may sign for something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignedWith {
+    AnyKey,
+    /// No device's key does.
+    Passkey,
+}
+
 /// The key of `person`'s account that signed `request` at `home`: a
-/// passkey's answer from the account's pages, or a device's own. A device
-/// that waits here, or that its person removed, signs nothing.
+/// passkey's answer from the account's pages, or a device's own where `by`
+/// lets one. A device that waits here, or that its person removed, signs
+/// nothing.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
     request: &Request,
-    signed: &str,
+    (signed, by): (&str, SignedWith),
 ) -> Result<Digest, Refusal> {
     let answer = parse_fragment(signed).map_err(|_| REFUSED)?;
+    let is_devices = answer.get("kid").is_some();
+    if is_devices && by == SignedWith::Passkey {
+        return Err(PASSKEY_ALONE);
+    }
     let held = core.clone();
     let row = core
         .store
@@ -1036,7 +1083,7 @@ pub(crate) async fn signed_by(
     let reading = reading(core, &row.account, home).await?;
     let state = &reading.state;
     let now = core.store.now().0;
-    let key = if answer.get("kid").is_some() {
+    let key = if is_devices {
         let answer = DeviceAnswer::read(&answer).map_err(|_| REFUSED)?;
         answer.verify(request, state, home, now, &Curves)
     } else {
@@ -1137,6 +1184,17 @@ fn make_athanor(
     Ok(rows.emit(made.id, record)?)
 }
 
+/// What `person`, whom the home lets in no more, is told of that, whichever
+/// way they come: with what became of what they kept.
+fn removed(rows: &Rows<'_, '_>, person: &PersonRow) -> Kept<Refusal> {
+    let athanor = rows.athanor_of(person.id)?;
+    Ok(match athanor.map(|it| it.state) {
+        Some(AthanorState::Live | AthanorState::Archived) => REMOVED,
+        Some(AthanorState::Purging) => REMOVED_AND_ERASING,
+        None => REMOVED_AND_ERASED,
+    })
+}
+
 impl Arrival {
     /// Lets the account in, if this home admits it: who it is of, and
     /// whether they begin here with this. Whoever brings the home's setup
@@ -1162,7 +1220,9 @@ impl Arrival {
             self.opens(&rows, brought, now)?;
         }
         let (id, begins) = match rows.person_of(&self.account)? {
-            Some(row) if !row.admitted => return Err(NOT_ADMITTED),
+            Some(row) if !row.admitted => {
+                return Err(removed(&rows, &row)?);
+            }
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
                 // the account by now, which may be more than they signed
@@ -1218,6 +1278,7 @@ impl Arrival {
         if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
             link::came_through(core, tx, &peer, id, None)?;
         }
+        names::arrives(core, tx, id)?;
         Ok((id, begins))
     }
 
@@ -1233,7 +1294,12 @@ impl Arrival {
             rows.door(&self.account)?.map(|row| row.door),
             Some(Door::Deny)
         ) {
-            return Err(NOT_ADMITTED);
+            let known = rows.person_of(&self.account)?;
+            let out = known.filter(|row| !row.admitted);
+            return Err(match out {
+                Some(row) => removed(rows, &row)?,
+                None => NOT_ADMITTED,
+            });
         }
         held.spent_at = Some(now);
         Ok(rows.put_setup(&held)?)

@@ -19,8 +19,9 @@ use arca::Lane;
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, RequestHead, SendLimits, Template};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
 use sanctum::{Admitted, Attach, Attached, Unattached, Unheard};
@@ -29,10 +30,10 @@ use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
 use super::{Address, LOCAL, Place};
 use crate::Core;
-use crate::asking::{Acted, about, goes_out};
+use crate::asking::{Acted, about, goes_out, has_read};
 use crate::bundle;
 use crate::component::{self, MAX_FUNCTIONS_BYTES, MAX_REAGENT_BYTES, WIT_BOUNDS};
-use crate::entries::{NO_VERSION, publishable, tincture_files};
+use crate::entries::{NO_VERSION, drew_on, publishable, tincture_files};
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
 use crate::ops::{EntryPublish, EntryPull};
 use crate::rows::{self, CORRUPT};
@@ -120,6 +121,11 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
     Reason::new("release_changed"),
     "This is not what you were shown. Look at it again before you publish it.",
 );
+
+/// Where in a request a registry reads its credential.
+pub(super) fn bearer() -> Placement {
+    Placement::declared("authorization: Bearer {}")
+}
 
 /// What of these the person of a pull can do something about.
 #[cfg(test)]
@@ -300,7 +306,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let is_read = matches!(request.method, Method::Get | Method::Head);
         let heard = |why: Refusal| match Unheard::of(&why) {
             Some(Unheard::Elsewhere) => ADDRESS_REFUSED,
-            Some(Unheard::TooLong) if is_read => ANSWER_UNKNOWN,
+            Some(Unheard::TooLong | Unheard::NotPassedOn) if is_read => ANSWER_UNKNOWN,
             Some(Unheard::NoAnswer) if is_read => BUSY,
             _ => why,
         };
@@ -331,18 +337,13 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let (address, chosen) = (self.address.to_string(), self.chosen);
         let allowed = self.core.store().read(move |tx| {
             super::still_chosen(tx, &call, &address, chosen)?;
-            sanctum.cards().registry(tx, &call, credential)
+            sanctum.cards().registry(tx, &call, credential, &bearer())
         });
         let allowed = allowed.await?;
         let attach = Attach {
             line: allowed.line(),
             head: request.head,
             address: request.address,
-            placement: Placement::Header {
-                name: "authorization".to_owned(),
-                template: Template::parse("Bearer {}").map_err(|_| CORRUPT)?,
-            },
-            field: None,
             limits: request.limits,
             body: request.body,
         };
@@ -693,7 +694,10 @@ pub(crate) async fn pull(
         let (op, version) = (op.clone(), version.clone());
         move |tx| {
             let grant = op.enter(tx)?;
-            let has = rows::holds(&tx.athanor(&grant), &version)?;
+            let rows = tx.athanor(&grant);
+            // It may be told that this version is stored already, or is another.
+            has_read(&op, &drew_on(&rows, &version.manifest.entry)?);
+            let has = rows::holds(&rows, &version)?;
             Ok::<_, Refusal>((grant.athanor(), has))
         }
     });
@@ -705,7 +709,11 @@ pub(crate) async fn pull(
     let staged = core.stage_version(athanor, &version, provenance).await?;
     let stored = core.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&op.enter(tx)?);
-        rows::store(&rows, &version, staged)
+        // The same, of what came meanwhile.
+        has_read(&op, &drew_on(&rows, &version.manifest.entry)?);
+        // Which one it is was chosen from whatever a turn has read.
+        let read = op.read_scopes(tx)?;
+        rows::store(&rows, &version, staged, &read)
     });
     stored.await?;
     Ok(Acted::Done(pulled))
@@ -799,7 +807,7 @@ pub(crate) async fn publish(
         let (core, op, entry) = (core.clone(), op.clone(), entry.clone());
         move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let held = core.held(&rows, &entry)?;
+            let held = core.held_for(&op, &rows, &entry)?;
             let blob = held.blob(&rows);
             Ok::<_, Refusal>((held, blob))
         }

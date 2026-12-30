@@ -6,7 +6,9 @@ use prima::{Refusal, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::ops::{
-    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramHandlers,
+    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramEmpty,
+    ProgramEmptyAnswer, ProgramErrors, ProgramErrorsAnswer, ProgramFolder, ProgramFolderAnswer,
+    ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer,
     ProgramList, ProgramListAnswer, ProgramOutput, ProgramRefusals, ProgramRefusalsAnswer,
     ProgramSession, ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
 };
@@ -54,6 +56,56 @@ impl ProgramHandlers for Opus {
             let program = self.programs().delete(call).await?;
             Ok(ProgramDeleteAnswer::Deleted { program })
         })
+    }
+
+    fn empty(
+        &self,
+        call: Admitted<ProgramEmpty>,
+    ) -> BoxFuture<'_, Result<ProgramEmptyAnswer, Refusal>> {
+        Box::pin(async move {
+            let program = self.programs().empty(call).await?;
+            Ok(ProgramEmptyAnswer::Emptied { program })
+        })
+    }
+
+    fn errors(
+        &self,
+        call: Admitted<ProgramErrors>,
+    ) -> BoxFuture<'_, Result<ProgramErrorsAnswer, Refusal>> {
+        Box::pin(async move { self.programs().errors(call).await })
+    }
+
+    fn folder(
+        &self,
+        call: Admitted<ProgramFolder>,
+    ) -> BoxFuture<'_, Result<ProgramFolderAnswer, Refusal>> {
+        Box::pin(async move { self.programs().folder(call).await })
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<ProgramInspect>,
+    ) -> BoxFuture<'_, Result<ProgramInspectAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            Programs::inspected(&rows, &call)
+        }))
+    }
+
+    fn install(
+        &self,
+        call: Admitted<ProgramInstall>,
+    ) -> BoxFuture<'_, Result<ProgramInstallAnswer, Refusal>> {
+        Box::pin(async move { self.programs().install(call).await })
+    }
+
+    /// What it came to was said once and is kept nowhere.
+    fn install_repeat(
+        &self,
+        call: Repeat<ProgramInstall>,
+    ) -> BoxFuture<'_, Result<ProgramInstallAnswer, Refusal>> {
+        drop(call);
+        Box::pin(async { Err(Repeat::<ProgramInstall>::unanswerable()) })
     }
 
     fn list(

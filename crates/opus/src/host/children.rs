@@ -181,13 +181,20 @@ impl Opus {
             let message = "A run is only so deep under another.";
             return answered(Answer::guest("resource_limit", message));
         }
-        let runnable = match of.compendium.entries().runnable(&live.rows, &entry) {
+        let entries = of.compendium.entries();
+        let runnable = match entries.runnable(&live.rows, &entry) {
             Ok(runnable) => runnable,
             Err(why) if undecided(&why) => return Err(why.into()),
-            Err(why) => return answered(Answer::guest("dispatch_error", &why.message)),
+            Err(why) => {
+                // Why it is not run says something of what there is of it.
+                let drew_on = entries.drew_on(&live.rows, &entry)?;
+                rows::reads(&live.rows, &live.run, &drew_on)?;
+                return answered(Answer::guest("dispatch_error", &why.message));
+            }
         };
         let bytes = usize::try_from(runnable.artifact.size);
         if !bytes.is_ok_and(deliverable) {
+            rows::reads(&live.rows, &live.run, &runnable.sources)?;
             let message = &UNDELIVERABLE.message;
             return answered(Answer::guest("dispatch_error", message));
         }

@@ -3,12 +3,12 @@
 
 //! What the Bot API answers, read as far as this bridge uses it.
 
-use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Press, Said};
+use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Platform, Press, Said};
 use prima::json::{self, Value, object};
 
 /// The most one message of Telegram's holds, counted as it counts: in the
 /// units of UTF-16.
-pub(crate) const MAX_MESSAGE_UNITS: usize = 4_096;
+pub(crate) const MAX_MESSAGE_UNITS: usize = Platform::Telegram.card_room();
 
 /// The result of a call, or why there is none. Nothing a failure says is
 /// kept: it may repeat what was asked.
