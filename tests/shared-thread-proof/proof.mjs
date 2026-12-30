@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { model } from "../../tests/slice-proof/model.mjs";
+import { endsInTime } from "../lib/home.mjs";
 import { proof, refused, login, settle, destination, token, until } from "../teller-proof/home.mjs";
 
 // A Responses API tool call on each aside. The shipped model reagent
@@ -154,9 +155,22 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     await until("personal memory of the aside", async () => (await recall()).some(derived));
     await checkMemory(true);
     const start = daily.here;
+    // She hears the thread to its last item, and once more over a stream that has the one item it was given credit for and waits for more.
+    const last = ({ card }) => card?.id === placed.id || undefined;
+    await mine.until(last);
+    const spent = sync.sub("thread.events", { thread }, { cursor: mine.items.at(-2).seq, credit: 1 });
+    await spent.until(last);
+    const hers = [mine, spent];
+    assert.deepEqual(await Promise.all(hers.map(({ ended }) => Promise.race([ended, "open"]))), ["open", "open"]);
     await seat(bob, "remove", a);
+    // Said at once, while her streams may be open still: it reaches whoever sits there, and never her.
+    const [ended] = await Promise.all([
+      endsInTime(Promise.all(hers.map((stream) => stream.ended))),
+      send(cara, "Still here", { thread }).then(() => event(theirs, "Still here")),
+    ]);
+    assert.deepEqual(ended, ["revoked", "revoked"]);
     await see(daily, "stopped", start);
-    assert.equal(await mine.ended, "revoked");
+    // The answer comes behind whatever her socket was still to say of a thread.
     assert.equal(await sync.sub("thread.events", { thread }).ended, "refused");
     await refused(settle(alice, pending, "allow_once"), "conflict", "card_settled");
     await refused(send(alice, "unseated", { thread }), "not_found");
@@ -165,10 +179,9 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     assert.equal(await reads(bob, shared), true);
     await checkMemory(false);
     assert.ok((await list(bob, { thread })).some((it) => it.text === shared));
-    await send(cara, "Still here", { thread });
-    await event(theirs, "Still here");
     assert.deepEqual(theirs.items.map(({ data }) => data.message?.body ?? data.card.id), [shared, "Oranges", "Lemons", note.card, "Still here"]);
-    assert.ok(!mine.items.some(({ data }) => data.message?.body === "Still here"));
+    assert.deepEqual(hers.flatMap(({ late }) => late), []);
+    assert.ok(!hers.some(({ items }) => items.some(({ data }) => data.message?.body === "Still here")));
     console.log("ok  private turns, approval narrowing, live seats, shared memory and revocation");
   } finally {
     other.close();

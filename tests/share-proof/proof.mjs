@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 
 import { MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs.mjs";
+import { endsInTime } from "../lib/home.mjs";
 import { Cell } from "../release-boot/fixture.mjs";
 
 const [folder, asked] = process.argv.slice(2);
@@ -186,7 +187,7 @@ try {
   assert.ok(waiting.card, "it asked nobody");
   const account = theirs.identifier;
   assert.equal((await admin.call("door.deny", { account })).denied.person, beaId);
-  assert.equal((await bea.sync.over).revoked !== undefined, true);
+  assert.deepEqual(await endsInTime(bea.sync.over), { revoked: "ended", code: 1000, why: undefined });
   await assert.rejects(bea.session.call("share.list", {}), /not_signed_in/);
   await assert.rejects(cell.signsIn("bea"), /not_admitted/);
   assert.deepEqual([called(), await uses(last)], [[], []]);
