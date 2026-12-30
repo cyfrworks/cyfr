@@ -172,19 +172,19 @@ mod tests {
         let hand = Hand::default();
         let turn = TurnId::mint(1, [1; 10]);
         let (carrying, behind) = (Doing::Carrying(turn), Doing::WrittenTo(turn));
-        let of = hand.clone();
-        let leaves = std::thread::spawn(move || {
-            for _ in 0..200_000 {
-                let is_behind = of.take(behind);
-                let carries = of.take(carrying);
-                drop(carries);
-                drop(is_behind);
+        std::thread::scope(|scope| {
+            let leaves = scope.spawn(|| {
+                for _ in 0..200_000 {
+                    let is_behind = hand.take(behind);
+                    let carries = hand.take(carrying);
+                    drop(carries);
+                    drop(is_behind);
+                }
+            });
+            while !leaves.is_finished() {
+                assert_ne!(hand.has_each([carrying, behind]), [true, false]);
             }
         });
-        while !leaves.is_finished() {
-            assert_ne!(hand.has_each([carrying, behind]), [true, false]);
-        }
-        leaves.join().unwrap();
         assert_eq!(hand.has_each([carrying, behind]), [false, false]);
     }
 
