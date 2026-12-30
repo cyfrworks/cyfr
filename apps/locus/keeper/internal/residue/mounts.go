@@ -11,7 +11,9 @@
 //
 // Where a pooled uid can write is read from the mount table. CheckMounts
 // refuses a table under which the pool could write anywhere shared except
-// the home root, and Find walks every writable mount.
+// the home root, and Find walks every writable mount, but for what no space of
+// the uid's has any part of (Roots): how much one home or one spawn keeps never
+// sets another's uid aside.
 package residue
 
 import (
@@ -131,6 +133,20 @@ type Roots struct {
 	Dirs []string
 	// Queues is the mqueue mount POSIX message queues are listed from.
 	Queues string
+	// Shared are the folders that spawns of more than one uid make theirs in: a
+	// role's homes and the kept-homes root, as the keeper has checked them. Each
+	// is walked by itself, whatever it is in and whoever owns that, so what a uid
+	// left in one is found wherever an operator puts it.
+	Shared []string
+	// Lent, where it is set, says a uid is one that the keeper starts spawns
+	// under. A folder one of them owns in a walk is its spawn's home, which no
+	// space of another's has any part of: a walk for another uid does not open
+	// it, however many files its owner keeps in it and whomever they let read it.
+	Lent func(uid int) bool
+	// Apart, where it is set, says a folder is the keeper's own or a person's
+	// disk, by its place: no walk opens it, nor a mount that it is or that is
+	// under it, but for a shared folder.
+	Apart func(path string) bool
 }
 
 // RootsOf returns the writable mount points of every filesystem that is
