@@ -86,8 +86,11 @@ class FakeStage implements Staging {
     this.did.push(["drop", scene]);
     this.live.delete(scene);
   }
-  frame(shown: readonly Region[]): Map<string, never[]> {
+  /** Scenes something in which cannot be drawn. */
+  readonly spoiled = new Set<string>();
+  frame(shown: readonly Region[], _seconds: number, fails: (scene: string) => void): Map<string, never[]> {
     this.did.push(["frame", shown.map(({ scene, rect }) => [scene, rect.w, rect.h])]);
+    for (const { scene } of shown) if (this.spoiled.has(scene)) fails(scene);
     return new Map();
   }
   cast(): never {
@@ -2289,6 +2292,43 @@ test("a scene that cannot be put together is a labeled refusal, and holds nothin
   opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
   await settle(8);
   assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total, opened.drawing.count("model let go")], [["This scene is not drawn: it could not be put together."], 0, 1]);
+});
+
+test("a scene that fails as it is drawn says so and holds nothing, the others are drawn on, and it is drawn again once it is another", async () => {
+  const hall = view("hall", { scene: { ground: "grid" } }, at(700, 40, 280, 400));
+  const { home, made, node, frame, drawing } = await canvas([...yard(), hall], { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const says = () => [words(node("yard"), "cv-scene-note")[0], words(node("hall"), "cv-scene-note")[0]];
+  const drawn = () => {
+    for (const [scene, x, width] of [["yard", 40, 640], ["hall", 700, 280]] as const) (node(scene).classed("cv-content")[0] as Page).rect = { x, y: 40, width, height: 400 };
+    frame();
+    return (drawing.did.findLast(([what]) => what === "frame")?.[1] as [string][]).map(([scene]) => scene);
+  };
+  const FAILED = "This scene is not drawn: something in it could not be drawn.";
+  drawing.plays.add("hall");
+  home.says("canvas.changes", batch(5, [{ ...hall, changed: 5 }]));
+  await settle(8);
+  drawing.spoiled.add("yard");
+  assert.deepEqual([drawn(), says(), made.viewports.ledger.of("yard")], [["yard", "hall"], [FAILED, ""], 0]);
+  // What plays in the other plays on, and the one that failed is not tried again as it is.
+  assert.deepEqual([drawn(), drawn(), says()], [["hall"], ["hall"], [FAILED, ""]]);
+  drawing.spoiled.clear();
+  home.says("canvas.changes", batch(6, yard().map((node) => ({ ...node, changed: 6 }))));
+  await settle(8);
+  assert.deepEqual([drawn().sort(), says()], [["hall", "yard"], ["", ""]]);
+  // It fails while what it is to be next is being made: that is made all the same.
+  const file = later<void>();
+  drawing.waits = file.promise;
+  const other = fixtureDigest(5);
+  home.files.set(other, { media: "glb", size: plate().byteLength, bytes: plate() });
+  home.says("canvas.changes", batch(7, [view("bracket", { model: { asset: "bracket_r5" } }, { inside: "yard", name: "Bracket", changed: 7 })], [], [model({ asset: "bracket_r5", blob: other })]));
+  await settle(8);
+  drawing.spoiled.add("yard");
+  assert.deepEqual([drawn().sort(), says()], [["hall", "yard"], [FAILED, ""]]);
+  drawing.spoiled.clear();
+  file.resolve();
+  await settle(12);
+  assert.deepEqual([drawn().sort(), says()], [["hall", "yard"], ["", ""]]);
 });
 
 test("what a scene draws without stays said for as long as it does, and an avatar is said to stand at rest only where nothing plays it", async () => {

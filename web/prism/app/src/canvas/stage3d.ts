@@ -103,8 +103,8 @@ export class Stage {
     this.#camera.updateMatrixWorld(true);
   }
 
-  /** Draws each scene that is on the screen into its own region, `seconds` on. Answers where each scene's words stand. */
-  frame(shown: readonly Region[], seconds: number): Map<NodeId, (Point | undefined)[]> {
+  /** Draws each scene that is on the screen into its own region, `seconds` on. Answers where each scene's words stand, and tells `fails` of each that could not be drawn. */
+  frame(shown: readonly Region[], seconds: number, fails: (scene: NodeId) => void): Map<NodeId, (Point | undefined)[]> {
     const renderer = this.#renderer;
     const placed = new Map<NodeId, (Point | undefined)[]>();
     renderer.setScissorTest(false);
@@ -115,23 +115,29 @@ export class Stage {
       const built = this.#scenes.get(region.scene);
       const { rect } = region;
       if (!built || rect.w < 1 || rect.h < 1) continue;
-      for (const mixer of built.mixers) mixer.update(seconds);
-      for (const avatar of built.avatars) avatar.update(seconds);
-      this.#aim(region);
-      renderer.setViewport(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
-      renderer.setScissor(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
-      renderer.setClearColor(built.sky, 1);
-      renderer.clear();
-      renderer.render(built.scene, this.#camera);
-      // Notes on one part stand at one place, worked out once a frame.
-      const stands = new Map([...new Set(built.labels.map(({ at }) => at))].map((at) => [at, at()]));
-      placed.set(
-        region.scene,
-        built.labels.map(({ at }) => {
-          const seen = (stands.get(at) as Vector3).clone().project(this.#camera);
-          return seen.z < -1 || seen.z > 1 ? undefined : { x: ((seen.x + 1) / 2) * rect.w, y: ((1 - seen.y) / 2) * rect.h };
-        }),
-      );
+      try {
+        for (const mixer of built.mixers) mixer.update(seconds);
+        for (const avatar of built.avatars) avatar.update(seconds);
+        this.#aim(region);
+        renderer.setViewport(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
+        renderer.setScissor(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
+        renderer.setClearColor(built.sky, 1);
+        renderer.clear();
+        renderer.render(built.scene, this.#camera);
+        // Notes on one part stand at one place, worked out once a frame.
+        const stands = new Map([...new Set(built.labels.map(({ at }) => at))].map((at) => [at, at()]));
+        placed.set(
+          region.scene,
+          built.labels.map(({ at }) => {
+            const seen = (stands.get(at) as Vector3).clone().project(this.#camera);
+            return seen.z < -1 || seen.z > 1 ? undefined : { x: ((seen.x + 1) / 2) * rect.w, y: ((1 - seen.y) / 2) * rect.h };
+          }),
+        );
+      } catch {
+        // It may have stopped within a pass of its own: the next scene is drawn on the surface again.
+        renderer.setRenderTarget(null);
+        fails(region.scene);
+      }
     }
     return placed;
   }

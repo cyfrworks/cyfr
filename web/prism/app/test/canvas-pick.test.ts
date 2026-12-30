@@ -518,6 +518,23 @@ test("what is made of a file for drawing is exactly what its header was charged 
   assert.deepEqual([morphed.made, morphed.charged], [2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 12, 2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 12]);
 });
 
+test("a part whose morph turns only its normals is drawn and pressed where it stands, and what its morph is laid out by is charged for", async () => {
+  const turned = plate((file) => {
+    const [mesh] = file.json.meshes;
+    mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), "VEC3");
+    mesh.primitives[0].targets = [{ NORMAL: file.list(new Float32Array([0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0]), "VEC3") }];
+    mesh.weights = [1];
+  });
+  const { made, charged, counted, geometries } = await ready(turned);
+  // three.js draws a morph by its places, and throws where it has none: it is given one for every point, and none of them moves it.
+  assert.deepEqual(geometries.map(({ morphAttributes: { position } }) => position?.map(({ array }) => [...array])), [[Array(12).fill(0)]]);
+  // Its home counts the direction of each point, and a screen a place beside each.
+  const held = 2 * 4 * 12 + 6 * 2;
+  assert.deepEqual([made, charged, counted], [held + 2 * 4 * 12, held + 2 * 4 * 12, held + 4 * 12]);
+  const { built, pick } = await scene([bracket()], turned);
+  assert.deepEqual([drawnAt(built, 2), drawnAt(built, 22), pick([2.75, 0.25, 5])?.pick.world, pick([4.75, 0.25, 5])], [[true], [false], { x: 2_750_000, y: 250_000, z: 0 }, undefined]);
+});
+
 test("two parts that name the same lists of a file are drawn from one buffer of each", async () => {
   const { made, charged, geometries } = await ready(plate((file) => {
     const [mesh] = file.json.meshes;

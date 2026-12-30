@@ -55,7 +55,7 @@ import {
 } from "three";
 
 import { own } from "./checked.ts";
-import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, OF_SHAPES, type Picture, elements, isSrgb, pictureOf, samplerOf } from "./glb.ts";
+import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements, isSrgb, laidBy, pictureOf, samplerOf } from "./glb.ts";
 import { MorphedPart, type Patch, type Reach, SkinnedPart, morphed, patchesOf, strokesOf } from "./shaped3d.ts";
 
 /** A texture as a graphics card holds it: a level at a time from the largest, each in the blocks of one compressed format or in plain pixels. */
@@ -286,10 +286,9 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
       const order = primitive.indices === undefined ? undefined : elements(file, primitive.indices).array;
       made.setIndex(counted(new BufferAttribute(triangles(mode, order?.length ?? points, points, (nth) => (order ? (order[nth] as number) : nth)), 1)));
     } else if (primitive.indices !== undefined) made.setIndex(buffer(primitive.indices));
-    // The shapes it morphs to are this primitive's own, whichever share an accessor: each a place for every point, and nothing where a shape says nothing.
+    // The shapes it morphs to are this primitive's own, whichever share an accessor: each a place for every point, and zeros where a shape says nothing.
     const targets = primitive.targets ?? [];
-    for (const from of OF_SHAPES) {
-      if (!targets.some((target) => target[from] !== undefined)) continue;
+    for (const from of laidBy(targets)) {
       made.morphAttributes[from === "POSITION" ? "position" : "normal"] = targets.map((target) => {
         const index = target[from];
         return counted(new BufferAttribute(index === undefined ? new Float32Array(points * 3) : (elements(file, index).array as Float32Array), 3));

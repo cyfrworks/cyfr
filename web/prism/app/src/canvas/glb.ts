@@ -644,8 +644,11 @@ export function picture(bytes: Uint8Array, budget: PreflightBudget, block: Block
 }
 
 /** What of a shape a screen draws by, and what one point of either takes. */
-export const OF_SHAPES = ["POSITION", "NORMAL"] as const;
+const OF_SHAPES = ["POSITION", "NORMAL"] as const;
 const SHAPE_BYTES = 12;
+
+/** What the shapes a primitive morphs to are laid out by on a screen: what they look along where one says that, and where they go where one says either, for a graphics card draws no shape without places. */
+export const laidBy = (targets: NonNullable<GltfPrimitive["targets"]>) => OF_SHAPES.filter((name) => targets.some((target) => target[name] !== undefined || (name === "POSITION" && target.NORMAL !== undefined)));
 
 /**
  * What the geometry of a file takes in memory, counted as its home counts
@@ -683,8 +686,9 @@ export function geometryBytes(glb: Glb): number {
  * its header as `buildModel` makes it: one buffer for each accessor a part
  * is drawn by, whichever parts name it; the triangles of a strip or a fan
  * written out, three points each, in place of the order the file has; and
- * the shapes each primitive morphs to. A home counts neither what a strip
- * is written out to nor leaves out what nothing is drawn by, so this is
+ * the shapes each primitive morphs to, with places of zeros where they turn
+ * its normals alone. A home counts neither what a strip is written out to
+ * nor such places, nor leaves out what nothing is drawn by, so this is
  * another figure than `geometryBytes`, and the one a ledger is charged.
  */
 export function uploadBytes(glb: Glb): number {
@@ -698,8 +702,7 @@ export function uploadBytes(glb: Glb): number {
     if (mode === 5 || mode === 6) made.push(times(trianglesOf(glb, primitive), 3, points > 65_535 ? 4 : 2));
     else if (primitive.indices !== undefined) buffers.add(primitive.indices);
     const targets = list(primitive.targets);
-    const moved = OF_SHAPES.filter((name) => targets.some((target) => target[name] !== undefined)).length;
-    made.push(times(moved, SHAPE_BYTES, targets.length, points));
+    made.push(times(laidBy(targets).length, SHAPE_BYTES, targets.length, points));
   }
   // A buffer is made of an accessor's numbers one beside the other, without what fills a matrix's columns up.
   const packed = (index: number) => {
