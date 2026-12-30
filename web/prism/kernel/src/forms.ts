@@ -112,12 +112,20 @@ interface Shareable {
   thread: readonly Choice[];
 }
 
+/** What an invitation made at an address of this computer's own is told. */
+const LOCAL = "This address opens on this computer alone. Make the invitation at an address the other person can reach.";
+/** Whom an invitation's link lets in, said wherever one is made or shown. */
+const ONE = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
+/** Whether `host` is an address that only this computer answers at: `localhost` and every name under it, and the loopback addresses. */
+const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
 /** What the forms have of the page they are in. */
 export interface Host {
   /** Takes the application down, so that nothing of it is there while a secret is typed. */
   alone(): void;
   /** A form is shown, now: who is signed in is read anew for it. */
   shown(): void;
+  /** Writes text to the clipboard, within the press that asked for it. */
+  copy(text: string): Promise<void>;
 }
 
 export class Forms {
@@ -451,12 +459,12 @@ export class Forms {
       if (!URL.canParse(url) || new URL(url).protocol !== "https:") return this.done(asked, { refusal: unreadable() });
       return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, undefined, ["Continue", () => this.#confirmations.visit(url)]);
     }
+    if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at);
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
-      "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
     const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
     const [title, what] = said[asked?.op ?? ""] ?? [signed, BECAME[became ?? ""]];
@@ -477,12 +485,25 @@ export class Forms {
     if (title && what) void this.ask(title, String(what), posts);
   }
 
+  /** Shows an invitation's link, once: with what limits it, and a key that copies it. */
+  #invited(code: string, until: unknown): void {
+    const link = `${location.origin}/invite#${code}`;
+    const day = Number.isSafeInteger(until) ? ` It works until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "";
+    // What was copied is said of the link it was pressed for: another page that is open by then is told nothing of it.
+    const copies = () => {
+      const form = this.#open?.form;
+      const says = (said: string) => void (form !== undefined && this.#open?.form === form && (this.status.textContent = said));
+      void this.#host.copy(link).then(() => says("Copied."), () => says("This browser did not let that be copied. Select the link and copy it."));
+    };
+    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...(isOwn(new URL(location.origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : [])], undefined, undefined, ["Copy", copies]);
+  }
+
   /** Asks who an invitation is for, and says its link once. */
   async invite(): Promise<void> {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
     const send = async () => (invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() }));
-    const { state } = await this.ask("Invite someone", "Whoever opens the link first joins this CYFR.", [field("Who it is for", label)], send);
+    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label)], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 

@@ -55,6 +55,11 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** What each link's page says it does, under what its button is called. */
+const OPENS = {
+  setup: ["Set up this CYFR", "Whoever signs in with this link becomes an administrator of this CYFR."],
+  invite: ["Join this CYFR", "This link lets one person into this CYFR: whoever signs in with it first."],
+} as const;
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
 /** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
@@ -114,7 +119,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signOut = el("button", { type: "button" }, "Sign out");
   const security = el("button", { type: "button" }, "Security");
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
-  const stage = el("main");
+  /** What a link's page says of itself while nobody is signed in, with the way on: the same as the button in the bar. */
+  const outside = el("section", { class: "outside" });
+  const on = el("button", { type: "button", class: "approve" });
+  const stage = el("main", {}, outside);
 
   let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } | undefined;
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
@@ -213,7 +221,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // The line is as high as its window is narrow.
   globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()) });
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text) });
   const bar = new Bar(guard, () => layer.open || forms.dialog.open);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -248,6 +256,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function stand(said?: string): SystemLayer {
     status.textContent = said ?? (browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.");
     signIn.hidden = browser.pages === "";
+    // A link's page says in the middle of it what the link does, and has the way on there too.
+    const opens = signIn.hidden || door.kind === "sign_in" ? undefined : OPENS[door.kind];
+    outside.replaceChildren(...(opens ? [el("h2", {}, opens[0]), el("p", {}, opens[1]), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []));
+    on.textContent = signIn.textContent;
     return layer;
   }
 
@@ -303,6 +315,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   function ready(told: Ready): void {
     signIn.hidden = true;
+    outside.replaceChildren();
     signedIn.hidden = false;
     // Whoever is in needs no link.
     if (waiting) confirmations.returned();
@@ -458,21 +471,24 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function later(after: number): string {
     if (after === 0) return STILL_BUSY;
     const said = `That was too often. Try again in ${after} second${after === 1 ? "" : "s"}.`;
-    signIn.disabled = true;
+    // Both ways on wait together: the one in the bar, and the one in the middle of a link's page.
+    signIn.disabled = on.disabled = true;
     browser.clock.after(after * 1_000, () => {
-      signIn.disabled = false;
+      signIn.disabled = on.disabled = false;
       if (status.textContent === said) status.textContent = "";
     });
     return said;
   }
   // Each door is asked for what to sign, and later handed what was signed.
-  signIn.addEventListener("click", async () => {
+  /** Asks the door there is for what the account's pages sign, and leaves for them with it. */
+  const enter = async () => {
     const answer = await post(DOORS[door.kind], {});
     const challenge = answer?.ok ? answer.said : undefined;
     if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
     else if (answer?.after !== undefined) status.textContent = later(answer.after);
     else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : UNREACHED;
-  });
+  };
+  for (const button of [signIn, on]) button.addEventListener("click", enter);
 
   security.addEventListener("click", () => {
     const began = session;

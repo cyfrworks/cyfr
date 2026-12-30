@@ -83,7 +83,7 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
   });
   const [header, stage, form, system] = document.body.elements as [FakeElement, FakeElement, FakeElement, FakeElement];
   const [, status, signIn, own] = header.elements as [FakeElement, FakeElement, FakeElement, FakeElement];
-  const frames = () => stage.elements.map((frame) => [frame.tagName, frame.getAttribute("src")]);
+  const frames = () => stage.elements.filter(({ tagName }) => tagName === "iframe").map((frame) => [frame.tagName, frame.getAttribute("src")]);
   /** The socket's number for the stream `stream` on the newest socket. */
   const reading = (stream: string) => home.sent.findLast((frame) => frame.t === "sub" && frame.stream === stream)?.id as number;
   /** Ends the session, and with it every port the kernel holds. */
@@ -210,6 +210,42 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.home.greet("app1", "act_1", OTHER);
   assert.equal(kernel.system.elements[0]?.textContent, "https://home.example Reading who is signed in…");
   kernel.end();
+});
+
+test("a link's page says in the middle of it what the link does and where its person signs in, with the way on there too", async () => {
+  const does = { "/setup": "Whoever signs in with this link becomes an administrator of this CYFR.", "/invite": "This link lets one person into this CYFR: whoever signs in with it first." };
+  for (const { page, door, word, says } of links) {
+    const kernel = await document_({ page, fragment: word });
+    const [outside] = kernel.stage.elements as [FakeElement];
+    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["h2", says], ["p", does[page as keyof typeof does]], ["p", "You sign in with your account at accounts.example and come back here."], ["button", says]], page);
+    // Its button is the one in the bar: it asks the link's door, and leaves for the account's pages.
+    (outside.elements.at(-1) as FakeElement).click();
+    await settle();
+    assert.deepEqual([kernel.posts, kernel.left.length], [[[door, "{}", {}]], 1], page);
+    kernel.end();
+  }
+  // Where the door says to wait, both ways on wait together, and neither asks it again meanwhile.
+  for (const { page, door, word } of links) {
+    const kernel = await document_({ page, fragment: word, often: 37 });
+    const [outside] = kernel.stage.elements as [FakeElement];
+    const on = outside.elements.at(-1) as FakeElement;
+    on.click();
+    await settle();
+    assert.deepEqual([kernel.status.textContent, on.disabled, kernel.signIn.disabled, kernel.posts.length], ["That was too often. Try again in 37 seconds.", true, true, 1], page);
+    on.click();
+    kernel.signIn.click();
+    await settle();
+    assert.equal(kernel.posts.length, 1, page);
+    kernel.clock.advance(37_000);
+    assert.deepEqual([on.disabled, kernel.signIn.disabled, kernel.status.textContent, kernel.posts[0]?.[0]], [false, false, "", door], page);
+    kernel.end();
+  }
+  // A page no link opened says nothing there.
+  const plain = await document_();
+  const [outside] = plain.stage.elements as [FakeElement];
+  nobody(plain);
+  assert.deepEqual(outside.elements, []);
+  plain.end();
 });
 
 test("a session's kernel reads its cards and mounts the application the home names", async () => {
@@ -885,7 +921,7 @@ test("what another service answers is handed to the home once, and is in no addr
     assert.equal(back.address(), "/", asked.why);
     if (asked.link) {
       // The app asked. The page offers the one way back to it, and asks the home nothing.
-      const [link, ...more] = back.stage.elements;
+      const [link, ...more] = back.stage.elements.filter(({ textContent }) => textContent !== "");
       assert.deepEqual([link?.tagName, link?.getAttribute("href"), link?.textContent, more], ["a", asked.link, "Return to the CYFR app", []], asked.why);
       assert.ok(asked.link.startsWith(`${scheme}:${path}?`));
       assert.deepEqual([back.posts, back.home.sockets, back.signIn.hidden, back.own.hidden], [[], [], true, true], asked.why);

@@ -64,8 +64,8 @@ test("nothing of the kernel's is pressed past its guard, but what signs in, sign
   assert.deepEqual(clicked, [
     // The guard's own hearing of a press.
     ["cards.ts", "control"],
-    // Leaves for the account's pages: nobody is signed in.
-    ["shell.ts", "signIn"],
+    // Leaves for the account's pages, from the bar and from the middle of a link's page: nobody is signed in.
+    ["shell.ts", "button"],
     // Opens the kernel's own page, which changes nothing by being opened.
     ["shell.ts", "security"],
     // Ends the session.
