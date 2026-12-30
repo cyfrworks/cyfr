@@ -23,6 +23,10 @@ export const CHATS: Record<string, [name: string, beside?: [arg: string, label: 
   whatsapp: ["WhatsApp", ["signed_with", "Signed with", "signing"]],
 };
 
+/** A chat app this CYFR has no bridge to, as `channel.list` calls it: its person's own script or app, which calls with a token. */
+const OWN = "external";
+const NO_BOT = "Add your bot's token as a credential first.";
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
@@ -101,27 +105,36 @@ export class Forms {
     );
   }
 
-  /** Asks which chat to pair with which bot, of those whose token its person stored. */
+  /** Asks which chat to pair with which bot, of those whose token its person stored, or what to call a script or an app of theirs that needs none. */
   async pair(called?: AbortSignal): Promise<Filled> {
     const before = this.#open;
     const entries = await this.#confirmations.list("vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (!entries || called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
-    const [platform, bot, also] = [choice(Object.entries(CHATS).map(([app, [name]]) => [app, name])), live("chat"), el("div")];
+    const platform = choice([...Object.entries(CHATS).map(([app, [name]]): [string, string] => [app, name]), [OWN, "A script or app of your own"]]);
+    const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
     /** The other credential the chosen app needs, as `channel.pair` takes it. */
     let beside = (): Record<string, string> => ({});
-    platform.addEventListener("change", () => {
+    const chosen = () => {
       const [, [arg, label, kind] = []] = CHATS[platform.value] ?? [];
       const held = kind && live(kind);
       beside = () => (arg && held?.value ? { [arg]: held.value } : {});
-      also.replaceChildren(...(label && held ? [field(label, held)] : []));
-    });
+      if (platform.value === OWN) needs.replaceChildren(field("Name", name));
+      else if (!bot.value) needs.replaceChildren(el("p", {}, NO_BOT));
+      else needs.replaceChildren(field("Bot", bot), ...(label && held ? [field(label, held)] : []));
+    };
+    platform.addEventListener("change", chosen);
+    chosen();
     return this.ask(
       "Pair a chat",
-      bot.value ? "Whoever sends the code to your bot can talk to your Aqua as you." : "Add your bot's token as a credential first.",
-      bot.value ? [field("Chat app", platform), field("Bot", bot), also] : [],
-      () => this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() }),
+      "Whoever sends the code to your bot, or holds the token of your script, can talk to your Aqua as you.",
+      [field("Chat app", platform), needs],
+      async () => {
+        if (platform.value === OWN) return this.#confirmations.call("channel.create", { label: name.value.trim() });
+        if (!bot.value) return { refusal: refused("setup_required", "bot_required", NO_BOT) };
+        return this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
+      },
       called,
     );
   }
@@ -135,7 +148,7 @@ export class Forms {
   done(asked: Asked | undefined, outcome: Outcome): void {
     if ("refusal" in outcome) {
       // A pairing whose answer was lost is not asked for twice: its person starts one again.
-      const again = outcome.refusal.class === "uncertain" && asked?.op === "channel.pair";
+      const again = outcome.refusal.class === "uncertain" && (asked?.op === "channel.pair" || asked?.op === "channel.create");
       return void this.ask("That was not done", outcome.refusal.message, [], undefined, undefined, again ? () => void this.pair() : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
@@ -143,17 +156,23 @@ export class Forms {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", asked?.args.subject],
       "channel.pair": ["Send this code to your bot", given.code],
+      "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
     const [title, what] = said[asked?.op ?? ""] ?? [];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
-    const { channel, verify_token: word } = given;
+    const { channel, verify_token: word, token } = given;
     const posts = word
       ? [
           el("p", {}, "First give the chat app these two. They are shown once."),
           el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
         ]
-      : [];
+      : token
+        ? [
+            el("p", {}, "It talks to your Aqua by posting to this address, with the token as its bearer token. It reaches nothing else here."),
+            el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/api/v2/call/message.send`), el("dt", {}, "Body"), el("dd", {}, '{"body": "Hello"}')),
+          ]
+        : [];
     if (title && what) void this.ask(title, String(what), posts);
   }
 

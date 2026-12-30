@@ -159,6 +159,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
     ["slack", "Slack"],
     ["discord", "Discord"],
     ["whatsapp", "WhatsApp"],
+    ["external", "A script or app of your own"],
     [put.args.entry, "OpenAI"],
   ]);
   dialog.querySelectorAll("form")[0]?.dispatch("submit");
@@ -214,6 +215,38 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   assert.deepEqual(dialog.children, []);
 });
 
+test("a script of its person's own is given a token, with no bot, and the token is shown once with where it goes", async () => {
+  fakeDocument();
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const dialog = forms.dialog as unknown as FakeElement;
+  void forms.pair();
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
+  await settle();
+  const app = dialog.querySelectorAll("select")[0] as FakeElement;
+  app.value = "external";
+  app.dispatch("change");
+  assert.deepEqual(dialog.querySelectorAll("label").map((label) => label.querySelectorAll("span")[0]?.textContent), ["Chat app", "Name"]);
+  (dialog.querySelectorAll("input")[0] as FakeElement).value = " Backup script ";
+  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  await settle();
+  const { op, args } = home.sent.at(-1) as Json;
+  assert.deepEqual([op, args], ["channel.create", { label: "Backup script" }]);
+
+  const token = "t".repeat(43);
+  forms.done({ op, args, idem: "k" }, { ok: { created: { channel: "std_1", token } } });
+  assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((said) => said.textContent), ["Give this token to Backup script. It is shown once", token]);
+  assert.deepEqual(dialog.querySelectorAll("dd").map((said) => said.textContent), ["https://home.example/api/v2/call/message.send", '{"body": "Hello"}']);
+  forms.end();
+  assert.deepEqual(dialog.children, []);
+
+  // One whose answer was lost is not sent again: its person may start another.
+  forms.done({ op, args, idem: "k" }, { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } });
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
+});
+
 test("a refusal is said in the form, and a pairing's code is shown by the kernel alone", async () => {
   fakeDocument();
   const { sync, home } = wired();
@@ -230,11 +263,15 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.equal(dialog.open, true);
   assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "Your CYFR cannot keep secrets right now.");
 
-  // With no bot stored there is nothing to pair, and nothing to submit.
+  // With no bot stored there is no chat to pair: it says what is missing, and asks the home for nothing.
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
   assert.deepEqual(await filled, { state: "closed" });
-  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Cancel"]);
+  const before = home.sent.length;
+  assert.deepEqual(dialog.querySelectorAll("label").map((label) => label.querySelectorAll("span")[0]?.textContent), ["Chat app"]);
+  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  await settle();
+  assert.deepEqual([home.sent.length, dialog.open, dialog.querySelectorAll("p").at(-1)?.textContent], [before, true, "Add your bot's token as a credential first."]);
 
   forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: 1 } } });
   assert.deepEqual(dialog.querySelectorAll("p")[0]?.children, ["PAIR-4729"]);

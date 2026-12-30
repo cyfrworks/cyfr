@@ -129,6 +129,13 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A chat can say no to a card. It can say yes once only where you allowed that, and never always.
 
+**A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script that holds it can talk to your Aqua as you, and reaches nothing else. End it in **Settings → Chats**.
+
+```bash
+curl https://your-cyfr.example/api/v2/call/message.send \
+  --header "Authorization: Bearer $TOKEN" --json '{"body": "Hello"}'
+```
+
 ### Programs
 
 A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. Add one under **Automation → Programs**, with a name, the command, and one of four uses:
