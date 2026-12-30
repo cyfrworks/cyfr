@@ -478,7 +478,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "message.send": {
         const message = id("msg");
-        const of = args.thread ?? thread;
+        // What is asked of one's Aqua alone, beside a shared thread, is said in today's.
+        const of = args.aside ? thread : (args.thread ?? thread);
         if (args.attachments) attached.set(message, args.attachments);
         const attachments = args.attachments?.map(({ name, media_type, base64 }: Json) => ({ name, media_type, size: Buffer.from(base64, "base64").length }));
         const seq = say({ message: { at: Date.now(), author: { person: ME }, body: args.body, id: message, ...(attachments ? { attachments } : {}) } }, of);

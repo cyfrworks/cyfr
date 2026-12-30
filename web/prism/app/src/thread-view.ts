@@ -8,6 +8,7 @@
 // nothing. What a person picks out on the canvas goes with their next words.
 
 import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
+import { type Asked, type Beside, beside } from "./beside.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
@@ -364,7 +365,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const who = answered();
     const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
-    const elsewhere = desk.last && "message" in desk.last && desk.last.elsewhere && "Said to your Aqua alone, in today's thread. It answers there.";
     // The list was read before the one it is with was retired, or brought back.
     const { turn: last } = state;
     if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (is.listed.retired === true)) {
@@ -372,7 +372,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       kept.stale?.();
     }
     const instead = isKnown() && is.listed?.retired === true && `${is.listed.member} is retired: your Aqua answers what you say here.`;
-    const notice = [elsewhere, instead, does].filter(Boolean).join(" ");
+    const notice = [instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
@@ -382,6 +382,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     turn.setAttribute("data-standing", waiting ? "waiting" : "");
     flask.toggleAttribute("hidden", !thread.working || waiting);
     composes();
+    showsBeside();
     stop.hidden = !thread.working;
     tellNews();
     // The newest line stays visible when the turn notice takes up room.
@@ -395,12 +396,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   const drawItem = (item: Item): Shown => ("said" in item ? { item, ...drawSaid(item.said, item.member) } : { item, ...drawCard(item.card, item.member) });
 
-  function drawSaid(message: Said, member?: string): Omit<Shown, "item"> {
+  /** One thing said, in this thread or `of` another whose words stand beside it. */
+  function drawSaid(message: Said, member?: string, of = known): Omit<Shown, "item"> {
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
-    const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
+    const by = isShared(of) && !mine ? el("span", { class: "by" }) : undefined;
     const here = sentHere.get(id) ?? [];
-    const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
+    const with_ = attachments.map((file, nth) => drawFile(file, of as string, id, nth, here[nth]?.base64));
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
     const line = el("li", { class: cls }, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
@@ -416,14 +418,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
-  function drawFile(file: Attached, message: string, index: number, bytesHere?: string): HTMLElement {
+  function drawFile(file: Attached, of: string, message: string, index: number, bytesHere?: string): HTMLElement {
     const { name, media_type, size } = file;
     const element = el("figure", {});
-    const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
+    const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: of, message, index }), "That file could not be saved."));
     const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save);
     const show = button("Show", async () => {
       show.disabled = true;
-      const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file could not be read.");
+      const read = await asked(() => attachment(kernel, { thread: of, message, index }, () => over), "That file could not be read.");
       show.disabled = false;
       if (read) shows(read);
     });
@@ -436,6 +438,25 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (bytesHere !== undefined && isPicture(media_type)) shows(fromBase64(bytesHere));
     else label.append(show);
     return element;
+  }
+
+  /** What was asked beside this thread, as it is shown now. */
+  let asking: (Beside & { of: Asked }) | undefined;
+  const besides = el("div", { class: "besides" });
+  function showsBeside(): void {
+    if (asking?.of === desk.asked) return;
+    asking?.end?.();
+    asking = undefined;
+    if (desk.asked) {
+      const draws = (item: Item, of: string) => {
+        if ("card" in item) return el("li", { class: "card" }, `A card: ${item.card.title}`);
+        const { element, dates } = drawSaid(item.said, item.member, of);
+        dates?.(false);
+        return element;
+      };
+      asking = { ...beside(ground, desk.asked, live, draws, leads, () => desk.unasks()), of: desk.asked };
+    }
+    besides.replaceChildren(...(asking ? [asking.element] : []));
   }
 
   /** What `does` comes to, or nothing where it was refused, which is said. */
@@ -552,6 +573,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   talk.append(
     el("div", { class: "message-log" }, said, blank, history),
+    besides,
     turn,
     trouble,
     el("div", { class: "composer" },
@@ -595,6 +617,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.reach(live, restarted);
       cards?.reach(live, restarted);
       thread.reach(live, restarted);
+      asking?.reach(live, restarted);
       showHistory(thread.state);
     },
     end() {
@@ -603,6 +626,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       removeEventListener("resize", looked);
       tools?.reach(false, false);
       thread.end();
+      asking?.end?.();
       cards?.end();
       pictures.end();
       canvas?.end?.();

@@ -792,8 +792,59 @@ test("a thread that is opened again before a message was answered shows that it 
     await at.turns();
     assert.deepEqual([stands(), unsent()], [goes ? ["", false] : ["cannot send", true], []]);
     assert.equal(at.body.classed("talk")[0]?.textContent.includes("No message.send."), !goes);
-    assert.equal(at.body.classed("turn")[0]?.textContent.startsWith("Said to your Aqua alone"), goes);
+    // Where it went is shown beside the thread it was asked in.
+    assert.equal(at.body.classed("beside").length, goes ? 1 : 0);
   }
+});
+
+test("what is asked of one's Aqua alone is answered beside the thread it was asked in, for its person alone, until they close it", async () => {
+  const at = await opened(1200, { ...inGarden(), "message.send": ({ aside, body }: Json) => ({ sent: { message: `m-${body}`, seq: aside ? 7 : 3, thread: aside ? THREAD : SHARED } }), "thread.stop": { stopped: { turn: "t1" } } });
+  const { type, aside, open } = composer(at);
+  const panel = () => at.body.classed("beside")[0] as Page | undefined;
+  const lines = () => (panel()?.classed("said")[0] as Page).children.map((line) => [(line as Page).getAttribute("data-by"), (line as Page).textContent]);
+  const own = () => at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === THREAD)?.id;
+  const says = (seq: number, data: Json) => at.says({ t: "ev", id: own(), seq: String(seq), data });
+  await open("Garden");
+  aside(true);
+  type("what do you make of this?");
+  await at.press("Send");
+  // It is open where its person was, and nothing of it is among what everyone reads.
+  assert.equal(at.heading(), "Garden");
+  assert.doesNotMatch((at.body.classed("message-log")[0] as Page).textContent, /what do you make/);
+  // What stood in today's thread before is not of it.
+  says(6, { message: { id: "m0", body: "Earlier.", at: 1, author: { aqua: ME } } });
+  says(7, { message: { id: "m-1", body: "what do you make of this?", at: 1, author: { person: ME } } });
+  says(8, { turn: { id: "t1", state: "working" } });
+  assert.match(panel()?.textContent ?? "", /Only you see this.*Your Aqua is working…/);
+  await at.press("Stop", panel());
+  assert.deepEqual(at.asked("thread.stop"), [{ thread: THREAD }]);
+  says(9, { message: { id: "m-2", body: "Bob is right.", at: 1, author: { aqua: ME } } });
+  says(10, { turn: { id: "t1", state: "answered" } });
+  assert.deepEqual(lines(), [["You", "what do you make of this?"], ["Your Aqua", "Bob is right."]]);
+  assert.doesNotMatch(panel()?.textContent ?? "", /working/);
+  // It is there as its person comes back, with what was asked since, and why nothing came of that.
+  await open("Move the blog");
+  assert.equal(panel(), undefined);
+  await open("Garden");
+  aside(true);
+  type("and Eve?");
+  await at.press("Send");
+  says(7, { message: { id: "m-1", body: "what do you make of this?", at: 1, author: { person: ME } } });
+  says(11, { message: { id: "m-3", body: "and Eve?", at: 1, author: { person: ME } } });
+  says(12, { turn: { id: "t2", state: "failed", why: "key_missing" } });
+  assert.deepEqual([lines().length, panel()?.button("Add a credential") !== undefined], [2, true]);
+  await at.press("Open it there", panel());
+  assert.equal(at.heading(), "Today");
+  await open("Garden");
+  await at.press("Close", panel());
+  assert.equal(panel(), undefined);
+  await open("Move the blog");
+  await open("Garden");
+  assert.equal(panel(), undefined);
+  // What is said to everyone opens nothing beside it.
+  type("Good morning");
+  await at.press("Send");
+  assert.equal(panel(), undefined);
 });
 
 test("what was written in the thread of one day is that day's, and today's begins with nothing", async (t) => {
