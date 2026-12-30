@@ -988,19 +988,20 @@ impl Drop for Claim {
 async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal> {
     let (this, of) = (core.store().generation(), core.clone());
     let begun = core.store().write(Lane::Normal, move |tx| {
-        let Some(claim) = Claim::of(&of, build) else {
-            return Ok(None);
-        };
         let named = build.to_string();
         let home = tx.home::<CompendiumTables>();
         let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&named))])?;
         let Some(order) = order else {
             return Ok(None);
         };
+        // Nobody runs it any more, also while whoever did still has it claimed.
         if order.lapsed {
             order.lapse(&of, tx)?;
             return Ok(None);
         }
+        let Some(claim) = Claim::of(&of, build) else {
+            return Ok(None);
+        };
         let grant = match order.enter(&of, tx) {
             Ok(grant) => grant,
             Err(why) if passes(&why) => return Err(why),
@@ -1230,9 +1231,21 @@ async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal>
 
 #[cfg(test)]
 mod tests {
+    use prima::Operation;
     use prima::testkit::vectors;
+    use sanctum::testing::{self, Inline, LiveGate, NoQuota, Parts, people, person};
+    use sanctum::{Caller, RawCall, Sanctum};
+    use serde::Serialize;
 
     use super::*;
+    use crate::Compendium;
+    use crate::ops::source::Content as Written;
+    use crate::ops::{
+        BuildCompileAnswer, BuildCompileArgs, BuildHandlers, EntryHandlers, EntryInspect,
+        SourceHandlers, SourceWrite, SourceWriteArgs,
+    };
+    use crate::ports::{Facts, Fences};
+    use crate::testkit::FakeBuilds;
 
     fn entry(text: &str) -> EntryRef {
         EntryRef::parse(text).unwrap()
@@ -1241,6 +1254,81 @@ mod tests {
     fn tree(files: &[(&str, &str)]) -> Files {
         let file = |(path, text): &(&str, &str)| ((*path).to_owned(), text.as_bytes().to_vec());
         files.iter().map(file).collect()
+    }
+
+    async fn admits<O: Operation<Args: Serialize>>(
+        sanctum: &Sanctum,
+        me: &Caller,
+        args: O::Args,
+    ) -> Admitted<O> {
+        let raw = RawCall::of(&args).unwrap();
+        sanctum.gate().admit(me, raw).await.unwrap()
+    }
+
+    /// Whoever is let in again hears what became of a build that lapsed as it
+    /// ended, though the work that ended it has not let go of it yet: nothing
+    /// else has it looked at then.
+    #[tokio::test]
+    async fn a_build_that_lapsed_ends_while_it_is_still_claimed() {
+        const MADE: &str = r#"{"name":"made","publisher":"local","version":"1.0.0"}"#;
+        let tasks = Arc::new(Inline::default());
+        let parts = Parts {
+            catalog: crate::ops::declare(Parts::default().catalog),
+            entries: Arc::new(Facts),
+            fences: Arc::new(Fences),
+            tasks: tasks.clone(),
+            ..Parts::default()
+        };
+        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[crate::DOMAIN])));
+        let builds = Arc::new(FakeBuilds::default());
+        let home = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+        let whose = people().seated[0];
+        let me = person(whose);
+        testing::known(&sanctum, &[&me]).await;
+        let write = SourceWriteArgs {
+            at: 0,
+            content: Some(Written::Text(MADE.to_owned())),
+            entry: entry("r:local.made"),
+            path: MANIFEST.to_owned(),
+            remove: None,
+        };
+        let write = admits::<SourceWrite>(&sanctum, &me, write).await;
+        SourceHandlers::write(&home, write).await.unwrap();
+        let order = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let order = admits::<BuildCompile>(&sanctum, &me, order).await;
+        let BuildCompileAnswer::Build(ordered) =
+            BuildHandlers::compile(&home, order).await.unwrap()
+        else {
+            panic!("nobody is asked")
+        };
+
+        let core = &home.core;
+        let begun = begin(core, ordered.build).await.unwrap().unwrap();
+        testing::deny(&sanctum, whose).await;
+        let came = Came::Nothing("failed".to_owned(), String::new());
+        end(core, &begun, came).await.unwrap();
+        testing::readmit(&sanctum, whose).await;
+        goes_on(core).await.unwrap();
+        tasks.settle().await;
+
+        let asks = serde_json::from_str(r#"{"entry":"r:local.made"}"#).unwrap();
+        let asks = admits::<EntryInspect>(&sanctum, &me, asks).await;
+        let answer = EntryHandlers::inspect(&home, asks).await.unwrap();
+        let answer = serde_json::to_value(answer).unwrap();
+        let build = &answer["entry"]["build"];
+        assert_eq!(
+            (&build["state"], &build["reason"]),
+            (&"refused".into(), &"abandoned".into())
+        );
+        // It lets go of nothing that is there still.
+        drop(begun);
+        let orders = core
+            .store()
+            .read(|tx| tx.home::<CompendiumTables>().many::<Order>(ORDERS, ()));
+        assert!(orders.await.unwrap().is_empty());
     }
 
     #[test]
