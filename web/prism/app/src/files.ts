@@ -4,6 +4,7 @@
 // A person's own files, under `data/`: what is in a folder, one of them on
 // the screen, and copies offered to someone in a shared thread.
 
+import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { words } from "./catalog.ts";
 import { type View, button, el, sure } from "./dom.ts";
@@ -53,12 +54,14 @@ function folder(ground: Ground, at: string): View {
       }
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;
+      const isLook = path === APPEARANCE_PATH;
       return row(
         name,
-        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at))),
+        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at)), isLook && el("span", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
         button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
-        page.act("file.delete", { path, seen: revision }, again),
+        // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
+        isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
     },
     "This folder is empty.",
@@ -146,6 +149,7 @@ function file(ground: Ground, path: string): View {
     button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
     button("Download", () => page.does(() => kernel.download({ kind: "file", path })), { class: "primary" }),
   );
+  if (path === APPEARANCE_PATH) page.add(el("p", { class: "quiet" }, "This keeps your theme and thread view, as you chose them in Settings. Removed or renamed, it is not found the next time Prism looks, and Prism goes back to CYFR Classic and the Studio view."));
   page.add(shown);
   void read();
   return {
