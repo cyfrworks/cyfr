@@ -146,6 +146,16 @@ pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
 );
+const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_credential_gone"),
+    "The credential chosen for this registry can no longer be used. Choose another for it in Settings.",
+);
+const NOT_FOR_REGISTRY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("registry_credential_unfit"),
+    "Choose a credential you keep for registries, one that may be sent to this address with GET and HEAD.",
+);
 const NO_TOOL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tool_not_found"),
@@ -1567,27 +1577,35 @@ fn named(
             }
             // What its person keeps for the registry goes with it, as it is
             // now: with another one it is asked again.
-            let offer = match registry {
+            let credential = registry.as_ref().and_then(|it| it.credential);
+            // Which one, or that there is none, is said beside the address:
+            // the answers to each are told apart where they are taken back.
+            let offer: Option<Offer> = match credential {
                 None => None,
-                Some(registry) => {
-                    let kept = kept_for_a_registry(rows, found.athanor, registry.credential)?;
+                Some(credential) => {
+                    let kept = kept_for_a_registry(rows, found.athanor, credential)?;
                     Some(Offer {
-                        entry: kept.ok_or(NO_CREDENTIAL)?,
+                        entry: kept.ok_or(REGISTRY_CREDENTIAL_GONE)?,
                         share: None,
                     })
                 }
             };
             // Another credential is another answer's, also one that is kept
-            // for the same registry.
-            let credential = registry.as_ref().map(|it| it.credential);
+            // for the same registry, and so is none.
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
+            // Before what may be long, of which the end is cut off.
+            let with = registry.as_ref().map(|_| match &offer {
+                Some(offer) => format!(" with the credential {}", offer.entry.name),
+                None => " without a credential".to_owned(),
+            });
+            let with = with.unwrap_or_default();
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
             let said = Digest::of(said.as_bytes());
             let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
                 line: format!("operation:{operation}:{said}:{}", entry.unwrap_or_default()),
                 offer,
-                about: vec![format!("{}: {on}{at}", decl.title)],
+                about: vec![format!("{}{with}: {on}{at}", decl.title)],
             }])
         }
     }
@@ -2494,9 +2512,46 @@ pub(crate) fn registry(
     athanor: AthanorId,
     entry: EntryId,
 ) -> Result<Allowed, Refusal> {
-    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NO_CREDENTIAL)?;
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(REGISTRY_CREDENTIAL_GONE)?;
     let line = Digest::of(entry.to_string().as_bytes());
     attaching(core, rows, line, &kept)
+}
+
+/// Fails unless `athanor`'s person keeps `entry` for the registry whose every
+/// request is below `api`: it may go there to read, and along one path at
+/// least that is asked.
+pub(crate) fn is_for_registry(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    api: &str,
+) -> Result<(), Refusal> {
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NOT_FOR_REGISTRY)?;
+    let below = grants::target(api, Method::Get).ok_or(NOT_FOR_REGISTRY)?;
+    // All that is asked is along one of its paths, or some of it is.
+    let mut paths = kept.destination.paths.iter();
+    let meets = kept.destination.covers(&below)
+        || paths.any(|path| path.to_string().starts_with(below.path));
+    if !meets {
+        return Err(NOT_FOR_REGISTRY);
+    }
+    let mut asks = [Method::Get, Method::Head].into_iter();
+    asks.all(|method| goes_to(&kept, api, method))
+        .then_some(())
+        .ok_or(NOT_FOR_REGISTRY)
+}
+
+/// Whether `entry`, which `athanor`'s person keeps for a registry, may be sent
+/// to read `url`.
+pub(crate) fn registry_reads(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    url: &str,
+) -> Result<bool, Refusal> {
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(REGISTRY_CREDENTIAL_GONE)?;
+    let target = grants::target(url, Method::Get);
+    Ok(target.is_some_and(|target| kept.destination.covers(&target)))
 }
 
 /// The confirmation a definition does not have, whatever it lacks: it was
@@ -2545,12 +2600,18 @@ fn attaches(entry: &EntryRow, url: &str, method: Method) -> bool {
 /// posted where `url` is. Which paths there it may go to is asked of each
 /// request.
 fn reaches(entry: &EntryRow, url: &str) -> bool {
-    let target = grants::target(url, Method::Post);
+    attached(entry) && goes_to(entry, url, Method::Post)
+}
+
+/// Whether the credential of `entry` is bound to where `url` is, whichever
+/// paths there it may go to.
+fn goes_to(entry: &EntryRow, url: &str, method: Method) -> bool {
+    let target = grants::target(url, method);
     let anywhere = Destination {
         paths: Vec::new(),
         ..entry.destination.clone()
     };
-    attached(entry) && target.is_some_and(|target| anywhere.covers(&target))
+    target.is_some_and(|target| anywhere.covers(&target))
 }
 
 /// Whether `url` is the base address `base`, or below it.

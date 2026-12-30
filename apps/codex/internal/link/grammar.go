@@ -185,6 +185,9 @@ const (
 	ControlProtocol = "cyfr-link-control/v1"
 	SecretHeader    = "X-Cyfr-Link-Secret"
 	PeerHeader      = "X-Cyfr-Link-Peer"
+	// ConnectionsHeader comes with the answer that opens the channel: how
+	// many connections the endpoint takes of the service at once.
+	ConnectionsHeader = "X-Cyfr-Link-Connections"
 )
 
 // The paths a peer reaches the server by, as peers reports them.

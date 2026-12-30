@@ -44,6 +44,7 @@ operations:
           message: { $ref: "#/$defs/MessageId" }
           thread: { $ref: "#/$defs/ThreadRef" }
           seq: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    comes_to: { sent: done }
     cases:
       - why: pointing at a node by no name a node has
         expect: refused

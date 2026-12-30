@@ -197,7 +197,7 @@ Every upward dependency is inverted through an explicit trait port:
 | Live run/turn execution-fence verification, with a turn's `read_scopes` and the place it may act in (`place`) | `sanctum::ExecutionFences` | `cyfrd::OwnersFences` over `opus::ports::Fences` and `aqua::ports::Fences` | Stateless (uses caller's `AthanorRead` inside the transaction) |
 | Dispatching an admitted call or stream by name | `sanctum::Handlers` (and stream subscription) | `cyfrd` dispatch mailbox | Bounded channel |
 | Fetching account-directory log bytes and an account's name | `sanctum::DirectoryTransport` | `cyfrd` | Pinned HTTP client |
-| Sending unattached outbound HTTP requests for external tool servers | `opus::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
+| Sending an outbound HTTP request that carries no credential, to a registry or an external tool server | `sanctum::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
 | What kind of own thread a canvas belongs to, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
 | Reading one person's file at one revision when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
 | Executing a build order on Locus | `compendium::BuildRunner` | `opus::ports::BuildClient` | Locus client |
@@ -423,7 +423,8 @@ Each domain ships ordered SQL migrations. Arca executes pending migrations under
 
 ### 6.8 Backup and restore
 
-- **Full home snapshots.** Update, backup, and restore run through `cyfr` CLI commands. Snapshots include the entire home directory: SQLite database, blobs, Teller's keyring, and kept program folders from Locus's volume. Snapshots carry full home sensitivity.
+- **Full home snapshots.** Update, backup, and restore run through `cyfr` CLI commands. Snapshots include the entire home directory: SQLite database, blobs, Teller's keyring, and kept program folders from Locus's volume, and the stack's own configuration files with their permissions. Snapshots carry full home sensitivity, and their folder is private to the operator.
+- **What is put back is what was checked.** A restore works from a private copy of the snapshot, made and checked whole before anything stops. The stack's folder ends with exactly the snapshot's configuration; a refused restore leaves every file there as it was.
 - **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing approvals; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
 - **Membership stays at snapshot state.** Restores preserve the snapshot's people, shared threads, and seats. Anyone removed after the snapshot was taken can sign in again until re-removed by an administrator, since nothing outside the snapshot records removals ([sanctum.md](modules/sanctum.md) §4.13).
 - **Undeclared rollback detection.** Teller tracks the highest lease generation it has served, rejecting any database older than the previous opening. The home's rollback witness—Teller, or `cyfr-hostd` over `witness.sock` for a home it hosts—records every opening and every acknowledged authority-reducing commit, and a file behind either is refused; its coverage and acknowledgment boundary are tabulated in [arca.md](modules/arca.md) §4.8–§4.9.

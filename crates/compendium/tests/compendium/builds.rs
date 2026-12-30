@@ -22,7 +22,7 @@ use compendium::{
 };
 use prima::task::BoxFuture;
 use prima::{Class, Refusal, RunId};
-use sanctum::testing::{FakeCustody, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{FakeCustody, NoQuota, Outside, Parts, athanor_of, people, person};
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
 use tokio::sync::Notify;
 
@@ -457,7 +457,13 @@ impl BuildRunner for Ends {
 
 /// Another Compendium over the same rows, as the next opening has it.
 fn next(sanctum: &Arc<Sanctum>, builds: Arc<dyn BuildRunner>) -> Compendium {
-    Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new())
+    Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        Vec::new(),
+    )
 }
 
 /// Says so of what it builds with, and builds nothing.

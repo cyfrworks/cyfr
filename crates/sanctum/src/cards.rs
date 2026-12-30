@@ -120,8 +120,9 @@ pub enum LineKind {
 pub struct Registry {
     /// In one spelling.
     pub address: String,
-    /// What its person keeps for it, which goes with every request.
-    pub credential: EntryId,
+    /// What its person keeps for it, which goes with every request. One with
+    /// none is asked as anybody would ask it.
+    pub credential: Option<EntryId>,
 }
 
 /// What is done to a path of storage.
@@ -913,22 +914,50 @@ impl Cards {
         call: &Admitted<O>,
         entry: EntryId,
     ) -> Result<Allowed, Refusal> {
-        const NOT_ITS_PERSON: Refusal = Refusal::new(
-            Class::Forbidden,
-            Reason::new("registry_not_its_person"),
-            "Only its person can do this.",
-        );
-        let owner = call.enter(tx)?;
+        let athanor = registry_asker(tx, call, Some(entry))?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        let theirs = match call.actor() {
-            Actor::Person(_) => call.execution().is_none(),
-            Actor::Turn { .. } => call.goes_with(entry),
-            Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
-        };
-        if !theirs || owner.access() != Access::Own {
-            return Err(NOT_ITS_PERSON);
-        }
-        judge.registry(&self.core, &rows, owner.athanor(), entry)
+        judge.registry(&self.core, &rows, athanor, entry)
+    }
+
+    /// The same of one request that carries no credential, to a registry that
+    /// gives what is asked of it to anybody. Whoever may ask one with a
+    /// credential may ask it so: a turn, once its person let it do this with
+    /// none.
+    pub fn registry_bare<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+    ) -> Result<(), Refusal> {
+        registry_asker(tx, call, None).map(drop)
+    }
+
+    /// Fails unless `entry` is a credential `call`'s person keeps for the
+    /// registry whose every request is below `api`: one of their own for
+    /// registries, in use, that something may be pulled with there.
+    pub fn is_for_registry<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+        entry: EntryId,
+        api: &str,
+    ) -> Result<(), Refusal> {
+        let athanor = call.enter(tx)?.athanor();
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        judge.is_for_registry(&rows, athanor, entry, api)
+    }
+
+    /// Whether `entry`, which `call`'s person keeps for a registry, may be sent
+    /// to read `url`: one bound to its entries alone goes nowhere else there.
+    pub fn registry_reads<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal> {
+        let athanor = call.enter(tx)?.athanor();
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        judge.registry_reads(&rows, athanor, entry, url)
     }
 
     /// Has what `call`'s person just signed for be given the credentials they
@@ -1156,6 +1185,25 @@ pub(crate) trait Asking: Send + Sync {
         entry: EntryId,
     ) -> Result<Allowed, Refusal>;
 
+    /// Whether a person keeps a credential for a registry
+    /// (`Cards::is_for_registry`).
+    fn is_for_registry(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        api: &str,
+    ) -> Result<(), Refusal>;
+
+    /// Whether a registry's credential may read `url` (`Cards::registry_reads`).
+    fn registry_reads(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal>;
+
     /// Gives what was signed for with `admission`'s call its credentials
     /// (`Cards::define`).
     fn define<'x>(
@@ -1233,6 +1281,29 @@ pub(crate) trait Asking: Send + Sync {
     ) -> Result<(), Refusal>;
 }
 
+/// The athanor of whoever `call` may ask a registry for, with `credential` or
+/// with none, if the right it was admitted by still stands in `tx`.
+fn registry_asker<'x, O: Operation>(
+    tx: &impl Tx<'x>,
+    call: &Admitted<O>,
+    credential: Option<EntryId>,
+) -> Result<AthanorId, Refusal> {
+    const NOT_ITS_PERSON: Refusal = Refusal::new(
+        Class::Forbidden,
+        Reason::new("registry_not_its_person"),
+        "Only its person can do this.",
+    );
+    let owner = call.enter(tx)?;
+    let theirs = match call.actor() {
+        Actor::Person(_) => call.execution().is_none(),
+        Actor::Turn { .. } => call.goes_with(credential),
+        Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
+    };
+    (theirs && owner.access() == Access::Own)
+        .then_some(owner.athanor())
+        .ok_or(NOT_ITS_PERSON)
+}
+
 impl Asking for Live {
     fn confirmed<'x>(
         &self,
@@ -1259,6 +1330,26 @@ impl Asking for Live {
         entry: EntryId,
     ) -> Result<Allowed, Refusal> {
         deck::registry(core, rows, athanor, entry)
+    }
+
+    fn is_for_registry(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        api: &str,
+    ) -> Result<(), Refusal> {
+        deck::is_for_registry(rows, athanor, entry, api)
+    }
+
+    fn registry_reads(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal> {
+        deck::registry_reads(rows, athanor, entry, url)
     }
 
     fn define<'x>(

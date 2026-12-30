@@ -114,6 +114,46 @@ func TestMissingCertificatesAreBackBeforeTheStop(t *testing.T) {
 	}
 }
 
+// Certificates that were gone are gone again where the restore is refused, before
+// the stop or after it, with the folders made for them: CYFR's folder is as it was.
+func TestARefusedRestoreTakesTheMissingCertificatesAwayAgain(t *testing.T) {
+	for name, refuse := range map[string]func(r *restoreScenario){
+		"a live server elsewhere, after the stop": (*restoreScenario).liveElsewhere,
+		"no bar for CYFR, after the stop":         func(r *restoreScenario) { r.answer("config.nobar", "") },
+		"a change recovery left unfinished": func(r *restoreScenario) {
+			r.engine.resume = []access.Receipt{{RequestID: strings.Repeat("e", 32), Op: "switch", State: "accepted", Phase: "uncertain", Code: "access_uncertain", Payload: map[string]string{"observed": "caddy"}}}
+		},
+		"a recovery that fails": func(r *restoreScenario) { r.engine.resumeErr = errors.New("the journal does not read") },
+		"a head that does not read": func(r *restoreScenario) {
+			r.engine.headErr = access.Refuse("access_setting_invalid", map[string]string{"key": "CYFR_TAILNET_NODE_ID"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				if err := os.MkdirAll(filepath.Join(s.project, "own", "certs"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				s.writeRoots("own/certs/roots.pem", theirRoots())
+			})
+			if err := os.RemoveAll("own"); err != nil {
+				t.Fatal(err)
+			}
+			refuse(r)
+			before := treeOf(t, r.project)
+			out, err := r.restore(true)
+			if err == nil || !strings.Contains(out, "Put own/certs/roots.pem back") {
+				t.Fatalf("cyfr restore answered %v, or did not put the certificates back first\n%s", err, out)
+			}
+			if !strings.Contains(out, "Took the certificates CYFR_CERTIFICATE_ROOTS names away again: they were not there before.\n") {
+				t.Errorf("it does not say that they are gone again:\n%s", out)
+			}
+			if after := treeOf(t, r.project); !maps.Equal(before, after) {
+				t.Errorf("the refused restore changed CYFR's folder:\nbefore %v\nafter  %v", before, after)
+			}
+		})
+	}
+}
+
 // Certificates outside of CYFR's folder are copied into the snapshot and
 // written nowhere: where they are gone the restore is refused before anything
 // stops, with the command that puts the copy there, and where they are there
@@ -202,9 +242,9 @@ func (r *restoreScenario) tamper(name, data string) {
 func TestCertificatesTakeNoPlaceOfCYFRsOwn(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
 	before := treeOf(t, r.project)
-	for _, name := range []string{".", ".env", "./.ENV", "own/../.env", filepath.Join(r.project, ".env"), "docker-compose.yml", "compose.override.yaml", stagedCompose, "keeper.seccomp.json", "container.seccomp.json",
+	for _, name := range []string{".", ".env", "./.ENV", "own/../.env", filepath.Join(r.project, ".env"), "docker-compose.yml", "compose.override.yaml", ".env.locus", "keeper.seccomp.json", "container.seccomp.json",
 		"Caddyfile", "wit", "wit/host.wit", ".cyfr/lock", "data/home/home.db", "Data/roots.pem", "backups/roots.pem", "backups",
-		stagedCompose + "/roots.pem", "compose.override.yml/roots.pem", ".env/roots.pem", ".ENV/deep/roots.pem", "caddyfile/roots.pem", "keeper.seccomp.json/roots.pem", nginxSiteFile + "/roots.pem"} {
+		"compose.override.yml/roots.pem", ".env/roots.pem", ".ENV/deep/roots.pem", "caddyfile/roots.pem", "keeper.seccomp.json/roots.pem", nginxSiteFile + "/roots.pem"} {
 		r.tamper(name, theirRoots())
 		tampered := treeOf(t, r.project)
 		out, err := r.restore(true)
@@ -297,7 +337,7 @@ func TestTheRollbackOfTheCertificatesStaysInTheFolder(t *testing.T) {
 	if err := os.Chmod("certs/roots.pem", 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := held.holdConfigFiles(); err != nil {
+	if err := held.holdFolder(); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile("certs/roots.pem", []byte("the restore's"), 0o600); err != nil {
@@ -316,7 +356,7 @@ func TestTheRollbackOfTheCertificatesStaysInTheFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, data := range [][]byte{[]byte("anything"), nil} {
-		held.held["certs/roots.pem"] = data
+		held.heldRoots = &folderFile{name: "certs/roots.pem", data: data, mode: 0o600, gone: data == nil}
 		if err := held.putBackHeld(); err == nil {
 			t.Error("the rollback went through a link out of the folder")
 		}
@@ -333,7 +373,7 @@ func TestTheRollbackOfTheCertificatesStaysInTheFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, data := range [][]byte{[]byte("anything"), nil} {
-		held.held["certs/roots.pem"] = data
+		held.heldRoots = &folderFile{name: "certs/roots.pem", data: data, mode: 0o600, gone: data == nil}
 		if err := held.putBackHeld(); err == nil {
 			t.Error("the rollback went through a link in the folder")
 		}
@@ -493,7 +533,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 		syncDir = func(dir string) error { return &fs.PathError{Op: "sync", Path: dir, Err: syscall.EIO} }
 		for _, data := range [][]byte{[]byte("x"), nil} {
 			held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap,
-				held: map[string][]byte{snap.rootsHere(): data}, heldMode: map[string]os.FileMode{snap.rootsHere(): 0o600}}
+				heldRoots: &folderFile{name: snap.rootsHere(), data: data, mode: 0o600, gone: data == nil}}
 			if err := held.putBackHeld(); err == nil || err.Error() != syscall.EIO.Error() {
 				t.Errorf("the rollback answered %v, want the fault alone", err)
 			}
@@ -525,12 +565,36 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 		}
 		inWay(r)
 		held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap}
-		_, _, unread := held.heldFile(snap.rootsHere())
-		held.held, held.heldMode = map[string][]byte{snap.rootsHere(): []byte("x")}, map[string]os.FileMode{}
+		unread := held.holdFolder()
+		held.heldRoots = &folderFile{name: snap.rootsHere(), data: []byte("x"), mode: 0o600}
 		for what, err := range map[string]error{"the hold": unread, "the rollback": held.putBackHeld(), "the write": putRoots(snap)} {
 			if err == nil || strings.Contains(err.Error(), first) || strings.Contains(err.Error(), "s3cr3t") {
 				t.Errorf("%s answered %v", what, err)
 			}
+		}
+	})
+	// The rollback comes once the restore's own copy, and the .env in it, is gone.
+	t.Run("a rollback, another setting in the path", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+		env := filepath.Join(r.dir, ".env")
+		raw := strings.Replace(read(t, env), access.RootsVar+"=roots.pem", access.RootsVar+"=certs/${CYFR_LOCUS_RUNTIME_ROOT}/roots.pem", 1)
+		if err := os.WriteFile(env, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := readSnapshot(r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const key = "0707070707070707"
+		if !strings.Contains(snap.rootsHere(), key) {
+			t.Fatal("no other setting is in the path")
+		}
+		r.edit("certs/"+strings.Repeat("07", 32), "a file where a folder is to be")
+		snap.at = filepath.Join(t.TempDir(), "gone")
+		held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap,
+			heldRoots: &folderFile{name: snap.rootsHere(), data: []byte("x"), mode: 0o600}}
+		if err := held.putBackHeld(); err == nil || strings.Contains(err.Error(), key) || strings.Contains(snap.rootsSaid(snap.rootsHere()), key) {
+			t.Error("the rollback did not fail, or says the setting")
 		}
 	})
 }
