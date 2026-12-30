@@ -25,8 +25,8 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
-export type Item = { place: number } & ({ said: Said } | { card: PlacedCard });
+/** What stands at a place in the thread, and which one of the crew it is of, where it came of a turn that one answered. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
+export type Item = { place: number; member?: string } & ({ said: Said } | { card: PlacedCard });
 
 export interface State {
   /** The thread, once it is known: today's is, once something was said in it. */
@@ -187,11 +187,21 @@ export class Thread {
   }
 
   #apply(event: ThreadEvent, place: number): void {
-    if ("turn" in event) return this.#set({ turn: event.turn });
-    if ("card" in event) return this.#hear({ place, card: event.card });
+    if ("turn" in event) return this.#turns(event.turn);
+    // It came of the turn that goes on, which says who answers it.
+    const { member } = this.state.turn ?? {};
+    const of = member === undefined ? {} : { member };
+    if ("card" in event) return this.#hear({ place, ...of, card: event.card });
     const { id, author, body, at, attachments } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
-    this.#hear({ place, said: { id, mine, body, author, at, ...(attachments ? { attachments } : {}) } });
+    this.#hear({ place, ...("aqua" in author ? of : {}), said: { id, mine, body, author, at, ...(attachments ? { attachments } : {}) } });
+  }
+
+  #turns(turn: TurnChange): void {
+    const { member } = turn;
+    // What is held begins in the midst of a turn where the first that is heard of one is not that it began: what stands before that came of it.
+    if (this.state.turn !== undefined || turn.state === "working" || member === undefined) return this.#set({ turn });
+    this.#set({ turn, items: this.state.items.map((item) => ("card" in item || (item.said.author && "aqua" in item.said.author) ? { ...item, member } : item)) });
   }
 
   /** What is heard again stands where it stood, as it is now. */

@@ -2483,6 +2483,42 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.deepEqual(reads, [THREAD]);
 });
 
+test("a thread with one of the crew speaks of who answers there, in what is asked, said and placed, and of one's Aqua once that one is retired", async () => {
+  const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+  const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
+  const view = threadView(on, { listed, fresh: true, known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  const asks = () => made.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder");
+  const blank = made.classed("message-empty")[0] as Page;
+  assert.deepEqual([asks(), blank.hidden, blank.textContent], ["Say something to scout", false, "No messages yetSend a message to start working with scout."]);
+  const says = (id: string, seq: number) => kernel.says(THREAD, { message: { id, body: id, at: 1, author: { aqua: ME } } }, seq);
+  const turns = (state: string, seq: number, more: object = {}) => kernel.says(THREAD, { turn: { id: `t${seq}`, state, ...more } }, seq);
+  const by = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
+  // What is held may begin in the midst of a turn: how that ends says whose it was.
+  says("m1", 1);
+  turns("answered", 2, { member: "scout" });
+  turns("working", 3, { member: "scout" });
+  // While the messages are out of sight, who is at work is said at the way back to them.
+  made.button("Hide messages").click();
+  assert.equal(made.classed("pane-toggle")[0]?.getAttribute("title"), "scout is working");
+  made.classed("pane-toggle")[0]?.click();
+  kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Water them", at: 1, author: { aqua: ME } } }, 4);
+  says("m2", 5);
+  turns("answered", 6, { member: "scout" });
+  // Retired, their person's Aqua answers from then on: what scout said stays scout's.
+  view.stands({ listed: { ...listed, retired: true } });
+  assert.equal(asks(), "Say something to your Aqua");
+  turns("working", 7);
+  says("m3", 8);
+  assert.deepEqual(by(), ["scout", "scout", "scout", "Your Aqua"]);
+  view.stands({ listed });
+  assert.equal(asks(), "Say something to scout");
+  view.end?.();
+
+  const own = await shown(threadView(on, { listed: { id: THREAD, kind: "workspace", title: "Plans", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD));
+  assert.equal(own.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder"), "Say something to your Aqua");
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
