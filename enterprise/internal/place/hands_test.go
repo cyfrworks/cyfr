@@ -632,7 +632,7 @@ func (n *node) book() *places.Book { return n.Book.(*places.Book) }
 // parts has the last of the home go from the node, which it went from to the other.
 func (n *node) parts(home, to string, last int64) {
 	n.Helper()
-	must(n.T, errors.Join(n.rows.Follows(home, n.self, to, last), n.rows.Move(home, store.Removed), n.rows.Remove(home)))
+	must(n.T, errors.Join(n.rows.Follows(home, n.self, to, last, false), n.rows.Move(home, store.Removed), n.rows.Remove(home)))
 }
 
 // goes has the home be the node to's by a transfer, as the two write that down, and by its

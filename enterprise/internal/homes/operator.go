@@ -295,7 +295,7 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 	}
 	return home.put(ctx, []store.State{store.Closed, store.Barred, store.Removed}, func(ctx context.Context) error {
 		home.mu.Lock()
-		leased, restored := time.Until(home.leased.over), home.held || home.declared
+		leased, restored := time.Until(home.leased.over), home.held || home.declared || home.state == store.Barred
 		home.mu.Unlock()
 		if leased > 0 {
 			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
@@ -303,6 +303,9 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 		if err := home.move(Deleted, func(store.State) error { return n.Rows.Delete(id) }); err != nil {
 			return err
 		}
+		home.mu.Lock()
+		home.held = restored
+		home.mu.Unlock()
 		n.unnames(home)
 		// While all of the home is here still: what another node keeps of it is found by
 		// that, and whoever has it be removed is told which does not let go of it.

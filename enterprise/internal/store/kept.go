@@ -157,7 +157,8 @@ func (s *Store) comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]
 // it does, the home is known to the Locus here no more by that one's word: that is gone before
 // the step is written, and where it does not go nothing is. So whoever opens the home finds
 // nothing of the other's, and that one may take what it withdraws for ended, whether or not
-// the home comes to open here.
+// the home comes to open here. Where the step is not on the disk in the end, the Locus knows
+// less than hostd.db says: the home is not placed here then before the other node says so anew.
 func (s *Store) gives(home string, step func(*sql.Tx) error) error {
 	return s.write(func(tx *sql.Tx) error {
 		_, has, err := whose(tx, home)
@@ -194,9 +195,16 @@ func (s *Store) unknown(home string) error {
 // after that shows it by what to signs, after an opening that is no earlier than the last here:
 // that much this node knows itself. The next term begins, so nothing that was said before the
 // home was here is heeded any more, also where it goes back to the node it came from. Where the
-// home was never known here by another's word the next is the first, and nothing is written.
-func (s *Store) Follows(home, node, to string, last int64) error {
+// home was never known here by another's word the next is the first, and nothing is written: but
+// with kept, which is of a home that may keep something here still after its row is gone.
+func (s *Store) Follows(home, node, to string, last int64, kept bool) error {
 	return s.write(func(tx *sql.Tx) error {
+		if kept {
+			if _, err := tx.Exec(`INSERT INTO credentials (home_id, node_id, by_node, term, epoch, live, opening, silent) SELECT ?1, ?2, ?3, 0, 0, 0, ?4, 0 WHERE EXISTS (SELECT 1 FROM homes WHERE id = ?1)
+				ON CONFLICT (home_id, node_id) DO NOTHING`, home, node, to, last); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, term = term + 1, epoch = 0, live = 0, opening = ?4, silent = 0
 			WHERE home_id = ?1 AND node_id = ?2 AND (by_node <> ?3 OR live OR silent OR opening <> ?4) AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
 		return err

@@ -49,7 +49,20 @@ type Transfer struct {
 	Without bool
 	// Started is when it began, in Unix milliseconds.
 	Started int64
+	// Restored is whether hostd.db was put back while it was under way.
+	Restored Restored
 }
+
+// Restored is what the row of a transfer is by a hostd.db that was put back.
+type Restored int
+
+const (
+	// Before is of a row that says what was so before. Nothing is done by it: whose the home is
+	// by now is asked, and that takes its place (internal/restored).
+	Before Restored = 1
+	// Known is of one that is by that. What is here of the home is from before still.
+	Known Restored = 2
+)
 
 // ErrTransferring is of a home that is in a transfer already.
 var ErrTransferring = errors.New("the home is in a transfer that is not over: `cyfr-hostd transfer list` says which")
@@ -69,7 +82,7 @@ func unique(err, is error) error {
 
 // Transfers are all there are, the oldest first, those that are over too.
 func (s *Store) Transfers() ([]Transfer, error) {
-	rows, err := s.db.Query(`SELECT id, home_id, host, from_node, to_node, state, predecessor_generation, claimed_generation, kid, without_programs, started_at
+	rows, err := s.db.Query(`SELECT id, home_id, host, from_node, to_node, state, predecessor_generation, claimed_generation, kid, without_programs, started_at, restored
 		FROM transfers ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -78,7 +91,7 @@ func (s *Store) Transfers() ([]Transfer, error) {
 	var transfers []Transfer
 	for rows.Next() {
 		var t Transfer
-		if err := rows.Scan(&t.ID, &t.Home, &t.Host, &t.From, &t.To, &t.State, &t.Predecessor, &t.Claimed, &t.KID, &t.Without, &t.Started); err != nil {
+		if err := rows.Scan(&t.ID, &t.Home, &t.Host, &t.From, &t.To, &t.State, &t.Predecessor, &t.Claimed, &t.KID, &t.Without, &t.Started, &t.Restored); err != nil {
 			return nil, err
 		}
 		transfers = append(transfers, t)
@@ -93,8 +106,8 @@ func (s *Store) AddTransfer(t Transfer) error {
 }
 
 func addTransfer(tx *sql.Tx, t Transfer) error {
-	_, err := tx.Exec(`INSERT INTO transfers (id, home_id, host, from_node, to_node, state, predecessor_generation, claimed_generation, kid, without_programs, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Home, t.Host, t.From, t.To, t.State, t.Predecessor, t.Claimed, t.KID, t.Without, t.Started)
+	_, err := tx.Exec(`INSERT INTO transfers (id, home_id, host, from_node, to_node, state, predecessor_generation, claimed_generation, kid, without_programs, started_at, restored)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Home, t.Host, t.From, t.To, t.State, t.Predecessor, t.Claimed, t.KID, t.Without, t.Started, t.Restored)
 	return unique(err, ErrTransferring)
 }
 
@@ -112,17 +125,18 @@ func (s *Store) MoveTransfer(t Transfer) error {
 }
 
 func moveTransfer(tx *sql.Tx, t Transfer) error {
-	if t.State == TransferHandedOff {
+	if t.State == TransferHandedOff || t.State == TransferRouted {
 		if _, err := tx.Exec("UPDATE homes SET held = 0 WHERE id = ? AND state = ?", t.Home, Moving); err != nil {
 			return err
 		}
 	}
-	return one(tx, "transfer "+t.ID+" that is under way", `UPDATE transfers SET state = ?2, predecessor_generation = ?3, claimed_generation = ?4, kid = ?5
-		WHERE id = ?1 AND state NOT IN ('done', 'abandoned')`, t.ID, t.State, t.Predecessor, t.Claimed, t.KID)
+	return one(tx, "transfer "+t.ID+" that is under way", `UPDATE transfers SET state = ?2, predecessor_generation = ?3, claimed_generation = ?4, kid = ?5, restored = ?6
+		WHERE id = ?1 AND state NOT IN ('done', 'abandoned')`, t.ID, t.State, t.Predecessor, t.Claimed, t.KID, t.Restored)
 }
 
 // isTrusted fails unless the node is trusted, by that key: a transfer begins with
-// one that is, or not at all, and Untrust waits for its end from then on.
+// one that is, or not at all, and Untrust waits for its end from then on, unless the node is
+// held for a restore.
 func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
 	if err := isNode(tx, id); err != nil {
 		return err
@@ -204,10 +218,40 @@ func (s *Store) Expect(h Home, kept bool, shown [][]byte, t Transfer, from ed255
 // Shift moves a home from a state to another and its transfer with it, in one
 // step: neither is ever on the disk without the other.
 func (s *Store) Shift(t Transfer, from, to State) error {
-	return s.write(func(tx *sql.Tx) error {
+	return s.gives(t.Home, func(tx *sql.Tx) error {
 		if err := one(tx, "home "+t.Home+" that is "+string(from), "UPDATE homes SET state = ? WHERE id = ? AND state = ?", to, t.Home, from); err != nil {
 			return err
 		}
 		return moveTransfer(tx, t)
 	})
+}
+
+// Succeed has a transfer be over and another of the same home be in its place, in one step with
+// the state that the home is in: what a transfer from before hostd.db was put back says is not
+// what the home is by now (Transfer.Restored). from is empty where the home is not here.
+func (s *Store) Succeed(over, next Transfer, from, to State) error {
+	return s.gives(over.Home, func(tx *sql.Tx) error {
+		if err := moveTransfer(tx, over); err != nil {
+			return err
+		}
+		return resumes(tx, next, from, to)
+	})
+}
+
+// Resume writes down a transfer that this node began and has no row of any more, since hostd.db
+// was put back, in one step with the state that the home is in, as Succeed has it.
+func (s *Store) Resume(t Transfer, from, to State) error {
+	return s.write(func(tx *sql.Tx) error { return resumes(tx, t, from, to) })
+}
+
+func resumes(tx *sql.Tx, t Transfer, from, to State) error {
+	if from != "" {
+		if err := one(tx, "home "+t.Home+" that is "+string(from), "UPDATE homes SET state = ? WHERE id = ? AND state = ?", to, t.Home, from); err != nil {
+			return err
+		}
+	}
+	if err := addTransfer(tx, t); err != nil {
+		return err
+	}
+	return moveTransfer(tx, t)
 }

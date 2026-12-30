@@ -65,7 +65,8 @@ type Node interface {
 	// are all there are and were, and Abandon has nothing come of one.
 	Transfer(ctx context.Context, id, to string, without bool) (string, error)
 	Transfers() ([]transfer.Listed, error)
-	Abandon(ctx context.Context, id string) error
+	// Abandon is what becomes of the home by that.
+	Abandon(ctx context.Context, id string) (is string, err error)
 	// Appoint has another node stand by for a home of this one's, and Clear has none
 	// do any more. Standbys are all there are and were, and TakeOver has a home be
 	// this node's that it stands by for.
@@ -156,7 +157,7 @@ const (
 // What an operator is told beside what a command prints, of what it does
 // that cannot be undone.
 const (
-	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
+	barsFor     = "a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost"
 	again       = "this cyfr-hostd started while a restore was under way, and has to do with no other node before it is started again"
 	trusts      = "trusted again, as when the backup was made: %s. `cyfr-hostd node untrust` takes out one that is not to be"
 	distrusts   = "no other node is trusted yet, since hostd.db was put back: `cyfr-hostd node list` shows them, `cyfr-hostd node untrust` takes out one that is not to be trusted again, and `cyfr-hostd node unbar`, with no home named, has the others be"
@@ -319,13 +320,8 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		for _, one := range all {
 			if one.ID == c.Transfer {
-				came := "stays here"
-				if own, err := node.Identity(); err != nil {
-					return Refusal(err), nil
-				} else if one.To == own.ID {
-					came = "does not come here"
-				}
-				answer := said(fmt.Sprintf("abandoned %s: %s %s %s\n", one.ID, one.Home, one.Host, came), node.Abandon(ctx, one.ID))
+				is, err := node.Abandon(ctx, one.ID)
+				answer := said(fmt.Sprintf("abandoned %s: %s %s %s\n", one.ID, one.Home, one.Host, is), err)
 				answer.Err += rests(node)
 				return answer, []string{one.Home}
 			}

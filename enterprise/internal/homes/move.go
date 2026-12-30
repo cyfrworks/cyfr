@@ -299,23 +299,37 @@ func (n *Node) Import(ctx context.Context, id, transfer string, bundle []byte) (
 	return generation, err
 }
 
-// Reclaim has a home that was to go to another node be closed here again, once
-// written has that on the disk, and anybody may open it. One that is held for a restore
-// is barred instead, and so is one that bars says so of: nobody opens it before a restore of
+// Stays is how a home is here that is this node's after all.
+type Stays int
+
+const (
+	// Closed is as it was: anybody may open it, unless it is held for a restore.
+	Closed Stays = iota
+	// PutBack is of one whose files may be from before: it is barred, unless its restore is
+	// declared already.
+	PutBack
+	// Barred is of one that nobody opens before a restore of it is declared.
+	Barred
+)
+
+// Reclaim has a home that was to go to another node, or that another had, be this node's again,
+// once written has that on the disk. Nobody opens one that is barred by it before a restore of
 // it is declared.
-func (n *Node) Reclaim(ctx context.Context, id string, bars bool, written func(store.State) error) error {
-	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
-		event := Reclaimed
-		if bars || home.isHeld() {
+func (n *Node) Reclaim(ctx context.Context, id string, as Stays, written func(from, to store.State) error) error {
+	return n.held(ctx, id, []store.State{store.Moving, store.Standby}, func(_ context.Context, home *Home) error {
+		home.mu.Lock()
+		from, event := home.state, Reclaimed
+		if home.held || as == Barred || as == PutBack && !home.declared || from == store.Standby {
 			event = RestoreBegun
 		}
-		return home.move(event, written)
+		home.mu.Unlock()
+		return home.move(event, func(to store.State) error { return written(from, to) })
 	})
 }
 
-// Gone has a home be on its way that is another node's by now, whatever it is here: nobody
-// opens it here any more, and no restore waits for it, since nothing is to be declared of it.
-// written has that on the disk first, of a home in that state until then.
+// Gone has a home be on its way that was handed over, or that may have been, whatever it is
+// here: nobody opens it here any more, and no restore waits for it, since nothing is to be
+// declared of it. written has that on the disk first, of a home in that state until then.
 func (n *Node) Gone(ctx context.Context, id string, written func(from store.State) error) error {
 	return n.held(ctx, id, []store.State{store.Closed, store.Barred, store.Moving}, func(_ context.Context, home *Home) error {
 		from := home.listed().State
@@ -333,6 +347,11 @@ func (n *Node) Gone(ctx context.Context, id string, written func(from store.Stat
 		home.held = false
 		return nil
 	})
+}
+
+// Rests has do be done while a home is closed, or barred, and nobody opens it.
+func (n *Node) Rests(ctx context.Context, id string, do func(context.Context) error) error {
+	return n.held(ctx, id, []store.State{store.Closed, store.Barred}, func(ctx context.Context, _ *Home) error { return do(ctx) })
 }
 
 // Arrive opens a home that came to this node, for the first time here, and

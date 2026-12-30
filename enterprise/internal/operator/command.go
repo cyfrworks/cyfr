@@ -459,19 +459,27 @@ in Unix milliseconds, and why.`,
 	{
 		name: "transfer abandon", typed: "transfer abandon TRANSFER", names: []string{"TRANSFER"}, changes: true,
 		does: "have a home stay that was to go to another node",
-		more: `Has nothing come of a transfer: the home is this node's as it was, closed until it
-is asked for, and the other node deletes what it made for it. It is typed on the
-node that the home was to leave.
+		more: `Has nothing come of a transfer: the home is the node's that it was to leave, closed
+until it is asked for, and the other one deletes what it made for it. It is typed on
+either of the two.
 
-On the node that the home was to come to it is typed only where the other one is
-trusted no more, since nothing that one says is heard then. What was made here for
-the home is deleted, unless the home's claim says that it was handed to this node.
+On the node that the home was to leave it is refused once the home was handed over:
+the node that it went to alone may open it by then. Where that node says that it does
+not have the home, as one that was put back since does, the home stays all the same,
+and opens here again by what object storage has of it. ` + "`transfer list`" + ` says so.
 
-TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer list`" + ` print it. Once
-the home was handed over it is refused, whatever became of the other node: the
-node that it went to alone may open the home by then. It takes a cyfr-hostd that serves the
-homes, and object storage that answers. While a restore is under way too: the home is held
-as before then, or, where it was handed over, waited for no more.`,
+On the node that the home was to come to it is refused once the home was claimed there.
+Before that the home is given back, and what was made of it here is deleted.
+
+Where hostd.db was put back, and nothing says whose the home is, this ends the
+transfer: the home is this node's if its claim names this one, and is barred until
+` + "`node unbar`" + ` declares its restore. Else ` + "`home remove`" + ` takes away what is here of it.
+What becomes of the home is printed.
+
+TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer list`" + ` print it. It
+takes a cyfr-hostd that serves the homes, and object storage that answers. It is done
+while a restore is under way too: the home is held as before then, or, where it was
+handed over, waited for no more.`,
 	},
 	{
 		name: "standby set", typed: "standby set HOME --to NODE", least: 1, most: 1, to: true, changes: true,
@@ -511,7 +519,8 @@ placed there: it stays, and goes with the home.
 It takes a cyfr-hostd that serves the homes, and object storage that answers. It is done
 while a restore is under way too. Where the files of the home are lost here, have the
 other node take it over first: this is over by that then, and ` + "`home remove`" + ` takes away
-what is here.`,
+what is here. Typed on the node that stands by, for a home that this one took over
+before hostd.db was put back, it has the home be this node's, and barred.`,
 	},
 	{
 		name: "standby list", typed: "standby list [--json]", asked: true,
@@ -540,7 +549,8 @@ unchanged_ms, started_at in Unix milliseconds, and why.`,
 		name: "standby takeover", typed: "standby takeover HOME", least: 1, most: 1, changes: true,
 		does: "take a home over that this node stands by for, whose own node is silent",
 		more: `Has the home be this node's, and answers once it is open here. It is typed on the
-node that stands by, once the other one is lost.
+node that stands by, once the other one is lost. A home that this node took over
+before hostd.db was put back is opened again by it: its claim names this node then.
 
 It is done only while the home's claim names this node, and has stood unchanged for
 20 seconds by this node's own clock: the other one has stopped the home by then,

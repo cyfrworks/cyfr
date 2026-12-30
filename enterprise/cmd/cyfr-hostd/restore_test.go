@@ -618,56 +618,124 @@ func TestAHomeThatLeftSinceTheBackupIsLetGoOfByTheUsualSteps(t *testing.T) {
 }
 
 // All of a machine is put back that a home was to come to as the backup was made. Both nodes gave
-// that up since, and the other is trusted no more: nothing that it could say is heard. The
-// operator has the home not come, by its claim, and its name is free. It is where it was.
+// that up since, and all that they said is gone. README's steps are done as for any restore, and
+// whether or not the other node is trusted again the home does not come: its name is free, and it
+// is where it was.
 func TestAHomeThatWasToComeAsTheBackupWasMadeIsLetGoOf(t *testing.T) {
 	t.Parallel()
-	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
-	args, _ := keeps(t, first, bucket)
-	others, _ := keeps(t, second, bucket)
-	a, b := must(t, first, args...), must(t, second, others...)
-	home, _ := creates(t, first, "home.example")
-	does(t, first, "home", "replicate", home)
-	to := knows(t, first, second)
-	from := knows(t, second, first)
-	bucket.Breaks(func(r *http.Request) int {
-		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
-			return http.StatusServiceUnavailable
-		}
-		return 0
-	})
-	id := transfers(t, first, home, to)
-	comes(t, first, id, "draining")
-	comes(t, second, id, "preparing")
-	b.ends(b.terminate)
-	puts := copied(t, second)
-	does(t, first, "transfer", "abandon", id)
-	bucket.Breaks(nil)
-	b = must(t, second, others...)
-	comes(t, second, id, "abandoned")
-	does(t, second, "node", "untrust", from)
-	b.ends(b.terminate)
-	puts()
-	b = must(t, second, others...)
-	does(t, second, "node", "untrust", from)
-	b.ends(b.terminate)
-	b = must(t, second, others...)
-	eventually(t, "it says what to do", func() bool { _, why := state(t, second, id); return strings.Contains(why, "transfer abandon "+id) })
-	if out := does(t, second, "transfer", "abandon", id); !strings.Contains(out, "does not come here") {
-		t.Errorf("it printed %q", out)
+	for what, out := range map[string]bool{"the other node is trusted again": false, "it is trusted no more": true} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			does(t, first, "home", "replicate", home)
+			to := knows(t, first, second)
+			from := knows(t, second, first)
+			bucket.Breaks(func(r *http.Request) int {
+				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+					return http.StatusServiceUnavailable
+				}
+				return 0
+			})
+			id := transfers(t, first, home, to)
+			comes(t, first, id, "draining")
+			comes(t, second, id, "preparing")
+			b.ends(b.terminate)
+			puts := copied(t, second)
+			does(t, first, "transfer", "abandon", id)
+			bucket.Breaks(nil)
+			b = must(t, second, others...)
+			comes(t, second, id, "abandoned")
+			b.ends(b.terminate)
+			puts()
+			b = must(t, second, others...)
+			if out {
+				does(t, second, "node", "untrust", from)
+			} else if _, said, exit := types(t, second, "node", "unbar"); exit != operator.Done {
+				t.Errorf("it ended with %d: %s", exit, said)
+			}
+			b.ends(b.terminate)
+			b = must(t, second, others...)
+			comes(t, second, id, "abandoned")
+			if is := stateOf(t, second, home); is != "" {
+				t.Errorf("it is %s here still", is)
+			}
+			creates(t, second, "home.example")
+			if !out {
+				does(t, second, "node", "untrust", from)
+			}
+			if is, _ := state(t, first, id); is != "abandoned" {
+				t.Errorf("where the home is the transfer is %s", is)
+			}
+			if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
+				t.Errorf("it answers %d as %+v where it is", status, is)
+			}
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
 	}
-	if is := stateOf(t, second, home); is != "" {
-		t.Errorf("it is %s here still", is)
+}
+
+// A machine is put back to before a home was sent to it, which was handed over meanwhile. It says
+// that it has nothing of it, and the one that sent it, which was never put back, has it stay: by
+// itself where the home was not open there yet, and else by its operator's word.
+func TestAHomeIsHadBackFromAMachineThatLostIt(t *testing.T) {
+	t.Parallel()
+	for what, opened := range map[string]bool{"it was handed over": false, "it was open there": true} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			does(t, first, "home", "replicate", home)
+			to := knows(t, first, second)
+			knows(t, second, first)
+			b.ends(b.terminate)
+			puts := copied(t, second)
+			b = must(t, second, others...)
+			kind := map[bool]string{false: "/handed_off", true: "/claimed"}[opened]
+			bucket.Breaks(func(r *http.Request) int {
+				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, kind) {
+					return http.StatusServiceUnavailable
+				}
+				return 0
+			})
+			id := transfers(t, first, home, to)
+			comes(t, first, id, "handed_off")
+			if opened {
+				eventually(t, "it is open there", func() bool { _, status := b.ask("home.example"); return status == http.StatusOK })
+			}
+			refuses(t, first, "handed to the other node", "transfer", "abandon", id)
+			b.ends(b.terminate)
+			puts()
+			b = must(t, second, others...)
+			does(t, second, "node", "unbar")
+			b.ends(b.terminate)
+			bucket.Breaks(nil)
+			b = must(t, second, others...)
+			if opened {
+				eventually(t, "it says what to do", func() bool { _, why := state(t, first, id); return strings.Contains(why, "transfer abandon "+id) })
+				if out := does(t, first, "transfer", "abandon", id); !strings.Contains(out, "stays here") {
+					t.Errorf("it printed %q", out)
+				}
+			}
+			comes(t, first, id, "abandoned")
+			if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
+				t.Errorf("it answers %d as %+v where it is", status, is)
+			}
+			if claim := claimOf(t, bucket, home); claim == nil || claim.Owner == to || claim.OfferedTo != "" {
+				t.Errorf("its claim is %+v", claim)
+			}
+			creates(t, second, "home.example")
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
 	}
-	creates(t, second, "home.example")
-	if is, _ := state(t, first, id); is != "abandoned" {
-		t.Errorf("where the home is the transfer is %s", is)
-	}
-	if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
-		t.Errorf("it answers %d as %+v where it is", status, is)
-	}
-	a.ends(a.terminate)
-	b.ends(b.terminate)
 }
 
 // As the backup was made a node stood by for a home, or was about to be handed one. The operator
@@ -719,11 +787,10 @@ func TestANodeThatIsTrustedNoMoreGetsNothingByARestore(t *testing.T) {
 			a.ends(a.terminate)
 			a = must(t, first, args...)
 			if goes {
-				eventually(t, "it says why", func() bool { _, why := state(t, first, id); return strings.Contains(why, "transfer abandon "+id) })
+				comes(t, first, id, "abandoned")
 				if claim := claimOf(t, bucket, home); claim == nil || claim.Owner == to || claim.OfferedTo != "" {
 					t.Errorf("its claim is %+v", claim)
 				}
-				does(t, first, "transfer", "abandon", id)
 			} else {
 				eventually(t, "it stands by no more", func() bool { return standsBy(t, first).State == "cleared" })
 				if claim := claimOf(t, bucket, home); claim == nil || claim.Standby != "" {

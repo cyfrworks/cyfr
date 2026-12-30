@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package standby
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+// A standby that hostd.db has from before it was put back (store.Stand.Restored) is not gone on
+// with before it is known what the home is by now: by its claim and by what this node signed
+// itself (internal/restored). enterprise.md §4.7 has a line for each case.
+
+// whose is what the home of a standby is by now, and its claim.
+func (e *Standbys) whose(ctx context.Context, t *under, row store.Stand) (is restored.Is, claim *replica.Claim, err error) {
+	if claim, _, err = e.looksAt(ctx, t, row.Home); err != nil {
+		return is, nil, fmt.Errorf("whose the home is by now is not known: %w", err)
+	}
+	signed, err := e.Book.Signed(ctx, row.Home)
+	if err != nil {
+		return is, nil, fmt.Errorf("whom this node signed the home over to is not known: %w", err)
+	}
+	kept, err := e.Witness.Kept(row.Home)
+	if err != nil {
+		return is, nil, err
+	}
+	was, other := restored.Had, row.Node
+	if row.Node == e.self {
+		was, other = restored.Stood, row.Primary
+	}
+	return restored.Of(e.self, was, other, max(kept.Generation, row.Covers), claim, signed), claim, nil
+}
+
+const putBack = "hostd.db was put back since, and "
+
+// settles has the standby be what the home is by now, and be over where that is no home that one
+// of the two stands by for. Where it is not to be told it fails, with what the claim says and
+// what ends it. That is `standby clear`: with word it is that.
+func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word bool) error {
+	is, claim, err := e.whose(ctx, t, row)
+	if err != nil {
+		return err
+	}
+	next := row
+	next.Restored = false
+	if row.Node == e.self {
+		return e.stood(ctx, t, next, is, word)
+	}
+	// over has it be over, and the other node be told so, which may have yet to hear of it.
+	over := func(state store.StandbyState, why string) error {
+		next.State = state
+		if err := e.ends(t, next, why); err != nil {
+			return err
+		}
+		if err := e.says(ctx, next, dismiss, said{}); err != nil {
+			e.Log.Warn("the other node is told later that it does not stand by any more", "standby", row.ID, "why", err)
+		}
+		return nil
+	}
+	switch is.What {
+	case restored.Ours:
+		if claim.Standby == row.Node {
+			// It stands by, by the claim: what each of the two has of it is counted on.
+			if next.State == store.StandbyNaming {
+				next.State = store.StandbyNamed
+			}
+			if word {
+				next.State = store.StandbyClearing
+			}
+			return e.is(t, next)
+		}
+		if err := e.Homes.Appoints(ctx, row.Home, "", func(context.Context) error { return nil }); err != nil {
+			return err
+		}
+		return over(store.StandbyCleared, putBack+"the home's claim does not name the node any more: `cyfr-hostd standby set` does")
+	case restored.Theirs:
+		// It is to be had here, if something of it is, by the word of the one it was signed to.
+		if err := e.Rows.Follows(row.Home, e.self, is.Node, is.Opening, true); err != nil {
+			return err
+		}
+		return over(store.StandbyTaken, putBack+"this node handed the home over to the node "+is.Node+": `cyfr-hostd home remove` takes away what is here of it")
+	case restored.Elsewhere:
+		// The claim alone says so. Nothing opens here by that, and nothing is signed by it.
+		return over(store.StandbyTaken, putBack+is.Why+": `cyfr-hostd home remove` takes away what is here of it")
+	case restored.Offered:
+		return over(store.StandbyCleared, putBack+"the home is on its way to the node "+is.Node+": `cyfr-hostd transfer list` says how far it is")
+	}
+	if !word {
+		return fmt.Errorf("hostd.db was put back, and whose the home is by now is not to be told: %s. `cyfr-hostd standby clear %s` has no node stand by for it", is.Why, row.Home)
+	}
+	return over(store.StandbyCleared, "by its operator's word, since hostd.db was put back: "+is.Why)
+}
+
+// stood is settles on the node that stands by, of the row as it is once that is done.
+func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is restored.Is, word bool) error {
+	// ours has the home be this node's, and be barred: what is here of it is from before.
+	ours := func(why string) error {
+		row.State, row.Pinned = store.StandbyTaken, ""
+		return e.Homes.Reclaim(ctx, row.Home, homes.Barred, func(from, to store.State) error {
+			return e.moves(t, row, why, func(next store.Stand) error { return e.Rows.ShiftStand(next, from, to) })
+		})
+	}
+	switch is.What {
+	case restored.Stands:
+		if !word || row.State == store.StandbyTaking {
+			return e.is(t, row) // What it wrote to take the home over may be done yet.
+		}
+	case restored.Offered:
+		return ours(putBack + "this node took the home over, and handed it on to the node " + is.Node)
+	case restored.Theirs:
+		if err := e.Rows.Follows(row.Home, e.self, is.Node, is.Opening, true); err != nil {
+			return err
+		}
+		if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
+			return err
+		}
+		row.State, row.Pinned = store.StandbyTaken, ""
+		return e.ends(t, row, putBack+"this node took the home over, and handed it on to the node "+is.Node)
+	case restored.Unclear:
+		if !word {
+			more := ""
+			if is.Node == e.self {
+				more = fmt.Sprintf("`cyfr-hostd standby takeover %s` has it open here, if this node took it over. Else ", row.Home)
+			}
+			return fmt.Errorf("hostd.db was put back, and whose the home is by now is not to be told: %s. %s`cyfr-hostd standby clear %s` has this node stand by for it no more", is.Why, more, row.Home)
+		}
+		if is.Node == e.self {
+			return ours("by its operator's word, since hostd.db was put back: " + is.Why)
+		}
+	}
+	// It is not this node's to take over, by its claim, or by its operator's word.
+	row.State, row.Pinned = store.StandbyStanding, ""
+	if err := e.leaves(ctx, t, row, putBack+is.Why); err != nil {
+		return err
+	}
+	if err := e.refuses(ctx, row); err != nil {
+		e.Log.Warn("the other node is told later that this one does not stand by", "standby", row.ID, "why", err)
+	}
+	return nil
+}
+
+// again has a home be open here that this node took over before hostd.db was put back, by its
+// operator's word that it did: its claim names this node, and nothing else says so.
+func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
+	is, claim, err := e.whose(ctx, t, row)
+	if err != nil {
+		return err
+	}
+	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" {
+		if err := e.settles(ctx, t, row, false); err != nil {
+			return err
+		}
+		return errors.New("hostd.db was put back, and what the home is by now was not known here until now: `cyfr-hostd standby list` says it, and whether this node stands by for the home still")
+	}
+	return e.opens(ctx, t, row, "")
+}

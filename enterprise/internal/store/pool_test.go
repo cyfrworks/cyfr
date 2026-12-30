@@ -285,7 +285,7 @@ func TestWhatANodeSaysIsNoMatterOfTheNextOnes(t *testing.T) {
 		"it was here, and went": func(t *testing.T, s *Store, _, two *identity.Key) (*identity.Key, [][]byte) {
 			row := home(1)
 			row.ID, row.State = of, Removed
-			must(t, errors.Join(s.Add(row), s.Follows(of, "here", two.ID(), 6), s.Remove(of)))
+			must(t, errors.Join(s.Add(row), s.Follows(of, "here", two.ID(), 6, false), s.Remove(of)))
 			return two, nil
 		},
 		"the operator says so": func(t *testing.T, s *Store, _, two *identity.Key) (*identity.Key, [][]byte) {

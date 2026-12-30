@@ -24,6 +24,10 @@ var (
 	// ErrUnsettled is of a home of which the storage may lack something that is
 	// here, or has no whole copy.
 	ErrUnsettled = errors.New("the object storage may lack something of the home yet")
+	// ErrComes is of a home that its claim offers to this node, and ErrHere of one that it
+	// names this node for.
+	ErrComes = errors.New("the home's claim offers it to this node")
+	ErrHere  = errors.New("the home is this node's by its claim")
 	// ErrPutBack is of a home whose claim is from before its last opening. The
 	// other node would refuse it, and nobody could open it any more.
 	ErrPutBack = errors.New("the home's claim in the object storage is from before its last opening: the storage was put back")
@@ -62,8 +66,12 @@ func (g *Group) handed(c *Claim, to string, least int64) (bool, error) {
 // least is the last generation that the home's teller served. The very claim that
 // this takes the place of, or finds done, is of that opening or a later one. Else
 // it is ErrPutBack, and nothing is written.
-func (g *Group) Offer(ctx context.Context, home, to string, least int64) error {
-	return g.rewrites(ctx, home, "handing the home over", func(c *Claim) (next Claim, done bool, err error) {
+//
+// asks fails where the other node does not take the home, and nothing is written then. It is
+// asked once the claim is read that this takes the place of. So a node that says no before it
+// moves the claim (Decline) is heard, or this write is not done.
+func (g *Group) Offer(ctx context.Context, home, to string, least int64, asks func(context.Context) error) error {
+	return g.rewrites(ctx, home, "handing the home over", asks, func(c *Claim) (next Claim, done bool, err error) {
 		handed, err := g.handed(c, to, least)
 		switch {
 		case handed || err != nil:
@@ -85,7 +93,7 @@ func (g *Group) Offer(ctx context.Context, home, to string, least int64) error {
 // was written before and not heard of could be done after a look. least is as
 // Offer has it.
 func (g *Group) Stand(ctx context.Context, home, to string, least int64) error {
-	return g.rewrites(ctx, home, "saying who stands by for the home", func(c *Claim) (next Claim, done bool, err error) {
+	return g.rewrites(ctx, home, "saying who stands by for the home", nil, func(c *Claim) (next Claim, done bool, err error) {
 		switch {
 		case c.Owner != g.Node || c.OfferedTo != "" || c.Retired:
 			return next, false, ErrElsewhere
@@ -104,7 +112,7 @@ func (g *Group) Stand(ctx context.Context, home, to string, least int64) error {
 // since its opening least. Where a claim from before that says so it is ErrPutBack:
 // whether it was handed over since is not known, and nothing is written.
 func (g *Group) Keep(ctx context.Context, home, to string, least int64) error {
-	return g.rewrites(ctx, home, "keeping the home", func(c *Claim) (next Claim, done bool, err error) {
+	return g.rewrites(ctx, home, "keeping the home", nil, func(c *Claim) (next Claim, done bool, err error) {
 		handed, err := g.handed(c, to, least)
 		switch {
 		case err != nil:
@@ -118,9 +126,72 @@ func (g *Group) Keep(ctx context.Context, home, to string, least int64) error {
 	})
 }
 
+// Back has the home be this node's alone, which it offered to the node to, or to whomever
+// where that is empty: that node says that it does not take it, or this one's operator that it
+// is to stay. It is nil once a claim is there that this wrote. Nobody claims the home by the
+// offer from then on, and nothing that this node wrote before is done any more. One that was
+// claimed first is ErrElsewhere, and stays so.
+func (g *Group) Back(ctx context.Context, home, to string) error {
+	return g.rewrites(ctx, home, "having the home stay", nil, func(c *Claim) (next Claim, done bool, err error) {
+		if c.Owner != g.Node || c.Retired || to != "" && c.OfferedTo != "" && c.OfferedTo != to {
+			return next, false, ErrElsewhere
+		}
+		next = c.anew()
+		next.OfferedTo = ""
+		return next, false, nil
+	})
+}
+
+// Retake has the home be offered to this node by the node to, which has claimed it and says,
+// signed, that it does not have it: it was put back to before that. So the home comes back as
+// any that is handed over, in the place of the very claim that is there.
+func (g *Group) Retake(ctx context.Context, home, to string) error {
+	return g.rewrites(ctx, home, "having the home back", nil, func(c *Claim) (next Claim, done bool, err error) {
+		switch {
+		case c.Retired || c.Owner != to || c.OfferedTo != "" && c.OfferedTo != g.Node:
+			return next, false, ErrElsewhere
+		case c.OfferedTo == g.Node:
+			return next, true, nil
+		}
+		return c.offered(g.Node), false, nil
+	})
+}
+
+// Decline has the home not come here from the node from, which was told so before this. It is
+// nil once no offer of that node's can be done any more that it began before: the claim is
+// written anew, with the same owner, in the place of the version that such an offer would be
+// in the place of. Only then is what this node made for the home of no use. With back an offer
+// that is there is given back by that; else it is ErrComes. A home that is this node's by its
+// claim is ErrHere.
+//
+// The claim of a home that is open is left alone, whose own it is to write. It is of a later
+// version than any that an offer is in the place of, since a home is closed for that. One that
+// is another's by now, or offered to another, is offered here by nobody.
+func (g *Group) Decline(ctx context.Context, home, from string, back bool) error {
+	err := g.rewrites(ctx, home, "having the home stay where it is", nil, func(c *Claim) (next Claim, done bool, err error) {
+		switch {
+		case c.Retired:
+			return next, true, nil
+		case c.Owner == g.Node:
+			return next, false, ErrHere
+		case c.Owner != from || c.OfferedTo != "" && c.OfferedTo != g.Node || c.Open:
+			return next, true, nil
+		case c.OfferedTo != "" && !back:
+			return next, false, ErrComes
+		}
+		next = c.anew()
+		next.OfferedTo = ""
+		return next, false, nil
+	})
+	if errors.Is(err, ErrElsewhere) {
+		return nil // There is no claim.
+	}
+	return err
+}
+
 // rewrites has the home's claim be the next, in the place of the one that is
-// there, unless it is done by that already.
-func (g *Group) rewrites(ctx context.Context, home, what string, next func(*Claim) (Claim, bool, error)) error {
+// there, unless it is done by that already. asks is asked between the two, if it is there.
+func (g *Group) rewrites(ctx context.Context, home, what string, asks func(context.Context) error, next func(*Claim) (Claim, bool, error)) error {
 	claim, version, err := g.Claim(ctx, home)
 	if err != nil {
 		return err
@@ -131,6 +202,11 @@ func (g *Group) rewrites(ctx context.Context, home, what string, next func(*Clai
 	to, done, err := next(claim)
 	if done || err != nil {
 		return err
+	}
+	if asks != nil {
+		if err := asks(ctx); err != nil {
+			return err
+		}
 	}
 	text, err := to.text()
 	if err != nil {
