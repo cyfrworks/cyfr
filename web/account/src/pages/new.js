@@ -37,8 +37,8 @@ import {Refusal, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
 import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
-import {compose, signWith as signRequest} from "../registry.js"
-import {here, readName} from "./common.js"
+import {compose, isHandle, signWith as signRequest} from "../registry.js"
+import {here} from "./common.js"
 import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readTerms} from "../network.js"
@@ -73,6 +73,13 @@ async function showTerms(doc, env, policy, ids) {
   } catch (_error) {
     // The link to policy.url stays.
   }
+}
+
+/** The name `typed` spells, as a registry holds it: throws `name_empty` or `name_invalid`. */
+function readName(typed) {
+  const name = typed.trim().toLowerCase()
+  if (!name) refuse("name_empty")
+  return isHandle(name) ? name : refuse("name_invalid")
 }
 
 export class Creation {

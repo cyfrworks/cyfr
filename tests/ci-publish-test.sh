@@ -3,10 +3,9 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Regression cases for the tag pipeline's image publication against a local
-# registry: release.yml's one build per platform, loaded for the scan and
-# pushed by digest; scripts/ci/scanned-is-pushed.sh, which proves the
-# scanned image is the pushed one; scripts/ci/candidate-image.sh, which sets
-# that image out for the proofs; scripts/ci/merge-image.sh, which merges
+# registry: release.yml's one build per platform, pushed by digest;
+# scripts/ci/candidate-image.sh, which sets the image that digest pulls out for
+# its scan, its start and its proofs; scripts/ci/merge-image.sh, which merges
 # exactly the digests a run pushed, by digest alone, and prints the manifest;
 # and scripts/ci/tag-image.sh, which names it last, and moves :latest forward
 # to it only for a release that is not a pre-release. The hosting machine's image
@@ -16,24 +15,22 @@
 # image holding its base's files and the context's.
 #
 # Two runs, A and B, push between each other's steps. Each run's manifest
-# must list its own images only, what its proofs run must be its own, and no
-# name leads to either before it is given one. The same interleaving through
+# must list its own images only, what is set out of one must be its own, all of
+# it and not its files alone, and no name leads to either before it is given one. The same interleaving through
 # mutable :amd64/:arm64 tags and a read of :latest is the negative control:
 # it must show the mix.
 #
 # The images are FROM scratch, so both platforms build on any host without
 # emulation. The registry with its anonymous volume, the builder and the
-# loaded images are this run's alone and are removed on exit, INT, TERM
+# image it sets out are this run's alone and are removed on exit, INT, TERM
 # and HUP, and the last case checks the volume is gone; the builder is
 # registered in a buildx configuration under the scratch directory, so the
 # host's builders and its default builder are untouched. A KILL leaves
 # them behind under names carrying the test's pid.
 #
 # Needs docker with buildx, jq and curl, and pulls registry:3 and BuildKit's
-# image when they are missing. The daemon must use the containerd image
-# store, which CI switches to with scripts/ci/containerd-image-store.sh, as
-# release.yml does: the classic store cannot load an image carrying its
-# attestation, and the test refuses to start on it.
+# image when they are missing. Either of Docker's image stores will do, as for
+# release.yml.
 #
 # Usage: bash tests/ci-publish-test.sh
 set -uo pipefail
@@ -42,8 +39,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 merge="$root/scripts/ci/merge-image.sh"
 name_image="$root/scripts/ci/tag-image.sh"
 set_out="$root/scripts/ci/candidate-image.sh"
-same="$root/scripts/ci/scanned-is-pushed.sh"
-store="$root/scripts/ci/containerd-image-store.sh"
+buildkit_image=$("$root/scripts/ci/buildkit.sh") || exit 1
 registry_image=registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
 tmp=${TMPDIR:-/tmp}
 scratch=$(mktemp -d "${tmp%/}/cyfr-ci-publish-test.XXXXXX") || {
@@ -55,15 +51,8 @@ export BUILDX_CONFIG="$scratch/buildx"
 registry_id=
 registry_volumes=
 builder=
-# The images the builds load, listed here because the builds run in
-# command substitutions.
-scan_images=()
-for run in a b ent; do
-  for arch in amd64 arm64; do scan_images+=("cyfr-ci-publish-scan/$run:$arch-$$"); done
-done
-# What the proofs run, under the name they know it by.
+# What is set out, under the name that its proofs know it by.
 proved="cyfr-ci-publish-proved:$$"
-scan_images+=("$proved")
 
 # -v: the registry image declares a volume, and a container removed
 # without it leaves that anonymous volume behind on every run.
@@ -75,7 +64,7 @@ remove_registry() {
 cleanup() {
   remove_registry
   [ -n "$builder" ] && docker buildx rm -f "$builder" > /dev/null 2>&1
-  docker image rm -f "${scan_images[@]}" > /dev/null 2>&1
+  docker image rm -f "$proved" > /dev/null 2>&1
   rm -rf "$scratch"
 }
 trap cleanup EXIT
@@ -93,7 +82,6 @@ for tool in docker jq curl; do
   command -v "$tool" > /dev/null || die "$tool is not on PATH"
 done
 docker buildx version > /dev/null 2>&1 || die "docker buildx is not available"
-"$store" --check > /dev/null 2> "$scratch/err" || die "the Docker daemon is not on the containerd image store"
 
 failures=0
 cases=0
@@ -129,21 +117,23 @@ curl -fsS "http://$reg/v2/" > /dev/null 2>&1 || die "the registry did not answer
 # networking lets BuildKit reach the registry on the host's loopback, and
 # plain HTTP is allowed for this registry alone.
 printf '[registry."%s"]\n  http = true\n' "$reg" > "$scratch/buildkitd.toml"
-"$root/scripts/ci/retry.sh" docker pull -q moby/buildkit:buildx-stable-1 > /dev/null 2> "$scratch/err" ||
+"$root/scripts/ci/retry.sh" docker pull -q "$buildkit_image" > /dev/null 2> "$scratch/err" ||
   die "cannot pull BuildKit's image"
-docker buildx create --name "$name" --driver docker-container --driver-opt network=host \
+docker buildx create --name "$name" --driver docker-container --driver-opt network=host --driver-opt "image=$buildkit_image" \
   --buildkitd-config "$scratch/buildkitd.toml" --bootstrap > /dev/null 2> "$scratch/err" ||
   die "cannot create a docker-container builder"
 builder=$name
 
 # --- helpers ---
 
-# context RUN: a FROM scratch build context holding one file naming RUN.
+# context RUN: a FROM scratch build context holding one file naming RUN, and a
+# second Dockerfile, of an image of the same file that starts another program.
 context() {
   local dir="$scratch/ctx-$1"
   if [ ! -d "$dir" ]; then
     mkdir -p "$dir"
-    printf 'FROM scratch\nCOPY run.txt /run.txt\n' > "$dir/Dockerfile"
+    printf 'FROM scratch\nCOPY run.txt /run.txt\nENTRYPOINT ["/run"]\n' > "$dir/Dockerfile"
+    printf 'FROM scratch\nCOPY run.txt /run.txt\nENTRYPOINT ["/other"]\n' > "$dir/other.Dockerfile"
     printf '%s\n' "$1" > "$dir/run.txt"
   fi
   echo "$dir"
@@ -173,19 +163,19 @@ build() {
   jq -r '."containerimage.digest"' "$meta"
 }
 
-# held IMAGE: the file each run's image has, as the local IMAGE has it.
+# held IMAGE FILE: the FILE of the local IMAGE.
 held() {
   local made
   made=$(docker create "$1" nothing) || return 1
-  docker cp "$made:/run.txt" - | tar -xO
+  docker cp "$made:/$2" - | tar -xO
   docker rm "$made" > /dev/null
 }
 
-# release.yml's build: one build, loaded for the scan and pushed by digest,
-# with the max-mode provenance its `provenance: mode=max` input asks for.
+# release.yml's build: one build, pushed by digest, with the max-mode
+# provenance its `provenance: mode=max` input asks for. A third argument is
+# another Dockerfile of the context.
 pipeline_build() {
-  build "$1" "$2" --attest=type=provenance,mode=max \
-    "type=docker,name=cyfr-ci-publish-scan/$1:$2-$$" \
+  build "$1" "$2" --attest=type=provenance,mode=max ${3:+"--file=$(context "$1")/$3"} \
     "type=image,name=$reg/publish,push-by-digest=true,name-canonical=true,push=true"
 }
 
@@ -247,18 +237,6 @@ shim() {
   } > "$dir/docker"
   chmod +x "$dir/docker"
 }
-# blank_shim DIR PATTERN: a docker that answers a call matching PATTERN
-# with nothing and success, and every other call as the real one.
-blank_shim() {
-  mkdir -p "$1"
-  {
-    echo '#!/usr/bin/env bash'
-    printf 'pattern=%q\n' "$2"
-    printf 'if [[ "$*" =~ $pattern ]]; then mkdir -p %q; exit 0; fi\n' "$1/fired"
-    printf 'exec %q "$@"\n' "$real_docker"
-  } > "$1/docker"
-  chmod +x "$1/docker"
-}
 
 # --- A and B build and push ---
 
@@ -294,57 +272,7 @@ label="pushing by digest leaves no tag in the registry"
 tags=$(tags_of publish)
 if [ -z "$tags" ]; then pass "$label"; else fail "$label" "tags: $tags"; fi
 
-# --- the scanned image is the pushed one ---
-
-label="scanned-is-pushed accepts each build's loaded image and its pushed digest"
-ok=1
-for build in "a amd64 $a_amd64" "a arm64 $a_arm64" "b amd64 $b_amd64" "b arm64 $b_arm64"; do
-  read -r run arch digest <<< "$build"
-  run_script "$same" "cyfr-ci-publish-scan/$run:$arch-$$" "$reg/publish" "$digest"
-  [ "$code" = 0 ] || { ok=0; echo "  $run $arch: exit $code: $(cat "$scratch/err")"; }
-done
-if [ "$ok" = 1 ]; then pass "$label"; else fail "$label"; fi
-
-label="scanned-is-pushed refuses a pushed image that differs by one file"
-run_script "$same" "cyfr-ci-publish-scan/a:amd64-$$" "$reg/publish" "$b_amd64"
-if [ "$code" = 1 ] && grep -qF 'is not the scanned image' "$scratch/err"; then pass "$label"; else
-  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
-fi
-
-label="scanned-is-pushed refuses a digest the registry does not hold"
-run_script "$same" "cyfr-ci-publish-scan/a:amd64-$$" "$reg/publish" "sha256:$(printf '0%.0s' $(seq 64))"
-if [ "$code" = 1 ]; then pass "$label"; else fail "$label" "exit $code"; fi
-
-label="scanned-is-pushed refuses an empty registry answer"
-blank_shim "$scratch/shim-blank-registry" '^buildx imagetools inspect .* --format \{\{json \.Image\}\}$'
-PATH="$scratch/shim-blank-registry:$PATH" run_script "$same" "cyfr-ci-publish-scan/a:amd64-$$" "$reg/publish" "$a_amd64"
-if [ "$code" = 1 ] && [ -d "$scratch/shim-blank-registry/fired" ] && grep -qF 'no single image with layers' "$scratch/err"; then
-  pass "$label"
-else
-  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
-fi
-
-label="scanned-is-pushed refuses an empty local answer"
-blank_shim "$scratch/shim-blank-local" '^image inspect '
-PATH="$scratch/shim-blank-local:$PATH" run_script "$same" "cyfr-ci-publish-scan/a:amd64-$$" "$reg/publish" "$a_amd64"
-if [ "$code" = 1 ] && [ -d "$scratch/shim-blank-local/fired" ] && grep -qF 'has no layers in the local daemon' "$scratch/err"; then
-  pass "$label"
-else
-  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
-fi
-
-label="scanned-is-pushed refuses an empty answer from both sides"
-blank_shim "$scratch/shim-blank-both" '^(image inspect |buildx imagetools inspect .* --format \{\{json \.Image\}\}$)'
-PATH="$scratch/shim-blank-both:$PATH" run_script "$same" "cyfr-ci-publish-scan/a:amd64-$$" "$reg/publish" "$a_amd64"
-if [ "$code" = 1 ] && [ -d "$scratch/shim-blank-both/fired" ]; then pass "$label"; else
-  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
-fi
-
-label="scanned-is-pushed refuses an image the daemon does not hold"
-run_script "$same" "cyfr-ci-publish-scan/none:amd64-$$" "$reg/publish" "$a_amd64"
-if [ "$code" = 1 ]; then pass "$label"; else fail "$label" "exit $code"; fi
-
-# --- the proofs run the pushed image ---
+# --- what is scanned, started and proved is the pushed image ---
 
 case $(uname -m) in
   x86_64) here=amd64 a_here=$a_amd64 b_here=$b_amd64 ;;
@@ -356,21 +284,33 @@ mkdir -p "$scratch/no-wait"
 printf '#!/bin/sh\n' > "$scratch/no-wait/sleep"
 chmod +x "$scratch/no-wait/sleep"
 
-label="the image the proofs run is the one their run pushed, whatever had its name before"
-docker tag "cyfr-ci-publish-scan/b:$here-$$" "$proved"
-before=$(held "$proved")
+label="the image that is set out is the one its run pushed, whatever had its name before"
+run_script "$set_out" "$reg/publish" "$b_here" "$proved"
+before=$(held "$proved" run.txt)
 run_script "$set_out" "$reg/publish" "$a_here" "$proved"
-if [ "$code" = 0 ] && [ "$before" = b ] && [ "$(held "$proved")" = a ] &&
-  [ "$(docker image inspect --format '{{json .RootFS.Layers}}' "$proved")" = \
-    "$(docker image inspect --format '{{json .RootFS.Layers}}' "cyfr-ci-publish-scan/a:$here-$$")" ]; then
+if [ "$code" = 0 ] && [ "$before" = b ] && [ "$(held "$proved" run.txt)" = a ]; then pass "$label"; else
+  fail "$label" "exit $code" "it held '$before' and holds '$(held "$proved" run.txt)'" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+fi
+
+# Its files tell nothing of it: what is no file is of the image too.
+label="an image of the same files that starts another program is told apart, and set out as itself"
+other=$(pipeline_build a "$here" other.Dockerfile)
+said=()
+for digest in "$a_here" "$other"; do
+  run_script "$set_out" "$reg/publish" "$digest" "$proved"
+  said+=("$(docker image inspect --format '{{json .RootFS.Layers}} {{json .Config.Entrypoint}}' "$proved")")
+done
+if is_digest "$other" && [ "$other" != "$a_here" ] && [ "${said[0]% *}" = "${said[1]% *}" ] &&
+  [ "${said[0]##* }" = '["/run"]' ] && [ "${said[1]##* }" = '["/other"]' ]; then
   pass "$label"
 else
-  fail "$label" "exit $code" "it held '$before' and holds '$(held "$proved")'" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+  fail "$label" "exit $code" "the first: ${said[0]}" "the other: ${said[1]}"
 fi
+run_script "$set_out" "$reg/publish" "$a_here" "$proved"
 
 label="a digest nobody pushed sets nothing out, and leaves the name where it was"
 PATH="$scratch/no-wait:$PATH" run_script "$set_out" "$reg/publish" "sha256:$(printf '0%.0s' $(seq 64))" "$proved"
-if [ "$code" = 1 ] && [ "$(held "$proved")" = a ] && grep -qF 'could not be pulled' "$scratch/err"; then pass "$label"; else
+if [ "$code" = 1 ] && [ "$(held "$proved" run.txt)" = a ] && grep -qF 'could not be pulled' "$scratch/err"; then pass "$label"; else
   fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
 fi
 
@@ -680,25 +620,16 @@ enterprise_build() {
 }
 enterprise_pushed() {
   enterprise_build "$1" "$2" --attest=type=provenance,mode=max \
-    "type=docker,name=cyfr-ci-publish-scan/ent:$1-$$" \
     "type=image,name=$reg/publish-enterprise,push-by-digest=true,name-canonical=true,push=true"
 }
 ent_amd64=$(enterprise_pushed amd64 "$a_amd64")
 ent_arm64=$(enterprise_pushed arm64 "$a_arm64")
 is_digest "$ent_amd64" "$ent_arm64" || die "an enterprise build reported no digest"
 
-label="each enterprise build's scanned image is its pushed one"
-ok=1
-for build in "amd64 $ent_amd64" "arm64 $ent_arm64"; do
-  read -r arch digest <<< "$build"
-  run_script "$same" "cyfr-ci-publish-scan/ent:$arch-$$" "$reg/publish-enterprise" "$digest"
-  [ "$code" = 0 ] || { ok=0; echo "  $arch: exit $code: $(cat "$scratch/err")"; }
-done
-if [ "$ok" = 1 ]; then pass "$label"; else fail "$label"; fi
-
-label="scanned-is-pushed refuses the base for the enterprise image made on it"
-run_script "$same" "cyfr-ci-publish-scan/a:amd64-$$" "$reg/publish-enterprise" "$ent_amd64"
-if [ "$code" = 1 ] && grep -qF 'is not the scanned image' "$scratch/err"; then pass "$label"; else
+label="the enterprise image that is set out is the one made on its base"
+[ "$here" = amd64 ] && ent_here=$ent_amd64 || ent_here=$ent_arm64
+run_script "$set_out" "$reg/publish-enterprise" "$ent_here" "$proved"
+if [ "$code" = 0 ] && [ "$(held "$proved" run.txt)" = a ] && [ "$(held "$proved" hosting.txt)" = hosting ]; then pass "$label"; else
   fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
 fi
 

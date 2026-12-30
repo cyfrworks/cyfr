@@ -167,9 +167,9 @@ struct Back {
 }
 
 /// Connects the account a person authorized at their provider. Whoever
-/// posts what they came back with is that person, signed in: the grant is
-/// theirs alone to spend, and Sanctum holds it to that. Nothing of it is
-/// kept here, and its code is said nowhere.
+/// posts what they came back with is that person, in the session that asked:
+/// the grant is that session's alone to spend, and Sanctum holds it to that.
+/// Nothing of it is kept here, and its code is said nowhere.
 pub(crate) async fn came_back(
     home: &Home,
     asking: &Asking,

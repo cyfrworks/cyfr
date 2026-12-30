@@ -494,9 +494,14 @@ pub mod file {
     impl ::prima::op::Bounded for FileOfferArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::check_text("files", item, 5, 1024)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_text("files", item, 5, 1024)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             ::prima::op::check_written("to", &self.to, 40, 40)?;
             Ok(())
@@ -821,7 +826,7 @@ pub mod file {
                     9007199254740991,
                 )?;
             }
-            ::prima::op::Bounded::check(&self.content)?;
+            ::prima::op::check_within("content", &self.content)?;
             ::prima::op::check_text("path", &self.path, 5, 1024)?;
             if let Some(value) = &self.seen {
                 ::prima::op::check_integer(
@@ -1018,7 +1023,7 @@ pub mod file {
                     ::prima::op::check_text("folder", held, 1, 255)?;
                 }
                 Self::File(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("file", held)?;
                 }
             }
             Ok(())
@@ -1073,9 +1078,14 @@ pub mod file {
                 9007199254740991,
             )?;
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("from", &self.from, 40, 40)?;
             ::prima::op::check_written("offer", &self.offer, 40, 40)?;
             ::prima::op::check_integer(

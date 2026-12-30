@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use ::emissary::routes::{Admission, Door, ROUTES, Route, Verb};
+use prima::testkit::{own_vectors, text};
 use prima::{AdmissionEntry, Ingress, OriginRule};
 use sanctum::testing::{Account, alice, carol};
 use serde_json::{Value, json};
@@ -303,17 +304,22 @@ async fn each_route_is_held_to_where_its_request_says_it_was_made() {
 async fn what_comes_back_from_a_provider_is_posted_by_the_homes_own_page_signed_in() {
     let house = House::new();
     let cookie = house.alice().await;
-    let (state, code) = ("a-state-nobody-waits-for", "4/0A-canary-code");
+    let vectors = own_vectors("oauth_return");
+    let callback = text(vectors.section("callback_path"));
     // The page a provider sends a person back to is the same for everyone,
     // whatever its address carries and whoever holds a cookie.
-    let came = format!("/auth/oauth/callback?state={state}&code={code}");
     let page = house.asks(Ingress::Loopback, Ask::get("/")).await;
-    let back = Ask::get(&came).header("cookie", &cookie);
-    assert_eq!(house.asks(Ingress::Loopback, back).await, page);
-    assert!(!page.text().contains(code));
+    for case in vectors.cases("pages") {
+        let came = format!("{callback}?{}", text(&case["query"]));
+        let back = Ask::get(&came).header("cookie", &cookie);
+        let back = house.asks(Ingress::Loopback, back).await;
+        assert_eq!(back, page, "{}", case["why"]);
+    }
 
-    let posted = |body: Value| Ask::post("/auth/oauth/callback", &body);
-    let brought = json!({ "state": state, "code": code });
+    let posted = |body: Value| Ask::post(callback, &body);
+    let mut posts = vectors.cases("pages").iter();
+    let brought = posts.find_map(|case| case.get("posts")).unwrap().clone();
+    let (state, code) = (text(&brought["state"]), text(&brought["code"]));
     // Nobody waits for it: whoever is signed in is told so, and so is
     // whoever is not, and a chat's token brings nothing back.
     let signed_in = house.page(posted(brought.clone()).header("cookie", &cookie));
