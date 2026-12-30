@@ -19,6 +19,7 @@ import { type Ground, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
+import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
@@ -256,7 +257,7 @@ test("whoever is let in may be made an administrator or removed, and what someon
 test("a decision that stands for many says how many more there were, and until when", async () => {
   const at = Date.UTC(2026, 11, 30, 9, 0);
   const until = at + 20 * 60_000;
-  const decision = { operation: "vault.list", actor: "person", admitted: false, class: "invalid_argument", at };
+  const decision = { operation: "vault.list", title: "Credentials", actor: "person", admitted: false, came_to: "refused", class: "invalid_argument", at };
   const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
@@ -264,6 +265,37 @@ test("a decision that stands for many says how many more there were, and until w
   assert.equal(said.length, 2);
   assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
   assert.ok(said[1]?.endsWith(when(at)), said[1]);
+});
+
+test("a decision says what was asked, what came of it and why, in words a person reads", async () => {
+  const at = Date.UTC(2026, 11, 30, 9, 0);
+  const of = (came_to: string, more: Json = {}) => ({ decision: 1, operation: "vault.put", title: "Add this credential", actor: "person", admitted: true, came_to, at, ...more });
+  const decisions = [
+    of("done"),
+    of("unsigned", { class: "confirmation_required", why: "Confirm this change first." }),
+    of("refused", { class: "invalid_argument", why: "“Name” is empty." }),
+    of("nothing", { actor: "turn" }),
+    of("begun", { actor: "standing" }),
+    of("asked", { actor: "turn" }),
+    of("failed", { class: "conflict", why: "This confirmation was already used." }),
+    of("unknown", { actor: "run", title: undefined, operation: "unknown" }),
+  ];
+  const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
+  const made = await shown(settings(on, "home"));
+  const rows = made.classed("setting-meta").map((meta) => meta.textContent);
+  assert.deepEqual(rows, [
+    `DoneYou · ${when(at)}`,
+    `Asked you to signYou · ${when(at)}`,
+    `RefusedYou · ${when(at)} · “Name” is empty.`,
+    `Nothing changedYour Aqua · ${when(at)}`,
+    `StartedA chat · ${when(at)}`,
+    `Asked you firstYour Aqua · ${when(at)}`,
+    `FailedYou · ${when(at)} · This confirmation was already used.`,
+    `Not knownA run · ${when(at)}`,
+  ]);
+  const text = made.textContent ?? "";
+  assert.ok(text.includes("Add this credential") && text.includes("Something this CYFR does not know"), text);
+  for (const unread of ["vault.put", "invalid_argument", "confirmation_required"]) assert.ok(!text.includes(unread), unread);
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
@@ -1277,32 +1309,243 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
 });
 
-test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {
+test("the registry on the screen is the one that is asked, for a search and each further page of it", async () => {
+  const [MINE, HOMES] = ["https://mine.example", "https://registry.cyfr.run"];
+  const one = { entry: "r:alice.weather:1.0.0", description: "Weather", deprecated: "use 2.0.0" };
   const { ground: on, kernel } = await ground({
-    "entry.publish": { published: { entry: "t:local.weather-lookup:0.5.0", registry: "https://registry.example", digest: "sha256:0" } },
-    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
+    ...chosen([{ address: MINE }], [], [HOMES]),
+    "registry.search": ({ registry, text, from }: Json) => ({ published: { registry, entries: text || registry === HOMES ? [] : [one], ...(text || registry === HOMES || from ? {} : { next: 50 }) } }),
+    "entry.pull": { pulled: { entry: one.entry, registry: MINE, digest: "", signed: false } },
   });
-  const published = await shown(entry(on, "t:local.weather-lookup"));
-  published.button("Publish this").click();
+  const made = await shown(entries(on));
+  const part = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Entries you can get") as Page;
+  const [where, text] = [part.tagged("select")[0] as Page, part.tagged("input")[0] as Page];
+  assert.deepEqual(where.tagged("option").map(({ textContent }) => textContent), [MINE, HOMES]);
+  assert.ok(part.textContent.includes("is sent the words you search for"));
+  const asked = () => kernel.asked("registry.search").at(-1);
+  // Opened, it asks the one that is named, with no words.
+  assert.deepEqual(kernel.asked("registry.search"), [{ registry: MINE }]);
+  assert.ok([one.entry, "Weather", "Deprecated", "use 2.0.0"].every((words) => part.textContent.includes(words)), part.textContent);
+  // Words that are typed go nowhere until they are searched for, and a further page is of the search it is under.
+  text.value = "rain";
+  part.button("More").click();
   await settle();
+  assert.deepEqual(asked(), { registry: MINE, from: 50 });
+  part.button("Get").click();
+  await settle();
+  assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: MINE }]);
+  assert.equal(made.classed("feedback")[0]?.textContent, `You have ${one.entry} now. Choose it under Details to use it.`);
+  part.button("Search").click();
+  await settle();
+  assert.deepEqual(asked(), { registry: MINE, text: "rain" });
+  assert.ok(part.textContent.includes(`Nothing at ${MINE} matches.`));
 
-  const offered = await shown(files(on));
-  await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
-  assert.deepEqual(kernel.asked("entry.publish"), [{ entry: "t:local.weather-lookup:0.5.0" }]);
-  assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
-  for (const [made, words] of [[published, "Published."], [offered, "Offered."]] as const) {
-    const feedback = made.classed("feedback")[0];
-    assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", words]);
-    assert.ok(made.classed("trouble").every((alert) => alert.textContent === ""));
+  [where.value, text.value] = [HOMES, ""];
+  part.button("Search").click();
+  await settle();
+  assert.deepEqual(asked(), { registry: HOMES });
+  assert.ok(part.textContent.includes(`${HOMES} has no entries yet.`));
+  assert.equal(/copy|build/i.test(part.textContent), false);
+});
+
+test("words that are typed go to no registry before they are searched for, when another is chosen or one is asked again", async () => {
+  const [MINE, HOMES] = ["https://mine.example", "https://registry.cyfr.run"];
+  const waits: ((answer: unknown) => void)[] = [];
+  const { ground: on, kernel } = await ground({ ...chosen([{ address: MINE }], [], [HOMES]), "registry.search": () => new Promise((resolve) => waits.push(resolve)) });
+  const made = await shown(entries(on));
+  const part = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Entries you can get") as Page;
+  const [where, text] = [part.tagged("select")[0] as Page, part.tagged("input")[0] as Page];
+  const asked = () => kernel.asked("registry.search");
+  const gets = () => part.tagged("button").filter(({ textContent }) => textContent === "Get").length;
+  const answers = async (registry: string, entries: Json[]) => (waits.shift()?.({ published: { registry, entries } }), shown({ element: made } as unknown as View));
+  await answers(MINE, [{ entry: "r:alice.weather:1.0.0", description: "" }]);
+  assert.equal(gets(), 1);
+
+  // Another that is chosen is looked through by no words, and what the first has cannot be got under its name.
+  [where.value, text.value] = [HOMES, "a draft"];
+  where.dispatch("change", {});
+  await settle();
+  assert.deepEqual(asked(), [{ registry: MINE }, { registry: HOMES }]);
+  assert.deepEqual([gets(), text.value], [0, "a draft"]);
+  await answers(HOMES, [{ entry: "r:cyfr.clock:1.0.0", description: "" }]);
+  assert.equal(gets(), 1);
+
+  // An Enter that ends a word of an input method is still typing.
+  text.value = "rain";
+  for (const more of [{ isComposing: true }, { keyCode: 229 }]) text.dispatch("keydown", { key: "Enter", ...more });
+  await settle();
+  assert.equal(asked().length, 2);
+
+  // What failed is asked again as it was, whatever the field says by then.
+  text.dispatch("keydown", { key: "Enter" });
+  waits.shift()?.(Promise.reject(refusal("registry_unreachable", "No.")));
+  await shown({ element: made } as unknown as View);
+  text.value = "another draft";
+  part.button("Retry").click();
+  await settle();
+  assert.deepEqual(asked().slice(2), [{ registry: HOMES, text: "rain" }, { registry: HOMES, text: "rain" }]);
+  await answers(HOMES, []);
+  assert.ok(part.textContent.includes(`Nothing at ${HOMES} matches.`));
+});
+
+test("a registry that was taken away is told as such where it is searched, and none at all asks nothing", async () => {
+  const { ground: on, kernel } = await ground({ ...chosen([], [], ["https://registry.cyfr.run"]), "registry.search": refusal("registry_not_chosen", "No.") });
+  const made = await shown(entries(on));
+  assert.ok(made.textContent.includes(REFUSED.registry_not_chosen));
+  assert.deepEqual(kernel.asked("registry.search"), [{ registry: "https://registry.cyfr.run" }]);
+  const { ground: bare, kernel: quiet } = await ground(chosen([], [], []));
+  assert.ok((await shown(entries(bare))).textContent.includes("No registry is chosen. Add one in Settings, under Registries, to see what it has."));
+  assert.deepEqual(quiet.asked("registry.search"), []);
+});
+
+test("no entry offers to be published", async () => {
+  const { ground: on } = await ground();
+  for (const named of ["t:local.weather-lookup", "r:alice.weather"]) {
+    const made = await shown(entry(on, named));
+    assert.ok(made.textContent.includes("Versions"), named);
+    assert.equal(/publish/i.test(made.textContent), false, named);
   }
 });
 
-test("an entry that was not published is not said to be", async () => {
-  const { ground: on } = await ground({ "entry.publish": { unpublished: { entry: "t:local.weather-lookup:0.5.0", registry: "https://registry.example", digest: "sha256:0", notice: "It would be public.", to_sign: true } } });
-  const made = await shown(entry(on, "t:local.weather-lookup"));
-  made.button("Publish this").click();
+const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+/** What a home answers of registries, whatever each change of them asks for. */
+const chosen = (registries: Json[], namespaces: Json[], defaults: string[], theirs: Json[] = []) => {
+  const everyones = { revision: 3, registries: defaults, namespaces: theirs };
+  const standing = { registries: { revision: 7, registries, namespaces, defaults: everyones } };
+  return {
+    ...Object.fromEntries(["inspect", "set", "add"].map((name) => [`registry.${name}`, standing])),
+    ...Object.fromEntries(["defaults", "offer"].map((name) => [`registry.${name}`, { defaults: everyones }])),
+    "vault.list": ({ after }: Json) => ({
+      entries: after
+        ? { entries: [{ entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: [] }], more: false }
+        : { entries: [{ entry: "ent_1", name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, { entry: "ent_2", name: "Old", kind: "registry", state: "suspended", hosts: [] }], more: true },
+    }),
+  };
+};
+
+test("whoever chose no registry is told which are used, and never that there are and are not any", async () => {
+  for (const [defaults, own, everyones] of [
+    [["https://registry.cyfr.run"], "You have chosen none, so the default ones below are used.", "https://registry.cyfr.run"],
+    [[], "You have chosen none.", "There are none. Whoever gets an entry chooses a registry first."],
+  ] as const) {
+    const { ground: on } = await ground(chosen([], [], [...defaults]));
+    const made = await shown(settings(on, "registries"));
+    const [yours, theirs] = made.classed("part") as [Page, Page];
+    assert.ok(yours.textContent.includes(own), own);
+    assert.ok(theirs.textContent.includes(everyones), everyones);
+  }
+});
+
+test("a registry is used with a credential chosen by its name, and nobody types an id", async () => {
+  const AT = "https://registry.example";
+  const OLD = { address: "https://old.example", credential: "ent_2" };
+  const USED = { address: AT, credential: REGISTRY };
+  const PLACED = { namespace: "alice", registry: AT, signer: "a key" };
+  const HOMES = "https://registry.cyfr.run";
+  const { ground: on, kernel } = await ground(chosen([USED, OLD], [PLACED], [HOMES]));
+  const made = await shown(settings(on, "registries"));
+  assert.ok(made.textContent.includes("Uses Work registry") && made.textContent.includes("Its credential can no longer be used"));
+  assert.equal(made.textContent.includes("ent_"), false);
+  const choice = form(made, "Use a registry").tagged("select")[0] as Page;
+  assert.deepEqual(choice.tagged("option").map(({ textContent }) => textContent), ["None: what is public needs none", "Work registry"]);
+
+  // Another address is added by itself, which its person signs for.
+  await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
+  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", credential: REGISTRY }]);
+  // Anything else is what was read with one thing changed, at the revision it was read at.
+  const whole = { seen: 7, registries: [USED, OLD], namespaces: [PLACED] };
+  const last = () => kernel.asked("registry.set").at(-1);
+  await fill(made, "Choose its credential", { Credential: "" });
+  assert.deepEqual(last(), { ...whole, registries: [{ address: AT }, OLD] });
+  await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: HOMES });
+  assert.deepEqual(last(), { ...whole, namespaces: [PLACED, { namespace: "bob", registry: HOMES }] });
+  // Which is asked first is changed without a signature, and each keeps its credential.
+  made.button("Make first").click();
   await settle();
-  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("trouble")[0]?.textContent], ["", "It was not published."]);
+  assert.deepEqual(last(), { ...whole, registries: [OLD, USED] });
+  assert.equal(kernel.asked("registry.add").length, 1);
+});
+
+test("a registry goes with what comes from it said first, and each of that is placed or let go in the same step", async () => {
+  const [AT, OTHER] = ["https://registry.example", "https://other.example"];
+  const signed = { namespace: "alice", registry: AT, signer: "a key" };
+  const elsewhere = { namespace: "bob", registry: OTHER };
+  for (const own of [true, false]) {
+    const [mine, theirs] = own ? [[AT, OTHER], []] : [[], [AT, OTHER]];
+    const placed = [signed, elsewhere];
+    const { ground: on, kernel } = await ground(chosen(mine.map((address) => ({ address })), own ? placed : [], theirs, own ? [] : placed));
+    const made = await shown(settings(on, "registries"));
+    const asked = () => {
+      const { registries, namespaces } = kernel.asked(own ? "registry.set" : "registry.defaults").at(-1) as Json;
+      return { registries: registries.map((one: Json | string) => (typeof one === "string" ? one : one.address)), namespaces };
+    };
+    const gone = form(made, "Remove");
+    assert.ok(gone.textContent.includes("alice comes from here. Say where from once it is gone."));
+    await fill(made, "Remove", { "From then on": OTHER });
+    assert.deepEqual(asked(), { registries: [OTHER], namespaces: [{ ...signed, registry: OTHER }, elsewhere] });
+    await fill(made, "Remove", { "From then on": "" });
+    assert.deepEqual(asked(), { registries: [OTHER], namespaces: [elsewhere] });
+  }
+});
+
+test("one's own registry goes with what comes from it said first, also where this CYFR has it for everyone", async () => {
+  const [AT, OTHER] = ["https://registry.example", "https://other.example"];
+  const alice = { namespace: "alice", registry: AT, signer: "a key" };
+  const mine = [{ address: AT, credential: REGISTRY }, { address: OTHER }];
+  const { ground: on, kernel } = await ground(chosen(mine, [alice], ["https://home.example", AT]));
+  const made = await shown(settings(on, "registries"));
+  const gone = form(made, "Remove");
+  assert.ok(gone.textContent.includes("alice comes from here."));
+  assert.deepEqual((gone.tagged("select")[0] as Page).tagged("option").map(({ textContent }) => textContent), [
+    OTHER, "https://home.example", `${AT}, as everyone here uses it`, "No registry of its own, and no key",
+  ]);
+  for (const [to, namespaces] of [[OTHER, [{ ...alice, registry: OTHER }]], [AT, [alice]], ["", []]] as const) {
+    await fill(made, "Remove", { "From then on": to });
+    assert.deepEqual(kernel.asked("registry.set").at(-1), { seen: 7, registries: [{ address: OTHER }], namespaces });
+  }
+});
+
+test("what was changed elsewhere meanwhile is said, and what was filled in is still there", async () => {
+  const AT = "https://registry.example";
+  const { ground: on, kernel } = await ground({ ...chosen([{ address: AT }], [], []), "registry.set": { changed: { revision: 8 } } });
+  const made = await shown(settings(on, "registries"));
+  await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: AT });
+  const filled = form(made, "Choose where a namespace comes from");
+  assert.ok(filled.textContent.includes("This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here. Open the page again to see it as it is now."));
+  assert.equal((filled.tagged("input")[0] as Page).value, "bob");
+  made.button("Remove").click();
+  await settle();
+  assert.ok(made.classed("trouble")[0]?.textContent.includes("This was changed elsewhere"));
+  // It is not read again under what its person still has open.
+  assert.equal(kernel.asked("registry.inspect").length, 1);
+});
+
+test("every reason a registry is refused for is told with what to do, and in the home's words where no catalog file has it", async () => {
+  for (const [reason, says] of Object.entries(REFUSED)) {
+    // What happened, and then what to do.
+    assert.ok(/[.] .+[.]$/.test(says), reason);
+    const { ground: on } = await ground({ "entry.pull": refusal(reason, "The home's own words.") });
+    const made = await shown(entries(on));
+    await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+    assert.ok(form(made, "Get an entry from a registry").textContent.includes(says), reason);
+    assert.equal(made.textContent.includes("The home's own words."), false, reason);
+  }
+  // Some addresses are never reached, whoever allows what: no one is said to.
+  assert.equal(/can allow|private/.test(REFUSED.registry_address_refused), false);
+  const { ground: on } = await ground({ "entry.pull": refusal("disk_full", "The disk is full.") });
+  const made = await shown(entries(on));
+  await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+  assert.ok(made.textContent.includes("The disk is full."));
+});
+
+test("offering files is acknowledged in the quiet status area", async () => {
+  const { ground: on, kernel } = await ground({ "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } } });
+  const offered = await shown(files(on));
+  await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
+  assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
+  const feedback = offered.classed("feedback")[0];
+  assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", "Offered."]);
+  assert.ok(offered.classed("trouble").every((alert) => alert.textContent === ""));
 });
 
 test("the appearance is chosen from a card for each theme, drawn in that theme, and from one for each way to walk a thread", async () => {

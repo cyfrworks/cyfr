@@ -21,6 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 const (
@@ -107,10 +108,11 @@ type home struct {
 	// turn is whose turn it is to decide what of it is here: one hello, or
 	// one end of its opening, at a time.
 	turn chan struct{}
-	// last is the last opening whose hello was taken, which no earlier one
-	// comes back after: nil for none, and again once the home is known here
-	// no more.
+	// last is the last opening whose hello was taken, welcomed since or not, and
+	// by the key it was held to: no earlier one by that key comes back after it.
+	// It is nil for none, and again once the home's file is gone.
 	last *locusstream.Opening
+	by   macenvelope.Key
 	// opening is what of it is here, or was last, and ended closes once
 	// nothing of one that has ended is left.
 	opening *Opening
@@ -318,15 +320,18 @@ func (h *Homes) take(it *stranger) {
 		refuse(locusstream.UnknownVersion)
 		return
 	}
+	unjudged := func(err error) {
+		if h.news(hello.Home, "not judged") {
+			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
+		}
+	}
 	known, err := h.keys.Of(ctx, hello.Home)
 	switch {
 	case errors.Is(err, homekeys.ErrUnknown):
 		refuse(locusstream.UnknownHome)
 		return
 	case err != nil:
-		if h.news(hello.Home, "not judged") {
-			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
-		}
+		unjudged(err)
 		return
 	case !hello.IsOf(known.Key, exporter):
 		refuse(locusstream.BadMAC)
@@ -335,6 +340,9 @@ func (h *Homes) take(it *stranger) {
 	h.entered(it)
 	o, why, err := h.welcomed(ctx, hello, known)
 	switch {
+	case err != nil && ctx.Err() == nil:
+		unjudged(err)
+		return
 	case err != nil:
 		if h.news(hello.Home, "not in time") {
 			h.log.Warn("%s, opening %d, was not welcomed in time: what its opening before runs is still ending", hello.Home, hello.Generation)
@@ -349,9 +357,9 @@ func (h *Homes) take(it *stranger) {
 }
 
 // welcomed is the opening a hello that verified is of, or why the hello is
-// not taken, or ctx's error where what was before it had not ended by then.
-// Everything of an earlier opening ends first. known is what the hello was held
-// to.
+// not taken, or an error where that cannot be said: ctx's where what was
+// before it had not ended by then. Everything of an earlier opening ends first.
+// known is what the hello was held to.
 func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known homekeys.Known) (*Opening, locusstream.Unwelcome, error) {
 	h.mu.Lock()
 	it := h.homes[hello.Home]
@@ -366,18 +374,27 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
+	if it.last != nil && !it.by.Equal(known.Key) {
+		// The home is not who had its id before: no opening of theirs, here or
+		// over, says anything of this one's.
+		if _, why, err := h.still(ctx, it, hello.Home, known); why != "" || err != nil {
+			return nil, why, err
+		}
+		if o := it.opening; o != nil && !o.Ended() {
+			h.endOpening(it, homekeys.Another)
+		}
+		it.last = nil
+	}
 	next := locusstream.Opening{Generation: hello.Generation, Activation: hello.Activation}
 	fenced := locusstream.Fence(it.last, next)
 	if fenced.Refused != "" {
 		return nil, fenced.Refused, nil
 	}
-	it.last = &next
+	it.last, it.by = &next, known.Key
 	if o := it.opening; o != nil && !o.Ended() {
 		switch {
 		case fenced.TakesOver:
 			h.endOpening(it, "a later one is here")
-		case !o.worker.Equal(known.Key):
-			h.endOpening(it, homekeys.Another)
 		case o.hears():
 			return o, "", nil
 		default:
@@ -390,6 +407,12 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 		case <-ctx.Done():
 			return nil, "", ctx.Err()
 		}
+		// The home may have been given another key meanwhile.
+		now, why, err := h.still(ctx, it, hello.Home, known)
+		if why != "" || err != nil {
+			return nil, why, err
+		}
+		known = now
 	}
 	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
 	o.reports, o.signs = it.reports, h.locus.Sign
@@ -399,6 +422,26 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	go h.knows(it, o, known)
 	h.log.Info("%s is here, opening %d", o.Home, o.Of.Generation)
 	return o, "", nil
+}
+
+// still is what the home of that id is known by now, where that is the key known
+// says, or why a hello that was held to it is not taken: the key the keeper said
+// last is the one a home has. One whose file is gone begins anew, once nothing of
+// it is here; it's turn is its caller's.
+func (h *Homes) still(ctx context.Context, it *home, id string, known homekeys.Known) (homekeys.Known, locusstream.Unwelcome, error) {
+	now, err := h.keys.Of(ctx, id)
+	switch {
+	case errors.Is(err, homekeys.ErrUnknown):
+		if homekeys.WhyUnknown(err) == homekeys.Gone && (it.opening == nil || it.opening.Ended()) {
+			it.last = nil
+		}
+		return homekeys.Known{}, locusstream.UnknownHome, nil
+	case err != nil:
+		return homekeys.Known{}, "", err
+	case !now.Key.Equal(known.Key):
+		return homekeys.Known{}, locusstream.BadMAC, nil
+	}
+	return now, "", nil
 }
 
 // answers has the service answer one question of o's home. A handler holds
@@ -430,8 +473,7 @@ func (h *Homes) endOpening(it *home, why string) {
 }
 
 // ends ends o where it is it's opening still, in its turn; forgets is that
-// the home is known here no more, so that whoever has its id next begins
-// anew.
+// the home's file is gone, so that whoever has its id next begins anew.
 func (h *Homes) ends(it *home, o *Opening, why string, forgets bool) {
 	it.turn <- struct{}{}
 	defer func() { <-it.turn }()
@@ -490,6 +532,6 @@ func (h *Homes) listens(it *home, o *Opening) {
 // (homekeys.Keys.Until), and itself with o.
 func (h *Homes) knows(it *home, o *Opening, known homekeys.Known) {
 	if why := h.keys.Until(o.ctx, o.Home, known); why != "" {
-		h.ends(it, o, why, true)
+		h.ends(it, o, why, why == homekeys.Gone)
 	}
 }

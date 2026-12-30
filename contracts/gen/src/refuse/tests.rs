@@ -3,7 +3,7 @@
 
 //! A planted violation of every rule, and what refuses it.
 
-use serde_json::json;
+use serde_json::{Map, json};
 
 use super::*;
 use crate::authority::Authority;
@@ -58,6 +58,7 @@ fn base() -> Value {
             "answers": { "renamed": {
                 "type": "object", "additionalProperties": false, "properties": {}
             } },
+            "comes_to": { "renamed": "done" },
             "words": { "title": "Rename", "labels": { "title": "Name" } }
         } },
         "streams": { "thread.events": {
@@ -103,9 +104,11 @@ fn problems_under(tables: &Value, value: Value) -> String {
 /// Where one is planted and what is put there: nothing takes away what is.
 type Change = (String, Value);
 
-/// The base with `changes` in it.
+/// The base with `changes` in it. Whatever it answers by then is done, or asked
+/// by that name, unless a change says otherwise: that is a rule of its own.
 fn planted(changes: Vec<Change>) -> Value {
     let mut value = base();
+    let says_itself = changes.iter().any(|(path, _)| path.contains("comes_to"));
     for (path, change) in changes {
         let (parent, name) = path.rsplit_once('/').unwrap();
         let parent = value.pointer_mut(parent).unwrap().as_object_mut().unwrap();
@@ -113,6 +116,25 @@ fn planted(changes: Vec<Change>) -> Value {
             assert!(parent.remove(name).is_some(), "{path}");
         } else {
             parent.insert(name.to_owned(), change);
+        }
+    }
+    let operations = value.get_mut("operations");
+    let operations = operations.and_then(Value::as_object_mut);
+    if !says_itself && let Some(operations) = operations {
+        for operation in operations.values_mut() {
+            let is_recorded = operation["recorded"] != json!(false);
+            let answers = operation["answers"].as_object().into_iter().flatten();
+            let said: Map<_, _> = answers
+                .map(|(name, _)| {
+                    let said = if name == "asked" { "asked" } else { "done" };
+                    (name.clone(), json!(said))
+                })
+                .collect();
+            let operation = operation.as_object_mut().unwrap();
+            operation.remove("comes_to");
+            if is_recorded {
+                operation.insert("comes_to".to_owned(), said.into());
+            }
         }
     }
     value
@@ -477,6 +499,42 @@ fn of_operations() -> Vec<Planted> {
             "a sealed secret the application may send",
             vec![title(sealed())],
             "an operation that takes a sealed secret needs kernel_only: true",
+        ),
+        (
+            "an answer that says nothing of what came of the call",
+            vec![op("comes_to", json!({}))],
+            "what is recorded says what came of it: comes_to needs each of its answers and no other",
+        ),
+        (
+            "what an answer that is none comes to",
+            vec![op(
+                "comes_to",
+                json!({ "renamed": "done", "kept": "nothing" }),
+            )],
+            "what is recorded says what came of it: comes_to needs each of its answers and no other",
+        ),
+        (
+            "an answer that asks nobody and says that it did",
+            vec![op("comes_to", json!({ "renamed": "asked" }))],
+            "the answer asked comes to asked, and no other does: its person is asked, and nothing done",
+        ),
+        (
+            "what comes of a read that is not recorded",
+            vec![
+                op("effect", json!("read")),
+                op("replay", json!("safe")),
+                op("recorded", json!(false)),
+                op("comes_to", json!({ "renamed": "done" })),
+            ],
+            "comes_to is of what is recorded: nothing is kept of any other answer",
+        ),
+        (
+            "a failure that its answer does not say",
+            vec![op(
+                "comes_to",
+                json!({ "renamed": { "done_unless": "failed" } }),
+            )],
+            "done_unless names a boolean that its answer always has",
         ),
         (
             "an unrecorded write",
@@ -1110,6 +1168,13 @@ fn what_is_signed_for_names_its_row() {
         ("pairing", "sanctum", "pairing.remove", "pairing_revocation"),
         ("program", "opus", "program.create", "program_definition"),
         ("program", "opus", "program.update", "program_definition"),
+        ("registry", "compendium", "registry.add", "registry_choice"),
+        (
+            "registry",
+            "compendium",
+            "registry.offer",
+            "registry_choice",
+        ),
         ("share", "sanctum", "share.audience", "credential_sharing"),
         ("share", "sanctum", "share.create", "credential_sharing"),
         ("system", "sanctum", "system.broaden", "question_always_any"),
@@ -1759,6 +1824,12 @@ fn what_is_the_homes_own_and_what_settles_a_card_are_declared_so() {
         }
         assert_eq!(named(family, owner, name, vec![]), "", "{name}");
     }
+    // One that is signed for is the home's under its row all the same.
+    let offers = ("registry", "compendium", "registry.offer");
+    let signed = || vec![op("fresh", json!("registry_choice"))];
+    let refused = scoped("athanor", offers, signed());
+    assert_eq!(said_of(&refused, offers.2), [homes]);
+    assert_eq!(scoped("home", offers, signed()), "");
     // The rest of that one's family is each person's own.
     let own = scoped(
         "athanor",
@@ -2248,6 +2319,7 @@ operations:
           id: { $ref: "#/$defs/ShareId" }
           subject: { $ref: "#/$defs/Subject" }
           audience: { $ref: "#/$defs/Audience" }
+    comes_to: { shared: done }
     words:
       title: Share this
       sentence: They can use it. It stays yours, and you can stop sharing at any time.
@@ -2269,6 +2341,7 @@ operations:
         required: [shares]
         properties:
           shares: { type: array, maxItems: 100, items: { $ref: "#/$defs/ShareId" } }
+    comes_to: { shares: done }
     words: { title: Shares }
 streams:
   share.changes:
