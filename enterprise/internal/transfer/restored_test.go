@@ -926,7 +926,7 @@ func TestAHomeThatWasRemovedThereIsBarredHere(t *testing.T) {
 	id := begins(t, a, b, home, false)
 	a.comes(id, store.TransferHandedOff)
 	eventually(t, "it is open there", func() bool { _, err := b.asks(host, "/"); return err == nil }, b)
-	if err := b.host.Group.(*replica.Group).Forget(t.Context(), home); err != nil {
+	if err := errors.Join(b.Node.Close(t.Context(), home), b.host.Group.(*replica.Group).Forget(t.Context(), home)); err != nil {
 		t.Fatal(err)
 	}
 	back()
