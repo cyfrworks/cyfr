@@ -440,3 +440,66 @@ func TestOnlyAFileThatWasPutBackIsSaidToBe(t *testing.T) {
 	}
 	must(t, s.Close())
 }
+
+// Whatever is under way with a node as the backup was made, its operator takes it out while it is
+// held: that is from before. Once it is trusted again it is as with any other.
+func TestANodeThatIsHeldIsTakenOutWhateverIsUnderWay(t *testing.T) {
+	for what, add := range map[string]func(s *Store, by string) error{
+		"a home goes to it": func(s *Store, by string) error {
+			one := transfer("t1", home(1).ID)
+			one.State, one.From, one.To = TransferDraining, "here", by
+			return errors.Join(s.AddTransfer(one), s.Move(home(1).ID, Moving))
+		},
+		"it stands by for one": func(s *Store, by string) error {
+			one := stand("s1", home(1).ID)
+			one.State, one.Primary, one.Node = StandbyNamed, "here", by
+			return s.AddStand(one)
+		},
+	} {
+		one := node("one").ID
+		path, puts := backup(t, func(s *Store) {
+			trusts(t, s, "one", "two")
+			must(t, add(s, one))
+			if err := s.Untrust(one); err == nil {
+				t.Errorf("%s: it is trusted no more", what)
+			}
+		})
+		puts()
+		s := open(t, path)
+		must(t, s.Untrust(one))
+		if _, err := s.Trusted(one); !errors.Is(err, ErrUntrusted) || errors.Is(err, ErrHeld) {
+			t.Errorf("%s: it is held still: %v", what, err)
+		}
+		must(t, errors.Join(s.Declared(home(1).ID), s.Declared(home(2).ID)))
+		if got, err := s.Trusts(); err != nil || len(got) != 1 || got[0] != node("two").ID {
+			t.Errorf("%s: %v are trusted again, %v", what, got, err)
+		}
+		if len(transfers(t, s))+len(stands(t, s)) != 1 {
+			t.Errorf("%s: what is under way is gone", what)
+		}
+		must(t, s.Close())
+	}
+}
+
+// A home that was handed over is held no more in the very step that writes that down, and not
+// where that is not written.
+func TestAHomeThatIsHandedOverIsHeldNoMoreByThat(t *testing.T) {
+	one := transfer("t1", home(1).ID)
+	path, puts := backup(t, func(s *Store) {
+		one.State = TransferDraining
+		must(t, errors.Join(s.AddTransfer(one), s.Move(home(1).ID, Moving)))
+	})
+	puts()
+	s := open(t, path)
+	handed := one
+	handed.ID, handed.State = "t2", TransferHandedOff
+	if err := s.MoveTransfer(handed); err == nil || !rows(t, s)[0].Held {
+		t.Errorf("by one that is not there: %v, and it is held: %v", err, rows(t, s)[0].Held)
+	}
+	handed.ID = one.ID
+	must(t, s.MoveTransfer(handed))
+	if row := rows(t, s)[0]; row.Held || row.State != Moving || !rows(t, s)[1].Held {
+		t.Errorf("it is %+v", row)
+	}
+	must(t, s.Close())
+}

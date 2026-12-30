@@ -390,11 +390,19 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, nil, lives)
 		b.machine.slow = time.Second
-		made := make(chan error, 3)
-		for _, name := range []string{"one.example", "two.example", "two.example"} {
+		made := make(chan error, 1)
+		duplicates := make(chan error, 2)
+		for _, attempt := range []struct {
+			name   string
+			result chan<- error
+		}{
+			{"one.example", made},
+			{"two.example", duplicates},
+			{"two.example", duplicates},
+		} {
 			go func() {
-				_, err := b.node.Create(t.Context(), name)
-				made <- err
+				_, err := b.node.Create(t.Context(), attempt.name)
+				attempt.result <- err
 			}()
 			synctest.Wait()
 		}
@@ -411,10 +419,15 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 		if err := b.node.Remove(within, listed[0].ID); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("one that is being made was removed: %v", err)
 		}
-		for i, taken := range []bool{false, false, true} {
-			if err := <-made; errors.Is(err, ErrNameTaken) != taken || err != nil != taken {
-				t.Errorf("%d: %v", i, err)
-			}
+		if err := <-made; err != nil {
+			t.Errorf("one.example: %v", err)
+		}
+		first, second := <-duplicates, <-duplicates
+		if errors.Is(first, ErrNameTaken) {
+			first, second = second, first
+		}
+		if first != nil || !errors.Is(second, ErrNameTaken) {
+			t.Errorf("two.example: want one success and one name refusal, got %v and %v", first, second)
 		}
 		b.did("add one.example", "make /srv/homes/ 50000 50001", "row closed", "add two.example", "make /srv/homes/ 50002 50003", "row closed")
 
@@ -829,7 +842,11 @@ func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
 		b.is(store.Closed)
 
 		b = with(t, []store.Home{held}, lives)
-		if err := b.node.Waives(t.Context(), "one"); err != nil {
+		broken := errors.New("the disk says no")
+		if err := b.node.Waives(t.Context(), "one", func() error { return broken }); !errors.Is(err, broken) || !b.node.all["one"].isHeld() {
+			t.Errorf("it is held no more, and that is not written down: %v", err)
+		}
+		if err := b.node.Waives(t.Context(), "one", func() error { return nil }); err != nil {
 			t.Error(err)
 		}
 		b.is(store.Moving)

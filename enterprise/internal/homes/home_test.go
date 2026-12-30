@@ -66,7 +66,6 @@ type rows struct {
 }
 
 func (r *rows) Restoring() (bool, error) { return r.restoring, nil }
-func (r *rows) Waives(id string) error   { return r.write("row waived") }
 
 // breaks has nothing be written that begins as one of these does.
 func (r *rows) breaks(what ...string) {

@@ -437,6 +437,14 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 		e.Log.Warn("a home was taken over by the node that stood by for it, and does not open here any more", "standby", row.ID, "home", row.Home, "node", row.Node)
 		return e.box.Delete(ctx, row.ID, kinds...)
 	}
+	if _, err := e.Rows.Trusted(row.Node); errors.Is(err, store.ErrUntrusted) && row.State != store.StandbyClearing {
+		// It was, or it would not stand by. The operator says otherwise where hostd.db was
+		// put back: the claim names it no more, by which it could take the home over.
+		next.State = store.StandbyClearing
+		return e.ends(t, next, "the node is trusted no more")
+	} else if err != nil && !errors.Is(err, store.ErrUntrusted) {
+		return err
+	}
 	own := claim != nil && claim.Owner == e.self && !claim.Retired
 	names := func(node string) error {
 		return e.Homes.Appoints(ctx, row.Home, node, func(ctx context.Context) error {

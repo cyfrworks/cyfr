@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -727,14 +728,71 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHere(t *testing.T) {
 	if k[0].knows(home) != "" || k[0].knows(other) == "" || k[0].credential(home, k[0]).Live {
 		t.Error("its home is known still, or another's is not")
 	}
-	if k[0].Pool.Untrust(t.Context(), a.self) == nil {
-		t.Error("it went twice")
+	if err := k[0].Pool.Untrust(t.Context(), a.self); !errors.Is(err, store.ErrUntrusted) {
+		t.Errorf("it went twice: %v", err)
 	}
 	// The other way around, nothing is owed to a node that is gone for good.
 	must(t, b.Pool.Untrust(t.Context(), k[0].self))
 	b.over(next.opening)
 	if b.credential(other, k[0]).Live {
 		t.Error("it is owed to a node that nobody asks")
+	}
+}
+
+// What cannot be taken from the Locus is said home by home, and all else is done: the
+// command goes on with it when it is typed again, though the node is trusted no more.
+func TestANodeIsTrustedNoMoreUntilAllOfItIsGone(t *testing.T) {
+	t.Parallel()
+	const another, third = "bcdefghijklmnopq", "cdefghijklmnopqr"
+	k, a, b := begins(t, "k", 32*gib), begins(t, "a", 32*gib), begins(t, "b", 0)
+	trust(t, a, k)
+	trust(t, b, k)
+	k.has(third)
+	a.has(home, other)
+	b.has(another)
+	for _, one := range []*node{k, a, b} {
+		one.sees()
+	}
+	for _, one := range []struct {
+		of   *node
+		home string
+	}{{a, home}, {a, other}, {b, another}} {
+		asks := one.of.opened(one.home)
+		asks.is(one.home, asks.place(question{node: k.self}), placed, k)
+	}
+	own := k.opened(third)
+	a.speaks(whose("a", "a"))
+	if got := own.place(question{node: a.self}); got.Is != placed || !strings.Contains(k.lociOf(third), "loc_a") {
+		t.Fatalf("its own is told %+v, and its teller knows %q", got, k.lociOf(third))
+	}
+	mends := k.stuck(home)
+	for range 2 {
+		var left *Left
+		if err := k.Pool.Untrust(t.Context(), a.self); !errors.As(err, &left) || !slices.Equal(left.Homes, []string{home}) || !strings.Contains(err.Error(), home+" (") {
+			t.Fatalf("it is answered %v", err)
+		}
+		if _, err := k.rows.Trusted(a.self); !errors.Is(err, store.ErrUntrusted) {
+			t.Errorf("it is trusted: %v", err)
+		}
+		if k.knows(other) != "" || k.knows(another) == "" {
+			t.Error("the other of its homes is known still, or another node's is not")
+		}
+		if is := k.lociOf(third); strings.Contains(is, "loc_a") || k.at(seat{third, a.self}) != nil {
+			t.Errorf("a home of this node's own is there still: %s", is)
+		}
+	}
+	mends()
+	must(t, k.Pool.Untrust(t.Context(), a.self))
+	if k.knows(home) != "" || k.knows(another) == "" {
+		t.Error("its home is known still, or another node's is not")
+	}
+	for _, folder := range []string{"there", "gone"} {
+		if folder == "gone" {
+			must(t, os.RemoveAll(filepath.Join(k.locus.Folder, "homes")))
+		}
+		if err := k.Pool.Untrust(t.Context(), a.self); !errors.Is(err, store.ErrUntrusted) {
+			t.Errorf("once nothing is left, with the Locus's folder %s, it is answered %v", folder, err)
+		}
 	}
 }
 

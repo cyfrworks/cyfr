@@ -369,8 +369,13 @@ func (r *runs) revokes(c store.Credential, public ed25519.PublicKey, shown [][]b
 // this node's own by now, or known by a later word (store.While).
 func (r *runs) forgets(c store.Credential) error {
 	r.frees(c.Home)
+	return withdraws(r.Rows, r.Locus, c)
+}
+
+// withdraws is forgets where no room is held for any home.
+func withdraws(rows Binding, locus *locusdir.Locus, c store.Credential) error {
 	c.Live = false
-	return r.Rows.While(c, func() error { return r.Locus.Take(c.Home) })
+	return rows.While(c, func() error { return locus.Take(c.Home) })
 }
 
 // frees holds room for the home no more.
@@ -494,7 +499,7 @@ func (r *runs) letsGo() error {
 	if err != nil {
 		return err
 	}
-	mine, err := r.owned()
+	mine, err := owned(r.Rows)
 	if err != nil {
 		return err
 	}
@@ -507,7 +512,7 @@ func (r *runs) letsGo() error {
 	if open > 0 {
 		return locusdir.Known(open)
 	}
-	live, err := r.theirs(func(store.Credential) bool { return true })
+	live, err := theirs(r.Rows, r.self, func(c store.Credential) bool { return c.Live })
 	if err != nil {
 		return err
 	}
@@ -540,34 +545,34 @@ func (r *runs) bare() (is report, err error) {
 // owned are the homes that are this node's own (store.Home). Of none is anything given to
 // another node here, nor taken from it: also of one that is removed, until all of it is gone
 // that is to be deleted.
-func (r *runs) owned() (map[string]bool, error) {
-	rows, err := r.Rows.Homes()
+func owned(rows interface{ Homes() ([]store.Home, error) }) (map[string]bool, error) {
+	all, err := rows.Homes()
 	mine := map[string]bool{}
-	for _, row := range rows {
+	for _, row := range all {
 		mine[row.ID] = !row.Theirs
 	}
 	return mine, err
 }
 
 func (r *runs) isOwn(home string) (bool, error) {
-	mine, err := r.owned()
+	mine, err := owned(r.Rows)
 	return mine[home], err
 }
 
-// theirs is what homes of other nodes may be known here by, of what is such a credential. A
-// home that this node has itself by now has none: what it is known by here is of its own
-// opening.
-func (r *runs) theirs(such func(store.Credential) bool) (known []store.Credential, err error) {
-	all, err := r.Rows.Credentials()
+// theirs is what homes of other nodes are known by at this one, self, or were, of what is such
+// a credential. A home that this node has itself by now has none: what it is known by here is
+// of its own opening.
+func theirs(rows Trusting, self string, such func(store.Credential) bool) (known []store.Credential, err error) {
+	all, err := rows.Credentials()
 	if err != nil {
 		return nil, err
 	}
-	mine, err := r.owned()
+	mine, err := owned(rows)
 	if err != nil {
 		return nil, err
 	}
 	for _, c := range all {
-		if c.Node == r.self && c.Live && !mine[c.Home] && such(c) {
+		if c.Node == self && !mine[c.Home] && such(c) {
 			known = append(known, c)
 		}
 	}
