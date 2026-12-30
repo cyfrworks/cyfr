@@ -500,9 +500,11 @@ export class Page implements View {
       more.disabled = retry.disabled = true;
       rows.setAttribute("aria-busy", "true");
       try {
-        await before?.();
-        asked = true;
-        if (mine !== reading) return;
+        if (before) {
+          await before();
+          asked = true;
+          if (mine !== reading) return;
+        }
         const page = await load(next);
         if (mine !== reading) return;
         if (next === undefined || page.anew) rows.replaceChildren();
