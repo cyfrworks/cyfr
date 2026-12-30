@@ -11,11 +11,13 @@ import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { isShared, why } from "./thread.ts";
-import { type Choice, begun, sharedThreads, titled, told } from "../../shared/src/names.ts";
+import { type Choice, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
 export const DAY_MS = 86_400_000;
 /** The day it is, as the home counts them. */
 export const day = (): number => Math.floor(Date.now() / DAY_MS);
+/** The day of a thread that is one of a day: its home made it on that day, and its id says when. */
+export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DAY_MS);
 /** What the thread of a day is called, once that is over. */
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
@@ -24,6 +26,8 @@ export type Answers = "known" | "asked" | { unknown: string };
 export interface Stands {
   /** One of the person's own, as the home lists it. */
   listed?: Thread;
+  /** Of the one of a day: which day. */
+  day?: number;
   /** What someone titled it, if anyone did. It is never what the other of a pair is called. */
   title?: string;
   /** Of a pair: who the other one is. */
@@ -53,7 +57,7 @@ const named = (title: string | undefined): { title?: string } => {
   return seen === undefined ? {} : { title: seen };
 };
 /** How one of the person's own stands, by its row. */
-const own = (listed: Thread): Stands => ({ listed, archived: listed.archived, ...named(listed.title) });
+const own = (listed: Thread): Stands => ({ listed, archived: listed.archived, ...(listed.kind === "daily" && listed.day !== undefined && { day: listed.day }), ...named(listed.title) });
 /** The name right after `thread`'s, whether or not a thread has it: what was made before that begins with this one. */
 function after(thread: string): string {
   const digits = [...thread];
@@ -135,6 +139,8 @@ export class Threads {
   #found: { thread: string; at: number } | undefined;
   #answers: Answers = "known";
   #looking = 0;
+  /** The open one that is being read by itself, because the list that is shown has it not. */
+  #finding: string | undefined;
   #next: string | undefined;
   /** All of the person's own that are in use were listed. */
   #isWhole = false;
@@ -178,7 +184,7 @@ export class Threads {
 
   /** The thread of the day `of`: null where there is none, and nothing where that is not known. */
   daily(of: number): string | null | undefined {
-    for (const [id, { listed }] of this.#said) if (listed?.kind === "daily" && listed.day === of) return id;
+    for (const [id, is] of this.#said) if (is.day === of) return id;
     return this.#isWhole ? null : undefined;
   }
 
@@ -205,9 +211,9 @@ export class Threads {
   async look(): Promise<void> {
     const looking = ++this.#looking;
     const thread = this.#here;
-    const before = thread === undefined ? undefined : this.#said.get(thread)?.listed;
+    const { listed: before, day: of } = (thread !== undefined && this.#said.get(thread)) || {};
     const reading = this.#readings.own;
-    const isKnown = thread === undefined || !thread.startsWith("thr_") || (before !== undefined && before.member === undefined);
+    const isKnown = thread === undefined || !thread.startsWith("thr_") || of !== undefined || (before !== undefined && before.member === undefined);
     this.#answers = isKnown ? "known" : "asked";
     this.#changed();
     // One that is not listed just now is read by itself all the same where what is known of it is old.
@@ -318,12 +324,31 @@ export class Threads {
     this.#draw();
   }
 
-  /** `thread` is the one that is open, once the list has it: today's too is one of its day, and stays that as the day ends. */
+  /** `thread` is one of a day, whatever can be read of it by now. The word of it may come on the next day. */
+  begun(thread: string): void {
+    if (!this.#said.has(thread)) this.#said.set(thread, { day: dayIn(thread) });
+  }
+
+  /** `thread` is the one that is open: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */
   opens(thread: string): void {
-    if (this.#here === thread || !this.#said.get(thread)?.listed) return;
+    if (isShared(thread)) return;
+    const is = this.#said.get(thread);
+    if (!is?.listed) void this.#finds(thread);
+    if (this.#here === thread || (!is?.listed && is?.day === undefined)) return;
     this.#here = thread;
     void this.look();
     this.#draw();
+  }
+
+  async #finds(thread: string): Promise<void> {
+    if (this.#finding === thread) return;
+    this.#finding = thread;
+    const now = await this.#row(thread).catch(() => undefined);
+    // One that could not be read is looked for again with the next reading of the list.
+    if (this.#finding === thread) this.#finding = undefined;
+    if (!now) return;
+    this.#says(thread, own(now));
+    this.#changed();
   }
 
   /** Has the home change `thread`, one change at a time. It is refused as the home refuses it. */

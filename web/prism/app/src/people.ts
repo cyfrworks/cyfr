@@ -201,10 +201,10 @@ export class People {
     return among(some, all, (person) => this.name(person));
   }
 
-  /** Who said something. */
-  by(author: Author | undefined): string {
+  /** Who said something: `member` is the one of this person's crew who answered, where it was not their Aqua itself. */
+  by(author: Author | undefined, member?: string): string {
     if (!author || "person" in author) return author ? this.name(author.person) : "You";
     if ("home" in author) return "Your CYFR";
-    return author.aqua === this.me?.person ? "Your Aqua" : `${this.name(author.aqua)}’s Aqua`;
+    return author.aqua === this.me?.person ? (member ?? "Your Aqua") : `${this.name(author.aqua)}’s Aqua`;
   }
 }

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { checkedCall } from "../../test/checked-calls.ts";
 import { test } from "node:test";
-import { fixtureId } from "../../test/fixture-names.ts";
+import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
 import { type Home, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
@@ -67,7 +67,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     if (t !== "op") return;
     const why = checkedCall(op, args);
     if (why) return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } } });
-    const held = op in answers ? await answers[op] : defaults[op] ?? reads(op, args);
+    const given = answers[op];
+    const held = op in answers ? await (typeof given === "function" ? given(args) : given) : defaults[op] ?? reads(op, args);
     const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
     tells({ epoch: under, msg });
   }
@@ -391,22 +392,27 @@ async function withAda(was: Json, answers: Json = {}) {
       return asked("message.send").length;
     },
     waits: () => (composer().classed("waits")[0] as Page).textContent,
+    /** Whom the box asks for words to. */
+    asks: () => words().getAttribute("placeholder"),
     told: () => (body.classed("turn")[0] as Page).textContent,
   };
 }
+/** Whom the box names once it is known who answers. */
+const answers = (row: { retired?: boolean }) => `Say something to ${row.retired ? "your Aqua" : "Ada"}`;
 const INSTEAD = "Ada is retired: your Aqua answers what you say here.";
 const FINDING = "Finding out who answers here…";
 
 test("nothing is sent in the thread of one of the crew until it is known who answers, and what was written stays", async () => {
   for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
-    const { answers, row, rows, link, type, sends, waits, told, words, composer, asked, turns, press, CREW } = await withAda(was);
+    const { answers: given, row, rows, link, type, sends, waits, told, asks, words, composer, asked, turns, press, CREW } = await withAda(was);
     await press("Settings");
     const held = later<unknown>();
-    answers["thread.list"] = held.promise;
+    given["thread.list"] = held.promise;
     link().click();
     await turns();
     type("What do you think?");
     assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", FINDING, ""]);
+    assert.equal(asks(), "Say something");
     // It can be written meanwhile, and files put with it.
     assert.deepEqual([composer().button("Send").disabled, words().disabled ?? false, composer().button("Attach files").disabled ?? false], [true, false, false]);
     type("What do you think of it?");
@@ -414,6 +420,7 @@ test("nothing is sent in the thread of one of the crew until it is known who ans
     await turns();
     // The earlier presses send nothing now that it is known.
     assert.deepEqual([asked("message.send"), words().value, waits(), told()], [[], "What do you think of it?", "", says]);
+    assert.equal(asks(), answers(now));
     await press("Send", composer());
     assert.deepEqual([asked("message.send"), words().value], [[{ thread: CREW, body: "What do you think of it?" }], ""]);
   }
@@ -421,24 +428,26 @@ test("nothing is sent in the thread of one of the crew until it is known who ans
 
 test("where it could not be found out who answers that is said, and asked again when its person has it asked", async () => {
   for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
-    const { answers, row, rows, link, type, sends, waits, told, words, composer, press, turns } = await withAda(was);
+    const { answers: given, row, rows, link, type, sends, waits, told, asks, words, composer, press, turns } = await withAda(was);
     await press("Settings");
-    answers["thread.list"] = undefined;
+    given["thread.list"] = undefined;
     link().click();
     await turns();
     type("What do you think?");
     const REFUSED = "It could not be found out who answers here, so nothing can be sent. No thread.list.Try again";
     assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", REFUSED, ""]);
+    assert.equal(asks(), "Say something");
     // Refused once more it is offered once more.
     await press("Try again", composer());
     assert.deepEqual([await sends(), waits()], [0, REFUSED]);
     // It is among those of nobody here.
-    answers["thread.list"] = rows();
+    given["thread.list"] = rows();
     await press("Try again", composer());
     assert.deepEqual([await sends(), waits()], [0, REFUSED.replace("No thread.list.", "This thread is not among yours.")]);
-    answers["thread.list"] = rows(row(now));
+    given["thread.list"] = rows(row(now));
     await press("Try again", composer());
     assert.deepEqual([words().value, waits(), told()], ["What do you think?", "", says]);
+    assert.equal(asks(), answers(now));
     assert.equal(document.activeElement, words());
     assert.equal(await sends(), 1);
   }
@@ -852,6 +861,76 @@ test("a page that is left open overnight says the day of the thread it writes to
       // A day with no thread yet is one from its first words on.
       assert.deepEqual(at.asked("message.send")[1], { body: "good morning", ...(hasNext || !there ? { thread: next } : {}) }, name);
     }
+  }
+});
+
+test("which day's thread is open is known whatever the list shows: one that was begun while those put away are listed is of its day the next morning", async (t) => {
+  const begun = idAt("thr", day * 86_400_000 + 80_000_000);
+  const row = { id: begun, kind: "daily", day, title: "", archived: false, at: 1 };
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  for (const how of ["back again", "nothing lost", "back again, and it cannot be read by itself"]) {
+    const isRefused = how.endsWith("itself");
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 80_000_000 });
+    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": { sent: { message: "m1", seq: 1, thread: begun } } };
+    const at = await opened(1200, answers);
+    const { type, stands } = composer(at);
+    const list = at.body.classed("threads")[0] as Page;
+    await at.press("Show those put away", list);
+    // As the home has it: among those in use, and in no list of those put away.
+    let isBegun = false;
+    answers["thread.list"] = ({ archived, before }: Json) => (isRefused && before !== undefined ? undefined : { threads: { threads: isBegun && !archived ? [row] : [] } });
+    type("good evening");
+    isBegun = true;
+    await at.press("Send");
+    type("a late thought");
+    const night = (day + 1) * 86_400_000 + 1500 - Date.now();
+    if (how !== "nothing lost") at.home("lost");
+    if (how !== "nothing lost") t.mock.timers.setTime(Date.now() + night);
+    else t.mock.timers.tick(night);
+    if (how !== "nothing lost") at.home("live", { epoch: 2 });
+    await at.turns();
+    const current = () => list.classed("thread-link").filter((link) => link.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
+    assert.deepEqual([at.heading(), stands()[0], current()], [that, "a late thought", []], how);
+    await at.press("Send");
+    assert.deepEqual(at.asked("message.send").at(-1), { thread: begun, body: "a late thought" });
+  }
+});
+
+test("a first message that is answered after midnight is in the thread of the day its home had it, and Today is another", async (t) => {
+  const midnight = (day + 1) * 86_400_000;
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  const [begun, next] = [idAt("thr", midnight - 80), idAt("thr", midnight + 5000)];
+  for (const reads of [true, false]) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: midnight - 100 });
+    const answered = later<unknown>();
+    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": answered.promise };
+    const at = await opened(1200, answers);
+    const { type, stands, open } = composer(at);
+    const list = at.body.classed("threads")[0] as Page;
+    await at.press("Show those put away", list);
+    // The list that is shown is read, and it by itself is not.
+    answers["thread.list"] = ({ archived, before }: Json) => (before !== undefined && !reads ? undefined : { threads: { threads: archived ? [] : [{ id: begun, kind: "daily", day, title: "", archived: false, at: 1 }] } });
+    type("good evening");
+    await at.press("Send");
+    t.mock.timers.tick(210);
+    answered.resolve({ sent: { message: idAt("msg", midnight - 80), seq: 1, thread: begun } });
+    await at.turns();
+    assert.equal(at.heading(), that);
+    // Also once the page itself has seen the day end.
+    t.mock.timers.tick(2000);
+    await at.turns();
+    assert.equal(at.heading(), that);
+    type("still of yesterday");
+    // Today is one that is not begun yet, with nothing in its box, and what is said there goes to no other.
+    await open("Today");
+    assert.deepEqual([at.heading(), stands()[0]], ["Today", ""]);
+    answers["message.send"] = { sent: { message: idAt("msg", midnight + 5000), seq: 1, thread: next } };
+    type("good morning");
+    await at.press("Send");
+    assert.deepEqual([at.asked("message.send"), at.heading()], [[{ body: "good evening" }, { body: "good morning" }], "Today"]);
+    assert.equal(at.draft(), held([begun, "still of yesterday"]));
   }
 });
 

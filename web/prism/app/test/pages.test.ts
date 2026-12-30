@@ -28,7 +28,7 @@ import { BUILT_NOTHING } from "../src/reasons.ts";
 import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
-import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
+import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, happens, page, settle } from "./page.ts";
@@ -3057,6 +3057,76 @@ test("who answers next in the thread of one of the crew is said by how they stan
   kernel.says(THREAD, { turn: { id: "w", state: "working" } }, 6);
   kernel.says(THREAD, { turn: { id: "w", state: "waiting" } }, 7);
   assert.deepEqual(reads, [THREAD]);
+});
+
+test("a thread with one of the crew speaks of who answers there, in what is asked, said and placed, and of one's Aqua once that one is retired", async () => {
+  const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+  const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
+  const view = threadView(on, { listed, fresh: true, known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  const asks = () => made.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder");
+  const blank = made.classed("message-empty")[0] as Page;
+  assert.deepEqual([asks(), blank.hidden, blank.textContent], ["Say something to scout", false, "No messages yetSend a message to start working with scout."]);
+  const says = (id: string, seq: number) => kernel.says(THREAD, { message: { id, body: id, at: seq, author: { aqua: ME } } }, seq);
+  const turns = (state: string, seq: number, begun: number, more: object = {}) => kernel.says(THREAD, { turn: { id: idAt("turn", begun), state, ...more } }, seq);
+  const by = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
+  // What is held may begin in the midst of a turn: how that ends says whose it was.
+  says("m1", 1);
+  turns("answered", 2, 0, { member: "scout" });
+  turns("working", 3, 3, { member: "scout" });
+  // While the messages are out of sight, who is at work is said at the way back to them.
+  made.button("Hide messages").click();
+  assert.equal(made.classed("pane-toggle")[0]?.getAttribute("title"), "scout is working");
+  made.classed("pane-toggle")[0]?.click();
+  kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Water them", at: 4, author: { aqua: ME } } }, 4);
+  says("m2", 5);
+  turns("answered", 6, 3, { member: "scout" });
+  // Retired, their person's Aqua answers from then on: what scout said stays scout's.
+  view.stands({ listed: { ...listed, retired: true } });
+  assert.equal(asks(), "Say something to your Aqua");
+  turns("working", 7, 7);
+  says("m3", 8);
+  assert.deepEqual(by(), ["scout", "scout", "scout", "Your Aqua"]);
+  view.stands({ listed });
+  assert.equal(asks(), "Say something to scout");
+  view.end?.();
+
+  const own = await shown(threadView(on, { listed: { id: THREAD, kind: "workspace", title: "Plans", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD));
+  assert.equal(own.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder"), "Say something to your Aqua");
+});
+
+test("what came of a turn is signed by whoever answered that, as it is said and as the thread is read anew with the last change of each turn alone, and by nobody where another turn may have made it", async () => {
+  const says = (id: string, seq: number) => [{ message: { id, body: id, at: seq, author: { aqua: ME } } }, seq] as const;
+  const card = (seq: number) => [{ card: { id: fixtureId("tcd", seq), card_kind: "task", title: `C${seq}`, at: seq, author: { aqua: ME } } }, seq] as const;
+  const turn = (begun: number, state: string, seq: number, member?: string) => [{ turn: { id: idAt("turn", begun), state, ...(member ? { member } : {}) } }, seq] as const;
+  const cases: [name: string, live: ReturnType<typeof says | typeof card | typeof turn>[], signed: string[]][] = [
+    // Scout answers, is retired, their person's Aqua answers, and scout is back and still at work.
+    ["one after another", [turn(1, "working", 1, "scout"), card(2), says("m1", 3), turn(1, "answered", 4, "scout"), turn(5, "working", 5), card(6), says("m2", 7), turn(5, "answered", 8), turn(9, "working", 9, "scout"), card(10), says("m3", 11)], ["scout", "scout", "Your Aqua", "Your Aqua", "scout", "scout"]],
+    // Scout waits for its person while their Aqua answers, and goes on after it. What scout placed is scout's: the other turn was not begun by then.
+    ["one waits while another is answered", [turn(1, "working", 1, "scout"), card(2), turn(1, "waiting", 3, "scout"), turn(4, "working", 4), card(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), card(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
+    // Both wait, and the older goes on first: what it placed then may be the other's.
+    ["two wait", [turn(1, "working", 1, "scout"), turn(1, "waiting", 2, "scout"), turn(3, "working", 3), turn(3, "waiting", 4), turn(1, "working", 5, "scout"), card(6), says("m1", 7), turn(1, "answered", 8, "scout"), turn(3, "working", 9), says("m2", 10), turn(3, "answered", 11)], ["", "scout", "Your Aqua"]],
+    // Where all that may have made it are scout's, it is scout's.
+    ["two of one", [turn(1, "working", 1, "scout"), turn(1, "waiting", 2, "scout"), turn(3, "working", 3, "scout"), card(4), turn(3, "waiting", 5, "scout"), turn(1, "failed", 6, "scout")], ["scout"]],
+  ];
+  for (const [name, live, signed] of cases) {
+    const isLast = (id: string, seq: number) => !live.some(([event, at]) => "turn" in event && event.turn.id === id && at > seq);
+    const held = live.filter(([event, seq]) => !("turn" in event) || isLast(event.turn.id, seq));
+    const by = async (events: typeof live, retired: boolean) => {
+      const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+      const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1, ...(retired ? { retired } : {}) };
+      const made = await shown(threadView(on, { listed, known() {}, changed() {}, update }, THREAD));
+      for (const [event, seq] of events) kernel.says(THREAD, event, seq);
+      return (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
+    };
+    for (const retired of [false, true]) assert.deepEqual([await by(live, retired), await by(held, retired)], [signed, signed], name);
+    // Read anew at any time, it is signed as it stands by then for whoever saw it said.
+    for (let to = 1; to < live.length; to++) {
+      const now = live.slice(0, to);
+      const last = now.filter(([event, seq]) => !("turn" in event) || !now.some(([other, at]) => "turn" in other && other.turn.id === event.turn.id && at > seq));
+      assert.deepEqual(await by(last, false), await by(now, false), `${name}, ${to}`);
+    }
+  }
 });
 
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
