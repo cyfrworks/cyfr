@@ -387,8 +387,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         return stand(answer?.after === undefined ? UNREACHED : later(answer.after));
       }
       if (answer?.after !== undefined) notice = later(answer.after);
+      const { reason, message } = answer?.ok !== true && isObject(answer?.said) ? answer.said : {};
+      const why = typeof message === "string" ? message : "";
+      // Whoever was removed from this CYFR is told that and not of the link, which was good.
       // A link that is refused opens no older session.
-      if (!answer?.ok && kind !== "sign_in") return stand(REFUSED);
+      if (!answer?.ok && kind !== "sign_in") return stand(reason === "removed" && why ? why : REFUSED);
+      unsigned = why;
     }
   }
   sync.start();

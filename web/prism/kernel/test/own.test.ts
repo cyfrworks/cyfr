@@ -12,7 +12,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
@@ -214,7 +214,10 @@ test("an invitation's link is said once, and only an administrator invites", asy
   pass();
   button("Invite someone").click();
   (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
-  page.querySelectorAll("form")[0]?.dispatch("submit");
+  // The form has stood for its guard.
+  const stood = performance.now() + GUARD_MS;
+  mock.method(performance, "now", () => stood);
+  send(page);
   assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
   assert.equal(page.querySelectorAll("p")[0]?.textContent, `https://home.example/invite#${code}`);
 });
