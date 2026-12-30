@@ -433,7 +433,7 @@ try {
   const question = "Which day do we meet?";
   const { put } = await askFor(`Ask me: ${question}`, "put_cards");
   assert.equal(typeof put.cards[0].card, "string");
-  await page.waitFor(APP, "the thread card", says, "li.card strong", question);
+  await page.waitFor(APP, "the thread card", says, "li.card h3", question);
 
   const { applied } = await askFor(`Draw a meeting form: ${question}`, "canvas-apply");
   assert.ok(applied.revision > 0);
