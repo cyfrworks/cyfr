@@ -118,7 +118,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Pages**
 
-- **Entries** holds your reagents, tinctures and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
+- **Entries** holds your reagents and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
@@ -408,7 +408,7 @@ The commands, on the same machine as root:
 | `apps/prism/` | Prism's native client, in Rust. No release ships it |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
 | `contracts/`, `wit/` | What the parts say to each other, written once, and what CYFR offers a reagent |
-| `seed/` | What ships with CYFR: reagents, tinctures, a scroll, and what Aqua is told |
+| `seed/` | What ships with CYFR: reagents, a scroll, and what Aqua is told. The tinctures in it are for tests |
 | `enterprise/` | The hosting daemon. Fair Source |
 | `scripts/`, `tests/` | The checks, the release, and the proofs on real containers |
 | `architecture/` | How CYFR is built, and why |

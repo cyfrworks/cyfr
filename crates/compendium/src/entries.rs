@@ -359,15 +359,21 @@ impl Entries {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let held = core.held(&rows, &from)?;
                 let blob = held.blob(&rows);
-                Ok::<_, Refusal>((held, blob))
+                // Any other copy is of the version alone.
+                let source = match from.kind {
+                    EntryKind::Tincture => built_from(&rows, &held)?,
+                    EntryKind::Reagent | EntryKind::Scroll => None,
+                };
+                Ok::<_, Refusal>((held, blob, source))
             }
         });
-        let (held, blob) = read.await?;
-        let forked = self.core.opens(&blob, move |artifact| {
+        let (held, blob, source) = read.await?;
+        let forks = move |artifact: Vec<u8>, built: Option<Vec<u8>>| -> Result<_, Refusal> {
             let fork = Fork::of(&held, &into, artifact)?;
-            let tree = fork.tree()?;
+            let tree = fork.tree(built.as_deref())?;
             Ok((fork, tree.map(|files| bundle::write(&files))))
-        });
+        };
+        let forked = self.core.opens_both(&blob, source.as_ref(), forks);
         let (fork, tree) = forked.await?;
         let athanor = blob.scope;
         let payer = sources::payer(athanor)?;
@@ -376,7 +382,9 @@ impl Entries {
             Some(files) => Some(core.fits(payer, files).await?),
             None => None,
         };
-        let (asks, fork) = (fork.about()?, Arc::new(fork));
+        let built = source.map(|source| source.digest);
+        let asks = fork.about(built, tree.is_some())?;
+        let fork = Arc::new(fork);
         let cards = core.sanctum.cards();
         let asked = cards.asks(&op, {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
@@ -663,16 +671,23 @@ impl Fork {
         })
     }
 
-    /// The source it is changed by, for a tincture or a scroll.
-    fn tree(&self) -> Result<Option<Files>, Refusal> {
-        let bounds = match self.version.manifest.entry.kind {
-            EntryKind::Reagent => return Ok(None),
-            EntryKind::Tincture => TINCTURE_BOUNDS,
-            EntryKind::Scroll => SCROLL_BOUNDS,
+    /// The source it is changed by, for a tincture or a scroll: what the version
+    /// holds, or the source `built` that a tincture's was built from.
+    fn tree(&self, built: Option<&[u8]>) -> Result<Option<Files>, Refusal> {
+        let (version, said) = (&self.version, &self.version.manifest.canonical);
+        let (mut files, manifest) = match (version.manifest.entry.kind, built) {
+            (EntryKind::Reagent, _) => return Ok(None),
+            (EntryKind::Tincture, Some(built)) => (bundle::read(built, TREE_BOUNDS)?, said.clone()),
+            (EntryKind::Tincture, None) => {
+                let pages = bundle::read(&version.artifact, TINCTURE_BOUNDS)?;
+                (pages, unbuilt(said)?)
+            }
+            (EntryKind::Scroll, _) => (
+                bundle::read(&version.artifact, SCROLL_BOUNDS)?,
+                said.clone(),
+            ),
         };
-        let mut files = bundle::read(&self.version.artifact, bounds)?;
-        let manifest = self.version.manifest.canonical.clone().into_bytes();
-        files.insert(MANIFEST.to_owned(), manifest);
+        files.insert(MANIFEST.to_owned(), manifest.into_bytes());
         if self.version.scroll.is_some() {
             scroll::is_changed_here(&files)?;
         }
@@ -702,13 +717,49 @@ impl Fork {
     }
 
     /// What a turn's person is asked before it is stored: an answer for good
-    /// is for the entry that is made.
-    fn about(&self) -> Result<About, Refusal> {
+    /// is for the entry that is made. `built` is the source it was built from,
+    /// where that is what is copied, and `has_source` whether anything is.
+    fn about(&self, built: Option<Digest>, has_source: bool) -> Result<About, Refusal> {
         let made = &self.version.manifest;
-        let said = (&self.from, self.manifest, made.digest, self.version.digest);
-        let facts = vec![Fact::written("Made from", &self.from)];
+        let bytes = self.version.digest;
+        let said = (&self.from, self.manifest, made.digest, bytes, built);
+        let mut facts = vec![Fact::written("Made from", &self.from)];
+        if made.entry.kind == EntryKind::Tincture {
+            let copies = match (has_source, built) {
+                (false, _) => "Its pages. They are too large to be changed here",
+                (true, Some(_)) => "The source it was built from",
+                (true, None) => "Its pages, which nothing builds",
+            };
+            facts.push(Fact::said("Copies", copies));
+        }
         about(&made.entry, None, said, facts)
     }
+}
+
+/// The source `held` was built from, while it is as it was then.
+fn built_from(rows: &impl ScopedRead, held: &Held) -> Result<Option<BlobRef>, Refusal> {
+    let Provenance::Built {
+        source_revision, ..
+    } = &held.provenance
+    else {
+        return Ok(None);
+    };
+    let source = sources::find(rows, &held.manifest.entry)?;
+    let source = source.filter(|it| it.revision.0 == *source_revision);
+    Ok(source.map(|it| it.files))
+}
+
+/// The manifest of a tincture whose pages are its source. A version holds its
+/// pages and not all that a tool made them from, so none can make them again.
+fn unbuilt(manifest: &str) -> Result<String, Refusal> {
+    let read = json::read(manifest.as_bytes()).map_err(|_| CORRUPT)?;
+    let mut members = read.as_object().ok_or(CORRUPT)?.clone();
+    if let Some(page) = members.get("tincture").and_then(json::Value::as_object) {
+        let mut page = page.clone();
+        page.remove("build");
+        members.insert("tincture".to_owned(), json::Value::Object(page));
+    }
+    Ok(json::write(&json::Value::Object(members)))
 }
 
 /// `held` under the name `into`, with the same bytes.

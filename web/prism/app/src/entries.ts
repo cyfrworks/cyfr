@@ -34,15 +34,15 @@ const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).j
 
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Entries", "Find reagents, tinctures and scrolls and choose the versions you use.");
+  const page = new Page(ground, "Entries", "Find reagents and scrolls and choose the versions you use.");
   const text = el("input", { type: "search", placeholder: "Find an entry", "aria-label": "Find an entry" });
-  const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["tincture", "Tinctures"], ["reagent", "Reagents"], ["scroll", "Scrolls"]].map(([value, label]) => el("option", { value }, label)));
+  const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["reagent", "Reagents"], ["scroll", "Scrolls"]].map(([value, label]) => el("option", { value }, label)));
   const found = page.list(
     async (after) => {
       const { entries } = await kernel.call("entry.search", {
         ...(after ? { after } : {}),
         ...(text.value.trim() ? { text: text.value.trim() } : {}),
-        ...(kind.value ? { kind: kind.value as "tincture" | "reagent" | "scroll" } : {}),
+        ...(kind.value ? { kind: kind.value as "reagent" | "scroll" } : {}),
       });
       return { items: entries.entries, next: entries.more ? entries.entries.at(-1)?.entry : undefined };
     },
