@@ -360,3 +360,53 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 		t.Errorf("the project changed before the refusal:\nbefore %v\nafter  %v", before, after)
 	}
 }
+
+// Real Compose gives cyfrd the bar over a snapshot that is in place undeclared, by
+// the shipped compose file and by the one of an earlier release alike, also where
+// the restore that is run again ends by force at its first reading of the
+// configuration.
+func TestARetryCutShortKeepsTheBarInRealCompose(t *testing.T) {
+	requireCompose(t)
+	realDocker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, compose := range map[string][]byte{"shipped": shippedCompose(t), "earlier": askingEnv(t)} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, compose, nil, nil)
+			barred := func(when string) {
+				t.Helper()
+				cmd := exec.Command(realDocker, "compose", "--project-directory", r.project, "-f", composeName, "config", "--format", "json")
+				cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+					return strings.HasPrefix(v, "CYFR") || strings.HasPrefix(v, "COMPOSE_")
+				})
+				raw, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("%s: real compose config: %v", when, err)
+				}
+				var config composeConfig
+				if err := json.Unmarshal(raw, &config); err != nil {
+					t.Fatal(err)
+				}
+				if got := serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier); got != r.dir {
+					t.Errorf("%s, compose gives cyfrd the bar %q", when, got)
+				}
+				r.barred()
+			}
+			r.answer("mark.exit", "1")
+			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+				t.Fatalf("cyfr restore answered %v", err)
+			}
+			barred("undeclared")
+			r.answer("config.kill", "")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRestoreProcessHelper$", "-test.count=1")
+			cmd.Env = append(os.Environ(), "CYFR_TEST_RESTORE_SNAPSHOT="+r.dir)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("the restore run again was not killed: %v\n%s", err, out)
+			}
+			barred("run again and cut short")
+		})
+	}
+}

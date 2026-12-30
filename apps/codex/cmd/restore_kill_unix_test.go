@@ -67,8 +67,8 @@ func TestARestoreKilledLeavesTheHomeBarredOrUntouched(t *testing.T) {
 				switch {
 				case c.barred:
 					r.barred()
-					// The compose file in place gives cyfrd the bar from .env.
-					if values, err := access.ReadEnvValues(".env"); err != nil || asks == ".env" && (c.kill == "eval" || c.landed) && values[restoreBarrier] != r.dir {
+					// The compose file in place may give cyfrd the bar from .env.
+					if values, err := access.ReadEnvValues(".env"); err != nil || values[restoreBarrier] != r.dir {
 						t.Errorf("killed at %s, .env gives cyfrd the bar %q (%v)", c.kill, values[restoreBarrier], err)
 					}
 				case !c.landed:

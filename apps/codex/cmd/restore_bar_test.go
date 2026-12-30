@@ -48,8 +48,13 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 		t.Run(asks+" refused", func(t *testing.T) {
 			for _, live := range []bool{true, false} {
 				r, saved := start(t)
+				late := saved
+				if live {
+					// Opened while the restore worked, with the bar in it.
+					late = string(barredText(t, []byte(saved), r.dir))
+				}
 				r.savedDuring(afterEveryChange, ".env")
-				r.answer("late", saved)
+				r.answer("late", late)
 				if live {
 					r.liveElsewhere()
 				}
@@ -83,9 +88,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 			}
 			kept := func(saved string) {
 				t.Helper()
-				if asks == ".env" {
-					saved = string(barredText(t, []byte(saved), r.dir))
-				}
+				saved = string(barredText(t, []byte(saved), r.dir))
 				if got := read(t, ".env"); got != saved {
 					t.Errorf(".env holds %q, want %q", got, saved)
 				}
@@ -193,5 +196,117 @@ func TestTheRestoresRecordBarsWhateverIsInIt(t *testing.T) {
 	}
 	if _, err := r.restore(true); err == nil || strings.Contains(err.Error(), stillBarred) || !strings.Contains(err.Error(), "it could not be barred from starting (") {
 		t.Fatalf("cyfr restore answered %v", err)
+	}
+}
+
+// There is no moment while the restore's record stands in which .env, which the
+// compose file of an earlier release alone asks, is without the bar: not as the
+// restore is run, and not as it is run again over what it left undeclared.
+func TestEnvHasTheBarAsLongAsTheRecordStands(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the scenario's docker is a shell script")
+	}
+	r := newRestoreScenario(t, askingEnv(t), nil, nil)
+	const logged = `printf '%s%s\n' "$*" "$note" >> "$d/log"` + "\n"
+	docker := strings.Replace(restoreFakeDocker, logged, logged+`[ ! -e .cyfr/restore.env ] || { echo . >> "$d/seen"; grep -q '^CYFR_RESTORE_INCOMPLETE=.' .env || printf '%s\n' "$*" >> "$d/unbarred"; }`+"\n", 1)
+	if docker == restoreFakeDocker {
+		t.Fatal("the scenario's docker logs no more")
+	}
+	if err := os.WriteFile(filepath.Join(r.fake, "docker"), []byte(docker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.answer("mark.exit", "1")
+	for _, what := range []string{"run", "run again", "run again over a saved .env"} {
+		if what == "run again over a saved .env" {
+			r.edit(".env", string(r.live)+"# saved\n")
+		}
+		os.Remove(filepath.Join(r.fake, "seen"))
+		if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+			t.Fatalf("the restore %s answered %v", what, err)
+		}
+		if calls := strings.Count(read(t, filepath.Join(r.fake, "seen")), "."); calls < 5 {
+			t.Fatalf("the restore %s made %d calls under its record", what, calls)
+		}
+		at := filepath.Join(r.fake, "unbarred")
+		if !fileExists(at) {
+			continue
+		}
+		// What somebody saved stays without it until the restore raises its bar.
+		if left := read(t, at); what != "run again over a saved .env" || strings.Contains(left, " rm --force "+access.CyfrService) || strings.Contains(left, " config --format ") || strings.Contains(left, " run ") {
+			t.Errorf("the restore %s left .env without the bar at\n%s", what, left)
+		}
+	}
+}
+
+// Going back over an earlier restore's bar takes the line out of .env at no time,
+// and going back where there was none takes it out.
+func TestGoingBackLeavesAnEarlierRestoresBar(t *testing.T) {
+	for _, before := range []string{"", "/p/b"} {
+		t.Chdir(t.TempDir())
+		r := &restorer{updater: updater{engine: &fakeEngine{s: &fakeStack{t: t}, dir: "."}}, snap: &snapshotFiles{dir: "/p/b"}, barredBy: before}
+		if err := os.WriteFile(".env", []byte("A=1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		held, err := folderFile{name: ".env", linked: true}.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.held = map[string]folderFile{".env": held}
+		if err := r.barEnv(); err != nil {
+			t.Fatal(err)
+		}
+		if theirs, err := r.undoChanges(); err != nil || theirs != nil {
+			t.Fatalf("going back answered %v, %v", theirs, err)
+		}
+		want := "A=1\n"
+		if before != "" {
+			want += "CYFR_RESTORE_INCOMPLETE=/p/b\n"
+		}
+		if got := read(t, ".env"); got != want {
+			t.Errorf("with the bar of %q before, going back left .env as %q", before, got)
+		}
+	}
+}
+
+// A file that would configure CYFR and that the snapshot has not refuses the
+// restore also where it came only as the restore worked, with nothing of CYFR's
+// replaced; and so does another compose file.
+func TestAFileThatAppearsMeanwhileRefusesTheRestore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the scenario's docker is a shell script")
+	}
+	for name, says := range map[string]string{
+		locusEnvFile:                  "CYFR's folder holds " + locusEnvFile + " and the snapshot has none",
+		"docker-compose.override.yml": "CYFR's folder holds docker-compose.override.yml and the snapshot has none",
+		"compose.override.yaml":       "CYFR's folder holds compose.override.yaml and the snapshot has none",
+		caddyfile:                     "CYFR's folder holds " + caddyfile + " and the snapshot has none",
+		"compose.yaml":                "the project holds compose.yaml and docker-compose.yml, of which docker compose loads one",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose(caddyfile) })
+			r.edit("data/home/blobs/ab/x", "since")
+			before := treeOf(t, r.project)
+			r.savedDuring(afterEveryChange, name)
+			_, err := r.restore(true)
+			if err == nil || !strings.Contains(err.Error(), says) || !strings.HasSuffix(err.Error(), "Start the stack again with 'cyfr up'") {
+				t.Fatalf("cyfr restore answered %v", err)
+			}
+			if got := read(t, name); got != lateEdit {
+				t.Errorf("%s holds %q", name, got)
+			}
+			after := treeOf(t, r.project)
+			delete(before, filepath.Join(r.project, name))
+			delete(after, filepath.Join(r.project, name))
+			if !maps.Equal(before, after) {
+				t.Error("something else is not as it was")
+			}
+		})
+	}
+
+	// One that comes as the last part of the snapshot is in place is said.
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	r.savedDuringCall(afterEveryChange, "restore-declare", locusEnvFile)
+	if out, err := r.restore(true); err != nil || !strings.Contains(out, "Somebody saved "+locusEnvFile+" while the restore worked.") {
+		t.Errorf("cyfr restore answered %v\n%s", err, out)
 	}
 }

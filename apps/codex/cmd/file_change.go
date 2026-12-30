@@ -124,9 +124,12 @@ func (r *restorer) butTheirs() string {
 }
 
 // lastLook refuses, before the first part of CYFR is replaced, where somebody saved
-// a file of its folder since: the parts would come under another configuration than
+// a file of its folder since, one the snapshot has not among them: the parts would come under another configuration than
 // the one that was checked with them.
 func (r *restorer) lastLook() error {
+	if err := refuseBeside(r.snap); err != nil {
+		return err
+	}
 	if theirs := r.theirs(); len(theirs) > 0 {
 		return fmt.Errorf("somebody saved %s while the restore worked", strings.Join(theirs, " and "))
 	}
