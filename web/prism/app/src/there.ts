@@ -38,15 +38,23 @@ interface Reads {
 /** A file whole and of one revision, or how long it is where that is more than a page shows. */
 type Whole = { revision: number; size: number; bytes?: Uint8Array<ArrayBuffer> };
 
-/** Reads a file a piece at a time. Rejects where it is written again and again meanwhile. */
-export async function whole(piece: (from: number) => Promise<Piece>): Promise<Whole> {
+/** Reads a file a piece at a time, for as long as it `isWanted`, and to nothing once it is not. Rejects where it is written again and again meanwhile. */
+export async function whole(piece: (from: number) => Promise<Piece>, isWanted: () => boolean = () => true): Promise<Whole | undefined> {
   // It may be written between two pieces of it: then it is read once more, from its beginning.
   for (let tries = 0; tries < 2; tries++) {
     const parts: Uint8Array<ArrayBuffer>[] = [];
     let first: number | undefined;
     let read = 0;
     for (let from: number | undefined = 0; from !== undefined; ) {
-      const { content, next, revision, size }: Piece = await piece(from);
+      const start: number = from;
+      const came: Piece | undefined = await piece(start).catch((error: unknown) => {
+        // What was to go on from there is shorter by now.
+        if (start > 0 && error instanceof Refused && error.refusal.reason === "piece_invalid") return undefined;
+        throw error;
+      });
+      if (!isWanted()) return undefined;
+      if (!came) break;
+      const { content, next, revision, size } = came;
       if (revision !== (first ??= revision)) break;
       if ((size ?? read) > SHOWN) return { revision, size: size ?? read };
       const bytes = "text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64);
@@ -62,7 +70,9 @@ export async function whole(piece: (from: number) => Promise<Piece>): Promise<Wh
 /** Reads what is there, or nothing where there is no file. */
 export async function there({ piece, says, send, unshown }: Reads): Promise<There | undefined> {
   try {
-    const { revision, size, bytes } = await whole(piece);
+    const file = await whole(piece);
+    if (!file) return undefined;
+    const { revision, size, bytes } = file;
     const text = bytes && textOf(bytes);
     if (text !== undefined) return { revision, now: { says: says(size), shown: [el("p", { class: "quiet" }, "All of it, as it is now:"), el("pre", { class: "log" }, text)], send } };
     return { revision, now: { says: says(size), ...(await unshown(bytes ? "It is not text" : "It is too long to show here", size, revision)) } };

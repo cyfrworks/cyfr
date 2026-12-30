@@ -15,7 +15,7 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
-import { type Choice, Choices, type Ground, picker } from "../src/parts.ts";
+import { type Choice, Choices, type Ground, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
@@ -168,6 +168,25 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: "ent_1" }]);
 });
 
+test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
+  const of = (entry: string, kind: string, more: Json) => ({ entry, name: entry, kind, hosts: [], default: true, disclosable: false, revision: 1, state: "live", ...more });
+  const held = [of("Signs", "signing", {}), of("Pair", "bundle", { disclosable: true, provider: "one.example" }), of("Loose", "bundle", { disclosable: true })];
+  const { ground: on } = await ground({
+    "vault.list": ({ entry }: Json) => {
+      const { hosts, ...whole } = held.find((it) => it.entry === entry) ?? held[0] as Json;
+      return entry ? { entry: { entry: whole } } : { entries: { entries: held, more: false } };
+    },
+  });
+  const made = await shown(settings(on, "credentials"));
+  assert.deepEqual(made.classed("row").map((row) => row.textContent.includes("used first")), [false, true, false]);
+  assert.ok(!made.textContent.includes("cannot be read back"));
+  for (const [nth, ticks] of [[0, 0], [1, 1], [2, 0]] as const) {
+    (made.classed("row")[nth] as Page).button("Change").click();
+    await settle();
+    assert.equal(made.tagged("input").filter((input) => input.getAttribute("type") === "checkbox").length, ticks, held[nth]?.name);
+  }
+});
+
 test("what waits for a signature says so, and what is refused says why", async () => {
   const { ground: on, kernel } = await ground({ "pairing.remove": refusal("confirmation_required", "Confirm this change first.", "confirmation_required") });
   const made = await shown(settings(on, "devices"));
@@ -233,6 +252,19 @@ test("whoever is let in may be made an administrator or removed, and what someon
   });
   const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [erase]], [["Purging"], []], [["Erased"], []], [["Erased"], [promote, deny]]]);
+});
+
+test("a decision that stands for many says how many more there were, and until when", async () => {
+  const at = Date.UTC(2026, 11, 30, 9, 0);
+  const until = at + 20 * 60_000;
+  const decision = { operation: "vault.list", actor: "person", admitted: false, class: "invalid_argument", at };
+  const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
+  const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
+  const made = await shown(settings(on, "home"));
+  const said = made.classed("setting-meta").map((meta) => meta.textContent);
+  assert.equal(said.length, 2);
+  assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
+  assert.ok(said[1]?.endsWith(when(at)), said[1]);
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
@@ -906,7 +938,7 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
 });
 
 test("a file that goes or changes as it is downloaded takes its prompt with it, and one that could not be saved keeps it", async () => {
-  for (const [refused, isLeft] of [[refusal("file_not_found", "There is no such file.", "not_found"), false], [refusal("file_changed", "That file changed while it was read. Try again."), false], [refusal("too_large", "That file is over 64 MB, more than this page saves.", "invalid_argument"), true]] as const) {
+  for (const [refused, isLeft] of [[refusal("file_not_found", "There is no such file.", "not_found"), false], [refusal("file_changed", "That file changed while it was read. Try again."), false], [refusal("piece_invalid", "Nothing is read from there. Read on from what the piece before named.", "invalid_argument"), false], [refusal("too_large", "That file is over 64 MB, more than this page saves.", "invalid_argument"), true]] as const) {
     const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } };
     const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
     const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
@@ -925,7 +957,7 @@ test("a file that goes or changes as it is downloaded takes its prompt with it, 
     // It was still there as the download began, and the kernel found another as it read on.
     kernel.download = async () => {
       if (refused.refusal.reason === "file_not_found") delete held["data/a.bin"];
-      if (refused.refusal.reason === "file_changed") held["data/a.bin"] = { revision: 6, text: "text by now" };
+      if (["file_changed", "piece_invalid"].includes(refused.refusal.reason)) held["data/a.bin"] = { revision: 6, text: "text by now" };
       throw refused;
     };
     for (const prompt of [() => open, upload]) {
@@ -1269,6 +1301,19 @@ test("a choice keeps apart from others however any of them is called, a number o
   await choices.offer(Promise.resolve([...listed].reverse()));
   assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
   assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
+});
+
+test("a choice is found by its name however its accents are spelled", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  const made = picker("Thread", choices).element as unknown as Page;
+  await choices.offer(Promise.resolve([...Array.from({ length: 12 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]), ["c", "Cafe\u0301"]]));
+  const find = made.tagged("input")[0] as Page;
+  for (const asked of ["Cafe\u0301", "caf\u00e9", "  CAFE\u0301 "]) {
+    find.value = asked;
+    find.dispatch("input");
+    assert.deepEqual(made.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9"], asked);
+  }
 });
 
 test("two threads whose titles are one word spelled in two ways are told apart as any two alike", async () => {

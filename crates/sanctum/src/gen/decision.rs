@@ -157,6 +157,12 @@ pub mod decision {
             skip_serializing_if = "Option::is_none"
         )]
         pub ended_at: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub more: Option<u64>,
         pub operation: String,
     }
     ::prima::object_only!(Decision);
@@ -182,6 +188,14 @@ pub mod decision {
                     "ended_at",
                     i128::from(*value),
                     0,
+                    9007199254740991,
+                )?;
+            }
+            if let Some(value) = &self.more {
+                ::prima::op::check_integer(
+                    "more",
+                    i128::from(*value),
+                    1,
                     9007199254740991,
                 )?;
             }

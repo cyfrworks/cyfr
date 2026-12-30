@@ -169,9 +169,9 @@ function folder(ground: Ground, at: string): View {
   return { element: page.element, end: () => left.abort() };
 }
 
-/** Takes a refusal that a file is gone, or was changed as it was read, for its being another than was asked for. */
+/** Takes a refusal that a file is gone, was changed as it was read, or ends before where it was to be read on from, for its being another than was asked for. */
 function isAnother(error: unknown): false {
-  if (error instanceof Refused && ["file_not_found", "file_changed"].includes(error.refusal.reason)) return false;
+  if (error instanceof Refused && ["file_not_found", "file_changed", "piece_invalid"].includes(error.refusal.reason)) return false;
   throw error;
 }
 

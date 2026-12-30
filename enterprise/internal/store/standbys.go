@@ -141,13 +141,16 @@ func (s *Store) Appoint(b Stand, key ed25519.PublicKey) error {
 // StandBy writes down, in one step, a home of another node's that this one stands
 // by for, and that it does. Its users, its name and its folder are its own by that,
 // and nobody opens it. The node that has the home is known by the key, or it is
-// ErrUntrusted.
-func (s *Store) StandBy(h Home, b Stand, key ed25519.PublicKey) error {
+// ErrUntrusted. kept and shown are as Expect has them.
+func (s *Store) StandBy(h Home, kept bool, shown [][]byte, b Stand, key ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isTrusted(tx, b.Primary, key); err != nil {
 			return err
 		}
 		if err := add(tx, h); err != nil {
+			return err
+		}
+		if err := comes(tx, h.ID, b.Node, b.Primary, kept, shown); err != nil {
 			return err
 		}
 		return addStand(tx, b)

@@ -40,6 +40,16 @@ pub(super) mod vault {
                 }
             });
         table
+            .operation::<
+                ::sanctum::ops::VaultProviders,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.providers(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::sanctum::ops::VaultPut,
             >(
@@ -84,6 +94,7 @@ pub(super) mod vault {
         held.operation::<::sanctum::ops::VaultAuthorize>().await;
         held.operation::<::sanctum::ops::VaultIntake>().await;
         held.operation::<::sanctum::ops::VaultList>().await;
+        held.operation::<::sanctum::ops::VaultProviders>().await;
         held.operation::<::sanctum::ops::VaultPut>().await;
         held.operation::<::sanctum::ops::VaultRevoke>().await;
         held.operation::<::sanctum::ops::VaultUpdate>().await;

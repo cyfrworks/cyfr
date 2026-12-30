@@ -27,25 +27,13 @@
 <p>New to CYFR?</p>
 <div class="actions"><a class="button" id="new-link" href="new" data-in-place>Get your @name</a></div>
 </div>
-<p>No passkey on this device?</p>
-<div id="offer-way" hidden>
-<p>If you have an @name, create one here, then approve it in the CYFR app or on your CYFR box.</p>
-<div class="actions"><button type="button" id="offer-start">Create a passkey</button></div>
-</div>
-<p><a href="recover" id="recover-link" data-in-place>Use your recovery code</a> instead.</p>
-</section>
-<section id="offer" hidden>
-<h1>Create a passkey</h1>
-<p>This is for an @name you already have. CYFR shows a code next. Approve it in the CYFR app or on your CYFR box, under Devices.</p>
-<label for="offer-name">Your @name</label>
-<div class="name"><span>@</span><input id="offer-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
-<div class="actions">
-<button type="button" class="primary" id="offer-make">Create a passkey</button>
-<button type="button" id="offer-back">Back</button>
-</div>
-<p class="error" id="offer-error" role="alert" hidden></p>
+<p>No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
 </section>
 <p class="actions"><a class="button primary" id="start-again" data-in-place hidden>Start again</a></p>
 </main>
+<footer>
+<a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+<a href="/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+</footer>
 </body>
 </html>
