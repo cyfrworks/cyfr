@@ -1331,15 +1331,19 @@ proptest! {
         let in_pieces = streamed(&forms, &cut_up(text.as_bytes(), &cuts), Some(&in_one));
         prop_assert_eq!(&in_pieces, &in_one);
 
-        // Kept back behind its end, it comes to the same once it is over.
-        let mut lagging = forms.lagging();
-        let mut kept_back = Vec::new();
-        for piece in cut_up(text.as_bytes(), &cuts) {
-            kept_back.extend(lagging.push(piece));
-            prop_assert!(in_one.starts_with(&kept_back));
+        // Kept back behind its end, with all that forms cover masked: it
+        // comes to the same wherever it is cut, and no form is left in it.
+        let lagged = |pieces: &[&[u8]]| {
+            let mut lagging = forms.lagging();
+            let mut out: Vec<u8> = pieces.iter().flat_map(|piece| lagging.push(piece)).collect();
+            out.extend(lagging.finish());
+            out
+        };
+        let kept_back = lagged(&[text.as_bytes()]);
+        prop_assert_eq!(&lagged(&cut_up(text.as_bytes(), &cuts)), &kept_back);
+        for form in credentials.iter().flat_map(|credential| known_forms(credential)) {
+            prop_assert!(!contains(&kept_back, form.as_bytes()), "{:?} in {:?}", form, kept_back);
         }
-        kept_back.extend(lagging.finish());
-        prop_assert_eq!(&kept_back, &in_one);
 
         // Stopped short, what is held is masked and never let out.
         let mut stream = forms.stream();
