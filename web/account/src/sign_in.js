@@ -9,18 +9,17 @@
 // fragment of the request's `return`. Checking the answer is the CYFR's.
 
 import {fromB64url} from "./base64url.js"
-import {Refusal, b64, binary, check, digestOf, directoryOrigin, fields, isDigest, isDirectoryUrl, isHome, isMs, isObject, jcs, protocol, refuse, sha256, utf8} from "./encoding.js"
-import {readToSign} from "./registry.js"
+import {b64, binary, check, digestOf, directoryOrigin, fields, isDigest, isDirectoryUrl, isHome, isMs, isObject, jcs, protocol, refuse, sha256, utf8} from "./encoding.js"
 
 export const PROTOCOL = "cyfr-sign-in/v1"
 export const CHALLENGE_BYTES = 32
 export const MAX_FRAGMENT_BYTES = 32768
 
 const REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"]
-const BY_PURPOSE = {sign_in: [], confirm: ["subject"], registry: ["registry_request"]}
+const BY_PURPOSE = {sign_in: [], confirm: ["subject"]}
 // What a confirm request may carry: the confirmation's record, whose
 // digest is its subject, and its title.
-const OPTIONAL = {sign_in: [], confirm: ["record", "title"], registry: []}
+const OPTIONAL = {sign_in: [], confirm: ["record", "title"]}
 const MAX_TITLE_BYTES = 255
 
 /**
@@ -41,14 +40,6 @@ export function readRequest(map) {
   if (Object.hasOwn(map, "record")) check(map, "record", isObject)
   if (Object.hasOwn(map, "title")) check(map, "title", isTitle)
   else if (Object.hasOwn(map, "record")) refuse("missing_field", {field: "title"})
-  if (Object.hasOwn(map, "registry_request")) {
-    try {
-      readToSign(map.registry_request)
-    } catch (error) {
-      if (error instanceof Refusal) refuse("invalid_field", {field: "registry_request"})
-      throw error
-    }
-  }
   return map
 }
 
@@ -94,30 +85,22 @@ function factsOf({athanor, home, details = {}, labels}) {
   return facts.every(([, lines]) => lines.every(isText)) ? facts : null
 }
 
-/**
- * The 32 bytes the passkey signs: SHA-256 of the request's JCS bytes for
- * `sign_in` and `confirm`, and of the registry request's with `signer`
- * set to the passkey's kid for `registry`.
- */
-export function digest(request, signer) {
-  if (request.purpose === "registry") return sha256(utf8(jcs({...request.registry_request, signer})))
-  return sha256(utf8(jcs(request)))
-}
+/** The 32 bytes the passkey signs: SHA-256 of the request's JCS bytes. */
+export const digest = (request) => sha256(utf8(jcs(request)))
 
 /**
  * The page's answer from the assertion the passkey made: the request's
  * challenge, the identifier its user handle names, the credential's raw
- * id and the three signed byte fields, and the signer for `registry`.
+ * id and the three signed byte fields.
  */
-export function answer(request, {identifier, credentialId, authenticatorData, clientData, signature}, signer) {
+export function answer(request, {identifier, credentialId, authenticatorData, clientData, signature}) {
   return {
     challenge: request.challenge,
     identifier,
     credential_id: b64(credentialId),
     authenticator_data: b64(authenticatorData),
     client_data: b64(clientData),
-    signature: b64(signature),
-    ...(request.purpose === "registry" ? {signer} : {})
+    signature: b64(signature)
   }
 }
 

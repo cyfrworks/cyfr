@@ -47,6 +47,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import ssl
@@ -259,6 +260,7 @@ PAGE_NAMES = [
     ("add", "add.html", "text/html; charset=utf-8"),
     ("recover", "recover.html", "text/html; charset=utf-8"),
     ("devices", "devices.html", "text/html; charset=utf-8"),
+    ("publishing", "publishing.html", "text/html; charset=utf-8"),
     ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
     ("account.js", "account.js", "text/javascript; charset=utf-8"),
     ("account.css", "account.css", "text/css; charset=utf-8"),
@@ -268,6 +270,48 @@ PAGE_HEADERS = {
     "cache-control": "public, max-age=0, must-revalidate",
     "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://dir.test",
 }
+
+
+def token_checks():
+    own = StandIn("tokens")
+    ask = lambda operation, name, **body: own.request("POST", "/v1/tokens/" + operation, request_of(name, **body))
+    for operation in ["mint", "list", "revoke"]:
+        status, text, _ = ask(operation, "tokens_%s_by_device" % operation)
+        check(status == 401 and code_of(text) == "BAD_SIGNATURE", "tokens.%s signed by a device is refused" % operation, (status, text))
+    status, text, _ = ask("mint", "tokens_mint")
+    check(status == 412 and code_of(text) == "POLICY_ACCEPTANCE_REQUIRED", "a key before the policy's acceptance is refused for it", (status, text))
+    version = json.loads(own.request("GET", "/v1/legal/version")[1])["policy_version"]
+    own.request("POST", "/v1/legal/accept", request_of("policy_accept", policy_version=version))
+    status, text, _ = ask("mint", "tokens_mint")
+    check(status == 403 and code_of(text) == "NOT_YOUR_NAMESPACE", "a key of a name the identifier does not hold is refused", (status, text))
+    own.request("POST", "/v1/namespaces/personal/claim", request_of("handle_claim"))
+
+    shape = lambda operation: next(t["result"] for t in REGISTRY["tokens"] if t["operation"] == operation and "result" in t)
+    status, text, _ = ask("mint", "tokens_mint")
+    made = json.loads(text)
+    check(status == 200 and sorted(made) == sorted(shape("tokens.mint")) and re.fullmatch("cyfr_pt_[a-z2-7]{52}", made["token"])
+          and made["label"] == "Alice's laptop" and made["namespace"] == "alice",
+          "a key is made for the name, in the vectors' shape, with its text", (status, text))
+    status, text, _ = ask("list", "tokens_list")
+    listed = {key: value for key, value in made.items() if key != "token"}
+    check(status == 200 and json.loads(text) == {"namespaces": [{"namespace": "alice", "kind": "personal"}], "tokens": [listed]},
+          "the list has the name and the key, without its text", (status, text))
+    held = open(own.state, encoding="utf-8").read()
+    check(made["token"] not in held and made["id"] in held, "the state file keeps the key and not its text")
+
+    stranger = dict(request_of("tokens_revoke", id=made["id"]), identifier="per_" + "0" * 64)
+    status, text, _ = own.request("POST", "/v1/tokens/revoke", stranger)
+    check(status == 404 and code_of(text) == "TOKEN_NOT_FOUND", "another identifier does not end it", (status, text))
+    status, text, _ = ask("revoke", "tokens_revoke", id=made["id"])
+    check(status == 200 and json.loads(text) == {"id": made["id"]}, "its own identifier ends it", (status, text))
+    status, text, _ = ask("revoke", "tokens_revoke", id=made["id"])
+    check(status == 404 and code_of(text) == "TOKEN_NOT_FOUND", "and it is not there to end again", (status, text))
+    for refused in REGISTRY["refusals"]:
+        operation = (refused.get("request") or {}).get("operation", "")
+        if refused["error"] == "request_malformed" and isinstance(operation, str) and operation.startswith("tokens."):
+            status, text, _ = own.request("POST", "/v1/tokens/" + operation.split(".")[1], refused["request"])
+            check(status == 400 and code_of(text) == "REQUEST_MALFORMED", "refused as malformed: " + refused["name"], (status, text))
+    own.stop()
 
 
 def page_checks():
@@ -496,7 +540,7 @@ def unowned_checks():
     status, _, _ = alone.request("GET", "/v1/entries?q=x")
     check(status == 404, "a GET of a route the stand-in does not own answers 404", status)
     for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT", "PROPFIND"]:
-        status, _, _ = alone.request(method, "/v1/tokens/mint", "{}")
+        status, _, _ = alone.request(method, "/v1/entries", "{}")
         check(status == 405, "%s on a route the stand-in does not own answers 405" % method, status)
     alone.stop()
 
@@ -603,6 +647,7 @@ def lifecycle_checks():
 
 try:
     registry_checks()
+    token_checks()
     directory_checks()
     grammar_checks()
     name_checks()

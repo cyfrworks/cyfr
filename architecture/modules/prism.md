@@ -27,7 +27,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 - **Server crates or the canvas contract.** [Emissary](emissary.md) serves `/sync`, the device channel, and the browser host's static files. The `canvas` family—document, operations, streams, asset inspection, `Pointing`, `Where`, layout, and bounds—is specified in [canvas.md](canvas.md); Prism draws it, casts the ray, and lays nothing out.
 - **Authorization decisions or card text.** The system surface shows Sanctum's cards verbatim and relays the person's verdict ([sanctum.md](sanctum.md) §4.10).
 - **Credentials the application can read.** No session, certificate, device key, or typed secret is ever present in the application's JavaScript realm.
-- **The account pages** (`web/account/`): registration, passkeys, device lists, and recovery.
+- **The account pages** (`web/account/`): registration, passkeys, device lists, recovery, and the keys a CYFR publishes with.
 - **Server operations.** Starting, updating, backing up, and linking a home belong to the `cyfr` CLI (`apps/codex`).
 - **Tinctures and `FrameRequest`.** Prism loads no tincture, in a thread or alone, and opens no frame for one. The system surface renders four card kinds—`Line`, `Ask`, `FreshConfirmation`, and `RestoreChecklist`—and shows a card of no other kind.
 - **Delivery while closed.** Prism shows a card when it is running; reaching a person whose client is closed is a chat channel's job.

@@ -12,7 +12,7 @@
 // is not let in while the account service answers nobody, and is after; and is
 // let in no more once their account is closed for good. Somebody else, who has
 // no account, makes one, and a second recovery code for it, and is told to wait
-// at each.
+// at each; and makes a key to publish with, and ends it.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -32,7 +32,9 @@ const step = (what) => console.log(`ok  ${what}`);
 const { homes, routed } = readHomes();
 const home = homeOf(homes, host);
 const proxy = await startProxy({ homes: [home], routed });
-const browser = await launchBrowser("chromium", proxy);
+// It puts aside a page that is left and shows it again as it was, as a person's
+// own does, where Playwright's settings would have it loaded anew.
+const browser = await launchBrowser("chromium", proxy, { ignoreDefaultArgs: ["--disable-back-forward-cache"] });
 try {
   const context = await browser.newContext();
   const [page, keys] = [await context.newPage(), passkeys([credential])];
@@ -132,8 +134,37 @@ try {
   await desk.locator("#code-note").waitFor({ state: "hidden", timeout: 15_000 });
   assert.equal(appends.length, 2);
   await recovers(second.code);
-  await newcomer.close();
   step("a recovery code saved while the account service says to wait opens the account once its change is made");
+
+  // A key to publish with: on the page once, and nowhere after.
+  await desk.goto(`${serves}/account/publishing`);
+  await desk.locator("#open").click();
+  await desk.locator("#make:not([hidden])").waitFor({ timeout: 15_000 });
+  assert.equal(await desk.locator("#namespace").inputValue(), "newcomer");
+  await desk.locator("#label").fill("the proof's CYFR");
+  await desk.locator("#make-key").click();
+  await desk.locator("#made:not([hidden])").waitFor({ timeout: 15_000 });
+  const key = await desk.locator("#key").textContent();
+  secrets.push(key);
+  assert.match(key, /^cyfr_pt_[a-z2-7]{52}$/);
+  const holds = async (page) => (await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage, ...sessionStorage }) + location.href)).includes(key);
+  assert.equal(await holds(desk), true);
+  // Left and gone back to: the page the browser put aside, without the key.
+  await desk.evaluate(() => (window.asLeft = true));
+  await desk.goto(`${serves}/account/new`);
+  // Playwright's own `goBack` waits for a page that is loaded, which this one is not.
+  await desk.evaluate(() => history.back()).catch(() => {});
+  await desk.waitForFunction(() => window.asLeft === true, null, { timeout: 15_000 });
+  assert.equal(await holds(desk), false);
+  const listed = desk.locator("#keys li");
+  await listed.waitFor({ timeout: 15_000 });
+  assert.match(await listed.textContent(), /^the proof's CYFR, for @newcomer, made .*, never used/);
+  assert.equal(await holds(desk), false);
+  await listed.getByRole("button", { name: "End" }).click();
+  await listed.locator("button.danger").click();
+  await desk.locator("#no-keys:not([hidden])").waitFor({ timeout: 15_000 });
+  await newcomer.close();
+  step("a key to publish with is shown once, is gone from the page the browser put aside when it was left, and is ended there");
 
   await closeAccount(ask, identifier);
   assert.equal((await readLog(directory, identifier)).status, 410);

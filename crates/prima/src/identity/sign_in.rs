@@ -89,7 +89,8 @@ impl Request {
         let (own, optional): (&[&'static str], &[&'static str]) = match purpose {
             Some("sign_in") => (&[], &[]),
             Some("confirm") => (&["subject"], &["record", "title"]),
-            // A signature for a registry is no home's to ask for.
+            // A signature for a registry is no home's to ask for: the
+            // account's own pages alone do.
             _ => return Err(Invalid::field("purpose")),
         };
         let common = [
@@ -197,11 +198,6 @@ pub enum Unanswered {
     /// The answer is another account's.
     WrongIdentifier,
     UnknownKey,
-    /// The request is not one that is answered so.
-    WrongPurpose,
-    /// It names a key as its signer, which only a registry's request asks
-    /// for.
-    WrongSigner,
     BadSignature,
     Unasserted(Unasserted),
 }
@@ -214,8 +210,6 @@ impl Unanswered {
             Self::WrongAudience => "wrong_audience",
             Self::WrongIdentifier => "wrong_identifier",
             Self::UnknownKey => "unknown_key",
-            Self::WrongPurpose => "wrong_purpose",
-            Self::WrongSigner => "wrong_signer",
             Self::BadSignature => "bad_signature",
             Self::Unasserted(why) => why.name(),
         }
@@ -229,7 +223,6 @@ pub struct PasskeyAnswer {
     pub identifier: Identifier,
     pub credential_id: Vec<u8>,
     pub assertion: Assertion,
-    pub signer: Option<Digest>,
 }
 
 impl std::fmt::Debug for PasskeyAnswer {
@@ -246,7 +239,7 @@ impl PasskeyAnswer {
     pub fn read(value: &Value) -> Result<Self, Invalid> {
         let fields = Fields::of(value, "answer")?;
         let own = ["challenge", "identifier", "credential_id"];
-        fields.only(&[own.as_slice(), &PARTS].concat(), &["signer"])?;
+        fields.only(&[own.as_slice(), &PARTS].concat(), &[])?;
         Ok(Self {
             challenge: fields.need("challenge", bytes)?,
             identifier: fields.need("identifier", Identifier::read)?,
@@ -258,32 +251,21 @@ impl PasskeyAnswer {
                 client_data: fields.need("client_data", part)?,
                 signature: fields.need("signature", part)?,
             },
-            signer: fields.may("signer", |value| Digest::parse(value.as_text()?).ok())?,
         })
     }
 
     pub fn to_json(&self) -> Value {
-        let mut members = Members::from([
-            ("challenge".to_owned(), encoded(&self.challenge)),
+        object([
+            ("challenge", encoded(&self.challenge)),
+            ("identifier", self.identifier.to_string().as_str().into()),
+            ("credential_id", encoded(&self.credential_id)),
             (
-                "identifier".to_owned(),
-                self.identifier.to_string().as_str().into(),
-            ),
-            ("credential_id".to_owned(), encoded(&self.credential_id)),
-            (
-                "authenticator_data".to_owned(),
+                "authenticator_data",
                 encoded(&self.assertion.authenticator_data),
             ),
-            (
-                "client_data".to_owned(),
-                encoded(&self.assertion.client_data),
-            ),
-            ("signature".to_owned(), encoded(&self.assertion.signature)),
-        ]);
-        if let Some(signer) = &self.signer {
-            members.insert("signer".to_owned(), signer.to_string().as_str().into());
-        }
-        Value::Object(members)
+            ("client_data", encoded(&self.assertion.client_data)),
+            ("signature", encoded(&self.assertion.signature)),
+        ])
     }
 
     /// The passkey of `account` that signed `request`, which this home
@@ -311,9 +293,6 @@ impl PasskeyAnswer {
                 verifier,
             )
             .map_err(Unanswered::Unasserted)?;
-        if self.signer.is_some() {
-            return Err(Unanswered::WrongSigner);
-        }
         Ok(key)
     }
 }

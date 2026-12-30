@@ -5,11 +5,9 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {b64, directoryOrigin, unb64} from "../src/encoding.js"
-import {identifierForUserId, userId, walk} from "../src/identity.js"
-import {sent} from "../src/registry.js"
+import {b64, unb64} from "../src/encoding.js"
+import {identifierForUserId, userId} from "../src/identity.js"
 import {answer, digest, fragment, parseFragment, readRequest} from "../src/sign_in.js"
-import {verifyAssertion} from "../src/webauthn.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/sign_in.json", import.meta.url), "utf8"))
 
@@ -30,7 +28,7 @@ describe("sign_in.json", () => {
       assert.equal(readRequest(request), request, name)
       assert.equal(fragment(request), vectors.fragments.requests[name], name)
       assert.deepEqual(parseFragment(vectors.fragments.requests[name]), request, name)
-      if (expected) assert.equal(b64(await digest(request)), expected, name)
+      assert.equal(b64(await digest(request)), expected, name)
     }
   })
 
@@ -40,19 +38,11 @@ describe("sign_in.json", () => {
     }
   })
 
-  test("reproduces each registry answer's digest from its signer", async () => {
-    for (const [name, v] of passkeyAnswers.filter(([, v]) => v.digest)) {
-      const {request} = vectors.requests[v.request]
-      assert.equal(b64(await digest(request, v.answer.signer)), v.digest, name)
-    }
-  })
-
   test("composes each answer the page makes from its assertion, and its fragment", async () => {
     let composed = 0
     for (const [name, v] of passkeyAnswers) {
       const {request} = vectors.requests[v.request]
-      const madeByPage = v.answer.challenge === request.challenge && (request.purpose === "registry") === Object.hasOwn(v.answer, "signer")
-      if (!madeByPage) continue
+      if (v.answer.challenge !== request.challenge) continue
       const assertion = {
         identifier: identifierForUserId(userId(v.answer.identifier)),
         credentialId: unb64(v.answer.credential_id, 1, 1023),
@@ -60,12 +50,12 @@ describe("sign_in.json", () => {
         clientData: unb64(v.answer.client_data, 1, 16384),
         signature: unb64(v.answer.signature, 1, 16384)
       }
-      const made = answer(request, assertion, v.answer.signer)
+      const made = answer(request, assertion)
       assert.deepEqual(made, v.answer, name)
       assert.equal(fragment(made), vectors.fragments.answers[name], name)
       composed++
     }
-    assert.ok(composed >= 15, `composed ${composed}`)
+    assert.equal(composed, 13)
   })
 
   test("parses every answer's fragment back to the answer", () => {
@@ -80,29 +70,5 @@ describe("sign_in.json", () => {
       assert.deepEqual(refusalOf(() => parseFragment(input)), {reason: error}, name)
     }
     assert.equal(vectors.max_fragment_bytes, 32768)
-  })
-
-  test("makes the passkey's registry answer into the bytes the registry verifies", async () => {
-    const output = vectors.registry_output
-    const {request} = vectors.requests[output.request]
-    const made = vectors.answers[output.answer].answer
-    const assertion = {authenticator_data: made.authenticator_data, client_data: made.client_data, signature: made.signature}
-    const bytes = sent({...request.registry_request, signer: made.signer, sig: assertion})
-    assert.equal(bytes, output.bytes)
-
-    const {state} = await walk(vectors.identity.entries)
-    assert.equal(state.directory, output.registry.directory)
-    const key = state.keys.find((listed) => listed.kid === made.signer)
-    const {origin, host} = directoryOrigin(state.directory)
-    assert.equal(host, output.registry.host)
-    const bytesOf = (field) => unb64(assertion[field], 1, 16384)
-    const result = await verifyAssertion(
-      {authenticator_data: bytesOf("authenticator_data"), client_data: bytesOf("client_data"), signature: bytesOf("signature")},
-      unb64(key.pub, 65),
-      await digest(request, made.signer),
-      origin,
-      host
-    )
-    assert.equal(result, "ok")
   })
 })
