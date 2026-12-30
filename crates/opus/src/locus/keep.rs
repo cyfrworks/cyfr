@@ -130,7 +130,10 @@ impl Opus {
                         wait = least;
                     }
                 }
-                Err(_) => {
+                Err(why) => {
+                    if let NoLocus::Refused(Unwelcome::UnknownHome | Unwelcome::BadMac) = why {
+                        locus.doubt().arises();
+                    }
                     locus.is(At::Nowhere);
                     // Whether or not it is there, it has ended them by now.
                     if over.elapsed() > ENDS_AFTER {

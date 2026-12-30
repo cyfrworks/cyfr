@@ -67,6 +67,17 @@ const MAX_TEXT_BYTES: usize = 256;
 
 const STAGES: [&str; 4] = ["preparing", "compiling", "validating", "output"];
 const LANGUAGES: [&str; 2] = ["rust", "javascript"];
+/// Why the role does not take a header.
+const UNAUTHORIZED: [&str; 6] = [
+    "unknown_version",
+    "malformed",
+    "outside_window",
+    "unknown_home",
+    "bad_mac",
+    "replayed",
+];
+/// Those of them by which it does not know the home, or by another secret.
+const UNKNOWN: [&str; 2] = ["unknown_home", "bad_mac"];
 
 /// A reagent build's component and its lockfile. Whatever else it makes is
 /// WIT, below its own folder.
@@ -468,9 +479,10 @@ fn outputs(kind: EntryKind, named: Option<&Value>) -> Result<Vec<(String, u64, D
     asked.then_some(read).ok_or(Unread::InvalidField)
 }
 
-/// How the build itself ended, where `reason` is of one that ran and failed.
-/// Nobody here says more of any other refusal than its name, whose reason
-/// only has to be one of its own.
+/// How the build itself ended, where `reason` is of one that ran and failed,
+/// and why the role does not take the home's word, where it does not. Nobody
+/// here says more of any other refusal than its name, whose reason only has to
+/// be one of its own.
 fn ended(refusal: &BuildRefusal, reason: &Value) -> Result<Option<String>, Unread> {
     let alone = |name: &str| {
         let members = reason.as_object().filter(|it| it.len() == 1)?;
@@ -496,17 +508,11 @@ fn ended(refusal: &BuildRefusal, reason: &Value) -> Result<Option<String>, Unrea
             _ => false,
         },
         BuildRefusal::Malformed | BuildRefusal::Unavailable => said(Some(reason), MAX_SAID_BYTES),
-        BuildRefusal::Unauthorized => matches!(
-            reason.as_text(),
-            Some(
-                "unknown_version"
-                    | "malformed"
-                    | "outside_window"
-                    | "unknown_home"
-                    | "bad_mac"
-                    | "replayed"
-            )
-        ),
+        BuildRefusal::Unauthorized => {
+            let why = reason.as_text().filter(|why| UNAUTHORIZED.contains(why));
+            let why = why.ok_or(Unread::InvalidField)?;
+            return Ok(Some(why.to_owned()));
+        }
         BuildRefusal::Capacity => alone("max").and_then(positive).is_some(),
         BuildRefusal::Timeout => alone("budget_ms").and_then(whole).is_some(),
         BuildRefusal::Memory => {
@@ -564,6 +570,9 @@ pub(crate) struct Answer {
     /// Of all the files.
     bytes: usize,
     pieces: u64,
+    /// Whether the role said that it does not know the home by what it was
+    /// asked with.
+    is_unknown: bool,
 }
 
 impl Answer {
@@ -575,6 +584,7 @@ impl Answer {
             files: Vec::new(),
             bytes: 0,
             pieces: 0,
+            is_unknown: false,
         }
     }
 
@@ -607,7 +617,8 @@ impl Answer {
             // Whether the role takes the home's word is between the home and
             // its Locus, and may be otherwise the next time. Whoever ordered
             // the build is told that nothing builds just now.
-            Line::Refused(BuildRefusal::Unauthorized, _) => {
+            Line::Refused(BuildRefusal::Unauthorized, why) => {
+                self.is_unknown = why.is_some_and(|why| UNKNOWN.contains(&why.as_str()));
                 Ok(Some(Err(BuildRefusal::Unavailable)))
             }
             Line::Refused(refusal, _) => Ok(Some(Err(refusal))),
@@ -743,6 +754,9 @@ impl LocusClient {
                 // is one that was cut short.
                 let line = line.ok_or(Broken)?;
                 if let Some(came) = answer.line(&line)? {
+                    if answer.is_unknown {
+                        self.doubt.arises();
+                    }
                     return came;
                 }
             }
@@ -1092,12 +1106,14 @@ pub(crate) mod tests {
                 panic!("a refusal")
             };
             assert_eq!(refusal.word(), refused["class"]);
-            // How the build ended is said, in the words both ends have.
-            let said = matches!(refusal, BuildRefusal::Failed { .. });
-            assert_eq!(
-                ended.map(Json::from),
-                said.then(|| refused["sentence"].clone())
-            );
+            // How the build ended is said, in the words both ends have, and why
+            // the role does not take the home's word.
+            let said = match refusal {
+                BuildRefusal::Failed { .. } => Some(refused["sentence"].clone()),
+                BuildRefusal::Unauthorized => Some(refused["reason"].clone()),
+                _ => None,
+            };
+            assert_eq!(ended.map(Json::from), said);
             classes.push(refusal.word());
         }
         classes.dedup();
@@ -1180,18 +1196,28 @@ pub(crate) mod tests {
 
     /// Whatever it is that the role does not take the home's word for, whoever
     /// ordered the build is told that nothing builds now: it is no fault of the
-    /// order's, and may be otherwise the next time.
+    /// order's, and may be otherwise the next time. A header that came twice says
+    /// nothing of whether the role knows the home.
     #[test]
     fn a_home_the_role_does_not_know_is_told_of_no_fault_of_its_own() {
         let refusals = wire().section("lines")["refusals"].as_array().unwrap();
         let unauthorized = |it: &&Json| it["class"] == "unauthorized";
         let mut reasons = Vec::new();
         for refused in refusals.iter().filter(unauthorized) {
-            let told = answers(refused["body"].as_str().unwrap());
+            let mut answer = Answer::new(EntryKind::Reagent);
+            let told = answer.line(refused["body"].as_str().unwrap().as_bytes());
+            let told = told.unwrap().expect("the last line").map(drop);
             assert_eq!(told, Err(BuildRefusal::Unavailable), "{refused}");
-            reasons.push(refused["reason"].as_str().unwrap());
+            reasons.push((refused["reason"].as_str().unwrap(), answer.is_unknown));
         }
-        assert_eq!(reasons, ["bad_mac", "replayed", "unknown_home"]);
+        assert_eq!(
+            reasons,
+            [
+                ("bad_mac", true),
+                ("replayed", false),
+                ("unknown_home", true)
+            ]
+        );
         let other = r#"{"class":"unauthorized","reason":"no_home","type":"refusal","version":4}"#;
         assert_eq!(line(other.as_bytes()).map(drop), Err(Unread::InvalidField));
     }
