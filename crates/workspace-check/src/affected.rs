@@ -33,12 +33,15 @@ pub const APART: [&str; 1] = [graph::RUNNER];
 /// generator reads them each time it reads the catalog, which it holds to
 /// them. What a change of any contract affects is this crate's to say, and its
 /// tests hold what it says to the contracts that are there.
-const READ_BY: [(&str, &[&str]); 5] = [
+const READ_BY: [(&str, &[&str]); 8] = [
     ("contracts/", &["contracts-gen", "workspace-check"]),
     ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
     ("tests/fixtures/canvas_assets/", &["canvas"]),
+    ("tests/teller-proof/probe.json", &["compendium"]),
+    ("tests/teller-proof/question_probe.json", &["compendium"]),
+    ("tests/wasm/", &["compendium"]),
 ];
 
 /// What every reader of a vector is tested against again, in each language,
