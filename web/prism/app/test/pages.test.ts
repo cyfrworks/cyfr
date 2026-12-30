@@ -653,7 +653,8 @@ test("a program is given a provider's key by the provider's own address, or anot
 
 test("a program that can no longer be used says so, and is there to be removed", async () => {
   const unused = { program: "web", revision: 1, command: "run", folder: { scratch: {} }, environment: [], keys: [], hosts: [], sessions: [], ended: [] };
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
+  // Nothing else there is can be changed.
+  const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
   const view = automation(on);
   const made = await shown(view);
   assert.match(made.textContent, /Can no longer be used\. You can remove it\./);

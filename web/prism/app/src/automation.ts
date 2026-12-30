@@ -93,14 +93,15 @@ export function automation(ground: Ground): View {
         const is = await page.does(whole, undefined, says);
         if (!is) return;
         const [cron, once] = "cron" in is.when ? [is.when.cron, undefined] : [undefined, is.when.at];
-        const filled = { title: is.title, ...(cron ? { cron: cron.expression } : { at: typed(once as number) }), ...("reagent" in is.starts ? is.starts.reagent : is.starts.thread) };
+        const day = once === undefined ? undefined : typed(once);
+        const filled = { title: is.title, ...(cron ? { cron: cron.expression } : { at: day }), ...("reagent" in is.starts ? is.starts.reagent : is.starts.thread) };
         const zones = [...new Set([cron?.zone ?? zone(), zone()])];
         const clocks: Field = { name: "zone", label: "By the clock of", kind: "choice", options: zones.map((of) => [String(of), of === zone() ? `${clock(of)}, this screen's` : clock(of)]) };
-        const form = page.form("schedule.set", [...filledIn(timed, filled), ...(cron ? [clocks] : []), ...filledIn(starting, filled)], ({ title, cron: line, at: day, zone: of, ...rest }) => {
-          if (line && day) throw new Missing("It starts again and again, or once: clear the other.");
+        const form = page.form("schedule.set", [...filledIn(timed, filled), ...(cron ? [clocks] : []), ...filledIn(starting, filled)], ({ title, cron: line, at, zone: of, ...rest }) => {
+          if (line && at) throw new Missing("It starts again and again, or once: clear the other.");
           // What was not touched is what it was, to the millisecond.
-          const at = day === filled.at && once !== undefined ? once : undefined;
-          return { schedule, seen: is.revision, title, when: line ? { cron: { expression: line, zone: Number(of ?? zone()) } } : { at: at ?? time(day) }, starts: started(rest), paused: is.state === "paused" };
+          const when = line ? { cron: { expression: line, zone: Number(of ?? zone()) } } : { at: once !== undefined && at === day ? once : time(at) };
+          return { schedule, seen: is.revision, title, when, starts: started(rest), paused: is.state === "paused" };
         }, () => (shows(), again()), `Change ${is.title}`);
         form.setAttribute("open", "");
         shows(form);
