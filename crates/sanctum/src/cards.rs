@@ -1080,7 +1080,8 @@ impl Cards {
 
     /// The same of one that is removed, which its person calls `name`. What
     /// waits to be signed for it is withdrawn, and what was signed and not
-    /// used lets nothing on: neither was for whatever is called so later.
+    /// used lets nothing on: neither was for whatever is called so later. Nor
+    /// was what they allowed of a server's tools, or are asked about them.
     pub fn removed<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -1090,6 +1091,9 @@ impl Cards {
     ) -> Result<(), Refusal> {
         let rows = self.core.rows_mut(tx);
         deck::undefines(&self.core, &rows, own(owner)?, defined, name)?;
+        if let Defined::ToolServer(server) = defined {
+            deck::forgets_server(&rows, own(owner)?, server)?;
+        }
         self.undefine(tx, owner, defined)
     }
 

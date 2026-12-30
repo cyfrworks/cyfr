@@ -250,6 +250,8 @@ A single MCP client serves every external tool server, whether connected over a 
 - **Revisions.** An athanor gives each revision once, to one program or server (`opus_definitions`). One that is removed and made anew under its name is at another, so nothing that was opened or signed for the first changes the second.
 - **What the card shows** (`sanctum::Definitions`): each tool the change lets in, whole, between quotes and as a fact of its own, before those that were let in already; "Every tool it offers" where none is named; that a credential is sent alone where nothing stands around it; and the tools, the address or program, and the credential with its header and template as they were until now, each where the change makes it another. A credential that is given again after its person took it back says so.
 
+Disconnecting a server takes back every answer about its tools with it, withdraws the cards that wait on them, and ends what was allowed once and not used (`Cards::removed`). Whatever is connected by that name later is asked about as any.
+
 ### 4.10 Programs
 
 A program is a user-defined command in an athanor that runs inside Locus using one of three communication ways:

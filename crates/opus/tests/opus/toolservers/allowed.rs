@@ -285,6 +285,40 @@ async fn what_was_allowed_for_good_is_one_declaration_of_a_tool() {
     assert_eq!(home.is_refused(&step, old).await, changed);
 }
 
+/// What was allowed of a server's tools ends with the server: one that is
+/// connected later is asked about as any, though it has the name, the place
+/// and the declaration of the first. Another server's stay as they are.
+#[tokio::test]
+async fn what_was_allowed_of_a_server_ends_as_it_is_disconnected() {
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
+    let call = |n: u8| get(json!({ "n": n }), Some(&declared));
+    let [first, second, third] = [1, 2, 3].map(|n| turn(&home, n, Generation::FIRST));
+    let once = home.is_asked(&first, call(1)).await;
+    settles(&home.sanctum, &who, once, "allow_once").await;
+    let waiting = home.is_asked(&second, call(2)).await;
+
+    home.delete_by(&who, "github").await.unwrap();
+    assert_eq!(card_state(&home.sanctum, waiting).await, "withdrawn");
+    home.connects_as(&who, "github").await;
+    assert_eq!(home.says_it_has(&who, tool("get")).await, declared);
+    // The yes to one use went too, and so does one for good.
+    home.is_asked(&first, call(1)).await;
+    let always = home.is_asked(&third, call(3)).await;
+    settles(&home.sanctum, &who, always, "allow_always").await;
+    home.is_done(&third, call(3)).await;
+
+    home.connects_as(&who, "github-2").await;
+    home.offers(json!([]));
+    home.round().await;
+    home.delete_by(&who, "github-2").await.unwrap();
+    home.is_done(&third, call(4)).await;
+
+    home.delete_by(&who, "github").await.unwrap();
+    home.connects_as(&who, "github").await;
+    assert_eq!(home.says_it_has(&who, tool("get")).await, declared);
+    home.is_asked(&third, call(5)).await;
+}
+
 #[tokio::test]
 async fn what_was_refused_is_not_done_and_not_asked_again() {
     let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;

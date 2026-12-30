@@ -1508,7 +1508,7 @@ fn named(
             let declared = declared.map_err(Stop::Failed)?.ok_or(NO_TOOL)?;
             let said = (server, tool, declared.digest);
             let said = serde_json::to_string(&said).map_err(|_| UNSHOWN)?;
-            let line = format!("tool:served:{}", Digest::of(said.as_bytes()));
+            let line = format!("{}{}", tools_of(server), Digest::of(said.as_bytes()));
             one(line, format!("Use {tool} of {server}"))
         }
         LineKind::Operation {
@@ -1699,9 +1699,8 @@ fn entry_of(line: &str) -> Option<&str> {
     is_one.then_some(entry)
 }
 
-/// Drops the standing answers about `entry`, which is removed, withdraws the
-/// cards that wait about it, and ends what was allowed once of it and is not
-/// used yet. With `doing`, those alone that are about that operation, of an
+/// Drops all that was answered and is asked about `entry`, which is removed,
+/// as `drops` does. With `doing`, those alone that are about that operation, of an
 /// entry that stays.
 pub(crate) fn forgets(
     rows: &RowsMut<'_, '_>,
@@ -1714,19 +1713,47 @@ pub(crate) fn forgets(
         let does = |name: &OpName| line.split(':').nth(1) == Some(name.as_str());
         entry_of(line) == Some(entry.as_str()) && doing.is_none_or(does)
     };
-    for answer in rows.answers_to_operations(athanor)? {
+    drops(rows, athanor, "operation", is_of_it)
+}
+
+/// The same of every tool of the server `server`, which is disconnected.
+pub(crate) fn forgets_server(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    server: &str,
+) -> Result<(), Refusal> {
+    let of = tools_of(server);
+    drops(rows, athanor, "tool", |line| line.starts_with(&of))
+}
+
+/// What the line of every tool of the server `server` begins with, which no
+/// line of another's does: a server's name has no `:` in it.
+fn tools_of(server: &str) -> String {
+    format!("tool:{server}:")
+}
+
+/// Drops the standing answers of the kind `kind` that `is_of_it`, withdraws
+/// the cards that wait about it, and ends what was allowed once of it and is
+/// not used yet.
+fn drops(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    kind: &str,
+    is_of_it: impl Fn(&str) -> bool,
+) -> Result<(), Refusal> {
+    for answer in rows.answers_of(athanor, kind)? {
         if is_of_it(&answer.line) {
             rows.drop_answer(&answer)?;
         }
     }
     for mut row in rows.cards_waiting(athanor)? {
-        if row.line.as_deref().is_some_and(is_of_it) {
+        if row.line.as_deref().is_some_and(&is_of_it) {
             row.state = CardState::Withdrawn;
             close(rows, &mut row)?;
         }
     }
     for mut row in rows.cards_allowed(athanor)? {
-        if is_unspent(&row) && row.line.as_deref().is_some_and(is_of_it) {
+        if is_unspent(&row) && row.line.as_deref().is_some_and(&is_of_it) {
             lapse(rows, &mut row)?;
         }
     }
