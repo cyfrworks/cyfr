@@ -414,6 +414,7 @@ test("a file has one write under way, by whichever way its entry was come to and
   (await edits(forked)).button("Save").click();
   assert.equal(kernel.asked("source.write")[0]?.entry, ENTRY);
 
+  forked.remove();
   const installed = await opens();
   const again = await edits(installed);
   assert.deepEqual([again.classed("send")[0]?.disabled, late(again)], [true, "What was sent for this before is not answered yet. It can be sent again once it is."]);
@@ -435,6 +436,14 @@ test("a file has one write under way, by whichever way its entry was come to and
   writes[0]?.resolve({ written: { revision: 5 } });
   await rest();
   for (const made of [again, fresh]) assert.deepEqual([made.classed("send")[0]?.disabled, late(made)], [false, "What was sent for this before: It is done."]);
+
+  // Where the form it was sent from is still there and shows how it went, the other only stops waiting.
+  again.button("Save").click();
+  path.dispatch("input");
+  assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [true, "What was sent for this before is not answered yet. It can be sent again once it is."]);
+  writes[1]?.resolve({ written: { revision: 6 } });
+  await rest();
+  assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [false, ""]);
 });
 
 test("what is kept of what ended unread is how, and of the last ones alone", async () => {
