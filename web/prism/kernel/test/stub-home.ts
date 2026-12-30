@@ -375,8 +375,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "vault.put": {
         const waits = fresh(frame, "Store this credential", "Below is where CYFR sends it, and who can read it.", [
           fact("Name", args.name),
-          fact("Kind", args.kind),
-          ...(args.destination ? [fact("CYFR sends it only to", args.destination.hosts.join(", "))] : []),
+          fact("Kind", args.kind === "api_key" ? "API key" : args.kind === "chat" ? "Chat bot token" : args.kind),
+          ...(args.destination ? [fact("CYFR sends it only to", args.destination.hosts.join(", ")), fact("With these kinds of request", args.destination.methods.join(", ")), fact("At addresses that begin with", args.destination.paths.join(", ") || "Any address on those servers")] : []),
           ...(args.placement ? [fact("Sent as, with {} for the secret", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
