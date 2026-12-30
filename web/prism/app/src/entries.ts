@@ -79,7 +79,7 @@ export function entries(ground: Ground): View {
   const toolchains = page.list(
     async () => {
       const said = await kernel.call("build.toolchains", {});
-      return "toolchains" in said ? { items: said.toolchains.toolchains } : { items: [], says: "Known once something of yours was built or run. You can build before that." };
+      return "toolchains" in said ? { items: said.toolchains.toolchains } : { items: [], says: "Known while something of yours is built or run, and shortly after. You can build at any time." };
     },
     ({ name, digest }) => row(name, el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
     "This CYFR has no build toolchains.",

@@ -4273,7 +4273,7 @@ test("toolchains that are not known yet are not said to be none", async () => {
   const { ground: on } = await ground({ "build.toolchains": { unknown: {} } });
   const made = await shown(entries(on));
   const toolchains = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Toolchains");
-  assert.match(toolchains?.textContent ?? "", /Known once something of yours was built or run\. You can build before that\./);
+  assert.match(toolchains?.textContent ?? "", /Known while something of yours is built or run, and shortly after\. You can build at any time\./);
   assert.doesNotMatch(toolchains?.textContent ?? "", /no build toolchains/);
 });
 
