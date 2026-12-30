@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use arca::testkit::{Clock, MARK, by_hand, clock, opening_in, read_by_hand, seated};
 use arca::{
     BlobColumn, Domain, DomainSpec, HolderId, Lane, LeaseKeeper, Migration, Quota, ScopedTx,
-    SearchIndex, Statements, Table, TableScope, Value,
+    SearchIndex, Statements, StorageCeiling, Table, TableScope, Value,
 };
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs, EntryFork,
@@ -25,7 +25,8 @@ use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal, ScopeId};
 use sanctum::testing::{
-    Directory, NoQuota, Parts, alice, archive, athanor_kept, athanor_of, deny, people, resident,
+    Directory, NoQuota, Outside, Parts, alice, archive, athanor_kept, athanor_of, deny, people,
+    resident,
 };
 use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
@@ -42,15 +43,16 @@ struct Ceiling {
 }
 
 impl Quota for Ceiling {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         let of = self.of.lock().unwrap().clone();
         let of = of.filter(|(athanor, _)| *athanor == payer);
         Box::pin(async move {
-            Ok(match of {
+            let ceiling = match of {
                 None => CapacityCeiling::Unlimited,
                 Some((_, ceiling)) => CapacityCeiling::At(ceiling?),
-            })
+            };
+            Ok(ceiling.into())
         })
     }
 }
@@ -110,7 +112,13 @@ impl Place {
         });
         let builds = Arc::new(FakeBuilds::default());
         let shipped = shipped.to_vec();
-        let compendium = Compendium::new(sanctum.clone(), builds, ceiling.clone(), shipped);
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            ceiling.clone(),
+            shipped,
+        );
         Open {
             sanctum,
             compendium: Arc::new(compendium),

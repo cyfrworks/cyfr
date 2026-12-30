@@ -6,8 +6,9 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import { type Ground, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
+import { type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
+import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
 
 const json = { kind: "json", value: "{}" } as const;
@@ -25,7 +26,9 @@ export function automation(ground: Ground): View {
   const page = new Page(ground, "Automation", "See what ran and manage what starts it.");
   const ends: (() => void)[] = [];
 
-  const ran = runs(ground, page);
+  // What a schedule last started is a run of this list: they are read again together.
+  let schedules: Listing | undefined;
+  const ran = runs(ground, page, () => void schedules?.again());
 
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
   /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. */
@@ -38,7 +41,7 @@ export function automation(ground: Ground): View {
   ];
   const started = ({ entry, function: called = "", input = {}, thread = "", note = "" }: Record<string, any>) => (entry ? { reagent: { entry, function: called, input } } : { thread: { thread, note } });
 
-  const schedules = page.list(
+  schedules = page.list(
     async (after) => {
       const { schedules } = await kernel.call("schedule.list", after ? { after } : {});
       return { items: schedules.schedules, next: schedules.next };
@@ -56,7 +59,7 @@ export function automation(ground: Ground): View {
     "schedule.set",
     [{ name: "title" }, { name: "cron", label: "At (minute hour day month weekday)", optional: true, like: "0 8 * * 1-5" }, { name: "at", label: "Or once, at", optional: true, like: "2027-01-31 08:00" }, ...starting],
     ({ title, cron, at, ...rest }) => ({ title, when: cron ? { cron: { expression: cron, zone: zone() } } : { at: time(at) }, starts: started(rest) }),
-    () => schedules.again(),
+    () => schedules?.again(),
     "New schedule",
   );
 
@@ -74,21 +77,19 @@ export function automation(ground: Ground): View {
   );
   const values = el("div", { class: "feed-values rows", hidden: "" });
   const held = new Map<string, HTMLElement>();
-  ends.push(
-    kernel.follow("feed.values", {}, {
-      item({ name, label, at, result }) {
-        held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
-        values.replaceChildren(...held.values());
-        values.hidden = false;
-      },
-      reread() {
-        held.clear();
-        values.replaceChildren();
-        values.hidden = true;
-      },
-      end() {},
-    }),
-  );
+  const results = reading(kernel, "your feeds", "feed.values", {}, {
+    item({ name, label, at, result }) {
+      held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
+      values.replaceChildren(...held.values());
+      values.hidden = false;
+    },
+    reread() {
+      held.clear();
+      values.replaceChildren();
+      values.hidden = true;
+    },
+  });
+  ends.push(() => results.end());
   const feed = page.form(
     "feed.set",
     [{ name: "name", like: "weather" }, { name: "label" }, { name: "entry", like: "r:local.http" }, { name: "function", like: "api#fetch" }, { name: "input", ...json }, { name: "shape", ...json }, { name: "every_minutes", kind: "number", value: 60 }],
@@ -119,14 +120,14 @@ export function automation(ground: Ground): View {
   );
 
   schedule.classList.add("primary");
-  page.actions(schedule);
+  page.actions(button("Refresh", () => Promise.all([ran, feeds, webhooks].map((list) => list.again()))), schedule);
   page.add(
-    ran,
+    ran.element,
     el(
       "div",
       { class: "page-columns split-even" },
       part("Schedules", schedules.element),
-      part("Feeds", feeds.element, values, feed),
+      part("Feeds", feeds.element, values, results.element, feed),
       part("Webhooks", webhooks.element, webhook),
       programs(ground, page, ends),
     ),

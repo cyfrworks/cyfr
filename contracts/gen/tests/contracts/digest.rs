@@ -93,7 +93,7 @@ fn a_catalog_is_hashed_as_the_vector_has_it() {
 #[test]
 fn what_only_tells_a_reader_something_keeps_the_digest() {
     let vectors = vectors();
-    assert_eq!(vectors.keeps.len(), 18);
+    assert_eq!(vectors.keeps.len(), 19);
     for Keeps {
         why,
         edits,

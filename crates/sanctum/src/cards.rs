@@ -120,8 +120,9 @@ pub enum LineKind {
 pub struct Registry {
     /// In one spelling.
     pub address: String,
-    /// What its person keeps for it, which goes with every request.
-    pub credential: EntryId,
+    /// What its person keeps for it, which goes with every request. One with
+    /// none is asked as anybody would ask it.
+    pub credential: Option<EntryId>,
 }
 
 /// What is done to a path of storage.
@@ -533,11 +534,19 @@ pub enum Defined<'a> {
 }
 
 impl Defined<'_> {
+    /// The operations that define such a thing.
+    pub(crate) const fn family(self) -> &'static str {
+        match self {
+            Self::ToolServer(_) => "toolserver",
+            Self::Program(_) => "program",
+        }
+    }
+
     /// What an answer that was signed for with it names it by.
     pub(crate) fn word(self) -> String {
         match self {
-            Self::ToolServer(name) => format!("toolserver:{name}"),
-            Self::Program(server) => format!("program:{server}"),
+            Self::ToolServer(name) => format!("{}:{name}", self.family()),
+            Self::Program(server) => format!("{}:{server}", self.family()),
         }
     }
 
@@ -571,43 +580,72 @@ pub(crate) type Called = BTreeMap<&'static str, String>;
 
 /// Something a card shows of a change that no argument of the call spells:
 /// what its owner makes of them.
-pub(crate) struct Also {
-    pub(crate) name: &'static str,
-    pub(crate) label: &'static str,
-    pub(crate) value: String,
+pub struct Also {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub value: Detail,
+}
+
+/// What the owner of the thing a change defines says of that change.
+#[derive(Default)]
+pub struct Defining {
+    /// What its card shows before the other arguments.
+    pub first: Vec<Also>,
+    /// The credentials the thing is given by it.
+    pub given: Vec<EntryId>,
+}
+
+/// All that a card of a change is made of.
+pub(crate) struct Content<'a> {
+    pub(crate) args: Arguments<'a>,
+    pub(crate) called: &'a Called,
+    /// What stands before the arguments: what the change comes to, as the owner
+    /// of the thing it defines says it. An argument that is said here is not
+    /// said again.
+    pub(crate) first: Vec<Also>,
+    /// What stands after them.
+    pub(crate) also: Vec<Also>,
 }
 
 /// What its person is shown of a call of `decl` before they sign for it: the
 /// resource it is on, every argument the catalog gives a label, and what its
-/// owner shows `also`, with nothing left out and nothing said of the others.
+/// owner says of it, with nothing left out and nothing said of the others.
 /// An argument that holds others is shown as each of them, and the id of what
 /// is `called` something after its name.
 pub(crate) fn preview(
     home: Home,
     athanor: String,
     decl: &OpDecl,
-    asked: Arguments<'_>,
-    called: &Called,
-    also: Vec<Also>,
+    asked: Content<'_>,
 ) -> Result<Preview, Unconfirmable> {
+    let Content {
+        args,
+        called,
+        first,
+        also,
+    } = asked;
     let mut details = BTreeMap::new();
     let mut labels = Vec::new();
     let named = |arg: &str| {
-        let (value, name) = (asked.get(arg)?, called.get(arg));
+        let (value, name) = (args.get(arg)?, called.get(arg));
         Some(match name {
             Some(name) => Value::Text(format!("{name} ({})", said(value)?)),
             None => value.clone(),
         })
     };
+    let says = |said: Vec<Also>, details: &mut BTreeMap<_, _>, labels: &mut Vec<_>| {
+        for Also { name, label, value } in said {
+            details.insert(name.to_owned(), value);
+            labels.push((name.to_owned(), label.to_owned()));
+        }
+    };
+    says(first, &mut details, &mut labels);
     for (name, label) in decl.labels {
-        if let Some(value) = named(name) {
+        if let Some(value) = named(name).filter(|_| !details.contains_key(*name)) {
             show(name, label, &value, &mut details, &mut labels);
         }
     }
-    for Also { name, label, value } in also {
-        details.insert(name.to_owned(), Detail::Text(value));
-        labels.push((name.to_owned(), label.to_owned()));
-    }
+    says(also, &mut details, &mut labels);
     let resource = decl.resource.as_ref();
     let preview = Preview {
         home,
@@ -771,11 +809,7 @@ impl Cards {
     ) -> Result<SystemSettleAnswer, Refusal> {
         let core = self.core.clone();
         let args = call.args();
-        let settlement = Settlement {
-            card: args.card,
-            revision: args.revision,
-            verdict: args.verdict,
-        };
+        let settlement = Settlement::of(args);
         let found = call.found();
         if args.verdict == Verdict::Sign {
             let session = call.session().map(|session| session.id());
@@ -824,16 +858,16 @@ impl Cards {
             signed_by(&core, found.person, &home, &request, &signed).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
-        // While the home's storage is depleted an answer is taken in the
-        // lane of what only takes authority away, and only one that does is
-        // taken there (`deck::settle`).
+        // While the home's storage is depleted any answer is taken where what
+        // takes authority away is, and only one that does is taken there
+        // (`deck::settle`): any other is told what its surface may not.
         let lane = match self.core.store.reserve() {
-            ReserveState::Ok => Lane::Normal,
+            ReserveState::Ok => call.lane(),
             ReserveState::Depleted => Lane::Control,
         };
         let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
-            deck::settle(&core, tx, &found, &settlement)
+            deck::settle(&core, tx, call.admission(), &settlement)
         });
         Ok(SystemSettleAnswer::Settled {
             card,
@@ -880,22 +914,50 @@ impl Cards {
         call: &Admitted<O>,
         entry: EntryId,
     ) -> Result<Allowed, Refusal> {
-        const NOT_ITS_PERSON: Refusal = Refusal::new(
-            Class::Forbidden,
-            Reason::new("registry_not_its_person"),
-            "Only its person can do this.",
-        );
-        let owner = call.enter(tx)?;
+        let athanor = registry_asker(tx, call, Some(entry))?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        let theirs = match call.actor() {
-            Actor::Person(_) => call.execution().is_none(),
-            Actor::Turn { .. } => call.goes_with(entry),
-            Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
-        };
-        if !theirs || owner.access() != Access::Own {
-            return Err(NOT_ITS_PERSON);
-        }
-        judge.registry(&self.core, &rows, owner.athanor(), entry)
+        judge.registry(&self.core, &rows, athanor, entry)
+    }
+
+    /// The same of one request that carries no credential, to a registry that
+    /// gives what is asked of it to anybody. Whoever may ask one with a
+    /// credential may ask it so: a turn, once its person let it do this with
+    /// none.
+    pub fn registry_bare<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+    ) -> Result<(), Refusal> {
+        registry_asker(tx, call, None).map(drop)
+    }
+
+    /// Fails unless `entry` is a credential `call`'s person keeps for the
+    /// registry whose every request is below `api`: one of their own for
+    /// registries, in use, that something may be pulled with there.
+    pub fn is_for_registry<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+        entry: EntryId,
+        api: &str,
+    ) -> Result<(), Refusal> {
+        let athanor = call.enter(tx)?.athanor();
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        judge.is_for_registry(&rows, athanor, entry, api)
+    }
+
+    /// Whether `entry`, which `call`'s person keeps for a registry, may be sent
+    /// to read `url`: one bound to its entries alone goes nowhere else there.
+    pub fn registry_reads<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal> {
+        let athanor = call.enter(tx)?.athanor();
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        judge.registry_reads(&rows, athanor, entry, url)
     }
 
     /// Has what `call`'s person just signed for be given the credentials they
@@ -1029,7 +1091,7 @@ impl Cards {
     }
 
     /// Takes back whatever a tool server or a program of `owner`'s was given,
-    /// in the commit that removes it, or that leaves it without a credential.
+    /// in the commit that leaves it without a credential.
     /// One that was given nothing stays so.
     pub fn undefine<'x>(
         &self,
@@ -1039,6 +1101,21 @@ impl Cards {
     ) -> Result<(), Refusal> {
         let judge = &self.core.judge;
         judge.undefine(&self.core, tx, own(owner)?, defined)
+    }
+
+    /// The same of one that is removed, which its person calls `name`. What
+    /// waits to be signed for it is withdrawn, and what was signed and not
+    /// used lets nothing on: neither was for whatever is called so later.
+    pub fn removed<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        defined: Defined<'_>,
+        name: &str,
+    ) -> Result<(), Refusal> {
+        let rows = self.core.rows_mut(tx);
+        deck::undefines(&self.core, &rows, own(owner)?, defined, name)?;
+        self.undefine(tx, owner, defined)
     }
 
     /// Ends the cards `asker` raised that still wait: the open ones when the
@@ -1108,6 +1185,25 @@ pub(crate) trait Asking: Send + Sync {
         entry: EntryId,
     ) -> Result<Allowed, Refusal>;
 
+    /// Whether a person keeps a credential for a registry
+    /// (`Cards::is_for_registry`).
+    fn is_for_registry(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        api: &str,
+    ) -> Result<(), Refusal>;
+
+    /// Whether a registry's credential may read `url` (`Cards::registry_reads`).
+    fn registry_reads(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal>;
+
     /// Gives what was signed for with `admission`'s call its credentials
     /// (`Cards::define`).
     fn define<'x>(
@@ -1119,6 +1215,16 @@ pub(crate) trait Asking: Send + Sync {
         signed: Confirmed<'x>,
         definition: &Definition,
     ) -> Result<(), Refusal>;
+
+    /// The credentials a tool server or a program was signed for with and is
+    /// not given any more.
+    fn lost(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal>;
 
     /// Leave for one request to a tool server (`Cards::tool_server`).
     fn tool_server(
@@ -1175,6 +1281,29 @@ pub(crate) trait Asking: Send + Sync {
     ) -> Result<(), Refusal>;
 }
 
+/// The athanor of whoever `call` may ask a registry for, with `credential` or
+/// with none, if the right it was admitted by still stands in `tx`.
+fn registry_asker<'x, O: Operation>(
+    tx: &impl Tx<'x>,
+    call: &Admitted<O>,
+    credential: Option<EntryId>,
+) -> Result<AthanorId, Refusal> {
+    const NOT_ITS_PERSON: Refusal = Refusal::new(
+        Class::Forbidden,
+        Reason::new("registry_not_its_person"),
+        "Only its person can do this.",
+    );
+    let owner = call.enter(tx)?;
+    let theirs = match call.actor() {
+        Actor::Person(_) => call.execution().is_none(),
+        Actor::Turn { .. } => call.goes_with(credential),
+        Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
+    };
+    (theirs && owner.access() == Access::Own)
+        .then_some(owner.athanor())
+        .ok_or(NOT_ITS_PERSON)
+}
+
 impl Asking for Live {
     fn confirmed<'x>(
         &self,
@@ -1203,6 +1332,26 @@ impl Asking for Live {
         deck::registry(core, rows, athanor, entry)
     }
 
+    fn is_for_registry(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        api: &str,
+    ) -> Result<(), Refusal> {
+        deck::is_for_registry(rows, athanor, entry, api)
+    }
+
+    fn registry_reads(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal> {
+        deck::registry_reads(rows, athanor, entry, url)
+    }
+
     fn define<'x>(
         &self,
         core: &Core,
@@ -1213,6 +1362,16 @@ impl Asking for Live {
         definition: &Definition,
     ) -> Result<(), Refusal> {
         deck::define(core, tx, athanor, admission, &signed, definition)
+    }
+
+    fn lost(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        deck::lost(core, rows, athanor, definition)
     }
 
     fn tool_server(

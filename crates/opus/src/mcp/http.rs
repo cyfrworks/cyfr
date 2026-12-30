@@ -16,12 +16,11 @@ use prima::json::Value;
 use prima::mask::{Forms, Lagging};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
-use sanctum::Attached;
+use sanctum::{ANSWER_TOO_LARGE, Attached};
 use tokio::time::{Instant, timeout_at};
 
-use super::client::NO_ANSWER;
 use super::events::Events;
-use super::message::{self, Fault, Message, Revision, SESSION_HEADER};
+use super::message::{self, Fault, Message, NO_ANSWER, Revision, SESSION_HEADER, TOO_LONG, unread};
 use super::{Greeting, Heard, Sent, Transport, Unanswered};
 
 /// The most bytes that are read of why a request was turned away, and how
@@ -33,11 +32,6 @@ const LATE: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("tool_server_late"),
     "The server did not answer in time.",
-);
-const TOO_LONG: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_answer_too_long"),
-    "The server answered more than CYFR reads.",
 );
 const BROKEN_OFF: Refusal = Refusal::new(
     Class::Unavailable,
@@ -119,7 +113,9 @@ impl Body {
         let Some(piece) = next.map_err(|_| LATE)? else {
             return Ok(None);
         };
-        let piece = piece.map_err(|_| BROKEN_OFF)?;
+        // What carried it may have counted it as well.
+        let is_long = |why: &Refusal| *why == ANSWER_TOO_LARGE;
+        let piece = piece.map_err(|why| if is_long(&why) { TOO_LONG } else { BROKEN_OFF })?;
         self.left = self.left.checked_sub(piece.len()).ok_or(TOO_LONG)?;
         Ok(Some(piece))
     }
@@ -192,18 +188,19 @@ impl<'a> Unnamed<'a> {
 }
 
 /// What `bytes` answer the request `id`, if they answer it, read without the
-/// session's name.
+/// session's name, or why they are not read.
 async fn read(
     bytes: Vec<u8>,
     id: u64,
     unnamed: Option<&mut Unnamed<'_>>,
-) -> Option<Result<Value, Fault>> {
+) -> Option<Result<Result<Value, Fault>, Refusal>> {
     let bytes = match unnamed {
         Some(unnamed) => unnamed.masked(&bytes).await,
         None => bytes,
     };
     match message::read(&bytes)? {
-        Message::Answer(of, came) => (of == id).then_some(came),
+        Message::Answer(of, came) => (of == id).then_some(Ok(came)),
+        Message::Unread(of, why) => (of == id).then_some(Err(unread(why))),
         Message::Other => None,
     }
 }
@@ -219,18 +216,18 @@ async fn answer(
     let mut unnamed = masks.as_ref().map(Unnamed::of);
     if !is_events(&body.of.headers) {
         let whole = body.whole().await?;
-        return read(whole, id, unnamed.as_mut()).await.ok_or(NO_ANSWER);
+        return read(whole, id, unnamed.as_mut()).await.ok_or(NO_ANSWER)?;
     }
     let mut events = Events::default();
     while let Some(piece) = body.next().await? {
         for event in events.push(&piece) {
             if let Some(answer) = read(event, id, unnamed.as_mut()).await {
-                return Ok(answer);
+                return answer;
             }
         }
     }
     match events.finish() {
-        Some(last) => read(last, id, unnamed.as_mut()).await.ok_or(NO_ANSWER),
+        Some(last) => read(last, id, unnamed.as_mut()).await.ok_or(NO_ANSWER)?,
         None => Err(NO_ANSWER),
     }
 }

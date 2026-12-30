@@ -255,6 +255,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 
 - Every parser accepts bytes or text and returns either a valid value or a typed error; no parser panics on any input.
 - Every declared length, nesting depth, and element count is checked against its bound before allocation or traversal.
+- JSON is read 128 levels deep, by Prima, the runner, and the keeper alike (`max_depth` of `wire_json.json`), and to a number of values, which each counts alike (`values`), since a value written in two bytes is held in up to about a hundred. `json::read` takes 1,048,576 of them, more than the largest canvas has; whoever reads what a guest, a program, or a tool server wrote names a smaller number to `read_within`.
 - Records are closed: unknown fields are hard errors, never warnings.
 - For every signed or hashed format, serializing a parsed value reproduces the exact input bytes.
 
@@ -276,6 +277,7 @@ Prima implements RFC 8785 (JCS) everywhere bytes are signed, hashed, or bound: c
 - A host pattern is either an exact lowercase hostname or `*.` followed by a name of two or more DNS labels. Bare `*` is refused.
 - Path prefixes match whole path segments. Paths containing encoded dots, separators, percent-escapes, or parameter delimiters are refused rather than normalized so upstream servers observe the exact validated path.
 - `covers(request)` checks whether a request matches a destination. `is_within(other)` checks whether one destination is no wider than another; Teller's destination-narrowing rule is `is_within` and nothing else.
+- `Destination::nowhere()` names no host and no method and covers nothing. A credential that is sent nowhere is bound to it.
 
 ### 4.5 Wire versions
 

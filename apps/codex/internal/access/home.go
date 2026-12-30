@@ -734,7 +734,7 @@ const sameEnds = 3
 // table it read (crates/arca/src/open.rs, aside.rs and schema.rs).
 var unreadSteps = []string{
 	"open", "begin", "commit", "integrity_check", "foreign_key_check", "quick_check", "sqlite_schema", "views",
-	"blobs", "leases", "migrations", "outbox", "server_meta", "storage_reserve",
+	"blobs", "leases", "migrations", "outbox", "server_meta", "storage_reserve", "stored_bytes",
 }
 
 // unreadWords are how cyfrd says so, and unreadWhole such a sentence alone.

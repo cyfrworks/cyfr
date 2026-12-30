@@ -28,17 +28,16 @@ fn page<T>(mut listed: Vec<T>) -> (Vec<T>, bool) {
     (listed, more)
 }
 
-/// The people the home knows, after `after`: who each is, whether they
-/// administer it, how their athanor stands and how much it keeps. Nothing
+/// The people the home knows, after `after`: who each is, whether it lets them
+/// in, whether they administer it, how their athanor stands and how much it keeps. Nothing
 /// says what that is.
 fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
     let (known, more) = page(rows.people_after(after)?);
     let mut people = Vec::new();
     for person in known {
-        // Someone whose athanor was erased keeps nothing here.
         let athanor = rows.athanor_of(person.id)?;
         let (state, bytes) = match &athanor {
-            None => (MemberState::Purging, 0),
+            None => (MemberState::Erased, 0),
             Some(athanor) => {
                 let state = match athanor.state {
                     AthanorState::Live => MemberState::Live,
@@ -51,6 +50,7 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
         people.push(Member {
             account: person.account,
             administrator: person.administrator,
+            admitted: person.admitted,
             bytes,
             person: person.id,
             state,

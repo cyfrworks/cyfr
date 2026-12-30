@@ -4,6 +4,7 @@
 package backends
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -42,6 +43,10 @@ type output struct {
 	buf     *lb.Buffer
 	lines   *lb.Lines
 	masker  terminalMasker
+
+	// refusedHosts are the hosts its process asked for by name and did not
+	// reach, as the keeper said them.
+	refusedHosts []protocol.RefusedHost
 
 	ended    bool
 	exitCode *int
@@ -125,6 +130,26 @@ func (b *buffers) stderr(o *output, data []byte) {
 	b.changedLocked(o)
 }
 
+// stdinTimeout records the input fault readers hear after the process ends.
+func (b *buffers) stdinTimeout(o *output) {
+	b.mu.Lock()
+	o.endedBy = lb.EndStdinTimeout
+	b.mu.Unlock()
+}
+
+// refused is a host the process asked for by name and did not reach. One that
+// spells a value it was shown is not kept.
+func (b *buffers) refused(o *output, host protocol.RefusedHost) {
+	if lb.Spells(host.Host, o.secrets) {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(o.refusedHosts) < lb.MaxRefusedHosts {
+		o.refusedHosts = append(o.refusedHosts, host)
+	}
+}
+
 // end is the process's end: what the framer or masker still holds is
 // buffered, and every later answer says it ended, with its exit code and
 // what ended it for memory where its own end was known (byService false).
@@ -151,6 +176,7 @@ func (b *buffers) end(o *output, exit protocol.Exited, byService bool) (killed b
 	}
 	o.ended = true
 	if !byService {
+		o.endedBy = ""
 		if exit.Code != nil {
 			code := *exit.Code
 			o.exitCode = &code
@@ -240,14 +266,15 @@ func (o *output) wakeLocked() {
 }
 
 // reading is what a recv or an output answers at one instant: some of the
-// entries, their cost to the answer, how many before them were dropped, and the
-// session's end. The end is told with the last entry and not before, since a
+// entries, their cost to the answer, how many before them were dropped, the
+// hosts its process was refused so far, and the session's end. The end is told with the last entry and not before, since a
 // reader that is told of it reads no more: a session that ended with entries its
 // reader has not been given runs on, as its reader sees it.
 type reading struct {
 	entries  []lb.Entry
 	cost     uint64
 	dropped  uint64
+	refused  []protocol.RefusedHost
 	running  bool
 	exitCode *int
 	endedBy  string
@@ -263,6 +290,7 @@ func (b *buffers) read(o *output, after, bound uint64) (r reading, ready bool, w
 	if r.entries, r.cost, r.dropped = o.buf.Take(after, bound); len(r.entries) > 0 {
 		after = r.entries[len(r.entries)-1].Seq
 	}
+	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
 		r.exitCode, r.endedBy = o.exitCode, o.endedBy
 	}
@@ -276,6 +304,7 @@ func (b *buffers) stands(o *output, after uint64) (r reading) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_, _, r.dropped = o.buf.Take(after, 0)
+	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
 		r.exitCode, r.endedBy = o.exitCode, o.endedBy
 	}

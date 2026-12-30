@@ -113,7 +113,10 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  assert.equal(await page.call(KERNEL, () => document.querySelectorAll("dialog.form select, dialog.form button.approve").length), 0);
+  const asked = home.heard.length;
+  await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
+  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Add your bot's token as a credential first.");
+  assert.equal(home.heard.length, asked);
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   step("an API key is no bot: with no chat credential stored, there is nothing to pair");
 
@@ -122,7 +125,7 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "Telegram bot"]);
+  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
   await answer("Pair a chat", "Sign");
   await sign();

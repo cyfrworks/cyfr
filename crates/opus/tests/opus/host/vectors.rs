@@ -275,7 +275,8 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
     }
 }
 
-/// The person has an entry of the name Personal, and none of the name Work.
+/// The person has an entry of the name Personal, and none of the name Work:
+/// a run that names either is told the same.
 #[tokio::test]
 async fn a_child_s_connection_is_answered_as_the_vectors_say() {
     let (home, mut worker) = holds_vector(vec![], FakeCustody::default()).await;
@@ -310,8 +311,7 @@ async fn a_child_s_connection_is_answered_as_the_vectors_say() {
         assert_eq!(assignment.reagent.reference, "r:local.vector:0.1.0");
         admitted.push(assignment.attempt.execution_id);
     }
-    admitted.dedup();
-    assert_eq!(admitted.len(), 2);
+    assert_eq!(admitted.len(), 1);
 }
 
 /// One request, sent again under a fresh header once its answer was lost, is
@@ -426,6 +426,7 @@ fn every_section_is_somebody_s() {
             "keys",
             "max_answer_bytes",
             "max_body_bytes",
+            "max_body_values",
             "outcome_cases",
             "override_headers",
             "override_prefixes",

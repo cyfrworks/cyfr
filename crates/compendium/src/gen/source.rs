@@ -35,7 +35,7 @@ pub mod source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             if let Some(value) = &self.content {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("content", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("path", &self.path, 1, 1024)?;
@@ -93,6 +93,16 @@ pub mod source {
         };
         type Args = SourceWriteArgs;
         type Answer = SourceWriteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    SourceWriteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    SourceWriteAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    SourceWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

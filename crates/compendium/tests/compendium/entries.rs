@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use arca::Quota;
+use arca::{Quota, StorageCeiling};
 use compendium::ops::entry::{Content, Follows, Kind, Origin};
 use compendium::ops::source::Content as Written;
 use compendium::ops::{
@@ -20,7 +20,7 @@ use prima::json::Document;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Refusal};
-use sanctum::testing::{athanor_of, people, person};
+use sanctum::testing::{Outside, athanor_of, people, person};
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 
@@ -31,6 +31,7 @@ fn whole(named: &str) -> EntryInspectArgs {
     EntryInspectArgs {
         entry: entry(named),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,
@@ -698,14 +699,14 @@ async fn a_source_is_written_at_the_revision_that_was_read() {
 struct Waits(Mutex<Option<(Sender<()>, Receiver<()>)>>);
 
 impl Quota for Waits {
-    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let waits = self.0.lock().unwrap().take();
         Box::pin(async move {
             if let Some((came, go)) = waits {
                 came.send(()).unwrap();
                 go.await.unwrap();
             }
-            Ok(CapacityCeiling::Unlimited)
+            Ok(CapacityCeiling::Unlimited.into())
         })
     }
 }
@@ -723,7 +724,13 @@ async fn writes_behind(
     let ((came, comes), (go, goes)) = (channel(), channel());
     let quota = Arc::new(Waits(Mutex::new(Some((came, goes)))));
     let builds = Arc::new(FakeBuilds::default());
-    let behind = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+    let behind = Compendium::new(
+        home.sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        quota,
+        Vec::new(),
+    );
     let args = SourceWriteArgs {
         entry: entry("r:local.mine"),
         at,
