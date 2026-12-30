@@ -162,6 +162,7 @@ Some proofs need a machine of our own, and no workflow runs them. A timer on the
 | `janitor` | Removes what earlier runs left, and images no checkout uses |
 | `install-server-proof` | Installs CYFR on a fresh Ubuntu server, as a person does |
 | `handle-proof` | Proves accounts and names against the real account service's code. It needs a checkout of [cyfr.run](https://github.com/cyfrworks/cyfr.run), which `CYFR_RUN_DIR` names |
+| `publish-proof` | Has a person publish under their name at the real registry's code, signed and unsigned, and another CYFR get it. It needs the same checkout |
 | `update-proof` | Updates an older release's CYFR to this tree with `cyfr update`, and finds everything its person had |
 
 It then reports to `host-nightly.yml`: the commit, the exit status, a line for each row and where the logs are on the host. That run is red unless every row passed. A watchdog there is red when no report came within 26 hours. Each red opens an issue, or adds to it, and the next green closes it.

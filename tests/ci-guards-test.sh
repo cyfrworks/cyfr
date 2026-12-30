@@ -1206,6 +1206,7 @@ PREFIX_SPECS=(
   'tests/handle-proof/front.sh:FRONT="${PROOF_RUN_PREFIX:-}cyfr-handle-front-'
   'tests/proxy-hsts/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-'
   'tests/handle-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-handle-proof-'
+  'tests/publish-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-publish-proof-'
   'tests/identity-proof/lib.sh:WORLD="${PROOF_RUN_PREFIX:-}cyfr-$PROOF-world-'
   'tests/multi-home-smoke/hosted.sh:HOSTED_NAME="${PROOF_RUN_PREFIX:-}cyfr-hosted-'
   'tests/release-boot/enterprise-image.sh:READ="${PROOF_RUN_PREFIX:-}hosting-image-'
