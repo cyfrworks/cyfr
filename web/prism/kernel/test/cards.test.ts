@@ -75,6 +75,8 @@ function layered(...malformedCalls: string[]) {
   const store = new FakeStore();
   const left: string[] = [];
   const states: [boolean, number][] = [];
+  /** How many cards were set aside, and the soonest any runs out, each time the layer said so. */
+  const asides: [number, number | undefined][] = [];
   let now = 1000;
   /** The time of day by this browser's clock, which the home's is not held to. */
   const day = { now: MINTED };
@@ -89,13 +91,15 @@ function layered(...malformedCalls: string[]) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    own: ({ card }) => confirmations.holds(card),
     shown() {},
+    later: (count, until) => void asides.push([count, until]),
     state: (open, waiting) => void states.push([open, waiting]),
     guard,
   });
   const dialog = layer.dialog as unknown as FakeElement;
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
+  return { layer, guard, dialog, button, home, store, left, states, asides, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -117,7 +121,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   assert.equal(dialog.all.some(({ tagName }) => tagName === "img"), false);
 
   // The safe answer is first and has the focus.
-  assert.deepEqual(answers.elements.map((made) => made.textContent), ["Deny", "Always allow", "Allow once"]);
+  assert.deepEqual(answers.elements.map((made) => made.textContent), ["Deny", "Always allow", "Allow once", "Later"]);
   assert.equal(document.activeElement, answers.elements[0]);
 });
 
@@ -155,7 +159,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   ]);
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [ask.payload]);
   assert.equal(dialog.all.some(({ tagName }) => tagName === "a"), false);
-  assert.deepEqual(labels(), ["Deny", "Allow once", "Always allow"]);
+  assert.deepEqual(labels(), ["Deny", "Allow once", "Always allow", "Later"]);
   wait(GUARD_MS);
   button("Always allow").click();
   await settled("allow_always", ask);
@@ -163,7 +167,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   // The confirmation only offers cancel and sign.
   layer.take(fresh);
   assert.equal(dialog.getAttribute("class"), "system fresh_confirmation");
-  assert.deepEqual(labels(), ["Cancel", "Sign"]);
+  assert.deepEqual(labels(), ["Cancel", "Sign", "Later"]);
   assert.equal(document.activeElement, button("Cancel"));
   wait(GUARD_MS);
   button("Cancel").click();
@@ -173,7 +177,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   layer.take(checklist);
   assert.equal(dialog.getAttribute("class"), "system restore_checklist");
   assert.deepEqual(dialog.querySelectorAll("dt, dd").map((made) => made.textContent), ["Credential", "OpenAI", "Chat", "Telegram bot"]);
-  assert.deepEqual(labels(), ["Dismiss"]);
+  assert.deepEqual(labels(), ["Dismiss", "Later"]);
   assert.equal(document.activeElement, button("Dismiss"));
   wait(GUARD_MS);
   button("Dismiss").click();
@@ -271,13 +275,63 @@ test("a card that offers this screen no answer is not asked: nobody is held at a
   assert.equal(dialog.open, false);
 });
 
+test("a card is set aside for later: it answers nothing, the next is asked, and all of them come back when they are taken up", async () => {
+  const { layer, dialog, button, home, states, asides, wait, confirmations } = layered("vault.put");
+  const settles = () => home.sent.filter(({ op }) => op === "system.settle").length;
+  const [soon, late] = [Date.now() + 600_000, Date.now() + 7_200_000];
+  const next = { ...fresh, deadline: late };
+  layer.take({ ...line, deadline: soon });
+  layer.take(next);
+  const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
+  // Later is the last answer of every card, a safe one, and waits as a no does: a press at once is not taken.
+  assert.deepEqual([button("Later").getAttribute("class"), dialog.querySelectorAll("button").at(-1)?.textContent, title()], ["safe", "Later", line.title]);
+  button("Later").click();
+  assert.deepEqual([title(), asides.at(-1)], [line.title, [0, undefined]]);
+  wait(GUARD_MS);
+  button("Later").click();
+  // The card is asked no more and the home hears nothing: it waits as before, and the next one is asked.
+  assert.deepEqual([title(), dialog.open, layer.open, settles(), states.at(-1), asides.at(-1)], [next.title, true, true, 0, [true, 2], [1, soon]]);
+  wait(GUARD_MS);
+  button("Later").click();
+  // With all of them set aside nothing is asked, they are still counted, and the soonest end of any is said.
+  assert.deepEqual([dialog.open, layer.open, settles(), states.at(-1), asides.at(-1)], [false, false, 0, [false, 2], [2, soon]]);
+  // One that comes anew is asked as it comes.
+  const third = { ...line, card: CARD.replace(/.$/, "5"), title: "A third?" };
+  layer.take(third);
+  assert.deepEqual([title(), dialog.open, asides.at(-1)], [third.title, true, [2, soon]]);
+  // One that is over meanwhile is set aside no more.
+  layer.take({ ...line, deadline: soon, state: "expired" });
+  assert.deepEqual([title(), asides.at(-1), states.at(-1)], [third.title, [1, late], [true, 2]]);
+  wait(GUARD_MS);
+  button("Deny").click();
+  await settle();
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: {} });
+  await settle();
+  assert.deepEqual([dialog.open, asides.at(-1), states.at(-1)], [false, [1, late], [false, 1]]);
+  // A card for which a call of this tab's own comes to wait is set aside no more: it is asked at once, as what is this tab's to sign or to cancel, and has no Later.
+  void confirmations.call("vault.put", VAULT_PUT, "k9");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { ...vectors.confirm.rejection, card: next.card } });
+  await settle();
+  assert.deepEqual([title(), dialog.open, asides.at(-1), dialog.querySelectorAll("button").map((made) => made.textContent)], [next.title, true, [0, undefined], ["Cancel", "Sign"]]);
+  confirmations.forget(next.card);
+  layer.anew(next.card);
+  wait(GUARD_MS);
+  button("Later").click();
+  assert.deepEqual([dialog.open, asides.at(-1)], [false, [1, late]]);
+  // Taken up again, what was set aside is asked, with its guard anew.
+  layer.resume();
+  assert.deepEqual([title(), dialog.open, asides.at(-1)], [next.title, true, [0, undefined]]);
+  button("Cancel").click();
+  assert.equal(settles(), 1);
+});
+
 test("only an answer closes a card, and Tab stays among its answers", () => {
   const { layer, dialog, document } = layered();
   layer.take(line);
   assert.equal(dialog.dispatch("cancel").defaultPrevented, true);
-  const [deny, always, once] = dialog.querySelectorAll("button") as [FakeElement, FakeElement, FakeElement];
+  const [deny, always, , later] = dialog.querySelectorAll("button") as [FakeElement, FakeElement, FakeElement, FakeElement];
   assert.equal(dialog.dispatch("keydown", { key: "Tab", shiftKey: true }).defaultPrevented, true);
-  assert.equal(document.activeElement, once);
+  assert.equal(document.activeElement, later);
   dialog.dispatch("keydown", { key: "Tab", shiftKey: false });
   assert.equal(document.activeElement, deny);
   dialog.dispatch("keydown", { key: "Tab", shiftKey: false });
@@ -381,7 +435,7 @@ test("a line that is asked each time offers no answer that would stand, and is a
   layer.take(each);
   // It is a line like any other: what it leaves out is the one answer.
   assert.equal(dialog.getAttribute("class"), "system line");
-  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Allow once"]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Allow once", "Later"]);
   wait(GUARD_MS);
   button("Allow once").click();
   const call = home.sent.at(-1) as Json;
@@ -390,7 +444,7 @@ test("a line that is asked each time offers no answer that would stand, and is a
   await settle();
   // What the same is asked again for is another card, with the same two answers: nothing of the first is kept.
   layer.take({ ...each, card: line.card });
-  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Allow once"]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Allow once", "Later"]);
 });
 
 test("what is no card is not shown", () => {
@@ -1071,7 +1125,7 @@ test("two windows wait for one card: whichever makes the call makes it once, and
     page.session(SESSION);
     page.hearing();
     const realm = new AbortController();
-    const waits = page.held("vault.put", VAULT_PUT, idem, realm.signal);
+    const waits = page.held("vault.put", VAULT_PUT, idem, realm.signal, "app1");
     home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
     await settle();
     const last = () => home.sent.at(-1) as Json;
@@ -1110,6 +1164,26 @@ test("two windows wait for one card: whichever makes the call makes it once, and
   assert.deepEqual([outcome, b.calls().slice(-1), b.store.getItem("cyfr.waiting"), keeps(a.store, CARD)], [{ refusal: answered }, [["system.settle", b.calls().at(-1)?.[1], undefined]], "{}", true]);
 });
 
+test("a card's end is kept for a call that is still on its way when it ends, also where another call waits for that card", async () => {
+  for (const ended of [{ state: "expired" }, { state: "settled", verdict: "cancel" }] as const) {
+    const { home, confirmations, store } = layered("vault.put");
+    const realm = new AbortController();
+    confirmations.hearing();
+    const first = confirmations.held("vault.put", VAULT_PUT, "k1", realm.signal, "app1");
+    void confirmations.heard(fresh);
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+    await settle();
+    // The same change is asked for again, and its card is over before that second call is answered with it.
+    const second = confirmations.held("vault.put", VAULT_PUT, "k2", realm.signal, "app1");
+    const asked = home.sent.at(-1) as Json;
+    void confirmations.heard({ ...fresh, ...ended, revision: 4 });
+    await settle();
+    home.say({ t: "ret", id: asked.id, refusal: vectors.confirm.rejection });
+    // Both are answered that it has to be signed for, and nothing is kept for a card that is over.
+    assert.deepEqual([await first, await second, keeps(store, CARD)], [{ refusal: vectors.confirm.rejection }, { refusal: vectors.confirm.rejection }, false], ended.state);
+  }
+});
+
 test("once every card that waits was heard of, a call kept for a card that is not among them is kept no longer", async () => {
   const { home, confirmations, store } = layered();
   const other = "card_01a09fee-045b-770b-b745-a62792bb8701";
@@ -1125,6 +1199,15 @@ test("once every card that waits was heard of, a call kept for a card that is no
   // The first that is told as over says that all that wait were told: the other card is not among them.
   void confirmations.heard({ ...ask, state: "settled", verdict: "deny" });
   assert.deepEqual([keeps(store, CARD), keeps(store, other)], [true, false]);
+
+  // A call that is kept since the reading began is for a card that was raised since, which the stream may tell of only after another card's end. It is not thrown away for that: it could not be signed else.
+  const since = "card_01a09fee-045b-770b-b745-a62792bb8702";
+  confirmations.hearing();
+  void confirmations.call("vault.put", VAULT_PUT, "k3");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { ...vectors.confirm.rejection, card: since } });
+  await settle();
+  void confirmations.heard({ ...ask, state: "settled", verdict: "deny" });
+  assert.deepEqual([keeps(store, other), keeps(store, since)], [false, true]);
 });
 
 test("a card that ends with nobody waiting for it here takes the call the tab kept for it", async () => {

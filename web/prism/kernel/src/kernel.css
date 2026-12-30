@@ -31,6 +31,8 @@ aside q { display: block; max-height: 9rem; overflow: auto; }
 aside p, aside q, .row p, dialog p, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
 aside q, dd, pre { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
+/* The cards that were set aside, counted. */
+.aside { white-space: nowrap; }
 .row { gap: 8px; padding: 6px 0; }
 .row p { flex: 1 1 12rem; margin: 0; }
 h3 { margin: 16px 0 4px; font-size: 1rem; }
