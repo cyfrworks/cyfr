@@ -1940,11 +1940,12 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
 }
 
 /// A runner served in this process on `parent`'s relay, as the loop hands
-/// it a launch, its relay's calls answered by `standard` and recorded in
+/// it a launch, its relay's calls answered by `script` and recorded in
 /// `calls`, the probe's compile kept: the runner, its relay and the reading
 /// end of its control channel, which ends once every runner is dropped.
-async fn here(
+pub async fn here(
     parent: &Job,
+    script: support::Script,
     calls: Arc<Mutex<Vec<support::Call>>>,
 ) -> (
     cyfr_runner::attempt::Runner,
@@ -1965,7 +1966,7 @@ async fn here(
     let served = parent.clone();
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
-        .spawn(move || support::relay(up, served, Box::new(standard), calls))
+        .spawn(move || support::relay(up, served, script, calls))
         .expect("the service end");
     relay
         .bind(&parent.attempt)
@@ -1997,7 +1998,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
         json!({"ops": [tool("entry", "search", &json!({}))]}),
     );
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (runner, relay, mut read) = here(&parent, calls.clone()).await;
+    let (runner, relay, mut read) = here(&parent, Box::new(standard), calls.clone()).await;
     let token = Token::from_wire(kid.token());
     let mut assignment = Assignment::read(&token).expect("an assignment");
     assignment.parent_execution_id = Some(parent.execution_id.clone());
@@ -2044,7 +2045,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
     // own calls, its close among them, still go.
     let parent = Job::new(PROBE, "{}");
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (runner, _relay, _read) = here(&parent, calls.clone()).await;
+    let (runner, _relay, _read) = here(&parent, Box::new(standard), calls.clone()).await;
     let stop = cyfr_runner::subtree::Stop::new();
     let host = cyfr_runner::attempt::Host::new(
         cyfr_runner::host::Caller {

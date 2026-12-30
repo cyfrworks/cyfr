@@ -63,20 +63,9 @@ impl invoke::Host for Guest {}
 impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
     async fn run(
         accessor: &Accessor<U, Self>,
-        child: Child,
+        asked: Child,
     ) -> wasmtime::Result<Result<String, Error>> {
-        let run = run_of(accessor);
-        let invoked = Invoked::new(&run.host, "invoke.run");
-        let (body, key, ticket) = match first_poll_child(&run, child) {
-            Ok(asked) => asked,
-            Err(refusal) => {
-                invoked.end().await;
-                return Ok(Err(refusal));
-            }
-        };
-        let answer = run_child(&run, &body, &key, ticket).await?;
-        invoked.end().await;
-        Ok(answer)
+        child(&run_of(accessor), asked).await
     }
 
     async fn tool(
@@ -85,20 +74,40 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
         action: String,
         args_json: String,
     ) -> wasmtime::Result<Result<String, Error>> {
-        let run = run_of(accessor);
-        let invoked = Invoked::new(&run.host, "invoke.tool");
-        let (body, ticket) = match first_poll_tool(&run, &name, &action, &args_json) {
-            Ok(asked) => asked,
-            Err(refusal) => {
-                invoked.end().await;
-                return Ok(Err(refusal));
-            }
-        };
-        drop(args_json);
-        let answer = tool_call(&run, &body, ticket).await?;
-        invoked.end().await;
-        Ok(answer)
+        tool(&run_of(accessor), name, action, args_json).await
     }
+}
+
+/// The run's call of `child`: its answer, or the guest's refusal. An `Err`
+/// of the outer result ends the run.
+///
+/// The event of its end waits for the control channel, so the call has
+/// nothing by then that its ticket does not count: what it was asked with is
+/// gone, and the ticket goes after what it is answered with is the guest's.
+pub async fn child(run: &Run, child: Child) -> wasmtime::Result<Result<String, Error>> {
+    let invoked = Invoked::new(&run.host, "invoke.run");
+    let (answer, _ticket) = match first_poll_child(run, child) {
+        Ok((body, key, ticket)) => (run_child(run, body, &key, &ticket).await?, Some(ticket)),
+        Err(refusal) => (Err(refusal), None),
+    };
+    invoked.end().await;
+    Ok(answer)
+}
+
+/// The run's call of the tool `name`, as `child` is one of a child.
+pub async fn tool(
+    run: &Run,
+    name: String,
+    action: String,
+    args_json: String,
+) -> wasmtime::Result<Result<String, Error>> {
+    let invoked = Invoked::new(&run.host, "invoke.tool");
+    let (answer, _ticket) = match first_poll_tool(run, name, action, args_json) {
+        Ok((body, ticket)) => (tool_call(run, body, &ticket).await?, Some(ticket)),
+        Err(refusal) => (Err(refusal), None),
+    };
+    invoked.end().await;
+    Ok(answer)
 }
 
 /// A guest's JSON document that a call carries among its arguments: an
@@ -193,12 +202,13 @@ fn first_poll_child(run: &Run, child: Child) -> Result<(Zeroizing<String>, Strin
     Ok((body, key, ticket))
 }
 
-/// A tool call's body and its ticket, made in the call's first poll.
+/// A tool call's body and its ticket, made in the call's first poll, past
+/// which nothing of what the guest gave is held.
 fn first_poll_tool(
     run: &Run,
-    name: &str,
-    action: &str,
-    args_json: &str,
+    name: String,
+    action: String,
+    args_json: String,
 ) -> Result<(Zeroizing<String>, Ticket), Error> {
     let lifted = (name.len() + action.len() + args_json.len()) as u64;
     if args_json.len() as u64 > run.limits.max_request_size {
@@ -208,9 +218,9 @@ fn first_poll_tool(
         ));
     }
     let args = ToolArgs {
-        action,
-        args: object(args_json, "args")?,
-        name,
+        action: &action,
+        args: object(&args_json, "args")?,
+        name: &name,
     };
     asks(run, Callback::ToolCall, lifted, &args)
 }
@@ -261,15 +271,16 @@ fn member(answer: &mut Json, name: &str) -> Option<Value> {
 /// answer, or CYFR's error. An `Err` of the outer result ends the run.
 async fn run_child(
     run: &Run,
-    body: &str,
+    body: Zeroizing<String>,
     key: &str,
-    ticket: Ticket,
+    ticket: &Ticket,
 ) -> wasmtime::Result<Result<String, Error>> {
     if let Err(refusal) = ticket.admit(budget::CHILD_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
-    let admitting = run.host.post_written(Callback::AdmitChild, body, &ticket);
+    let admitting = run.host.post_written(Callback::AdmitChild, &body, ticket);
     let (outcome, opening) = admitting.await;
+    drop(body);
     // The admission is read at once: the opening goes before the child
     // runs.
     drop(opening);
@@ -496,13 +507,13 @@ async fn unstarted(run: &Run, key: &str, start: &Start, why: Unstarted) -> wasmt
 // A catalog tool call: its result's JSON text, or the guest's refusal.
 async fn tool_call(
     run: &Run,
-    body: &str,
-    ticket: Ticket,
+    body: Zeroizing<String>,
+    ticket: &Ticket,
 ) -> wasmtime::Result<Result<String, Error>> {
     if let Err(refusal) = ticket.admit(budget::LARGE_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
-    let calling = run.host.post_written(Callback::ToolCall, body, &ticket);
+    let calling = run.host.post_written(Callback::ToolCall, &body, ticket);
     let (outcome, _opening) = calling.await;
     ended(Callback::ToolCall, &outcome)?;
     // A tool's result is handed on as CYFR wrote it, read with no tree
