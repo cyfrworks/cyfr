@@ -572,16 +572,19 @@ fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
         assert_eq!(words(&of["raised_by"]), by, "{card}");
     }
     let never = json!([]);
-    let of_a_scroll = json!({
+    let of_some = json!({
         "declared": "turn_approval",
-        "entries": [{ "operation": "entry.activate", "kind": "s" }],
+        "entries": [
+            { "operation": "entry.activate", "kind": "s" },
+            { "operation": "entry.activate", "elsewhere": "sends" },
+        ],
     });
     let asked_on = [
         ("aloud", "line", &never),
         ("ask", "ask", &never),
         ("credential", "line", &never),
         ("http", "line", &never),
-        ("operation", "line", &of_a_scroll),
+        ("operation", "line", &of_some),
         ("secret", "line_secret", &never),
         ("storage", "line", &json!(["delete"])),
         ("tool", "line", &never),

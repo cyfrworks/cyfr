@@ -381,7 +381,7 @@
             "audience": {
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "well formed"
@@ -395,7 +395,7 @@
               "each_person": 1000000,
               "everyone": 1000000
             },
-            "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -405,7 +405,7 @@
             "audience": {
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaa",
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "x_unknown": 1
           },
           "expect": "refused",
@@ -420,14 +420,14 @@
               "each_person": 1000000,
               "everyone": 1000000
             },
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "ent_01a09fee-045b-770b-b745-a62792bb8798"
           ],
           "expect": "refused",
           "why": "as a list of its members"
         },
         {
           "args": {
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience left out"
@@ -435,7 +435,7 @@
         {
           "args": {
             "audience": null,
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience null"
@@ -443,7 +443,7 @@
         {
           "args": {
             "audience": {},
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience empty"
@@ -453,7 +453,7 @@
             "audience": {
               "x_other": {}
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience none of its cases"
@@ -464,7 +464,7 @@
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798",
               "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience two of its cases"
@@ -474,7 +474,7 @@
             "audience": {
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "audience person with all it may have"
@@ -484,7 +484,7 @@
             "audience": {
               "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "audience thread with all it may have"
@@ -494,7 +494,7 @@
             "audience": {
               "everyone": {}
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "audience everyone with all it may have"
@@ -502,7 +502,7 @@
         {
           "args": {
             "audience": "person",
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience a case by its name alone"
@@ -512,7 +512,7 @@
             "audience": {
               "person": ""
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience person empty"
@@ -522,7 +522,7 @@
             "audience": {
               "person": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience person one character past its most"
@@ -532,7 +532,7 @@
             "audience": {
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798a"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience person its example drawn out past its most"
@@ -542,7 +542,7 @@
             "audience": {
               "person": "x"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience person of another kind"
@@ -552,7 +552,7 @@
             "audience": {
               "person": 1
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience person a number"
@@ -560,7 +560,7 @@
         {
           "args": {
             "audience": "thread",
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience a case by its name alone"
@@ -570,7 +570,7 @@
             "audience": {
               "thread": ""
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience thread empty"
@@ -580,7 +580,7 @@
             "audience": {
               "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience thread one character past its most"
@@ -590,7 +590,7 @@
             "audience": {
               "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798a"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience thread its example drawn out past its most"
@@ -600,7 +600,7 @@
             "audience": {
               "thread": "x"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience thread of another kind"
@@ -610,7 +610,7 @@
             "audience": {
               "thread": 1
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience thread a number"
@@ -618,7 +618,7 @@
         {
           "args": {
             "audience": "everyone",
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience a case by its name alone"
@@ -630,7 +630,7 @@
                 "x_unknown": 1
               }
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience everyone with a member it does not have"
@@ -640,7 +640,7 @@
             "audience": {
               "everyone": []
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience everyone as a list of its members"
@@ -650,7 +650,7 @@
             "audience": {
               "everyone": "x"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "audience everyone a text"
@@ -660,7 +660,7 @@
             "audience": {
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "caps left out"
@@ -671,7 +671,7 @@
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
             "caps": null,
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps null"
@@ -684,7 +684,7 @@
             "caps": {
               "x_unknown": 1
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps with a member it does not have"
@@ -698,7 +698,7 @@
               1000000,
               1000000
             ],
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps as a list of its members"
@@ -709,7 +709,7 @@
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
             "caps": {},
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "caps each_person left out"
@@ -722,7 +722,7 @@
             "caps": {
               "each_person": null
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps each_person null"
@@ -735,7 +735,7 @@
             "caps": {
               "each_person": -1
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps each_person one below its least"
@@ -748,7 +748,7 @@
             "caps": {
               "each_person": 1000001
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps each_person one past its most"
@@ -761,7 +761,7 @@
             "caps": {
               "each_person": 0.5
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps each_person a fraction"
@@ -774,7 +774,7 @@
             "caps": {
               "each_person": "0"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps each_person a text"
@@ -785,7 +785,7 @@
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
             "caps": {},
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "caps everyone left out"
@@ -798,7 +798,7 @@
             "caps": {
               "everyone": null
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps everyone null"
@@ -811,7 +811,7 @@
             "caps": {
               "everyone": -1
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps everyone one below its least"
@@ -824,7 +824,7 @@
             "caps": {
               "everyone": 1000001
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps everyone one past its most"
@@ -837,7 +837,7 @@
             "caps": {
               "everyone": 0.5
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps everyone a fraction"
@@ -850,7 +850,7 @@
             "caps": {
               "everyone": "0"
             },
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps everyone a text"
@@ -861,7 +861,7 @@
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
             "caps": "x",
-            "subject": "aaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
           "why": "caps a text"
@@ -900,7 +900,7 @@
             "audience": {
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
           "why": "subject one character past its most"
@@ -910,10 +910,20 @@
             "audience": {
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798a"
           },
-          "expect": "accepted",
-          "why": "subject at its most"
+          "expect": "refused",
+          "why": "subject its example drawn out past its most"
+        },
+        {
+          "args": {
+            "audience": {
+              "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
+            },
+            "subject": "x"
+          },
+          "expect": "refused",
+          "why": "subject of another kind"
         },
         {
           "args": {
@@ -946,7 +956,7 @@
                     {
                       "owner": "usr_01a09fee-045b-770b-b745-a62792bb8798",
                       "share": "shr_01a09fee-045b-770b-b745-a62792bb8798",
-                      "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
                     }
                   ],
                   100
@@ -965,7 +975,7 @@
                       },
                       "share": "shr_01a09fee-045b-770b-b745-a62792bb8798",
                       "state": "revoked",
-                      "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798",
                       "used_today": 9007199254740991
                     }
                   ],

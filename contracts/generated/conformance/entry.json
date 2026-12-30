@@ -506,6 +506,18 @@
                 "more": true,
                 "revision": 9007199254740991
               },
+              "unused": {
+                "$repeat": [
+                  [
+                    {
+                      "address": true,
+                      "default": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  64
+                ]
+              },
               "versions": {
                 "$repeat": [
                   [

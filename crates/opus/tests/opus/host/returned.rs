@@ -39,9 +39,10 @@ world cases {
 }
 ";
 
-/// A turn of the home's first person.
+/// A turn of the home's first person, which is under way.
 fn turn_of(home: &Home) -> Caller {
     let turn = TurnId::mint(1, [5; 10]);
+    home.begins(turn);
     Caller::Turn(TurnClaim::new(turn, Generation::FIRST, home.me, None))
 }
 

@@ -8,6 +8,7 @@ import { FakeHome } from "../app/test/canvas.ts";
 import { callProblem } from "./call-arguments.ts";
 import { expectMalformedCall } from "./checked-calls.ts";
 import { fixtureDigest, fixtureId } from "./fixture-names.ts";
+import { messageSendHasWords } from "../app/src/gen/message.ts";
 
 test("the test home names missing, unknown and misshapen arguments", () => {
   const { operations } = JSON.parse(readFileSync(new URL("../../../contracts/generated/conformance/vault.json", import.meta.url), "utf8"));
@@ -38,4 +39,18 @@ test("an overridden asset answer still receives only valid calls", async () => {
   home.assetAnswer = async () => assert.fail("the malformed call reached the scripted answer");
   expectMalformedCall("canvas.asset", /thread has the wrong identifier kind/);
   await assert.rejects(home.asset(fixtureId("ent", 1), fixtureDigest(1)), /canvas\.asset: thread/);
+});
+
+test("message words and attachments are held to the same rule as the composer", () => {
+  const photo = { name: "photo.png", media_type: "image/png", base64: "AQI=" };
+  for (const body of ["", " \t\n", "\u0085", "\uFEFF", "\u200B", "\u{E0100}"]) {
+    assert.equal(messageSendHasWords(body), false);
+    assert.match(callProblem("message.send", { body }) ?? "", /^message\.send: body must contain visible text/);
+    assert.match(callProblem("message.send", { body, attachments: [] }) ?? "", /^message\.send:/);
+    assert.equal(callProblem("message.send", { body, attachments: [photo] }), undefined);
+  }
+  const body = "\uFEFFSee this\u0085";
+  assert.equal(messageSendHasWords(body), true);
+  assert.equal(callProblem("message.send", { body }), undefined);
+  assert.equal(callProblem("message.send", { body, attachments: [photo] }), undefined);
 });

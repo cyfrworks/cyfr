@@ -23,7 +23,8 @@ use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
 use prima::{
-    AthanorId, Class, EntryRef, Reason, Refusal, Revision, RunId, Seq, StandingId, ThreadId,
+    AthanorId, Class, EntryRef, Reason, Refusal, Revision, RunId, ScopeSet, Seq, StandingId,
+    ThreadId,
 };
 use sanctum::asking::{About, Doing};
 use sanctum::cards::Fact;
@@ -578,6 +579,7 @@ pub(crate) fn about(
             on,
             entry,
             registry: None,
+            elsewhere: false,
         },
         facts,
     })
@@ -803,6 +805,7 @@ impl<'t, 'x> Acts<'t, 'x> {
                 entry,
                 function,
                 input,
+                drew_on: &ScopeSet::new(),
                 key: None,
             };
             self.opus.begin(&self.rows, new)

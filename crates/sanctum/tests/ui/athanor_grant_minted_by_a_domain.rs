@@ -3,12 +3,12 @@
 
 //! A domain has Sanctum, and never what Sanctum mints a grant with.
 
-use arca::{Access, AthanorGrant, StandingRev, WriteTx};
+use arca::{AthanorGrant, StandingRev, WriteTx};
 use prima::{AthanorId, Revision};
 
 fn mint<'x>(home: &sanctum::Sanctum, tx: &WriteTx<'x>, athanor: AthanorId) -> AthanorGrant<'x> {
     let standing = StandingRev(Revision(1));
-    AthanorGrant::mint(&home.core.cap, tx, athanor, Access::Own, standing)
+    AthanorGrant::mint(&home.core.cap, tx, athanor, standing)
 }
 
 fn main() {}
