@@ -22,6 +22,8 @@ mod events;
 mod places;
 #[path = "host/questions.rs"]
 mod questions;
+#[path = "host/returned.rs"]
+mod returned;
 #[path = "host/secrets.rs"]
 mod secrets;
 #[path = "host/storage.rs"]

@@ -529,6 +529,12 @@ pub(crate) fn page<T>(mut found: Vec<T>) -> (Vec<T>, bool) {
     (found, more)
 }
 
+/// The function `name`, as a reagent's functions document describes it.
+pub(crate) fn described<'f>(functions: &'f json::Value, name: &str) -> Option<&'f json::Value> {
+    let mut functions = functions.as_list().unwrap_or_default().iter();
+    functions.find(|function| function.get("name").and_then(json::Value::as_text) == Some(name))
+}
+
 /// The function `name` of the reagent, as its version's functions document
 /// describes it, and that version: the one named, or the active one. Nothing
 /// is set to start one of which no version is active.
@@ -553,14 +559,9 @@ pub(crate) fn function(
         return Err(UNUSED);
     }
     let functions = held.functions.ok_or(NO_FUNCTION)?;
-    let mut functions = functions.as_list().unwrap_or_default().iter();
-    let found = functions.find(|function| {
-        let of = |member| function.get(member);
-        of("name").and_then(json::Value::as_text) == Some(name)
-            // One that takes or answers what is no JSON is called by nobody
-            // here.
-            && of("json").and_then(json::Value::as_bool) == Some(true)
-    });
+    // One that takes or answers what is no JSON is called by nobody here.
+    let found = described(&functions, name)
+        .filter(|function| function.get("json").and_then(json::Value::as_bool) == Some(true));
     Ok((held.entry, found.ok_or(NO_FUNCTION)?.clone()))
 }
 
@@ -642,6 +643,7 @@ impl<'t, 'x> Acts<'t, 'x> {
             let new = NewRun {
                 person: self.live.person(),
                 standing: Some(self.id),
+                thread: None,
                 origin,
                 entry,
                 function,

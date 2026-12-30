@@ -213,10 +213,10 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
 test("a run that returned its error is told from one that did what it was asked, and each says what it was given", async () => {
   const at = Date.now();
   const of = (run: string, more: Json): Json => ({ run, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: at, ended_at: at, state: "completed", ...more });
-  const [bad, good, whole] = [of("exec_bad", { answered: "err", input: '{"url":"https://bad.example/"}' }), of("exec_good", { answered: "ok", input: '{"url":"https://good.example/"}' }), of("exec_whole", {})];
-  const { ground: on, kernel } = await ground({
-    "run.list": { runs: { runs: [bad, good, whole] } },
-    "run.get": ({ run: named }: Json) => ({ run: { run: named === "exec_bad" ? bad : whole, ...(named === "exec_bad" ? { input: '{"url":"https://bad.example/","all":"of it"}' } : {}), output: '{"err":{"kind":"authentication"}}', uncertain: [] } }),
+  const [bad, good, whole, asked] = [of("exec_bad", { answered: "err", input: '{"url":"https://bad.example/"}' }), of("exec_good", { answered: "ok", input: '{"url":"https://good.example/"}' }), of("exec_whole", {}), of("exec_asked", { thread: THREAD })];
+  const { ground: on, kernel, gone } = await ground({
+    "run.list": { runs: { runs: [bad, good, whole, asked] } },
+    "run.get": ({ run: named }: Json) => ({ run: { run: { exec_bad: bad, exec_asked: asked }[named as string] ?? whole, ...(named === "exec_bad" ? { input: '{"url":"https://bad.example/","all":"of it"}' } : {}), output: '{"err":{"kind":"authentication"}}', uncertain: [] } }),
   });
   const list = automation(on);
   const rows = (await shown(list)).classed("row").filter((row) => row.textContent.includes("api#fetch"));
@@ -238,6 +238,14 @@ test("a run that returned its error is told from one that did what it was asked,
   const silent = await shown(run(on, "exec_whole"));
   const input = silent.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Input") as Page;
   assert.equal(input.hidden, true);
+  assert.throws(() => silent.button("Open the thread"));
+
+  // One that their Aqua started says so, and leads to the thread it did in.
+  assert.deepEqual(rows.slice(2, 4).map((row) => row.textContent.includes("your Aqua")), [false, true]);
+  const itsOwn = await shown(run(on, "exec_asked"));
+  assert.ok(itsOwn.tagged("dd").some((fact) => fact.textContent === "your Aqua"));
+  itsOwn.button("Open the thread").click();
+  assert.deepEqual(gone.at(-1), { page: "thread", thread: THREAD });
 });
 
 test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
@@ -254,6 +262,14 @@ test("Refresh reads the schedules with the runs, so that Last run opens the last
   assert.deepEqual(["run.list", "schedule.list", "feed.list", "webhook.list"].map((op) => kernel.asked(op).length), before.map((count) => count + 1));
   made.button("Last run").click();
   assert.deepEqual(gone.at(-1), { page: "automation", run: "exec_second" });
+  // So does a filter, which reads the runs again too.
+  for (const [filter, run] of [["search", "exec_third"], ["checkbox", "exec_fourth"]]) {
+    last = run as string;
+    made.tagged("input").find((input) => input.getAttribute("type") === filter)?.dispatch("change");
+    await shown(view);
+    made.button("Last run").click();
+    assert.deepEqual(gone.at(-1), { page: "automation", run });
+  }
   view.end?.();
 });
 

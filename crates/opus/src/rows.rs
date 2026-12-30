@@ -21,7 +21,7 @@ use prima::locus::authority::{Limits, parse_duration};
 use prima::locus::host_api::Pin;
 use prima::{
     AthanorId, CardId, EntryRef, Generation, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq,
-    StandingId,
+    StandingId, ThreadId,
 };
 
 use crate::core::budget::{self, Kind, Taken};
@@ -556,17 +556,6 @@ pub(crate) fn forget(home: &impl HomeRows, now: u64) -> Result<(), StoreError> {
 
 /// The most bytes kept of what a run was called with.
 const INPUT_BYTES: usize = 4 * 1024;
-/// The most characters of it told with a run among others.
-const INPUT_CHARS: usize = 200;
-
-/// `text` as a run among others tells it.
-fn first(text: String) -> String {
-    if text.chars().nth(INPUT_CHARS).is_none() {
-        return text;
-    }
-    let first = text.chars().take(INPUT_CHARS - 1);
-    first.chain(['…']).collect()
-}
 
 /// `text`, or as much of its beginning as fits `most` bytes with a `…` that
 /// says it went on.
@@ -640,6 +629,8 @@ pub(crate) struct Run {
     pub(crate) function: String,
     pub(crate) origin: Origin,
     pub(crate) standing: Option<StandingId>,
+    /// The thread of the turn it was started in.
+    pub(crate) thread: Option<ThreadId>,
     pub(crate) parent: Option<RunId>,
     /// The run its whole tree is counted against.
     pub(crate) root: RunId,
@@ -647,9 +638,7 @@ pub(crate) struct Run {
     /// The credential its requests were said to use, by its person's name
     /// for it.
     pub(crate) connection: Option<String>,
-    /// The first of what it was called with.
-    input: Option<String>,
-    /// Which case it returned, of one that returns one of two.
+    /// Which case it returned, of a function that returns a `result`.
     pub(crate) answered: Option<Answered>,
     /// Every scope whose rows it was shown.
     pub(crate) read_scopes: ScopeSet,
@@ -694,17 +683,19 @@ impl Record for Run {
         };
         let parent = optional(row, "parent_id")?;
         let answered = optional(row, "answered")?;
+        let thread = optional(row, "thread_id")?;
+        let thread = thread.map(|thread| id(&thread, |text| ThreadId::parse(text).ok()));
         Ok(Self {
             id: run(row.text("run_id")?)?,
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
             function: row.text("function")?.to_owned(),
             origin: Origin::from_name(row.text("origin")?).ok_or(CORRUPT)?,
             standing: standing_id(row)?,
+            thread: thread.transpose()?,
             parent: parent.as_deref().map(run).transpose()?,
             root: run(row.text("root_id")?)?,
             depth: u32::try_from(natural(row, "depth")?).map_err(|_| CORRUPT)?,
             connection: optional(row, "connection")?,
-            input: optional(row, "input")?.map(first),
             answered: answered
                 .map(|case| id(&case, Answered::from_name))
                 .transpose()?,
@@ -731,7 +722,8 @@ impl Record for Input {
     }
 }
 
-/// The beginning of what the run `id` was called with, as far as it is kept.
+/// The beginning of what the run `id` was called with, where it is kept: its
+/// person's to read, and no turn's.
 pub(crate) fn input(rows: &impl ScopedRead, id: RunId) -> Result<Option<String>, StoreError> {
     let id = id.to_string();
     let input: Option<Input> = rows.one(INPUT, [("run_id", Value::Text(&id))])?;
@@ -776,9 +768,9 @@ fn seen(rows: &impl ScopedRead, run: Run) -> Result<RunView, StoreError> {
         function: run.function,
         state,
         answered: run.answered,
-        input: run.input,
         origin: run.origin,
         standing: run.standing,
+        thread: run.thread,
         parent: run.parent,
         read_scopes: run.read_scopes,
         started_at: run.started_at,
@@ -829,6 +821,10 @@ pub(crate) struct Admits<'a> {
     pub(crate) origin: Origin,
     pub(crate) person: PersonId,
     pub(crate) standing: Option<StandingId>,
+    /// The thread of the turn it is started in. What such a run is called
+    /// with may be what others said there, and is not kept: it would stay
+    /// when its person's seat is gone.
+    pub(crate) thread: Option<ThreadId>,
     /// The run that asks for it, its root and how deep this one is.
     pub(crate) under: Option<(RunId, RunId, u32)>,
     pub(crate) key: Option<String>,
@@ -860,7 +856,11 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
     let digest = digest.map(|digest| digest.to_string());
     let connection = connection.flatten().map_or(Value::Null, Value::Text);
     let first = stored(Generation::FIRST.get());
-    let input = beginning(json::write(new.input), INPUT_BYTES);
+    let thread = new.thread.map(|thread| thread.to_string());
+    let input = match new.thread {
+        Some(_) => None,
+        None => Some(beginning(json::write(new.input), INPUT_BYTES)),
+    };
     let row = [
         ("run_id", Value::Text(&run)),
         ("entry", Value::Text(&entry)),
@@ -868,6 +868,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("function", Value::Text(new.function)),
         ("origin", Value::Text(new.origin.name())),
         ("standing_id", text(&standing)),
+        ("thread_id", text(&thread)),
         ("parent_id", text(&parent)),
         ("root_id", Value::Text(&root)),
         ("depth", stored(u64::from(depth))),
@@ -880,7 +881,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("refusal", Value::Null),
         ("output", Value::Null),
         ("ended_at", Value::Null),
-        ("input", Value::Text(&input)),
+        ("input", text(&input)),
         ("answered", Value::Null),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
@@ -915,17 +916,20 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
     HomeRows::run(rows, ADD_LIVE, live).map(drop)
 }
 
-/// Writes down in its athanor how a run ended, unless it says so already.
-/// True when it did not.
-pub(crate) fn end(rows: &impl ScopedTx, run: RunId, end: &RunEnd) -> Result<bool, StoreError> {
+/// Writes down in its athanor how a run ended, and which case it returned,
+/// unless it says so already. True when it did not.
+pub(crate) fn end(
+    rows: &impl ScopedTx,
+    run: RunId,
+    end: &RunEnd,
+    answered: Option<Answered>,
+) -> Result<bool, StoreError> {
     let run = run.to_string();
     let (ended, refusal) = spelled(end)?;
-    let returned = match end {
-        RunEnd::Completed(output) => Some(output),
-        _ => None,
+    let (output, answered) = match end {
+        RunEnd::Completed(output) => (Some(json::write(output)), answered.map(Answered::name)),
+        _ => (None, None),
     };
-    let output = returned.map(json::write);
-    let answered = returned.and_then(Answered::of).map(Answered::name);
     let ending = [
         ("ended", Value::Text(ended)),
         ("refusal", text(&refusal)),
