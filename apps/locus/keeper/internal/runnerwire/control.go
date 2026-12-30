@@ -29,10 +29,6 @@ const (
 	// (Prima.Limits.Ceiling's max_request_size), above which CYFR admits
 	// none.
 	MaxInputBytes = 10 << 20
-	// MaxInputDepth is the most arrays and objects an assign's input
-	// nests, the input object itself the first: the runner reads no
-	// deeper, and CYFR admits no input that nests deeper.
-	MaxInputDepth = 4096
 	// MaxOpen is the most attempts an exit lists as open, so that the
 	// runner_exited report it becomes fits a host call's body.
 	MaxOpen = 1024

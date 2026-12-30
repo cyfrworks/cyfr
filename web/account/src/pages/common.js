@@ -5,12 +5,9 @@
 // is served by, an account named by a passkey, an entry signed by it, and
 // a new passkey made for an account.
 
-import {doneFragment} from "../app_sign_in.js"
 import {Refusal, b64, directoryOrigin, jcs, refuse, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
 import {directory, readConfig, registry} from "../network.js"
-import {isHandle} from "../registry.js"
-import {only} from "../view.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
@@ -24,13 +21,6 @@ export async function here(env) {
   const config = await readConfig(env.origin, env.fetch)
   if (new URL(config.directory).origin !== env.origin) refuse("bad_config")
   return {config, directory: directory(config.directory, env.fetch), registry: registry(config.registry, env.fetch)}
-}
-
-/** The name `typed` spells, as a registry holds it: throws `name_empty` or `name_invalid`. */
-export function readName(typed) {
-  const name = typed.trim().toLowerCase()
-  if (!name) refuse("name_empty")
-  return isHandle(name) ? name : refuse("name_invalid")
 }
 
 const proofOf = ({authenticatorData, clientData, signature}) => ({authenticator_data: authenticatorData, client_data: clientData, signature})
@@ -78,12 +68,6 @@ export async function shownName(place, identifier) {
  */
 export async function newPasskey(env, identifier, name, exclude = []) {
   return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name, challenge: env.random(32), exclude}))
-}
-
-/** End the app's sign-in `app` as `answer`, the account and the kid of its key this computer holds: the page says so, and its address tells the app. */
-export function endAppSignIn(doc, env, app, answer) {
-  only(doc, "signed-in")
-  env.readdress(`#${doneFragment(app, answer)}`)
 }
 
 /**

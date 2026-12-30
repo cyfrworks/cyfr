@@ -32,7 +32,7 @@ export function home(ground: Ground, page: Page): void {
       const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;
       return { items: decisions, next: decisions.length === 50 ? String(decisions.at(-1)?.decision) : undefined };
     },
-    ({ operation, actor, admitted, class: why, at }) => row(words(operation as Operation)?.title ?? operation, el("span", { class: "setting-meta" }, pill(admitted ? "Admitted" : "Refused", admitted ? undefined : "bad"), [actor, !admitted && why, when(at)].filter(Boolean).join(" · "))),
+    ({ operation, actor, admitted, class: why, at, more, ended_at }) => row(words(operation as Operation)?.title ?? operation, el("span", { class: "setting-meta" }, pill(admitted ? "Admitted" : "Refused", admitted ? undefined : "bad"), [actor, !admitted && why, when(at), more && `and ${more.toLocaleString()} more until ${when(ended_at ?? at)}`].filter(Boolean).join(" · "))),
     "No decisions have been recorded.",
   );
   page.add(part("Limits", caps), part("Decisions", decisions.element));

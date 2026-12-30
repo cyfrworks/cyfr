@@ -578,7 +578,7 @@ pub mod run {
                     ::prima::op::check_document("said", held, 65536)?;
                 }
                 Self::State(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("state", held)?;
                 }
             }
             Ok(())

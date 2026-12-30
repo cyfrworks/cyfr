@@ -157,6 +157,7 @@ impl Tree for Kept {
     ) -> BoxFuture<'a, Result<Puts, Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
+            let brought = contents.len();
             let (own, there) = self.finds(by, &path).await?;
             let (whole, seen, had) = if act == Act::Append {
                 let whole = match tree::with(&self.blobs, there.as_ref(), &contents).await {
@@ -170,6 +171,7 @@ impl Tree for Kept {
             } else {
                 (contents, None, ScopeSet::new())
             };
+            by.keeps(&whole, brought).await?;
             let size = whole.len() as u64;
             let charge = match room.of(size) {
                 Some(charge) => charge,
