@@ -1012,10 +1012,9 @@ async fn nothing_is_published_without_a_credential() {
     assert!(custody.asked().is_empty() && home.outside.sent().is_empty());
 }
 
-/// CYFR's own registry takes none, whatever its person keeps for it, and says
-/// so before there is a release to agree to.
+/// CYFR's own registry is published to as any other is.
 #[tokio::test]
-async fn nothing_is_published_to_cyfrs_own_registry() {
+async fn cyfrs_own_registry_is_published_to_as_any_other() {
     let custody = FakeCustody::default();
     let home = author(&custody).await;
     for address in ["https://registry.cyfr.run", "https://cyfr.run"] {
@@ -1024,11 +1023,177 @@ async fn nothing_is_published_to_cyfrs_own_registry() {
             credential: Some(credential()),
         }];
         compendium::testkit::chooses(&home.compendium, athanor_of(me()), chosen).await;
-        let refused = publish(&home, "r:alice.weather:1.0.0", false, None).await;
-        let refused = refused.map(drop).unwrap_err();
-        assert_eq!(refused.reason.as_str(), "registry_takes_none", "{address}");
+        let shown = publish(&home, "r:alice.weather:1.0.0", false, None).await;
+        let EntryPublishAnswer::Unpublished { registry, .. } = shown.unwrap() else {
+            panic!("nobody said it is to be public")
+        };
+        assert_eq!(registry, address);
     }
-    assert!(custody.asked().is_empty() && home.outside.sent().is_empty());
+    assert!(custody.asked().is_empty());
+}
+
+/// The list of what refers to a release, where a registry keeps one and
+/// nothing refers to it yet.
+fn no_referrers(custody: FakeCustody) -> FakeCustody {
+    custody.answers_with(Ok(head(200, &[])), vec![br#"{"manifests":[]}"#.to_vec()])
+}
+
+/// Answers the two blobs of a signature, each new there.
+fn takes_bundle(custody: FakeCustody) -> FakeCustody {
+    (0..2).fold(custody, |custody, _| {
+        custody
+            .answers(Ok(head(404, &[])))
+            .answers(Ok(head(
+                202,
+                &[("Location", &format!("{OF}/blobs/uploads/1?s=2"))],
+            )))
+            .answers(Ok(head(201, &[])))
+    })
+}
+
+/// How often each kind of thing was put there: blobs, the release under its
+/// version, and manifests by what they hash to.
+fn puts(custody: &FakeCustody) -> (usize, usize, usize) {
+    let mut puts = (0, 0, 0);
+    for (job, _) in custody.asked() {
+        let Job::Send { head, .. } = job else {
+            continue;
+        };
+        match head.method == Method::Put {
+            true if head.url.contains("/blobs/") => puts.0 += 1,
+            true if head.url.ends_with("/manifests/1.0.0") => puts.1 += 1,
+            true => puts.2 += 1,
+            false => {}
+        }
+    }
+    puts
+}
+
+/// A registry lists a release a moment after it took it, and takes no
+/// signature of it before. The home asks again for a quarter of a minute,
+/// hands it the release once more, asks a last time, and then says that the
+/// release is public without its signature. The same call again finishes it,
+/// and sends no part a second time.
+#[tokio::test(start_paused = true)]
+async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() {
+    let named = "r:alice.weather:1.0.0";
+    let not_yet = || Ok(head(503, &[("Retry-After", &1)]));
+    let begins = async |custody: &FakeCustody| {
+        let home = author(custody).await;
+        settle(&home, signed_by(7)).await;
+        let EntryPublishAnswer::Unpublished { digest, .. } =
+            publish(&home, named, false, None).await.unwrap()
+        else {
+            panic!("it is to be signed")
+        };
+        let digest = Digest::parse(&digest).unwrap();
+        (home, bundle(7, digest), digest)
+    };
+
+    // Listed after three askings: it is published, signed.
+    let custody = FakeCustody::default();
+    let (home, signature, _) = begins(&custody).await;
+    let script = takes(no_referrers(custody.clone()).answers(Ok(head(404, &[]))), 4);
+    let script = takes_bundle(script);
+    let script = (0..3).fold(script, |script, _| script.answers(not_yet()));
+    let _script = script.answers(Ok(head(201, &[])));
+    let done = publish(&home, named, true, Some(signature)).await;
+    assert!(matches!(done, Ok(EntryPublishAnswer::Published { .. })));
+    assert_eq!(puts(&custody), (6, 1, 4));
+
+    // Never listed: sixteen askings a second apart, the release once more, and
+    // a last asking.
+    let custody = FakeCustody::default();
+    let (home, signature, digest) = begins(&custody).await;
+    let script = takes(no_referrers(custody.clone()).answers(Ok(head(404, &[]))), 4);
+    let script = takes_bundle(script);
+    let script = (0..16).fold(script, |script, _| script.answers(not_yet()));
+    let _script = script.answers(Ok(head(201, &[]))).answers(not_yet());
+    let began = tokio::time::Instant::now();
+    let refused = publish(&home, named, true, Some(signature.clone())).await;
+    let refused = refused.map(drop).unwrap_err();
+    assert_eq!(
+        (refused.class, refused.reason.as_str()),
+        (Class::Unavailable, "signature_not_published")
+    );
+    assert_eq!(began.elapsed().as_secs(), 15);
+    assert_eq!(puts(&custody), (6, 2, 17));
+
+    // Taken up again: the release is there, and so are its parts and the
+    // bundle. Only the signature's manifest is put.
+    let script = no_referrers(custody.clone());
+    let script = script.answers(Ok(head(200, &[("docker-content-digest", &digest)])));
+    let _script = script
+        .answers(Ok(head(200, &[])))
+        .answers(Ok(head(200, &[])))
+        .answers(Ok(head(201, &[])));
+    let done = publish(&home, named, true, Some(signature.clone())).await;
+    assert!(matches!(done, Ok(EntryPublishAnswer::Published { .. })));
+    assert_eq!(puts(&custody), (6, 2, 18));
+
+    // A release that has as many signatures as the registry keeps says so.
+    let script = no_referrers(custody.clone());
+    let script = script.answers(Ok(head(200, &[("docker-content-digest", &digest)])));
+    let _script = script
+        .answers(Ok(head(200, &[])))
+        .answers(Ok(head(200, &[])))
+        .answers(Ok(head(409, &[])));
+    let refused = publish(&home, named, true, Some(signature)).await;
+    assert_eq!(
+        refused.map(drop).unwrap_err().reason.as_str(),
+        "signatures_full"
+    );
+}
+
+/// What cannot be published is refused before anything of it is public: a
+/// version with a build in it, a signature of another bundle version, and a
+/// signed release where the registry keeps no signatures. A registry's no to
+/// a push is said as that, and not as a credential to choose anew.
+#[tokio::test]
+async fn what_cannot_be_published_whole_is_not_published_in_part() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    settle(&home, signed_by(7)).await;
+    let named = "r:alice.weather:1.0.0";
+    let with_build = publish(&home, "r:alice.weather:1.0.0+linux", false, None).await;
+    assert_eq!(
+        with_build.map(drop).unwrap_err().reason.as_str(),
+        "version_not_published"
+    );
+    let EntryPublishAnswer::Unpublished { digest, .. } =
+        publish(&home, named, false, None).await.unwrap()
+    else {
+        panic!("it is to be signed")
+    };
+    let good = bundle(7, Digest::parse(&digest).unwrap());
+    let older = good.replace("v0.3", "v0.1");
+    let refused = publish(&home, named, true, Some(older)).await;
+    assert_eq!(
+        refused.map(drop).unwrap_err().reason.as_str(),
+        "signature_version_refused"
+    );
+    assert!(custody.asked().is_empty(), "nothing left the home");
+
+    let _script = custody.clone().answers(Ok(head(404, &[])));
+    let refused = publish(&home, named, true, Some(good.clone())).await;
+    assert_eq!(
+        refused.map(drop).unwrap_err().reason.as_str(),
+        "registry_keeps_no_signatures"
+    );
+    assert_eq!((custody.asked().len(), puts(&custody)), (1, (0, 0, 0)));
+
+    for (status, reason) in [(403, "publishing_refused"), (410, "release_not_taken")] {
+        let script = no_referrers(custody.clone()).answers(Ok(head(404, &[])));
+        let _script = script
+            .answers(Ok(head(404, &[])))
+            .answers(Ok(head(
+                202,
+                &[("Location", &format!("{OF}/blobs/uploads/1?s=2"))],
+            )))
+            .answers(Ok(head(status, &[])));
+        let refused = publish(&home, named, true, Some(good.clone())).await;
+        assert_eq!(refused.map(drop).unwrap_err().reason.as_str(), reason);
+    }
 }
 
 #[tokio::test]
@@ -1159,7 +1324,8 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
         assert_eq!(refused.map(drop).unwrap_err().reason.as_str(), reason);
     }
     assert!(custody.asked().is_empty());
-    let custody = takes(takes(custody.answers(Ok(head(404, &[]))), 4), 2);
+    let custody = takes(no_referrers(custody).answers(Ok(head(404, &[]))), 4);
+    let custody = takes_bundle(custody).answers(Ok(head(201, &[])));
     let good = bundle(7, digest);
     publish(&home, "r:alice.weather:1.0.0", true, Some(good.clone()))
         .await
@@ -1178,17 +1344,35 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
             "digest":"{signature}","size":{}}}]}}"#,
         manifest.len()
     );
+    // Another that is listed beside it and is not there, or is not what it
+    // hashes to.
+    let gone = Digest::of(b"gone");
+    let beside = list.replace(
+        r#"{"manifests":["#,
+        &format!(
+            r#"{{"manifests":[{{"artifactType":"application/vnd.dev.sigstore.bundle.v0.3+json",
+            "digest":"{gone}","size":4}},"#
+        ),
+    );
     let pulls = async |seed: u8, list: Option<&str>| {
         let mut custody = shelf.pull(FakeCustody::default(), "1.0.0", &[]);
         custody = match list {
-            Some(list) => custody
-                .answers_with(Ok(head(200, &[])), vec![list.as_bytes().to_vec()])
-                .answers_with(Ok(head(200, &[])), vec![manifest.clone()])
-                .answers_with(Ok(head(200, &[])), vec![good.clone().into_bytes()]),
-            // Neither the list nor the tag it may be kept under.
-            None => custody
-                .answers(Ok(head(404, &[])))
-                .answers(Ok(head(404, &[]))),
+            Some(list) => {
+                let custody =
+                    custody.answers_with(Ok(head(200, &[])), vec![list.as_bytes().to_vec()]);
+                let custody = match list.contains(&gone.to_string()) {
+                    true => custody.answers_with(Ok(head(200, &[])), vec![b"lied".to_vec()]),
+                    false => custody,
+                };
+                match list.contains(&signature.to_string()) {
+                    true => custody
+                        .answers_with(Ok(head(200, &[])), vec![manifest.clone()])
+                        .answers_with(Ok(head(200, &[])), vec![good.clone().into_bytes()]),
+                    false => custody,
+                }
+            }
+            // No list of what refers to it.
+            None => custody.answers(Ok(head(404, &[]))),
         };
         for part in shelf.parts("1.0.0") {
             custody = custody.answers_with(Ok(head(200, &[])), vec![shelf.held[&part].clone()]);
@@ -1205,6 +1389,14 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
     let reason = |refused: Result<bool, Refusal>| refused.unwrap_err().reason.as_str().to_owned();
     assert_eq!(reason(pulls(8, Some(&list)).await), "signature_refused");
     assert_eq!(reason(pulls(7, None).await), "signature_missing");
+    // A signature that does not read is passed over for the good one beside
+    // it. Alone, it is as one of another key.
+    assert_eq!(pulls(7, Some(&beside)).await, Ok(true));
+    let alone = format!(
+        r#"{{"manifests":[{{"artifactType":"application/vnd.dev.sigstore.bundle.v0.3+json",
+            "digest":"{gone}","size":4}}]}}"#
+    );
+    assert_eq!(reason(pulls(7, Some(&alone)).await), "signature_refused");
 }
 
 #[tokio::test]

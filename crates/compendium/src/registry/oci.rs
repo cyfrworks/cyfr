@@ -247,6 +247,29 @@ mod tests {
     }
 
     #[test]
+    fn a_signatures_manifest_is_the_one_the_registry_takes() {
+        let wire = vectors("registry_wire").section("oci");
+        let wire = &wire["signature"];
+        let bytes = |of: &serde_json::Value| of.as_str().unwrap().as_bytes().to_vec();
+        assert_eq!(wire["artifact_type"], BUNDLE);
+        assert_eq!(wire["config_media_type"], EMPTY);
+        assert_eq!(bytes(&wire["config_bytes"]), EMPTY_BYTES);
+        let most = super::super::signature::MAX_BUNDLE_BYTES as u64;
+        assert_eq!(wire["bundle_max_bytes"], most);
+        let example = &wire["example"];
+        let (bundle, release) = (bytes(&example["bundle"]), bytes(&example["release"]));
+        let manifest = signature(Part::to(&bundle), Part::to(&release)).unwrap();
+        assert_eq!(manifest, bytes(&example["manifest"]));
+        assert_eq!(example["digest"], Digest::of(&manifest).to_string());
+        // It is read back as the signature of that release, and of no other.
+        assert_eq!(
+            super::bundle(&manifest, Digest::of(&release)),
+            Some(Part::to(&bundle))
+        );
+        assert_eq!(super::bundle(&manifest, Digest::of(&bundle)), None);
+    }
+
+    #[test]
     fn an_entrys_image_is_the_one_the_registry_reads() {
         let wire = vectors("registry_wire").section("oci");
         let content = &wire["content_media_types"];

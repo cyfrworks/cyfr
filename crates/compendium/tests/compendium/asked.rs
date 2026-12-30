@@ -2398,7 +2398,8 @@ async fn a_card_shows_what_would_be_done() {
     let publishes = home.publishes("r:alice.sky:1.0.0").await;
     let release = digest(&publishes);
     let mut signed = publishes.clone();
-    signed["signature"] = "nobody reads this".into();
+    signed["signature"] =
+        r#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{"signature":"nobody reads this"}}"#.into();
     let whole = "Always allows";
     let hidden = "src/a\\u{202e}b.rs";
     let cases = [
@@ -2543,7 +2544,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Registry", AT),
                 ("Version?", "1.0.0"),
                 ("Digest", release.as_str()),
-                ("Signature", "17 bytes nobody checked, public beside it"),
+                ("Signature", "114 bytes nobody checked, public beside it"),
                 ("Credential", "My registry"),
             ],
         ),
@@ -2948,7 +2949,8 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     home.says(card, "allow_once").await.unwrap();
     // With a signature nobody saw it is another release that is public.
     let mut signed = publishes.clone();
-    signed["signature"] = "another".into();
+    signed["signature"] =
+        r#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{"signature":"another"}}"#.into();
     let other = home.asked("entry.publish", &signed).await;
     assert_ne!(other, card);
     // Nor is it sent with another credential than they were shown.
