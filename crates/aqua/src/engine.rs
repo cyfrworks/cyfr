@@ -472,7 +472,6 @@ impl Engine {
             let ended = self.ended(turn, run, token).await?;
             return Ok(ended.map(|came| said(&open.work, came)));
         }
-        let mut events = Vec::new();
         let (name, raw) = match &open.work {
             Work::Brain(request) => {
                 let Some((who, tools)) = self.who(turn, open, request).await? else {
@@ -488,10 +487,9 @@ impl Engine {
                             None => Err(Sight::Older),
                             Some((_, _, picture)) => {
                                 let sees = self.sees(turn, open, picture, model, token);
-                                let Some((seen, read)) = sees.await? else {
+                                let Some(seen) = sees.await? else {
                                     return Ok(None);
                                 };
-                                events.push(TurnEvent::BrainDrew(read));
                                 seen
                             }
                         };
@@ -511,15 +509,12 @@ impl Engine {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
             (Ok(name), Ok(raw)) => self.calls(turn, open, name, raw, token).await?,
         };
-        Ok(came.map(|came| {
-            events.extend(said(&open.work, came));
-            events
-        }))
+        Ok(came.map(|came| said(&open.work, came)))
     }
 
     /// `picture` as `model` sees it: its bytes, or how it is seen in their
-    /// place, and what was drawn on to say so. None when the turn is at this
-    /// step no more, or `token` was cancelled.
+    /// place. None when the turn is at this step no more, or `token` was
+    /// cancelled.
     async fn sees(
         &self,
         turn: &Arc<Carrying>,
@@ -527,49 +522,55 @@ impl Engine {
         picture: &Picture,
         model: &Model,
         token: &Token,
-    ) -> Result<Option<(Result<Vec<u8>, Sight>, ScopeSet)>, Refusal> {
-        let Some((takes, read)) = self.takes(turn, open, model, token).await? else {
+    ) -> Result<Option<Result<Vec<u8>, Sight>>, Refusal> {
+        let Some(takes) = self.takes(turn, open, model, token).await? else {
             return Ok(None);
         };
         if !takes.contains(&picture.media_type) {
-            return Ok(Some((Err(Sight::NotTaken), read)));
+            return Ok(Some(Err(Sight::NotTaken)));
         }
-        let shown = self.shown(turn, picture).await?;
-        Ok(shown.map(|seen| (seen, read)))
+        self.shown(turn, picture).await
     }
 
-    /// The kinds of file `model` takes, as its reagent says when it is asked,
-    /// and what that drew on: nothing else in the home knows. It is asked
-    /// once for as long as the turn is carried, and again where it gave no
-    /// answer: until it does it takes none.
+    /// The kinds of file `model` takes, as its reagent says when it is asked:
+    /// nothing else in the home knows. It is asked once for as long as the
+    /// turn is carried, and again where it gave no answer: until it does it
+    /// takes none.
+    ///
+    /// Whether it is shown a picture follows from this, whatever it said. So
+    /// the turn has read what that drew on before the model is asked anything
+    /// else, and what asks it then is told from that too.
     async fn takes(
         &self,
         turn: &Arc<Carrying>,
         open: &Arc<Open>,
         model: &Model,
         token: &Token,
-    ) -> Result<Option<(Vec<String>, ScopeSet)>, Refusal> {
+    ) -> Result<Option<Vec<String>>, Refusal> {
         if let Some(takes) = turn.takes.get() {
             return Ok(Some(takes.clone()));
         }
-        let nothing = (Vec::new(), ScopeSet::new());
         let Ok(raw) = brain::describes(model).and_then(|run| RawCall::of(&run)) else {
-            return Ok(Some(nothing));
+            return Ok(Some(Vec::new()));
         };
         let key = brain::describing(&open.idem);
         let Some(asked) = self.asks(turn, RunStart::NAME, raw, key, token).await? else {
             return Ok(None);
         };
         let Ok(run) = asked.and_then(|answer| started(&answer)) else {
-            return Ok(Some(nothing));
+            return Ok(Some(Vec::new()));
         };
         let Some(Came::Ran(end, read)) = self.ended(turn, run, token).await? else {
             return Ok(None);
         };
-        let said = brain::takes(end).map(|takes| (takes, read));
-        Ok(Some(match said {
+        let of = open.clone();
+        let noted = self.write(turn, move |_, _, turns| turns.note_read(&of, &read));
+        if noted.await?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(match brain::takes(end) {
             Some(takes) => turn.takes.get_or_init(|| takes).clone(),
-            None => nothing,
+            None => Vec::new(),
         }))
     }
 
@@ -655,11 +656,10 @@ impl Engine {
                 Err(why) => return failed(why),
             };
             let began = brain.began().clone();
-            // One that is new, or another than the turn had, heard nothing.
-            let fresh = began.fresh || open.session.as_deref() != Some(&began.session);
             *mind = Some(Mind {
                 brain,
-                fresh,
+                // One that is new heard nothing.
+                fresh: began.fresh,
                 began: Some(began),
                 noted: false,
                 posts: Vec::new(),
@@ -819,6 +819,13 @@ impl Engine {
             let events = match said {
                 None => Some(brain::over()),
                 Some(said) => {
+                    if let BrainSaid::Rests { from: Some(_), .. } = &said {
+                        let of = open.clone();
+                        let noted = self.write(turn, move |_, _, turns| turns.note_written_to(&of));
+                        if noted.await?.is_none() {
+                            return Ok(None);
+                        }
+                    }
                     // What a program asks its person is its own to ask in
                     // its own window. A turn answers none of it.
                     if let BrainSaid::Asks(question) = &said {

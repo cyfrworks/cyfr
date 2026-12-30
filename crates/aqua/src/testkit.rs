@@ -199,15 +199,32 @@ arca::statements! { Older;
     ADD_BYTES = insert aqua_crew_revisions (name, revision, digest, holder, size, content, at);
 }
 
+/// The columns that later migrations give a table those leave.
+const ADDED_SINCE: [&str; 1] = ["brain_began"];
+
+/// Whether `statement` is of the tables as those migrations leave them.
+fn is_of_older(statement: &arca::Statement) -> bool {
+    let says: Vec<&str> = match statement.shape {
+        arca::Shape::Query { sql } => vec![sql],
+        arca::Shape::Search { condition, .. } | arca::Shape::Delete { condition, .. } => {
+            vec![condition]
+        }
+        arca::Shape::Insert { columns, .. } => columns.to_vec(),
+        arca::Shape::Update { set, condition, .. } => vec![set, condition],
+    };
+    let names = |column: &str| says.iter().any(|it| it.contains(column));
+    !ADDED_SINCE.into_iter().any(names)
+}
+
 /// This crate's domain as those migrations leave it.
 pub fn older() -> arca::DomainSpec {
     let now = crate::DOMAIN;
+    let statements = now.statements.iter().copied().filter(is_of_older);
+    let its_own = <Older as arca::Statements>::ALL.iter().copied();
     arca::DomainSpec {
         migrations: &now.migrations[..4],
         blobs: [now.blobs, <Older as arca::Domain>::BLOBS].concat().leak(),
-        statements: [now.statements, <Older as arca::Statements>::ALL]
-            .concat()
-            .leak(),
+        statements: statements.chain(its_own).collect::<Vec<_>>().leak(),
         ..now
     }
 }

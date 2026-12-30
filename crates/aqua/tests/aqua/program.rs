@@ -4,12 +4,14 @@
 //! A program that thinks for a turn: one of its person's own, in a session
 //! of its own, told the question and what its calls came to.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
 use opus::testkit::programs::brain::FakeBrain;
+use prima::digest::Digest;
 use prima::{ScopeId, ScopeSet, SharedThreadId};
 use sanctum::testing::{athanor_of, person};
 use serde_json::{Value, json};
@@ -795,6 +797,38 @@ fn listens() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
     }
 }
 
+/// The same, whose session is gone by the next start that would go on with it
+/// once `is_gone` says so. Each session it has it calls the same.
+fn listens_and_forgets(
+    is_gone: Arc<AtomicBool>,
+) -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let listens = listens();
+    move |told| {
+        let resumes = told["t"] == "start" && !told["session"].is_null();
+        if resumes && is_gone.swap(false, Ordering::Relaxed) {
+            return Some(vec![json!({ "t": "gone" })]);
+        }
+        listens(told)
+    }
+}
+
+/// What `turn` has read is its person's own, and what is named besides.
+async fn has_read(home: &Home, turn: prima::TurnId, besides: &[ScopeId]) {
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let read = besides.iter().copied().chain([own]).collect();
+    assert_eq!(home.drew(turn).await, read);
+}
+
+/// `me` says `body` in `thread`, and the turn that answers it.
+async fn asks(home: &Home, thread: prima::ThreadId, body: &str) -> prima::TurnId {
+    let said = json!({ "body": body, "thread": thread });
+    let key = Digest::of(body.as_bytes()).hex();
+    home.send(&person(me()), &key, said).await.unwrap();
+    home.carry().await;
+    assert_eq!(last(home, thread).await, "Answered");
+    *turns_of(home, thread).await.last().unwrap()
+}
+
 /// `me` asks in `thread`, where the program is told what came from the
 /// studio, and stops it before it says a word of that.
 async fn hears_of_the_studio(home: &Home, program: &FakeBrain, thread: prima::ThreadId) {
@@ -816,15 +850,69 @@ async fn a_turn_that_goes_on_with_a_session_has_read_what_the_turns_before_it_ha
     let thread = super::assistant::workspace(&home).await;
     hears_of_the_studio(&home, &program, thread).await;
 
-    let again = json!({ "body": "Again.", "thread": thread });
-    home.send(&person(me()), "again", again).await.unwrap();
-    home.carry().await;
-    assert_eq!(last(&home, thread).await, "Answered");
+    let again = asks(&home, thread, "Again.").await;
     assert_eq!(program.heard("start")[1]["session"], "session-1");
-    let turn = *turns_of(&home, thread).await.last().unwrap();
-    let own = ScopeId::Athanor(athanor_of(me()));
-    let read = ScopeSet::from_iter([own, studio()]);
-    assert_eq!(home.drew(turn).await, read);
+    has_read(&home, again, &[studio()]).await;
+}
+
+/// A program may call a new session what it called another, which is gone:
+/// neither the turn that begins it nor the next that is in it has read what
+/// that one heard.
+#[tokio::test]
+async fn a_session_begun_in_place_of_one_of_its_name_has_heard_nothing_of_it() {
+    let is_gone = Arc::new(AtomicBool::default());
+    let (home, program, _service) = thinking(listens_and_forgets(is_gone.clone())).await;
+    let thread = super::assistant::workspace(&home).await;
+    hears_of_the_studio(&home, &program, thread).await;
+
+    is_gone.store(true, Ordering::Relaxed);
+    let begins = asks(&home, thread, "Again.").await;
+    has_read(&home, begins, &[]).await;
+    let goes_on = asks(&home, thread, "And again.").await;
+    has_read(&home, goes_on, &[]).await;
+    let started: Vec<_> = program
+        .heard("start")
+        .iter()
+        .map(|it| it["session"].clone())
+        .collect();
+    assert_eq!(started, [Value::Null, json!("session-1"), Value::Null]);
+}
+
+/// The driver says that another session of the program's wrote to the one a
+/// turn is in. It may have written anything it heard, so the turn has read
+/// what the turns of that one had, and says so of all it says after.
+#[tokio::test]
+async fn a_turn_whose_program_was_written_to_by_another_session_has_read_what_that_had() {
+    let listens = listens();
+    let (home, program, _service) = thinking(move |told| {
+        let is_asked = told["content"][0]["text"] == "Is it green?";
+        if !is_asked {
+            return listens(told);
+        }
+        let rests =
+            |answered: Value| json!({ "t": "idle", "answered": answered, "stop": "end_turn" });
+        let mut peer = rests(json!([]));
+        peer["from"] = json!({ "name": "Docs", "text": "The studio says it is." });
+        Some(vec![
+            json!({ "t": "accepted", "id": told["id"] }),
+            json!({ "t": "said", "message": "m1", "text": "Noted." }),
+            peer,
+            json!({ "t": "said", "message": "m2", "text": "It is." }),
+            rests(json!([told["id"]])),
+        ])
+    })
+    .await;
+    let thread = super::assistant::workspace(&home).await;
+    hears_of_the_studio(&home, &program, thread).await;
+    let other = home.say("k1", "Hello.").await;
+    home.carry().await;
+    has_read(&home, *turns_of(&home, other).await.last().unwrap(), &[]).await;
+
+    let told = asks(&home, other, "Is it green?").await;
+    let read = home.read(me(), other).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[said.len() - 2..], ["aqua: It is.", "Answered"]);
+    has_read(&home, told, &[studio()]).await;
 }
 
 /// A turn that waited at a card goes on in its session, which a later turn of
@@ -841,8 +929,7 @@ async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhi
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
     let waits = *turns_of(&home, thread).await.last().unwrap();
-    let own = ScopeId::Athanor(athanor_of(me()));
-    assert_eq!(home.drew(waits).await, ScopeSet::from_iter([own]));
+    has_read(&home, waits, &[]).await;
 
     hears_of_the_studio(&home, &program, thread).await;
     home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
@@ -851,6 +938,36 @@ async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhi
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Answered");
     assert_eq!(*turns_of(&home, thread).await.last().unwrap(), waits);
-    let read = ScopeSet::from_iter([own, studio()]);
-    assert_eq!(home.drew(waits).await, read);
+    has_read(&home, waits, &[studio()]).await;
+}
+
+/// A session that was said to be gone is over for whichever turn would go on
+/// with it, though its program has one of that name by then: a turn that
+/// waited at a card begins one anew.
+#[tokio::test]
+async fn a_turn_that_goes_on_from_a_card_goes_on_with_no_session_that_was_said_to_be_gone() {
+    use super::assistant::{asked_on, fires, hears, schedule, workspace};
+    let is_gone = Arc::new(AtomicBool::default());
+    let (home, program, _service) = thinking(listens_and_forgets(is_gone.clone())).await;
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "What do I know?").await;
+    home.tool_says(&asked_on(card()), ScopeSet::new());
+    fires(&home, schedule, thread, 1).await;
+    home.carry().await;
+    let waits = *turns_of(&home, thread).await.last().unwrap();
+    hears_of_the_studio(&home, &program, thread).await;
+    is_gone.store(true, Ordering::Relaxed);
+    asks(&home, thread, "Again.").await;
+
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    assert_eq!(
+        program.heard("start").last().unwrap()["session"],
+        Value::Null
+    );
+    has_read(&home, waits, &[]).await;
 }

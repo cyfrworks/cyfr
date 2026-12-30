@@ -34,12 +34,12 @@ use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
-    ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, DROP_ALL_SETTLED,
-    DROP_LIVE, DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER,
-    MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, READ_IN_SESSION, ReadRow,
-    SAVE_TURN, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN,
-    STOPPED_TURN, SettledRow, StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer,
-    json as written, maybe,
+    ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow,
+    DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS,
+    MESSAGES_AFTER, MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned,
+    READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN, SESSION_NAMED, SESSION_OVER, SET_LIVE,
+    SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, STOPPED_TURN, SettledRow,
+    StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -70,7 +70,7 @@ pub(crate) struct Carrying {
     pub(crate) landed: AtomicU64,
     /// The kinds of picture the turn's model takes, once its reagent was
     /// asked, and what was drawn on to say so.
-    pub(crate) takes: OnceLock<(Vec<String>, ScopeSet)>,
+    pub(crate) takes: OnceLock<Vec<String>>,
 }
 
 /// A turn that has begun, and what keeps it somebody's until it is carried
@@ -468,6 +468,7 @@ impl Turns<'_, '_, '_> {
             member: who.name,
             standing: question.standing,
             brain_session: session,
+            brain_began: None,
             posts,
             heard,
             unheard,
@@ -916,13 +917,14 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Writes down the session of the program that thinks for `of`'s turn,
-    /// and the posts of it the program has and may not have answered. One
-    /// that is `fresh`, or another than the turn had, was told nothing of
-    /// what was said in the thread: whatever the one before it heard.
+    /// and the posts of it the program has and may not have answered.
     ///
-    /// Any other knows what it was told in each turn it thought for, also
-    /// where no message says so. Before the turn hears a word of it, the turn
-    /// has read all that those had.
+    /// One that is `fresh` was told nothing of what was said in the thread.
+    /// If the turn was to go on with another, that one is gone, and is for
+    /// every turn that would go on with it later: whatever is called by its
+    /// name from here on is another. One that is not fresh knows what it was
+    /// told in each turn that was in it, also where no message says so. Before
+    /// the turn hears a word of it, the turn has read all that those had.
     pub(crate) fn note_session(
         &self,
         of: &Open,
@@ -931,15 +933,64 @@ impl Turns<'_, '_, '_> {
         fresh: bool,
     ) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
-        if fresh || turn.brain_session.as_deref() != Some(session) {
+        let had = self.session_of(&turn)?;
+        let began = if fresh {
+            if let Some(gone) = had {
+                self.rows
+                    .run(SESSION_OVER, [("began", Value::Text(&gone))])?;
+            }
             (turn.heard, turn.unheard) = (Seq(0), 0);
-        }
-        let of = [("session", Value::Text(session))];
-        for ReadRow(read) in self.rows.many(READ_IN_SESSION, of)? {
+            of.idem.clone()
+        } else {
+            had.ok_or(NOT_DECIDED)?
+        };
+        for ReadRow(read) in self
+            .rows
+            .many(READ_IN_SESSION, [("began", Value::Text(&began))])?
+        {
             turn.state.read_scopes.absorb(&read);
         }
         turn.brain_session = Some(session.to_owned());
+        turn.brain_began = Some(began);
         turn.posts = posts;
+        self.save(&turn)
+    }
+
+    /// Which session `turn` is in, or is to go on with.
+    fn session_of(&self, turn: &TurnRow) -> Result<Option<String>, Refusal> {
+        let (None, Some(session)) = (&turn.brain_began, &turn.brain_session) else {
+            return Ok(turn.brain_began.clone());
+        };
+        let thread = turn.thread.to_string();
+        let named = [
+            ("thread", Value::Text(&thread)),
+            ("session", Value::Text(session)),
+        ];
+        let began: Option<BeganRow> = self.rows.one(SESSION_NAMED, named)?;
+        Ok(began.map(|BeganRow(began)| began))
+    }
+
+    /// Writes down that another session of its program's wrote to the one that
+    /// thinks for `of`'s turn. The program calls that one by a word of its
+    /// own, so the turn has read what every turn had that a program thought
+    /// for.
+    pub(crate) fn note_written_to(&self, of: &Open) -> Result<(), Refusal> {
+        let mut read = ScopeSet::new();
+        for ReadRow(one) in self.rows.many(READ_BY_PROGRAMS, ())? {
+            read.absorb(&one);
+        }
+        self.note_read(of, &read)
+    }
+
+    /// Writes down that the turn of `of` has read `read`, before anything is
+    /// done with it.
+    pub(crate) fn note_read(&self, of: &Open, read: &ScopeSet) -> Result<(), Refusal> {
+        let mut turn = self.turn(of.turn)?;
+        let had = turn.state.read_scopes.clone();
+        turn.state.read_scopes.absorb(read);
+        if turn.state.read_scopes == had {
+            return Ok(());
+        }
         self.save(&turn)
     }
 
@@ -1305,6 +1356,7 @@ impl Turns<'_, '_, '_> {
             ("read_scopes", Value::Text(&read)),
             ("ended", Value::Null),
             ("brain_session", maybe(turn.brain_session.as_deref())),
+            ("brain_began", maybe(turn.brain_began.as_deref())),
             ("brain_posts", Value::Text(&posts)),
             ("brain_heard", integer(turn.heard.0)),
             ("brain_unheard", integer(turn.unheard)),
@@ -1334,6 +1386,7 @@ impl Turns<'_, '_, '_> {
             ("read_scopes", Value::Text(&read)),
             ("ended", maybe(ended(&turn.state.phase))),
             ("brain_session", maybe(turn.brain_session.as_deref())),
+            ("brain_began", maybe(turn.brain_began.as_deref())),
             ("brain_posts", Value::Text(&posts)),
             ("brain_heard", integer(turn.heard.0)),
             ("brain_unheard", integer(turn.unheard)),

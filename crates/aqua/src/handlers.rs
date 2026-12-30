@@ -1138,9 +1138,9 @@ mod tests {
                 owed!(thread, |turns, open| turns.note_heard(open)),
                 Some(None)
             );
-            // Another session than the turn had is owed all of it again.
+            // One that is begun in its place is owed all of it again.
             let other = owed!(thread, |turns, open| {
-                turns.note_session(open, "s2", Vec::new(), false)
+                turns.note_session(open, "s2", Vec::new(), true)
             });
             assert_eq!(other, Some(Some(0)));
         });

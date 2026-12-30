@@ -129,7 +129,7 @@ Each persistence crate declares its own crate-private `arca::Domain` marker and 
 |---|---|---|
 | `aqua_threads` | `Athanor` | Own threads only: ID, kind (`daily`, `workspace`, `crew`), title, day, archived flag |
 | `aqua_messages` | `Either` | Thread, seq, author (person, crew member, server), body, `pointing`, origin surface, `idem`, plus `turn_id` and `source_scopes` when written by Aqua |
-| `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing, `read_scopes`, the shared thread it was asked beside, fence, end reason, person-stop cutoff (`stopped_at`), and program session tracking (`brain_session`, `brain_posts`, `brain_heard`, `brain_unheard`) |
+| `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing, `read_scopes`, the shared thread it was asked beside, fence, end reason, person-stop cutoff (`stopped_at`), and program session tracking (`brain_session`, `brain_began`, `brain_posts`, `brain_heard`, `brain_unheard`) |
 | `aqua_live` | `Athanor` | Single active turn carrier fence per own thread (CAS-enforced) |
 | `aqua_settled` | `Athanor` | Early card settlements held while an in-flight call may yet record its card; swept once no call is in flight |
 | `aqua_steps` | `Athanor` | Turn, seq, decision taken, idempotency key, outcome (`pending`, `done`, `uncertain`), and the reference of a picture it looked at |
@@ -312,7 +312,8 @@ A person's Aqua acts for them in a shared thread strictly under their live seat,
 - It reads only shared threads in which its person is currently seated, each read through a `SharedRead` backed by a `SeatCheck`.
 - Nothing leaves an athanor for a shared thread except lines the person says aloud, what they draw and press on its canvas, and what their Aqua says, places, or draws there during an active step of a standing turn.
 - `read_scopes` grows with every `ToolResult`, every `CardRaised`, every recall, and every stored row loaded (§3.4).
-- **A program's session keeps its sources.** A program remembers all it was told in its session, also what no message of the thread says. Before a turn hears anything of a program that goes on with a session, the `read_scopes` of every turn that session was used in are added to its own, a turn that goes on from a card included.
+- **A program's session keeps its sources.** A program remembers all it was told in its session, also what no message of the thread says. Before a turn hears anything of a program that goes on with a session, the `read_scopes` of every turn that was in it are added to its own, a turn that goes on from a card included. A session is one by the step that began it (`brain_began`) and not by what its program calls it: one begun in place of one that is gone has none of its sources, whatever its name, and no turn goes on with a session that was said to be gone. Where the driver says that another session of the program's wrote to this one, the turn has read what every turn had that a program thought for.
+- **What a turn is told from is stored before it is used.** What a model's reagent drew on to say which pictures it takes is in the turn's `read_scopes` before the model is asked, so the run that asks it starts with that too.
 - A question asked beside a shared thread sets `beside`. That turn—and all work it starts—reaches only that thread: it posts to no other thread, draws on no other shared canvas, and its Memory items carry that thread's scope.
 
 **The commit is the authority.** Every `SayAloud` and shared `PlaceCard` commits in a single transaction that verifies all three checks in the same snapshot:
