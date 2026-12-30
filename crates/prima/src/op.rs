@@ -915,7 +915,7 @@ mod tests {
             (r#"{"last": 1, "run": 7}"#.to_owned(), "run"),
             (format!("{{\n {whole},\n \"last\": \"\u{e9}\"\n}}"), "last"),
             (format!(r#"{{{whole}, "last": 256}}"#), "last"),
-            (format!(r#"{{{whole}, "within": []}}"#), "within"),
+            (format!(r#"{{{whole}, "within": 7}}"#), "within"),
             (
                 format!(r#"{{{whole}, "within": {{"run": "x"}} }}"#),
                 "within",
