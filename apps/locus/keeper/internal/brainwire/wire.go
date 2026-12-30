@@ -695,7 +695,7 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return OneOf(raw, kinds)
 	case tText:
 		var s string
-		return isString(raw) && json.Unmarshal(raw, &s) == nil && len(s) <= MaxQuestionBytes
+		return isString(raw) && json.Unmarshal(raw, &s) == nil && written(s) <= MaxQuestionBytes
 	case tQuestionKind:
 		return OneOf(raw, questionKinds)
 	case tOutcome:

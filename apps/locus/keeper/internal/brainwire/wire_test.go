@@ -228,11 +228,14 @@ func TestWhatIsMaskedOnItsWayIsWithinItsBoundStill(t *testing.T) {
 		var out bytes.Buffer
 		c := NewConn("test", &out, io.Discard)
 		failed := NewEvent("error").Set("type", "provider_error").Set("message", sentence)
-		if err := errors.Join(c.Refuse("r", sentence), c.Emit(failed)); err != nil {
+		text := sentence + strings.Repeat("x", MaxQuestionBytes-MaxDetailBytes)
+		asked := NewEvent("question").Set("question", "q").Set("kind", "choice").Set("text", text).Set("decline", true).
+			Set("options", []map[string]string{{"id": "a", "label": "Yes", "is": "allow_once"}})
+		if err := errors.Join(c.Refuse("r", sentence), c.Emit(failed), c.Emit(asked)); err != nil {
 			t.Fatal(err)
 		}
 		lines, killed := locusbackends.NewLines([]string{secret}).Write(out.Bytes())
-		if killed || len(lines) != 2 {
+		if killed || len(lines) != 3 {
 			t.Fatalf("%d lines, killed %v", len(lines), killed)
 		}
 		for _, line := range lines {
