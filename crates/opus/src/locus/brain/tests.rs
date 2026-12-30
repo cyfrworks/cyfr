@@ -19,7 +19,7 @@ use super::question::{FieldType, Format, Offered, OutcomeKind, QuestionKind, Too
 use super::reason::reason;
 use super::value::{Id, MAX_VERSION_BYTES, program_version};
 use super::*;
-use crate::locus::members::LISTED;
+use crate::locus::members::{LISTED, Typed};
 
 fn wire() -> Vectors {
     vectors("brain_wire")

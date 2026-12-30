@@ -151,7 +151,7 @@ impl Definition {
     /// Whether it may be run, used as `way`. What the backends service would
     /// refuse is refused here, by the very rule it has.
     pub(crate) fn check(&self, way: Way) -> Result<(), Refusal> {
-        self.wire(way).check().map_err(why)?;
+        self.wire(Some(way)).check().map_err(why)?;
         for Variable { name, is } in &self.environment {
             if let VariableIs::Text(text) = is
                 && (!LITERAL_ENV_NAMES.contains(&name.as_str()) || text.contains('\0'))
@@ -529,7 +529,7 @@ mod tests {
             max_bytes: Some(512 << 20),
             shared,
         };
-        let of = |command: &str, way| said(command, json!([])).wire(way);
+        let of = |command: &str, way| said(command, json!([])).wire(Some(way));
         assert_eq!(of("cyfr-codex codex", Way::Brain).folder, kept(true));
         assert_eq!(of("cyfr-codex codex", Way::Terminal).folder, kept(false));
         for (command, way, packs) in [
