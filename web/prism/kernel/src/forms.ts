@@ -194,12 +194,12 @@ export class Forms {
         bundled = bundled.filter((it) => it !== one);
         row.remove();
         more.disabled = false;
-      }, {}, true);
+      }, {}, "nothing");
       const row = el("div", {}, field("Name of this secret", key), field("Secret", value), ...(bundled.length > 1 ? [away] : []));
       more.before(row);
       more.disabled = bundled.length === BUNDLED;
     };
-    const more = this.guard.button("Add another", another, {}, true);
+    const more = this.guard.button("Add another", another, {}, "nothing");
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
@@ -513,14 +513,13 @@ export class Forms {
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
-    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, true);
+    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, "nothing");
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const more = next ? [this.guard.button(...next, { class: "approve" }, true)] : submit && fields.length > 0 ? [send] : [];
+    const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
     // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.
-    this.guard.gives(send);
     this.guard.on(send, (event) => {
       event.preventDefault();
       if (!submit || send.disabled || !form.reportValidity()) return;
@@ -539,7 +538,7 @@ export class Forms {
         if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
         this.status.textContent = outcome.refusal.message;
       });
-    }, false, form);
+    }, "all", form);
     this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#host.shown();

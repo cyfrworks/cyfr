@@ -62,6 +62,8 @@ const OPENS = {
 } as const;
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
+/** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
+const FOCUS_PX = 6;
 const UNSAID = "Your CYFR did not say who is signed in.";
 /** What is said beside an account whose name the home has not read at its registry yet. */
 const UNNAMED = ", name not known yet";
@@ -216,14 +218,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   );
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave, (card) => layer.anew(card));
   for (const event of ["online", "focus"]) globalThis.addEventListener?.(event, sync.wake);
+  // The line is as high as its window is narrow.
+  globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (signedIn.hidden || who()), copy: (text) => browser.copy(text) });
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text) });
   const bar = new Bar(guard, () => layer.open || forms.dialog.open);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
-    shown: () => void (signedIn.hidden || who()),
+    shown: () => void (fits(), signedIn.hidden || who()),
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
       if (open) return;
@@ -276,12 +280,18 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (said === says) return;
     said = says;
     for (const said of [layer.whose, forms.whose]) {
-      const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, true)] : []));
+      const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
       said.replaceChildren(el("span", {}, location.origin), " ", row);
     }
+    fits();
     if (account === stands) return;
     stands = account;
     guard.sure(account !== undefined);
+  }
+
+  /** Keeps what gets the focus in a dialog out from under the line, which stays at its top: a field that is scrolled to stands below it, with room for the ring around it. */
+  function fits(): void {
+    for (const { dialog, whose: line } of [layer, forms]) dialog.style.scrollPaddingTop = `${(line.offsetHeight || 0) + FOCUS_PX}px`;
   }
 
   /**
