@@ -727,7 +727,7 @@ func TestARoleThatEndsStartsAgainAloneWhileTheOtherRunsOn(t *testing.T) {
 	rk.s.mu.Lock()
 	again := alpha.r.client
 	_, held := rk.s.spawns[alphaSpawn]
-	ended := first.ended
+	ended := first.ended()
 	rk.s.mu.Unlock()
 	if again == nil || again == first || again.proc.pid == first.proc.pid || again.id == first.id || !ended {
 		t.Fatalf("alpha after its end: %+v, first %+v", again, first)
@@ -772,7 +772,7 @@ func TestARoleThatEndsStartsAgainAloneWhileTheOtherRunsOn(t *testing.T) {
 	}
 	// Beta ran on: its process, its channel and its spawn.
 	rk.s.mu.Lock()
-	same := beta.r.client == betaClient && !betaClient.proc.reaped() && !betaClient.ended
+	same := beta.r.client == betaClient && !betaClient.proc.reaped() && !betaClient.ended()
 	rk.s.mu.Unlock()
 	if !same || betaLeader.reaped() {
 		t.Fatal("beta's process or spawn did not run on through alpha's end")
@@ -802,7 +802,7 @@ func TestARoleKilledStartsAgain(t *testing.T) {
 	beta.accept(t)
 	rk.s.mu.Lock()
 	again := beta.r.client
-	ended := first.ended
+	ended := first.ended()
 	rk.s.mu.Unlock()
 	if again == nil || again == first || !ended {
 		t.Fatalf("beta after its kill: %+v", again)
@@ -953,7 +953,7 @@ func TestAnEndBeforeItsReaderRunsStartsTheRoleAgain(t *testing.T) {
 	rk.s.signalChild(first.proc, unix.SIGKILL)
 	for deadline := time.Now().Add(20 * time.Second); ; {
 		rk.s.mu.Lock()
-		over := first.ended && beta.r.client == nil
+		over := first.ended() && beta.r.client == nil
 		rk.s.mu.Unlock()
 		if over {
 			break
@@ -1050,7 +1050,7 @@ func TestARolesEndWaitsForItsSpawnsStartWhichNeverLaunches(t *testing.T) {
 	rk.s.signalChild(first.proc, unix.SIGKILL)
 	for deadline := time.Now().Add(20 * time.Second); ; {
 		rk.s.mu.Lock()
-		ended := first.ended
+		ended := first.ended()
 		rk.s.mu.Unlock()
 		if ended {
 			break

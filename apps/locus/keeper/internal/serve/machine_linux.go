@@ -371,6 +371,20 @@ func (s *server) forgetUnbooted(m *machine) {
 	go s.settleDisk(m.athanor)
 }
 
+// bootFor boots m (bootMachine) for what c asked for. It answers as c's end
+// begins, however long the boot still takes: that goes on for whoever else
+// waits for it, and a VM that no place names by then is not booted, or rests.
+func (s *server) bootFor(c *client, m *machine, at keptAt, what string) string {
+	booted := make(chan string, 1)
+	go func() { booted <- s.bootMachine(m, at, c.role, what) }()
+	select {
+	case code := <-booted:
+		return code
+	case <-c.gone:
+		return protocol.CodeUnavailable
+	}
+}
+
 // bootMachine boots m unless it runs, within machineBootWait, for what
 // needs it (a session, or a folder's reset or retirement, which its log
 // line names), and answers the code that is refused with: the device not
@@ -601,7 +615,7 @@ func (s *server) machineLink(m *machine) (*guestLink, string) {
 	}
 	l = &guestLink{s: s, m: m, ctl: c, waiters: map[string]chan []byte{}, spawns: map[string]*spawn{},
 		pending: map[string]*spawn{}, left: make(chan struct{}), ended: make(chan struct{}), guestWait: guestWait, endWait: vmEndWait}
-	c.Conn().Waits = func() bool { return s.awaitWhole(m) }
+	c.Conn().Waits = func() bool { return s.awaitWhole(m, nil) }
 	s.mu.Lock()
 	if m.ending {
 		s.mu.Unlock()
@@ -1054,11 +1068,11 @@ func (s *server) startMachineSpawn(c *client, req *protocol.Request, at keptAt, 
 		s.log.Warn("spawn %s refused: its place is no place in its person's VM", req.ID)
 		return nil, protocol.CodeBadRequest
 	}
-	if code := s.bootMachine(m, at, c.role, "a session"); code != "" {
+	if code := s.bootFor(c, m, at, "a session"); code != "" {
 		return nil, code
 	}
 	// One that sleeps has no route a session could join before it wakes.
-	if !s.awaitWhole(m) {
+	if !s.awaitWhole(m, c.gone) {
 		return nil, protocol.CodeUnavailable
 	}
 	sp := &spawn{id: randomHex(16), client: c, kept: req.HomeMode == protocol.HomeKept, machine: m, account: KeptAccount(at.uid), keptHome: req.Home,
@@ -1076,7 +1090,7 @@ func (s *server) startMachineSpawn(c *client, req *protocol.Request, at keptAt, 
 	s.mu.Lock()
 	sp.link = l
 	s.mu.Unlock()
-	if !s.awaitWhole(m) {
+	if !s.awaitWhole(m, c.gone) {
 		return sp, protocol.CodeUnavailable
 	}
 	if code := s.guestStart(l, sp, req, at); code != "" {
@@ -1223,7 +1237,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		return protocol.CodeInternal
 	}
 	stream := vm.NewConn(guestEnd)
-	stream.Waits = func() bool { return s.awaitWhole(l.m) }
+	stream.Waits = func() bool { return s.awaitWhole(l.m, nil) }
 	s.mu.Lock()
 	sp.token, sp.stream = token, stream
 	s.mu.Unlock()
@@ -1258,7 +1272,7 @@ func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
-	if code := s.bootMachine(m, at, c.role, "a session"); code != "" {
+	if code := s.bootFor(c, m, at, "a session"); code != "" {
 		s.send(c, protocol.NewError(req.ID, "", code))
 		return
 	}
@@ -1267,7 +1281,7 @@ func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
 		s.send(c, protocol.NewError(req.ID, "", code))
 		return
 	}
-	if !s.awaitWhole(m) {
+	if !s.awaitWhole(m, c.gone) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
@@ -1308,7 +1322,7 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 		return
 	}
 	defer s.releaseMachine(m)
-	if code := s.bootMachine(m, at, c.role, what); code != "" {
+	if code := s.bootFor(c, m, at, what); code != "" {
 		s.send(c, protocol.NewError(req.ID, "", code))
 		return
 	}
@@ -1322,7 +1336,7 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
 		return
 	}
-	if !s.awaitWhole(m) {
+	if !s.awaitWhole(m, c.gone) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}

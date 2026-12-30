@@ -154,11 +154,11 @@ func TestARolesNextStartReportsItsCountersOnAtTheSameBoot(t *testing.T) {
 	// Its end releases its spawn with its place, as endClient's retirement
 	// of each does, and its next start is another client of the role.
 	s.mu.Lock()
-	backends.c.ended = true
+	backends.c.endBegins()
 	s.leave(sp, true, removal{})
 	s.mu.Unlock()
 	next := served(t, s, "backends-again", func(channel *os.File) *client {
-		return &client{role: backends.c.role, id: randomHex(16), channel: channel, places: map[string]*place{}, wake: make(chan struct{}, 1)}
+		return &client{role: backends.c.role, id: randomHex(16), channel: channel, places: map[string]*place{}, wake: make(chan struct{}, 1), gone: make(chan struct{})}
 	})
 
 	left := protocol.Counter{Rev: 2, Day: "2026-11-26", Athanor: "ath_a", Kind: protocol.KindProgram, Subject: "mcp_1", PeakBytes: 100 * mibs}
