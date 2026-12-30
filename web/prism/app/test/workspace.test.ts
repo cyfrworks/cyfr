@@ -15,7 +15,7 @@ import { workspace } from "../src/workspace.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, page, settle } from "./page.ts";
+import { type Page, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -25,8 +25,7 @@ const day = Math.floor(Date.now() / 86_400_000);
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
 async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string) {
   const body = page();
-  const listeners = new Map<string, (event: Json) => void>();
-  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} }, addEventListener: (type: string, run: (event: Json) => void) => void listeners.set(type, run) });
+  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   let epoch = 1;
@@ -70,7 +69,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const reading = () => posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => ({ id, stream, args }));
   const heading = () => body.classed("page")[0]?.tagged("h1")[0]?.textContent;
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
-  return { body, says, tells, home, posted, asked, reading, heading, press, turns, listeners, draft: () => keptDraft };
+  return { body, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {
@@ -274,7 +273,7 @@ test("a person's own threads are listed though those they share cannot be read",
 });
 
 test("the drawer and canvas pane are local and send no frame or layout messages", async () => {
-  const { body, press, posted, listeners, heading } = await opened(400);
+  const { body, press, posted, heading } = await opened(400);
   const list = body.classed("threads")[0] as Page;
   const main = body.classed("page")[0];
   assert.ok(main);
@@ -286,7 +285,7 @@ test("the drawer and canvas pane are local and send no frame or layout messages"
   assert.equal(main.inert, true);
   assert.equal(rail.inert, false);
   assert.equal(document.activeElement, list.button("Today"));
-  listeners.get("keydown")?.({ key: "Escape" });
+  happens("keydown", { key: "Escape" });
   assert.equal(list.classList.contains("open"), false);
   assert.equal(drawer.getAttribute("aria-expanded"), "false");
   assert.equal(main.inert, false);

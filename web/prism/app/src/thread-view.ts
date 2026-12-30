@@ -150,8 +150,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     toggle.replaceChildren(symbol(open ? "close" : "threads"), el("span", {}, label));
     if (open) panel.append(toggle);
     else bar()?.prepend(toggle);
-    tellNews();
-    tellStopped();
+    looked();
   }
 
   /** Whether the messages are out of sight, with the canvas in their place. */
@@ -159,8 +158,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** That the thread's cards are followed no more is said over the messages, and over the canvas while those are out of sight. */
   function tellStopped(): void {
     if (!cards) return;
-    if (isAway()) canvas?.element.querySelector(".cv-banner")?.append(cards.stopped);
-    else talk.prepend(cards.stopped);
+    const pane = isAway() ? canvas?.element.querySelector(".cv-banner") : talk;
+    // Where it stands already it is left: put there anew it would be read out again, and lose the keyboard.
+    if (cards.stopped.parentElement === pane) return;
+    if (pane === talk) talk.prepend(cards.stopped);
+    else pane?.append(cards.stopped);
   }
 
   /** The newest that was drawn while the messages were in sight. */
@@ -181,11 +183,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     toggle.setAttribute("title", news ? NEWS[news] : (toggle.textContent ?? ""));
   }
 
+  /** The messages may have come into sight or gone out of it: by a press, or because the window is a hand's now, or a desk's. */
+  function looked(): void {
+    tellNews();
+    tellStopped();
+  }
+
   function shows(pane: "talk" | "board"): void {
     panes.setAttribute("data-shows", pane);
     for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
-    tellNews();
-    tellStopped();
+    looked();
     canvas?.resize();
   }
 
@@ -460,6 +467,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   shows("talk");
   showHistory(thread.state);
   if (known) draws(known);
+  addEventListener("resize", looked);
   return {
     element,
     adopt: (of) => thread.adopt(of),
@@ -483,6 +491,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     },
     end() {
       over = true;
+      removeEventListener("resize", looked);
       tools?.reach(false, false);
       thread.end();
       cards?.end();

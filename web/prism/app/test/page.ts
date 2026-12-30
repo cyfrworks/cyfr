@@ -197,6 +197,9 @@ export class Page {
   addEventListener(type: string, run: Listener): void {
     this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), run]);
   }
+  removeEventListener(type: string, run: Listener): void {
+    this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
+  }
   dispatch(type: string, more: object = {}): void {
     for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
@@ -223,11 +226,18 @@ export class Page {
   }
 }
 
-/** Makes `document` one of these, and resolves to its body. */
+/** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
-  const body = new Page("body");
-  Object.assign(globalThis, { document: { body, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
+  const [body, defaultView] = [new Page("body"), new Page("window")];
+  Object.assign(globalThis, {
+    addEventListener: defaultView.addEventListener.bind(defaultView),
+    removeEventListener: defaultView.removeEventListener.bind(defaultView),
+    document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) },
+  });
   return body;
 }
+
+/** Something happens to the window: it is made another size, or a key is pressed. */
+export const happens = (type: string, more: object = {}): void => (document.defaultView as unknown as Page).dispatch(type, more);
 
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
