@@ -319,7 +319,7 @@ func TestAPoolRunnerThatFindsNoRoomWaitsAndIsRefusedNoMemoryWithWhatHolds(t *tes
 	clock.advance(admission.RoomWait)
 	ck.s.admitTick()
 	g := goneOf(t, heard, b)
-	if g.Kind != runtime.GoneRefused || g.Refusal.Reason != protocol.CodeNoMemory || g.Refusal.Held["need"] != admission.Allowance(admission.Runner) {
+	if g.Kind != runtime.GoneRefused || g.Refusal.Reason != protocol.CodeNoMemory || g.Refusal.Held["need"] != admission.Allowance(admission.Runner)+admission.RelayBytes {
 		t.Fatalf("the start's runner ended %+v (%+v)", g, g.Refusal)
 	}
 	ck.waitPlace(t, b.ID(), false, false)
@@ -340,7 +340,7 @@ func keptRunner(execution string) string {
 // another role's start that finds no room: the pool releases it, and the
 // start is placed in its room.
 func TestTheKeepersAskThatAKeptRunnerGiveWayReleasesItAndThePlaceWaitingIsAdmitted(t *testing.T) {
-	work := admission.FloorBytes + admission.Allowance(admission.Session)
+	work := admission.FloorBytes + admission.Allowance(admission.Session) + admission.RelayBytes
 	ck := runtimeKeeper(t, work)
 	host := runtimetest.Start(t)
 	host.Home = runtimeHome

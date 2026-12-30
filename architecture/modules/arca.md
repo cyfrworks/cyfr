@@ -426,7 +426,7 @@ Schema evolution is strictly forward-only and verified by digest at every openin
 - Any recorded migration whose digest mismatches the current release refuses startup, as does any recorded migration number unknown to this release (preventing an older binary from opening a newer database).
 - Migrations never roll backward; recovering from a faulty release restores the pre-update snapshot taken by `cyfr update`.
 - Migrations contain SQL only. Any schema change requiring decryption, network calls, or runtime exceeding its declared budget indicates a flawed design.
-- Shipped migrations are immutable.
+- Shipped migrations are immutable. Each release archives the digest of every one and the database they make, and `update-proof` holds the tree to the last release's (`tests/update-proof/archived.sh`).
 
 ### 4.8 Opening
 

@@ -11,6 +11,7 @@ use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::link::PeerKey;
+use prima::op::CameTo;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
     AthanorId, CardId, EntryId, EntryRef, Ingress, PersonId, SessionId, ShareId, SharedThreadId,
@@ -683,11 +684,13 @@ pub(crate) struct DecisionRow {
     /// None while an admitted call has not ended.
     pub(crate) ended_at: Option<u64>,
     pub(crate) answer_bytes: u64,
+    /// What it came to, of one that was answered.
+    pub(crate) came_to: Option<CameTo>,
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
     /// How many more calls of its caller it stands for: those of the same
-    /// name that came after it, by `ended_at`, ended in the same class and
-    /// were only counted (`tally`).
+    /// name that came after it, by `ended_at`, ended as it did and were only
+    /// counted (`tally`).
     pub(crate) more: u64,
 }

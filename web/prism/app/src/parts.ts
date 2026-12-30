@@ -60,6 +60,12 @@ export interface Control {
 }
 type Filled = Record<string, any>;
 
+/** `answer`, unless it says that what was to be changed is no longer as it was seen, and that nothing was done. */
+function done<Answer extends object>(answer: Answer): Answer {
+  if (!("changed" in answer)) return answer;
+  throw new Refused({ class: "conflict", reason: "changed", message: "This was changed elsewhere since this page read it, and nothing was done. Open the page again to see it as it is now.", stage: "application" });
+}
+
 /** A list on a page, which can be read again. */
 export interface Listing {
   element: HTMLElement;
@@ -125,9 +131,9 @@ export class Page implements View {
   act<Name extends Operation>(op: Name, args: Args<Name>, then: () => unknown = () => {}, label = words(op).title): HTMLButtonElement {
     const run = async () => {
       made.disabled = true;
-      const done = await this.does(() => this.ground.kernel.call(op, args));
+      const answer = await this.does(async () => done(await this.ground.kernel.call(op, args)));
       made.disabled = false;
-      if (done !== undefined) then();
+      if (answer !== undefined) then();
     };
     const made = ENDS.test(op) ? sure(label, run) : button(label, run);
     return made;
@@ -147,7 +153,7 @@ export class Page implements View {
           if (value === undefined && !field.optional) throw new Missing(`${field.label ?? labels[field.name] ?? field.name} is missing, or cannot be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
-        return this.ground.kernel.call(op, args(filled));
+        return done(await this.ground.kernel.call(op, args(filled)));
       }, undefined, (sentence) => void (trouble.textContent = sentence));
       send.disabled = false;
       if (answer === undefined) return;

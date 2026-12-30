@@ -37,6 +37,10 @@ const NOT_SIGNED: Refusal = Refusal::new(
     "This is not signed by the key its namespace is held to.",
 );
 
+/// What of these the person of a pull can do something about.
+#[cfg(test)]
+pub(super) const MET: &[Refusal] = &[SIGNER_INVALID, NOT_SIGNED];
+
 /// A P-256 key's SubjectPublicKeyInfo, before its point.
 const SPKI: [u8; 26] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
