@@ -9,6 +9,13 @@ import (
 	"testing"
 )
 
+// count is how many places are taken.
+func (p *places) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.held)
+}
+
 // taking has whose take places, and keeps whose connections were reset for
 // them.
 type taking struct {

@@ -121,10 +121,3 @@ func (p *places) yieldsLocked(h *held) *held {
 	}
 	return idlest
 }
-
-// count is how many places are taken.
-func (p *places) count() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.held)
-}
