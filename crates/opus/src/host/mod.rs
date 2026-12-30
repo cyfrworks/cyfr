@@ -689,13 +689,12 @@ fn unread() -> Answer {
 /// its manifest does not declare or its worker service would not send: by
 /// the kind of it alone. It is one of what its tree may say in all, and
 /// nothing is said of it once that is spent.
-fn denied(live: &Live<'_, '_>, kind: &str) -> Result<(), StoreError> {
+fn denied(live: &Live<'_, '_>, kind: &str) -> Result<(), Refusal> {
     let (root, run) = (live.run.root, live.run.id);
     let spent = core::budget::Kind::Emits;
     if rows::spend(&live.rows, root, spent, &run.to_string(), 1)? {
         let said = object([("denied", Value::from(kind))]);
-        rows::tell(&live.rows, run, &rows::Told::Said(said))?;
-        live.home.signal(RUN_EVENTS);
+        events::write(live, vec![said])?;
     }
     Ok(())
 }

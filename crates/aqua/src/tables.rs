@@ -187,8 +187,11 @@ arca::statements! { AquaTables;
     NOTE_CARD = update aqua_steps set "card_id = :card_id"
         where "turn_id = :turn AND seq = :seq";
     STEP_OF_CARD = query "SELECT s.* FROM own_aqua_steps s WHERE s.card_id = :card";
-    STEP_OF_RUN = query "SELECT s.* FROM own_aqua_steps s
-        WHERE s.run_id = :run AND s.outcome = 'pending'";
+    // Of a turn that goes on: one that ended waits for nothing. They are
+    // few, and each finds its own steps, however many there ever were.
+    STEP_OF_RUN = query "SELECT s.* FROM own_aqua_turns t
+        CROSS JOIN own_aqua_steps s ON s.turn_id = t.turn_id
+        WHERE t.live = 1 AND s.run_id = :run AND s.outcome = 'pending'";
     BEING_CALLED = query "SELECT s.* FROM own_aqua_steps s
         CROSS JOIN own_aqua_turns t ON t.turn_id = s.turn_id
         WHERE t.live = 1 AND s.outcome = 'pending' AND s.decision = 'call_tool'
@@ -820,10 +823,51 @@ impl Record for SettledRow {
 
 #[cfg(test)]
 mod tests {
+    use arca::testkit::{clock, opening_in, read_by_hand};
+    use arca::{Shape, Statements};
+
     use super::*;
 
     #[test]
     fn every_statement_is_of_these_tables() {
         arca::testkit::check::<AquaTables>();
+    }
+
+    /// Which turn waits for a run is asked of every run that ends, and of
+    /// every tree of them that is looked after. It is found by the turns that
+    /// go on, and reads none of the steps of those that ended.
+    #[test]
+    fn a_run_s_step_is_found_by_the_turns_that_go_on() {
+        let folder = std::env::temp_dir().join(format!("aqua-steps-{}", std::process::id()));
+        let domains = [
+            sanctum::DOMAIN,
+            compendium::DOMAIN,
+            opus::DOMAIN,
+            canvas::DOMAIN,
+            crate::DOMAIN,
+        ];
+        drop(opening_in(&folder, None, &domains, &clock()).unwrap());
+        let mut all = AquaTables::ALL.iter();
+        let found = all.find(|it| it.name == "STEP_OF_RUN").unwrap();
+        let Shape::Query { sql } = found.shape else {
+            panic!("it is a query")
+        };
+        let mut sql = sql.replace(":run", "(SELECT max(name) FROM sqlite_schema)");
+        for table in ["aqua_turns", "aqua_steps"] {
+            let own = format!("(SELECT * FROM {table} WHERE athanor_id = 'ath') ");
+            sql = sql.replace(&format!("own_{table} "), &own);
+        }
+        let plan = read_by_hand(&folder, &format!("EXPLAIN QUERY PLAN {sql}"));
+        let plan = plan.into_iter().flatten();
+        let plan: Vec<String> = plan
+            .filter(|(name, _)| name == "detail")
+            .map(|(_, step)| step)
+            .collect();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(plan[0].contains("INDEX aqua_turns_live"), "{plan:?}");
+        assert!(
+            plan[1].contains("PRIMARY KEY (athanor_id=? AND turn_id=?)"),
+            "{plan:?}"
+        );
     }
 }
