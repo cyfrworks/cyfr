@@ -16,10 +16,10 @@ certificates. Then:
    on.
 2. A key and a bot token go from the browser into the teller's keeping and
    out to the upstream, one in a header and one in the path, while the home
-   carries every message. A key pair, an account and the client it is of,
-   and a webhook's secret go the same way, and every other job is done with
-   one of them: sealed again for less, renewed at the upstream's token
-   endpoint, disclosed to a runner whose key its Locus signed for and to no
+   carries every message. A key pair, a client of a provider's and a
+   webhook's secret go the same way, an account is granted at the upstream's
+   token endpoint, and every other job is done with one of them: sealed again
+   for less, renewed there, disclosed to a runner whose key its Locus signed for and to no
    other, masked, verified, and said over a socket. Idle, the teller exits
    0; started again, it is cold and still refuses an older opening.
 3. No secret, the granted tokens among them, is anywhere in the home's memory or in what any part
@@ -95,6 +95,7 @@ def other_binding(entry, kind, host, paths=(), **more):
 PAIR_BINDING = other_binding(1, "bundle", HOSTS[0], disclosable=True)
 CLIENT_BINDING = other_binding(2, "oauth_client", HOSTS[0], ["/token"], oauth=OAUTH)
 ACCOUNT_BINDING = other_binding(3, "oauth", HOSTS[0], oauth=OAUTH)
+REDIRECT = "https://home.example/auth/oauth/callback"
 SIGNING_BINDING = other_binding(4, "signing", HOSTS[0])
 CHAT_BINDING = {**BOT_BINDING, "entry": "ent_01a09fee-045b-770b-b745-a62792bb8805", "destination": {**BOT_BINDING["destination"], "methods": ["GET"]}, "placement": "socket /d/token + authorization: Bot {}"}
 
@@ -354,9 +355,10 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def other_jobs(home, browser, runner, intake, address, pair, client, access, refresh, signing, token):
+def other_jobs(home, browser, runner, intake, address, pair, client, code, signing, token):
     """Every job but the two `prove` does, each with a secret of its own.
-    Answers the lines the teller writes for them."""
+    Answers the lines the teller writes for them, and the challenge of the
+    account's grant."""
     lines = []
 
     def ask(what, job, outcome, line, body="", **expected):
@@ -374,7 +376,16 @@ def other_jobs(home, browser, runner, intake, address, pair, client, access, ref
 
     keys = keep("a key pair", PAIR_BINDING, {"id": "AKIA", "key": pair})
     of = keep("a client's secret", CLIENT_BINDING, {"client_secret": client})
-    account = keep("an account's tokens", ACCOUNT_BINDING, {"access_token": access, "refresh_token": refresh})
+    begun = ask("exchange", {"client": of, "grant": {"step": "begin"}, "timeout_ms": 10000}, "an account is asked for", logged("exchange", "done", CLIENT_BINDING), answer="begun")["answer"]
+    grant = {"step": "code", "code": code, "attempt": begun["attempt"], "redirect_uri": REDIRECT, "account": ACCOUNT_BINDING, "address": f"{address}:{PORT}"}
+    line = logged("exchange", "done", ACCOUNT_BINDING, host=HOSTS[0])
+    heard = ask("exchange", {"client": of, "grant": grant, "timeout_ms": 10000}, "and granted for its code", line, answer="granted", scopes=["mail"])
+    account = {"binding": ACCOUNT_BINDING, "envelope": heard["answer"]["envelope"]}
+    # What a home would have a teller hold as an account of its own choosing: a
+    # token like any that a provider grants.
+    document = json.dumps({"access_token": "ya29.of-the-homes-own"}, separators=(",", ":"))
+    sealed = browser.ask({"intake": intake, "binding": ACCOUNT_BINDING, "document": document})["sealed"]
+    ask("seal", {"binding": ACCOUNT_BINDING, "sealed": sealed}, "and none is kept that nobody granted", logged("seal", "kind_refused", ACCOUNT_BINDING), why="kind_refused")
     hook = keep("a webhook's secret", SIGNING_BINDING, {"value": signing})
     bot = keep("a bot's token", CHAT_BINDING, {"value": token})
 
@@ -427,7 +438,7 @@ def other_jobs(home, browser, runner, intake, address, pair, client, access, ref
     job = {**bot, "head": head, "address": f"{address}:{PORT}", "message": '{"d":{"token":"{}"}}', "timeout_ms": 10000}
     line = logged("socket", "credential_echoed", CHAT_BINDING, host=HOSTS[1], status=101)
     ask("socket", job, "a token said back over a socket ends it", line, why="credential_echoed")
-    return lines
+    return lines, begun["challenge"]
 
 
 def encoded(raw):
@@ -437,11 +448,16 @@ def encoded(raw):
 def prove(proof, runs):
     key = f"sk-proj-{secrets.token_urlsafe(36)}"
     token = f"{secrets.randbelow(10**10):010}:AA{secrets.token_urlsafe(25)}"
-    pair, client, access, refresh, signing = (f"{name}-{secrets.token_urlsafe(30)}" for name in ("pair", "client", "ya29", "1//0g", "whsec"))
-    typed = {"key": key, "token": token, "pair": pair, "client secret": client, "access token": access, "refresh token": refresh,
-             "signing secret": signing}
-    # What the upstream grants for the refresh token (`upstream.mjs`).
-    granted = {f"granted {name} token": f"{name}-{digest(f'{name} {refresh}')}" for name in ("access", "refresh")}
+    pair, client, code, signing = (f"{name}-{secrets.token_urlsafe(30)}" for name in ("pair", "client", "4.0A", "whsec"))
+    typed = {"key": key, "token": token, "pair": pair, "client secret": client, "signing secret": signing}
+    # What the upstream grants for the code, and then for the refresh token
+    # (`upstream.mjs`). The code itself comes by the home, and is worth
+    # nothing without the verifier.
+    def grants(given):
+        return [f"{name}-{digest(f'{name} {given}')}" for name in ("access", "refresh")]
+    access, refresh = grants(code)
+    renewed = grants(refresh)
+    granted = {"access token": access, "refresh token": refresh, "renewed access token": renewed[0], "renewed refresh token": renewed[1]}
     proof.prepare(certificates(proof.scratch / "certificates"))
     forms = proof.inventory({**typed, **granted})
     proof.can_fail(forms)
@@ -497,10 +513,13 @@ def prove(proof, runs):
     # The key in its header and the token in its path, by their digests.
     proof.written("upstream", upstream)
 
-    others = other_jobs(home, browser, runner, intake, address, pair, client, access, refresh, signing, token)
+    others, challenge = other_jobs(home, browser, runner, intake, address, pair, client, code, signing, token)
+    redirect = REDIRECT.replace(":", "%3A").replace("/", "%2F")
     upstream += [
         {"host": HOSTS[0], "method": "POST", "path": digest("/token"), "authorization": digest(""), "body": digest(
-            f"grant_type=refresh_token&refresh_token={refresh.replace('/', '%2F')}&client_id=client-1&client_secret={client}")},
+            f"grant_type=authorization_code&code={code}&redirect_uri={redirect}&client_id=client-1&code_verifier={challenge}&client_secret={client}")},
+        {"host": HOSTS[0], "method": "POST", "path": digest("/token"), "authorization": digest(""), "body": digest(
+            f"grant_type=refresh_token&refresh_token={refresh}&client_id=client-1&client_secret={client}")},
         {"host": HOSTS[1], "method": "GET", "path": digest("/"), "authorization": digest(""), "body": digest(json.dumps({"d": {"token": token}}, separators=(",", ":")))},
     ]
     proof.written("upstream", upstream)

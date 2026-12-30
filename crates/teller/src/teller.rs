@@ -131,12 +131,6 @@ impl From<WireRefusal> for Ended {
     }
 }
 
-/// Whether a credential of this kind is of an account at a provider, and
-/// says which.
-const fn is_of_an_account(kind: CredentialKind) -> bool {
-    matches!(kind, CredentialKind::Oauth | CredentialKind::OauthClient)
-}
-
 impl Teller {
     pub(crate) fn new(folder: Folder, policy: Policy, loci: Loci, leave: Leave) -> Self {
         Self {
@@ -310,7 +304,9 @@ impl Teller {
     }
 
     /// Opens what a browser sealed, under the binding the home says it was
-    /// sealed for, and seals it for keeping under the same.
+    /// sealed for, and seals it for keeping under the same. An account is
+    /// none of it: what its provider granted is sealed as it is redeemed
+    /// (`exchange`). A client says whose it is, and nothing else does.
     fn seal(
         &self,
         generation: Generation,
@@ -322,7 +318,10 @@ impl Teller {
                 .map_err(|_| TellerRefusal::BindingMismatch)?;
             Document::read(binding.kind, &secret)
                 .filter(Document::is_a_persons)
-                .filter(|_| binding.oauth.is_some() == is_of_an_account(binding.kind))
+                .filter(|_| {
+                    let is_a_client = binding.kind == CredentialKind::OauthClient;
+                    binding.oauth.is_some() == is_a_client
+                })
                 .ok_or(TellerRefusal::KindRefused)?;
             envelope::seal(keyring, binding, &secret).map_err(|_| TellerRefusal::BindingMismatch)
         })
