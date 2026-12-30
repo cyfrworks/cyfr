@@ -362,7 +362,7 @@ func (r *rester) reserve(ctx context.Context) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return s.checkpoints.Reserve(uint64(vm.SnapshotMemoryMiB(boot, ceiling, pluggedMax)) << 20)
+	return s.checkpoints.Reserve(r.folder, r.m.booted.UID, uint64(vm.SnapshotMemoryMiB(boot, ceiling, pluggedMax))<<20)
 }
 
 // save writes the VM to the volume, whole and signed, its VMM paused from

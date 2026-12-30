@@ -31,6 +31,9 @@ const (
 	loadWait = 30 * time.Second
 	// saveWait is past any saving: its caller's context bounds it.
 	saveWait = 24 * time.Hour
+	// snapshotScatterMiB allows for partly occupied hotplug slots beyond
+	// the slots needed to hold the plugged blocks together.
+	snapshotScatterMiB = 2 * PlugMiB
 )
 
 // Pause stops the guest's processors where they are.
@@ -47,13 +50,15 @@ func (m *Machine) state(ctx context.Context, state string) error {
 	return err
 }
 
-// SnapshotMemoryMiB bounds the memory written by a full Firecracker snapshot.
-// Firecracker writes a whole slot as soon as any block in it is plugged. The
-// plug count does not locate the blocks, so allow a distinct slot per block,
-// up to the total hotpluggable region.
+// SnapshotMemoryMiB estimates the space for a full Firecracker snapshot from
+// the boot and plugged memory. Firecracker writes partially plugged slots in
+// full. The volume's reserve can absorb scattering beyond the allowance.
 func SnapshotMemoryMiB(boot, ceiling, plugged int) int {
-	blocks := (plugged + plugBlockMiB - 1) / plugBlockMiB
-	return boot + min(ceiling-boot, blocks*PlugMiB)
+	if plugged == 0 {
+		return boot
+	}
+	wholeSlots := (plugged + PlugMiB - 1) / PlugMiB * PlugMiB
+	return min(ceiling, boot+wholeSlots+snapshotScatterMiB)
 }
 
 // Snapshot writes the paused machine whole into its folder, synced, within

@@ -18,11 +18,14 @@ import (
 )
 
 func TestSnapshotMemoryIncludesWholePartiallyPluggedSlots(t *testing.T) {
-	const boot, ceiling = 1536, 2048
+	const ceiling = 8192
+	boot := BootMiB(ceiling)
 	for _, tc := range []struct{ plugged, want int }{
 		{0, boot},
-		{plugBlockMiB, boot + PlugMiB},
-		{2 * plugBlockMiB, boot + 2*PlugMiB},
+		{plugBlockMiB, boot + PlugMiB + 256},
+		{128, boot + 128 + 256},
+		{1024, boot + 1024 + 256},
+		{2048, boot + 2048 + 256},
 		{ceiling - boot, ceiling},
 	} {
 		if got := SnapshotMemoryMiB(boot, ceiling, tc.plugged); got != tc.want {
