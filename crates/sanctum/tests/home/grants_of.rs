@@ -974,6 +974,74 @@ enum End {
     Restored,
 }
 
+/// Whoever replaces a credential is shown each tool server and program that
+/// has it, and what becomes of it: it goes on with the new one, does so where
+/// that may be sent, or stops. The one signature is for just those.
+#[tokio::test]
+async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
+    let mut wider = a_key("OpenAI", "api_key", KEY, 2);
+    wider["disclosable"] = json!(true);
+    let mut elsewhere = wider.clone();
+    elsewhere["destination"]["hosts"] = json!(["elsewhere.example"]);
+    let mut narrower = wider.clone();
+    narrower["destination"]["paths"] = json!(["/mcp"]);
+    let mut signs = a_key("OpenAI", "signing", KEY, 2);
+    signs.as_object_mut().unwrap().remove("destination");
+    let on = "Goes on with the new one";
+    let at = "Goes on only where the new one may be sent";
+    let stops = "Stops until you set it up again";
+    let (server, coder_) = ("Tool server docs", "Program coder");
+    for (put, says, stands) in [
+        // The program that has it for its environment is shown it anywhere.
+        (wider, vec![(on, vec![coder_, server])], [true, true]),
+        (
+            narrower,
+            vec![(on, vec![coder_]), (at, vec![server])],
+            [true, true],
+        ),
+        (
+            elsewhere,
+            vec![(on, vec![coder_]), (at, vec![server])],
+            [false, true],
+        ),
+        (signs, vec![(stops, vec![coder_, server])], [false, false]),
+    ] {
+        let two = Two::new().await;
+        let both = [Definition::ToolServer(docs()), Definition::Program(coder())];
+        for definition in &both {
+            assert_eq!(two.defines(definition).await, Ok(()));
+        }
+        let card = asked(two.home.put(&two.bob, raw(put.clone())).await);
+        let facts = two.home.card(&two.bob, card).await.facts;
+        for label in [on, at, stops] {
+            let said = facts.iter().find(|fact| fact.label == label);
+            let said = said.map(|fact| fact.value.clone());
+            let expected = says.iter().find(|(it, _)| *it == label);
+            let expected = expected.map(|(_, named)| named.join(", "));
+            assert_eq!(said, expected, "{label}: {put}");
+        }
+        answer(two.home.signs(&two.bob, &bob(), card).await);
+        two.home.seals();
+        answer(two.home.put(&two.bob, with(card, put.clone())).await);
+        for (definition, stands) in both.iter().zip(stands) {
+            let expected = if stands { Ok(()) } else { Err(not_confirmed()) };
+            assert_eq!(two.stands(definition).await, expected, "{put}");
+        }
+    }
+
+    // One that was given it since is not what was signed for.
+    let two = Two::new().await;
+    let put = || a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(two.home.put(&two.bob, raw(put())).await);
+    answer(two.home.signs(&two.bob, &bob(), card).await);
+    let given = Definition::ToolServer(docs());
+    assert_eq!(two.defines(&given).await, Ok(()));
+    two.home.seals();
+    let stale = (Class::Stale, "revision_not_next".to_owned(), Stage::Handler);
+    assert_eq!(why(two.home.put(&two.bob, with(card, put())).await), stale);
+    assert_eq!(two.stands(&given).await, Ok(()));
+}
+
 /// Every way what was given ends ends it for a tool server and for a program,
 /// and what changes nothing of what was signed for ends neither.
 #[tokio::test]
@@ -1090,7 +1158,7 @@ async fn whatever_a_definition_stood_on_ends_what_it_was_given() {
                 }
             }
         }
-        let stays = matches!(end, None | Renewed | Renamed);
+        let stays = matches!(end, None | Renewed | Renamed | Replaced);
         for definition in both() {
             let expected = if stays { Ok(()) } else { Err(not_confirmed()) };
             assert_eq!(two.stands(&definition).await, expected, "{end:?}");

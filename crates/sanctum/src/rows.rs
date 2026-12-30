@@ -391,6 +391,8 @@ pub(crate) struct AskedGrant {
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
+    /// What their card said of what stands there now (`instead::digest`).
+    pub(crate) instead: Digest,
 }
 
 /// What is known of a credential. Its secret is in its envelopes.
@@ -426,6 +428,13 @@ impl EntryRow {
     /// Whether it may be attached now.
     pub(crate) fn live(&self) -> bool {
         self.state == EntryState::Live
+    }
+
+    /// Whether whoever says `name` means it, in upper case or in lower: a
+    /// manifest names a credential so, and no two of a vault are called the
+    /// same.
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
     }
 }
 
@@ -533,8 +542,10 @@ pub(crate) struct CardRow {
     /// The code that asks a line, and what a standing answer to it names.
     pub(crate) manifest: Option<Digest>,
     pub(crate) line: Option<String>,
-    /// The credential a line would attach.
+    /// The credential a line would attach, and how it stood as it was asked
+    /// about (`deck`'s `bound`).
     pub(crate) entry: Option<EntryId>,
+    pub(crate) entry_bound: Option<Digest>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,

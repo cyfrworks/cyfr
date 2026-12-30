@@ -114,7 +114,8 @@ type ToHost =
   | { t: "asset"; id: number; thread: string; blob: string }
   | { t: "cancel"; id: number }                          // an `asset` or `host` request still waiting
   | { t: "draft"; draft: string }                        // what the person has not sent yet, for the host to hold (§4.12)
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "secret_form"; arg?: string }   // with a credential's ID: for what it holds instead
+  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
@@ -146,7 +147,7 @@ type ToApp =
 | `call(op, args)` | `op` | Carried as a `/sync` `call`. Refused when the catalog marks the operation `kernel_only`, and refused for one that declares `door: http`, as `canvas.asset` does: only the broker reads it (§4.11). | The operation's answer |
 | `sub`, `follow` | `sub`, `unsub`, `credit` | Carried on the stream's declared lane against the application's credit. A `kernel_only` stream is ended `refused`. `follow` rereads after `gap`. | — |
 | `asset(thread, blob)` | `asset` | §4.11 | `{media: string; size: number; bytes: ArrayBuffer}` |
-| `form(act)` | `host` | Opens one of the host's own pages on the system surface | `{state: "done" \| "signing" \| "closed"}` and nothing typed |
+| `form(act)`, `replace(entry)` | `host` | Opens one of the host's own pages on the system surface. For a credential that is there, the host reads what is known of it itself: the application names it and says nothing else of it | `{state: "done" \| "signing" \| "closed"}` and nothing typed |
 | `openLink(url)` | `host` | §4.10 | `{opened: {}}` or `{cancelled: {}}` |
 | `copy(text)` | `host` | §4.10 | `{copied: {}}` or `{cancelled: {}}` |
 | `download(saved)` | `host` | §4.10 | `{saved: {}}` or `{cancelled: {}}` |
@@ -201,7 +202,7 @@ type FromSystem =
 
 | `page` | `Page`, from the host | `Submit`, from the document |
 |---|---|---|
-| `secret` | `kinds: CredentialKind[]`, `providers: string[]` | `name`, `kind`, `hosts: string[]`, `paths: string[]`, `methods: string[]`, `disclosable: boolean`, `provider?`, `client?: {id, sign_in_url, exchange_url}`, `fields: {key: string; value: string}[]` |
+| `secret` | `kinds: CredentialKind[]` | `name`, `kind`, `hosts: string[]`, `paths: string[]`, `methods: string[]`, `disclosable: boolean`, `provider?`, `client?: {id, sign_in_url, exchange_url}`, `fields: {key: string; value: string}[]` |
 | `pair` | `platforms: string[]`, `credentials: {entry, name, platform}[]` | `platform`, `entry`, `opened_with?`, `signed_with?` |
 | `share` | `subject: {kind, ref, name}`, `people: {person, name}[]`, `threads: {thread, title}[]` | `audience`: `{person}`, `{thread}`, or `{everyone: {}}` |
 | `security` | `devices`, `answers`, `suspended`: each `{id, name, facts: Fact[]}[]`; `may_invite: boolean` | `act`: `{settle_device: {id, verdict}}`, `{readmit: {id}}`, `{forget: {id}}`, `{broaden: {id}}`, `{reenable: {id}}`, `{invite: {}}`, or `{sign_out: {}}` |
@@ -398,7 +399,7 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 | `info` | `cyfr-teller/v1/intake` followed by the `kid` |
 | Associated data | The canonical JSON of the `Binding` (`prima::teller`): `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
 | Plaintext | The canonical JSON of the kind's own document, below |
-| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` |
 
 | `kind` | Document that is sealed | `oauth` in the binding |
 |---|---|---|
@@ -408,8 +409,11 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 
 An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.8).
 
-- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
-- **Rotation.** A `vault.put` refused because its key is not the teller's intake key any more is sealed again under a fresh `vault.intake`, once, while the page is still open. The resealed message is another call: it carries a new idempotency key, never the first one's, and any card the first raised is cancelled. After the page closes the plaintext is gone and the person types it again.
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
+- **The page asks for what the home uses of a kind**, and says what becomes of it ([sanctum.md](sanctum.md) §4.9): no addresses for a `bundle` or a `signing` secret, whether code may see it for an `api_key` alone, and whom an `oauth_client` serves. What the kind's document cannot hold (a space in a key) is said before anything is sent.
+- **One submission is of one moment.** Nothing on the page can be changed while its call is on its way, and only Cancel can be pressed. A `vault.put` refused before a card is raised leaves the page open with what was typed. Once there is a card, what was typed is gone, also where the host could not keep the call the card is for.
+- **Replacing.** For a credential its person has, the page opens on all that `vault.list` says of it, asks for the secret alone, and stores it under the same entry at its next revision. What the person leaves alone is sent exactly as it is stored. Its kind is fixed. An account is connected again (§4.8). The tool servers and programs that have it go on with the new one, and the card names each ([sanctum.md](sanctum.md) §4.9). *(Not built yet in the native host: it takes which credential is meant, and its page enters new ones alone.)*
+- **Rotation.** A message is sealed once, to the key asked for as the page is sent. [Teller](teller.md) §4.3 says how long it opens and what becomes of one that comes too late.
 - **The field** disables autofill, prediction, and spell-check.
 - **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.
 
@@ -858,7 +862,7 @@ The application has no legitimate network path. `web/prism/test/isolation.mjs` (
 
 | Level | Scope | Command | Budget |
 |---|---|---|---|
-| Host rules | Frame codec, lanes, credit, cursor resume; catalog agreement and its ordering; both generated lists; the presentation state machine with every transition of §4.6, a sign's pending decision consumed once and each way it is cancelled; tokens; grants with and without a covering stream; the lock watch failing closed; request numbers; link parsing; every `Page` and `Submit` with its bounds and refusals; per-kind sealing and a reseal's new key; HPKE against `teller_intake.json`; device proofs, `native_sign_in.json`, `oauth_return.json`, and both sets of pairs in `catalog_digest.json` | `cargo test -p prism-host --lib` | Under 1 s |
+| Host rules | Frame codec, lanes, credit, cursor resume; catalog agreement and its ordering; both generated lists; the presentation state machine with every transition of §4.6, a sign's pending decision consumed once and each way it is cancelled; tokens; grants with and without a covering stream; the lock watch failing closed; request numbers; link parsing; every `Page` and `Submit` with its bounds and refusals; per-kind sealing; HPKE against `teller_intake.json`; device proofs, `native_sign_in.json`, `oauth_return.json`, and both sets of pairs in `catalog_digest.json` | `cargo test -p prism-host --lib` | Under 1 s |
 | Host crate | Sign-in (done, `known`, none, cancel, expiry, each outcome of a log read, confirmation asked after both successful outcomes, a lost first return, a return that starts the app, a pending key at start, and a signed-out device with a listed key that stays signed out through each of them); homes (every home's cards arriving while another is shown, a switch that ends one realm before the next, a draft returned to its own home alone, a message under an earlier generation); unlock, lock and suspend, reconnect, mismatch, a new activation, revoke, epoch change, a grant's return (existing process, cold start, cancel, wrong session), and asset reads (HTTP only, four outstanding across threads, a wrong hash, a seat lost midway, a cached blob asked from another thread, a stream that ends under a grant) against an in-process stub home and `FakeHolder` | `cargo test -p prism-host` | Under 10 s |
 | Kernel rules | The same rules in the browser host, including that nothing is resent before agreement and that a redirect's pending call is recovered only under its session; card and page rendering for both entries (plain Node) | `npm test --prefix web/prism/kernel` | Under 1 s |
 | Bridge and port conformance | `host_bridge.json` replayed through both hosts, refusals included; `system_port.json` replayed through the native host | In the runs above | — |

@@ -292,6 +292,16 @@ async fn only_what_its_owner_has_is_shared() {
         );
     }
     answer(rows.share(rows.owner, everyone(KEY)).await);
+    let bundle = VaultEntry {
+        entry: EntryId::mint(1, [2; 10]),
+        name: "Cloud".to_owned(),
+        ..lendable()
+    };
+    let named = bundle.entry.to_string();
+    testing::store(&rows.sanctum, rows.owner, CredentialKind::Bundle, bundle).await;
+    // A bundle goes with no request, so nobody could use a share of it.
+    let bundle = refusal(rows.share(rows.owner, everyone(&named)).await);
+    assert_eq!(bundle.reason.as_str(), "credential_not_shareable");
 }
 
 /// One's own self, someone who never was here and someone who is here no more
@@ -435,42 +445,17 @@ async fn a_list_goes_on_where_its_last_page_ended() {
     assert_eq!(seen, all);
 }
 
-/// A credential that is stored again and may then do more than others were
-/// given is theirs no more, however it is stored afterwards. One bound to the
-/// same or to less still is.
-#[tokio::test]
-async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
-    let put = |revision: u64, kind: &str, paths: &[&str], disclosable: bool| {
-        json!({
-            "entry": KEY, "revision": revision, "name": "OpenAI", "kind": kind,
-            "destination": to(paths), "disclosable": disclosable,
-            "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
-        })
-    };
-    for (kind, paths, disclosable, lent) in [
-        ("api_key", &["/v1"][..], false, true),
-        ("api_key", &["/v1/chat"], false, true),
-        ("bundle", &["/v1"], false, false),
-        ("api_key", &["/v1", "/v2"], false, false),
-        ("api_key", &[], false, false),
-        ("api_key", &["/v1"], true, false),
-        ("signing", &["/v1"], false, false),
-    ] {
-        let rows = Rows::new().await;
-        rows.put(put(1, "api_key", &["/v1"], false)).await;
-        answer(rows.share(rows.owner, everyone(KEY)).await);
-        assert_eq!(rows.offered(rows.other).await.len(), 1);
-        rows.put(put(2, kind, paths, disclosable)).await;
-        let on = format!("{kind} {paths:?} {disclosable}");
-        assert_eq!(
-            rows.offered(rows.other).await.len(),
-            usize::from(lent),
-            "{on}"
-        );
-        rows.put(put(3, "api_key", &["/v1"], false)).await;
-        let still = rows.offered(rows.other).await.len();
-        assert_eq!(still, usize::from(lent && paths == ["/v1"]), "{on}");
+/// A credential of `kind` as its form stores it. A bundle is for code to see,
+/// and neither it nor one that signs is sent anywhere.
+fn entered(kind: &str) -> Value {
+    let mut args = json!({
+        "entry": KEY, "revision": 1, "name": "OpenAI", "kind": kind, "disclosable": kind == "bundle",
+        "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
+    });
+    if !matches!(kind, "bundle" | "signing") {
+        args["destination"] = to(&["/v1"]);
     }
+    args
 }
 
 /// The form stores every kind of credential a person enters, each bound as
@@ -478,16 +463,9 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
 /// is an administrator's to enter, who no gate of a test's has.
 #[tokio::test]
 async fn each_kind_that_is_entered_is_stored_as_what_it_is() {
-    let put = |kind: &str| {
-        json!({
-            "entry": KEY, "revision": 1, "name": "It", "kind": kind,
-            "destination": to(&["/v1"]), "disclosable": false,
-            "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
-        })
-    };
     for kind in ["api_key", "bundle", "registry", "chat", "signing"] {
         let rows = Rows::new().await;
-        rows.put(put(kind)).await;
+        rows.put(entered(kind)).await;
         let asked = rows.teller.asked();
         let [(Job::Seal { binding, .. }, _)] = &asked[..] else {
             panic!("one secret was sealed");
@@ -506,7 +484,7 @@ async fn each_kind_that_is_entered_is_stored_as_what_it_is() {
     let rows = Rows::new().await;
     let gate = rows.sanctum.gate();
     let me = testing::person(rows.owner);
-    let refused = gate.admit::<VaultPut>(&me, raw(put("oauth"))).await;
+    let refused = gate.admit::<VaultPut>(&me, raw(entered("oauth"))).await;
     let refused = refused.map(drop).unwrap_err();
     assert_eq!(refused.stage(), Stage::Shaped);
 }

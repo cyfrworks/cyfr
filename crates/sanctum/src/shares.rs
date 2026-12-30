@@ -388,15 +388,31 @@ pub(crate) fn unseated(
     live.into_iter().try_for_each(|share| end(rows, share))
 }
 
-/// Ends what is shared of a credential that was stored again as `now`, if
-/// others could do more with it than they were given: it goes anywhere it
-/// did not go as it `was`, or it may be lent no more.
+/// Whether others may go on with what they were given of a credential that is
+/// stored again as `now`. They may not where they could do more with it than
+/// that: it goes anywhere it did not go as it `was`, or may be lent no more.
+fn stays_shared(was: &EntryRow, now: &EntryRow) -> bool {
+    may_be_shared(now).is_ok() && now.destination.is_within(&was.destination)
+}
+
+/// Whether anything is shared of a credential that `replaced` would end.
+pub(crate) fn end_with(
+    rows: &Rows<'_, '_>,
+    was: &EntryRow,
+    now: &EntryRow,
+) -> Result<bool, Refusal> {
+    let of = |share: &ShareRow| share.live && share.entry == now.id;
+    Ok(!stays_shared(was, now) && rows.shares_of(now.athanor)?.iter().any(of))
+}
+
+/// Ends what is shared of a credential that was stored again as `now`, unless
+/// it stays shared as it `was`.
 pub(crate) fn replaced(
     rows: &RowsMut<'_, '_>,
     was: &EntryRow,
     now: &EntryRow,
 ) -> Result<(), Refusal> {
-    if may_be_shared(now).is_ok() && now.destination.is_within(&was.destination) {
+    if stays_shared(was, now) {
         return Ok(());
     }
     end_where(rows, now.athanor, |share| share.entry == now.id)

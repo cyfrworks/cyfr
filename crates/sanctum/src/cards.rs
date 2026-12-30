@@ -428,6 +428,14 @@ pub struct Confirmed<'x> {
     pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
 }
 
+impl Confirmed<'_> {
+    /// Whether its person was shown each of `also` as it is here.
+    pub(crate) fn shows(&self, also: &[Also]) -> bool {
+        let mut also = also.iter();
+        also.all(|it| self.details.get(it.name) == Some(&it.value))
+    }
+}
+
 /// Who signed, and the digest of what: never what it said.
 impl fmt::Debug for Confirmed<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -574,7 +582,14 @@ pub(crate) type Called = BTreeMap<&'static str, String>;
 pub(crate) struct Also {
     pub(crate) name: &'static str,
     pub(crate) label: &'static str,
-    pub(crate) value: String,
+    pub(crate) value: Detail,
+}
+
+impl Also {
+    pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        let value = Detail::Text(value.into());
+        Self { name, label, value }
+    }
 }
 
 /// What its person is shown of a call of `decl` before they sign for it: the
@@ -605,7 +620,7 @@ pub(crate) fn preview(
         }
     }
     for Also { name, label, value } in also {
-        details.insert(name.to_owned(), Detail::Text(value));
+        details.insert(name.to_owned(), value);
         labels.push((name.to_owned(), label.to_owned()));
     }
     let resource = decl.resource.as_ref();
@@ -881,15 +896,16 @@ impl Cards {
         );
         let owner = call.enter(tx)?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        let leave = call.goes_with(entry);
         let theirs = match call.actor() {
             Actor::Person(_) => call.execution().is_none(),
-            Actor::Turn { .. } => call.goes_with(entry),
+            Actor::Turn { .. } => leave.is_some(),
             Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
         };
         if !theirs {
             return Err(NOT_ITS_PERSON);
         }
-        judge.registry(&self.core, &rows, owner.athanor(), entry)
+        judge.registry(&self.core, &rows, owner.athanor(), (entry, leave))
     }
 
     /// Has what `call`'s person just signed for be given the credentials they
@@ -1087,14 +1103,14 @@ pub(crate) trait Asking: Send + Sync {
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
 
-    /// What a person's own pull or push of a release allows
-    /// (`Cards::registry`).
+    /// What a person's own pull or push of a release allows, and a turn's with
+    /// the revision of the entry it has leave to use (`Cards::registry`).
     fn registry(
         &self,
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        entry: (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal>;
 
     /// Gives what was signed for with `admission`'s call its credentials
@@ -1196,9 +1212,9 @@ impl Asking for Live {
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        (entry, leave): (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry)
+        deck::registry(core, rows, athanor, entry, leave)
     }
 
     fn define<'x>(

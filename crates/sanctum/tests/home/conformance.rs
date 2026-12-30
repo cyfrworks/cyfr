@@ -33,7 +33,8 @@ use sanctum::ops::{
     ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
     SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
+    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
+    VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -372,6 +373,7 @@ fn answered() -> Vec<Bound> {
         VaultAuthorize: VaultHandlers::authorize;
         VaultIntake: VaultHandlers::intake;
         VaultList: VaultHandlers::list;
+        VaultProviders: VaultHandlers::providers;
         VaultPut: VaultHandlers::put / put_repeat;
         VaultRevoke: VaultHandlers::revoke;
         VaultUpdate: VaultHandlers::update;
@@ -433,7 +435,7 @@ fn args(name: &str, of: &Things) -> Value {
         "athanor.erase" => json!({ "account": of.gone }),
         "athanor.get" | "channel.list" | "pairing.waiting" | "session.end" | "session.list"
         | "session.unlock" | "settings.get" | "share.list" | "shared_thread.list"
-        | "system.answers" | "vault.intake" | "vault.list" => json!({}),
+        | "system.answers" | "vault.intake" | "vault.list" | "vault.providers" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
@@ -2834,10 +2836,10 @@ async fn a_session_that_is_over_is_told_so_before_anything_else() {
 
 /// sanctum.md §5: nobody is told why something of another's is not theirs. A
 /// credential that is stored under the id of somebody else's is refused as
-/// anything of theirs is.
+/// anything of theirs is, before anyone is asked to sign for it.
 #[tokio::test]
 async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
-    let (home, signer) = (a_home(), Signer(alice()));
+    let home = a_home();
     let me = home.alice().await;
     let (owner, _) = lodger(&home.sanctum, 1_000, false).await;
     let owner = home.session_of(owner).await;
@@ -2846,11 +2848,10 @@ async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
     let mut came = Vec::new();
     for entry in [theirs.entry, EntryId::mint(9, numbered(9))] {
         let args = a_key("Mine", "api_key", &entry.to_string(), 2);
-        let card = home.signed_for(&signer, &me, "vault.put", &args).await;
-        let call = with(card.unwrap(), args);
-        came.push(why_not(&home.asks(&me, "vault.put", call).await));
+        came.push(why_not(&home.asks(&me, "vault.put", raw(args)).await));
     }
-    assert_eq!(came[0], came[1]);
+    let not_next = at(Class::Stale, "revision_not_next", Stage::Fresh);
+    assert_eq!(came, [Some(not_next.clone()), Some(not_next)]);
 }
 
 /// `replay: keyed`: whoever makes a call again under its key is answered

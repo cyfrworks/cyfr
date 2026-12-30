@@ -15,6 +15,7 @@ use prima::teller::Held;
 use prima::{AthanorId, Class, EntryId, Reason, Refusal};
 
 use crate::Core;
+use crate::deck;
 use crate::grants;
 use crate::live::Live;
 use crate::rows::{AskedGrant, EntryRow, EntryState, Kept};
@@ -78,7 +79,7 @@ pub(crate) fn free(
     name: &str,
 ) -> Result<(), Refusal> {
     let holds = |row: &EntryRow| match row.state {
-        EntryState::Live | EntryState::Suspended => row.id != entry && row.name == name,
+        EntryState::Live | EntryState::Suspended => row.id != entry && row.is_called(name),
         EntryState::Revoked | EntryState::Authorizing => false,
     };
     let taken = rows.entries(athanor)?.iter().any(holds);
@@ -97,7 +98,7 @@ pub(crate) fn make_room(
 ) -> Result<(), Refusal> {
     let over = |row: &EntryRow| {
         let late = row.grant.as_ref().is_none_or(|it| now >= it.expires_at);
-        row.state == EntryState::Authorizing && row.id != entry && (row.name == name || late)
+        row.state == EntryState::Authorizing && row.id != entry && (row.is_called(name) || late)
     };
     let all = rows.entries(athanor)?.into_iter();
     all.filter(over)
@@ -182,7 +183,8 @@ impl Vault {
     }
 
     /// Ends the entry for good, with its shares, every standing answer that
-    /// names it and all that was sealed of it: nothing the home keeps opens
+    /// names it, every card that waits for leave to use it, a borrower's too,
+    /// and all that was sealed of it: nothing the home keeps opens
     /// it again. One that ended already stays so.
     pub fn revoke<'x>(
         &self,
@@ -287,6 +289,7 @@ impl Keeping for Live {
         rows.drop_envelopes(entry)?;
         self.end_of(rows, athanor, entry)?;
         rows.drop_answers_by_entry(entry)?;
+        deck::withdraw_of(rows, entry)?;
         rows.signal(VAULT);
         Ok(())
     }

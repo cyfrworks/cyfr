@@ -330,15 +330,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "vault.intake":
         return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
       case "vault.put": {
-        const waits = fresh(frame, "Store this credential", "It is sent only to the addresses below, and nobody can read it back.", [
+        const waits = fresh(frame, "Store this credential", "Below is where CYFR sends it, and who can read it.", [
           fact("Name", args.name),
           fact("Kind", args.kind),
-          fact("Where it may be sent", args.destination.hosts.join(", ")),
+          ...(args.destination ? [fact("Where it may be sent", args.destination.hosts.join(", "))] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
-        const { entry, revision, kind, destination, disclosable, sealed } = args;
-        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable };
+        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, disclosable, client, sealed } = args;
+        const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
+        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable, ...oauth };
         try {
           const plain = await open(
             teller,
@@ -351,11 +352,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } catch {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, kind, name: args.name, revision, state: "live" });
+        const { provider } = args;
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
+      case "vault.providers":
+        return { ok: { providers: { providers: [], more: false } } };
       case "vault.list":
-        return { ok: { entries: { entries: [...entries.values()], more: false } } };
+        if (args.entry) {
+          const held = entries.get(args.entry);
+          const { hosts: _, ...entry } = held ?? {};
+          return held ? { ok: { entry: { entry } } } : { refusal: refusal("not_found", "credential_not_found", "There is no such credential in your vault.", "handler") };
+        }
+        return { ok: { entries: { entries: [...entries.values()].map(({ destination: _, client: __, ...listed }) => listed), more: false } } };
       case "channel.pair": {
         // Only a stored chat credential is a bot.
         if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };

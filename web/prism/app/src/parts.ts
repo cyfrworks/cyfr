@@ -226,16 +226,14 @@ export class Missing extends Refused {
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
 export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
-  button(
-    label,
-    async () => {
-      const filled = await page.does(() => kernel.form(act));
-      if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
-      if (filled?.state === "done") await then.again();
-    },
-    { class: "primary" },
-  );
+  button(label, () => fills(page, () => kernel.form(act), () => then.again()), { class: "primary" });
 
+/** Has the kernel's own form that `opens` filled in, says where it waits for a signature, and goes on with `then` once it is done. */
+export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>, then: () => unknown): Promise<void> {
+  const filled = await page.does(opens);
+  if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
+  if (filled?.state === "done") await then();
+}
 
 /** One thing in a list: what it is, how it stands, and what can be done with it. */
 export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
@@ -279,8 +277,8 @@ export function bytes(count: number): string {
   return `${at === 0 ? count : (count / 1000 ** at).toFixed(1)} ${units[at]}`;
 }
 
-/** The parts of a list a person typed: by commas, spaces or lines. */
-export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter(Boolean);
+/** The parts of a list a person typed: by commas, spaces or lines. One that was in it before (`held`) is one still, though it has a comma in it. */
+export const several = (typed: string, held: readonly string[] = []): string[] => typed.split(/\s+/).flatMap((part) => [part, part.replace(/,$/, "")].find((whole) => held.includes(whole)) ?? part.split(",")).filter(Boolean);
 
 function control({ kind = "text", value, options = [], like }: Field): { element: HTMLElement; read(): Value; clear(): void } {
   const first = value === undefined ? "" : String(value);
