@@ -11,11 +11,10 @@ import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Asks, drawn } from "./markdown.ts";
 import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
+import { SHOWN } from "./there.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
-/** The most of a file that is shown. One that is longer is downloaded. */
-const SHOWN = 2_000_000;
 /** The most of a file one call writes: its base64 is a third longer, and a call holds no more. */
 const PIECE = 180_000;
 
@@ -90,8 +89,8 @@ function folder(ground: Ground, at: string): View {
         el(
           "div",
           { class: "part-actions" },
-          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md" }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file"),
-          page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename"),
+          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file", undefined, { of: ({ path }) => `${at}${path ?? ""}` }),
+          page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),
         ),
       ),
       offers(ground, page, at),

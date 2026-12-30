@@ -74,6 +74,9 @@ export type Operation = Exclude<keyof Operations, "canvas.asset">;
 export type Args<Name extends Operation> = Operations[Name]["args"];
 export type Answer<Name extends Operation> = Operations[Name]["answer"];
 
+/** What an operation did for a person: `changed` says that it did nothing, and only a turn is `asked`. */
+export type Done<Name extends Operation> = Exclude<Answer<Name>, { asked: unknown } | { changed: unknown }>;
+
 /** What an operation is called on a screen: its name, what it comes to, and each of its arguments. */
 export interface Words {
   title: string;
