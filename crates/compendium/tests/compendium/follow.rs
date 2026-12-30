@@ -875,17 +875,26 @@ const fn table(name: &'static str, scope: TableScope) -> Table {
 }
 
 /// Compendium's domain as the first migration leaves a home, with `more`
-/// statements beside those of what is there no longer.
+/// statements beside those of what is there no longer. Without any, it has
+/// none of the tables that a later migration makes.
 fn first(more: &[arca::Statement]) -> DomainSpec {
     let now = compendium::DOMAIN;
+    let is_there = |table: &&Table| !more.is_empty() || table.name != LATER_TABLE.0;
+    let tables: Vec<Table> = now.tables.iter().filter(is_there).cloned().collect();
     DomainSpec {
         migrations: First::MIGRATIONS,
-        tables: [now.tables, First::TABLES].concat().leak(),
+        tables: [tables.as_slice(), First::TABLES].concat().leak(),
         blobs: [now.blobs, First::BLOBS].concat().leak(),
         statements: [more, First::ALL].concat().leak(),
         ..now
     }
 }
+
+/// The table that a later migration makes, and what is in it.
+const LATER_TABLE: (&str, &str) = (
+    "compendium_source_revisions",
+    "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id)",
+);
 
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
@@ -913,7 +922,7 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     };
     let shipped = ships(&["r:local.a:1.0.0", "t:local.c:1.0.0"]);
     // Its rows are written by the statements there are now, for which it has
-    // the later columns until it is closed.
+    // the later columns and the later table until it is closed.
     let now = compendium::DOMAIN.statements;
     place.opens_with(first(&[]), &[]).closes().await;
     for (table, column) in LATER {
@@ -922,6 +931,11 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
             &format!("ALTER TABLE {table} ADD COLUMN {column}"),
         );
     }
+    let (table, columns) = LATER_TABLE;
+    by_hand(
+        &place.0,
+        &format!("CREATE TABLE {table} ({columns}) STRICT"),
+    );
     let open = place.opens_with(first(now), &shipped);
     let alice = open.alice().await;
     assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
@@ -973,6 +987,7 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
             &format!("ALTER TABLE {table} DROP COLUMN {named}"),
         );
     }
+    by_hand(&place.0, &format!("DROP TABLE {}", LATER_TABLE.0));
 
     let (open, _) = place.followed(&shipped).await;
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
