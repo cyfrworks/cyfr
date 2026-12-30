@@ -9,6 +9,7 @@ use std::net::IpAddr;
 use arca::AthanorRead;
 use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
+use prima::placement::Placement;
 use prima::task::BoxFuture;
 use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::cards::{Defining, Definition};
@@ -17,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
-use crate::{EgressPolicy, Programs};
+use crate::{EgressPolicy, Programs, toolservers};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -251,7 +252,7 @@ impl ToolProxy for ToolTable {
         server: &str,
         tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
-        crate::toolservers::declared(rows, server, tool)
+        toolservers::declared(rows, server, tool)
     }
 }
 
@@ -267,8 +268,10 @@ impl Definitions for DefinitionTable {
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        fits: &dyn Fn(EntryId, &str, &Placement) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
-        let shown = match crate::toolservers::shows(&self.egress, rows, operation, args, lost)? {
+        let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
+        let shown = match shown {
             None => Programs::shows(rows, operation, args, lost)?,
             of_a_server => of_a_server,
         };

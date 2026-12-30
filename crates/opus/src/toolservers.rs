@@ -31,7 +31,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
-use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::placement::Placement;
 use prima::task::{Canceller, Token};
@@ -41,7 +40,6 @@ use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
 use crate::card::{Listed, Stands, said, text};
-use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
 use crate::mcp::Unanswered;
@@ -75,11 +73,6 @@ const HEADER_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_header_invalid"),
     "The credential cannot be sent in that header, or as that is written.",
-);
-const CREDENTIAL_ELSEWHERE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("server_credential_elsewhere"),
-    "No credential of your vault that you can use is that one and may be sent to this address.",
 );
 const NAME_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
@@ -319,13 +312,15 @@ pub(crate) fn declared(
 /// whether the server is not given its credential any more: one that its person
 /// took back is given again by a change that names it. It is the server they
 /// looked at, and `update` changes no other. One at an address that `egress`
-/// lets nothing go to is refused, and nobody is asked to sign for it.
+/// lets nothing go to is refused, and one with a credential that does not
+/// `fits` it, and nobody is asked to sign for either.
 pub(crate) fn shows(
     egress: &EgressPolicy,
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
     lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
+    fits: &dyn Fn(EntryId, &str, &Placement) -> Result<(), Refusal>,
 ) -> Result<Option<Defining>, Refusal> {
     let named = Listed {
         name: "tools",
@@ -347,7 +342,13 @@ pub(crate) fn shows(
     };
     let goes = |at: &At| match at {
         At::Program(_) => Ok(()),
-        At::Url(address) => is_reached(egress, &address.url),
+        At::Url(Address { url, attached }) => {
+            is_reached(egress, url)?;
+            match attached {
+                Some(it) => fits(it.entry, url, &placed(it)?),
+                None => Ok(()),
+            }
+        }
     };
     let every = || text("tools", "Tools", "Every tool it offers");
     if *operation == ToolserverCreate::NAME {
@@ -500,7 +501,6 @@ impl ToolServers<'_> {
             let owner = op.enter(tx)?;
             let signed = op.consume_confirmation(tx)?;
             let servers = opus.tool_servers();
-            servers.is_sent_there(tx, &owner, &definition.at)?;
             let rows = tx.athanor(&owner);
             is_a_program(&rows, &definition.at)?;
             if rows::server(&rows, &definition.name)?.is_some() {
@@ -544,7 +544,6 @@ impl ToolServers<'_> {
             let owner = op.enter(tx)?;
             let signed = op.consume_confirmation(tx)?;
             let servers = opus.tool_servers();
-            servers.is_sent_there(tx, &owner, &definition.at)?;
             let rows = tx.athanor(&owner);
             is_a_program(&rows, &definition.at)?;
             let server = rows::server(&rows, &definition.name)?.ok_or(NO_SERVER)?;
@@ -795,37 +794,6 @@ impl ToolServers<'_> {
             patterns: patterns.cloned(),
             call_key,
         })
-    }
-
-    /// Refuses a server whose credential is not one of `owner`'s own that
-    /// may be used now and be sent there. Which of these it is not is not
-    /// said.
-    fn is_sent_there<'x>(
-        &self,
-        tx: &WriteTx<'x>,
-        owner: &AthanorGrant<'x>,
-        at: &At,
-    ) -> Result<(), Refusal> {
-        let At::Url(address) = at else {
-            return Ok(());
-        };
-        let Some(attached) = &address.attached else {
-            return Ok(());
-        };
-        let url = Url::parse(&address.url).ok_or(CREDENTIAL_ELSEWHERE)?;
-        let kept = self.opus.sanctum.vault().entry(tx, owner, attached.entry)?;
-        let target = Target {
-            scheme: match url.scheme {
-                "https" => Scheme::Https,
-                _ => Scheme::Http,
-            },
-            host: url.name(),
-            port: url.port,
-            method: Method::Post,
-            path: url.path(),
-        };
-        let kept = kept.filter(|it| it.live && it.destination.covers(&target));
-        kept.map(drop).ok_or(CREDENTIAL_ELSEWHERE)
     }
 
     /// Has the server that is as `definition` says from here on be given the

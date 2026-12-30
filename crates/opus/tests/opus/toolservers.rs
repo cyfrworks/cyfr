@@ -42,8 +42,8 @@ use prima::{
 };
 use sanctum::testing::{
     AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Outside,
-    Parts, Rights, Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, people,
-    person, places, revokes, store,
+    Parts, Rights, Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, neighbour,
+    people, person, places, revokes, store,
 };
 use sanctum::{
     Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
@@ -152,16 +152,14 @@ impl Home {
         };
         let (signatures, rights) = (gate.signatures.clone().unwrap(), gate.rights.clone());
         let decisions = gate.decisions.clone();
-        let home = Self {
+        Self {
             signatures,
             rights,
             decisions,
             ..Self::of(None, hosts, egress, FakeCustody::custody, |parts| {
                 gate.sanctum(parts)
             })
-        };
-        home.rights.keep(home.me, entry(1, true, only(HOST, None)));
-        home
+        }
     }
 
     /// One whose Gate decides as a home's does, by its own rows, and its
@@ -620,66 +618,17 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
 #[tokio::test]
 async fn a_server_that_is_not_defined_as_one_may_be_is_not_connected() {
     let home = Home::open();
-    let me = home.me;
-    home.rights.keep(me, entry(2, false, only(HOST, None)));
-    home.rights
-        .keep(me, entry(3, true, only("other.example", None)));
-    home.rights
-        .keep(me, entry(4, true, only(HOST, Some("/v2"))));
-    home.rights
-        .keep(home.other(), entry(5, true, only(HOST, None)));
-    let with = |number: u8| {
-        let entry = EntryId::mint(1, [number; 10]);
-        json!({ "url": { "url": URL, "attached": { "entry": entry, "header": "x-api-key" } } })
-    };
-    let placed = |header: &str, template: &str| {
-        let attached = json!({ "entry": home.key, "header": header, "template": template });
-        json!({ "url": { "url": URL, "attached": attached } })
-    };
     let named = |server: &str| json!({ "server": server, "at": home.at(URL) });
-    let at = |at: Value| json!({ "server": "github", "at": at });
     let offers = |tools: Value| json!({ "server": "github", "at": home.at(URL), "tools": tools });
-    let cases = [
+    for (args, expected) in [
         (named("GitHub"), "server_name_invalid"),
         (named("a:b"), "server_name_invalid"),
         (offers(json!(["*.list"])), "server_tools_invalid"),
-        // A credential that ended, is for elsewhere or is somebody else's is
-        // told apart from none by nobody.
-        (at(with(2)), "server_credential_elsewhere"),
-        (at(with(3)), "server_credential_elsewhere"),
-        (at(with(4)), "server_credential_elsewhere"),
-        (at(with(5)), "server_credential_elsewhere"),
-        (at(with(9)), "server_credential_elsewhere"),
-        (at(placed("mcp-session-id", "{}")), "server_header_invalid"),
-        (at(placed("Content-Type", "{}")), "server_header_invalid"),
-        (at(placed("host", "{}")), "server_header_invalid"),
-        (at(placed("a b", "{}")), "server_header_invalid"),
-        (
-            at(placed("authorization", "Bearer")),
-            "server_header_invalid",
-        ),
-        (
-            at(placed("authorization", "{} {}")),
-            "server_header_invalid",
-        ),
-        (
-            at(placed("authorization", "a\r\nb: {}")),
-            "server_header_invalid",
-        ),
-    ];
-    for (args, expected) in cases {
-        // A card shows no line broken in two, so that one is never signed.
-        let refused = if args.to_string().contains("\\r") {
-            let who = person(me);
-            let refused = home.create(&who, raw(None, &args)).await;
-            assert_eq!(reason(refused), "confirmation_not_shown");
-            continue;
-        } else {
-            home.connects(args.clone()).await
-        };
+    ] {
+        let refused = home.connects(args.clone()).await;
         assert_eq!(reason(refused), expected, "{args}");
     }
-    let listed = home.list(me, json!({})).await.unwrap();
+    let listed = home.list(home.me, json!({})).await.unwrap();
     assert_eq!(listed, json!({ "servers": { "servers": [] } }));
     assert!(home.hosts.looked_up().is_empty() && home.sent().is_empty());
 }
@@ -717,6 +666,68 @@ async fn a_server_at_an_address_nothing_goes_to_is_refused_before_anybody_signs(
         assert_eq!(reason(refused), expected, "{url}");
     }
     assert_eq!(home.hosts.looked_up(), looked_up);
+}
+
+/// A credential that a server cannot be given is said to be as it is named,
+/// connected or changed, and nobody signs for it first. One that ended, is
+/// for elsewhere, is of another kind or is somebody else's is told apart from
+/// none by nobody. A header that carries none is refused with them.
+#[tokio::test]
+async fn a_server_with_a_credential_that_does_not_fit_is_refused_before_anybody_signs() {
+    let (home, browser) = Home::live().await;
+    home.connects_as(&browser, "github").await;
+    let other = neighbour(&home.sanctum, 1).await;
+    let elsewhere = VaultEntry {
+        placement: Some(Placement::declared("x-api-key: {}")),
+        ..entry(7, true, only(HOST, None))
+    };
+    let key = CredentialKind::ApiKey;
+    for (whose, kind, kept) in [
+        (home.me, key, entry(2, false, only(HOST, None))),
+        (home.me, key, entry(3, true, only("other.example", None))),
+        (home.me, key, entry(4, true, only(HOST, Some("/v2")))),
+        (other, key, entry(5, true, only(HOST, None))),
+        (
+            home.me,
+            CredentialKind::Chat,
+            entry(6, true, only(HOST, None)),
+        ),
+        (home.me, key, elsewhere),
+    ] {
+        store(&home.sanctum, whose, kind, kept).await;
+    }
+    let with = |number: u8, header: &str, template: &str| {
+        let entry = EntryId::mint(1, [number; 10]);
+        let attached = json!({ "entry": entry, "header": header, "template": template });
+        json!({ "url": { "url": URL, "attached": attached } })
+    };
+    let reads = |number| with(number, "Authorization", "Bearer {}");
+    // Number 9 is nobody's.
+    let unfit = [2, 3, 4, 5, 6, 9].map(|number| (reads(number), "server_credential_elsewhere"));
+    let elsewhere = [reads(7), with(1, "x-api-key", "{}")];
+    let elsewhere = elsewhere.map(|at| (at, "credential_placed_elsewhere"));
+    let unsent = [
+        ("mcp-session-id", "{}"),
+        ("Content-Type", "{}"),
+        ("host", "{}"),
+        ("a b", "{}"),
+        ("authorization", "Bearer"),
+        ("authorization", "{} {}"),
+        ("authorization", "a\r\nb: {}"),
+    ];
+    let unsent = unsent.map(|(header, around)| (with(1, header, around), "server_header_invalid"));
+    for (at, expected) in unfit.into_iter().chain(elsewhere).chain(unsent) {
+        let made = json!({ "server": "mine", "at": at });
+        let refused = home.create(&browser, raw(None, &made)).await;
+        assert_eq!(reason(refused), expected, "{at}");
+        let moved = json!({ "server": "github", "seen": 1, "at": at });
+        let refused = home.update(&browser, raw(None, &moved)).await;
+        assert_eq!(reason(refused), expected, "{at}");
+    }
+    // One that fits is asked about.
+    let made = json!({ "server": "mine", "at": home.at(URL) });
+    let asked = home.create(&browser, raw(None, &made)).await;
+    assert!(asked.unwrap_err().card().is_some());
 }
 
 #[tokio::test]
@@ -884,7 +895,6 @@ type Change<'s> = (Value, Option<Value>, Vec<(&'s str, &'s str)>);
 #[tokio::test]
 async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
     let home = Home::open();
-    home.rights.keep(home.me, entry(2, true, only(HOST, None)));
     let (key, other) = (home.key, EntryId::mint(1, [2; 10]));
     let plain = |url: &str| json!({ "url": { "url": url } });
     let with = |entry: EntryId, template: Option<&str>| {
@@ -1357,16 +1367,6 @@ async fn a_server_at_an_address_nobody_may_reach_is_asked_nothing() {
     assert_eq!(home.sent()[0].1, format!("{}:443", public()));
 }
 
-/// The credential of these tests for a server that is reached without TLS.
-fn in_the_clear() -> VaultEntry {
-    let over_http = Destination {
-        scheme: Scheme::Http,
-        port: 8_080,
-        ..only("tools.lan", None)
-    };
-    entry(1, true, over_http)
-}
-
 #[tokio::test]
 async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
     let private = "10.0.0.7".parse().unwrap();
@@ -1374,7 +1374,6 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
         Hosts::default().at("tools.lan", private),
         listed(&["tools.lan"]),
     );
-    home.rights.keep(home.me, in_the_clear());
     home.has("github", "http://tools.lan:8080/mcp", json!([]))
         .await;
     let (url, address, _) = home.sent().remove(0);
@@ -1405,7 +1404,6 @@ async fn nothing_is_sent_in_the_clear_to_a_public_address() {
             Hosts::default().at("tools.lan", public),
             listed(&["tools.lan"]),
         );
-        home.rights.keep(home.me, in_the_clear());
         for (server, at) in [
             ("signed", home.at(PLAIN)),
             ("open", json!({ "url": { "url": PLAIN } })),
@@ -1425,7 +1423,6 @@ async fn nothing_is_sent_in_the_clear_to_a_public_address() {
     // Of several it goes to the private one, whichever is found first.
     let both = Hosts::default().at("tools.lan", public());
     let home = Home::on(both.at("tools.lan", private), listed(&["tools.lan"]));
-    home.rights.keep(home.me, in_the_clear());
     home.has("github", PLAIN, json!([])).await;
     assert_eq!(home.sent().remove(0).1, "10.0.0.7:8080");
 }
@@ -1678,9 +1675,8 @@ async fn only_what_a_server_declares_anew_is_another_tool() {
 #[tokio::test]
 async fn another_person_s_server_of_the_same_name_is_theirs() {
     let home = Home::with(json!([tool("mine")])).await;
-    let (other, theirs) = (home.other(), entry(7, true, only(HOST, None)));
-    home.rights.keep(other, theirs.clone());
-    let attached = json!({ "entry": theirs.entry, "header": "authorization" });
+    let (other, theirs) = (home.other(), EntryId::mint(1, [7; 10]));
+    let attached = json!({ "entry": theirs, "header": "authorization" });
     let at = json!({ "url": { "url": URL, "attached": attached } });
     let who = person(other);
     let signed = home
@@ -1699,7 +1695,7 @@ async fn another_person_s_server_of_the_same_name_is_theirs() {
         .await
         .unwrap();
     let sent = home.attached().pop().unwrap();
-    assert_eq!(sent, (athanor_of(other), theirs.entry));
+    assert_eq!(sent, (athanor_of(other), theirs));
     // One of them goes, and the other's stays.
     home.delete(other, "github").await.unwrap();
     assert!(home.declared(home.me, "github", "mine").await.is_some());
@@ -1853,13 +1849,6 @@ async fn a_server_that_was_changed_while_it_was_asked_is_told_apart() {
         .await
         .unwrap();
     let other = "https://other.example/mcp";
-    home.rights.keep(
-        home.me,
-        VaultEntry {
-            entry: home.key,
-            ..entry(1, true, only("other.example", None))
-        },
-    );
     let round = home.round();
     let changes = async {
         while home.hosts.looked_up().is_empty() {

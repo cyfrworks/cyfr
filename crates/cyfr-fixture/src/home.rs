@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
+use prima::placement::Placement;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Catalog, Class, EntryId, Mark, OpName, Operation, Reason, Refusal};
@@ -74,6 +75,7 @@ impl Definitions for Nobody {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        _fits: &dyn Fn(EntryId, &str, &Placement) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }

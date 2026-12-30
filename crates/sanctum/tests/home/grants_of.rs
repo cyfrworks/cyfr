@@ -140,6 +140,14 @@ fn no_credential() -> Refusal {
     )
 }
 
+fn not_for_server() -> Refusal {
+    Refusal::new(
+        Class::InvalidArgument,
+        Reason::new("server_credential_elsewhere"),
+        "No credential of your vault that you can use is that one and may be sent to this address.",
+    )
+}
+
 fn ended() -> Refusal {
     Refusal::new(
         Class::Unauthenticated,
@@ -891,7 +899,11 @@ async fn a_definition_is_given_only_what_was_signed_for_with_it() {
     }
     for definition in &cases {
         let refused = two.defines(definition).await;
-        assert_eq!(refused, Err(no_credential()), "{definition:?}");
+        let why = match definition {
+            Definition::ToolServer(_) => not_for_server(),
+            Definition::Program(_) => no_credential(),
+        };
+        assert_eq!(refused, Err(why), "{definition:?}");
     }
 
     // Not what was shown.

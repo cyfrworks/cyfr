@@ -118,6 +118,17 @@ impl Asking for Allow {
         Ok(())
     }
 
+    /// Whatever is given fits.
+    fn fits(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _reads: (&str, &Placement),
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     /// Nobody takes anything back here.
     fn lost(
         &self,
@@ -304,6 +315,16 @@ impl Asking for Refuse {
         _admission: &Admission,
         _signed: Confirmed<'x>,
         _definition: &Definition,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn fits(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _reads: (&str, &Placement),
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }

@@ -1620,6 +1620,7 @@ impl Definitions for Nothing {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        _fits: &dyn Fn(EntryId, &str, &Placement) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }

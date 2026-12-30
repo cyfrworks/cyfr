@@ -164,6 +164,11 @@ const PLACED_ELSEWHERE: Refusal = Refusal::new(
     Reason::new("credential_placed_elsewhere"),
     "That credential is sent another way.",
 );
+const NOT_FOR_SERVER: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("server_credential_elsewhere"),
+    "No credential of your vault that you can use is that one and may be sent to this address.",
+);
 const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_credential_gone"),
@@ -1271,8 +1276,14 @@ pub(crate) fn defining<'x>(
     let (own, rows) = (core.enter(tx, basis)?, core.rows(tx));
     let athanor = own.athanor();
     let lost = |definition: &Definition| core.judge.lost(core, &rows, athanor, definition);
+    let fits = |entry, url: &str, placement: &Placement| {
+        core.judge.fits(&rows, athanor, entry, (url, placement))
+    };
     let owned = tx.read_athanor(&own);
-    let Defining { first, given } = core.definitions.shows(&owned, &decl.name, &args, &lost)?;
+    let shown = core
+        .definitions
+        .shows(&owned, &decl.name, &args, &lost, &fits);
+    let Defining { first, given } = shown?;
     let mut credentials = Vec::new();
     for id in given {
         let entry = own_entry(&rows, athanor, id, |_| true)?;
@@ -2973,6 +2984,22 @@ fn own_entry(
     Ok(row.filter(|row| row.athanor == athanor && may(row)))
 }
 
+/// The credential `entry` of `athanor`'s own, if a tool server at `url` that
+/// reads it in `placement` may be given it: it may be used now, and be sent
+/// there. Which of these it is not is not said.
+pub(crate) fn for_a_server(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    (url, placement): (&str, &Placement),
+) -> Result<EntryRow, Refusal> {
+    // What is asked of a server is posted to it.
+    let may = |entry: &EntryRow| attaches(entry, url, Method::Post);
+    let entry = own_entry(rows, athanor, entry, may)?.ok_or(NOT_FOR_SERVER)?;
+    placed(&entry, placement)?;
+    Ok(entry)
+}
+
 /// The line the credential `entry` of a definition is attached under: at the
 /// address `url` it was signed for with, and at no other.
 fn attached_line(entry: EntryId, url: &str) -> String {
@@ -3189,10 +3216,7 @@ pub(crate) fn define(
             if !shown_together(signed, decl, &it.url, &it.entry.to_string()) {
                 return Err(NOT_SIGNED);
             }
-            // What is asked of a server is posted to it.
-            let may = |entry: &EntryRow| attaches(entry, &it.url, Method::Post);
-            let entry = own_entry(&rows, athanor, it.entry, may)?.ok_or(NO_CREDENTIAL)?;
-            placed(&entry, &it.placement)?;
+            let entry = for_a_server(&rows, athanor, it.entry, (&it.url, &it.placement))?;
             let host = grants::target(&it.url, Method::Post).map_or("", |target| target.host);
             given.push(Given {
                 line: attached_line(it.entry, &it.url),
