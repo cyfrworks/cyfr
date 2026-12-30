@@ -52,6 +52,8 @@ pub(crate) trait Columns {
     fn digest(&self, name: &str) -> Result<Digest, StoreError>;
     fn maybe(&self, name: &str) -> Result<Option<String>, StoreError>;
     fn entry(&self, name: &str) -> Result<EntryRef, StoreError>;
+    /// What was made from: `source_scopes`, as every table here calls it.
+    fn drew_on(&self) -> Result<ScopeSet, StoreError>;
 }
 
 impl Columns for Row<'_> {
@@ -74,6 +76,15 @@ impl Columns for Row<'_> {
     fn entry(&self, name: &str) -> Result<EntryRef, StoreError> {
         EntryRef::parse(self.text(name)?).map_err(|_| CORRUPT)
     }
+
+    fn drew_on(&self) -> Result<ScopeSet, StoreError> {
+        serde_json::from_str(self.text("source_scopes")?).map_err(|_| CORRUPT)
+    }
+}
+
+/// `drew_on` as a row keeps it.
+pub(crate) fn source_scopes(drew_on: &ScopeSet) -> Result<String, Refusal> {
+    Ok(serde_json::to_string(drew_on).map_err(|_| CORRUPT)?)
 }
 
 /// How many of something there are.
@@ -95,6 +106,9 @@ pub(crate) struct Held {
     pub(crate) functions: Option<String>,
     pub(crate) scroll: Option<Vec<ScrollFile>>,
     pub(crate) provenance: Provenance,
+    /// What it was made from beside what its athanor has: every scope that a
+    /// turn which wrote it had read.
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Held {
@@ -140,6 +154,7 @@ impl Record for Held {
                 None => None,
             },
             provenance: provenance(row)?,
+            drew_on: row.drew_on()?,
         })
     }
 }
@@ -160,6 +175,8 @@ pub(crate) struct Listed {
     pub(crate) manifest: Digest,
     pub(crate) origin: Origin,
     pub(crate) stored_at: u64,
+    /// As the version it is of (`Held`).
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Record for Listed {
@@ -169,6 +186,7 @@ impl Record for Listed {
             manifest: row.digest("manifest_digest")?,
             origin: provenance(row)?.origin(),
             stored_at: row.count("stored_at")?,
+            drew_on: row.drew_on()?,
         })
     }
 }
@@ -187,6 +205,8 @@ pub(crate) struct Found {
     pub(crate) origin: Origin,
     pub(crate) description: String,
     pub(crate) active: Option<(String, Follows)>,
+    /// As the version that says what it is (`Held`).
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Record for Found {
@@ -205,6 +225,7 @@ impl Record for Found {
             origin: Origin::of(row.text("origin")?).ok_or(CORRUPT)?,
             description: manifest.map_err(|_| CORRUPT)?.description,
             active,
+            drew_on: row.drew_on()?,
         })
     }
 }
@@ -349,13 +370,14 @@ pub(crate) fn holder(entry: &EntryRef) -> HolderId {
     HolderId(format!("version:{entry}"))
 }
 
-/// Stores `version`, whose artifact is `staged`, unless it is stored
-/// already.
+/// Stores `version`, whose artifact is `staged` and which was made from what
+/// `drew_on` names, unless it is stored already.
 pub(crate) fn store(
     rows: &impl ScopedTx,
     version: &Version,
     (staged, charge): (StagedBlob, Charge),
     provenance: &Provenance,
+    drew_on: &ScopeSet,
 ) -> Result<(), Refusal> {
     if holds(rows, version)? {
         return Ok(());
@@ -390,6 +412,7 @@ pub(crate) fn store(
     );
     let wit_digest = version.wit_digest.map(|it| it.to_string());
     let scroll = version.scroll.as_deref().map(scroll::text).transpose()?;
+    let sources = source_scopes(drew_on)?;
     rows.run(
         ADD_VERSION,
         [
@@ -408,6 +431,7 @@ pub(crate) fn store(
             ("functions", text_or_null(functions.as_deref())),
             ("scroll_files", text_or_null(scroll.as_deref())),
             ("provenance", Value::Text(&from)),
+            ("source_scopes", Value::Text(&sources)),
             ("stored_at", Value::Integer(number(rows.now().0)?)),
         ],
     )?;
@@ -443,8 +467,7 @@ impl Changes {
         let Some(text) = row.maybe("changes")? else {
             return Ok(None);
         };
-        let sources = serde_json::from_str(row.text("source_scopes")?);
-        let sources = sources.map_err(|_| CORRUPT)?;
+        let sources = row.drew_on()?;
         Ok(Some(Self { text, sources }))
     }
 }
@@ -548,7 +571,7 @@ pub(crate) fn change(
         return Ok(());
     };
     if stood != Some(next) {
-        let sources = serde_json::to_string(&next.sources).map_err(|_| CORRUPT)?;
+        let sources = source_scopes(&next.sources)?;
         let row = [
             at,
             ("changes", Value::Text(&next.text)),

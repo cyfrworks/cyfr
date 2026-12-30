@@ -1022,13 +1022,15 @@ impl Turns<'_, '_, '_> {
     /// program called by this one's name: it can be asked for none of them by
     /// that from here on. One that is not fresh knows what it was
     /// told in each turn that was in it, also where no message says so. Before
-    /// the turn hears a word of it, the turn has read all that those had.
+    /// the turn hears a word of it, the turn has read all that those had, and
+    /// what the program was `given` was written from.
     pub(crate) fn note_session(
         &self,
         of: &Open,
         session: &str,
         posts: Vec<String>,
         fresh: bool,
+        given: &ScopeSet,
     ) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
         let had = self.session_of(&turn)?;
@@ -1055,6 +1057,7 @@ impl Turns<'_, '_, '_> {
         {
             turn.state.read_scopes.absorb(&read);
         }
+        turn.state.read_scopes.absorb(given);
         turn.brain_session = Some(session.to_owned());
         turn.brain_began = Some(began);
         turn.posts = posts;

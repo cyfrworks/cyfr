@@ -9,11 +9,11 @@ use arca::ScopedRead;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, ScopeSet, b64};
+use prima::{Class, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
 
 use crate::activation::Follows;
-use crate::asking::Acted;
+use crate::asking::{Acted, has_read};
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::entries;
 use crate::ops::{
@@ -140,13 +140,12 @@ impl From<BuildView> for build::Build {
 }
 
 /// What `entry.inspect` describes, as far as rows say, and the source whose
-/// files are still to be listed, and what was read in what it says of the
-/// changed defaults.
+/// files are still to be listed.
 fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
-) -> Result<(EntryInspectAnswer, Option<sources::Tree>, ScopeSet), Refusal> {
+) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
     let held = match core.held(rows, asked) {
@@ -193,8 +192,7 @@ fn described(
             })
             .collect(),
     };
-    let sources = changes.map(|it| it.sources).unwrap_or_default();
-    Ok((answer, source, sources))
+    Ok((answer, source))
 }
 
 async fn inspect(
@@ -209,22 +207,24 @@ async fn inspect(
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
             let row = row.filter(|row| row.view.entry.unversioned() == asked.unversioned());
-            return Ok(Read::Log(build, row.ok_or(NO_BUILD)?.log));
+            let row = row.ok_or(NO_BUILD)?;
+            has_read(&call, &row.drew_on);
+            return Ok(Read::Log(build, row.log));
         }
         if let Some(path) = &call.args().file {
             let tree = sources::needed(&rows, asked)?;
+            has_read(&call, &tree.drew_on);
             return Ok(Read::File(path.clone(), tree));
         }
         if call.args().functions == Some(true) {
             let held = of.held(&rows, asked)?;
+            has_read(&call, &held.drew_on);
             let functions = held.functions.ok_or(NO_FUNCTIONS)?;
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
-        let (answer, source, written_from) = described(&of, &rows, asked)?;
-        for scope in written_from.iter() {
-            call.drew_on(*scope);
-        }
+        has_read(&call, &entries::drew_on(&rows, asked)?);
+        let (answer, source) = described(&of, &rows, asked)?;
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {
@@ -304,6 +304,7 @@ impl EntryHandlers for Compendium {
             });
             let found = entries::search(&rows, args.text.as_deref(), kind, args.after.as_ref());
             let (found, more) = found?;
+            found.iter().for_each(|it| has_read(&call, &it.drew_on));
             let found = found.into_iter().map(|it| {
                 let (active, follows) = it.active.unzip();
                 entry::Found {
@@ -453,7 +454,9 @@ impl BuildHandlers for Compendium {
             let (named, core) = (entry.clone(), self.core.clone());
             let tree = core.store().read(move |tx| {
                 let rows = tx.athanor(&call.enter(tx)?);
-                sources::needed(&rows, &named)
+                let tree = sources::needed(&rows, &named)?;
+                has_read(&call, &tree.drew_on);
+                Ok::<_, Refusal>(tree)
             });
             let tree = tree.await?;
             match self.builds().validate(&entry, &tree.files).await {

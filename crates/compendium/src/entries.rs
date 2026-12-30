@@ -18,7 +18,7 @@ use sanctum::cards::Fact;
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
-use crate::asking::{Acted, about};
+use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
 use crate::defaults::{Elsewhere, Moved, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
@@ -190,7 +190,19 @@ impl Entries {
             held.manifest.follows(&active, &changes.text)?;
         }
         let (changes, sources) = changes.map(|it| (it.text, it.sources)).unzip();
-        Self::given(rows, held, changes, sources.unwrap_or_default())
+        let mut sources = sources.unwrap_or_default();
+        sources.absorb(&held.drew_on);
+        Self::given(rows, held, changes, sources)
+    }
+
+    /// What all there is of `entry` in `rows` was made from, for whoever is
+    /// about to be told anything of it.
+    pub fn drew_on(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<ScopeSet, Refusal> {
+        #[cfg(feature = "testkit")]
+        if self.core.listed.is_some() {
+            return Ok(ScopeSet::new());
+        }
+        drew_on(rows, entry)
     }
 
     /// The reagent as a run began with it, whatever its person changed since.
@@ -268,6 +280,7 @@ impl Entries {
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let entry = &op.args().entry;
+            has_read(&op, &drew_on(&rows, entry)?);
             let held = core.held(&rows, entry)?;
             let before = rows::activated(&rows, entry)?;
             let last = rows::last(&rows, entry, before.as_ref())?;
@@ -374,6 +387,7 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ONE_VERSION);
             }
+            has_read(&op, &drew_on(&rows, &entry)?);
             let cards = core.sanctum.cards();
             if let Some(before) = Whole::of(&rows, &entry)?.active {
                 let asks = deactivating(&entry, &before)?;
@@ -397,6 +411,7 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ALL);
             }
+            has_read(&op, &drew_on(&rows, &entry)?);
             let whole = Whole::of(&rows, &entry)?;
             builds::none_runs(tx, &rows, &entry)?;
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, whole.about(&entry)?)? {
@@ -443,6 +458,7 @@ impl Entries {
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let held = core.held(&rows, &from)?;
+                has_read(&op, &held.drew_on);
                 let blob = held.blob(&rows);
                 Ok::<_, Refusal>((held, blob))
             }
@@ -479,6 +495,8 @@ impl Entries {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
+                // It may be told that the name is taken.
+                has_read(&op, &drew_on(&rows, &fork.version.manifest.entry)?);
                 Ok(fork.stands(&rows)?.is_none().then_some(asks))
             }
         });
@@ -500,9 +518,14 @@ impl Entries {
                 return Ok(Acted::Asked(card));
             }
             let entry = fork.version.manifest.entry.clone();
-            rows::store(&rows, &fork.version, artifact, &fork.provenance())?;
-            let from = Some(&fork.from);
-            let source = tree.map(|tree| sources::add(&rows, &entry.unversioned(), tree, from));
+            // What it says it says of what it was made from, under a name that
+            // was chosen from whatever a turn has read.
+            let mut drew_on = op.read_scopes(tx)?;
+            drew_on.absorb(&fork.drew_on);
+            let provenance = fork.provenance();
+            rows::store(&rows, &fork.version, artifact, &provenance, &drew_on)?;
+            let (name, from) = (entry.unversioned(), Some(&fork.from));
+            let source = tree.map(|tree| sources::add(&rows, &name, tree, from, &drew_on));
             Ok(Acted::Done(Forked {
                 source: source.transpose()?,
                 entry,
@@ -551,6 +574,26 @@ pub struct Forked {
     pub entry: EntryRef,
     /// The revision of the source it is changed by, where it has one.
     pub source: Option<Revision>,
+}
+
+/// What all there is of `entry` was made from: every version of it, its source,
+/// its last build and what was changed of its defaults.
+pub(crate) fn drew_on(rows: &impl ScopedRead, entry: &EntryRef) -> Result<ScopeSet, Refusal> {
+    let mut all = ScopeSet::new();
+    for version in rows::versions(rows, entry)? {
+        all.absorb(&version.drew_on);
+    }
+    if let Some(source) = sources::find(rows, entry)? {
+        all.absorb(&source.drew_on);
+    }
+    if let Some(build) = builds::last(rows, entry)? {
+        all.absorb(&build.drew_on);
+    }
+    let active = rows::activated(rows, entry)?;
+    if let Some(changes) = rows::last(rows, entry, active.as_ref())?.changes {
+        all.absorb(&changes.sources);
+    }
+    Ok(all)
 }
 
 /// What a person changed, held to the version's defaults. Nothing changed is
@@ -752,6 +795,8 @@ struct Fork {
     from: EntryRef,
     /// Of that one's manifest.
     manifest: Digest,
+    /// What that one was made from.
+    drew_on: ScopeSet,
 }
 
 impl Fork {
@@ -761,6 +806,7 @@ impl Fork {
             version: forked(held, into, artifact)?,
             from: held.manifest.entry.clone(),
             manifest: held.manifest.digest,
+            drew_on: held.drew_on.clone(),
         })
     }
 

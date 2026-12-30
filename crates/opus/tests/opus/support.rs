@@ -444,6 +444,19 @@ impl Home {
         function: &str,
         input: serde_json::Value,
     ) -> Result<RunId, sanctum::GateRejection> {
+        let called = (entry, function, input);
+        let answered = self.answers_start(caller, key, called).await?;
+        let RunStartAnswer::Started { run } = serde_json::from_str(answered.get()).unwrap();
+        Ok(run)
+    }
+
+    /// What `caller` is answered `run.start` by the Gate.
+    pub async fn answers_start(
+        &self,
+        caller: &Caller,
+        key: Option<&str>,
+        (entry, function, input): (&str, &str, serde_json::Value),
+    ) -> Outcome {
         let args = json!({ "entry": entry, "function": function, "input": input });
         let call = RawCall {
             idem: key.map(str::to_owned),
@@ -456,8 +469,7 @@ impl Home {
             |call| Box::pin(async move { RunHandlers::start(&*first, call).await }),
             |call| Box::pin(async move { RunHandlers::start_repeat(&*again, call).await }),
         );
-        let RunStartAnswer::Started { run } = serde_json::from_str(answered.await?.get()).unwrap();
-        Ok(run)
+        answered.await
     }
 
     /// The run as its person sees it.
@@ -557,10 +569,18 @@ impl Home {
         filled.await.unwrap();
     }
 
-    /// `r:local.<name>:1.0.0` is removed, and another is made by its name.
-    pub async fn makes_anew(&self, name: &str, declares: serde_json::Value, bytes: &[u8]) {
+    /// `r:local.<name>:1.0.0` is removed, and another is made by its name, from
+    /// what `sources` name.
+    pub async fn makes_anew(
+        &self,
+        name: &str,
+        declares: serde_json::Value,
+        bytes: &[u8],
+        sources: &[ScopeId],
+    ) {
         let made = shipped(name, "1.0.0", declares, bytes);
-        let made = compendium::testkit::made_anew(&self.compendium, self.athanor, made);
+        let sources = sources.iter().copied().collect();
+        let made = compendium::testkit::made_anew(&self.compendium, self.athanor, made, sources);
         made.await.unwrap();
     }
 

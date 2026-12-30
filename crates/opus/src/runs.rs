@@ -662,6 +662,9 @@ impl Opus {
         let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
+            // Whether it is run at all says something of the entry.
+            let entry = opus.compendium.entries().drew_on(&rows, &args.entry)?;
+            entry.iter().for_each(|scope| op.drew_on(*scope));
             opus.begin(
                 &rows,
                 NewRun {

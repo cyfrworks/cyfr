@@ -14,9 +14,9 @@ use arca::AthanorRead;
 use arca::testkit::Clock;
 use compendium::Shipped;
 use compendium::ops::{
-    BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryFork, EntryHandlers,
-    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryHandlers, RegistrySet,
-    SourceHandlers, SourceWrite,
+    BuildCompile, BuildHandlers, BuildValidate, EntryActivate, EntryDeactivate, EntryFork,
+    EntryHandlers, EntryInspect, EntryPublish, EntryPull, EntryRemove, EntrySearch,
+    RegistryHandlers, RegistrySet, SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
@@ -307,6 +307,8 @@ impl Turned {
             "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
             "registry.set" => answer!(RegistrySet, RegistryHandlers::set),
             "source.write" => answer!(SourceWrite, SourceHandlers::write),
+            "build.validate" => answer!(BuildValidate, BuildHandlers::validate),
+            "entry.search" => answer!(EntrySearch, EntryHandlers::search),
             _ => panic!("{named} is called by no test"),
         };
         answered.map_err(|why: GateRejection| why.refusal().clone())
@@ -1317,6 +1319,64 @@ async fn a_changed_default_says_what_it_was_written_from() {
             .await
             .contains(&shared)
     );
+}
+
+/// What a turn writes into an entry it wrote from all it had read. That is said
+/// of the source, of what is built of it and how that went, and of what its
+/// person makes from it by their own hand, to whoever finds any of it.
+#[tokio::test]
+async fn an_entry_says_what_it_was_written_from_whatever_is_made_of_it() {
+    let home = Turned::new().await;
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let [clean, told] = [vec![own], vec![own, shared]].map(ScopeSet::from_iter);
+    let finds = async |of: Value| home.reads("entry.inspect", &of).await;
+    let made = json!({ "entry": "r:local.made" });
+    let file = json!({ "entry": "r:local.made", "file": "cyfr-manifest.json" });
+    for of in [&made, &file] {
+        assert_eq!(finds(of.clone()).await, clean);
+    }
+
+    home.has_read(shared);
+    let writes = json!({
+        "entry": "r:local.made", "at": NOW, "path": "cyfr-manifest.json",
+        "content": { "text": manifest("made", "1.1.0") },
+    });
+    let card = home.asked("source.write", &writes).await;
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("source.write", &writes).await;
+    assert_eq!(finds(file).await, told);
+    assert_eq!(home.reads("build.validate", &made).await, told);
+
+    // From here on its person does everything.
+    let ordered = home.does("build.compile", made.clone()).await;
+    home.home.tasks.settle().await;
+    let log = json!({ "entry": "r:local.made", "log": ordered["build"]["build"] });
+    assert_eq!(finds(log).await, told);
+    let version = "r:local.made:1.1.0";
+    let functions = json!({ "entry": version, "functions": true });
+    assert_eq!(finds(functions).await, told);
+    let forks = json!({ "entry": version, "into": "r:alice.made" });
+    home.does("entry.fork", forks).await;
+    assert_eq!(finds(json!({ "entry": "r:alice.made" })).await, told);
+    for (text, read) in [("alice.made", &told), ("alice.sky", &clean)] {
+        let found = home.reads("entry.search", &json!({ "text": text })).await;
+        assert_eq!(found, *read, "{text}");
+    }
+    let runs = home.home.read(athanor_of(me()), |compendium, rows| {
+        let entry = entry("r:alice.made:1.1.0");
+        Ok(compendium.entries().runnable(rows, &entry)?.sources)
+    });
+    assert_eq!(runs.await.unwrap(), told);
+
+    // The other files of a source stay where they are from, whoever writes one
+    // more, and nothing is left of an entry that was removed.
+    let more = json!({ "entry": "r:local.made", "at": NOW, "path": "a.txt", "content": { "text": "Mine." } });
+    home.does("source.write", more).await;
+    assert_eq!(finds(made.clone()).await, told);
+    home.does("entry.remove", made.clone()).await;
+    home.writes_manifest("made", 0, "1.0.0").await;
+    assert_eq!(finds(made).await, clean);
 }
 
 /// What was allowed for good that would have an entry run again is over once

@@ -193,7 +193,7 @@ async fn a_run_goes_on_with_nothing_made_since_by_the_same_name() {
         let (_, mut below) = above.child(&admitted);
         let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
 
-        home.makes_anew("asks", says, &bytes).await;
+        home.makes_anew("asks", says, &bytes, &[]).await;
         let again = above.call(Callback::AdmitChild, &asks).await;
         assert_eq!(again.refused().0, "unavailable");
         for (runner, call) in [(&mut runner, CALL_ONE), (&mut below, CALL_TWO)] {
@@ -238,6 +238,30 @@ async fn a_run_has_read_what_its_defaults_were_written_from() {
     assert!(has_read(root).await && has_read(child).await);
     let after = home.start(CHILD, "api#go", json!({})).await;
     assert!(!has_read(after).await);
+}
+
+/// Whoever runs an entry that was written from what others said is told that by
+/// what it does, and by whether it is run at all.
+#[tokio::test]
+async fn a_run_has_read_what_its_entry_was_made_from() {
+    let (home, mut worker) = family(vec![]).await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let sources = [ScopeId::Athanor(home.athanor), shared];
+    home.holds_reagent("told", json!({})).await;
+    for (from, is_told) in [(&[][..], false), (&sources, true)] {
+        home.makes_anew("told", json!({}), OTHER_BYTES, from).await;
+        let called = ("r:local.told", "api#go", json!({}));
+        let answered = home
+            .answers_start(&sanctum::testing::person(home.me), None, called)
+            .await;
+        let answered = answered.unwrap();
+        worker.started.recv().await.unwrap();
+        assert_eq!(answered.read.contains(&shared), is_told);
+        let started: serde_json::Value = serde_json::from_str(answered.get()).unwrap();
+        let run = serde_json::from_value(started["started"]["run"].clone()).unwrap();
+        let ran = home.run(run).await.unwrap();
+        assert_eq!(ran.read_scopes.contains(&shared), is_told);
+    }
 }
 
 /// What was changed is of every version. One that does not have it runs as it

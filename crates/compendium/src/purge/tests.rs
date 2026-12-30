@@ -6,7 +6,7 @@
 
 use arca::testkit::{athanor, clock, opening_with_domains};
 use arca::{HolderId, Lane, Opening, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
-use prima::ScopeId;
+use prima::{ScopeId, ScopeSet};
 use sanctum::testing::{NoQuota, athanor_of, people};
 
 use super::*;
@@ -57,6 +57,7 @@ fn builds(rows: &impl ScopedTx, digest: &str, builds: i64) -> Result<(), StoreEr
             ("ordered_by", Value::Text("whoever ordered it")),
             ("call_key", Value::Null),
             ("ordered_at", Value::Integer(n)),
+            ("source_scopes", Value::Text("[]")),
         ];
         rows.run(ADD_BUILD, row)?;
     }
@@ -88,6 +89,7 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_athanor_is_left() {
                 ("files_holder", Value::Text("source")),
                 ("files_bytes", Value::Integer(5)),
                 ("forked_from", Value::Null),
+                ("source_scopes", Value::Text("[]")),
             ];
             rows.run(ADD_SOURCE, row)?;
             rows.publish_blob(staged, HolderId("source".to_owned()), charge)?;
@@ -151,7 +153,13 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
             artifacts.push((of, staged.blob()));
             let stored = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&athanor(tx, of));
-                rows::store(&rows, &version, (staged, charge), &Provenance::Seed {})?;
+                rows::store(
+                    &rows,
+                    &version,
+                    (staged, charge),
+                    &Provenance::Seed {},
+                    &ScopeSet::new(),
+                )?;
                 rows::seeds(&rows, &tx.home(), &version)?;
                 let named = &version.manifest.entry;
                 let entry = named.unversioned().to_string();

@@ -913,10 +913,14 @@ const GONE: (&str, &str) = ("compendium_activations", "changes");
 
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
-const LATER: [(&str, &str); 2] = [
+const LATER: [(&str, &str); 5] = [
     ("compendium_versions", "scroll_files TEXT"),
+    ("compendium_versions", SOURCES),
+    ("compendium_sources", SOURCES),
+    ("compendium_builds", SOURCES),
     ("compendium_entries", "activation_revision INTEGER"),
 ];
+const SOURCES: &str = "source_scopes TEXT NOT NULL DEFAULT '[]'";
 
 /// A home where only the first migration ran keeps a shared thread's page,
 /// with its files, and how somebody's screen is arranged. It opens with their

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::digest::Digest;
-use prima::{CardId, EntryRef, Operation, Refusal};
+use prima::{CardId, EntryRef, Operation, Refusal, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::{Fact, Registry};
@@ -76,6 +76,16 @@ pub(crate) async fn goes_out<O: Operation<Args: Sync>>(
         Leave::Given => None,
         Leave::Asked(card) => Some(card),
     })
+}
+
+/// Tells the Gate what `call` is told from beside the rows it reached. A turn
+/// that writes an entry may write into it whatever it had read, so whoever is
+/// told anything of one, that it is there or how far it has come, has read
+/// that. A refusal tells as much, so this is said before there may be one.
+pub(crate) fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
+    for scope in drew_on.iter() {
+        call.drew_on(*scope);
+    }
 }
 
 #[cfg(test)]
