@@ -373,37 +373,24 @@ async fn what_only_takes_away_has_a_few_places_of_its_own() {
     timeout(WITHIN, gone).await.unwrap().unwrap();
     let calls = |cookie: &str, name: &str, args: &serde_json::Value| {
         let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
-        from(
-            CROWDS,
-            ask.header("origin", ORIGIN).header("cookie", cookie),
-        )
+        ask.header("origin", ORIGIN).header("cookie", cookie)
     };
+    let asks = async |ask: Ask| house.asks(PROXY, from(CROWDS, ask)).await;
     let mut held = Vec::new();
     for _ in 0..TAKES / 2 {
         held.push(house.begins(CROWDS, says().header("cookie", &crowds)).await);
     }
     let until = Instant::now() + WITHIN;
-    while house
-        .asks(PROXY, from(CROWDS, says().header("cookie", &crowds)))
-        .await
-        .status
-        == 200
-    {
+    while asks(says().header("cookie", &crowds)).await.status == 200 {
         assert!(Instant::now() < until, "there is always a place more");
         sleep(Duration::from_millis(2)).await;
     }
     // One of them pauses the chat, and the other has it go on.
     let pauses = json!({ "channel": chat, "paused": true });
     let goes_on = json!({ "channel": chat, "paused": false });
-    let paused = house
-        .asks(PROXY, calls(&crowds, "channel.update", &pauses))
-        .await;
+    let paused = asks(calls(&crowds, "channel.update", &pauses)).await;
     assert_eq!(paused.status, 200, "{paused:?}");
-    is_crowded(
-        &house
-            .asks(PROXY, calls(&crowds, "channel.update", &goes_on))
-            .await,
-    );
+    is_crowded(&asks(calls(&crowds, "channel.update", &goes_on)).await);
 
     // Those that say nothing have the two places there are beside, and no
     // more of the listener than that. They are free again once they were
@@ -425,12 +412,8 @@ async fn what_only_takes_away_has_a_few_places_of_its_own() {
         }
     }
     assert_eq!(refused, TAKES - 2);
-    let answered = house
-        .asks(PROXY, from(CROWDS, says().header("cookie", &other)))
-        .await;
+    let answered = asks(says().header("cookie", &other)).await;
     assert_eq!(answered.status, 200, "{answered:?}");
-    let ended = house
-        .asks(PROXY, calls(&crowds, "session.end", &ends))
-        .await;
+    let ended = asks(calls(&crowds, "session.end", &ends)).await;
     assert_eq!(ended.status, 200, "{ended:?}");
 }
