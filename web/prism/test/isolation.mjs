@@ -290,6 +290,7 @@ async function hostile() {
   assert.deepEqual(sent().slice(before).filter(({ t }) => t === "call" || t === "sub"), [], "none of it reached the home");
   assert.equal(await page.call(KERNEL, (selector) => document.querySelector(selector)?.textContent, CARD), "Send a request?", "the card still waits for its person");
   assert.equal(JSON.stringify(await page.call(APP, () => hostile.heard)).includes("Send a request?"), false, "nor is what it says told to the application");
+  await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Deny");
   assert.equal(await within(waits, "the card's answer"), "deny");
   step(`it calls none of the ${own.length} operations only the kernel may, reads no card, and settles none: the home hears nothing, and the card is answered by its person`);

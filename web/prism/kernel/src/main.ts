@@ -24,7 +24,7 @@ const directory = document.documentElement.getAttribute("data-account-directory"
 
 const guard = new Guard(() => performance.now());
 // The application is the one frame of this page.
-guard.watch(window, () => document.activeElement instanceof HTMLIFrameElement);
+guard.watch(window, () => (!document.hasFocus() ? "away" : document.activeElement instanceof HTMLIFrameElement ? "framed" : "page"));
 
 void boot({
   dial(heard) {

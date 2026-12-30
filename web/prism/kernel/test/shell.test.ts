@@ -7,7 +7,7 @@ import { afterEach, test } from "node:test";
 
 import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
-import { Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/cards.ts";
 import { boot } from "../src/shell.ts";
 import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
 import { curve } from "./teller.ts";
@@ -645,6 +645,7 @@ test("the application hears the refusal when its call's card ends without a sign
   const unavailable = { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" };
   const ways: [string, (at: Awaited<ReturnType<typeof asked>>) => Promise<void> | void][] = [
     ["cancelled here", async ({ kernel }) => {
+      kernel.clock.advance(GUARD_MS);
       kernel.system.querySelectorAll("button")[0]?.click();
       kernel.home.say({ t: "ret", id: (await called(kernel, "system.settle")).id, ok: { settled: {} } });
     }],

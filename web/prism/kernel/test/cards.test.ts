@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, GUARD_MS, Guard, SystemLayer, type Watched, readCard } from "../src/cards.ts";
+import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, wired } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, watchedBy, wired } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
 const CARD = vectors.confirm.card as string;
@@ -73,10 +73,10 @@ function layered() {
   let now = 1000;
   const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url));
   const guard = new Guard(() => now);
-  /** The kernel's window, and whether the focus is in the application's frame. */
+  /** The kernel's window, and where its focus is. */
   const page = document.createElement("window");
-  const focus = { framed: false };
-  guard.watch(page as unknown as Watched, () => focus.framed);
+  const focus = watchedBy(page);
+  guard.watch(focus, () => focus.focus);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
@@ -132,6 +132,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.equal(dialog.getAttribute("class"), "system line secret");
   layer.take({ ...line, revision: 2, line: "http" });
   assert.equal(dialog.getAttribute("class"), "system line");
+  wait(GUARD_MS);
   button("Deny").click();
   await settled("deny", { ...line, revision: 2 });
 
@@ -156,6 +157,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.equal(dialog.getAttribute("class"), "system fresh_confirmation");
   assert.deepEqual(labels(), ["Cancel", "Sign"]);
   assert.equal(document.activeElement, button("Cancel"));
+  wait(GUARD_MS);
   button("Cancel").click();
   await settled("cancel", fresh);
 
@@ -165,6 +167,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.deepEqual(dialog.querySelectorAll("dt, dd").map((made) => made.textContent), ["Credential", "OpenAI", "Chat", "Telegram bot"]);
   assert.deepEqual(labels(), ["Dismiss"]);
   assert.equal(document.activeElement, button("Dismiss"));
+  wait(GUARD_MS);
   button("Dismiss").click();
   await settled("dismiss", checklist);
   assert.equal(dialog.open, false);
@@ -181,7 +184,7 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
   assert.equal(left.length, 1);
 
   // The page is still here: its loading was stopped, or the browser kept it and shows it again.
-  // Signing again waits its guard anew, and cancelling is taken at once.
+  // Signing again waits its guard anew, and so does cancelling.
   button("Sign").click();
   wait(GUARD_MS - 1);
   button("Sign").click();
@@ -190,6 +193,9 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
   button("Sign").click();
   assert.equal(left.length, 2);
   guard.arm();
+  button("Cancel").click();
+  assert.equal(home.sent.some(({ op }) => op === "system.settle"), false);
+  wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
 });
@@ -280,9 +286,14 @@ test("an approving answer takes no click for 400 ms, and a line is settled by th
   assert.deepEqual(states, [[true, 1], [false, 0]]);
 });
 
-test("a safe answer is taken at once, and a refusal is said in the home's own words", async () => {
-  const { layer, dialog, button, home } = layered();
+test("a safe answer waits for its guard as every answer does, and a refusal is said in the home's own words", async () => {
+  const { layer, dialog, button, home, wait } = layered();
   layer.take(line);
+  button("Deny").click();
+  wait(GUARD_MS - 1);
+  button("Deny").click();
+  assert.equal(home.sent.some(({ t }) => t === "call"), false);
+  wait(1);
   button("Deny").click();
   const call = home.sent.at(-1) as Json;
   assert.deepEqual(call.args, { card: line.card, revision: 1, verdict: "deny" });
@@ -557,25 +568,58 @@ test("a card that moved or was out of sight makes its approving answers wait ane
   assert.equal(asked(), 1);
 });
 
-test("an answer is pressed only where its press began on it, and an approving one only by a press that began once it was armed", () => {
+test("an answer is pressed by a pointer that went down on it once it was armed and came up on it, and by no other", () => {
   const { layer, button, home, wait, hand } = layered();
   const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
   layer.take(line);
-  // A button that went down before the card was armed gives nothing when it comes up after.
+  // A button that went down before the card was armed gives nothing when it comes up after, on the safe answer either.
   wait(100);
   hand.down(button("Allow once"));
+  hand.down(button("Deny"), 2);
   wait(GUARD_MS);
   hand.up(button("Allow once"));
+  hand.up(button("Deny"), 2);
   assert.deepEqual(asked(), []);
   // One that went down on another answer and came up here is no click of any browser's, and stands in the way of nothing.
   hand.down(button("Deny"));
-  hand.up(button("Allow once"), false);
+  hand.off(button("Allow once"));
   hand.down(button("Allow once"));
   hand.up(button("Allow once"));
   assert.deepEqual(asked(), ["allow_once"]);
 });
 
-test("a key that is held down answers nothing, and no card after the one it answered", async () => {
+test("each key and each pointer is a press of its own: one that comes up, or is taken away, ends no other", () => {
+  const { layer, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").length;
+  layer.take(line);
+  // Enter is down, and the mouse goes down inside the guard. Enter coming up does not make the mouse's press a new one.
+  hand.enter(button("Deny"));
+  wait(100);
+  hand.down(button("Allow once"));
+  hand.release(button("Deny"), "Enter");
+  wait(GUARD_MS);
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  // Nor does a finger that is taken away, or one that comes up, beside a mouse that went down too soon.
+  layer.take({ ...line, revision: 2 });
+  wait(100);
+  hand.down(button("Allow once"));
+  hand.down(button("Deny"), 7);
+  hand.off(button("Deny"), 7, "pointercancel");
+  hand.down(button("Deny"), 8);
+  hand.off(button("Always allow"), 8);
+  wait(GUARD_MS);
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  // Two fingers that each went down and came up on an answer once it was armed: the first that comes up answers.
+  hand.down(button("Allow once"), 7);
+  hand.down(button("Always allow"), 8);
+  hand.up(button("Always allow"), 8);
+  hand.up(button("Allow once"), 7);
+  assert.deepEqual(home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict), ["allow_always"]);
+});
+
+test("Enter answers as it comes up, where it went down once the card was armed, and a key that is held answers nothing", async () => {
   const { layer, button, home, wait, hand } = layered();
   const asked = () => home.sent.filter(({ t }) => t === "call");
   layer.take(line);
@@ -583,20 +627,39 @@ test("a key that is held down answers nothing, and no card after the one it answ
   // Enter was down before the card came, on what the card covers: it repeats on the safe answer, which has the focus.
   hand.enter(button("Deny"), true);
   hand.enter(button("Deny"), true);
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked(), []);
+  // Pressed inside the guard it answers nothing as it comes up after.
+  hand.enter(button("Deny"));
+  wait(GUARD_MS);
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked(), []);
+  // Pressed once armed, it answers nothing while it is down, nothing once it repeated, and once as it comes up clean.
+  assert.equal(hand.enter(button("Deny")).defaultPrevented, true);
+  assert.deepEqual(asked(), []);
+  hand.enter(button("Deny"), true);
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked(), []);
+  hand.enter(button("Deny"));
   assert.deepEqual(asked(), []);
   hand.release(button("Deny"), "Enter");
-  // Pressed anew it denies, at once.
-  hand.enter(button("Deny"));
   assert.deepEqual(asked().map(({ args }) => [args.card, args.verdict]), [[line.card, "deny"]]);
   home.say({ t: "ret", id: asked()[0]?.id, ok: {} });
   await settle();
-  // Still down, it answers nothing of the card that follows.
-  hand.enter(button("Deny"), true);
-  assert.equal(asked().length, 1);
-  hand.release(button("Deny"), "Enter");
 
-  // Space presses as it is let go, and never once it repeated.
+  // Down on one card and up on the next, it answers neither. Nor does one that something was put over meanwhile.
   wait(GUARD_MS);
+  hand.enter(button("Allow once"));
+  layer.take({ ...ask, revision: 2 });
+  hand.release(button("Allow once"), "Enter");
+  wait(GUARD_MS);
+  hand.enter(button("Allow once"));
+  layer.raise();
+  wait(GUARD_MS);
+  hand.release(button("Allow once"), "Enter");
+  assert.equal(asked().length, 1);
+
+  // Space presses as it comes up, and never once it repeated.
   hand.space(button("Allow once"));
   hand.space(button("Allow once"), true);
   hand.release(button("Allow once"), " ");
@@ -611,13 +674,13 @@ test("a press that something came over, or that the window lost the focus under,
   const asked = () => home.sent.filter(({ t }) => t === "call").length;
   layer.take(line);
   wait(GUARD_MS);
-  hand.down(button("Deny"));
+  hand.down(button("Allow once"));
   guard.arm();
-  hand.up(button("Deny"));
+  wait(GUARD_MS);
+  hand.up(button("Allow once"));
   assert.equal(asked(), 0);
 
   // A window over this one takes the focus and gives it back: a press on its way to that window is none here.
-  wait(GUARD_MS);
   page.dispatch("blur");
   wait(GUARD_MS);
   page.dispatch("focus");
@@ -633,6 +696,30 @@ test("a press that something came over, or that the window lost the focus under,
   assert.equal(asked(), 1);
 });
 
+test("a key or a button whose coming up was never heard stands in nobody's way, and presses nothing if it comes up after all", () => {
+  for (const comesUp of [false, true]) {
+    const { layer, button, home, wait, hand, page } = layered();
+    const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+    layer.take(line);
+    wait(GUARD_MS);
+    // Space and the mouse go down on an answer, and their person turns to another window, where both come up.
+    hand.space(button("Allow once"));
+    hand.down(button("Always allow"));
+    page.dispatch("blur");
+    page.dispatch("focus");
+    wait(GUARD_MS);
+    if (comesUp) {
+      // Held all the while and let go here, they press nothing.
+      hand.release(button("Allow once"), " ");
+      hand.up(button("Always allow"));
+      assert.deepEqual(asked(), []);
+    }
+    // What reads the page to its person clicks the very answer Space went down on, as before.
+    button("Allow once").click();
+    assert.deepEqual(asked(), ["allow_once"]);
+  }
+});
+
 test("the focus going to the application's frame and back is no leaving of the page", () => {
   const { guard, page, focus, hand, wait, document } = layered();
   let pressed = 0;
@@ -640,18 +727,53 @@ test("the focus going to the application's frame and back is no leaving of the p
   guard.arm();
   wait(GUARD_MS);
   // Its person works in the application, and comes back with the press that answers the bar.
-  focus.framed = true;
+  const back = () => {
+    focus.focus = "page";
+    hand.down(control);
+    page.dispatch("focus");
+    return hand.up(control).defaultPrevented;
+  };
+  focus.focus = "framed";
   page.dispatch("blur");
-  focus.framed = false;
-  page.dispatch("focus");
-  hand.down(control);
-  hand.up(control);
+  focus.look();
+  assert.equal(back(), false);
   assert.equal(pressed, 1);
   // The same press from another window is none.
+  focus.focus = "away";
   page.dispatch("blur");
-  page.dispatch("focus");
-  hand.down(control);
-  assert.equal(control.dispatch("click").defaultPrevented, true);
+  assert.equal(back(), true);
+  // Nor is one that comes back to the page from the frame after another window had the focus, which the frame alone heard of.
+  wait(GUARD_MS);
+  focus.focus = "framed";
+  page.dispatch("blur");
+  focus.focus = "away";
+  wait(10 * GUARD_MS);
+  focus.look();
+  focus.focus = "framed";
+  wait(GUARD_MS - 1);
+  assert.equal(back(), true);
+  assert.equal(pressed, 1);
+  // Once it has stood with the focus in the frame for its guard, it is pressed from there as before.
+  focus.focus = "framed";
+  page.dispatch("blur");
+  wait(GUARD_MS);
+  focus.look();
+  assert.equal(back(), false);
+  assert.equal(pressed, 2);
+});
+
+test("a link is followed by the middle button as by the left one: by a press once it is armed, and not before", () => {
+  const { guard, hand, wait, document } = layered();
+  let pressed = 0;
+  const link = guard.on(document.createElement("a") as unknown as HTMLElement, () => void pressed++) as unknown as FakeElement;
+  guard.arm();
+  hand.down(link, 1, 1);
+  wait(GUARD_MS);
+  assert.equal(hand.up(link, 1, 1).defaultPrevented, true);
+  hand.down(link, 1, 1);
+  assert.equal(hand.up(link, 1, 1).defaultPrevented, false);
+  // The right button's click is no press, and nothing of the guard's.
+  assert.equal(link.dispatch("auxclick", { pointerId: 1, button: 2 }).defaultPrevented, false);
   assert.equal(pressed, 1);
 });
 
@@ -671,6 +793,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
   assert.equal(home.sent.length, calls);
 
   // It may still say no. And the tab that asked signs as before.
+  wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
   const asking = confirmations.call("vault.put", { entry: "e" }, "k1");
@@ -683,7 +806,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
 });
 
 test("a card that did not settle, or was cancelled, makes no call", async () => {
-  const { layer, button, home, store, confirmations } = layered();
+  const { layer, button, home, store, confirmations, wait } = layered();
   const [, first] = vectors.calls as [Json, Json];
   const asked = JSON.parse(first.frame);
   const answer = confirmations.call(asked.op, asked.args, asked.idem);
@@ -697,6 +820,7 @@ test("a card that did not settle, or was cancelled, makes no call", async () => 
   assert.notEqual(store.getItem("cyfr.waiting"), "{}");
 
   layer.take(fresh);
+  wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
   assert.equal(store.getItem("cyfr.waiting"), "{}");

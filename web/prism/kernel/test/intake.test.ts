@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
-import { GUARD_MS, Guard, type Watched } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, newEntry, readIntake, sealedPut } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, until, wired } from "./fakes.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, until, watchedBy, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
 
 const HOME = "abcdefghijklmnop";
@@ -272,29 +272,37 @@ function forms_() {
   return { forms, dialog, home, store, submit, button, ops };
 }
 
-test("a form is sent by a press of its key or of Enter in a field, once it has stood for its guard, and by no key held down", (t) => {
+test("a form is sent by a press of its key, or by Enter in a field as it comes up, once it has stood for its guard, and by no key held down", (t) => {
   t.after(() => mock.restoreAll());
   const { forms, dialog, button } = forms_();
   const page = (globalThis.document as unknown as FakeDocument).createElement("window");
-  forms.guard.watch(page as unknown as Watched, () => false);
+  forms.guard.watch(watchedBy(page), () => "page");
   const keys = hand(page);
   void forms.share();
   const [what] = dialog.querySelectorAll("input") as [FakeElement];
+  const send = button("Continue");
+  /** What a browser does with the form's key once its click was heard: it sends the form where nothing prevented that. */
+  let sent = 0;
+  send.addEventListener("click", (event) => void (event.defaultPrevented || sent++));
   // A click that was on its way before the form was there sends nothing.
-  assert.equal(button("Continue").dispatch("click").defaultPrevented, true);
+  send.click();
+  assert.equal(sent, 0);
   const now = performance.now();
   mock.method(performance, "now", () => now + GUARD_MS);
   // Enter that was down before it sends nothing either, however long it is held.
-  page.dispatch("keydown", { target: what, key: "Enter", repeat: true });
-  assert.equal(button("Continue").dispatch("click").defaultPrevented, true);
+  keys.enter(what, true, send);
+  keys.enter(what, true, send);
   keys.release(what, "Enter");
-  page.dispatch("keydown", { target: what, key: "Enter", repeat: false });
-  assert.equal(button("Continue").dispatch("click").defaultPrevented, false);
+  assert.equal(sent, 0);
+  // Enter in a field sends it as it comes up, and not while it is down.
+  keys.enter(what, false, send);
+  assert.equal(sent, 0);
   keys.release(what, "Enter");
-  keys.down(button("Continue"));
-  page.dispatch("pointerup", { target: button("Continue") });
-  assert.equal(button("Continue").dispatch("click").defaultPrevented, false);
-  // Cancel waits for nothing.
+  assert.equal(sent, 1);
+  keys.down(send);
+  keys.up(send);
+  assert.equal(sent, 2);
+  // Cancel needs a press whole, and waits for nothing.
   forms.guard.arm();
   keys.down(button("Cancel"));
   keys.up(button("Cancel"));

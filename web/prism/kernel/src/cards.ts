@@ -54,28 +54,46 @@ export const GUARD_MS = 400;
 /** What a guard watches: the kernel's window, or what stands for one. */
 export interface Watched {
   addEventListener(type: string, heard: (event: Event) => void, capture?: boolean): void;
+  setInterval(run: () => void, ms: number): unknown;
 }
 
-/** A press of a key or a pointer, as it began. */
+/** Where the focus is: in the page, in a frame of the page's own, or with neither. */
+export type Focus = "page" | "framed" | "away";
+/** How often a guard looks where the focus is: often enough that it never runs out while the focus is away. */
+const LOOK_MS = GUARD_MS / 4;
+
+/** One press of one key or one pointer, from its going down to its coming up. */
 interface Press {
   on: EventTarget | null;
-  /** It began on what was armed. */
+  /** It went down on what was armed. */
   armed: boolean;
-  /** No key that repeats began it, and nothing came, went or moved since. */
+  /** No key that repeats made it, and nothing came, went or moved since it went down. */
   fresh: boolean;
-  over: boolean;
+  /** It came up where it went down: the click a browser makes of that is its. */
+  up: boolean;
+  /** Enter went down, or is down still: the click a browser makes of that at once is its. */
+  due: boolean;
+  /** What Enter presses as it comes up. */
+  presses?: HTMLElement;
 }
 
 /**
  * What holds every answer, in a card, a form, the bar and the kernel's own
- * page alike. A control is pressed only by a press that began on it and
- * ended on it, with nothing coming, going or moving between, and what gives
- * anything to anybody only by one that began once it was armed. A key held
- * down presses nothing again.
+ * page alike. A control is pressed by one key or one pointer that went down
+ * on it once it was armed and came up on it, with nothing coming, going or
+ * moving between: each key and each pointer is kept apart from the others,
+ * a key that repeats presses nothing, and Enter presses as it comes up. A
+ * click that no key and no pointer made, as what reads the page to its
+ * person makes one, is a press whole, and waits for the guard alone.
  */
 export class Guard {
   #until = 0;
-  #press: Press | undefined;
+  /** Every key and pointer that is down, or came up and is yet to click, by which it is. */
+  readonly #presses = new Map<string, Press>();
+  /** The pointer that went down last, for a browser whose click does not say which made it. */
+  #pointer = "";
+  /** What Enter presses now, as it comes up: the one click that is taken whole. */
+  #pressing: HTMLElement | undefined;
   /** The focus is in a frame of this page, which is no leaving of it. */
   #framed = false;
   readonly #now: () => number;
@@ -84,11 +102,10 @@ export class Guard {
     this.#now = now;
   }
 
-  /** Something came, went, moved or was come back to: a press on its way is none, and what gives anything to anybody waits anew. */
+  /** Something came, went, moved or was come back to: no press that is on its way counts, and whatever is pressed waits anew. */
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
-    if (this.#press?.over) this.#press = undefined;
-    else if (this.#press) this.#press.fresh = false;
+    for (const press of this.#presses.values()) press.fresh = false;
   }
 
   get holds(): boolean {
@@ -97,30 +114,52 @@ export class Guard {
 
   /**
    * Hears of `page` what its person presses, and what changes beneath them:
-   * its size, whether it is seen, and whether it has the focus. `framed`
-   * says whether the focus is in a frame of the page itself, which a click
-   * back into the page comes from without having left it.
+   * its size, whether it is seen, and whether it has the focus. `focus`
+   * says where that is. In a frame of the page's own it has not left: a
+   * click back into the page comes from there. A frame that has it hears
+   * alone of its going elsewhere, so the guard looks, and for as long as the
+   * focus is away nothing is armed.
    */
-  watch(page: Watched, framed: () => boolean): void {
-    const pressing = (event: Event) => event.type.startsWith("pointer") || ["Enter", " "].includes((event as KeyboardEvent).key);
-    const begins = (event: Event) => {
-      if (!pressing(event) || (event as PointerEvent).button > 0) return;
-      this.#press = { on: event.target, armed: !this.holds, fresh: !(event as KeyboardEvent).repeat, over: false };
+  watch(page: Watched, focus: () => Focus): void {
+    /** Which key or pointer an event is of, of those that press: the left and middle buttons, Enter and Space. */
+    const which = (event: Event): string | undefined => {
+      const { pointerId, button, key } = event as PointerEvent & KeyboardEvent;
+      if (pointerId !== undefined) return button > 1 ? undefined : `pointer ${pointerId}`;
+      return key === "Enter" || key === " " ? key : undefined;
     };
-    const ends = (event: Event) => {
-      if (!pressing(event) || !this.#press) return;
-      // A browser clicks what a pointer or Space is let go on, where it went down there. Enter clicked as it went down, and anything else pressed nothing.
-      const clicks = event.type === "pointerup" || (event as KeyboardEvent).key === " ";
-      if (clicks && event.target === this.#press.on) this.#press.over = true;
-      else this.#press = undefined;
+    const down = (event: Event) => {
+      const id = which(event);
+      if (id === undefined) return;
+      const held = this.#presses.get(id);
+      const { repeat } = event as KeyboardEvent;
+      // A key that repeats is the press it was, or one that began before anything here could be pressed: it presses nothing either way.
+      const press = repeat && held ? held : { on: event.target, armed: !this.holds, fresh: !repeat, up: false, due: false };
+      press.fresh &&= !repeat;
+      press.due = id === "Enter";
+      this.#presses.set(id, press);
+      if (event.type === "pointerdown") this.#pointer = id;
     };
-    for (const begun of ["pointerdown", "keydown"]) page.addEventListener(begun, begins, true);
-    for (const ended of ["pointerup", "pointercancel", "keyup"]) page.addEventListener(ended, ends, true);
+    const up = (event: Event) => {
+      const id = which(event);
+      const press = id === undefined ? undefined : this.#presses.get(id);
+      if (id === undefined || !press) return;
+      const here = event.type !== "pointercancel" && event.target === press.on;
+      // A pointer or Space that comes up where it went down is clicked by its browser next. Anything else is over.
+      if (here && id !== "Enter") return void (press.up = true);
+      this.#presses.delete(id);
+      if (!here || !press.presses || !press.fresh) return;
+      this.#pressing = press.presses;
+      press.presses.click();
+      this.#pressing = undefined;
+    };
+    for (const begun of ["pointerdown", "keydown"]) page.addEventListener(begun, down, true);
+    for (const ended of ["pointerup", "pointercancel", "keyup"]) page.addEventListener(ended, up, true);
     for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
     page.addEventListener("blur", () => {
-      this.#framed = framed();
+      this.#framed = focus() === "framed";
       if (!this.#framed) this.arm();
     });
+    page.setInterval(() => void (focus() === "away" && this.arm()), LOOK_MS);
     page.addEventListener("focus", () => {
       if (!this.#framed) this.arm();
       this.#framed = false;
@@ -129,28 +168,56 @@ export class Guard {
 
   /**
    * Has `control` do `pressed` when it is pressed, and nothing when it is
-   * clicked any other way. A `safe` one gives nothing to anybody, and waits
-   * for nothing. A press may begin anywhere in `within`: a form's key is
-   * pressed in its fields.
+   * clicked any other way: a link is not followed then, and a form is not
+   * sent. One that is `free` gives nothing to anybody and answers no card:
+   * it needs a press whole, and waits for nothing. A press may begin
+   * anywhere in `within`: a form's key is pressed in its fields.
    */
-  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, safe = false, within: Node = control): Control {
-    control.addEventListener("click", (event) => (this.#counts(within, safe) ? pressed(event) : event.preventDefault()));
+  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, free = false, within: Node = control): Control {
+    const heard = (event: Event) => {
+      // The middle button follows a link as the left one does. No other button presses anything.
+      if (event.type === "auxclick" && (event as MouseEvent).button !== 1) return;
+      if (this.#counts(event, control, within, free)) pressed(event);
+      else event.preventDefault();
+    };
+    control.addEventListener("click", heard);
+    control.addEventListener("auxclick", heard);
     return control;
   }
 
   /** A button that does `pressed`, and is no form's to send unless it says so. */
-  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, safe = false): HTMLButtonElement {
-    return this.on(el("button", { type: "button", ...attributes }, label), pressed, safe);
+  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, free = false): HTMLButtonElement {
+    return this.on(el("button", { type: "button", ...attributes }, label), pressed, free);
   }
 
-  /** Whether the click that is heard now, on a control `within`, is a press of it. */
-  #counts(within: Node, safe: boolean): boolean {
-    const press = this.#press;
-    if (press?.over) this.#press = undefined;
-    const here = press !== undefined && within.contains(press.on as Node | null);
-    // A click that no key and no pointer made is a press whole, as what reads the page to its person makes one. One that is over elsewhere made none.
-    if (!press || (press.over && !here)) return safe || !this.holds;
-    return here && press.fresh && (safe || press.armed);
+  /** Whether the click that is heard now on `control`, of a press begun `within`, presses it. */
+  #counts(event: Event, control: HTMLElement, within: Node, free: boolean): boolean {
+    if (this.#pressing === control) return true;
+    const { pointerId, detail } = event as PointerEvent;
+    const counts = (press: Press) => within.contains(press.on as Node | null) && press.fresh && (free || press.armed);
+    // A pointer's click says which pointer, or that it is one's: it is that press, as it went down.
+    const pointer = pointerId === undefined ? (detail > 0 ? this.#pointer : "") : pointerId < 0 ? "" : `pointer ${pointerId}`;
+    const pressed = this.#presses.get(pointer);
+    if (pressed) {
+      this.#presses.delete(pointer);
+      return counts(pressed);
+    }
+    if (pointer === "") {
+      // Space clicks what it came up on, and Enter what it went down on, which it presses only as it comes up.
+      const space = this.#presses.get(" ");
+      if (space?.up && within.contains(space.on as Node | null)) {
+        this.#presses.delete(" ");
+        return counts(space);
+      }
+      const enter = this.#presses.get("Enter");
+      if (enter?.due && within.contains(enter.on as Node | null)) {
+        enter.due = false;
+        if (counts(enter)) enter.presses = control;
+        return false;
+      }
+    }
+    // No key and no pointer that is known made it: it is a press whole.
+    return free || !this.holds;
   }
 }
 
@@ -256,7 +323,7 @@ export class SystemLayer {
 
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
-    const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict)));
+    const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.dialog.replaceChildren(

@@ -118,6 +118,7 @@ async function slice() {
   await page.call(ACCOUNT, () => history.back());
   await page.waitFor(KERNEL, "the card, back from the account's page", says, CARD, "Store this credential");
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
+  await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
   await page.waitFor(KERNEL, "the card cancelled", () => !document.querySelector("dialog.system").open);
   assert.equal(home.opened.length, 2);
@@ -244,16 +245,22 @@ async function slice() {
   await mouse("mouseReleased");
   await stands("a button that went down before the card was armed gives nothing as it comes up");
   await close();
-  // The press left the focus on the approving answer: Enter held down there presses it once, and a key that was down before presses nothing.
+  // The press left the focus on the approving answer. A key that was down before presses nothing there, and neither does one that repeats.
   await enter("keyDown", { text: "\r", autoRepeat: true });
   await enter("keyDown", { text: "\r", autoRepeat: true });
   await enter("keyUp");
-  await stands("a key that is held down answers nothing");
-  await mouse("mousePressed");
-  await mouse("mouseReleased");
+  await stands("a key that was held down answers nothing");
+  await enter("keyDown", { text: "\r" });
+  await enter("keyDown", { text: "\r", autoRepeat: true });
+  await enter("keyUp");
+  await stands("a key that repeated answers nothing");
+  // Enter answers as it comes up, and not while it is down.
+  await enter("keyDown", { text: "\r" });
+  await stands("Enter answers nothing while it is down");
+  await enter("keyUp");
   assert.equal(await within(pressed, "the card's answer at the home"), "allow_once");
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
-  step("an answer is pressed by a button or a key that went down on it once it was armed, and by none that was down before");
+  step("an answer is pressed by a key that went down on it once it was armed, as it comes up, and by no button or key that was down before");
 
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
@@ -267,6 +274,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
   assert.deepEqual(await page.call(KERNEL, drawn), ["system restore_checklist", "Dismiss"]);
   assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
+  await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Dismiss");
   assert.deepEqual(await within(Promise.all([ask, restored]), "the cards' answers at the home"), ["allow_once", "dismiss"]);
   await page.waitFor(KERNEL, "no card", () => !document.querySelector("dialog.system").open);
