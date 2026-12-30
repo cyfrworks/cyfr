@@ -1692,27 +1692,83 @@ test("the list is as long after a change as its person read it, with what is new
   }
 });
 
-test("who sits in a large group is read whole for whoever has the list of them open, though its row says the same", async (t) => {
+test("who sits in a large group is read whole as somebody may have come or gone, though its row says the same: in the hint at the head, and in the list of them", async (t) => {
   const people = Array.from({ length: 10 }, (_, nth) => fixtureId("usr", nth + 10));
-  const group = { ...garden, seated: 11, others: people.slice(0, 8) };
+  const group = { ...garden, seated: 10, others: people.slice(0, 8) };
   const answers: Record<string, unknown> = { "shared_thread.list": { threads: { threads: [group], more: false } }, "shared_thread.people": { people: { people: [ME, ...people.slice(0, 9)], more: false } } };
   const at = await ticking(t, answers);
   await composer(at).open("Garden");
-  const read = () => at.asked("shared_thread.people").length;
-  const shut = read();
+  const hint = () => at.body.classed("seated")[0]?.getAttribute("title") ?? "";
+  const tail = (nth: number) => (people[nth] as string).slice(-4);
+  assert.deepEqual([hint().includes(tail(8)), hint().includes(tail(9))], [true, false]);
+  // The ninth of the others left, and another came in their place.
+  answers["shared_thread.people"] = { people: { people: [ME, ...people.slice(0, 8), people[9]], more: false } };
   await at.moves();
-  assert.equal(read(), shut);
+  assert.deepEqual([hint().includes(tail(8)), hint().includes(tail(9))], [false, true]);
   const manage = at.body.classed("manage")[0] as Page & { open: boolean };
   manage.open = true;
   manage.dispatch("toggle");
   await at.turns();
-  const rows = () => manage.classed("rows")[0]?.children.length;
-  const before = [read(), rows()];
-  // The ninth of the others left, and another came in their place.
-  answers["shared_thread.people"] = { people: { people: [ME, ...people.slice(0, 8), people[9]], more: false } };
+  // A press that waits for its second is not taken back by a change that nobody came or went by, and whom one may add stays there.
+  await at.press("Leave", manage);
   await at.moves();
-  assert.deepEqual([read(), rows()], [(before[0] as number) + 1, before[1]]);
-  assert.match(manage.textContent, new RegExp(`${(people[9] as string).slice(-4)}`));
+  assert.ok(manage.button("Leave: press again"));
+  answers["shared_thread.people"] = { people: { people: [ME, ...people.slice(0, 9)], more: false } };
+  await at.moves();
+  assert.deepEqual([hint().includes(tail(8)), manage.textContent.includes(tail(8)), manage.textContent.includes(tail(9))], [true, true, false]);
+  // One whose row names all who sit there is not read again where that is as it was.
+  answers["shared_thread.list"] = { threads: { threads: [{ ...garden, seated: 2 }], more: false } };
+  await at.moves();
+  manage.open = false;
+  const before = at.asked("shared_thread.people").length;
+  await at.moves();
+  assert.equal(at.asked("shared_thread.people").length, before);
+});
+
+test("the row of the thread that is open is part of each reading: one that is answered late is read once more, though nothing else happens", async (t) => {
+  let all = [work(9, { kind: "crew", member: "Ada", title: "Maps" }), work(8)];
+  const lists = listing(50, () => all);
+  const answers: Record<string, unknown> = { "thread.list": lists };
+  const at = await ticking(t, answers);
+  const { open, words, type } = composer(at);
+  await open("Maps (Ada)");
+  type("half a thought");
+  // It is put away elsewhere, and the row of that is on its way as it is titled once more and its member retired.
+  all = [work(9, { kind: "crew", member: "Ada", title: "First save", archived: true }), work(8)];
+  const held = later<unknown>();
+  answers["thread.list"] = async (args: Json) => {
+    const said = lists(args);
+    if (args.archived) await held.promise;
+    return said;
+  };
+  await at.moves();
+  answers["thread.list"] = lists;
+  all = [work(9, { kind: "crew", member: "Ada", title: "Final save", archived: true, retired: true }), work(8)];
+  await at.moves();
+  held.resolve(undefined);
+  await at.turns();
+  await at.tick();
+  assert.deepEqual([at.heading(), words().getAttribute("placeholder"), words().value], ["Final save", "Say something to your Aqua", "half a thought"]);
+});
+
+test("the thread of the day that somebody begins on another device is found while the strip shows those put away", async (t) => {
+  for (const many of [0, 120]) {
+    t.mock.timers.reset();
+    const now = day * 86_400_000 + 40_000_000;
+    const newer = Array.from({ length: many }, (_, nth) => ({ id: idAt("thr", now + 1000 + nth), kind: "workspace", title: `New ${nth}`, archived: false, at: 1 }));
+    let all: Json[] = [...newer, work(3, { archived: true })];
+    const at = await ticking(t, { "thread.list": listing(50, () => all) });
+    const { type, stands } = composer(at);
+    type("a draft");
+    await at.press("Show those put away", at.body.classed("threads")[0] as Page);
+    const begun = idAt("thr", now);
+    all = [{ id: begun, kind: "daily", day, title: "", archived: false, at: 1 }, ...all];
+    await at.moves();
+    assert.deepEqual([at.heading(), stands()[0], at.reading().filter(({ stream, args }) => stream === "thread.events" && args.thread === begun).length], ["Today", "a draft", 1], String(many));
+    const asked = at.asked("thread.list").length;
+    await at.moves();
+    assert.ok(at.asked("thread.list").length - asked <= 2);
+  }
 });
 
 test("a list that nobody tells of is read all the same", async () => {
@@ -1835,7 +1891,43 @@ test("in a hand what comes while the list of threads lies over them is unread, u
     if (goes === "puts it away") happens("keydown", { key: "Escape" });
     else await open("Move the blog");
     await at.turns();
+    assert.equal(at.told().length, 1);
+    await at.tick(500);
     assert.deepEqual([at.told().length, at.marked()], goes === "puts it away" ? [2, []] : [1, ["Garden"]], goes);
+  }
+});
+
+test("what comes while People and settings lies over the messages is unread, until that is closed and they are before their person's eyes for a moment", async (t) => {
+  for (const goes of ["closes it", "goes elsewhere from it", "beside it"]) {
+    t.mock.timers.reset();
+    const at = await written(t);
+    const { open } = composer(at);
+    await open("Garden");
+    const manage = at.body.classed("manage")[0] as Page & { open: boolean };
+    const [said, panel] = [at.body.classed("said")[0] as Page, manage.classed("form-panel")[0] as Page];
+    said.rect = { x: 0, y: 100, width: 300, height: 400 };
+    panel.rect = { x: goes === "beside it" ? 400 : 20, y: 90, width: 200, height: 300 };
+    const turns = (is: boolean) => ((manage.open = is), manage.dispatch("toggle"));
+    turns(true);
+    at.says(1);
+    await at.moves();
+    await at.tick(20_000);
+    if (goes === "beside it") {
+      assert.deepEqual([at.told().length, at.marked()], [1, []]);
+      continue;
+    }
+    assert.deepEqual([at.told(), at.marked()], [[], ["Garden"]], goes);
+    // It closes under a press that goes elsewhere, before the page is left.
+    turns(false);
+    if (goes === "closes it") {
+      await at.tick(500);
+      assert.deepEqual([at.told(), at.marked()], [[{ thread: SHARED, seq: 1 }], []]);
+      continue;
+    }
+    await at.tick(150);
+    await open("Move the blog");
+    await at.tick(20_000);
+    assert.deepEqual([at.told(), at.marked()], [[], ["Garden"]]);
   }
 });
 

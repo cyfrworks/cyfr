@@ -161,8 +161,6 @@ export class Threads {
   #asking = 0;
   #answers: Answers = "known";
   #looking = 0;
-  /** The open one that is being read by itself, because the list that is shown has it not. */
-  #finding: string | undefined;
   #next: string | undefined;
   /** All of the person's own that are in use were listed. */
   #isWhole = false;
@@ -175,6 +173,8 @@ export class Threads {
     void this.read();
   }, { class: "thread-history" });
   #here: string | undefined;
+  /** The day on which that was opened. */
+  #since = 0;
   #focused: HTMLButtonElement | undefined;
   /** The buttons of the threads that are shown, by what each opens. */
   #links = new Map<string, HTMLButtonElement>();
@@ -358,8 +358,8 @@ export class Threads {
     await Promise.all([this.#readOwn(), this.#readShared(), this.#readUnread()]);
   }
 
-  /** The person's own, from the newest as far as they are listed, or `on` from where the list ended. */
-  async #pages(on: boolean): Promise<{ threads: Thread[]; next?: string | undefined }> {
+  /** The person's own, from the newest as far as they are listed, or `on` from where the list ended; and with them the rows of the thread that is open, where it is on none of those pages. */
+  async #pages(on: boolean): Promise<{ threads: Thread[]; next?: string | undefined; open: Thread[] }> {
     const [archived, most] = [this.#archived, on ? 0 : this.#depth];
     const threads: Thread[] = [];
     let before = on ? this.#next : undefined;
@@ -368,7 +368,29 @@ export class Threads {
       threads.push(...page.threads);
       before = page.next;
     } while (before !== undefined && threads.length < most);
-    return { threads, next: before };
+    // Where that cannot be read, the list says what it can, and the next reading looks for it again.
+    const open = on ? [] : await this.#open(threads, archived, before === undefined).catch(() => []);
+    return { threads, next: before, open };
+  }
+
+  /** The rows the page that is open needs, beside `listed`: of its own thread, or, before it is known which that is, of all there are of the days since it was opened. */
+  async #open(listed: Thread[], archived: boolean, isWhole: boolean): Promise<Thread[]> {
+    const here = this.#here;
+    if (here === undefined || isShared(here) || listed.some(({ id }) => id === here)) return [];
+    if (here !== "today") {
+      const now = await this.#row(here, this.#said.get(here)?.archived);
+      return now ? [now] : [];
+    }
+    const last = listed.at(-1);
+    if (this.today !== undefined || (!archived && (isWhole || (last && dayIn(last.id) < this.#since)))) return [];
+    const found: Thread[] = [];
+    for (let before: string | undefined, more = true; more; ) {
+      const { threads: page } = await this.#ground.kernel.call("thread.list", before ? { before } : {});
+      found.push(...page.threads.filter(({ kind }) => kind === "daily"));
+      before = page.next;
+      more = before !== undefined && dayIn(before) >= this.#since;
+    }
+    return found;
   }
 
   /** Reads one page more of the person's own. Where they are being read anew that goes on as far instead: what is new would be missed by a page that follows on the old ones. */
@@ -380,17 +402,15 @@ export class Threads {
   #readOwn(on = false): Promise<void> {
     this.#isAnew = !on;
     const asked = ++this.#asking;
-    return this.#part("own", this.#pages(on), ({ threads, next }) => {
+    return this.#part("own", this.#pages(on), ({ threads, next, open }) => {
       this.#isAnew = false;
-      for (const listed of threads) this.#says(listed.id, own(listed), asked);
+      for (const listed of [...threads, ...open]) this.#says(listed.id, own(listed), asked);
       this.#own = [...(on ? this.#own : []), ...threads.map(({ id }) => id)];
       this.#depth = this.#own.length;
       this.#next = next;
       if (!this.#archived) [this.#isWhole, this.#isNew] = [this.#next === undefined, this.#own.length === 0];
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
-      // The one that is open may stand further down, or among the others, and is read by itself then.
-      else if (this.#here !== undefined && !isShared(this.#here) && this.#here !== "today" && !this.#own.includes(this.#here)) void this.#finds(this.#here);
     }, "Your own threads could not be read.", () => this.#readOwn(on));
   }
 
@@ -493,6 +513,7 @@ export class Threads {
   show(place: Place): void {
     const left = this.#here;
     this.#here = place.page === "thread" ? (place.thread ?? "today") : undefined;
+    this.#since = day();
     if (left !== undefined && left !== this.#here) this.#tell(left);
     void this.look();
     this.#draw();
@@ -503,27 +524,14 @@ export class Threads {
     if (!this.#said.has(thread)) this.#said.set(thread, { day: dayIn(thread) });
   }
 
-  /** `thread` is the one that is open: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */
+  /** `thread` is the one that is open: today's too is one of its day, and stays that as the day ends. */
   opens(thread: string): void {
     if (isShared(thread)) return;
     const is = this.#said.get(thread);
-    if (!is?.listed) void this.#finds(thread);
     if (this.#here === thread || (!is?.listed && is?.day === undefined)) return;
     this.#here = thread;
     void this.look();
     this.#draw();
-  }
-
-  async #finds(thread: string): Promise<void> {
-    if (this.#finding === thread) return;
-    this.#finding = thread;
-    const asked = ++this.#asking;
-    const now = await this.#row(thread, this.#said.get(thread)?.archived).catch(() => undefined);
-    // One that could not be read is looked for again with the next reading of the list.
-    if (this.#finding === thread) this.#finding = undefined;
-    if (!now) return;
-    this.#says(thread, own(now), asked);
-    this.#changed();
   }
 
   /** Has the home change `thread`, one change at a time. It is refused as the home refuses it. */

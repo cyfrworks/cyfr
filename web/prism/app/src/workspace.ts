@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
-import { type View, button, el } from "./dom.ts";
+import { type View, button, el, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
@@ -168,7 +168,6 @@ export function workspace(transport: Transport): void {
         sees(place) {
           if (threadHere !== undefined) threads.sees(threadHere, place);
         },
-        isCovered: () => main.inert,
         asked(thread) {
           if (threads.today === thread) return;
           threads.begun(thread);
@@ -254,7 +253,7 @@ export function workspace(transport: Transport): void {
     main.inert = open;
     if (open && focus) threads.focus();
     else if (wasOpen && focus) listed.focus();
-    if (wasOpen && !open) threadShown?.uncovered();
+    if (wasOpen && !open) uncovers();
   }
 
   addEventListener("resize", () => {

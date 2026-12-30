@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Cards, cardView } from "./cards.ts";
 import { words } from "./catalog.ts";
-import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
+import { type View, button, copyButton, el, floating, icon, isCovered, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import { givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
@@ -31,6 +31,9 @@ import { UNANSWERED } from "./unanswered.ts";
 
 /** The most files a message carries. */
 const FILES = 2;
+
+/** How long messages that were covered are before somebody's eyes until they count as seen. */
+const UNCOVERED_MS = 500;
 
 /** What is told of the messages while they are out of sight. */
 const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
@@ -52,8 +55,6 @@ export interface Kept extends Stands {
   asked?(thread: string): void;
   /** All of it up to `place` is in its person's view, in the window they are at. */
   sees?(place: number): void;
-  /** Whether something lies over this page. */
-  isCovered?(): boolean;
   /** Its person left it, or who sits in it is another. */
   changed(change: { gone?: true }): void;
 }
@@ -72,8 +73,6 @@ export interface ThreadView extends View {
   reach(live: boolean, restarted: boolean): void;
   /** The home said how it stands, or a change of it is on its way. */
   stands(now: Stands): void;
-  /** What lay over it is gone. */
-  uncovered(): void;
 }
 
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, desk: Desk = new Drafts(ground.kernel).at("")): ThreadView {
@@ -211,9 +210,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** The newest that was drawn while the messages were in sight. */
   let read = 0;
+  /** Until when nothing counts as seen: what lay over the messages may be gone because its person is on their way elsewhere. */
+  let seesFrom = 0;
+  const still = uncovered(() => {
+    seesFrom = Date.now() + UNCOVERED_MS;
+    (setTimeout(sees, UNCOVERED_MS) as { unref?(): void }).unref?.();
+  });
+
   /** Tells how far its person has seen it: to its end, where that is in their view and they are at this window. */
   function sees(): void {
-    if (over || isAway() || kept.isCovered?.() || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
+    if (over || isAway() || isCovered(said) || Date.now() < seesFrom || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
     if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) kept.sees?.(thread.last);
   }
 
@@ -649,7 +655,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   return {
     element,
     adopt: (of) => thread.adopt(of),
-    uncovered: sees,
     stands(now) {
       is = now;
       // Today's is empty for as long as there is none.
@@ -675,6 +680,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       desk.closes();
       removeEventListener("resize", looked);
       removeEventListener("focus", sees);
+      still();
       document.removeEventListener("visibilitychange", sees);
       tools?.reach(false, false);
       thread.end();
@@ -743,7 +749,8 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     const mine = ++reading;
     again.hidden = true;
     const here: string[] = [];
-    seatStatus.textContent = "Reading seats…";
+    // Who is said to sit here stays so while it is read once more.
+    if (presence.hidden) seatStatus.textContent = "Reading seats…";
     try {
       for (let more = true; more; ) {
         const after = here.at(-1);
@@ -752,9 +759,11 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
         here.push(...page.people);
         more = page.more && page.people.length > 0;
       }
+      const isSame = !presence.hidden && here.join() === seated.join();
       seated = here;
       presence.hidden = false;
-      drawSeats();
+      // A press that waits for its second is left as it is where nobody came or went.
+      if (!isSame) drawSeats();
       whoSits();
       seatStatus.textContent = "";
     } catch (error) {
@@ -772,6 +781,11 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       const [left] = await Promise.all([people.others(() => seated), reads()]);
       return left;
     });
+  }
+  /** Reads who sits here once more, because somebody may have come or gone. Whom one chooses from meanwhile stays, but for those who came. */
+  function readsOn(): void {
+    if (isPair() || (folded.open && others.state !== "whole")) return read();
+    void reads().then(() => others.state === "whole" && others.anew(), () => {});
   }
   const others = new Choices("Nobody is left to add.", { ofPeople: true });
   const seat = picker("Who to add", others);
@@ -845,12 +859,12 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     listens.checked = is.aqua_listens === true;
     listens.disabled = is.asks === true;
     listening.hidden = is.aqua_listens === undefined;
-    // Somebody may have been given a seat or have left. The row of a large group does not say all of it: whoever looks at the list of them is shown it as it is.
+    // Somebody may have been given a seat or have left. The row of a large group leaves some out, and says nothing of those.
     const isAnew = known.asking !== undefined && is.asking !== known.asking;
-    const isOther = is.seated !== known.seated || is.others?.join() !== known.others?.join();
+    const isOther = is.seated !== known.seated || is.others?.join() !== known.others?.join() || (is.others?.length ?? 0) < (is.seated ?? 0) - 1;
     known = is;
     if (shared) shows();
-    if (shared && isAnew && (isOther || folded.open)) read();
+    if (shared && isAnew && (isOther || folded.open)) readsOn();
     whoSits();
   }
   stands(kept);

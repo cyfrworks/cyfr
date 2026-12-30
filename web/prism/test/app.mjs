@@ -653,6 +653,39 @@ await proof(async (keep) => {
   await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((link) => link.textContent.startsWith("Orchard")).click());
   await until("that it was seen as well", () => saw(SHARED) === 1);
   await page.waitFor(KERNEL, "the tab's title as it was", () => document.title === "CYFR");
+  // What comes while a panel lies over the messages is not seen: whoever goes elsewhere from there finds it marked, and whoever closes it has seen it.
+  for (const width of [720, 320]) {
+    await page.resize(width, 740);
+    // By the pointer, as a person does: a script's press leaves the focus where it was, and the panel open.
+    const pressed = async (selector, starts) => {
+      const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
+      const { x, y } = await page.call(APP, (selector, starts) => {
+        const { x, y, width, height } = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim().startsWith(starts) && made.checkVisibility()).getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      }, selector, starts);
+      await page.press(x, from + y);
+    };
+    for (const leaves of [true, false]) {
+      const had = saw(SHARED);
+      await pressed(".manage > summary", "");
+      await page.waitFor(APP, "the panel", () => document.querySelector(".manage[open] .form-panel input"));
+      home.say({ message: { id: `msg_01a09fee-045b-770b-b745-a62792b${width}${leaves ? 1 : 2}0`, at: Date.now(), author: { person: OTHER_PERSON }, body: "Water now?" } }, SHARED);
+      await page.waitFor(KERNEL, "the sign in the tab's title", () => document.title === "• CYFR");
+      await sleep(1200);
+      assert.equal(saw(SHARED), had, `nothing is told as seen under the panel, at ${width}`);
+      if (leaves) {
+        await pressed(".rail button", "Entries");
+        await page.waitFor(APP, "the entries", () => document.body.getAttribute("data-page") === "entries");
+        await sleep(700);
+        assert.deepEqual([saw(SHARED), await page.call(KERNEL, () => document.title)], [had, "• CYFR"]);
+        await press("Threads", ".rail button");
+        await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((link) => link.textContent.startsWith("Orchard")).click());
+      } else await pressed(".manage > summary", "");
+      await until("that it was seen", () => saw(SHARED) > had);
+      await page.waitFor(KERNEL, "the tab's title as it was", () => document.title === "CYFR");
+    }
+  }
+  await page.resize(1280, 860);
   await press("Today", ".thread-link");
   await page.waitFor(APP, "today's thread", isHeading, "Today");
   step("what somebody else begins, writes and titles is there without a reload, marked in the list and at the tab until it is before its person's eyes, with nothing pressed");
