@@ -6,6 +6,7 @@ package backends
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	stdlog "log"
 	"math"
@@ -286,3 +287,39 @@ func TestAWirePeriodPastADurationsRangeIsHeldAtItsMost(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestAStdinTimeoutRefusesTheSendAndDoesNotCountACrash(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	owner := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, owner, 600_000, program("scratch", nil))
+	id := r.open(t, owner, 1, nil)
+	sp := r.spawnOf(t, id)
+	sp.mu.Lock()
+	sp.writeErr = fmt.Errorf("%w: %w", keeperclient.ErrStdinClosed, os.ErrDeadlineExceeded)
+	sp.mu.Unlock()
+
+	if got := r.c.Session(t, owner, "send", map[string]any{"session": id, "lines": []string{"input"}}); got.Code() != "unavailable" {
+		t.Errorf("the send after a relay timeout answered %s", got.Raw)
+	}
+	sp.push(t, keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: "stdin_timeout", SpawnID: sp.spawnID})
+	eventually(t, "the timed-out relay's release", func() bool {
+		return len(r.releasedWith(t, id)) == 1
+	})
+	if graces := r.releasedWith(t, id); len(graces) != 1 || graces[0] != 0 {
+		t.Fatalf("the relay's release used grace %v", graces)
+	}
+
+	sp.released()
+	sp.push(t,
+		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Code: ptr(1)}},
+		keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID},
+	)
+	status := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+	if status.Status != 200 || !strings.Contains(status.Raw, `"restarts":0`) {
+		t.Fatalf("the relay fault counted a program crash: %s", status.Raw)
+	}
+	got := r.c.Session(t, owner, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
+	if got.Status != 200 || got.Body["running"] != false || got.Body["exit_code"] != nil {
+		t.Fatalf("the session's receive answered %s", got.Raw)
+	}
+}

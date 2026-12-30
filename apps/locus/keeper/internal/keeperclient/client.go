@@ -55,11 +55,11 @@
 // reports it: its owner learns from the exit that the runner is dead and
 // must give it no more work, and a release the keeper may hold would leave
 // it counted alive; a late relay's lines, which only a log reads, then
-// follow its exit. And at a connection's end its streams' ends come first,
-// then a held exit, then a fault, then the release, last. A spawn refused
-// before the keeper made
-// anything of it has nothing after its refusal; one refused once made is
-// released by the keeper, whose `released` follows.
+// follow its exit. At a connection's end its streams' ends come first,
+// then a stdin timeout if one cut it, any held exit, and any protocol fault.
+// The release comes last. A spawn refused before the keeper made anything
+// of it has nothing after its refusal. One refused once made is released
+// by the keeper, whose `released` follows.
 //
 // A relay's connection is read one read at a time, of at most one frame's
 // bytes beside a frame left partial by the last, and what it carried

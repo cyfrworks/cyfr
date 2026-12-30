@@ -40,8 +40,8 @@ const (
 	EventControlClosed
 	// EventRelayClosed: the spawn's relay stream ended.
 	EventRelayClosed
-	// EventRelayFault: the relay sent what the codec refuses, or on a
-	// stream it may not, and its connection was closed.
+	// EventRelayFault: the relay sent what the codec refuses or its stdin
+	// timed out (RelayStdinTimeout), and its connection was closed.
 	EventRelayFault
 	// EventExited: the spawn's leader ended (Exit).
 	EventExited
@@ -52,6 +52,10 @@ const (
 	// EventChannelLost: the keeper's channel is lost; nothing follows.
 	EventChannelLost
 )
+
+// RelayStdinTimeout is the fault code for a relay the client closed after
+// it did not take stdin within WriteBound. It precedes any held exit.
+const RelayStdinTimeout = "stdin_timeout"
 
 // Event is one thing a spawn's owner hears. It formats, under every verb,
 // as its kind, spawn id, stream and size alone: a data event's bytes, a
@@ -145,6 +149,7 @@ type Spawn struct {
 	drainTimer     *time.Timer
 	draining       bool
 	broken         bool // the connection was closed under its reader
+	stdinTimedOut  bool // a stdin frame timed out on the live connection
 	exit           *Event
 	controlOpen    bool
 	relayOpen      bool
@@ -353,9 +358,9 @@ func (s *Spawn) CloseRelay() {
 func (s *Spawn) queue(w *write) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	closed := closedError(w.stream)
+	closed := s.closedErrorLocked(w.stream)
 	switch {
-	case s.done || s.released:
+	case s.done || s.released || w.stream == frame.StreamStdin && s.stdinTimedOut:
 		return closed
 	case w.stream == frame.StreamControl && !s.control:
 		return closed
@@ -400,13 +405,16 @@ func (s *Spawn) answerLocked(w *write, err error) {
 	w.done <- err
 }
 
-func closedError(stream byte) error {
+func (s *Spawn) closedErrorLocked(stream byte) error {
 	switch stream {
 	case frame.StreamControl:
 		return ErrControlClosed
 	case frame.StreamRelay:
 		return ErrRelayClosed
 	default:
+		if s.stdinTimedOut {
+			return fmt.Errorf("%w: %w", ErrStdinClosed, os.ErrDeadlineExceeded)
+		}
 		return ErrStdinClosed
 	}
 }
@@ -533,7 +541,7 @@ func (s *Spawn) refused(code, spawnID string, held *protocol.Held) {
 // attached.
 func (s *Spawn) refuseHeldLocked() {
 	for _, w := range s.pending {
-		s.answerLocked(w, closedError(w.stream))
+		s.answerLocked(w, s.closedErrorLocked(w.stream))
 	}
 	s.pending = nil
 }
@@ -700,7 +708,7 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 			for {
 				select {
 				case w := <-writes:
-					s.answerLocked(w, closedError(w.stream))
+					s.answerLocked(w, s.closedErrorLocked(w.stream))
 				default:
 					break refuse
 				}
@@ -724,7 +732,7 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 				if err != nil {
 					failed = err
 					if errors.Is(err, os.ErrDeadlineExceeded) {
-						s.breakConn(conn)
+						s.breakConn(conn, w.stream == frame.StreamStdin)
 					}
 				}
 			}
@@ -799,10 +807,11 @@ func (s *Spawn) readLoop(conn net.Conn) {
 // has ended, its end read, lost nothing. The lock is held until the close
 // is done: it wakes the reader before then, which would tell the owner of
 // a connection not closed yet (connGone).
-func (s *Spawn) breakConn(conn net.Conn) {
+func (s *Spawn) breakConn(conn net.Conn, stdinTimedOut bool) {
 	s.mu.Lock()
 	if s.conn == conn {
 		s.broken = true
+		s.stdinTimedOut = s.stdinTimedOut || stdinTimedOut
 	}
 	_ = conn.Close()
 	s.mu.Unlock()
@@ -855,10 +864,10 @@ func (s *Spawn) take(data, scratch []byte) (rest []byte, handed, fault bool) {
 
 // connGone closes conn, the connection its reader has ended, and then ends
 // what it held: its writer, whose waiting writes are refused; a control
-// spawn's control channel and relay stream, each heard once; a fault; a held
-// exit; and, released already, the release. It is closed before any of this
-// is told, so an owner that hears the release finds nothing of the spawn
-// left (EventReleased).
+// spawn's control channel and relay stream, each heard once; a stdin timeout
+// before the exit and a protocol fault after it; and, released already, the
+// release. The connection is closed before the owner hears any of this,
+// so an owner that hears EventReleased finds nothing of the spawn left.
 func (s *Spawn) connGone(conn net.Conn, fault bool) {
 	s.mu.Lock()
 	s.conn = nil
@@ -881,11 +890,14 @@ func (s *Spawn) connGone(conn net.Conn, fault bool) {
 		s.relayOpen = false
 		s.pushLocked(Event{Kind: EventRelayClosed, SpawnID: s.spawnID})
 	}
+	if s.stdinTimedOut {
+		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID, Code: RelayStdinTimeout})
+	}
 	if s.exit != nil {
 		s.pushLocked(*s.exit)
 		s.exit = nil
 	}
-	if fault {
+	if fault && !s.stdinTimedOut {
 		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID})
 	}
 	released := s.released
@@ -925,7 +937,7 @@ func (s *Spawn) drainBound() {
 	if s.owed > 0 && time.Since(s.owingSince) >= DrainBound {
 		s.mu.Unlock()
 		s.c.log.Warn("a spawn's owner took nothing of what it was told for %v after its end began: its connection is closed and what the connection had not read is lost", DrainBound)
-		s.breakConn(conn)
+		s.breakConn(conn, false)
 		return
 	}
 	s.watchDrainLocked()

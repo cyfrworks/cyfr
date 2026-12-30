@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -803,11 +804,14 @@ func (t *table) giveWay(s *session) {
 	fx.run()
 }
 
-// write writes data to s's stdin within ctx, and answers the session's
-// state then.
+// write writes data to s's stdin within ctx. A relay that timed out
+// accepting stdin answers unavailable, even before its exit arrives.
 func (t *table) write(ctx context.Context, s *session, data []byte, held *listener.Held) answer {
 	if ended, _ := t.bufs.state(s.out); !ended {
-		_ = s.write(ctx, data, held)
+		err := s.write(ctx, data, held)
+		if errors.Is(err, keeperclient.ErrStdinClosed) && errors.Is(err, os.ErrDeadlineExceeded) {
+			return refuse("unavailable")
+		}
 	}
 	return t.sessionStatus(s)
 }

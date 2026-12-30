@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // A spawn's standard input: what a build's run writes, its end, and why a
@@ -74,5 +76,35 @@ func TestAStdinWriteToARelayThatEndedIsNoWriteBounds(t *testing.T) {
 	}
 	if !errors.Is(err, ErrStdinClosed) || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("a write to a relay that ended: %v", err)
+	}
+}
+
+type timedOutStdinConn struct{ net.Conn }
+
+func (timedOutStdinConn) Write([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
+
+func TestStdinTimeoutFaultPrecedesTheExitHeldForItsRelay(t *testing.T) {
+	host, peer := net.Pipe()
+	t.Cleanup(func() { _ = host.Close(); _ = peer.Close() })
+	s := newSpawn(nil, "", "", false)
+	if !s.attached(timedOutStdinConn{host}) || next(t, s).Kind != EventAttached {
+		t.Fatal("the relay did not attach")
+	}
+	code := 1
+	s.exited(protocol.NewExited(peerSpawnID, &code, nil, nil))
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := s.Write(ctx, frame.StreamStdin, []byte("input")); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the write answered %v", err)
+	}
+	if e := next(t, s); e.Kind != EventRelayFault || e.Code != "stdin_timeout" {
+		t.Fatalf("the first event after the timeout was %+v", e)
+	}
+	if e := next(t, s); e.Kind != EventExited || e.Exit.Code == nil || *e.Exit.Code != code {
+		t.Fatalf("the event after the relay fault was %+v", e)
+	}
+	if err := s.Write(ctx, frame.StreamStdin, []byte("more")); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a later write answered %v", err)
 	}
 }
