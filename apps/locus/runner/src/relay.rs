@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use prima::b64;
 use prima::json::{Hex, MAX_SAFE_INTEGER, text_len, write_text};
@@ -1230,6 +1231,56 @@ pub struct Relay {
     connections: Arc<tokio::sync::Semaphore>,
 }
 
+/// How many fetches wait for their connections' places, of one run and of all
+/// it called: each counts for the run that asks and for every one that waits
+/// for that run, and for no other of the runner's.
+#[derive(Debug, Default)]
+pub struct Unconnected {
+    waits: AtomicUsize,
+    caller: Option<Arc<Unconnected>>,
+}
+
+impl Unconnected {
+    /// That of a run which the run of `caller` called.
+    pub fn called_by(caller: &Arc<Unconnected>) -> Self {
+        Self {
+            waits: AtomicUsize::new(0),
+            caller: Some(caller.clone()),
+        }
+    }
+
+    /// Whether one waits now. A run that keeps answers open leaves fewer
+    /// places for those it calls, and where none are left what they ask waits
+    /// until its run's budget ends.
+    pub fn any(&self) -> bool {
+        self.waits.load(Ordering::Acquire) > 0
+    }
+
+    fn each(&self) -> impl Iterator<Item = &AtomicUsize> {
+        std::iter::successors(Some(self), |run| run.caller.as_deref()).map(|run| &run.waits)
+    }
+}
+
+/// One fetch that waits, until it is dropped.
+struct Waits<'a>(&'a Unconnected);
+
+impl<'a> Waits<'a> {
+    fn new(run: &'a Unconnected) -> Self {
+        for waits in run.each() {
+            waits.fetch_add(1, Ordering::AcqRel);
+        }
+        Self(run)
+    }
+}
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        for waits in self.0.each() {
+            waits.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
 /// The places of one fetch's connection (`Relay::connection`), given back as
 /// it is dropped.
 #[derive(Debug)]
@@ -1546,16 +1597,19 @@ impl Relay {
     }
 
     /// The places of a pinned fetch's connection, over https or http, once
-    /// enough others of the runner's are over: whoever holds them, as its
-    /// fetch's entry does until its end, may ask for a pin and use it.
-    pub async fn connection(&self, secured: bool) -> Connection {
+    /// enough others of the runner's are over; `run` counts it as it waits.
+    /// Whoever holds them, as its fetch's entry does until its end, may ask
+    /// for a pin and use it.
+    pub async fn connection(&self, secured: bool, run: &Unconnected) -> Connection {
         let places = if secured {
             SECURED_PLACES
         } else {
             PLAIN_PLACES
         };
+        let waits = Waits::new(run);
         let all = self.connections.clone();
         let taken = all.acquire_many_owned(places as u32).await;
+        drop(waits);
         Connection {
             _places: taken.expect("the relay's places are never closed"),
         }

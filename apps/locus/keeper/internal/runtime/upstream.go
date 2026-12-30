@@ -71,7 +71,8 @@ func (c *upstreamConn) Read(p []byte) (int, error) {
 }
 
 // headConn is an upstream's connection that ends as its answer's heads come to more than
-// fetchHeadBytes in memory: their text, and headerHolds for each of their lines. It hands
+// fetchHeadBytes in memory: their text, and headerHolds for each of their lines, the
+// status line and the empty one that ends a head among them. It hands
 // on one head and no byte behind it, so that whoever reads them says which was the last:
 // after an interim one (1xx) another comes, and is counted with it.
 type headConn struct {

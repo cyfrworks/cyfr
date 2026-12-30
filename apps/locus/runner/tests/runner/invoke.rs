@@ -1541,6 +1541,54 @@ fn a_fetch_waits_for_its_connections_places_before_its_pin_is_asked_for() {
 }
 
 #[test]
+fn a_run_past_its_budget_says_that_a_request_waited_for_a_connection() {
+    // Two children keep three answers over https open each, which is all the
+    // runner has places for, and one of them asks for one more. A third asks
+    // for nothing and only computes, past a budget of its own.
+    let get = |at: usize| {
+        json!({"fetch": {"method": "get", "url": format!("https://n{at}.example.test/"),
+            "headers": [], "body": "", "fill": 0, "end": true}})
+    };
+    let asks = [(0..3), (3..7)].map(|all| json!({"ops": all.map(get).collect::<Vec<_>>()}));
+    let mut ops: Vec<Value> = asks.iter().map(|ops| run("together", ops)).collect();
+    ops.push(run("spin", &json!({})));
+    let mut job = probe("together", json!({"ops": ops}));
+    job.timeout_ms = 12_000;
+    let mut computes = child(&job, "spin", json!({}));
+    computes.timeout_ms = 6_000;
+    let mut children = asks.map(|ops| child(&job, "together", ops)).to_vec();
+    children.push(computes.clone());
+    let mut admitted = admitting(children);
+    let mut service = Service::start();
+    // The runner keeps the probe's compile from a run before, so that the
+    // budget is its run's alone, however loaded the host.
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
+    service.assign_fetching(
+        &warm,
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => {
+                let url = call.args["url"].as_str().expect("a url");
+                pin("pin_1", "https", &url["https://".len()..url.len() - 1])
+            }
+            _ => admitted(call, job),
+        }),
+        // Its head, and its end never.
+        Box::new(|_fetch, _job| vec![Upstream::Head(200, vec![], b"some".to_vec())]),
+    );
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(&mut service, &warm, &job);
+    let last = Seen::default().last(&service);
+    assert_eq!(last["execution_id"], json!(job.execution_id), "{last}");
+    assert_eq!(service.calls_of("egress_pin").len(), 6);
+    let told = |job: &Job| calls(&service, "fail", job)[0].args["outcome"]["error"].clone();
+    // The one that called the one that waits is told, and its sibling is not.
+    assert_eq!(told(&job), json!(words::timeout_unconnected(12_000)));
+    assert_eq!(told(&computes), json!(words::timeout(6_000)));
+}
+
+#[test]
 fn a_cancelled_child_with_a_fetch_outstanding_closes_abandoned_and_its_sibling_completes() {
     let mut service = Service::start();
     let fetching = json!({"ops": [{"fetch": {"method": "get",
@@ -2102,6 +2150,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
         input: kid.input.clone().into(),
         keyed: kid.keyed(),
         child: true,
+        unconnected: Arc::default(),
     };
     parent.family.lock().expect("the family").push(kid.clone());
     assert!(relay.admit(&kid.attempt).await);
@@ -2151,6 +2200,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
         runner.relay.clone(),
         runner.control.clone(),
         stop.clone(),
+        Arc::default(),
     );
     let budget = cyfr_runner::budget::Budget::new();
     let ticket = || cyfr_runner::imports::Ticket {

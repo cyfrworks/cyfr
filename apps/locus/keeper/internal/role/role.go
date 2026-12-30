@@ -4,9 +4,12 @@
 // Package role is `cyfr-locus role NAME`: a role's process, which the
 // keeper starts in a space of its own (package serve) with its channel on
 // fd 3 and its own LOCUS_<NAME>_ environment, and which holds its listener on
-// its port and its client of the keeper (package keeperclient). It has no key
-// of its own: whoever asks it is one of the homes, each by a key the keeper has
-// for the role of that home (package homekeys). The runtime, builds and backends
+// its port and its client of the keeper (package keeperclient). Whoever
+// asks it is one of the homes, each by a key the keeper has for the role of that
+// home (package homekeys). It proves who it is by what the keeper gives it as it
+// starts: the runtime by the Locus's own key, and the builds and backends roles
+// each by a key it draws, which the keeper certifies (package certified). The
+// runtime, builds and backends
 // roles are served here, their services the runtime, builds and backends
 // packages'; each is a role entry of its own (roles): its settings' reader, its
 // keeper and its service.
@@ -306,15 +309,20 @@ func backendsService(ctx context.Context, _ roleSettings, k keeperOf, log *Log) 
 }
 
 // What the log is told of connections that TLS did not come about on. Anybody who
-// reaches the port can make one, again and again: each reason is told once in
-// untakenKept, and no more than maxUntaken of them.
+// reaches the port can make one, again and again: each kind of reason is told once in
+// untakenKept, and no more than maxUntaken of them, which is more than TLS has alerts
+// and Go words of its own for one.
 const (
 	untakenKept = time.Hour
-	maxUntaken  = 16
+	maxUntaken  = 128
 )
 
 // untakenLine is net/http's line of such a connection, and the reason in it.
 var untakenLine = regexp.MustCompile(`^http: TLS handshake error from \S+: (?:(?:read|write) tcp \S+: )?(.*)$`)
+
+// untakenKind is what a reason says before the first that the other end may have
+// worded: a number, a version, or what follows in parentheses or after a colon.
+var untakenKind = regexp.MustCompile(`^(?:remote error: )?(?:tls: )?(?:[^(:0-9]*? version|[^(:0-9]*)`)
 
 // errorLines writes net/http's lines to the role's log, each one error line, but
 // for a stranger's connection, which is a warning.
@@ -330,13 +338,13 @@ func (e *errorLines) Write(p []byte) (int, error) {
 	switch untaken := untakenLine.FindStringSubmatch(line); {
 	case untaken == nil:
 		e.log.Error("%s", line)
-	case e.isNews(untaken[1], time.Now()):
-		e.log.Warn("a connection was not taken, and no other for the same reason is named here for %v: %s", untakenKept, untaken[1])
+	case e.isNews(untakenKind.FindString(untaken[1]), time.Now()):
+		e.log.Warn("a connection was not taken, and no other for a reason of the kind is named here for %v: %s", untakenKept, untaken[1])
 	}
 	return len(p), nil
 }
 
-// isNews is whether the log is to be told of why now.
+// isNews is whether the log is to be told of a reason of the kind why now.
 func (e *errorLines) isNews(why string, now time.Time) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
