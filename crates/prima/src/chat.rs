@@ -965,9 +965,11 @@ mod tests {
         let link = Some("https://home.example/#card");
         for platform in Platform::ALL {
             assert_eq!(platform.text("Look", None), "Look");
-            let text = match platform {
-                Platform::Slack => "Look",
-                _ => "Look\nhttps://home.example/#card",
+            let is_a_button = platform == Platform::Slack;
+            let text = if is_a_button {
+                "Look"
+            } else {
+                "Look\nhttps://home.example/#card"
             };
             assert_eq!(platform.text("Look", link), text);
         }
