@@ -6,8 +6,8 @@
 
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { type View, button, el } from "./dom.ts";
-import { Refused } from "./kernel.ts";
 import { type Ground, Page, type There, bytes, facts, part, pill, row, several, when } from "./parts.ts";
+import { there } from "./there.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
@@ -146,30 +146,24 @@ export function entry(ground: Ground, named: string): View {
   }
 
   /** What is at `path` in the source, and else the revision that has nothing there. */
-  async function there(path: string): Promise<There> {
+  async function stoodAt(path: string): Promise<There> {
     // The source is read before the path is: whatever comes there after that is of a later revision, and is not written over.
     const whole = await kernel.call("entry.inspect", { entry: own });
-    const revision = ("entry" in whole && whole.entry.source?.revision) || 0;
-    try {
-      const answer = await kernel.call("entry.inspect", { entry: own, file: path });
-      if (!("file" in answer)) return { revision };
-      const { content, next, revision: at } = answer.file;
-      return {
-        revision: at,
-        now: {
-          says: `There is a ${path} in this source already. Nothing was written, and what you filled in is still here.`,
-          shown: [el("p", { class: "quiet" }, next === undefined ? `${path} as it is now:` : `How ${path} begins now:`), "text" in content ? el("pre", { class: "log" }, content.text) : el("p", {}, "It is not text.")],
-          send: "Write it all the same",
-        },
-      };
-    } catch (error) {
-      if (error instanceof Refused && error.refusal.reason === "file_not_found") return { revision };
-      throw error;
-    }
+    const now = await there({
+      async piece(from) {
+        const answer = await kernel.call("entry.inspect", { entry: own, file: path, ...(from > 0 ? { from } : {}) });
+        if (!("file" in answer)) throw new Error("no file was read");
+        return answer.file;
+      },
+      says: (size) => `There is a ${path} in this source already, ${bytes(size)}. Nothing was written, and what you filled in is still here.`,
+      send: "Write it all the same",
+      unshown: (why) => ({ shown: [el("p", {}, `${why}, so it is not written over from here. Give yours another name, or remove that one first.`)] }),
+    });
+    return now ?? { revision: ("entry" in whole && whole.entry.source?.revision) || 0 };
   }
   // What a person is at in the source stays as they left it, however often what is around it is read again.
   const open = el("div", {});
-  const write = page.form("source.write", [{ name: "path", like: "src/lib.rs", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ entry: own, path, at: over, content: { text: content } }), read, "New file", undefined, { there: ({ path }) => there(path), looksFirst: true });
+  const write = page.form("source.write", [{ name: "path", like: "src/lib.rs", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ entry: own, path, at: over, content: { text: content } }), read, "New file", undefined, { there: ({ path }) => stoodAt(path), looksFirst: true });
   const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(own, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read);
 
   function sources(entry: string, source: NonNullable<Inspected["source"]>): HTMLElement {

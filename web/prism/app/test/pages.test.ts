@@ -59,6 +59,7 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
   }
+  made.open = true;
   made.button(title).click();
   for (let turn = 0; turn < 5; turn++) await settle();
 }

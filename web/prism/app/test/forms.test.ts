@@ -58,26 +58,80 @@ test("a form that waits is not sent a second time, nor filled in meanwhile", asy
   assert.deepEqual([done.length, made.open, typed.value, made.classed("filling")[0]?.inert], [1, false, "", false]);
 });
 
-for (const [way, close] of [
-  ["Cancel", (made: Page) => made.button("Cancel").click()],
-  ["Escape", (made: Page) => made.dispatch("keydown", { key: "Escape" })],
-  ["its summary", (made: Page) => void (made.open = false)],
-] as [string, (made: Page) => void][]) {
-  for (const [what, answer] of [["done", { added: { note: "one" } }], ["refused", refusal("unavailable", "Your CYFR is out of reach.")]] as const) {
-    test(`a form closed by ${way} while it waits is over: what was ${what} later changes nothing in the one that is opened next`, async () => {
+const late = (on: Page) => on.classed("feedback")[0]?.textContent ?? "";
+const WAYS: [string, (made: Page) => void][] = [
+  ["Cancel", (made) => made.button("Cancel").click()],
+  ["Escape", (made) => made.dispatch("keydown", { key: "Escape" })],
+  ["its summary", (made) => (made.tagged("summary")[0] as Page).click()],
+];
+const ENDS: [string, unknown, string][] = [
+  ["done", { added: { note: "one" } }, "It is done."],
+  ["refused", refusal("unavailable", "Your CYFR is out of reach."), "Your CYFR is out of reach."],
+];
+for (const [way, close] of WAYS) {
+  for (const [what, answer, says] of ENDS) {
+    test(`a form closed by ${way} while it waits sends nothing more until that is ${what}, says so, and keeps what is filled in`, async () => {
       const note = later();
-      const { made, typed, done, send } = noted(() => note.promise);
+      const { kernel, made, typed, done, send } = noted(() => note.promise);
       send.click();
       close(made);
       await rest();
       made.open = true;
+      assert.match(late(made), /not answered yet/);
       typed.value = "Another note.";
+      send.click();
+      assert.deepEqual([kernel.asked("note.add").length, send.disabled, made.classed("filling")[0]?.inert], [1, true, false]);
       note.resolve(answer);
       await rest();
       assert.deepEqual([done, made.open, typed.value, said(made), send.disabled], [[], true, "Another note.", "", false]);
+      assert.equal(late(made), `What you sent before you closed this: ${says}`);
+      // It is one attempt after the other: the next is sent, and what was said of the last goes.
+      send.click();
+      assert.deepEqual([kernel.asked("note.add").length, late(made)], [2, ""]);
     });
   }
 }
+
+test("an answer that comes between a form's closing and the browser's word of it finds the attempt over", async () => {
+  const note = later();
+  const { made, typed, done, send } = noted(() => note.promise);
+  await rest();
+  send.click();
+  // Closed as a browser does it: at once, and told of later.
+  made.removeAttribute("open");
+  note.resolve({ added: { note: "one" } });
+  await rest();
+  made.dispatch("toggle");
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What you sent before you closed this: It is done."]);
+});
+
+test("a form closed and opened again before the browser says either has ended its attempt", async () => {
+  const note = later();
+  const { made, typed, done, send } = noted(() => note.promise);
+  await rest();
+  send.click();
+  const summary = made.tagged("summary")[0] as Page;
+  summary.click();
+  summary.click();
+  assert.equal(made.open, true);
+  await rest();
+  note.resolve({ added: { note: "one" } });
+  await rest();
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What you sent before you closed this: It is done."]);
+});
+
+test("a form closed while it looks at what is there sends nothing", async () => {
+  const looks = later();
+  const { kernel, ground } = setup({ "source.write": { written: { revision: 5 } } });
+  const made = new AppPage(ground, "Example").form("source.write", [{ name: "path" }], ({ path }, at = 0) => ({ entry: ENTRY, path, at }), undefined, "Write", undefined, { there: () => looks.promise as never, looksFirst: true }) as unknown as Page;
+  made.open = true;
+  (made.tagged("input")[0] as Page).value = "a.txt";
+  made.classed("send")[0]?.click();
+  (made.tagged("summary")[0] as Page).click();
+  looks.resolve({ revision: 4 });
+  await rest();
+  assert.deepEqual([kernel.asked("source.write"), late(made), made.classed("send")[0]?.disabled], [[], "", false]);
+});
 
 // ── a member of the crew ─────────────────────────────────────
 
@@ -122,10 +176,10 @@ test("a conflict whose details come after Cancel does not arm the form that is o
 test("closing a form by its summary takes back that it may write over something", async () => {
   const { kernel, open } = await crewed(now);
   assert.equal(sends(open), "Save mine over it");
-  open.open = false;
-  await rest();
-  open.open = true;
-  assert.equal(sends(open), "Change Ada");
+  const summary = open.tagged("summary")[0] as Page;
+  summary.click();
+  summary.click();
+  assert.deepEqual([open.open, sends(open)], [true, "Change Ada"]);
   open.button("Change Ada").click();
   await rest();
   assert.deepEqual(kernel.asked("crew.set").map(({ seen }) => seen), [3, 3]);
@@ -142,7 +196,20 @@ test("a conflict is said though what is there now cannot be read, and nothing ma
   assert.deepEqual([kernel.asked("crew.set").map(({ seen }) => seen), sends(open), open.tagged("dd")[0]?.textContent], [[3, 3], "Save mine over it", "Elsewhere."]);
 });
 
-test("a form that another took the place of ends nothing of the other's", async () => {
+test("a form that another took the place of leaves the other as it is, and the page says how it ended", async () => {
+  const set = later();
+  const { view, open, changes, kernel } = await crewed(now);
+  kernel.answers["crew.set"] = () => set.promise;
+  open.button("Save mine over it").click();
+  const other = changes("Bo");
+  (other.tagged("textarea")[0] as Page).value = "Bo's draft.";
+  set.resolve({ set: { member: member(5, "My draft.") } });
+  await rest();
+  assert.equal(form(view, "Change Bo").tagged("textarea")[0]?.value, "Bo's draft.");
+  assert.equal(view.classed("feedback")[0]?.textContent, "Change Ada: It is done.");
+});
+
+test("what is there now, read too late for a form that another took the place of, arms neither", async () => {
   const fresh = later();
   const { view, open, changes } = await crewed(() => fresh.promise);
   const other = changes("Bo");
@@ -161,6 +228,7 @@ test("someone new takes nobody's place: whoever has the name already is shown fi
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
   const add = form(app.element as unknown as Page, "Add one to your crew");
+  add.open = true;
   const [name, text] = [add.tagged("input")[0], add.tagged("textarea")[0]] as [Page, Page];
   [name.value, text.value] = ["Ada", "Mine."];
   add.button("Add one to your crew").click();
@@ -174,12 +242,20 @@ test("someone new takes nobody's place: whoever has the name already is shown fi
 
 // ── the source of an entry ───────────────────────────────────
 
+/** How much of a file one answer of the source's home holds. */
+const PIECE = 20;
+
 /** A source as its home holds it: every file of it at one revision, which every write makes another. */
-async function sourced(files: Record<string, string>, more: Json = {}) {
+async function sourced(files: Record<string, string | Buffer>, more: Json = {}) {
   const held = { revision: 4, files };
   const { kernel, ground } = setup({
-    "entry.inspect": ({ entry: named, file, after }: Json) => {
-      if (file !== undefined) return file in held.files ? { file: { content: { text: held.files[file] }, path: file, revision: held.revision } } : refusal("file_not_found", "There is no such file.", "not_found");
+    "entry.inspect": ({ entry: named, file, from = 0, after }: Json) => {
+      const whole = held.files[file];
+      if (file !== undefined && whole === undefined) return refusal("file_not_found", "There is no such file.", "not_found");
+      if (whole !== undefined) {
+        const [piece, next] = [whole.slice(from, from + PIECE), from + PIECE < whole.length ? { next: from + PIECE } : {}];
+        return { file: { content: typeof piece === "string" ? { text: piece } : { base64: piece.toString("base64") }, path: file, revision: held.revision, ...next } };
+      }
       const { entry: of } = reads("entry.inspect", { entry: named }) as Json;
       const later = Object.keys(held.files).filter((path) => after === undefined || path > after);
       return { entry: { ...of, source: { revision: held.revision, more: later.length > 1, files: later.slice(0, 1).map((path) => ({ path, bytes: held.files[path]?.length })) } } };
@@ -222,6 +298,39 @@ test("a new file of a source whose name was taken meanwhile is written over it o
   open.button("Write it all the same").click();
   await rest();
   assert.equal(held.files["src/notes.txt"], "My draft.");
+});
+
+test("a text that comes in pieces is shown whole before it is written over, and all of one revision", async () => {
+  const long = "0123456789".repeat(7);
+  const { held, makes, kernel } = await sourced({ "a.txt": long });
+  const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+  // Somebody writes it between its second piece and its third: it is read again from its beginning.
+  let isWritten = false;
+  kernel.answers["entry.inspect"] = (args: Json) => {
+    if (args.from === 2 * PIECE && !isWritten) {
+      isWritten = true;
+      held.files["a.txt"] = long.toUpperCase().replace("0", "X");
+      held.revision++;
+    }
+    return reads(args);
+  };
+  const open = await makes("a.txt", "mine");
+  assert.equal(open.tagged("pre")[0]?.textContent, long.replace("0", "X"));
+  open.button("Write it all the same").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], kernel.asked("source.write").at(-1)?.at], ["mine", 5]);
+});
+
+test("what cannot be shown of a source does not look as if it had been, and is not written over from there", async () => {
+  const picture = Buffer.from([0x89, 0x50, 0xff, 0xfe]);
+  const { held, makes, kernel } = await sourced({ "a.png": picture });
+  const open = await makes("a.png", "mine");
+  assert.match(said(open), /There is a a\.png in this source already, 4 bytes/);
+  assert.match(open.textContent, /It is not text, so it is not written over from here/);
+  assert.deepEqual([sends(open), open.tagged("pre")], ["New file", []]);
+  open.button("New file").click();
+  await rest();
+  assert.deepEqual([held.files["a.png"], kernel.asked("source.write")], [picture, []]);
 });
 
 test("what may be written over is the file that was shown, and none that is named after it", async () => {
