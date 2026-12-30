@@ -323,6 +323,7 @@ A share is one owner's explicit grant of access to a single resource, and is the
 | Reagent | Runs as the owner's instance, inside the owner's athanor, on the owner's approvals, keys, state, and budget | The owner's rights; the decision record logs who triggered it |
 
 - **Audience:** One person, the members currently seated in one shared thread, or everyone admitted to the home. Thread membership is evaluated live on every use.
+- **A thread share needs its owner's seat:** Only someone seated in a thread shares with it, and the share is used only while they sit there. The commit that takes their seat away, by whoever's hand, ends it for good: a thread that closes has no shares left, and neither a new seat nor a pair that reopens brings one back.
 - **Single owner:** A share never outlives its owner's standing, and only its owner can modify or revoke it. Shared threads cannot own shares.
 - **Vault sharing restrictions:** A vault entry can be shared only when it is not disclosable, is not an OAuth account, and its destination names both allowed HTTP methods and paths. A share never discloses secrets.
 - **Usage caps:** Daily caps apply per person and across all users combined. An omitted cap means unlimited; zero disables use.

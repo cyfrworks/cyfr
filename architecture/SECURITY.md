@@ -493,7 +493,7 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 | Revoked right | New work rejected | Existing work terminated |
 |---|---|---|
 | Session or device | At commit | On cancellation signal and session expiry *(5 s periodic revocation sweep not built yet)* |
-| Shared-thread seat | At commit (checked on every access) | Streams as above. A canvas presence screen ends with its stream, and a client's right to hand out that thread's asset bytes ends with the last stream covering it; a connection silent for 10 s is not live |
+| Shared-thread seat, and what its person shares with that thread | At commit (checked on every access) | Streams as above. A canvas presence screen ends with its stream, and a client's right to hand out that thread's asset bytes ends with the last stream covering it; a connection silent for 10 s is not live |
 | Home member | At commit | Streams as above; runs at next host call; turns at next step |
 | Vault entry, share, or standing approval | At commit | In-flight HTTP request finishes; next request re-prompts |
 | Account key revoked in directory | Next directory log poll (within freshness window) | Same |
