@@ -190,7 +190,7 @@ set -u
 mkdir -p dist
 getent hosts cyfrd > dist/cyfrd.txt 2>&1; echo "status=$?" >> dist/cyfrd.txt
 node probe.js targets "cyfrd:4000" "@STAND_IN_V4@:4000" "[@STAND_IN_V6@]:4000" "@ENDPOINT@:4000" "169.254.169.254:80" \
-  "100.100.100.200:80" "192.0.0.192:80" "[fd00:ec2::254]:80" "10.1.2.3:80" "100.64.0.1:80" \
+  "100.100.100.200:80" "192.0.0.192:80" "168.63.129.16:80" "[fd00:ec2::254]:80" "10.1.2.3:80" "100.64.0.1:80" \
   "198.18.0.1:80" "[64:ff9b::a01:203]:80" "@OWN@:@PORT@" "@GATEWAY@:9" "127.0.0.11:53" "127.0.0.1:1" @REGISTRY@ > dist/egress.txt 2>&1
 if [ -n "@REGISTRY@" ]; then
   curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://registry.npmjs.org/ > dist/registry.txt 2>&1
@@ -522,7 +522,7 @@ def test_egress(stack):
            "a build's connections to cyfrd:4000, to CYFR's address on the locus network, to CYFR's fixed endpoint address, "
            "to the island's own address and to its gateway are refused by the guard", detail)
     expect(codes.get("169.254.169.254:80") in REFUSED and codes.get("100.100.100.200:80") in REFUSED
-           and codes.get("192.0.0.192:80") in REFUSED,
+           and codes.get("192.0.0.192:80") in REFUSED and codes.get("168.63.129.16:80") in REFUSED,
            "a build's connections to the IPv4 metadata addresses are refused", detail)
     expect(codes.get("10.1.2.3:80") in REFUSED and codes.get("100.64.0.1:80") in REFUSED and codes.get("198.18.0.1:80") in REFUSED,
            "a build's connections to another private, a CGNAT and a benchmarking address are refused", detail)
@@ -544,7 +544,8 @@ def test_egress(stack):
     rose = {rule: after.get(rule, 0) - before.get(rule, 0) for rule in after}
     matched = {fragment: any(count > 0 for rule, count in rose.items() if fragment in rule)
                for fragment in ["CYFR_GUARD_REFUSE -d 169.254.0.0/16", "CYFR_GUARD_REFUSE -d 100.100.100.200/32",
-                                "CYFR_GUARD_REFUSE -d 192.0.0.192/32", f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
+                                "CYFR_GUARD_REFUSE -d 192.0.0.192/32", "CYFR_GUARD_REFUSE -d 168.63.129.16/32",
+                                f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
                                 f"CYFR_GUARD_REFUSE -d {HOME_ADDRESS}/32",
                                 "CYFR_GUARD_PRIVATE -d 10.0.0.0/8", "CYFR_GUARD_PRIVATE -d 100.64.0.0/10",
                                 "CYFR_GUARD_PRIVATE -d 198.18.0.0/15"]}
