@@ -215,30 +215,24 @@ async fn an_account_the_registry_does_not_answer_of_holds_nobody_else_up() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_registry_that_is_out_is_asked_three_times_and_whoever_came_in_stays_listed() {
+async fn whoever_comes_in_while_the_registry_is_out_is_asked_of_once_it_is_back() {
     let home = home();
     let account = alice().identifier;
     let me = home.alice().await;
-    for number in 1..=5 {
-        here(&home, number).await;
-    }
     reads_names(&home.sanctum).await;
     home.directory.named();
 
     // She took a name and comes in while the registry is out.
     home.directory.names(&account, "alice");
-    home.clock.advance_ms(DAY_MS);
     home.alice().await;
     home.directory.reachable(false);
     reads_names(&home.sanctum).await;
-    let asked = home.directory.named();
-    assert_eq!((asked.len(), asked.first()), (3, Some(&account)));
-    // Once it is back she is asked of, though what the home read of her is
-    // not a day old: after those it did not get to, since she was tried.
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
+    // Once it is back she is asked of, though that she had none was read
+    // today.
     home.directory.reachable(true);
-    home.clock.advance_ms(1);
     reads_names(&home.sanctum).await;
-    assert_eq!(home.directory.named().len(), 6);
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
     let named = home.name_of(&me, person_of(&me)).await;
     assert_eq!(named.as_deref(), Some("alice"));
 }
