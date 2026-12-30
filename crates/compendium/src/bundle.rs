@@ -173,22 +173,47 @@ fn named_path(record: &[u8]) -> Result<Option<String>, Refusal> {
     Ok(path)
 }
 
-/// The files of `archive`. A folder is nothing by itself, a link or a
-/// device refuses the whole, and so does a path that leaves the root, one
-/// given twice, or more than `bounds`.
+/// The files of `archive`, none of which is given twice.
 pub(crate) fn read(archive: &[u8], bounds: Bounds) -> Result<Files, Refusal> {
     let mut files = Files::new();
+    each(archive, bounds, |path, bytes| {
+        let twice = files.insert(path, bytes.to_vec()).is_some();
+        (!twice).then_some(()).ok_or(INVALID)
+    })?;
+    Ok(files)
+}
+
+/// The file at `wanted` in `archive`, and no copy of any other.
+pub(crate) fn file(
+    archive: &[u8],
+    bounds: Bounds,
+    wanted: &str,
+) -> Result<Option<Vec<u8>>, Refusal> {
+    let mut found = None;
+    each(archive, bounds, |path, bytes| {
+        if path == wanted {
+            found = Some(bytes);
+        }
+        Ok(())
+    })?;
+    Ok(found.map(<[u8]>::to_vec))
+}
+
+/// Has `takes` have each file of `archive`. A folder is nothing by itself, a
+/// link or a device refuses the whole, and so does a path that leaves the root
+/// or more than `bounds`.
+fn each<'a>(
+    archive: &'a [u8],
+    bounds: Bounds,
+    mut takes: impl FnMut(String, &'a [u8]) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
     let (mut rest, mut long) = (archive, None);
-    let mut all = 0_usize;
+    let (mut count, mut all) = (0_usize, 0_usize);
     loop {
         // One that ends without its two empty blocks was cut off.
         let (header, after) = rest.split_at_checked(BLOCK).ok_or(INVALID)?;
         if header.iter().all(|byte| *byte == 0) {
-            return if long.is_none() {
-                Ok(files)
-            } else {
-                Err(INVALID)
-            };
+            return if long.is_none() { Ok(()) } else { Err(INVALID) };
         }
         let sum: u32 = header.iter().enumerate().fold(0, |sum, (at, byte)| {
             sum + u32::from(if (148..156).contains(&at) {
@@ -238,12 +263,14 @@ pub(crate) fn read(archive: &[u8], bounds: Bounds) -> Result<Files, Refusal> {
                 };
                 let path = path.strip_prefix("./").unwrap_or(&path).to_owned();
                 all += size;
-                if files.len() == bounds.files || all > bounds.bytes {
+                count += 1;
+                if count > bounds.files || all > bounds.bytes {
                     return Err(TOO_LARGE);
                 }
-                if !is_path(&path) || files.insert(path, bytes.to_vec()).is_some() {
+                if !is_path(&path) {
                     return Err(INVALID);
                 }
+                takes(path, bytes)?;
             }
             _ => return Err(INVALID),
         }
@@ -291,6 +318,11 @@ mod tests {
         let files = self::files([(&long, b"one"), (&deep, b"two")]);
         let archive = write(&files);
         assert_eq!(read(&archive, ROOM).unwrap(), files);
+        // One by itself is the one that is asked for.
+        for (path, bytes) in &files {
+            assert_eq!(file(&archive, ROOM, path).unwrap().as_ref(), Some(bytes));
+        }
+        assert_eq!(file(&archive, ROOM, "a"), Ok(None));
         // The short name of a whole archive is text, for whoever reads it.
         let named = archive
             .chunks(BLOCK)

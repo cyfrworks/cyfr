@@ -26,7 +26,7 @@ func (s *server) handlePacks(c *client, req *protocol.Request) {
 	if s.keepsNoHomes(c, req) {
 		return
 	}
-	if s.clientEnded(c) {
+	if c.ended() {
 		return
 	}
 	switch req.Type {

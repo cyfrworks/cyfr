@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // known is what a route's names are answered from: every name, by the
@@ -55,42 +57,50 @@ func knownOf(r *route) known {
 	return known{hosts: hosts}
 }
 
-// answer is the answer to query, and whether it names a host k holds: a
-// host's addresses, nothing where it is asked for anything else, and NXDOMAIN
-// for every other name, which a program reads at once as a name there is
-// not (a refusal has some ask again until they give up). Over UDP it is no
-// longer than the query takes, and says that it was cut short; over a stream
-// it is whole. What is no query has no answer, nil.
-func (k known) answer(query []byte, stream bool) (answer []byte, held bool) {
+// refusal is a name a query asked for that its asker does not reach, and why;
+// the zero one is none.
+type refusal struct{ name, reason string }
+
+// answer is the answer to query, and the name it refuses: a host's addresses,
+// nothing where it is asked for anything else, and NXDOMAIN for every other
+// name, which a program reads at once as a name there is not (a refusal has
+// some ask again until they give up). Over UDP it is no longer than the query
+// takes, and says that it was cut short; over a stream it is whole. What is no
+// query has no answer, nil.
+func (k known) answer(query []byte, stream bool) (answer []byte, refused refusal) {
 	var p dnsmessage.Parser
 	asked, err := p.Start(query)
 	if err != nil || asked.Response {
-		return nil, false
+		return nil, refusal{}
 	}
 	header := dnsmessage.Header{ID: asked.ID, Response: true, OpCode: asked.OpCode,
 		RecursionDesired: asked.RecursionDesired, RecursionAvailable: true}
 	if asked.OpCode != 0 {
 		header.RCode = dnsmessage.RCodeNotImplemented
-		return packed(header, nil, nil, false), false
+		return packed(header, nil, nil, false), refusal{}
 	}
 	q, room, extended, err := questionOf(&p)
 	if err != nil {
 		header.RCode = dnsmessage.RCodeFormatError
-		return packed(header, nil, nil, false), false
+		return packed(header, nil, nil, false), refusal{}
 	}
-	addresses, held := k.hosts[strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))]
+	name := strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))
+	addresses, held := k.hosts[name]
 	if !held {
-		header.RCode = dnsmessage.RCodeNameError
+		header.RCode, refused = dnsmessage.RCodeNameError, refusal{name, protocol.ReasonNotNamed}
 	}
 	addresses = slices.DeleteFunc(slices.Clone(addresses), func(a netip.Addr) bool {
 		return q.Class != dnsmessage.ClassINET || q.Type != typeOf(a)
 	})
+	if held && q.Class == dnsmessage.ClassINET && q.Type == dnsmessage.TypeA && len(addresses) == 0 {
+		refused = refusal{name, protocol.ReasonNoIPv4}
+	}
 	answer = packed(header, &q, addresses, extended)
 	if !stream && len(answer) > room {
 		header.Truncated = true
 		answer = packed(header, &q, nil, extended)
 	}
-	return answer, held
+	return answer, refused
 }
 
 // questionOf is the one question p is at, how long an answer over UDP may be

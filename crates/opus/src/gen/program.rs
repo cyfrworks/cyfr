@@ -243,6 +243,69 @@ pub mod program {
             None
         }
     }
+    /// The hosts a program of yours asked for by name and did not reach.
+    pub struct ProgramRefusals;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramRefusalsArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramRefusalsArgs);
+    impl ::std::fmt::Debug for ProgramRefusalsArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramRefusalsArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramRefusalsArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramRefusalsAnswer {
+        #[serde(rename = "refusals")]
+        Refusals { refusals: Vec<Refusal> },
+    }
+    ::prima::object_only!(ProgramRefusalsAnswer);
+    impl ::std::fmt::Debug for ProgramRefusalsAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramRefusalsAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramRefusals {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.refusals");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            summary: "The hosts a program of yours asked for by name and did not reach.",
+            args_schema: None,
+            title: "What this program was refused",
+            sentence: None,
+        };
+        type Args = ProgramRefusalsArgs;
+        type Answer = ProgramRefusalsAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Open a program's terminal, type there, or close it.
     pub struct ProgramSession;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -781,6 +844,43 @@ pub mod program {
     ::prima::name_only!(Provider);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Refusal {
+        pub at: u64,
+        pub host: String,
+        pub reason: RefusalReason,
+    }
+    ::prima::object_only!(Refusal);
+    impl ::std::fmt::Debug for Refusal {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Refusal")
+        }
+    }
+    impl ::prima::op::Bounded for Refusal {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_text("host", &self.host, 1, 253)?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum RefusalReason {
+        #[serde(rename = "not_named")]
+        NotNamed,
+        #[serde(rename = "no_ipv4")]
+        NoIpv4,
+    }
+    ::prima::name_only!(RefusalReason);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Resize {
         pub columns: u64,
         pub rows: u64,
@@ -1035,6 +1135,14 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramListAnswer, ::prima::Refusal>>;
+        /// The hosts a program of yours asked for by name and did not reach.
+        fn refusals(
+            &self,
+            call: ::sanctum::Admitted<ProgramRefusals>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ProgramRefusalsAnswer, ::prima::Refusal>,
+        >;
         /// Open a program's terminal, type there, or close it.
         fn session(
             &self,
@@ -1077,6 +1185,7 @@ pub mod program {
             .with::<ProgramCreate>()
             .with::<ProgramDelete>()
             .with::<ProgramList>()
+            .with::<ProgramRefusals>()
             .with::<ProgramSession>()
             .with::<ProgramUpdate>()
             .with_stream::<ProgramOutput>()
@@ -1086,6 +1195,7 @@ pub use program::{
     ProgramCreate, ProgramCreateAnswer, ProgramCreateArgs, ProgramDelete,
     ProgramDeleteAnswer, ProgramDeleteArgs, ProgramHandlers, ProgramList,
     ProgramListAnswer, ProgramListArgs, ProgramOutput, ProgramOutputSubject,
-    ProgramSession, ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate,
-    ProgramUpdateAnswer, ProgramUpdateArgs,
+    ProgramRefusals, ProgramRefusalsAnswer, ProgramRefusalsArgs, ProgramSession,
+    ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate, ProgramUpdateAnswer,
+    ProgramUpdateArgs,
 };
