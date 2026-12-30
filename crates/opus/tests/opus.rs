@@ -23,6 +23,16 @@ mod ending;
 mod files;
 #[path = "opus/host.rs"]
 mod host;
+/// The teller that is shipped, for each test that has a real one: once, since
+/// it names its folders by how many it made.
+#[cfg(target_os = "linux")]
+#[path = "../../sanctum/tests/live/teller.rs"]
+#[expect(
+    dead_code,
+    unreachable_pub,
+    reason = "it is the teller of every test that has a real one"
+)]
+mod live_teller;
 #[path = "opus/programs.rs"]
 mod programs;
 #[path = "opus/scripted.rs"]
