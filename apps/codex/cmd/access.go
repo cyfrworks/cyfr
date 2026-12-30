@@ -164,17 +164,23 @@ func openLocked(ctx context.Context, command string, out io.Writer) (stackEngine
 // openLockedOwing is openLocked for a command that stops the stack itself,
 // whose recovery starts nothing an interrupted command owes a start
 // (access.Engine.ResumeOwing). first runs once the lock is held and before the
-// recovery, and its error ends the command there.
-func openLockedOwing(ctx context.Context, command string, out io.Writer, first func() error) (stackEngine, func(), []access.Receipt, error) {
+// recovery, and its error ends the command there; back takes back what it did
+// where the command ends before openLockedOwing has answered an engine.
+func openLockedOwing(ctx context.Context, command string, out io.Writer, first func() error, back func()) (stackEngine, func(), []access.Receipt, error) {
 	e, err := openEngine(".")
 	if err != nil {
 		return nil, nil, nil, engineFailure(err)
 	}
 	resume := func(ctx context.Context) ([]access.Receipt, error) {
-		if err := first(); err != nil {
-			return nil, err
+		err := first()
+		var receipts []access.Receipt
+		if err == nil {
+			receipts, err = e.ResumeOwing(ctx)
 		}
-		return e.ResumeOwing(ctx)
+		if err != nil {
+			back()
+		}
+		return receipts, err
 	}
 	return recovered(ctx, e, resume, command, out)
 }
@@ -188,12 +194,14 @@ func lockedEngine(ctx context.Context, e stackEngine, command string, out io.Wri
 	return recovered(ctx, e, e.Resume, command, out)
 }
 
-// recovered is lockedEngine with resume as e's recovery.
+// recovered is lockedEngine with resume as e's recovery. A copy of a snapshot
+// that a killed restore left goes with it (dropLeftStages).
 func recovered(ctx context.Context, e stackEngine, resume func(context.Context) ([]access.Receipt, error), command string, out io.Writer) (stackEngine, func(), []access.Receipt, error) {
 	unlock, err := e.Lock(command)
 	if err != nil {
 		return nil, nil, nil, engineFailure(err)
 	}
+	dropLeftStages()
 	receipts, err := resume(ctx)
 	for _, r := range receipts {
 		fmt.Fprintln(out, "Recovered: "+describeReceipt(r))

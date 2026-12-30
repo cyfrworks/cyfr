@@ -250,6 +250,10 @@ async fn a_call_whose_kept_answer_went_first_is_uncertain_and_not_done_again() {
     for _ in 0..2 {
         let lost = why(home.asks_of(&owner, &me, call(1), "two").await);
         assert_eq!(lost, at(Class::Uncertain, "answer_lost", Stage::Once));
+        // Nor does what she is told of it say that it was refused.
+        let told = door::decisions(&home, me.clone(), json!({ "limit": 1 })).await;
+        let told = (&told[0]["came_to"], &told[0]["class"]);
+        assert_eq!(told, (&json!("unknown"), &json!("uncertain")));
     }
     assert_eq!(owner.kept(), 0);
     home.clock.advance_ms(IDEMPOTENCY_RETENTION_MS);

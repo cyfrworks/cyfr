@@ -112,6 +112,16 @@ impl Handlers for Owners {
                     outcome
                 });
             }
+            if call.name.as_str() == "file.offer" {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let outcome = offers(sanctum, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    outcome
+                });
+            }
             if call.name.as_str() == "file.look" && self.looks.load(Ordering::Relaxed) {
                 let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move {
@@ -183,6 +193,22 @@ async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
     listed.await
 }
 
+/// A file a turn offers to somebody, whom the Gate lets it reach or not.
+async fn offers(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+    use opus::ops::{FileOffer, FileOfferAnswer};
+    let offers = |_| -> BoxFuture<'static, _> {
+        Box::pin(async {
+            Ok(FileOfferAnswer::Offered {
+                offer: prima::OfferId::mint(1, [9; 10]),
+                expires_at: 1_000,
+            })
+        })
+    };
+    let gate = sanctum.gate();
+    let offered = gate.answer::<FileOffer>(&call.caller, call.raw, offers, sanctum::unrepeatable);
+    offered.await
+}
+
 /// The picture a turn looks at, as whoever keeps its person's files answers.
 async fn looks(sanctum: &Sanctum, opus: Arc<Opus>, call: Dispatch) -> Outcome {
     use opus::ops::{FileHandlers, FileLook};
@@ -223,6 +249,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
                 Leave::Given => FileWriteAnswer::Written {
                     revision: 1,
                     size: 4,
+                    already: None,
                 },
             })
         })
@@ -423,7 +450,7 @@ pub(crate) fn home_with_programs(at: String) -> Home {
     let opus = move |sanctum: Arc<Sanctum>, compendium| {
         let home = sanctum.store().home();
         let locus = Arc::new(opus::LocusClient::new(home, Some(endpoint)));
-        let outward = Arc::new(opus::testkit::Outside::default());
+        let outward = Arc::new(sanctum::testing::Outside::default());
         let egress = opus::EgressPolicy::default();
         Opus::new(
             sanctum,

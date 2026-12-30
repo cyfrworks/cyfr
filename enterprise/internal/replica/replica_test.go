@@ -547,23 +547,270 @@ func (s *stalled) Delete(ctx context.Context, _ string) replica.Is {
 	return replica.Unknown
 }
 
-// What was tried is cleaned up after, for a while and no longer: every home
-// waits for whoever tries it. What was refused left nothing.
+// What was tried is cleaned up after, for a while and no longer. What was refused left
+// nothing.
 func TestAStorageThatStallsIsNotWaitedForForEver(t *testing.T) {
 	for puts, deletes := range map[replica.Is]int32{replica.Unknown: 1, replica.Refused: 0} {
 		synctest.Test(t, func(t *testing.T) {
 			storage := &stalled{puts: puts}
 			group := &replica.Group{Storage: storage, Node: node, Log: slog.New(slog.DiscardHandler)}
-			ctx, gone := context.WithCancel(t.Context())
-			gone()
 			began := time.Now()
-			if err := group.Ready(ctx); err == nil {
+			if err := group.Ready(t.Context()); err == nil {
 				t.Error("it is ready")
 			}
 			if took := time.Since(began); took > 10*time.Second || storage.deletes.Load() != deletes {
 				t.Errorf("%s: it took %s, and %d deletions", puts, took, storage.deletes.Load())
 			}
 		})
+	}
+}
+
+// mute is a storage that takes what it is asked and answers nothing, until it is to.
+type mute struct {
+	replica.Storage
+	speaks atomic.Bool
+	// puts are the writes that it was asked for, and waits those that wait still.
+	puts, waits atomic.Int32
+}
+
+func (m *mute) Put(ctx context.Context, key string, body replica.Body, when replica.If) (replica.Is, string) {
+	m.puts.Add(1)
+	if m.speaks.Load() {
+		return m.Storage.Put(ctx, key, body, when)
+	}
+	m.waits.Add(1)
+	defer m.waits.Add(-1)
+	<-ctx.Done()
+	return replica.Unknown, ""
+}
+
+func (m *mute) Delete(ctx context.Context, key string) replica.Is {
+	if m.speaks.Load() {
+		return m.Storage.Delete(ctx, key)
+	}
+	<-ctx.Done()
+	return replica.Unknown
+}
+
+// Whoever waits for a storage that is silent waits as long as they have themselves, and
+// for nobody else: it is asked once for all of them, for as long as one is there.
+func TestManyWaitForASilentStorageEachAsLongAsItHas(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		storage := new(mute)
+		group := &replica.Group{Storage: storage, Node: node, Log: slog.New(slog.DiscardHandler)}
+		began := time.Now()
+		var all sync.WaitGroup
+		for _, has := range []time.Duration{3 * time.Second, time.Second, 2 * time.Second, 0, time.Second} {
+			all.Go(func() {
+				ctx, done := context.WithTimeout(t.Context(), has)
+				defer done()
+				if err := group.Ready(ctx); !errors.Is(err, replica.ErrSilent) || !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("whoever has %s is answered %v", has, err)
+				}
+				if took := time.Since(began); took != has {
+					t.Errorf("whoever has %s waits %s", has, took)
+				}
+			})
+		}
+		time.Sleep(2500 * time.Millisecond)
+		if asked, waits := storage.puts.Load(), storage.waits.Load(); asked != 1 || waits != 1 {
+			t.Errorf("it was asked %d times, and is still %d times", asked, waits)
+		}
+		all.Wait()
+		synctest.Wait()
+		if waits := storage.waits.Load(); waits != 0 {
+			t.Error("it is asked for nobody")
+		}
+		// Whoever is gone already has nothing asked.
+		gone, done := context.WithCancel(t.Context())
+		done()
+		asked := storage.puts.Load()
+		if err := group.Ready(gone); !errors.Is(err, context.Canceled) || time.Since(began) != 3*time.Second {
+			t.Errorf("it is answered %v after %s", err, time.Since(began))
+		}
+		synctest.Wait()
+		if storage.puts.Load() != asked {
+			t.Error("it is asked for one that is gone")
+		}
+		// Nobody waits longer than one that was given up takes to clean up, and one of its own.
+		began = time.Now()
+		if err := group.Ready(t.Context()); !errors.Is(err, replica.ErrSilent) || time.Since(began) > 20*time.Second {
+			t.Errorf("it is answered %v after %s", err, time.Since(began))
+		}
+	})
+}
+
+// unheldOnce is a storage that takes whatever it is sent, whatever is to be so for it, as it is
+// tried first, and holds every condition from then on. What was tried first is not cleaned up
+// after before it is told to.
+type unheldOnce struct {
+	replica.Storage
+	tries  atomic.Int32
+	cleans chan struct{}
+}
+
+func (u *unheldOnce) Put(_ context.Context, key string, body replica.Body, _ replica.If) (replica.Is, string) {
+	switch text, _ := io.ReadAll(body); {
+	case string(text) == "first":
+		u.tries.Add(1)
+		return replica.Done, "v1"
+	case string(text) == "second":
+		return replica.Done, "v2"
+	case u.tries.Load() == 1:
+		return replica.Done, "wrong"
+	case strings.HasSuffix(key, "-gone"):
+		return replica.Missing, ""
+	}
+	return replica.Unmet, ""
+}
+
+func (u *unheldOnce) Get(context.Context, string) (replica.Is, string, io.ReadCloser, int64) {
+	return replica.Done, "v2", io.NopCloser(strings.NewReader("second")), 6
+}
+
+func (u *unheldOnce) Delete(ctx context.Context, _ string) replica.Is {
+	select {
+	case <-u.cleans:
+		return replica.Done
+	case <-ctx.Done():
+		return replica.Unknown
+	}
+}
+
+// That a storage holds no condition is so for whoever asks from then on, though everybody
+// who waited had gone before it was said: nobody is let to it by another trial meanwhile.
+func TestThatNoConditionIsHeldIsSaidThoughWhoeverAskedHasGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		storage := &unheldOnce{cleans: make(chan struct{})}
+		group := &replica.Group{Storage: storage, Node: node, Log: slog.New(slog.DiscardHandler)}
+		asks := func(ctx context.Context) <-chan error {
+			said := make(chan error, 1)
+			go func() { said <- group.Ready(ctx) }()
+			synctest.Wait()
+			return said
+		}
+		ctx, goes := context.WithCancel(t.Context())
+		first := asks(ctx)
+		goes()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Fatalf("whoever goes is answered %v", err)
+		}
+		next, after := asks(t.Context()), asks(t.Context())
+		select {
+		case err := <-next:
+			t.Fatalf("it is answered %v before it is known", err)
+		default:
+		}
+		close(storage.cleans)
+		for _, said := range []<-chan error{next, after, asks(t.Context())} {
+			if err := <-said; !errors.Is(err, replica.ErrUnheld) {
+				t.Errorf("it is answered %v", err)
+			}
+		}
+		if tries := storage.tries.Load(); tries != 1 {
+			t.Errorf("it is tried %d times", tries)
+		}
+	})
+}
+
+// Whoever asks as a trial ends that was given up is answered by one that is not.
+func TestWhoeverAsksAfterATrialWasGivenUpHasItsOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		holds := &unheldOnce{cleans: make(chan struct{})}
+		holds.tries.Store(1) // It holds every condition.
+		close(holds.cleans)
+		storage := &mute{Storage: holds}
+		group := &replica.Group{Storage: storage, Node: node, Log: slog.New(slog.DiscardHandler)}
+		ctx, done := context.WithTimeout(t.Context(), time.Second)
+		defer done()
+		if err := group.Ready(ctx); !errors.Is(err, replica.ErrSilent) {
+			t.Errorf("a silent one is answered as %v", err)
+		}
+		began := time.Now()
+		said := make(chan error, 1)
+		go func() { said <- group.Ready(t.Context()) }()
+		synctest.Wait()
+		storage.speaks.Store(true)
+		if err := <-said; err != nil || time.Since(began) > 5*time.Second {
+			t.Errorf("it is answered %v after %s", err, time.Since(began))
+		}
+	})
+}
+
+// A home closes at once while the storage is silent, however many others ask for theirs
+// there, and each is answered once it speaks.
+func TestAHomeClosesWhileTheStorageIsSilent(t *testing.T) {
+	storage := &mute{Storage: storageOf(replicatest.New(t), t)}
+	group := &replica.Group{Storage: storage, Node: node, Prefix: "group/", Log: slog.New(slog.DiscardHandler)}
+	stays := relays(t, group, other)
+	folder, err := os.MkdirTemp("", "relay.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(folder)
+	socket := filepath.Join(folder, "replica.sock")
+	relay, err := group.Relay(home, socket, os.Geteuid(), os.Getegid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{stays, socket, stays, socket} {
+		conn, err := net.Dial("unix", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := conn.Write(framed(`{"key":"claim","op":"get"}`, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); storage.waits.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("it is never asked")
+		}
+	}
+	began := time.Now()
+	if err := relay.Close(); err != nil || time.Since(began) > 2*time.Second {
+		t.Errorf("it closes after %s, %v", time.Since(began), err)
+	}
+	storage.speaks.Store(true)
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		head, _, err := asks(t, stays, framed(`{"key":"claim","op":"get"}`, ""))
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("the other home hears %s, %v", head, err)
+		}
+		if head == `{"is":"missing"}` {
+			break
+		}
+	}
+}
+
+// cut is a storage of which what is read breaks off, once.
+type cut struct {
+	*replica.S3
+	broke atomic.Bool
+}
+
+func (c *cut) Get(ctx context.Context, key string) (replica.Is, string, io.ReadCloser, int64) {
+	is, version, body, size := c.S3.Get(ctx, key)
+	if is == replica.Done && !c.broke.Swap(true) {
+		body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(io.LimitReader(body, 3), reader(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF })), body}
+	}
+	return is, version, body, size
+}
+
+// An answer that breaks off says nothing of the storage: it is asked again, and is no
+// reason to serve nobody.
+func TestAnAnswerThatBreaksOffDoesNotSayThatNoConditionIsHeld(t *testing.T) {
+	storage := &cut{S3: storageOf(replicatest.New(t), t)}
+	group := &replica.Group{Storage: storage, Node: node, Prefix: "group/", Log: slog.New(slog.DiscardHandler)}
+	if err := group.Ready(t.Context()); !errors.Is(err, replica.ErrSilent) || errors.Is(err, replica.ErrUnheld) {
+		t.Errorf("it is answered %v", err)
+	}
+	if err := group.Ready(t.Context()); err != nil {
+		t.Errorf("the next time it is answered %v", err)
 	}
 }
 

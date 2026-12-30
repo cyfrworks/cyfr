@@ -34,6 +34,7 @@ operations:
         body: { type: string, minLength: 1, maxLength: 40 }
     answers:
       sent: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { sent: done }
     words:
       title: Send
       labels: { body: Message }
@@ -93,6 +94,8 @@ impl Repository {
             let text = std::fs::read_to_string(workspace().join(path)).unwrap();
             this.write(path, &text);
         }
+        // The generator works on the tree it was built from alone.
+        this.copy("contracts/gen/src");
         this.write("Cargo.toml", "[workspace]\nmembers = [\"crates/aqua\"]\n");
         this.write(
             "crates/aqua/Cargo.toml",
@@ -115,6 +118,19 @@ impl Repository {
         let at = self.0.join(path);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(at, text).unwrap();
+    }
+
+    /// The folder at `path` as this workspace has it, with every folder in it.
+    fn copy(&self, path: &str) {
+        for entry in std::fs::read_dir(workspace().join(path)).unwrap() {
+            let entry = entry.unwrap();
+            let inner = format!("{path}/{}", entry.file_name().to_str().unwrap());
+            if entry.path().is_dir() {
+                self.copy(&inner);
+            } else {
+                self.write(&inner, &std::fs::read_to_string(entry.path()).unwrap());
+            }
+        }
     }
 
     fn edit(&self, path: &str, from: &str, to: &str) {

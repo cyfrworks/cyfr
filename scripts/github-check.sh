@@ -125,17 +125,26 @@ tree=$(git rev-parse --absolute-git-dir | cksum) || exit 69
 tree=${tree%% *}
 key=$(printf '%s\n' "$home" "$tree" "$commit" "$arch" "$command" | git hash-object --stdin) || exit 69
 
-# Whether nobody holds the lock of file $1.
-free() { flock -n -x "$1" true 2>/dev/null; }
-# Starts what follows the run of folder $1, unless something does.
+# Starts what follows the run of folder $1, unless something does. Whoever finds
+# the lock of `follower` free has it, and hands it to what it starts: so it is
+# never free while a run is followed, or about to be. With `unasked` it is asked
+# by somebody who does not wait for that run: one that has nothing at GitHub is
+# then over, unless another waits for it.
 followed() (
-  free "$1/follower" || exit 0
+  { exec {led}<>"$1/follower"; } 2>/dev/null &&
+    flock -n -x "$led" && [ -e "$1/follower" ] && [ ! -e "$1/status" ] || exit 1
+  if [ "${2:-}" = unasked ] && [ ! -e "$1/branch" ]; then
+    exec {asker}<>"$1/asker" && flock -n -x "$asker" && gone "$1"
+    exit 1
+  fi
   [ -z "$asker" ] || exec {asker}>&-
-  cd "$(cat "$1/home")" && "${apart[@]}" bash "$follow" "$1" </dev/null >/dev/null 2>&1
-  # Until it holds the lock.
-  for _ in $(seq 50); do free "$1/follower" && [ ! -e "$1/status" ] || exit 0; sleep 0.2; done
+  cd "$(cat "$1/home")" && "${apart[@]}" bash "$follow" "$1" "$led" </dev/null >/dev/null 2>&1
+  exit 0
 )
 asker=''
+# Takes the folder $1 away, whole in one step: what comes late to follow its run
+# finds all of it or nothing.
+gone() { mv "$1" "$KEPT.new.$$" && rm -rf "$KEPT.new.$$"; }
 
 if $stop; then
   found=0
@@ -153,7 +162,7 @@ finish() {
   local status=$?
   trap '' HUP INT TERM
   if [ -n "$taken" ]; then
-    rm -rf "$run"
+    gone "$run"
   elif [ -e "$run/branch" ]; then
     tell 'the run goes on: the same command on the same commit takes it over from this worktree, and --stop stops it'
   fi
@@ -169,21 +178,30 @@ printf '_START=%s\n' "$$"
 [ "$commit" != "$(git rev-parse HEAD)" ] || [ -z "$(git status --porcelain)" ] ||
   tell 'what is not committed here is not in it'
 
-# What nobody waits for: one that has no result, or whose result is a day old,
-# goes; this command's on this commit is taken over; and another is followed to
-# its end where what followed it was killed.
+# Whether folder $1 has nothing to give: its run did not end, or did so a day
+# ago, or just when it was told to stop.
+spent() {
+  [ -e "$1/status" ] &&
+    { [ -e "$1/stop" ] || [ "$(cat "$1/status")" = 125 ] || [ -n "$(find "$1/status" -mmin +1440)" ]; }
+}
+# What nobody waits for. This command's on this commit is taken over, however far
+# it is. Of the others the lock of `asker` is taken only where nothing follows
+# them: to what does it says that somebody waits.
 for each in "$KEPT".[0-9a-f]*; do
-  [ -e "$each/asker" ] || continue
-  exec {asker}<>"$each/asker" || continue
+  own=false
+  [[ ${each#"$KEPT".} != "$key".* ]] || [ -e "$each/stop" ] || own=true
+  if ! $own && [ ! -e "$each/status" ]; then
+    followed "$each" unasked
+    continue
+  fi
+  [ -e "$each/asker" ] && exec {asker}<>"$each/asker" || continue
   if flock -n -x "$asker" && [ -e "$each/asker" ]; then
-    if [ -e "$each/status" ] && { [ "$(cat "$each/status")" = 125 ] || [ -n "$(find "$each/status" -mmin +1440)" ]; }; then
-      rm -rf "$each"
-    elif [[ ${each#"$KEPT".} == "$key".* ]] && [ -e "$each/branch" ] && [ ! -e "$each/stop" ]; then
+    if spent "$each"; then
+      gone "$each"
+    elif $own; then
       run=$each
       tell "$ref ($commit) has a run of this command already, which nobody waits for"
       break
-    elif [ ! -e "$each/status" ]; then
-      followed "$each"
     fi
   fi
   exec {asker}>&-
@@ -207,10 +225,9 @@ while :; do
   told=$lines
   ! $ended || break
   # What follows it was killed with everything else, or was never there.
-  if free "$run/follower"; then
-    [ "$started" -lt 5 ] || { tell 'nothing follows the run for long'; exit 125; }
+  if followed "$run"; then
     started=$((started + 1))
-    followed "$run"
+    [ "$started" -le 5 ] || { tell 'nothing follows the run for long'; exit 125; }
   fi
   # Without the lock, which it would hold for as long as it outlives this.
   sleep 5 {asker}>&- & wait "$!"

@@ -39,6 +39,7 @@ mod link;
 mod live;
 #[path = "gen.rs"]
 pub mod ops;
+pub mod outward;
 mod people;
 mod ports;
 mod projection;
@@ -96,6 +97,7 @@ pub use gate::{
 };
 pub use grants::{Addresses, CameBack};
 pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
+pub use outward::{OutwardHttp, Unattached, Unheard};
 pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken,
     SignInAnswer, is_paused,
@@ -113,7 +115,7 @@ pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
 pub use shares::{SHARE_USED_UP, SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
-pub use vault::{Vault, VaultEntry};
+pub use vault::{VAULT, Vault, VaultEntry};
 pub use witness::{Notice, Witness};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of
