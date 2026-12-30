@@ -8,7 +8,7 @@
 import { button, el, floating } from "./dom.ts";
 import type { Thread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
-import type { Ground } from "./parts.ts";
+import type { Choice, Ground } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
 
@@ -17,7 +17,7 @@ type Shared = { title: string; seat?: string };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 /** Every shared thread the person sits in: by its title, or one of two people by who the other is. */
-export async function shared({ kernel, people }: Ground, archived = false): Promise<Map<string, Shared>> {
+async function shared({ kernel, people }: Ground, archived = false): Promise<Map<string, Shared>> {
   const sits = new Map<string, Shared>();
   for (let after: string | undefined, more = true; more; ) {
     const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
@@ -30,6 +30,33 @@ export async function shared({ kernel, people }: Ground, archived = false): Prom
     more = page.more && after !== undefined;
   }
   return sits;
+}
+
+/** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
+const begun = (id: string) => new Date(parseInt(id.slice(id.indexOf("_") + 1).replaceAll("-", "").slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+/** The shared threads to choose among. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
+export async function sharedChoices(ground: Ground): Promise<Choice[]> {
+  const { kernel, people } = ground;
+  const threads = [...(await shared(ground))].map(([thread, { title, seat }]) => ({ thread, words: seat && seat !== title ? `${title}, with ${seat}` : title }));
+  /** Adds what `more` says to each that reads as another does. */
+  const apart = async (more: (thread: string) => Promise<string>) => {
+    const alike = threads.filter(({ words }) => threads.filter((other) => other.words === words).length > 1);
+    await Promise.all(alike.map(async (one) => void (one.words += await more(one.thread))));
+  };
+  await apart(async (thread) => {
+    try {
+      const { people: page } = await kernel.call("shared_thread.people", { thread });
+      const others = page.people.filter(({ person }) => person !== people.me?.person).map(({ person }) => people.name(person)).sort();
+      const [some, rest] = [others.slice(0, 3), others.length - 3];
+      return others.length === 0 ? ", with nobody else" : `, with ${some.join(", ")}${rest > 0 || page.more ? ` and ${page.more ? "many" : rest} more` : ""}`;
+    } catch {
+      // When it was begun tells it apart.
+      return "";
+    }
+  });
+  await apart(async (thread) => `, begun ${begun(thread)}`);
+  return threads.map(({ thread, words }) => [thread, words]);
 }
 
 export class Threads {
