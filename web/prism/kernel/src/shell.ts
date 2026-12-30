@@ -54,6 +54,8 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** What is said of an account that holds no name at its registry. */
+const NAMELESS = "an account with no name";
 /** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
 const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
@@ -152,6 +154,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
+        whose();
         wanted = undefined;
         draft = "";
         place = undefined;
@@ -225,6 +228,28 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     return layer;
   }
 
+  /**
+   * Says above every card and form which CYFR asks, and of which account,
+   * in the kernel's own words: whoever is signed in under another account
+   * than they think, or at another CYFR, sees it there. The account is said
+   * by the name it holds at its registry, once the home has said it.
+   */
+  function whose(account?: string): void {
+    const { host } = new URL(location.origin);
+    for (const said of [layer.whose, forms.whose]) said.textContent = account === undefined ? host : `${host} · ${account}`;
+  }
+
+  /** Asks the home who is signed in, and says it for as long as that session lasts. */
+  async function who(): Promise<void> {
+    const began = session;
+    const me = await confirmations.call("athanor.get", {});
+    const person = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor.person : undefined;
+    const people = typeof person === "string" ? await confirmations.list("shared_thread.everyone", "everyone", "person", "people") : undefined;
+    if (began !== session || !people) return;
+    const name = people.find((named) => named.person === person)?.name;
+    whose(typeof name === "string" ? name : NAMELESS);
+  }
+
   function ready(told: Ready): void {
     signIn.hidden = true;
     signedIn.hidden = false;
@@ -233,6 +258,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     waiting = undefined;
     browser.arrived();
     confirmations.session(told.session_id);
+    void who();
     // Another activation is another run of the home, whose streams have ended by now.
     [activation, own] = [told.activation, told.session_id];
     shown?.tell(home());
@@ -426,6 +452,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     browser.clock.after(KEYS_MS, looks);
   };
   looks();
+  whose();
   document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element), stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
   const { page } = browser;

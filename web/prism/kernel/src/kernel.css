@@ -36,6 +36,8 @@ dialog {
   border: 1px solid var(--line); border-radius: 12px; background: light-dark(#ffffff, #212327); color: var(--ink);
 }
 dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+/* The kernel's own line above a card or a form: which CYFR asks, and of which account. */
+.whose { overflow-wrap: anywhere; margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 0.85rem; opacity: 0.8; }
 h2 { margin: 0 0 8px; font-size: 1.15rem; }
 /* What a fact is called takes two fifths of its line at the most, and wraps there: what it says is what is signed for. */
 dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; }

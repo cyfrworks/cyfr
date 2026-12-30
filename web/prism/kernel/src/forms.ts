@@ -121,6 +121,8 @@ export class Forms {
   readonly status = el("p", { class: "status", role: "status" });
   /** What the kernel says of itself while a form is open: nothing of what the form asked. */
   readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
+  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a form says. */
+  readonly whose = el("div", { class: "whose" });
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
@@ -509,7 +511,7 @@ export class Forms {
         this.status.textContent = outcome.refusal.message;
       });
     }, false, form);
-    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
     if (!submit) close.focus();

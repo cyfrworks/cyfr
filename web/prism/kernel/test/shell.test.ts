@@ -94,6 +94,9 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
   return { home, clock, store, left, copied, header, doors, posts, shown, address: () => address, arrivals: () => arrivals, stage, form, system, status, signIn, own, frames, fetched, reading, end };
 }
 
+/** What the kernel called at `home`, beside asking who is signed in, which it does as every session begins. */
+const calledBy = (home: FakeHome): Json[] => home.sent.filter(({ t, op }) => t === "call" && op !== "athanor.get");
+
 /** Loads the application and takes the one port the kernel transfers to it. */
 function application(kernel: Awaited<ReturnType<typeof document_>>) {
   const frame = kernel.stage.elements[0] as FakeElement;
@@ -114,11 +117,48 @@ function application(kernel: Awaited<ReturnType<typeof document_>>) {
   };
 }
 
+test("every card and form says above it which CYFR asks and who is signed in, in the kernel's own line", async () => {
+  const kernel = await document_();
+  const lines = () => [kernel.system, kernel.form].map((dialog) => dialog.elements[0]);
+  const whose = () => lines().map((line) => [line?.getAttribute("class"), line?.textContent]);
+  const ME = OTHER_PERSON.replace(/.$/, "9");
+  /** Answers the newest call of `op`, of the session that is. */
+  const answers = (op: string, ok: Json, nth = -1) => kernel.home.say({ t: "ret", id: kernel.home.sent.filter((sent) => sent.op === op).at(nth)?.id, ok });
+  kernel.home.greet("app1");
+  application(kernel).send({ t: "host", id: 1, act: "homes" });
+  await until(() => kernel.form.open);
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  // Until the home has said who is signed in, the line says the CYFR alone. It stands first in the card, and in the form.
+  assert.deepEqual([kernel.system.open, whose()], [true, [["whose", "home.example"], ["whose", "home.example"]]]);
+  answers("athanor.get", { athanor: { person: ME, administrator: false, athanor: "a", state: "live", bytes: 0 } });
+  await settle();
+  // Everyone is read to the end, and the one who is signed in is said by the name their account holds.
+  answers("shared_thread.everyone", { everyone: { more: true, people: [{ person: OTHER_PERSON, name: "bob" }] } });
+  await settle();
+  assert.equal(kernel.home.sent.at(-1)?.args.after, OTHER_PERSON);
+  answers("shared_thread.everyone", { everyone: { more: false, people: [{ person: ME, name: "sam" }] } });
+  await settle();
+  assert.deepEqual(whose(), [["whose", "home.example · sam"], ["whose", "home.example · sam"]]);
+
+  // Another session of the same home: the last one's name is said no more, until the home says who this one is. An account that holds no name is said to hold none.
+  kernel.home.last.heard.close();
+  kernel.clock.advance(250);
+  kernel.home.greet("app1", "act_1", OTHER);
+  assert.equal(kernel.system.elements[0]?.textContent, "home.example");
+  answers("athanor.get", { athanor: { person: ME, administrator: false, athanor: "a", state: "live", bytes: 0 } });
+  await settle();
+  answers("shared_thread.everyone", { everyone: { more: false, people: [{ person: ME }] } });
+  await settle();
+  assert.equal(kernel.system.elements[0]?.textContent, "home.example · an account with no name");
+  kernel.end();
+});
+
 test("a session's kernel reads its cards and mounts the application the home names", async () => {
   const kernel = await document_();
   assert.deepEqual(kernel.frames(), []);
   kernel.home.greet("app1");
-  assert.deepEqual(kernel.home.sent.slice(1), [{ t: "sub", id: 1, stream: "system.cards", args: {} }]);
+  // It reads its cards, and asks who is signed in, to say so above what it asks them.
+  assert.deepEqual(kernel.home.sent.slice(1).map(({ t, stream, op }) => [t, stream ?? op]), [["call", "athanor.get"], ["sub", "system.cards"]]);
   assert.deepEqual(kernel.frames(), [["iframe", "/_app/app1/index.html"]]);
   assert.equal(kernel.signIn.hidden, true);
   const app = application(kernel);
@@ -305,11 +345,11 @@ test("a call answered with another card once its person signed waits for that on
       const page = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
       page.home.greet();
       await settle();
-      const settles = page.home.sent.at(-1) as Json;
+      const settles = calledBy(page.home).at(-1) as Json;
       assert.deepEqual([settles.op, settles.args.card], ["system.settle", card]);
       page.home.say({ t: "ret", id: settles.id, ok: {} });
       await settle();
-      const again = page.home.sent.at(-1) as Json;
+      const again = calledBy(page.home).at(-1) as Json;
       assert.deepEqual([again.op, again.args, again.idem, again.confirmation], [op, kept.args, "k1", card]);
       const cards = page.home.sent.find(({ t, stream }) => t === "sub" && stream === "system.cards") as Json;
       const says = async (outcome: Json) => (page.home.say({ t: "ret", id: again.id, ...outcome }), await settle());
@@ -343,7 +383,7 @@ test("back from the account's pages, only the tab that asked settles the card an
   const origin = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   origin.home.greet();
   await settle();
-  const settled = origin.home.sent.at(-1) as Json;
+  const settled = calledBy(origin.home).at(-1) as Json;
   assert.deepEqual([settled.op, settled.args], ["system.settle", { card: CARD, revision: 2, verdict: "sign", signed: "c2lnbmVk" }]);
   origin.home.say({ t: "ret", id: settled.id, ok: {} });
   await settle();
@@ -359,14 +399,14 @@ test("back from the account's pages, only the tab that asked settles the card an
   const stranger = await document_({ store: other, page: "/login", fragment: "c2lnbmVk" });
   stranger.home.greet();
   await settle();
-  assert.equal(stranger.home.sent.some(({ t }) => t === "call"), false);
+  assert.deepEqual(calledBy(stranger.home), []);
   assert.deepEqual(stranger.form.querySelectorAll("p").map((said) => said.textContent)[0], elsewhere().message);
 
   // A fragment that no hand-off of this tab waits for is not read as a signature.
   const plain = await document_({ fragment: "c2lnbmVk" });
   plain.home.greet();
   await settle();
-  assert.deepEqual([plain.posts, plain.home.sent.some(({ t }) => t === "call")], [[], false]);
+  assert.deepEqual([plain.posts, calledBy(plain.home)], [[], []]);
   for (const kernel of [origin, stranger, plain]) kernel.end();
 });
 
@@ -379,7 +419,7 @@ async function comesBack(kept: Json, session = SESSION) {
   kernel.home.greet("app1", "act_1", session);
   await settle();
   const said = () => kernel.form.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2);
-  return { ...kernel, said, calls: () => kernel.home.sent.filter(({ t }) => t === "call") };
+  return { ...kernel, said, calls: () => calledBy(kernel.home) };
 }
 
 test("back with a signature, the kernel says that what was signed for is done, whatever it was", async () => {
@@ -538,7 +578,7 @@ test("a card's address opened in a tab where a link waits, or that left to sign,
     const kernel = await document_({ store, fragment: CARD });
     kernel.home.greet();
     await settle();
-    assert.deepEqual([kernel.posts, kernel.home.sent.some(({ t }) => t === "call"), [...store.held]], [[], false, []], left.kind);
+    assert.deepEqual([kernel.posts, calledBy(kernel.home), [...store.held]], [[], [], []], left.kind);
     assert.deepEqual([kernel.status.textContent, kernel.frames().length], ["", 1], left.kind);
     kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
     assert.equal(kernel.system.open, true, left.kind);
@@ -827,9 +867,9 @@ test("another session's ready drops all that the last one showed, and shows what
   await settle();
   assert.deepEqual([kernel.form.open, kernel.system.open, [...store.held]], [false, false, []]);
   assert.deepEqual([kernel.signIn.hidden, kernel.status.textContent, kernel.frames()], [true, "", [["iframe", "/_app/app1/index.html"]]]);
-  // It is a frame of its own, and not the last session's, and the home hears of nothing but the cards.
+  // It is a frame of its own, and not the last session's, and the home hears of nothing but the cards and who is signed in now.
   assert.equal(kernel.fetched().filter((page) => page === "/_app/app1/index.html").length, 2);
-  assert.deepEqual(kernel.home.sent.slice(1).map(({ t, stream, cursor }) => [t, stream, cursor]), [["sub", "system.cards", undefined]]);
+  assert.deepEqual(kernel.home.sent.slice(1).map(({ t, stream, op, cursor }) => [t, stream ?? op, cursor]), [["call", "athanor.get", undefined], ["sub", "system.cards", undefined]]);
   const next = application(kernel);
   await until(() => next.messages[0]?.t === "home");
   assert.equal(next.messages[0]?.home.epoch, 2);
@@ -856,7 +896,7 @@ test("the application opens no form over a card, and what the kernel says over o
   // The notice opens after the card, and so over it: the card is shown again on top, and is not answered where the notice was.
   for (const op of ["system.settle", "vault.put"]) {
     await settle();
-    assert.equal(kernel.home.sent.at(-1)?.op, op);
+    assert.equal(calledBy(kernel.home).at(-1)?.op, op);
     kernel.home.say({ t: "ret", id: kernel.home.sent.at(-1)?.id, ok: { stored: { entry: "e", revision: 1 } } });
   }
   await settle();
@@ -995,7 +1035,7 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   kernel.home.greet();
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
   await settle();
-  assert.equal(kernel.home.sent.at(-1)?.op, "system.settle");
+  assert.equal(calledBy(kernel.home).at(-1)?.op, "system.settle");
   const shows = [kernel.form.shows, kernel.system.shows];
 
   // The settlement is cut off by the revoke: its end is the last session's, and says nothing in this one.

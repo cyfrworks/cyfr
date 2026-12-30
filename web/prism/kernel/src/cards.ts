@@ -298,6 +298,8 @@ export class SystemLayer {
   readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-sentence" });
   /** What the kernel says of itself while a card is asked: not the card's words, and none of an answer's. */
   readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
+  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a card says. */
+  readonly whose = el("div", { class: "whose" });
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
@@ -397,6 +399,7 @@ export class SystemLayer {
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.#made = [
+      this.whose,
       el("h2", { id: "card-title" }, first.title),
       el("p", { id: "card-sentence" }, first.sentence ?? ""),
       ...(this.#answers.isAgain(first) ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),

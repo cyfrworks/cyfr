@@ -102,7 +102,9 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   layer.take(line);
   assert.equal(dialog.open, true);
   assert.deepEqual([dialog.getAttribute("aria-labelledby"), dialog.getAttribute("aria-describedby")], ["card-title", "card-sentence"]);
-  const [title, sentence, facts, , answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [whose, title, sentence, facts, , answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  // The kernel's own line stands above all a card says.
+  assert.equal(whose, layer.whose as unknown as FakeElement);
   assert.deepEqual([title.getAttribute("id"), title.textContent], ["card-title", "Send your OpenAI key?"]);
   assert.deepEqual([sentence.getAttribute("id"), sentence.textContent], ["card-sentence", "Your Aqua asks a model to answer."]);
 
