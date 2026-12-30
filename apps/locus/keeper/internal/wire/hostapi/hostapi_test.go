@@ -4,6 +4,7 @@
 package hostapi
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
@@ -584,5 +586,67 @@ func TestAnAnswerIsKeptToItsBound(t *testing.T) {
 		if s.Arrived != c.Arrived || s.Status != status || len(s.Body) != c.KeptBytes {
 			t.Errorf("%s: %v %d %d", c.Why, s.Arrived, s.Status, len(s.Body))
 		}
+	}
+}
+
+// What admits a child is sealed apart from the answer beside it, and opens as itself
+// alone: each names the one attempt.
+func TestWhatAdmitsAChildOpensApart(t *testing.T) {
+	var v struct {
+		Keys        map[string]string            `json:"keys"`
+		Calls       []map[string]json.RawMessage `json:"calls"`
+		Connections []map[string]json.RawMessage `json:"connection_cases"`
+	}
+	wiretest.Load(t, "host_api.json", &v)
+	raw, err := hex.DecodeString(v.Keys["attempt_seal_hex"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, _ := macenvelope.KeyFromBytes(raw)
+	admitted := 0
+	for _, c := range append(v.Calls, v.Connections...) {
+		if c["admits_sealed"] == nil {
+			continue
+		}
+		admitted++
+		var raw map[string]json.RawMessage
+		var admitsSealed, answerSealed string
+		for name, into := range map[string]any{"fields": &raw, "admits_sealed": &admitsSealed, "answer_sealed": &answerSealed} {
+			if err := json.Unmarshal(c[name], into); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fields := message(t, raw)
+		open := func(half workerauth.Direction, sealed string) map[string]any {
+			plain, err := workerauth.OpenCall(seal, half, fields, sealed)
+			if err != nil {
+				t.Fatalf("%s: %v", half, err)
+			}
+			decoded, err := wirejson.Read(plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, value, _, _ := workerwire.ReadAnswer(decoded)
+			members, _ := value.(map[string]any)
+			return members
+		}
+		admits, answer := open(workerauth.Admits, admitsSealed), open(workerauth.Answer, answerSealed)
+		token, _ := admits["assignment"].(string)
+		sealed, _ := admits["attempt_keys"].(string)
+		child, err := assignment.Read(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if child.Attempt != answer["attempt"] || sealed == "" || len(admits) != 2 || len(answer) != 2 {
+			t.Errorf("what admits %v is beside an answer of %v", child.Attempt, answer["attempt"])
+		}
+		for half, other := range map[workerauth.Direction]string{workerauth.Answer: admitsSealed, workerauth.Admits: answerSealed} {
+			if _, err := workerauth.OpenCall(seal, half, fields, other); err == nil {
+				t.Errorf("the other of the two opens as the %s", half)
+			}
+		}
+	}
+	if admitted != 2 {
+		t.Fatalf("%d children are admitted", admitted)
 	}
 }

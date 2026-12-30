@@ -397,6 +397,8 @@ pub enum Bound {
     Most(Measure, i128),
     /// A document that is no object.
     NotObject,
+    /// Neither visible message text nor an attachment.
+    MessageEmpty,
 }
 
 /// What of a value is bounded.
@@ -545,6 +547,28 @@ pub fn check_text(
         count(text.chars().count()),
         (count(min), count(max)),
     )
+}
+
+/// Whether a message has a code point outside its declared blank ranges.
+pub fn has_words(text: &str, blank_ranges: &[[u32; 2]]) -> bool {
+    text.chars().any(|ch| {
+        let point = u32::from(ch);
+        !blank_ranges
+            .iter()
+            .any(|&[first, last]| (first..=last).contains(&point))
+    })
+}
+
+pub fn check_message_content(
+    words_field: &'static str,
+    words: bool,
+    attachments: bool,
+) -> Result<(), OutOfBounds> {
+    if words || attachments {
+        Ok(())
+    } else {
+        Err(OutOfBounds::of(words_field, Bound::MessageEmpty))
+    }
 }
 
 /// Items, of a list.

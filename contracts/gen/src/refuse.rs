@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 36] = [
+const OF_OPERATIONS: [Rule<Operation>; 37] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -290,6 +290,40 @@ const OF_OPERATIONS: [Rule<Operation>; 36] = [
         let mut labels = op.words.labels.keys();
         labels.any(|name| op.args.field(name).is_none())
     }),
+    (
+        "message_content needs required plain text, an optional list, and ordered scalar ranges",
+        |family, op| {
+            op.args.message_content.as_ref().is_some_and(|rule| {
+                let words = op.args.field(&rule.words).is_some_and(|field| {
+                    field.required
+                        && matches!(
+                            family.resolved(&field.kind),
+                            Type::Text {
+                                rust: None,
+                                min: 0,
+                                ..
+                            }
+                        )
+                });
+                let files = op.args.field(&rule.attachments).is_some_and(|field| {
+                    !field.required && matches!(family.resolved(&field.kind), Type::List { .. })
+                });
+                let scalars = rule.blank_ranges.iter().all(|&[first, last]| {
+                    first <= last && (last < 0xd800 || first > 0xdfff) && last <= 0x10ffff
+                });
+                let ordered = rule
+                    .blank_ranges
+                    .windows(2)
+                    .all(|pair| pair[0][1] < pair[1][0]);
+                !words
+                    || !files
+                    || !scalars
+                    || !ordered
+                    || rule.blank_ranges.is_empty()
+                    || !rule.has_words("a")
+            })
+        },
+    ),
     (
         "a sealed secret is labelled or the resource: either is shown to a person",
         |family, op| {

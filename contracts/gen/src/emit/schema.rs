@@ -53,12 +53,19 @@ fn object(family: &Family, object: &Object, for_test: bool) -> Value {
         .collect();
     let required = object.fields.iter().filter(|field| field.required);
     let required: Vec<&str> = required.map(|field| &*field.name).collect();
-    json!({
+    let mut result = json!({
         "type": "object",
         "additionalProperties": false,
         "properties": properties,
         "required": required,
-    })
+    });
+    if let Some(rule) = &object.message_content {
+        result["anyOf"] = json!([
+            { "required": [&rule.words], "properties": { (&rule.words): { "type": "string", "pattern": rule.words_pattern() } } },
+            { "required": [&rule.attachments], "properties": { (&rule.attachments): { "type": "array", "minItems": 1 } } }
+        ]);
+    }
+    result
 }
 
 fn schema(family: &Family, kind: &Type, for_test: bool) -> Value {

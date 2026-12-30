@@ -151,6 +151,11 @@ func TestAQuestionTheWireCannotCarryIsWrittenNowhere(t *testing.T) {
 		{ID: "q", Kind: QuestionForm, Text: "Fill", Form: &Form{Fields: []Field{{Name: "d", Title: "When", Type: "date"}}}},
 		{ID: "q", Kind: QuestionPermission, Text: "Run?"},
 		{ID: "q", Kind: QuestionChoice, Text: strings.Repeat("x", MaxQuestionBytes+1), Options: many[:1]},
+		// What a mask is written as is no mask yet: each byte of it counts,
+		// wherever the program has it in what it asks.
+		{ID: "q", Kind: QuestionChoice, Text: withMark(MaxQuestionBytes + 1), Options: many[:1]},
+		{ID: "q", Kind: QuestionChoice, Text: "Pick", Options: []Option{{ID: "o", Label: withMark(MaxQuestionBytes + 1), Is: OptionOther}}},
+		{ID: "q", Kind: QuestionForm, Form: &Form{Fields: []Field{{Name: "d", Title: withMark(MaxQuestionBytes + 1), Type: "string"}}}},
 	} {
 		if err := c.Ask(q); !errors.Is(err, ErrNotCarried) {
 			t.Fatalf("%+v is not carried: %v", q, err)
@@ -159,4 +164,13 @@ func TestAQuestionTheWireCannotCarryIsWrittenNowhere(t *testing.T) {
 	if out.Len() != 0 {
 		t.Fatalf("nothing is written of it: %s", out.String())
 	}
+	if err := c.Ask(Question{ID: "q", Kind: QuestionChoice, Text: withMark(MaxQuestionBytes), Options: many[:1]}); err != nil {
+		t.Fatalf("one at its bound is written: %v", err)
+	}
+}
+
+// withMark is a text of so many bytes with what a mask is written as in it.
+func withMark(size int) string {
+	const mark = "[REDACTED] "
+	return mark + strings.Repeat("x", size-len(mark))
 }

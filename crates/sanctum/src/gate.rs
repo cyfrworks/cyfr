@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use arca::{
-    Access, AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime,
-    WriteTx,
+    AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json::{self, Members};
@@ -367,6 +366,11 @@ pub struct RawCall {
     pub idem: Option<String>,
     /// The card whose signature the call was repeated with.
     pub confirmation: Option<CardId>,
+    /// When whoever calls first made it under this key, for one who cannot say
+    /// what came of that. Its key is kept for `IDEMPOTENCY_RETENTION_MS` and is
+    /// free then, for this very call too: from then on it is not made, and
+    /// nobody knows whether it was (`NOT_KNOWN`).
+    pub first_at: Option<WallTime>,
 }
 
 impl RawCall {
@@ -375,6 +379,7 @@ impl RawCall {
             args,
             idem: None,
             confirmation: None,
+            first_at: None,
         }
     }
 
@@ -524,6 +529,8 @@ pub(crate) struct Met {
     /// that again is answered what it was.
     pub(crate) earlier: Option<Arc<DecisionRow>>,
     pub(crate) confirmation: Option<CardId>,
+    /// When it was first made (`RawCall::first_at`).
+    pub(crate) first_at: Option<WallTime>,
     /// The arguments of a change that defines something: what its card said of
     /// that is asked once more as the change is made. None for any other call.
     pub(crate) defining: Option<Arc<Members>>,
@@ -543,10 +550,18 @@ pub(crate) fn digest(args: &RawValue) -> Digest {
 }
 
 impl Met {
+    /// Whether it was first made so long before `now` that nothing says any
+    /// more what came of it. It is asked where no row holds its key.
+    pub(crate) fn is_forgotten(&self, now: WallTime) -> bool {
+        let since = self.first_at.map(|first| now.0.saturating_sub(first.0));
+        self.once && since.is_some_and(|since| since >= IDEMPOTENCY_RETENTION_MS)
+    }
+
     fn call(caller: &Caller, name: OpName, raw: &RawCall) -> Self {
         Self {
             idem: raw.idem.as_deref().and_then(IdempotencyKey::parse),
             confirmation: raw.confirmation,
+            first_at: raw.first_at,
             ..Self::of(caller, Named::Operation(name), &raw.args)
         }
     }
@@ -570,6 +585,7 @@ impl Met {
             light: false,
             earlier: None,
             confirmation: None,
+            first_at: None,
             defining: None,
             tried: None,
         }
@@ -933,8 +949,10 @@ pub(crate) trait Judge:
     /// is `KEY_TAKEN`. One whose first has no ending is `STILL_AT_WORK` while
     /// that is being answered and `NOT_KNOWN` after. One whose first was
     /// refused by its owner is refused so again, and one whose first was
-    /// answered is `Recorded::Again`, with what that was read from. A
-    /// decision that cannot be written is not made.
+    /// answered is `Recorded::Again`, with what that was read from. One that
+    /// says it was made before the time a key is kept, and whose key nothing
+    /// holds, is `NOT_KNOWN` too (`RawCall::first_at`). A decision that cannot
+    /// be written is not made.
     ///
     /// Of a call that only takes authority away nothing is written here, and
     /// nothing is waited for but what its key says: it is
@@ -1023,7 +1041,7 @@ impl Core {
         }
         let found = &basis.found;
         let standing = self.judge.stands(&self.rows(tx), basis)?;
-        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
             // anyone else is not among them.
@@ -1148,7 +1166,7 @@ impl Core {
         claim: Execution,
     ) -> Result<AthanorGrant<'x>, Refusal> {
         let found = self.judge.whose(&self.rows(tx), person, None)?;
-        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, found.standing);
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, found.standing);
         if self.fences.holds(&tx.read_athanor(&grant), claim)? {
             Ok(grant)
         } else {
@@ -1196,6 +1214,7 @@ pub(crate) const NOBODY: Refusal = Refusal::new(
 .at(Stage::Who);
 const MALFORMED: Reason = Reason::new("arguments_malformed");
 const OUT_OF_BOUNDS: Reason = Reason::new("argument_out_of_bounds");
+const MESSAGE_EMPTY: Reason = Reason::new("message_empty");
 
 pub(crate) const fn malformed() -> Refusal {
     Refusal::new(
@@ -1209,7 +1228,7 @@ pub(crate) const fn malformed() -> Refusal {
 /// What a call is refused with whose arguments are none of its operation's:
 /// it says which argument, by its label among `labels` or else by its name,
 /// and what it may be, and never what it is.
-pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
+fn misread(labels: &[(&str, &str)], why: &Misread, chat: bool) -> Refusal {
     let called = |argument: &str| {
         let label = labels.iter().find(|(name, _)| *name == argument);
         format!("“{}”", label.map_or(argument, |(_, label)| label))
@@ -1221,6 +1240,14 @@ pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
             let message = format!("{} is not written as it has to be.", called(argument));
             (MALFORMED, message)
         }
+        Misread::OutOfBounds(out) if out.rule == Bound::MessageEmpty => (
+            MESSAGE_EMPTY,
+            if chat {
+                "Write something to send in this chat.".to_owned()
+            } else {
+                bounded(&called(out.argument), out)
+            },
+        ),
         Misread::OutOfBounds(out) => (OUT_OF_BOUNDS, bounded(&called(out.argument), out)),
     };
     Refusal {
@@ -1253,6 +1280,7 @@ fn bounded(argument: &str, out: &OutOfBounds) -> String {
         Bound::Least(Number, n) => format!("{what} is too small: at least {n}."),
         Bound::Most(Number, n) => format!("{what} is too large: at most {n}."),
         Bound::NotObject => format!("{what} is no JSON object."),
+        Bound::MessageEmpty => "Write a message or attach a file.".to_owned(),
     }
 }
 
@@ -1268,7 +1296,8 @@ fn shaped<A: DeserializeOwned + Bounded>(
         Plane::External => labels,
         Plane::Run | Plane::Turn => &[],
     };
-    prima::op::read(text.get()).map_err(|why| misread(labels, &why))
+    prima::op::read(text.get())
+        .map_err(|why| misread(labels, &why, matches!(caller, Caller::Standing(_))))
 }
 
 /// Whether the home's catalog has it, answers it, and offers it where the
@@ -1677,9 +1706,9 @@ pub struct Admitted<O: Operation> {
     /// Its row, until its ending is written.
     working: Option<Working>,
     footing: Arc<Footing>,
-    /// What its person let it do, for a turn's: with a credential of theirs,
-    /// if with any.
-    allowed: Arc<OnceLock<Option<EntryId>>>,
+    /// What its person let it do, for a turn's: with a credential of theirs as
+    /// it was at that revision, if with any.
+    allowed: Arc<OnceLock<Option<(EntryId, u64)>>>,
     core: Arc<Core>,
 }
 
@@ -1734,7 +1763,7 @@ impl<O: Operation> Admitted<O> {
     }
 
     /// Its person let it do what it asks, from `tx`'s commit on.
-    pub(crate) fn allows(&self, tx: &WriteTx<'_>, credential: Option<EntryId>) {
+    pub(crate) fn allows(&self, tx: &WriteTx<'_>, credential: Option<(EntryId, u64)>) {
         let allowed = self.allowed.clone();
         tx.after_commit(move || {
             // Asked twice in one call, it is one thing it was allowed.
@@ -1742,10 +1771,10 @@ impl<O: Operation> Admitted<O> {
         });
     }
 
-    /// Whether its person let this very call go out with `credential`, or
-    /// with none.
-    pub(crate) fn goes_with(&self, credential: Option<EntryId>) -> bool {
-        self.allowed.get() == Some(&credential)
+    /// What its person let this very call go out with, if they let it: a
+    /// credential as it was at that revision, or none.
+    pub(crate) fn goes_with(&self) -> Option<Option<(EntryId, u64)>> {
+        self.allowed.get().copied()
     }
 
     /// The standing the call was made by (`Caller::standing`): a chat's own,

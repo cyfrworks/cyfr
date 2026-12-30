@@ -179,6 +179,70 @@ impl<D: Domain> Change<D> {
     }
 }
 
+/// How a thing that somebody began in a shared thread comes to its end: the
+/// rows it has, whose it is, the state it is open in and the one it ends in,
+/// since which revision of the thread it is there and until when, and what its
+/// rows hold. A domain names these, and Arca writes every statement of it
+/// (`statements!`), so an ending is no other change: it takes one thing out of
+/// its open state, and lets go of what that held.
+pub struct End<D> {
+    due: Query<D>,
+    begun: Query<D>,
+    holds: Query<D>,
+    ends: Change<D>,
+    over: &'static str,
+}
+
+impl<D: Domain> End<D> {
+    /// For `statements!`, which alone makes one.
+    #[doc(hidden)]
+    pub const fn declared(names: [&'static str; 4], of: [Shape; 4], over: &'static str) -> Self {
+        let [due, begun, holds, ends] = names;
+        let [is_due, is_begun, has, is_ended] = of;
+        Self {
+            due: Query::declared(due, is_due),
+            begun: Query::declared(begun, is_begun),
+            holds: Query::declared(holds, has),
+            ends: Change::declared(ends, is_ended),
+            over,
+        }
+    }
+
+    pub const fn statements(&self) -> [Statement; 4] {
+        [
+            self.due.statement,
+            self.begun.statement,
+            self.holds.statement,
+            self.ends.statement,
+        ]
+    }
+
+    /// Finds `:thing` open and over by its time, as the one's who began it.
+    pub(crate) const fn due(&self) -> &Query<D> {
+        &self.due
+    }
+
+    /// Finds it open, as one of its people's, there since before a revision.
+    pub(crate) const fn begun(&self) -> &Query<D> {
+        &self.begun
+    }
+
+    /// Who holds what its open rows refer to, each once.
+    pub(crate) const fn holds(&self) -> &Query<D> {
+        &self.holds
+    }
+
+    /// Takes its open rows out of that state.
+    pub(crate) const fn ends(&self) -> &Change<D> {
+        &self.ends
+    }
+
+    /// The state it ends in where nobody is there to end it otherwise.
+    pub(crate) const fn over(&self) -> &'static str {
+        self.over
+    }
+}
+
 /// A domain as `cyfrd` hands it to `Store::open`.
 #[derive(Debug, Clone, Copy)]
 pub struct DomainSpec {
@@ -293,31 +357,34 @@ macro_rules! domain {
 ///     DROP = delete aqua_messages where "seq = :seq";
 ///     FIND = search aqua_messages_fts for ":words" in "own_aqua_messages m"
 ///         where "m.seq <> :but" limit 50;
+///     // The first of its people is whose it is once its time has come.
+///     CLOSE = end aqua_asks by ask_id of (asker, asked) from state "open" to "over"
+///         since thread_rev until due_at letting go of picture held by holder;
 /// }
 /// ```
 #[macro_export]
 macro_rules! statements {
-    (@of $domain:ident [$($all:ident)*]) => {
+    (@of $domain:ident [$($all:expr,)*]) => {
         impl $crate::Statements for $domain {
-            const ALL: &'static [$crate::Statement] = &[$(*$all.statement()),*];
+            const ALL: &'static [$crate::Statement] = &[$($all),*];
         }
     };
-    (@of $domain:ident [$($all:ident)*] $name:ident = query $sql:literal; $($rest:tt)*) => {
+    (@of $domain:ident [$($all:expr,)*] $name:ident = query $sql:literal; $($rest:tt)*) => {
         $crate::statements!(@one Query $domain $name $crate::Shape::Query { sql: $sql });
-        $crate::statements!(@of $domain [$($all)* $name] $($rest)*);
+        $crate::statements!(@of $domain [$($all,)* *$name.statement(),] $($rest)*);
     };
     (
-        @of $domain:ident [$($all:ident)*]
+        @of $domain:ident [$($all:expr,)*]
         $name:ident = search $index:ident for $words:literal in $from:literal limit $limit:literal;
         $($rest:tt)*
     ) => {
-        $crate::statements!(@of $domain [$($all)*]
+        $crate::statements!(@of $domain [$($all,)*]
             $name = search $index for $words in $from where "1" limit $limit;
             $($rest)*
         );
     };
     (
-        @of $domain:ident [$($all:ident)*]
+        @of $domain:ident [$($all:expr,)*]
         $name:ident = search $index:ident for $words:literal in $from:literal
             where $condition:literal limit $limit:literal;
         $($rest:tt)*
@@ -326,37 +393,98 @@ macro_rules! statements {
             index: stringify!($index), words: $words, from: $from,
             condition: $condition, limit: $limit
         });
-        $crate::statements!(@of $domain [$($all)* $name] $($rest)*);
+        $crate::statements!(@of $domain [$($all,)* *$name.statement(),] $($rest)*);
     };
     (
-        @of $domain:ident [$($all:ident)*]
+        @of $domain:ident [$($all:expr,)*]
         $name:ident = insert $table:ident ($($column:ident),* $(,)?);
         $($rest:tt)*
     ) => {
         $crate::statements!(@one Change $domain $name $crate::Shape::Insert {
             table: stringify!($table), columns: &[$(stringify!($column)),*]
         });
-        $crate::statements!(@of $domain [$($all)* $name] $($rest)*);
+        $crate::statements!(@of $domain [$($all,)* *$name.statement(),] $($rest)*);
     };
     (
-        @of $domain:ident [$($all:ident)*]
+        @of $domain:ident [$($all:expr,)*]
         $name:ident = update $table:ident set $set:literal where $condition:literal;
         $($rest:tt)*
     ) => {
         $crate::statements!(@one Change $domain $name $crate::Shape::Update {
             table: stringify!($table), set: $set, condition: $condition
         });
-        $crate::statements!(@of $domain [$($all)* $name] $($rest)*);
+        $crate::statements!(@of $domain [$($all,)* *$name.statement(),] $($rest)*);
     };
     (
-        @of $domain:ident [$($all:ident)*]
+        @of $domain:ident [$($all:expr,)*]
         $name:ident = delete $table:ident where $condition:literal;
         $($rest:tt)*
     ) => {
         $crate::statements!(@one Change $domain $name $crate::Shape::Delete {
             table: stringify!($table), condition: $condition
         });
-        $crate::statements!(@of $domain [$($all)* $name] $($rest)*);
+        $crate::statements!(@of $domain [$($all,)* *$name.statement(),] $($rest)*);
+    };
+    (
+        @of $domain:ident [$($all:expr,)*]
+        $name:ident = end $table:ident by $thing:ident of ($owner:ident $(, $other:ident)*)
+            from $state:ident $open:literal to $over:literal since $since:ident until $until:ident
+            letting go of $blob:ident held by $holder:ident;
+        $($rest:tt)*
+    ) => {
+        pub(crate) const $name: &$crate::End<$domain> = &$crate::End::declared(
+            [
+                concat!(stringify!($name), "_DUE"),
+                concat!(stringify!($name), "_BEGUN"),
+                concat!(stringify!($name), "_HOLDS"),
+                stringify!($name),
+            ],
+            [
+                $crate::Shape::Query {
+                    sql: concat!(
+                        "SELECT 1 AS found FROM own_", stringify!($table), " t WHERE t.",
+                        stringify!($thing), " = :thing AND t.", stringify!($state), " = '", $open,
+                        "' AND t.", stringify!($owner), " = :seat AND t.", stringify!($until),
+                        " <= :now LIMIT 1"
+                    ),
+                },
+                $crate::Shape::Query {
+                    sql: concat!(
+                        "SELECT 1 AS found FROM own_", stringify!($table), " t WHERE t.",
+                        stringify!($thing), " = :thing AND t.", stringify!($state), " = '", $open,
+                        "' AND :seat IN (t.", stringify!($owner), $(", t.", stringify!($other),)*
+                        ") AND t.", stringify!($since), " < :before LIMIT 1"
+                    ),
+                },
+                $crate::Shape::Query {
+                    sql: concat!(
+                        "SELECT DISTINCT t.", stringify!($holder), " AS holder FROM own_",
+                        stringify!($table), " t WHERE t.", stringify!($thing), " = :thing AND t.",
+                        stringify!($state), " = '", $open, "' AND :seat IN (t.", stringify!($owner),
+                        $(", t.", stringify!($other),)* ") AND t.", stringify!($holder),
+                        " IS NOT NULL"
+                    ),
+                },
+                $crate::Shape::Update {
+                    table: stringify!($table),
+                    set: concat!(
+                        stringify!($state), " = :state, ", stringify!($blob), " = NULL, ",
+                        stringify!($holder), " = NULL"
+                    ),
+                    condition: concat!(
+                        stringify!($thing), " = :thing AND ", stringify!($state), " = '", $open,
+                        "' AND :state <> '", $open, "' AND :seat IN (", stringify!($owner),
+                        $(", ", stringify!($other),)* ")"
+                    ),
+                },
+            ],
+            $over,
+        );
+        $crate::statements!(@of $domain [
+            $($all,)*
+            $name.statements()[0], $name.statements()[1],
+            $name.statements()[2], $name.statements()[3],
+        ] $($rest)*);
     };
     (@one $kind:ident $domain:ident $name:ident $shape:expr) => {
         pub(crate) const $name: &$crate::$kind<$domain> =

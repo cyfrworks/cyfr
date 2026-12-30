@@ -15,6 +15,7 @@ use arca::{
     AthanorTx, Change, Changed, Head, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead,
     ScopedTx, StoreError, Value,
 };
+use compendium::{Began, Entries, Runnable};
 use prima::digest::Digest;
 use prima::json;
 use prima::locus::authority::{Limits, parse_duration};
@@ -617,6 +618,13 @@ pub(crate) struct Run {
     pub(crate) id: RunId,
     /// What it runs, at its version.
     pub(crate) entry: EntryRef,
+    /// Which build of that it began with: of its manifest, and of its bytes.
+    pub(crate) manifest: Digest,
+    pub(crate) artifact: Option<Digest>,
+    /// What its person had changed of the entry's defaults as it began.
+    pub(crate) changes: Option<String>,
+    /// The most bytes it may return.
+    pub(crate) most_output: Option<u64>,
     pub(crate) function: String,
     pub(crate) origin: Origin,
     pub(crate) standing: Option<StandingId>,
@@ -676,6 +684,12 @@ impl Record for Run {
         Ok(Self {
             id: run(row.text("run_id")?)?,
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
+            manifest: Digest::parse(row.text("manifest")?).map_err(|_| CORRUPT)?,
+            artifact: optional(row, "artifact")?
+                .map(|digest| Digest::parse(&digest).map_err(|_| CORRUPT))
+                .transpose()?,
+            changes: optional(row, "changes")?,
+            most_output: number(row, "most_output")?,
             function: row.text("function")?.to_owned(),
             origin: Origin::from_name(row.text("origin")?).ok_or(CORRUPT)?,
             standing: standing_id(row)?,
@@ -692,6 +706,24 @@ impl Record for Run {
             end,
             held,
         })
+    }
+}
+
+impl Run {
+    /// What it runs, as it began: a version is never changed, and what its
+    /// person changes of the defaults from then on is of later runs.
+    pub(crate) fn runnable(
+        &self,
+        entries: &Entries,
+        rows: &impl ScopedRead,
+    ) -> Result<Runnable, Refusal> {
+        let began = Began {
+            manifest: self.manifest,
+            artifact: self.artifact.ok_or(CORRUPT)?,
+            changes: self.changes.clone(),
+            sources: self.read_scopes.clone(),
+        };
+        entries.began(rows, &self.entry, began)
     }
 }
 
@@ -753,6 +785,7 @@ fn seen(rows: &impl ScopedRead, run: Run) -> Result<RunView, StoreError> {
         id: run.id,
         entry: run.entry,
         function: run.function,
+        changes: run.changes,
         state,
         answered: run.answered,
         origin: run.origin,
@@ -802,6 +835,9 @@ pub(crate) struct Admits<'a> {
     pub(crate) id: RunId,
     pub(crate) entry: &'a EntryRef,
     pub(crate) manifest: Digest,
+    pub(crate) artifact: Digest,
+    pub(crate) most_output: u64,
+    pub(crate) changes: Option<&'a str>,
     pub(crate) function: &'a str,
     /// The function's arguments by name.
     pub(crate) input: &'a json::Value,
@@ -832,6 +868,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         new.person.to_string(),
     );
     let (athanor, manifest) = (rows.scope().to_string(), new.manifest.to_string());
+    let artifact = new.artifact.to_string();
     let standing = new.standing.map(|standing| standing.to_string());
     let (parent, root, depth) = match new.under {
         Some((parent, root, depth)) => (Some(parent.to_string()), root.to_string(), depth),
@@ -849,6 +886,9 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("run_id", Value::Text(&run)),
         ("entry", Value::Text(&entry)),
         ("manifest", Value::Text(&manifest)),
+        ("artifact", Value::Text(&artifact)),
+        ("changes", new.changes.map_or(Value::Null, Value::Text)),
+        ("most_output", stored(new.most_output)),
         ("function", Value::Text(new.function)),
         ("origin", Value::Text(new.origin.name())),
         ("standing_id", text(&standing)),

@@ -34,6 +34,8 @@ mod seed;
 mod told;
 #[path = "aqua/turns.rs"]
 mod turns;
+#[path = "aqua/unreadable.rs"]
+mod unreadable;
 #[path = "aqua/waiting.rs"]
 mod waiting;
 

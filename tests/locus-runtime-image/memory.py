@@ -398,6 +398,18 @@ def read_group(stack, uid):
             "events": counters}
 
 
+def root_memory(stack):
+    """The container's own cgroup, over its services' and its pool's: what it holds and held at its most, what of it each
+    of those two holds, and how often the kernel had no room or ended a process anywhere in it."""
+    root = imagesuite.CGROUP
+    out = imagesuite.read_output(
+        stack.exec(f"cat {root}/memory.current {root}/memory.peak {root}/service/memory.current {root}/work/memory.current "
+                   f"{root}/memory.events"), "the container's memory files").split("\n")
+    current, peak, service, work = (int(line) for line in out[:4])
+    events = imagesuite.parse_counters("\n".join(line for line in out[4:] if line), ("oom", "oom_kill"), "the container's events")
+    return {"current": current, "peak": peak, "service": service, "work": work, "events": events}
+
+
 def container_memory(stack):
     """Work, the pool's bound over the runners, which stands where their container's cgroup stood: its bound, current
     use, and the events of its own bound alone."""
@@ -1131,7 +1143,8 @@ def workloads():
     fixture = {"ref": CHAT_FIXTURE_REF, "wasm": wasm(CHAT_FIXTURE), "secrets": {"FIXTURE_API_KEY": "sk-fixture"}}
     out = [("reagent echo", echo_reagent, echo("x" * 1_000))]
     for reagent, model in model_reagents():
-        out.append((f"{reagent['name']} chat", reagent, chat_request(model)))
+        defaults = {"defaults": reagent["manifest"]["defaults"]} if "defaults" in reagent["manifest"] else {}
+        out.append((f"{reagent['name']} chat", reagent, {**chat_request(model), **defaults}))
     out.append(("chat fixture: 1,000 deltas, 600 KB answer", fixture, fixture_request()))
     out.append(("http fetch", seed("http"), {"function": "api#fetch", "args": {"url": "https://example.com/"}}))
     out.append(("files list", seed("files"), {"function": "api#list", "args": {"path": "data/"}}))

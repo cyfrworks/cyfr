@@ -6,7 +6,6 @@ package runtime
 import (
 	"context"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
@@ -30,20 +29,12 @@ const (
 )
 
 // report makes one of the service's own reports to o's home, callback's body,
-// as hostapi.Report says: each try within its window and ctx, its answer
-// asked of the answering count as its reading begins, twice what it
-// declares, and held until it is read. It carries no header: the stream is
+// as hostapi.Report says: each try within its window and ctx. It carries no header: the stream is
 // the home's, and what it reports is of the opening the stream is of. It
 // answers what it came to, and why not where it did not come to true: no
 // answer carries a key or a body.
-func (o *Opening) report(ctx context.Context, callback string, body []byte, answering *count.Count, log Logger) (reported, string) {
+func (o *Opening) report(ctx context.Context, callback string, body []byte, log Logger) (reported, string) {
 	unsent := true
-	var grants []*count.Grant
-	defer func() {
-		for _, g := range grants {
-			g.Return()
-		}
-	}()
 	try := func() (macenvelope.Message, hostapi.Sent) {
 		if len(body) > hostapi.MaxBodyBytes {
 			// Refused before the home reads it: too large, never sent.
@@ -51,11 +42,7 @@ func (o *Opening) report(ctx context.Context, callback string, body []byte, answ
 		}
 		cctx, cancel := context.WithTimeout(ctx, callWindow)
 		defer cancel()
-		posted := o.Post(cctx, callback, "", body, func(n int64) bool {
-			g, ok := answering.Ask(cctx, 2*n)
-			grants = append(grants, g)
-			return ok
-		})
+		posted := o.Post(cctx, callback, "", body)
 		unsent = unsent && posted.Unsent
 		if posted.Status == 0 {
 			return nil, hostapi.Sent{}
@@ -92,12 +79,12 @@ func (o *Opening) report(ctx context.Context, callback string, body []byte, answ
 // (Prima.HostAPI.runner_exited/2), each of o's: with the code of the
 // keeper's refusal of it where CYFR has words for one (workerapi.Reported),
 // and the memory limit that ended it, if one did.
-func (o *Opening) runnerExited(ctx context.Context, runner string, attempts []string, refusal string, memory *string, answering *count.Count, log Logger) (reported, string) {
+func (o *Opening) runnerExited(ctx context.Context, runner string, attempts []string, refusal string, memory *string, log Logger) (reported, string) {
 	body, err := exitBody(o.Of.Activation, runner, attempts, refusal, memory)
 	if err != nil {
 		return reportedNot, "malformed"
 	}
-	return o.report(ctx, "runner_exited", body, answering, log)
+	return o.report(ctx, "runner_exited", body, log)
 }
 
 // exitBody is a runner_exited report's body.
@@ -119,12 +106,12 @@ func exitBody(member, runner string, attempts []string, refusal string, memory *
 // reportEvents reports one batch of the operator events of o's runners, at
 // most hostapi.MaxReportEvents (Prima.HostAPI.report_events_args/1): each
 // record an event's name, measurements and metadata.
-func (o *Opening) reportEvents(ctx context.Context, events []runnerwire.Event, answering *count.Count, log Logger) (reported, string) {
+func (o *Opening) reportEvents(ctx context.Context, events []runnerwire.Event, log Logger) (reported, string) {
 	body, err := eventsBody(events)
 	if err != nil {
 		return reportedNot, "malformed"
 	}
-	return o.report(ctx, "report_events", body, answering, log)
+	return o.report(ctx, "report_events", body, log)
 }
 
 // eventsBody is a report_events batch's body.
