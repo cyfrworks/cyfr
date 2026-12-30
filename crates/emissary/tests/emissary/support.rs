@@ -312,8 +312,6 @@ struct Reading {
     said: watch::Receiver<Vec<Value>>,
     grant: Grant<Events>,
     after: usize,
-    /// How many were sent again no more as it was opened.
-    gone: u64,
 }
 
 impl Items<Event<Value>> for Reading {
@@ -323,10 +321,8 @@ impl Items<Event<Value>> for Reading {
                 if self.grant.revoked().is_cancelled() {
                     return None;
                 }
-                // Whoever fell behind what is sent again is told no more, and a
-                // chat comes back for it.
-                let gone = self.thread.gone.load(Ordering::Relaxed);
-                if (self.after as u64) < gone && self.gone < gone {
+                // Whoever fell behind what is sent again is told no more.
+                if (self.after as u64) < self.thread.gone.load(Ordering::Relaxed) {
                     return None;
                 }
                 let next = self.said.borrow_and_update().get(self.after).cloned();
@@ -561,10 +557,8 @@ impl Handlers for Roster {
                     let mut ends = grant.ends().clone();
                     ends.revoked = ends.revoked.or(&of.thread.revoked.1);
                     let gone = of.thread.gone.load(Ordering::Relaxed);
-                    // A chat is sent its own from wherever it stopped.
-                    let is_chat = grant.standing().is_some();
                     let after = match asked.after {
-                        Some(after) if after.0 < gone && !is_chat => return Err(FORGOTTEN),
+                        Some(after) if after.0 < gone => return Err(FORGOTTEN),
                         Some(after) => after.0,
                         // From the first that is kept.
                         None => gone,
@@ -574,9 +568,8 @@ impl Handlers for Roster {
                         said: of.thread.said.subscribe(),
                         grant,
                         after: after as usize,
-                        gone,
                     };
-                    let items = Source::new(reading).fresh_after(Seq(gone)).into_json();
+                    let items = Source::new(reading).after(Seq(after)).into_json();
                     Ok(Subscription::new(Events::DECL, items, ends))
                 }
                 _ => Err(opens_none(gate, asked).await),

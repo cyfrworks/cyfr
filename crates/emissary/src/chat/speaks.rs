@@ -12,7 +12,7 @@ use std::time::Duration;
 use prima::chat::{BridgeError, Outbound};
 use prima::digest::Digest;
 use prima::task::{Canceller, Token};
-use prima::{CardId, Seq, StreamName, ThreadRef};
+use prima::{CardId, Class, Seq, StreamName, ThreadRef};
 use sanctum::{Caller, Event, Paired, RawSubject, Subscription};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -42,9 +42,7 @@ enum Author {
 }
 
 /// What a chat is told of `item`: what the Aqua said, that it was stopped, or
-/// why it could not answer. What its person wrote there they know. So a chat
-/// missed something only where this says something of what it was not sent in
-/// time, and anything else it takes in silence.
+/// why it could not answer. What its person wrote there they know.
 fn told(item: &RawValue) -> Option<String> {
     match read(item)? {
         Happened::Message {
@@ -225,19 +223,28 @@ impl Round {
                 None => return,
             }
         }
-        let (mut reading, mut through) = (self.reads_thread(on, &voice), on.seq);
-        while let Some(Event { seq, data }) = reading.next().await {
-            let past = reading.past(seq);
-            is_noticed &= past.is_some();
-            let goes_on = match (told(&data), past) {
-                // It was told already that there is something.
-                _ if seq <= through => Some(()),
-                // What it would have said is too long ago to be said. It goes on
-                // from where that ends, which is kept with what it is told of it:
-                // the next opening finds nothing it missed.
-                (Some(_), Some(end)) => {
-                    through = end;
-                    let at = Told { thread, seq: end };
+        let mut reading = self.reads_thread(on, &voice);
+        while let Some(read) = reading.next().await {
+            let goes_on = match read {
+                Read::Item(Event { seq, data }) => {
+                    is_noticed = false;
+                    let at = Told { thread, seq };
+                    match told(&data) {
+                        Some(body) => self.says(&voice, at, body, Owed::Whole).await,
+                        None => {
+                            let said = What::Item(at);
+                            self.chat.settles(&voice, said, None, None).await;
+                            Some(())
+                        }
+                    }
+                }
+                // It goes on from the end of what it missed, which is kept with
+                // what it is told of that: the next opening finds no gap there.
+                Read::Gap(through) => {
+                    let at = Told {
+                        thread,
+                        seq: through,
+                    };
                     if std::mem::take(&mut is_noticed) {
                         let said = What::Item(at);
                         self.chat.settles(&voice, said, None, None).await;
@@ -245,15 +252,6 @@ impl Round {
                     } else {
                         self.owes_notice(&voice, at).await
                     }
-                }
-                (Some(body), None) => {
-                    let at = Told { thread, seq };
-                    self.says(&voice, at, body, Owed::Whole).await
-                }
-                (None, _) => {
-                    let said = What::Item(Told { thread, seq });
-                    self.chat.settles(&voice, said, None, None).await;
-                    Some(())
                 }
             };
             if goes_on.is_none() {
@@ -322,11 +320,12 @@ impl Round {
         };
         let mut reading = self.reads_thread(before, voice);
         match reading.opens().await {
-            Some(opened) => reading.opened = Some(opened),
+            Some(Opened::At(opened)) => reading.opened = Some(opened),
+            Some(Opened::Gap) => return Again::Gone,
             None => return Again::Unknown,
         }
         match timeout(READ_WITHIN, reading.next()).await {
-            Ok(Some(Event { seq, data })) if seq == at.seq && reading.past(seq).is_none() => {
+            Ok(Some(Read::Item(Event { seq, data }))) if seq == at.seq => {
                 told(&data).map_or(Again::Gone, Again::Said)
             }
             Ok(Some(_)) | Err(_) => Again::Gone,
@@ -514,8 +513,12 @@ impl Round {
         let Some(mut shown) = self.shown().await else {
             return;
         };
-        // Every change of a card is sent again, from wherever it is read.
-        while let Some(Event { data, .. }) = reading.next().await {
+        while let Some(item) = reading.next().await {
+            // Every change of a card is sent again, from wherever it is read:
+            // there is no gap in them, and nothing is to be made up for.
+            let Read::Item(Event { data, .. }) = item else {
+                continue;
+            };
             let Some(card) = read::<Card>(&data) else {
                 continue;
             };
@@ -585,6 +588,20 @@ enum Again {
     Unknown,
 }
 
+/// What comes next of a stream.
+enum Read {
+    Item(Event<Arc<RawValue>>),
+    /// More has happened since than is sent again: what comes next is from as
+    /// far back as it goes, which is after this place.
+    Gap(Seq),
+}
+
+/// A stream as it was opened from its place.
+enum Opened {
+    At(Subscription),
+    Gap,
+}
+
 /// A stream a chat reads for its person, opened again whenever it breaks
 /// off and for as long as they may read it.
 struct Reading {
@@ -592,20 +609,13 @@ struct Reading {
     caller: Caller,
     name: &'static str,
     subject: Option<Arc<RawValue>>,
-    /// The last item that was read.
+    /// The last item that was read, or the place it goes on after.
     after: Option<Seq>,
     opened: Option<Subscription>,
     over: Token,
 }
 
 impl Reading {
-    /// Where a stream that is opened anew begins, if that is behind the item at
-    /// `seq`, which was read last: it was sent for whoever came back.
-    fn past(&self, seq: Seq) -> Option<Seq> {
-        let fresh = self.opened.as_ref()?.items.fresh()?;
-        (seq <= fresh).then_some(fresh)
-    }
-
     /// Forgets how far it was read.
     fn begins_anew(&mut self) {
         (self.after, self.opened) = (None, None);
@@ -613,15 +623,28 @@ impl Reading {
 
     /// The next item in order. None once the chat is over or its right has
     /// ended: nothing is handed out after.
-    async fn next(&mut self) -> Option<Event<Arc<RawValue>>> {
-        let mut wait = Duration::ZERO;
+    async fn next(&mut self) -> Option<Read> {
+        let (mut wait, mut is_gap) = (Duration::ZERO, false);
         loop {
             if self.opened.is_none() {
                 tokio::select! {
                     () = self.over.cancelled() => return None,
                     () = sleep(wait) => {}
                 }
-                self.opened = Some(self.opens().await?);
+                match self.opens().await? {
+                    Opened::At(opened) => {
+                        let from = opened.items.from();
+                        self.opened = Some(opened);
+                        if let Some(from) = from.filter(|_| std::mem::take(&mut is_gap)) {
+                            self.after = Some(from);
+                            return Some(Read::Gap(from));
+                        }
+                    }
+                    Opened::Gap => {
+                        (self.after, is_gap, wait) = (None, true, Duration::ZERO);
+                        continue;
+                    }
+                }
             }
             let opened = self.opened.as_mut()?;
             let item = tokio::select! {
@@ -633,7 +656,7 @@ impl Reading {
             match item {
                 Some(item) if self.after.is_none_or(|after| item.seq > after) => {
                     self.after = Some(item.seq);
-                    return Some(item);
+                    return Some(Read::Item(item));
                 }
                 // Read before it broke off.
                 Some(_) => {}
@@ -645,7 +668,7 @@ impl Reading {
     /// Opens the stream from after the last item that was read, trying again
     /// while the home cannot say. None once the chat is over, or may not
     /// read it.
-    async fn opens(&mut self) -> Option<Subscription> {
+    async fn opens(&mut self) -> Option<Opened> {
         let gate = self.home.sanctum.gate();
         let (after, mut backoff) = (self.after, Backoff::new());
         loop {
@@ -656,7 +679,10 @@ impl Reading {
                 opened = gate.subscribe(&self.caller, name, subject, after) => opened,
             };
             let wait = match opened {
-                Ok(opened) => return Some(opened),
+                Ok(opened) => return Some(Opened::At(opened)),
+                Err(why) if why.class == Class::Stale && after.is_some() => {
+                    return Some(Opened::Gap);
+                }
                 Err(why) if may_pass(why.class) => backoff.after(BridgeError::Unavailable),
                 Err(_) => return None,
             };
