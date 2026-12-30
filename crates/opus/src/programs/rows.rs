@@ -69,15 +69,17 @@ pub(crate) const fn way_name(way: Way) -> &'static str {
         Way::Terminal => "terminal",
         Way::Mcp => "mcp",
         Way::Brain => "brain",
-        Way::Browser => "browser",
     }
 }
 
-fn way(row: &Row<'_>) -> Result<Way, StoreError> {
+/// None is of a row that says `browser`: no program can be used so.
+fn way(row: &Row<'_>) -> Result<Option<Way>, StoreError> {
     let name = row.text("way")?;
-    let all = [Way::Terminal, Way::Mcp, Way::Brain, Way::Browser];
+    let all = [Way::Terminal, Way::Mcp, Way::Brain];
     let found = all.into_iter().find(|way| way_name(*way) == name);
-    found.ok_or(CORRUPT)
+    (found.is_some() || name == "browser")
+        .then_some(found)
+        .ok_or(CORRUPT)
 }
 
 struct Count(u64);
@@ -94,7 +96,8 @@ pub(crate) struct Program {
     pub(crate) name: String,
     /// What the backends service knows it by, for as long as it is there.
     pub(crate) server: String,
-    pub(crate) way: Way,
+    /// None of one that can no longer be used: it is there to be removed.
+    pub(crate) way: Option<Way>,
     pub(crate) definition: Definition,
     pub(crate) revision: u64,
     /// Of its definition as the service is told it: each change is another.
@@ -189,11 +192,12 @@ pub(crate) fn add_program(
     program: &Program,
     key: &Option<String>,
 ) -> Result<(), StoreError> {
+    let way = program.way.ok_or(StoreError::Internal)?;
     let definition = written(&program.definition)?;
     let row = [
         ("name", Value::Text(&program.name)),
         ("server_id", Value::Text(&program.server)),
-        ("way", Value::Text(way_name(program.way))),
+        ("way", Value::Text(way_name(way))),
         ("definition", Value::Text(&definition)),
         ("revision", stored(program.revision)),
         ("epoch", stored(program.epoch)),
@@ -250,7 +254,7 @@ impl Record for Session {
         Ok(Self {
             id: id(row.text("session_id")?, RunId::parse)?,
             server: row.text("server_id")?.to_owned(),
-            way: way(row)?,
+            way: way(row)?.ok_or(CORRUPT)?,
             generation: generation(row)?,
             epoch: natural(row, "epoch")?,
             state: State::from_name(row.text("state")?).ok_or(CORRUPT)?,
@@ -331,7 +335,7 @@ pub(crate) struct Opens<'a> {
 pub(crate) const fn mode(way: Way) -> Mode {
     match way {
         Way::Mcp | Way::Brain => Mode::Run,
-        Way::Terminal | Way::Browser => Mode::Terminal,
+        Way::Terminal => Mode::Terminal,
     }
 }
 

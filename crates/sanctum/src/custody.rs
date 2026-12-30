@@ -925,9 +925,7 @@ pub(crate) trait Kept: Send + Sync {
     /// Every credential any field of which `to` was disclosed, each once.
     fn disclosed(&self, to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>>;
 
-    /// The client the account `of` is authorized as at its provider, or `of`
-    /// itself where it is a client: a grant is begun before its account is
-    /// there.
+    /// The client `of`, as which a grant is begun.
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
 
     /// Spends the attempt at authorizing `of` that was begun with `state`,
@@ -935,8 +933,17 @@ pub(crate) trait Kept: Send + Sync {
     /// none.
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
 
-    /// The tokens the account `of` has now.
-    fn account(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
+    /// What the account `of` is renewed with, as all of it stands at one
+    /// moment, for whoever has leave to use its `revision`. One that is
+    /// another account since is refused.
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>>;
+}
+
+/// The tokens an account has, and the client it is authorized as at its
+/// provider.
+pub(crate) struct Renewal {
+    pub(crate) client: Held,
+    pub(crate) account: Held,
 }
 
 /// An attempt at an account's grant, as it was begun.
@@ -1119,7 +1126,9 @@ pub enum GrantStep {
         address: SocketAddr,
     },
     Refresh {
-        /// The same.
+        /// The revision that whoever asks has leave to use.
+        revision: u64,
+        /// As for a code.
         address: SocketAddr,
     },
 }
@@ -1343,9 +1352,8 @@ impl Custody {
                 let tokens = self.courier.code(generation, attempt, code, address);
                 (tokens.await?, binding)
             }
-            GrantStep::Refresh { address } => {
-                let client = kept.client(entry).await?;
-                let account = kept.account(entry).await?;
+            GrantStep::Refresh { revision, address } => {
+                let Renewal { client, account } = kept.renewal(entry, revision).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
                 let tokens = self.courier.refresh(generation, client, account, address);
@@ -1430,6 +1438,14 @@ const UNCERTAIN: Refusal = Refusal::new(
     Reason::new("send_uncertain"),
     "The request may or may not have been sent.",
 );
+/// The other side answered more than the request's limits let anybody read.
+/// What it did with the request is not known. A body that goes past them ends
+/// so, by whichever way it came.
+pub const ANSWER_TOO_LARGE: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_answer_too_large"),
+    "The request may have been carried out: its answer is more than CYFR reads.",
+);
 /// A leave is used for the request it was given for.
 const NOT_THIS_REQUEST: Refusal = Refusal::new(
     Class::Forbidden,
@@ -1475,11 +1491,16 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 /// What the teller's refusal is to the call that met it. Once some of the
 /// request may have been `sent`, the rule it was given up by says nothing of
 /// what the other side did with it, except where that is the other side's
-/// own answer: its provider refused the grant.
+/// own answer: its provider refused the grant. That it answered too much is
+/// said, and is no less uncertain: a request is measured before it is sent, so
+/// what was too large by then came back.
 pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
-    if sent && why != Why::GrantRefused {
-        return UNCERTAIN;
+    match why {
+        Why::GrantRefused => {}
+        Why::TooLarge if sent => return ANSWER_TOO_LARGE,
+        _ if sent => return UNCERTAIN,
+        _ => {}
     }
     let (class, reason, message) = match why {
         // The home asked what this wire has no place for, or of another

@@ -294,6 +294,7 @@ async fn a_leave_is_used_for_the_request_it_was_given_for_and_no_other() {
     assert_eq!(named(&refused), (Class::Forbidden, "allowed_for_another"));
 }
 
+const TOO_LARGE: (Class, &str) = (Class::Uncertain, "send_answer_too_large");
 const BROKEN: (Class, &str) = (Class::Internal, "teller_answer_unknown");
 const GONE: (Class, &str) = (Class::Unavailable, "credentials_unavailable");
 const UNCERTAIN: (Class, &str) = (Class::Uncertain, "send_uncertain");
@@ -706,7 +707,7 @@ async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
         ),
         (
             TellerRefusal::TooLarge,
-            UNCERTAIN,
+            TOO_LARGE,
             (Class::InvalidArgument, "too_large"),
         ),
         (
@@ -771,6 +772,14 @@ async fn a_body_that_does_not_reach_its_end_fails_once_and_is_over() {
         // The teller hangs up, gives it up, and breaks the wire.
         (Vec::new(), UNCERTAIN),
         (written(Answer::Refused { why, sent: true }), UNCERTAIN),
+        // What came was more than was asked for, which is said.
+        (
+            written(Answer::Refused {
+                why: TellerRefusal::TooLarge,
+                sent: true,
+            }),
+            TOO_LARGE,
+        ),
         (written(head()), BROKEN),
     ];
     for (last, failure) in cases {
@@ -1167,9 +1176,11 @@ async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
     assert_eq!(grant, asked);
 
     // New tokens are the account's next revision.
-    let (came_to, job) = step(GrantStep::Refresh { address }, granted.clone()).await;
+    let revision = account.revision;
+    let refresh = || GrantStep::Refresh { revision, address };
+    let (came_to, job) = step(refresh(), granted.clone()).await;
     let next = prima::teller::Binding {
-        revision: account.revision + 1,
+        revision: revision + 1,
         ..account
     };
     assert_eq!(came_to, Ok((granted, Some(next))));
@@ -1180,11 +1191,7 @@ async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
     assert_eq!(grant, Grant::Refresh { account, address });
 
     let (why, sent) = (TellerRefusal::GrantRefused, true);
-    let refused = step(
-        GrantStep::Refresh { address },
-        Answer::Refused { why, sent },
-    )
-    .await;
+    let refused = step(refresh(), Answer::Refused { why, sent }).await;
     let refused = refused.0.unwrap_err();
     assert_eq!(named(&refused), (Class::SetupRequired, "grant_refused"));
 }
@@ -1814,7 +1821,11 @@ async fn a_provider_that_may_have_been_asked_is_not_asked_again() {
     let begin = GrantStep::Begin;
     assert!(jobs::exchange(&custody, entry(), begin).await.is_ok());
     let address = "104.18.6.192:443".parse().unwrap();
-    let lost = jobs::exchange(&custody, entry(), GrantStep::Refresh { address }).await;
+    let refresh = GrantStep::Refresh {
+        revision: 1,
+        address,
+    };
+    let lost = jobs::exchange(&custody, entry(), refresh).await;
     assert_eq!(named(&lost.unwrap_err()), UNCERTAIN);
     served.await.unwrap();
 }

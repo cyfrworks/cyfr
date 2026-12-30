@@ -198,11 +198,6 @@ pub const ARGUMENT_NO_ROOM: &str =
 /// An answer's room that will not come.
 pub const ANSWER_NO_ROOM: &str = "The call was not made: the room its answer needs will not come while the run's calls hold theirs";
 
-/// A call's arguments past the run's host budget.
-pub fn arguments_past_budget() -> String {
-    "Execution error: the function's arguments do not fit the run's host budget".to_owned()
-}
-
 /// A function the reagent does not export.
 pub fn no_function(name: &str) -> String {
     format!("Execution error: the reagent exports no function {name}")

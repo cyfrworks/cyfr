@@ -359,7 +359,7 @@ def main():
         expect(said == ["Bash said: (Bash completed with no output)"] and folder(c, "test -e allowed.txt && echo ran") == "ran",
                "allowed once, it runs", said)
         said = replied(asked("stp_reject", "run rejected.txt"), "reject", outcome="chosen", choice="reject")
-        expect(said == ["Bash said: User declined"] and folder(c, "test -e rejected.txt || echo none") == "none",
+        expect(said == ["Bash said: CYFR does not grant permission in a turn."] and folder(c, "test -e rejected.txt || echo none") == "none",
                "rejected, it does not run and Claude goes on", said)
         question = asked("stp_questions", "questions")
         expect(question["kind"] == "form" and [f["type"] for f in question["form"]["fields"]] == ["enum", "enums"],
