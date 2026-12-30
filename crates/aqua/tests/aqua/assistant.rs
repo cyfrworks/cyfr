@@ -5,7 +5,7 @@
 //! their own, their crew, notes, thread cards and what they attach; and
 //! what Aqua does about what happens elsewhere in the home.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use aqua::ops::{
     CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
@@ -16,15 +16,16 @@ use aqua::ops::{
 };
 use aqua::ports::{Capture, Fences};
 use aqua::testkit::{delivers, recovers};
-use arca::{Delivery, Lane, OutboxRecord, ScopedTx as _};
+use arca::{AthanorRead, Delivery, Lane, OutboxRecord, ScopedTx as _};
 use opus::RunState;
 use opus::testkit::Scripted;
+use prima::digest::Digest;
 use prima::{
-    CardId, Class, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
+    CardId, Class, EntryRef, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
     SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{self, NoQuota, Parts, alice, athanor_of, bob, people, person};
-use sanctum::{Admitted, Caller, RawCall, StandingChange, StandingChanged};
+use sanctum::{Admitted, Caller, EntryFacts, RawCall, StandingChange, StandingChanged};
 use serde_json::{Value, json};
 
 use super::live::{live, signs_in};
@@ -220,6 +221,82 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
         "{told}"
     );
     assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
+}
+
+/// Which version of its reagents a person uses, as a test says.
+struct Uses(Mutex<Option<Digest>>);
+
+impl EntryFacts for Uses {
+    fn manifest(
+        &self,
+        _: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Option<Digest>, Refusal> {
+        assert_eq!(entry.to_string(), "r:local.openai");
+        Ok(*self.0.lock().unwrap())
+    }
+}
+
+/// Whoever has one of their crew go by the version in use names the one they
+/// were shown. Where another is by then, or none, their brain stays.
+#[tokio::test]
+async fn one_goes_by_the_version_in_use_only_while_that_is_the_one_that_was_seen() {
+    let (seen, other) = (Digest::of(b"2.1.0"), Digest::of(b"2.2.0"));
+    let uses = Arc::new(Uses(Mutex::new(Some(seen))));
+    let parts = Parts {
+        entries: uses.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(Scripted::default(), parts, None);
+    let by = |reagent: &str| json!({ "model": { "reagent": reagent, "model": "m-1" } });
+    let pinned = by("r:local.openai:2.0.3");
+    let ada = json!({ "name": "ada", "seen": 0, "text": "You count.", "brain": pinned });
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s1", ada);
+    assert!(matches!(set, CrewSetAnswer::Set { revision: 1 }));
+
+    let follows = |seen: u64, in_use: Digest| {
+        json!({
+            "name": "ada", "seen": seen, "text": "You count.", "brain": by("r:local.openai"),
+            "in_use": in_use.to_string(),
+        })
+    };
+    let brain = async || {
+        let crew = crew(&home).await;
+        let ada = crew.into_iter().find(|it| it.name == "ada").unwrap();
+        (ada.revision, serde_json::to_value(ada.brain).unwrap())
+    };
+    for (key, now) in [("s2", None), ("s3", Some(other))] {
+        *uses.0.lock().unwrap() = now;
+        let set = op!(&home, CrewHandlers::set, CrewSet, key, follows(1, seen));
+        assert!(
+            matches!(set, CrewSetAnswer::Changed { revision: 1 }),
+            "{now:?}"
+        );
+        assert_eq!(brain().await, (1, pinned.clone()));
+    }
+    // It is said of nothing that names its version, or has none.
+    let program = json!({ "program": { "name": "claude" } });
+    for named in [Some(pinned.clone()), Some(program), None] {
+        let mut args = follows(1, seen);
+        match named {
+            Some(brain) => args["brain"] = brain,
+            None => drop(args.as_object_mut().unwrap().remove("brain")),
+        }
+        let refused = refused!(&home, me(), CrewHandlers::set, CrewSet, args);
+        assert_eq!(refused, Class::InvalidArgument, "{args}");
+    }
+
+    *uses.0.lock().unwrap() = Some(seen);
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s4", follows(1, seen));
+    assert!(matches!(set, CrewSetAnswer::Set { revision: 2 }));
+    assert_eq!(brain().await, (2, by("r:local.openai")));
+    // From there on they go by whichever is in use, and what does not name
+    // one is held to none.
+    *uses.0.lock().unwrap() = None;
+    let told =
+        json!({ "name": "ada", "seen": 2, "text": "You write.", "brain": by("r:local.openai") });
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s5", told);
+    assert!(matches!(set, CrewSetAnswer::Set { revision: 3 }));
 }
 
 async fn notes(home: &Home) -> Vec<(String, String, String)> {

@@ -72,10 +72,11 @@ mod witness;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
+use arca::{AthanorGrant, AthanorRead, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
+use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{PersonId, Refusal, RestoreId, Seq, SharedThreadId, StandingId};
+use prima::{EntryRef, PersonId, Refusal, RestoreId, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -384,6 +385,16 @@ impl Sanctum {
 
     pub fn shared_threads(&self) -> SharedThreads {
         SharedThreads::new(self.core.clone())
+    }
+
+    /// Of the version of `entry` that its person uses: the digest of its
+    /// manifest, or none where they use none.
+    pub fn in_use(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Option<Digest>, Refusal> {
+        self.core.entries.manifest(rows, &entry.unversioned())
     }
 
     pub fn standings(&self) -> Standings {

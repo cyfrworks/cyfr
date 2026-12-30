@@ -18,6 +18,7 @@ export type CrewListAnswer = { crew: { members: Array<Member>; next?: Name } };
 /** Add one to your crew, or change what one of them is told and may use. */
 export interface CrewSetArgs {
   brain?: Brain;
+  in_use?: Digest;
   name: Name;
   release?: Revision;
   retired?: boolean;
@@ -28,6 +29,8 @@ export interface CrewSetArgs {
 export type CrewSetAnswer = { changed: { revision: Revision } } | { set: { revision: Revision } };
 
 export type Brain = { model: Model } | { program: Program };
+
+export type Digest = string;
 
 export interface Member {
   brain: Brain;
@@ -111,6 +114,7 @@ export const operations = {
     "words": {
       "labels": {
         "brain": "Thinks with",
+        "in_use": "While in use",
         "name": "Who",
         "release": "In the words of",
         "retired": "Retired",
