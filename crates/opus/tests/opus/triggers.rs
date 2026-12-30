@@ -567,16 +567,15 @@ async fn a_feed_is_changed_from_what_it_is_and_by_no_form_that_is_older() {
     };
     let id = feeds(&home, counts("many")).await.unwrap();
     let is = reads().await;
-    for part in [
-        "name",
-        "label",
-        "function",
-        "input",
-        "shape",
-        "every_minutes",
-    ] {
+    for part in ["name", "label", "function", "input", "every_minutes"] {
         assert_eq!(is[part], counts("many")[part]);
     }
+    // With what was left out of it said, which is the same shape.
+    let number = json!({ "type": "integer", "nullable": false });
+    let shape = json!({
+        "type": "object", "nullable": false, "fields": { "n": number }, "required": ["n"],
+    });
+    assert_eq!(is["shape"], shape);
     // At the version it runs, so that no other is chosen unseen.
     assert_eq!(is["entry"], json!("r:local.http:2.0.4"));
     assert_eq!(feeds(&home, is.clone()).await.unwrap(), id);
@@ -614,6 +613,16 @@ async fn a_feed_is_changed_from_what_it_is_and_by_no_form_that_is_older() {
     }
     assert_eq!(reads().await, made);
     deletes(&made["seen"]).await.unwrap();
+
+    // One that could not be read back whole is not set.
+    let fields =
+        |each: Value| -> Value { (0..64).map(|n| (format!("f{n}"), each.clone())).collect() };
+    let times = json!({ "type": "object", "fields": fields(json!({ "type": "time" })) });
+    let most: Value = (0..8).map(|n| (format!("o{n}"), times.clone())).collect();
+    let mut long = counts("many");
+    long["shape"] = json!({ "type": "object", "fields": most });
+    assert!(long["shape"].to_string().len() < 16_384);
+    assert_eq!(reason(feeds(&home, long).await), "feed_invalid");
 }
 
 #[tokio::test]

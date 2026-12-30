@@ -20,7 +20,7 @@ use sanctum::{Admitted, Event, Grant, Source};
 
 use crate::core::feed::Binding;
 use crate::core::fire::Due;
-use crate::core::shape::Wrong;
+use crate::core::shape::{Why, Wrong};
 use crate::ops::feed::{self, FeedState};
 use crate::ops::schedule::{self, When};
 use crate::ops::{
@@ -58,6 +58,8 @@ const TAKEN: Refusal = Refusal::new(
 
 /// The most results one look finds.
 const AT_ONCE: u64 = 16;
+/// The longest shape `feed.set` takes and `feed.inspect` answers.
+const SHAPE_BYTES: usize = 16_384;
 /// The most characters of where a binding is wrong that are said.
 const PLACE_CHARS: usize = 200;
 
@@ -279,7 +281,14 @@ fn bound(args: &FeedSetArgs) -> Result<Binding, Refusal> {
         ("result_shape", args.shape.value().clone()),
         ("actions", json::Value::List(Vec::new())),
     ]);
-    Binding::read(&binding).map_err(|wrong| unbound(&wrong))
+    let bound = Binding::read(&binding).and_then(|bound| {
+        // Kept with all that it left out: whoever reads it back sets it again.
+        if json::write(&bound.shape.write()).len() > SHAPE_BYTES {
+            return Err(Wrong::here(Why::Size).within("result_shape"));
+        }
+        Ok(bound)
+    });
+    bound.map_err(|wrong| unbound(&wrong))
 }
 
 fn unbound(wrong: &Wrong) -> Refusal {
