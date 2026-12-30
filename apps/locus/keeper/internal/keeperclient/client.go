@@ -87,7 +87,9 @@
 // connection's own that writes in order, a frame at a time under
 // WriteBound, and answers each caller once its bytes are written or
 // refused; one whose caller stopped waiting before it began is not
-// written. At most MaxWaitingWrites callers' writes wait for one connection,
+// written. A write to a control spawn's relay stream is answered once the
+// spawn took it, which is waited for as long as the connection lasts, and
+// every other write goes before the stream's next frame. At most MaxWaitingWrites callers' writes wait for one connection,
 // held before its relay attaches or handed to its writer, and one past them
 // is refused at once (ErrBusy). A write made before the relay attaches is
 // written once it attaches, in order, before the zero-length frame that
@@ -151,7 +153,8 @@ const (
 	ChannelFD = 3
 	// AttachSocket is the attach socket's name in the attach directory.
 	AttachSocket = "attach.sock"
-	// WriteBound bounds one frame's write to a relay's connection.
+	// WriteBound bounds one frame's write to a relay's connection, from when it
+	// begins.
 	WriteBound = 5 * time.Second
 	// DrainBound is how long an owner that owes its word may take nothing
 	// once its spawn's end began before its connection is closed, how long

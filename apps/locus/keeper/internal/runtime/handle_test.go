@@ -73,9 +73,6 @@ func TestARunOnTheRealRunnerCompletesThroughItsHandleAndRelay(t *testing.T) {
 	<-h.Done()
 	r.settle(200 * time.Millisecond)
 	r.toldExactly(h, "placed", "ready", "message", "closed", "exited", "released")
-	if held := r.count.Held(); held != 0 {
-		t.Fatalf("the count holds %d bytes once every answer was written", held)
-	}
 }
 
 // A runner that completed clean takes its athanor's next subtree: the

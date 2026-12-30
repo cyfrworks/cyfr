@@ -55,8 +55,6 @@ type PoolOptions struct {
 	// Events takes each operator event a runner forwards, with the opening
 	// that started what it is of; it must not block or panic.
 	Events func(*Opening, runnerwire.Event)
-	// Relay is what each runner's relay asks with.
-	Relay RelayOptions
 	// WatchdogGrace is each handle's watch's grace.
 	WatchdogGrace time.Duration
 	// IdleTTL is how long a runner kept idle for its athanor stays
@@ -339,7 +337,7 @@ func StartPool(ctx context.Context, o PoolOptions) (*Pool, error) {
 		o.clock = time.Now
 	}
 	p := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
-	s := &poolState{p: p, o: o, ctx: ctx, uids: size.Size, backoff: refillBackoff}
+	s := &poolState{p: p, o: o, ctx: ctx, shared: NewShared(), uids: size.Size, backoff: refillBackoff}
 	go s.run()
 	return p, nil
 }
@@ -441,6 +439,8 @@ type poolState struct {
 	p   *Pool
 	o   PoolOptions
 	ctx context.Context
+	// shared is what its runners' relays share.
+	shared *Shared
 
 	uids     int
 	runners  []*pooled // in the order they were spawned
@@ -1145,7 +1145,7 @@ func (s *poolState) refill() {
 func (s *poolState) spawn() *pooled {
 	o := HandleOptions{
 		ID: newRunnerID(), ServiceID: s.o.ServiceID, Boot: s.o.Boot, Keeper: s.o.Keeper,
-		Command: s.o.Command, Owner: s.put, Events: s.o.Events, Relay: s.o.Relay,
+		Command: s.o.Command, Owner: s.put, Events: s.o.Events, Shared: s.shared,
 		WatchdogGrace: s.o.WatchdogGrace, Log: s.o.Log,
 	}
 	if s.o.handle != nil {

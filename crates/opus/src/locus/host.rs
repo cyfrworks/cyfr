@@ -19,7 +19,7 @@ use prima::json::{Members, Value};
 use prima::locus::envelope::{MAX_BODY_BYTES, write_error, write_ok};
 use prima::locus::host_api::{
     CallFields, Callback, Frame, Frames, Half, MAX_ANSWER_BYTES, MAX_CHUNK_BYTES,
-    MAX_FRAME_MESSAGE_BYTES, Standing, read_call,
+    MAX_FRAME_MESSAGE_BYTES, Standing, admission, read_call,
 };
 use prima::locus::stream::Open;
 use prima::locus::worker::AttemptKeys;
@@ -56,6 +56,12 @@ pub(crate) struct NotSent {
 /// What a call is answered.
 pub(crate) enum Answer {
     Ok(Value),
+    /// A child: what admits it, which its Locus's runtime opens, and beside that
+    /// what the runner alone does.
+    Admitted {
+        admits: Value,
+        answer: Value,
+    },
     /// Nothing at all. What was asked may have been done, and nobody can say:
     /// its runner tells its guest so, where any answer would say that it was
     /// or that it was not.
@@ -465,11 +471,12 @@ async fn call(
         Ok(verified) => verified,
         Err(why) => return refuse(exchange, 401, why.name()).await,
     };
-    let seal = |plain: &str| {
+    let sealed_as = |half: Half, plain: &str| {
         let iv = random().map_err(|_| Untold)?;
-        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
+        let sealed = fields.seal(&keys.seal, half, plain.as_bytes(), &iv);
         sealed.map_err(|_| Untold)
     };
+    let seal = |plain: &str| sealed_as(Half::Answer, plain);
     let unheard = |error| seal(&write_error(error, &Members::new()));
     match opus.presenter(locus, &fields).await {
         Ok(Some(who)) => {
@@ -526,6 +533,10 @@ async fn call(
     };
     let mut sealed = match told {
         Answer::Ok(value) => seal(&write_ok(&value))?,
+        Answer::Admitted { admits, answer } => admission(
+            &sealed_as(Half::Admits, &write_ok(&admits))?,
+            &seal(&write_ok(&answer))?,
+        ),
         Answer::Refused { error, fields } => seal(&write_error(error, &fields))?,
         Answer::Unsure => return Err(Untold),
         Answer::Frames {

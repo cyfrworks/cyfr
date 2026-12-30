@@ -54,26 +54,27 @@ type Role struct {
 }
 
 // Memory is a role's own holdings: its counted bounds and the runtime's
-// uncounted figures, none for another role (one pinned fetch's transport read,
-// the larger read a fetch takes with its count's room, the most of a fetch's
-// head the HTTP client reads).
+// uncounted figures, none for another role (what one pinned fetch reads of its
+// answer's body ahead, the most of its head, and what Go keeps the process's memory
+// to, whatever it holds: GoBytes).
 //
 // Of the bounds, Unread is what the role keeps of its sessions' output, none for
-// a role that keeps none; Answering is the one count its answers draw on; and
-// Bodies is what its homes' requests hold (listener.TakeBody), none for a role
-// whose homes send it none. A share is the most of its bound that one home's
+// a role that keeps none; Answering is the one count its answers draw on, none for
+// the runtime, which holds no answer whole; and
+// Bodies is what its homes' requests hold (listener.TakeBody), and of the runtime
+// what its homes' runs ask (runtime's room). A share is the most of its bound that one home's
 // hold together, so that a home that takes all it may leaves the others room:
 // AnsweringShare, none for a role whose answers are no home's to hold for long,
 // and BodiesShare.
 type Memory struct {
-	Unread              *uint64 `json:"unread"`
-	Answering           uint64  `json:"answering"`
-	AnsweringShare      *uint64 `json:"answering_share"`
-	Bodies              *uint64 `json:"bodies"`
-	BodiesShare         *uint64 `json:"bodies_share"`
-	FetchReadBytes      *uint64 `json:"fetch_read_bytes"`
-	FetchReadAheadBytes *uint64 `json:"fetch_read_ahead_bytes"`
-	FetchHeadBytes      *uint64 `json:"fetch_head_bytes"`
+	Unread         *uint64 `json:"unread"`
+	Answering      *uint64 `json:"answering"`
+	AnsweringShare *uint64 `json:"answering_share"`
+	Bodies         *uint64 `json:"bodies"`
+	BodiesShare    *uint64 `json:"bodies_share"`
+	FetchReadBytes *uint64 `json:"fetch_read_bytes"`
+	FetchHeadBytes *uint64 `json:"fetch_head_bytes"`
+	GoBytes        *uint64 `json:"go_bytes"`
 }
 
 // homes is the one folder homes have their files in, for every role.
@@ -101,10 +102,11 @@ var Runtime = Role{
 	LastUID:    30196,
 	Reach:      "relay",
 	Memory: Memory{
-		Answering:           16777216,
-		FetchReadBytes:      figure(65536),
-		FetchReadAheadBytes: figure(262144),
-		FetchHeadBytes:      figure(262144),
+		Bodies:         figure(18874368),
+		BodiesShare:    figure(4718592),
+		FetchReadBytes: figure(4096),
+		FetchHeadBytes: figure(32768),
+		GoBytes:        figure(314572800),
 	},
 }
 
@@ -124,7 +126,7 @@ var Builds = Role{
 	FirstUID:   30001,
 	LastUID:    30016,
 	Reach:      "routed",
-	Memory:     Memory{Answering: 8388608, Bodies: figure(33554432), BodiesShare: figure(16777216)},
+	Memory:     Memory{Answering: figure(8388608), Bodies: figure(33554432), BodiesShare: figure(16777216)},
 }
 
 // Backends is the backends role: the only role with kept folders and
@@ -154,7 +156,7 @@ var Backends = Role{
 	GuestVolume:  text("guest"),
 	Memory: Memory{
 		Unread:         figure(67108864),
-		Answering:      27262976,
+		Answering:      figure(27262976),
 		AnsweringShare: figure(8388608),
 		Bodies:         figure(67108864),
 		BodiesShare:    figure(25165824),

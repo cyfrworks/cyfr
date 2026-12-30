@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -47,8 +46,6 @@ type ServiceOptions struct {
 	// (RunnerCommand when empty).
 	Keeper  Keeper
 	Command []string
-	// Count counts what it holds of the homes' answers.
-	Count *count.Count
 	// IdleTTL is how long a runner is kept idle for its athanor,
 	// WatchdogGrace how far past a subtree's deadline a runner may hold it,
 	// and ReleaseGraceMs a killed runner's grace to report.
@@ -243,9 +240,9 @@ func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 	s := &Service{o: o, box: newMailbox[serviceMsg](), ctx: ctx}
 	po := PoolOptions{
 		ServiceID: o.ServiceID, Boot: o.Boot, Keeper: o.Keeper, Command: o.Command,
-		Owner:  func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
-		Events: (*Opening).forward,
-		Relay:  RelayOptions{Count: o.Count}, WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log,
+		Owner:         func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
+		Events:        (*Opening).forward,
+		WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log,
 	}
 	if o.pool != nil {
 		o.pool(&po)
@@ -276,7 +273,7 @@ func (s *Service) begins(o *Opening) {
 		wait = flushWait
 	}
 	o.events = startForwarder(o.ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
-		return o.reportEvents(ctx, events, s.o.Count, s.o.Log)
+		return o.reportEvents(ctx, events, s.o.Log)
 	}, wait, s.o.Log)
 }
 
@@ -890,7 +887,7 @@ func (st *serviceState) report(h *holding, open []string, refusal string, memory
 			s.o.Log.Warn("the exit of runner %s (%s) leaves %d attempts out of its report, past the %d one report can name; they lapse on their own leases",
 				runner, execution, leftOut, workerwire.MaxReportAttempts)
 		}
-		outcome, why := h.opening.runnerExited(h.opening.ctx, runner, attempts, refusal, memory, s.o.Count, s.o.Log)
+		outcome, why := h.opening.runnerExited(h.opening.ctx, runner, attempts, refusal, memory, s.o.Log)
 		if outcome != reportedOK && !h.opening.Ended() {
 			s.o.Log.Error("the exit of runner %s (%s) was not reported: %s", runner, execution, why)
 		}
