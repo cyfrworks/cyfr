@@ -25,7 +25,7 @@ import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMe
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
 import { help } from "./help.ts";
-import type { Change, Stands } from "./threads.ts";
+import { type Change, type Stands, dateOf, day } from "./threads.ts";
 import { UNANSWERED } from "./unanswered.ts";
 
 /** The most files a message carries. */
@@ -482,18 +482,24 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   const shared = isShared(named);
-  const isToday = () => named === undefined || is.listed?.kind === "daily";
+  /** The day this is the thread of, where it is one's: today's own, before there is one, or the day the list says. */
+  const ofDay = () => (named === undefined ? day() : is.listed?.kind === "daily" ? is.listed.day : undefined);
   const heading = el("h1", {});
   // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});
   const crew = el("p", { class: "quiet" });
-  const helps = help(ground, `${TODAY} Write to it below.`);
+  const helps = el("div", { class: "page-help" });
+  let helped = "";
   function head(): void {
     const other = is.with === undefined ? undefined : people.name(is.with);
-    const called = isToday() ? "Today" : (is.title ?? other ?? (is.listed ? "No title" : shared ? "Shared thread" : "Thread"));
+    const of = ofDay();
+    const called = of === day() ? "Today" : of !== undefined ? dateOf(of) : (is.title ?? other ?? (is.listed ? "No title" : shared ? "Shared thread" : "Thread"));
     heading.textContent = called;
-    helps.hidden = !isToday();
-    if (isToday()) heading.removeAttribute("title");
+    helps.hidden = of === undefined;
+    const says = of === undefined ? "" : of === day() ? `${TODAY} Write to it below.` : "This is your thread with your Aqua of that day. What you write here stays in it, and is answered here.";
+    // What is open there stays, as long as it says the same.
+    if (says !== helped) helps.replaceChildren(...((helped = says) ? [help(ground, says)] : []));
+    if (of !== undefined) heading.removeAttribute("title");
     else heading.setAttribute("title", called);
     // With whom of the crew it is, whether or not that one is there still.
     crew.textContent = is.listed?.member ?? "";
@@ -506,7 +512,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
   people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
-  const tools = isToday() || named === undefined ? undefined : manage(ground, kept, named, presence, live);
+  const tools = ofDay() !== undefined || named === undefined ? undefined : manage(ground, kept, named, presence, live);
   const element = el(
     "section",
     { class: "thread" },

@@ -16,6 +16,8 @@ import { type Choice, begun, sharedThreads, titled, told } from "../../shared/sr
 const DAY_MS = 86_400_000;
 /** The day it is, as the home counts them. */
 export const day = (): number => Math.floor(Date.now() / DAY_MS);
+/** What the thread of a day is called, once that is over. */
+export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
@@ -360,7 +362,6 @@ export class Threads {
     };
     const daily = open("Today", { page: "thread" }, "today");
     const today = this.today;
-    const days = (thread: Thread) => (thread.day === undefined ? thread.title : new Date(thread.day * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" }));
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
     // The one that is open is listed though it is not among those that are, or not read yet.
     const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
@@ -373,7 +374,7 @@ export class Threads {
       group("Your threads", of("workspace").map(({ id }) => open(called(id), { page: "thread", thread: id }, "threads"))),
       group("With your crew", of("crew").map(({ id, member }) => open(member ? `${called(id)} (${member})` : called(id), { page: "thread", thread: id }, "threads"))),
       group("Shared threads", sits.map((id) => shared(id, this.stands(id)))),
-      group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }, "today"))),
+      group("Other days", of("daily").map((thread) => open(dateOf(thread.day ?? 0), { page: "thread", thread: thread.id }, "today"))),
     ];
     this.#groups.replaceChildren(
       daily,

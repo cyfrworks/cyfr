@@ -873,8 +873,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .help > summary:hover, .help[open] > summary { background: var(--surface-subtle); color: var(--ink-primary); }
 .help .form-panel { position: absolute; z-index: 6; inset-block-start: calc(100% + 2px); inset-inline-start: 0; width: min(20rem, calc(100vw - 2 * var(--space-4))); margin: 0; }
 .help p { margin: 0; font-size: 14px; }
-.thread-head:has(> .help:not([hidden])) > h1 { flex: none; }
-.thread-head > .help { margin-inline: var(--space-1) auto; }
+.thread-head:has(> .page-help:not([hidden])) > h1 { flex: none; }
+.thread-head .help { margin-inline: var(--space-1) auto; }
 .first { display: grid; gap: var(--space-2); justify-items: center; max-width: 24rem; }
 .first p { margin: 0; }
 .first .acts { justify-content: center; }
@@ -1253,8 +1253,8 @@ select + .filled { margin-block-start: var(--space-2); }
   .help .form-panel { inset-inline: auto 0; }
   .page-title .help { position: sticky; z-index: 5; inset-block-start: calc((var(--head) - 32px) / 2); align-self: end; margin-block: calc((var(--head) + 32px) / -2) calc((var(--head) - 32px) / 2); margin-inline-end: var(--page-gutter); }
   .page-title:has(.help) h1 { padding-inline-end: calc(var(--page-gutter) + 40px); }
-  .thread-head > .help { position: static; }
-  .thread-head > .help .form-panel { inset-inline-end: var(--space-2); }
+  .thread-head .help { position: static; }
+  .thread-head .help .form-panel { inset-inline-end: var(--space-2); }
   .page-actions { justify-content: start; margin: var(--space-3) var(--page-gutter) 0; }
   .page-actions .form-panel { right: auto; left: 0; }
   .part-actions .form[open] { width: 100%; }

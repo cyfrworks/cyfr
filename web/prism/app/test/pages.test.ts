@@ -137,14 +137,17 @@ test("every page shows what the home holds, and none of what an outsider wrote i
 test("each page says behind the mark at its title what to do there first, by names that stand on it, and one that says it by itself has no mark", async () => {
   const scroll = { ...reads("entry.inspect", { entry: "s:local.cyfr" })?.entry, entry: "s:local.cyfr" };
   const { ground: on, kernel } = await ground({
-    "entry.inspect": ({ entry: named }: Json) => ({ entry: { ...scroll, entry: named, ...(named === "r:local.idle" || named === "s:local.idle" ? { active: undefined } : {}) } }),
+    "entry.inspect": ({ entry: named }: Json) => ({ entry: { ...scroll, entry: named, ...(named.endsWith(".idle") ? { active: undefined } : named.endsWith(".unbuilt") ? { active: undefined, versions: [], origin: undefined, described: undefined, follows: undefined, offered: undefined } : {}) } }),
   });
   const views: [string, () => View, names: string[] | undefined, says?: string][] = [
     ["entries", () => entries(on), ["Details"]],
     ["a reagent", () => entry(on, "r:local.http"), ["Show its functions", "Run"]],
     ["a reagent nothing uses", () => entry(on, "r:local.idle"), ["Versions"], "It runs once"],
-    ["a scroll", () => entry(on, "s:local.cyfr"), [], "Your Aqua and your programs read"],
-    ["a scroll nothing uses", () => entry(on, "s:local.idle"), ["Versions"], "It is read once"],
+    ["a scroll", () => entry(on, "s:local.cyfr"), ["Its files"], "Press Its files to read a version. The one in use goes"],
+    ["a scroll nothing uses", () => entry(on, "s:local.idle"), ["Its files", "Use this version"], "Press Its files to read a version. None is in use"],
+    // One that is not built yet says itself what to do, and has no versions to choose among.
+    ["a scroll that is not built", () => entry(on, "s:local.unbuilt"), undefined],
+    ["a reagent that is not built", () => entry(on, "r:local.unbuilt"), undefined],
     ["a tincture", () => entry(on, "t:local.weather-lookup"), undefined],
     ["automation", () => automation(on), ["New schedule"]],
     ["a run", () => run(on, RUN), undefined],

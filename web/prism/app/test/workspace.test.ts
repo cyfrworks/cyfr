@@ -146,37 +146,49 @@ test("each page is a press away, and what one read is read no more once another 
   assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.events", shown]]);
 });
 
-test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do", async () => {
+test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do, whatever else is there", async () => {
   const none = { threads: { threads: [] } };
-  const key = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false };
-  const vault = (...entries: Json[]) => ({ entries: { entries, more: false } });
-  const lent = (...offered: Json[]) => ({ shares: { yours: [], offered, more: false } });
   const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
-  const KEY = "It begins on an OpenAI model. Add your key for it, or choose something else. Then write below.";
-  for (const [runs, entries, offered, says, offers] of [
-    [true, [], [], KEY, ["Add a credential", "Open Your Aqua", "People", "Limits"]],
-    [false, [], [], KEY, ["Add a credential", "Open Your Aqua"]],
-    [false, [key], [], "Write to it below.", []],
-    [false, [{ ...key, state: "revoked" }], [], KEY, ["Add a credential", "Open Your Aqua"]],
-    // Somebody else's may be what it needs.
-    [true, [], [{ share: fixtureId("shr", 1), subject: key.entry, owner: OTHER_PERSON }], "Write to it below.", ["People", "Limits"]],
-  ] as const) {
-    const answers: Record<string, unknown> = { "thread.list": none, "athanor.get": me(runs), "vault.list": vault(...entries), "share.list": lent(...offered), "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } };
-    const at = await opened(1200, answers);
-    const blank = () => at.body.classed("message-empty")[0] as Page;
-    const told = blank().classed("first")[0] as Page;
-    assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", ["Today is your thread with your Aqua, a new one each day.", says, ...(runs ? ["You let people in, and set what each may take up."] : [])]]);
-    assert.deepEqual(told.tagged("button").map(({ textContent }) => textContent), offers);
-    // Once there is a key it is asked for no more, and once something was said none of it is.
-    if (says === KEY) {
-      answers["vault.list"] = vault(key);
-      await at.press("Add a credential", told);
-      assert.equal(told.tagged("p")[1]?.textContent, "Write to it below.");
+  const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
+  for (const runs of [true, false]) {
+    // A key for something else, of their own or lent to them, is none for a model.
+    for (const [entries, offered] of [[[], []], [[github], []], [[], [{ share: fixtureId("shr", 1), subject: github.entry, owner: OTHER_PERSON }]]]) {
+      const at = await opened(1200, { "thread.list": none, "athanor.get": me(runs), "vault.list": { entries: { entries, more: false } }, "share.list": { shares: { yours: [], offered, more: false } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+      const blank = () => at.body.classed("message-empty")[0] as Page;
+      const told = blank().classed("first")[0] as Page;
+      assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
+        "Today is your thread with your Aqua, a new one each day.",
+        "It begins on an OpenAI model and needs a key for that. Add yours, unless somebody shares one with you, or choose something else. Then write below.",
+        ...(runs ? ["You let people in, and set what each may take up."] : []),
+      ]]);
+      assert.deepEqual(told.tagged("button").map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
+      // Once something was said none of it is there: whether a key fits is said by what comes of that.
+      composer(at).type("hello");
+      await at.press("Send");
+      assert.equal(blank().hidden, true);
+      const stream = at.reading().findLast(({ stream }) => stream === "thread.events");
+      at.says({ t: "ev", id: stream?.id, seq: "2", data: { turn: { id: "t1", state: "failed", why: "key_missing" } } });
+      const turn = at.body.classed("turn")[0] as Page;
+      assert.match(turn.textContent, /There is no key here for its model/);
+      assert.ok(turn.button("Add a credential"));
     }
-    composer(at).type("hello");
-    await at.press("Send");
-    assert.equal(blank().hidden, true);
   }
+});
+
+test("the thread of a day that is over is called by that day, and what its help says of it holds of what is sent there", async () => {
+  const before = THREAD.replace("8798", "8795");
+  const at = await opened(1200, { "thread.list": { threads: { threads: [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 2 }, { id: before, kind: "daily", day: day - 1, title: "", archived: false, at: 1 }] } }, "message.send": { sent: { message: "m1", seq: 1, thread: before } } });
+  const { type, open } = composer(at);
+  const says = () => (at.body.classed("thread-head")[0] as Page).classed("help")[0]?.tagged("p")[0]?.textContent;
+  const TODAYS = "Today is your thread with your Aqua, a new one each day. Write to it below.";
+  await open("Today");
+  assert.deepEqual([at.heading(), says()], ["Today", TODAYS]);
+  const that = new Date((day - 1) * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  await open(that);
+  assert.deepEqual([at.heading(), says(), at.body.classed("manage").length], [that, "This is your thread with your Aqua of that day. What you write here stays in it, and is answered here.", 0]);
+  type("one more thing");
+  await at.press("Send");
+  assert.deepEqual(at.asked("message.send"), [{ thread: before, body: "one more thing" }]);
 });
 
 test("a day nothing was said on yet begins with nothing to learn again", async () => {
