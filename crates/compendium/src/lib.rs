@@ -21,6 +21,7 @@ mod component;
 mod entries;
 mod events;
 mod handlers;
+mod keep;
 mod manifest;
 #[expect(
     clippy::large_enum_variant,
@@ -48,7 +49,10 @@ use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
 use sanctum::{OutwardHttp, Sanctum};
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+
+use keep::Keep;
+use version::Version;
 
 pub use activation::Follows;
 pub use asking::Acted;
@@ -87,13 +91,19 @@ pub(crate) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How many archives are opened at once. Each is held whole meanwhile.
-const OPENED_AT_ONCE: usize = 2;
+/// How many go through what an entry is at once: an archive that is opened, a
+/// component that is checked. Each is held whole meanwhile.
+const COMPUTED_AT_ONCE: usize = 2;
+/// How many pulls have what a registry sends of a version at once, up to
+/// 32 MiB each: as it comes, as it waits to be gone through, and until it was.
+/// A registry that is slow holds up other pulls alone.
+const TAKEN_AT_ONCE: usize = 4;
 
-const NOT_OPENED: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("archive_unopened"),
-    "Something went wrong.",
+/// The home closes, and takes up nothing more of the kind.
+const NOT_COMPUTED: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("home_closing"),
+    "This CYFR is closing. Try again once it is back.",
 );
 
 /// What every part of Compendium works with.
@@ -110,8 +120,12 @@ pub(crate) struct Core {
     pulls: registry::Pulls,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
-    /// The places of those whose archives are open.
-    opening: Arc<Semaphore>,
+    /// The places of those who go through what an entry is.
+    computing: Arc<Semaphore>,
+    /// The places of those who take a version from a registry.
+    taking: Arc<Semaphore>,
+    /// Told of a build that the home's own trouble left unended.
+    left: tokio::sync::Notify,
     /// The entries a test lists, in place of the athanor's own rows.
     #[cfg(feature = "testkit")]
     listed: Option<testkit::Shelf>,
@@ -135,7 +149,9 @@ impl Core {
             outward,
             pulls: registry::Pulls::default(),
             building: Mutex::default(),
-            opening: Arc::new(Semaphore::new(OPENED_AT_ONCE)),
+            computing: Arc::new(Semaphore::new(COMPUTED_AT_ONCE)),
+            taking: Arc::new(Semaphore::new(TAKEN_AT_ONCE)),
+            left: tokio::sync::Notify::new(),
             #[cfg(feature = "testkit")]
             listed: None,
         }
@@ -164,26 +180,64 @@ impl Core {
         self.blobs.read(blob).await
     }
 
-    /// Has `looks` have the archive that `blob` is, where that keeps no thread
-    /// from anyone who waits. Whoever asked may be gone before it is done: its
-    /// place is given back with it and not before.
+    /// Does `work` where it keeps no thread from anyone who waits. Whoever
+    /// asked may be gone before it is done: its place is given back with it and
+    /// not before.
+    async fn computes<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        self.computes_in(place(&self.computing).await?, work).await
+    }
+
+    /// Has `looks` have the archive that `blob` is, as `computes` does its work.
+    /// No more of them are held than are gone through.
     async fn opens<T: Send + 'static>(
         &self,
         blob: &BlobRef,
-        looks: impl FnOnce(&[u8]) -> Result<T, Refusal> + Send + 'static,
+        looks: impl FnOnce(Vec<u8>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<T, Refusal> {
-        let held = self.opening.clone().acquire_owned().await;
-        let held = held.map_err(|_| NOT_OPENED)?;
+        self.opens_both(blob, None, |archive, _| looks(archive))
+            .await
+    }
+
+    /// The same of two that are gone through together, where there is another:
+    /// neither is held by whoever waits for a place.
+    async fn opens_both<T: Send + 'static>(
+        &self,
+        blob: &BlobRef,
+        other: Option<&BlobRef>,
+        looks: impl FnOnce(Vec<u8>, Option<Vec<u8>>) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        let place = place(&self.computing).await?;
         let archive = self.bytes(blob).await?;
+        let other = match other {
+            Some(other) => Some(self.bytes(other).await?),
+            None => None,
+        };
+        self.computes_in(place, move || looks(archive, other)).await
+    }
+
+    /// A place to take what a registry sends of a version, which is kept until
+    /// that was gone through.
+    async fn takes(&self) -> Result<OwnedSemaphorePermit, Refusal> {
+        place(&self.taking).await
+    }
+
+    async fn computes_in<T: Send + 'static>(
+        &self,
+        place: OwnedSemaphorePermit,
+        work: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
         let (answers, answered) = oneshot::channel();
-        let work = move || {
-            let looked = looks(&archive);
-            drop((archive, held));
-            drop(answers.send(looked));
+        let computes = move || {
+            let came = work();
+            drop(place);
+            drop(answers.send(came));
         };
         let tasks = self.sanctum.tasks();
-        tasks.computes("compendium.opens", Box::new(work));
-        answered.await.map_err(|_| NOT_OPENED)?
+        tasks.computes("compendium.entry", Box::new(computes));
+        answered.await.map_err(|_| NOT_COMPUTED)?
     }
 
     /// Charges `payer` for `bytes`, or refuses what there is no room for,
@@ -191,6 +245,19 @@ impl Core {
     async fn fits(&self, payer: AthanorId, bytes: Vec<u8>) -> Result<Fits, Refusal> {
         let charge = self.blobs.charge(payer, bytes.len() as u64).await?;
         Ok(Fits { bytes, charge })
+    }
+
+    /// The same of `version`, which is from where `provenance` says, with what
+    /// its row keeps beside its artifact.
+    async fn fits_version(
+        &self,
+        payer: AthanorId,
+        version: &Version,
+        provenance: Provenance,
+    ) -> Result<(Fits, Keep), Refusal> {
+        let (charge, keep) = Keep::of(&self.blobs, payer, version, provenance).await?;
+        let bytes = version.artifact.clone();
+        Ok((Fits { bytes, charge }, keep))
     }
 
     /// Puts what there is room for where a row of `scope` can take it.
@@ -210,6 +277,22 @@ impl Core {
     ) -> Result<Put, Refusal> {
         self.put(scope, self.fits(payer, bytes).await?).await
     }
+
+    /// The same of `version`, for its row to be stored.
+    async fn stage_version(
+        &self,
+        athanor: AthanorId,
+        version: &Version,
+        provenance: Provenance,
+    ) -> Result<(Put, Keep), Refusal> {
+        let (fits, keep) = self.fits_version(athanor, version, provenance).await?;
+        Ok((self.put(ScopeId::Athanor(athanor), fits).await?, keep))
+    }
+}
+
+async fn place(of: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, Refusal> {
+    let place = of.clone().acquire_owned().await;
+    place.map_err(|_| NOT_COMPUTED)
 }
 
 /// Bytes there is room for, and nothing holds yet.
@@ -274,11 +357,11 @@ impl Compendium {
     }
 
     /// Starts what Compendium does by itself: it gives each athanor what the
-    /// release ships, deletes what an erased one left, and goes on with the
-    /// builds the last opening did not end.
+    /// release ships, deletes what an erased one left, and goes on with every
+    /// build that was left unended, by the last opening or in this one.
     pub fn start(&self) {
         seed::Fill::start(&self.core);
         self.core.sanctum.consumes(purge::Purge::new(&self.core));
-        self.builds().recover();
+        self.builds().start();
     }
 }

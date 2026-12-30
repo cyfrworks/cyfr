@@ -886,7 +886,16 @@ pub mod file {
         #[serde(rename = "changed")]
         Changed { revision: u64, size: u64 },
         #[serde(rename = "written")]
-        Written { revision: u64, size: u64 },
+        Written {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            already: Option<bool>,
+            revision: u64,
+            size: u64,
+        },
     }
     ::prima::object_only!(FileWriteAnswer);
     impl ::std::fmt::Debug for FileWriteAnswer {

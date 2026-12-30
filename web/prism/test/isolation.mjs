@@ -134,7 +134,7 @@ const enter = async () => {
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
 };
 
 async function isolated() {
@@ -187,7 +187,7 @@ async function isolated() {
   step(`the application's frame navigation within the home is refused, with the session cookie ${self.cookie ? "present" : "absent"} in ${ENGINE}`);
 
   await page.goto(home.origin);
-  await page.waitFor(APP, "the application again", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the application again", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, (to) => void (location.href = to), `${home.accounts}/probe/away/navigation`).catch(() => {});
   await sleep(700);
   assert.deepEqual(arrived("away"), []);

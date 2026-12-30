@@ -29,7 +29,7 @@ use crate::core::run::{Closed, Event};
 use crate::locus::{Killed, UNAVAILABLE, attempt_id, authority, execution_id, now_ms, random};
 use crate::ops::{RunStart, RunStop};
 use crate::tables::{CURSORS, GIVEN_UP, OpusTables};
-use crate::{LocusEndpoint, Opus, core, rows, schedules};
+use crate::{LocusEndpoint, Opus, core, kept, rows, schedules};
 
 /// Rises when a run is started.
 pub const RUN_STARTED: Head = Head::new("opus.run.started");
@@ -627,6 +627,9 @@ pub(crate) fn settle(
         }
         rows::let_go(rows, of.root, &id.to_string())?;
         any |= is_it && first.is_none();
+    }
+    if run == of.root {
+        kept::ended(rows, run)?;
     }
     Ok(any)
 }

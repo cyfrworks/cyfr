@@ -5,7 +5,7 @@
 //! and names neither.
 
 use arca::AthanorRead;
-use prima::{Refusal, ScopeSet};
+use prima::{Refusal, ScopeSet, Seq};
 use sanctum::{BegunBy, Execution, ExecutionFences, Place};
 
 /// The attempts Opus holds open, the builds Compendium does and the steps
@@ -20,6 +20,17 @@ impl ExecutionFences for OwnersFences {
             Execution::Run { run, attempt } => Ok(opus::ports::Fences.holds(rows, run, attempt)?
                 || compendium::ports::Fences.holds(rows, execution)?),
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
+        }
+    }
+
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Run { .. } => Ok(None),
+            Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
         }
     }
 
