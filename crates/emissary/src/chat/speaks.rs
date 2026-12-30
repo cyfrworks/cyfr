@@ -223,15 +223,16 @@ impl Round {
                 None => return,
             }
         }
-        let (mut reading, mut last) = (self.reads_thread(on, &voice), on);
+        let mut reading = self.reads_thread(on, &voice);
         while let Some(read) = reading.next().await {
             let goes_on = match read {
                 Read::Item(Event { seq, data }) => {
-                    (last, is_noticed) = (Told { thread, seq }, false);
+                    is_noticed = false;
+                    let at = Told { thread, seq };
                     match told(&data) {
-                        Some(body) => self.says(&voice, last, body, Owed::Whole).await,
+                        Some(body) => self.says(&voice, at, body, Owed::Whole).await,
                         None => {
-                            let said = What::Item(last);
+                            let said = What::Item(at);
                             self.chat.settles(&voice, said, None, None).await;
                             Some(())
                         }
@@ -240,16 +241,16 @@ impl Round {
                 // It goes on from the end of what it missed, which is kept with
                 // what it is told of that: the next opening finds no gap there.
                 Read::Gap(through) => {
-                    last = Told {
+                    let at = Told {
                         thread,
                         seq: through,
                     };
                     if std::mem::take(&mut is_noticed) {
-                        let said = What::Item(last);
+                        let said = What::Item(at);
                         self.chat.settles(&voice, said, None, None).await;
                         Some(())
                     } else {
-                        self.owes_notice(&voice, last).await
+                        self.owes_notice(&voice, at).await
                     }
                 }
             };
