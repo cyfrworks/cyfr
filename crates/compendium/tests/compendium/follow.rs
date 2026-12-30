@@ -899,10 +899,11 @@ const LATER_TABLE: (&str, &str) = (
 
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
-const LATER: [(&str, &str); 3] = [
+const LATER: [(&str, &str); 4] = [
     ("compendium_versions", "scroll_files TEXT"),
     ("compendium_entries", "changes TEXT"),
     ("compendium_entries", "activation_revision INTEGER"),
+    ("compendium_orders", "record INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// A home where only the first migration ran keeps a shared thread's page,
