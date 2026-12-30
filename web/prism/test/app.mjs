@@ -223,7 +223,7 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the long file", () => document.querySelector(".row strong")?.textContent === "long.txt");
   await press("Download", ".row button");
   await barred("Save long.txt, 50.0 kB?");
-  await sleep(GUARD_MS);
+  await sleep(GUARD_MS + 50);
   await page.call(KERNEL, click, "header aside button", "Save");
   await until("the file saved", async () => (await readdir(saved)).includes("long.txt"));
   assert.ok((await readFile(join(saved, "long.txt"))).equals(FILES["data/reports/long.txt"]));
@@ -578,6 +578,9 @@ await proof(async (keep) => {
   await today_();
   step("the ways to walk a thread are reached in a hand, and Studio is as it was, with no WebGL context left behind");
 
+  // A picture that is still being read as the session ends is refused, and the browser writes that down as an error.
+  await textured("drawn once more");
+  await until("no picture being read", () => page.asking("/api/v2/call/canvas.asset") === 0);
   await page.call(KERNEL, click, "button", "Security");
   await page.waitFor(KERNEL, "the kernel's own page", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
   assert.equal(await page.call(KERNEL, () => document.activeElement.textContent), "Close");
