@@ -76,10 +76,11 @@ which hold nothing of the container's /probe mount.
 - Routes and names: one person's two programs, given different hosts, run
   in one VM; each reaches its own host and is refused the other's at once,
   on the guest's own route of that session, while the host's guard holds
-  the VM's one route to both. A session's names are answered through the
-  VM's card and the host's guard (Docker's answer for the stack's own
-  service name), and another person's session finds nothing of the first
-  person's disk, image or homes.
+  the VM's one route to both. A session has the name of its own host and no
+  other, the other session's among them, while one given no hosts is
+  answered through the VM's card and the host's guard (Docker's answer for
+  the stack's own service name); and another person's session finds nothing
+  of the first person's disk, image or homes.
 - One computer: what shared.py's walk finds of a person's sessions in
   the Locus container is so in their VM, the keeper's loss included, after
   which their disk holds none of the temporary files. Temporary files that
@@ -807,30 +808,39 @@ def boot_identity(image):
 
 NPM, ONE_ONE = "registry.npmjs.org", "one.one.one.one"
 NPM_ROW, ONE_ROW = "mcp_vm-npm", "mcp_vm-one"
+# A public host that has an IPv6 address alone, which no session reaches.
+SIX_ONLY = "ipv6.google.com"
 
 
 def routes_and_names(image):
     """One person's sessions with different hosts are each held to their own by name in one VM, and the VM to the hosts
-    of both by the host's guard; names are answered through it; another person finds nothing of theirs."""
+    of both by the host's guard; each has its own host's name alone; another person finds nothing of theirs."""
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     stack = wall_stack("routes", image)
     person, other = owner_of("vm-routes"), owner_of("vm-neighbour")
     try:
         up_wall(stack)
-        c = synced(stack, [(person, [vm_probe("npm", hosts=[NPM]), vm_probe("one", hosts=[ONE_ONE])]),
+        c = synced(stack, [(person, [vm_probe("npm", hosts=[NPM, SIX_ONLY]), vm_probe("one", hosts=[ONE_ONE])]),
                            (other, [vm_probe()])])
-        # Each session's own host and address, the other's, and a name of neither's that its own address serves too.
-        sessions = [("npm", NPM_ROW, NPM, NPM, "1.1.1.1", "www.cloudflare.com"),
-                    ("one", ONE_ROW, ONE_ONE, "1.1.1.1", NPM, "cloudflare-dns.com")]
+        # Each session's own host and address, and a name of neither's that its own address serves too.
+        sessions = [("npm", NPM_ROW, NPM, NPM, "www.cloudflare.com"), ("one", ONE_ROW, ONE_ONE, "1.1.1.1", "cloudflare-dns.com")]
         boots = {boot_id(c, person, "k", row, program) for program, row, *_ in sessions}
         expect(len(boots) == 1, "the person's two programs run in one VM", boots)
-        named = sh(c, person, f"getent hosts {SERVICE}", "k", NPM_ROW, "npm")
+        named = sh(c, other, f"getent hosts {SERVICE}", "k", row_of(other), "probe")
         expect(named["status"] == 0 and SERVICE in named["stdout"],
-               f"a session's names are answered through the host's guard: Docker's answer for {SERVICE}", named)
+               f"the names of a session without hosts are answered through the host's guard: Docker's answer for {SERVICE}", named)
+        for program, row, _name, _at, beside in sessions:
+            theirs = next(n for p, _r, n, *_ in sessions if p != program)
+            stray = sh(c, person, f"for n in {theirs} {beside} {SERVICE}; do getent hosts $n; echo $?; done", "k", row, program)
+            expect(stray["stdout"].split() == ["2"] * 3,
+                   f"the {program} session has no name of the other session's host, {beside} or {SERVICE}", stray)
         npm = sh(c, person, f"getent ahostsv4 {NPM} | awk '{{print $1}}' | sort -u", "k", NPM_ROW, "npm")
         npm_addrs = npm["stdout"].split()
         expect(npm["status"] == 0 and npm_addrs and "1.1.1.1" not in npm_addrs,
                f"{NPM} resolves in the VM to addresses of its own", npm)
+        six = sh(c, person, f"getent ahostsv4 {SIX_ONLY}; echo $?; getent -A ahostsv6 {SIX_ONLY} | grep -c :", "k", NPM_ROW, "npm")
+        expect(six["stdout"].split()[0] == "2" and int(six["stdout"].split()[1]) > 0,
+               f"and {SIX_ONLY}, which has an IPv6 address alone, keeps the session from nothing", six)
         # The VM's route is the host's one that names either host's address, whichever slot it took.
         def person_route():
             routes = guard_routes(stack)
@@ -843,7 +853,8 @@ def routes_and_names(image):
         expect(any("-d 1.1.1.1/32" in r for r in rules) and any(f"-d {a}/32" in r for r in rules for a in npm_addrs)
                and all(" -j DNAT --to-destination " in r for r in rules if "-d 1.1.1.1/32" in r),
                "which sends both sessions' hosts' addresses to its own listener", rules)
-        for program, row, name, at, theirs, beside in sessions:
+        for program, row, name, at, beside in sessions:
+            theirs = npm_addrs[0] if program == "one" else "1.1.1.1"
             codes = probes(c, person, CONNECT_PROBE, [f"{theirs}:443", f"{at}:80"], "k", row, program)
             expect(all(codes.get(t) in REFUSED for t in (f"{theirs}:443", f"{at}:80")),
                    f"the {program} session is refused the other session's host and its own host's port 80, at once", codes)
@@ -862,7 +873,7 @@ def routes_and_names(image):
             taken = sum(after[r] - before.get(r, 0) for r in after if r.startswith("-A CYFR_GUARD_SPLICED ") and f" -i {iface} " in r)
             expect(taken >= 1, "through the host's guard's own listener for the VM", {r: after[r] for r in after if "SPLICED" in r})
         if not offline:
-            met = probes(c, other, TLS_PROBE, [f"{beside}@{at}:443" for *_, at, _theirs, beside in sessions], "k", row_of(other), "probe")
+            met = probes(c, other, TLS_PROBE, [f"{beside}@{at}:443" for *_, at, beside in sessions], "k", row_of(other), "probe")
             expect(set(met.values()) == {"served"},
                    "a program without hosts is served those names at those addresses, so it is the name that is refused", met)
 
