@@ -32,6 +32,7 @@ arca::domain! {
         opus_webhooks: Athanor,
         opus_slugs: Home,
         opus_deliveries: Athanor,
+        opus_armed: Athanor,
         opus_notes: Athanor,
         opus_feeds: Athanor,
         opus_feed_results: Athanor,
@@ -359,15 +360,21 @@ arca::statements! { OpusTables;
         WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
     ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
 
-    ADD_NOTE = insert opus_notes (standing_id, source_id, thread_id, note);
-    NOTE = query "SELECT n.thread_id, n.note FROM own_opus_notes n
-        WHERE n.standing_id = :standing_id AND n.source_id = :source_id";
-    DROP_NOTE = delete opus_notes where "standing_id = :standing_id AND source_id = :source_id";
+    ARMED = query "SELECT a.standing_rev FROM own_opus_armed a WHERE a.standing_id = :standing_id";
+    ADD_ARMED = insert opus_armed (standing_id, standing_rev);
+    SET_ARMED = update opus_armed set "standing_rev = :standing_rev" where "standing_id = :standing_id";
+    DROP_ARMED = delete opus_armed where "standing_id = :standing_id";
+
+    ADD_NOTE = insert opus_notes (source_id, standing_id, standing_rev, owed, thread_id, note);
+    NOTE = query "SELECT n.standing_id, n.standing_rev, n.thread_id, n.note FROM own_opus_notes n
+        WHERE n.source_id = :source_id";
+    DROP_NOTE = delete opus_notes where "source_id = :source_id";
+    // Some of those of one standing, or of all, whose record is before a place.
+    DROP_NOTES_BEFORE = delete opus_notes
+        where "source_id IN (SELECT n.source_id FROM own_opus_notes n
+            WHERE n.owed < :before AND (:standing_id IS NULL OR n.standing_id = :standing_id) LIMIT :most)";
 
     // At most so many of what is left of one that was ended.
-    DROP_NOTES = delete opus_notes
-        where "standing_id = :standing_id AND source_id IN
-            (SELECT n.source_id FROM own_opus_notes n WHERE n.standing_id = :standing_id LIMIT :most)";
     DROP_DELIVERIES = delete opus_deliveries
         where "standing_id = :standing_id AND delivery_id IN
             (SELECT d.delivery_id FROM own_opus_deliveries d WHERE d.standing_id = :standing_id LIMIT :most)";

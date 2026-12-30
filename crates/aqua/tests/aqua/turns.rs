@@ -561,6 +561,7 @@ impl Home {
     /// `read`.
     pub(crate) fn tool_says(&self, answer: &serde_json::Value, read: ScopeSet) {
         self.owners.says.lock().unwrap().push_back(Answered {
+            place: None,
             answer: to_raw_value(answer).unwrap(),
             read,
         });
@@ -1713,6 +1714,7 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         .then(ended(&says("It says hello.")));
     let home = home(script);
     home.owners.says.lock().unwrap().push_back(Answered {
+        place: None,
         answer: to_raw_value(&json!({ "found": "Hello" })).unwrap(),
         read: ScopeSet::from_iter([lent, shared]),
     });

@@ -621,11 +621,10 @@ mod of_the_homes_own {
     }
 
     /// The schedule fires, and whoever hears of it is told.
-    async fn fires(home: &Home, me: &Caller, schedule: StandingId) {
-        let athanor = testing::athanor_kept(&home.sanctum, me.person().unwrap()).await;
+    async fn fires(home: &Home, schedule: StandingId) {
+        let sanctum = home.sanctum.clone();
         let owed = home.sanctum.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
-            opus::testkit::fires(&rows, schedule, 1)
+            opus::testkit::fires(&sanctum, tx, schedule, 1)
         });
         owed.await.unwrap();
         hears(home, "aqua.wake").await;
@@ -645,7 +644,7 @@ mod of_the_homes_own {
         let (me, _) = signs_in(&home, &alice()).await;
         writes_files(&home, &me).await;
         let (schedule, thread) = scheduled(&home, &me, "Write the lists").await;
-        fires(&home, &me, schedule).await;
+        fires(&home, schedule).await;
         home.carry().await;
         assert_eq!(last(&home, &me, thread).await, "Waiting");
         let (first, _) = card_of(&home.sanctum, &me).await.expect("she is asked");

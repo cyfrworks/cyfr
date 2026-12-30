@@ -299,7 +299,7 @@ When a home starts up, each own thread whose turn is non-terminal receives `Reco
 
 ### 4.6 Authority inside a turn
 
-- **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing is suspended.
+- **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing was suspended, also where it was given back since.
 - **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`, and calls inside a turn can see only that turn's runs.
 
 ### 4.7 Acting in a shared thread

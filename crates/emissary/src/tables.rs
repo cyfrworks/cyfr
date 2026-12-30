@@ -28,9 +28,11 @@ arca::statements! { EmissaryTables;
 
     TOLD = query "SELECT c.thread, c.seq FROM emissary_bridge_cursors c WHERE c.channel = :channel";
     CHANNELS = query "SELECT c.channel FROM emissary_bridge_cursors c ORDER BY c.channel";
-    FOLLOWS_FIRST = insert emissary_bridge_cursors (channel, thread, seq);
+    SAID = query "SELECT c.said FROM emissary_bridge_cursors c WHERE c.channel = :channel";
+    FOLLOWS_FIRST = insert emissary_bridge_cursors (channel, thread, seq, said);
     FOLLOWS = update emissary_bridge_cursors
-        set "thread = :thread, seq = :seq" where "channel = :channel";
+        set "thread = :thread, seq = :seq, said = :said" where "channel = :channel";
+    SAYS = update emissary_bridge_cursors set "said = :said" where "channel = :channel";
     TELLS = update emissary_bridge_cursors
         set "seq = :seq" where "channel = :channel AND thread = :thread AND seq = :was";
     UNTELLS = update emissary_bridge_cursors
@@ -99,6 +101,17 @@ impl Record for Told {
     }
 }
 
+/// The place of the last call that took a chat somewhere.
+struct Said(Seq);
+
+impl Record for Said {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let said = u64::try_from(row.integer("said")?);
+        let said = said.map_err(|_| corrupt("emissary_bridge_cursors"))?;
+        Ok(Self(Seq(said)))
+    }
+}
+
 /// How far the queue of `bot` was taken. None before its first message.
 pub(crate) async fn taken(store: &Store, bot: EntryId) -> Result<Option<String>, StoreError> {
     let taken = store.read(move |tx| {
@@ -135,27 +148,33 @@ pub(crate) async fn told(store: &Store, channel: StandingId) -> Result<Option<To
 /// Has the chat of `channel` go on in `on`, where its person wrote, unless
 /// that is the thread it is in: how far it was told of one stays as it is.
 ///
-/// What they wrote is `new`, or came again. That was written before, and takes
-/// the chat on to its thread, where it was not taken before the home stopped,
-/// and never back from one that began later.
+/// `said` is the place of the call that sent it (`Answered::place`). What was
+/// sent before the last that took the chat somewhere, and comes again, takes it
+/// nowhere. What the home stopped before it was followed still does.
 pub(crate) async fn follows(
     store: &Store,
     channel: StandingId,
     on: Told,
-    new: bool,
+    said: Seq,
 ) -> Result<(), StoreError> {
     let follows = store.write(Lane::Normal, move |tx| {
         let rows = tx.home::<EmissaryTables>();
         let (channel, thread) = (channel.to_string(), on.thread.to_string());
-        let there: Option<Told> = rows.one(TOLD, [("channel", Value::Text(&channel))])?;
-        let stays = |there: Told| there.thread == on.thread || (!new && there.thread > on.thread);
-        if there.is_some_and(stays) {
+        let of = ("channel", Value::Text(&channel));
+        let last: Option<Said> = rows.one(SAID, [of])?;
+        if last.is_some_and(|last| last.0 >= said) {
             return Ok(());
         }
+        let said = ("said", Value::Integer(number(said)?));
+        let there: Option<Told> = rows.one(TOLD, [of])?;
+        if there.is_some_and(|there| there.thread == on.thread) {
+            return rows.run(SAYS, [said, of]).map(drop);
+        }
         let params = [
-            ("channel", Value::Text(&channel)),
+            of,
             ("thread", Value::Text(&thread)),
             ("seq", Value::Integer(number(on.seq)?)),
+            said,
         ];
         if rows.run(FOLLOWS, params)?.0 == 0 {
             rows.run(FOLLOWS_FIRST, params)?;
@@ -259,13 +278,13 @@ mod tests {
             rose
         };
 
-        follows(&store, one, at("8798", 4), true).await.unwrap();
+        follows(&store, one, at("8798", 4), Seq(1)).await.unwrap();
         assert!(rose());
         tells(&store, one, at("8798", 9), Seq(4)).await.unwrap();
         // Neither whoever read it from where it was before, nor what is
         // written there again, takes it back.
         tells(&store, one, at("8798", 7), Seq(4)).await.unwrap();
-        follows(&store, one, at("8798", 5), true).await.unwrap();
+        follows(&store, one, at("8798", 5), Seq(2)).await.unwrap();
         assert!(!rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 9))));
 
@@ -279,19 +298,23 @@ mod tests {
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 6))));
 
         // Another thread counts anew, and the last one is told of no more.
-        follows(&store, one, at("8799", 1), false).await.unwrap();
+        follows(&store, one, at("8799", 1), Seq(4)).await.unwrap();
         assert!(rose());
         tells(&store, one, at("8798", 12), Seq(6)).await.unwrap();
         untells(&store, one, at("8798", 0)).await.unwrap();
         assert_eq!(told(&store, one).await, Ok(Some(at("8799", 1))));
         assert_eq!(told(&store, other).await, Ok(None));
 
-        // What was written in an earlier one and comes again takes it back
-        // to that one never. What is written there now does.
-        follows(&store, one, at("8798", 5), false).await.unwrap();
+        // What was sent before, and comes again, takes it back to no earlier
+        // one, followed at the time or not. What is sent there now does.
+        for earlier in [2, 3] {
+            follows(&store, one, at("8798", 5), Seq(earlier))
+                .await
+                .unwrap();
+        }
         assert!(!rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8799", 1))));
-        follows(&store, one, at("8798", 13), true).await.unwrap();
+        follows(&store, one, at("8798", 13), Seq(5)).await.unwrap();
         assert!(rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 13))));
     }
@@ -311,7 +334,7 @@ mod tests {
                 takes(&store, of, offset.to_owned()).await.unwrap();
             }
         }
-        follows(&store, channel, on, true).await.unwrap();
+        follows(&store, channel, on, Seq(1)).await.unwrap();
 
         forget_all_but(&store, vec![bot], vec![channel])
             .await

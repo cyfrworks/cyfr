@@ -872,9 +872,9 @@ pub(super) async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -
 
 /// The schedule fires, and nobody hears of it yet.
 async fn fires_unheard(home: &Home, schedule: StandingId, nth: u64) {
+    let sanctum = home.sanctum.clone();
     let fired = home.sanctum.store().write(Lane::Normal, move |tx| {
-        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
-        opus::testkit::fires(&rows, schedule, nth)
+        opus::testkit::fires(&sanctum, tx, schedule, nth)
     });
     fired.await.unwrap();
 }
@@ -883,6 +883,31 @@ async fn fires_unheard(home: &Home, schedule: StandingId, nth: u64) {
 pub(super) async fn fires(home: &Home, schedule: StandingId, nth: u64) {
     fires_unheard(home, schedule, nth).await;
     hears(home, "aqua.wake").await;
+}
+
+/// What a schedule says as it fires is of its right to: paused and given back
+/// before anybody hears of that, it begins nothing, whichever is heard first.
+#[tokio::test]
+async fn a_note_of_before_a_pause_is_not_said_after_it() {
+    for first in ["aqua.standing", "aqua.wake"] {
+        let home = home(Scripted::default());
+        testing::resident(&home.sanctum, me()).await;
+        let thread = workspace(&home).await;
+        let schedule = schedule(&home, thread, "Good morning").await;
+        fires_unheard(&home, schedule, 1).await;
+        let sanctum = home.sanctum.clone();
+        let turned = home.sanctum.store().write(Lane::Control, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            sanctum.standings().suspend(tx, &grant, schedule)?;
+            sanctum.standings().reenable(tx, &grant, schedule, None)
+        });
+        turned.await.unwrap();
+        for consumer in [first, "aqua.wake", "aqua.standing"] {
+            hears(&home, consumer).await;
+        }
+        assert!(home.begun().is_none());
+        assert!(home.read(me(), thread).await.is_empty());
+    }
 }
 
 /// What a schedule said as it fired is what it was set to say then, and is
@@ -929,8 +954,9 @@ async fn what_a_schedule_says_when_it_fires_is_said_in_its_thread_and_answered()
     ];
     assert_eq!(read, lines(said));
     // Once it is suspended, what it fires begins nothing.
+    fires_unheard(&home, schedule, 2).await;
     home.rights.end_standing(schedule);
-    fires(&home, schedule, 2).await;
+    hears(&home, "aqua.wake").await;
     assert!(home.begun().is_none());
     assert_eq!(home.read(me(), thread).await.len(), 3);
 }

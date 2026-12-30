@@ -372,7 +372,7 @@ impl Delivery {
                     source_revision: Revision(1),
                     payload: json!(received),
                 };
-                triggers::says(rows, id, note, record)?;
+                triggers::says(rows, (id, live.revision()), note, record)?;
                 None
             }
         };

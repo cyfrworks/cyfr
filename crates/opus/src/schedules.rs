@@ -307,10 +307,11 @@ fn came_due(
     Ok(())
 }
 
-/// Has the schedule `id` say `note`, as it fires for `due_at`.
+/// Has the schedule `id` say `note`, as it fires for `due_at` by the revision
+/// `by` of its standing.
 pub(crate) fn says(
     rows: &AthanorTx<'_, '_>,
-    id: StandingId,
+    (id, by): (StandingId, Revision),
     due_at: u64,
     note: &Note,
 ) -> Result<(), Refusal> {
@@ -324,7 +325,7 @@ pub(crate) fn says(
         source_revision: Revision(1),
         payload: json!(fired),
     };
-    triggers::says(rows, id, note, record)
+    triggers::says(rows, (id, by), note, record)
 }
 
 /// Fires the schedule of `acts` for `due_at`, once. It fires each time it is
@@ -350,7 +351,7 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
             )?
             .map(Some),
         Starts::Thread(note) => {
-            says(rows, id, due_at, note)?;
+            says(rows, (id, acts.live.revision()), due_at, note)?;
             Ok(None)
         }
     };
@@ -475,8 +476,8 @@ impl Schedules<'_> {
             }
             // One that acts goes on. One that a restore suspended is refused:
             // that is signed for elsewhere.
-            opus.sanctum.standings().reenable(tx, &grant, id, None)?;
-            triggers::due_at(&rows, id, Kind::Schedule, next)?;
+            let by = triggers::given_back(&opus, tx, &grant, id)?;
+            triggers::due_at(&rows, (id, by), Kind::Schedule, next)?;
             Ok(ScheduleSetAnswer::Set { schedule: id, next })
         });
         set.await

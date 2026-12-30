@@ -14,7 +14,6 @@ use opus::testkit::locus::backends::{Code, Operation, client_of};
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{BrainBlock, BrainPost, BrainSaid, BrainSession, BrainStart, SESSION_ENDED};
 use prima::ThreadId;
-use tokio::time::timeout;
 
 use super::*;
 use crate::support::Folder;
@@ -278,6 +277,7 @@ async fn a_session_that_began_since_its_standing_was_given_back_goes_on() {
     FakeBrain::plays(&home.backends, brain::COMMAND);
     home.creates(&brain::thinker()).await.unwrap();
     let (standing, turn) = home.started_by_a_schedule().await;
+    let _before = home.thinks(&turn, brain::starting()).await.unwrap();
     home.suspends(standing).await;
     let (sanctum, athanor) = (home.sanctum.clone(), home.athanor());
     let given_back = home.sanctum.store().write(Lane::Control, move |tx| {
@@ -285,18 +285,27 @@ async fn a_session_that_began_since_its_standing_was_given_back_goes_on() {
         sanctum.standings().reenable(tx, &grant, standing, None)
     });
     given_back.await.unwrap();
-    let _brain = home.thinks(&turn, brain::starting()).await.unwrap();
+    let turn = home.turns.begins((8, 1), home.me, Some(standing));
+    let another = BrainStart {
+        thread: brain::thread(2),
+        ..brain::starting()
+    };
+    let _since = home.thinks(&turn, another).await.unwrap();
+    let open = async || {
+        let listed = home.lists().await;
+        listed[0]["sessions"].as_array().unwrap().len()
+    };
 
+    // The one from before ends by the record of the loss, so that was heard of.
     home.opus.start();
     let mut ended = home.sanctum.store().signal(SESSION_ENDED);
     ended.mark_unchanged();
     let _hears = home.runs("opus.standing");
-    let quiet = Duration::from_millis(200);
-    assert!(timeout(quiet, ended.changed()).await.is_err());
-    let listed = home.lists().await;
-    assert_eq!(stands(&listed[0]).0, "open");
+    ended.changed().await.unwrap();
+    assert_eq!(open().await, 1);
     home.suspends(standing).await;
     ended.changed().await.unwrap();
+    assert_eq!(open().await, 0);
 }
 
 /// Whoever the home lets in no more has nothing running, whoever looks.

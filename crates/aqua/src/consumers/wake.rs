@@ -45,9 +45,10 @@ impl Consumer for Wake {
             let WebhookReceived { webhook } = record.read()?;
             (webhook, "webhook")
         };
-        let note = engine.opus.take_note(&rows, standing, record)?;
+        let note = engine.opus.take_note(tx, &rows, record)?;
         // What fired acts for its person still, or it begins nothing: a
-        // standing that was suspended since starts no turn.
+        // standing that was suspended since starts no turn, though it was given
+        // back.
         let live = match engine.sanctum.standings().hold(tx, standing) {
             Ok(live) => live,
             Err(why) if matches!(why.class, Class::Unavailable | Class::Timeout) => {
@@ -55,7 +56,7 @@ impl Consumer for Wake {
             }
             Err(_) => return Ok(Reaction::Done),
         };
-        // It may have been ended, and its thread thrown away, since.
+        // It may have been paused, and its thread thrown away, since.
         let Some(note) = note.filter(|note| Threads::get(&rows, note.thread).is_ok()) else {
             return Ok(Reaction::Done);
         };

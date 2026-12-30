@@ -72,6 +72,14 @@ impl Acting for Allow {
         Ok((found, held.kind))
     }
 
+    fn acting(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+        let taken = lock(&self.rights.0);
+        let held = taken.standings.get(&id).filter(|held| {
+            held.state == StandingState::Active && !taken.denied.contains(&held.person)
+        });
+        Ok(held.map(|held| Revision(held.rev)))
+    }
+
     fn mint(
         &self,
         _core: &Core,
@@ -146,6 +154,10 @@ impl Acting for Allow {
 }
 
 impl Acting for Refuse {
+    fn acting(&self, _rows: &Rows<'_, '_>, _id: StandingId) -> Result<Option<Revision>, Refusal> {
+        Err(self.why.clone())
+    }
+
     fn hold(
         &self,
         _rows: &Rows<'_, '_>,

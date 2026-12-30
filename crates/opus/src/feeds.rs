@@ -353,8 +353,8 @@ impl Feeds<'_> {
                     id
                 }
             };
-            opus.sanctum.standings().reenable(tx, &grant, id, None)?;
-            triggers::due_at(&rows, id, Kind::Feed, Some(rows.now().0))?;
+            let by = triggers::given_back(&opus, tx, &grant, id)?;
+            triggers::due_at(&rows, (id, by), Kind::Feed, Some(rows.now().0))?;
             Ok(FeedSetAnswer::Set { feed: id, name })
         });
         set.await

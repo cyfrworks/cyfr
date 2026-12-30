@@ -21,7 +21,9 @@ use arca::{
 use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, StandingId, ThreadId};
+use prima::{
+    AthanorId, Class, EntryRef, Reason, Refusal, Revision, RunId, Seq, StandingId, ThreadId,
+};
 use sanctum::asking::{About, Doing};
 use sanctum::cards::Fact;
 use sanctum::{CallKey, StandingLive};
@@ -32,10 +34,10 @@ use crate::rows::HomeRows;
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
 use crate::tables::{
-    ADD_DUE, ADD_FIRES, ADD_NOTE, ADD_SLUG, AHEAD, DROP_DELIVERIES, DROP_DUE, DROP_FEED,
-    DROP_FIRES, DROP_NOTE, DROP_NOTES, DROP_OCCURRENCES, DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK,
-    DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT, FIRES_BEFORE, FIRES_GO_ON, NOTE, OPEN_OF, OpusTables,
-    TRIGGERS,
+    ADD_ARMED, ADD_DUE, ADD_FIRES, ADD_NOTE, ADD_SLUG, AHEAD, ARMED, DROP_ARMED, DROP_DELIVERIES,
+    DROP_DUE, DROP_FEED, DROP_FIRES, DROP_NOTE, DROP_NOTES_BEFORE, DROP_OCCURRENCES, DROP_SCHEDULE,
+    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT, FIRES_BEFORE, FIRES_GO_ON, NOTE,
+    OPEN_OF, OpusTables, SET_ARMED, TRIGGERS,
 };
 use crate::{Opus, feeds, schedules, webhooks};
 
@@ -263,14 +265,40 @@ pub(crate) fn later(
     Ok(next)
 }
 
-/// Has `id` be due at `due_at` and at no other time.
+/// By which revision of its standing it was decided when a trigger is due.
+struct Armed(Revision);
+
+impl Record for Armed {
+    fn read(row: &Row<'_>) -> Read<Self> {
+        let of = number(row, "standing_rev")?.ok_or(CORRUPT)?;
+        Ok(Self(Revision(of)))
+    }
+}
+
+/// By which revision of its standing it was last decided when `id` is due.
+fn armed(rows: &impl ScopedRead, id: StandingId) -> Read<Option<Revision>> {
+    let id = id.to_string();
+    let armed: Option<Armed> = rows.one(ARMED, [("standing_id", Value::Text(&id))])?;
+    Ok(armed.map(|Armed(by)| by))
+}
+
+/// Has `id` be due at `due_at` and at no other time, or at none, as is decided
+/// by the revision `by` of its standing: once that acts no more, nothing is
+/// due by this, though it is given back.
 pub(crate) fn due_at(
     rows: &AthanorTx<'_, '_>,
-    id: StandingId,
+    (id, by): (StandingId, Revision),
     kind: Kind,
     due_at: Option<u64>,
 ) -> Read<()> {
     let (named, athanor) = (id.to_string(), rows.scope().to_string());
+    let armed = [
+        ("standing_id", Value::Text(&named)),
+        ("standing_rev", stored(by.0)),
+    ];
+    if ScopedTx::run(rows, SET_ARMED, armed)?.0 == 0 {
+        ScopedTx::run(rows, ADD_ARMED, armed)?;
+    }
     HomeRows::run(rows, DROP_DUE, [("standing_id", Value::Text(&named))])?;
     if let Some(due_at) = due_at {
         let next = [
@@ -325,13 +353,6 @@ pub(crate) fn acting<'x>(
     }
 }
 
-/// Whether the standing `id` acts no more, as `tx` has it. One whose person
-/// waits for their account only waits.
-pub(crate) fn is_gone(opus: &Opus, tx: &WriteTx<'_>, id: StandingId) -> bool {
-    let held = opus.sanctum.standings().hold(tx, id);
-    held.is_err_and(|why| !undecided(&why))
-}
-
 /// Pauses `id`, as its person does. One that does not act stays as it is,
 /// for the reason it has. Whether its person waits for their account is not
 /// asked: this only takes away.
@@ -348,6 +369,24 @@ pub(crate) fn pause<'x>(
             Ok(schedules::moved(&tx.athanor(owner), id)?)
         }
     }
+}
+
+/// Has `id` act, as its person says, and by which revision it does. One that a
+/// restore suspended is refused: that is signed for elsewhere.
+pub(crate) fn given_back<'x>(
+    opus: &Opus,
+    tx: &WriteTx<'x>,
+    owner: &AthanorGrant<'x>,
+    id: StandingId,
+) -> Result<Revision, Refusal> {
+    const NOT_ACTING: Refusal = Refusal::new(
+        Class::Conflict,
+        Reason::new("trigger_not_acting"),
+        "This does not act for you just now.",
+    );
+    let standings = opus.sanctum.standings();
+    standings.reenable(tx, owner, id, None)?;
+    standings.acting(tx, id)?.ok_or(NOT_ACTING)
 }
 
 /// Refuses one more to a person who has as much that starts by itself as
@@ -379,39 +418,38 @@ pub(crate) fn is_used(
     Ok(true)
 }
 
-/// Puts `id` back where it is found, now that its standing was given back at
-/// `given_back`: due at the first time it names after that, though that has
-/// passed since, and not at one that passed before. Whoever set it going again
-/// themselves has said when it is due, and that stands. One whose reagent is
-/// gone or switched off by now is paused, as that pauses it, and one whose
-/// standing acts no more by now stays as it is.
+/// Puts `id` back where it is found, now that its standing was given back, by
+/// the revision `by` and at the time `given_back`: due at the first time it
+/// names after that, though that has passed since, and not at one that passed
+/// before. Where its person has said since when it is due, or by setting it that
+/// it is not, that stands. One whose standing was suspended again waits for the
+/// record that gives that back, and one whose reagent is gone or switched off
+/// by now is paused, as that pauses it.
 pub(crate) fn wake<'x>(
     opus: &Opus,
     tx: &WriteTx<'x>,
     owner: &AthanorGrant<'x>,
     id: StandingId,
-    given_back: u64,
+    (by, given_back): (Revision, u64),
 ) -> Result<(), Refusal> {
-    if is_gone(opus, tx, id) {
+    if opus.sanctum.standings().acting(tx, id)? != Some(by) {
         return Ok(());
     }
     let rows = &tx.athanor(owner);
     // By a clock that may have been set back since.
     let after = given_back.min(rows.now().0);
-    let named = id.to_string();
-    let due: Option<Waits> = HomeRows::one(rows, DUE_OF, [("standing_id", Value::Text(&named))])?;
-    let is_due = due.is_some_and(|due| due.due_at >= after);
+    let is_decided = armed(rows, id)? == Some(by);
     let starts = |starts: &Starts| match starts {
         Starts::Reagent(reagent) => is_used(opus, rows, &reagent.entry),
         Starts::Thread(_) => Ok(true),
     };
     if let Some(schedule) = schedules::find(rows, id)? {
         if starts(&schedule.starts)? {
-            if is_due {
+            if is_decided {
                 return Ok(());
             }
             let next = later(rows, id, &schedule.due, after)?;
-            return Ok(due_at(rows, id, Kind::Schedule, next)?);
+            return Ok(due_at(rows, (id, by), Kind::Schedule, next)?);
         }
     } else if let Some(webhook) = webhooks::find(rows, id)? {
         if starts(&webhook.starts)? {
@@ -419,10 +457,10 @@ pub(crate) fn wake<'x>(
         }
     } else if let Some(feed) = feeds::find(rows, id)? {
         if is_used(opus, rows, &feed.version)? {
-            if is_due {
+            if is_decided {
                 return Ok(());
             }
-            return Ok(due_at(rows, id, Kind::Feed, Some(after))?);
+            return Ok(due_at(rows, (id, by), Kind::Feed, Some(after))?);
         }
     } else {
         return Ok(());
@@ -510,7 +548,13 @@ pub(crate) fn end<'x>(
 fn drops(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<()> {
     silence(rows, id)?;
     let id = id.to_string();
-    for table in [DROP_SCHEDULE, DROP_OCCURRENCES, DROP_WEBHOOK, DROP_FEED] {
+    for table in [
+        DROP_SCHEDULE,
+        DROP_OCCURRENCES,
+        DROP_WEBHOOK,
+        DROP_FEED,
+        DROP_ARMED,
+    ] {
         ScopedTx::run(rows, table, [("standing_id", Value::Text(&id))])?;
     }
     Ok(())
@@ -522,7 +566,7 @@ pub(crate) fn forget(rows: &AthanorTx<'_, '_>, id: StandingId) -> Result<bool, R
     drops(rows, id)?;
     let id = id.to_string();
     let mut more = false;
-    for batch in [DROP_DELIVERIES, DROP_FIRES, DROP_NOTES] {
+    for batch in [DROP_DELIVERIES, DROP_FIRES] {
         let batch_of = [("standing_id", Value::Text(&id)), ("most", stored(FORGETS))];
         more |= ScopedTx::run(rows, batch, batch_of)?.0 == FORGETS;
     }
@@ -680,6 +724,11 @@ impl<'t, 'x> Acts<'t, 'x> {
         }
     }
 
+    /// Its standing, by the revision that acts here.
+    fn by(&self) -> (StandingId, Revision) {
+        (self.id, self.live.revision())
+    }
+
     /// Whether `at` was fired before: a clock that was set back brings a
     /// time again. It is due then at the first time after it that was not,
     /// which may have passed too.
@@ -687,7 +736,7 @@ impl<'t, 'x> Acts<'t, 'x> {
         let was = fired(&self.rows, self.id, at)?;
         if was {
             let next = later(&self.rows, self.id, due, at)?;
-            due_at(&self.rows, self.id, kind, next)?;
+            due_at(&self.rows, self.by(), kind, next)?;
         }
         Ok(was)
     }
@@ -696,7 +745,7 @@ impl<'t, 'x> Acts<'t, 'x> {
     /// what it missed meanwhile is the one fire that is claimed.
     pub(crate) fn moves_on(&self, kind: Kind, due: &Due) -> Read<()> {
         let next = later(&self.rows, self.id, due, self.rows.now().0)?;
-        due_at(&self.rows, self.id, kind, next)
+        due_at(&self.rows, self.by(), kind, next)
     }
 
     /// Writes down that `at` was fired, as `when` has it due, for good.
@@ -741,6 +790,13 @@ impl<'t, 'x> Acts<'t, 'x> {
     }
 }
 
+/// Whether it was decided before its standing `live` was last given back when
+/// `id` is due: that is of a right that was gone since, and is decided anew as
+/// the record that gave it back is heard of (`wake`).
+fn is_of_before(rows: &impl ScopedRead, id: StandingId, live: &StandingLive<'_>) -> Read<bool> {
+    Ok(armed(rows, id)?.is_some_and(|by| by != live.revision()))
+}
+
 /// What `waits` starts at its time, claimed in `tx`: once, whoever else looks
 /// for what is due.
 fn claim(opus: &Opus, tx: &WriteTx<'_>, waits: &Waits) -> Result<Option<Begun>, Refusal> {
@@ -757,6 +813,10 @@ fn claim(opus: &Opus, tx: &WriteTx<'_>, waits: &Waits) -> Result<Option<Begun>, 
         return Ok(None);
     };
     let acts = Acts::new(opus, tx, waits.standing, &live);
+    if is_of_before(&acts.rows, waits.standing, &live)? {
+        silence(&home, waits.standing)?;
+        return Ok(None);
+    }
     match waits.kind {
         Kind::Schedule => schedules::fire(&acts, waits.due_at),
         Kind::Feed => feeds::fire(&acts, waits.due_at),
@@ -789,6 +849,10 @@ fn bring_forward(
             continue;
         };
         let rows = tx.athanor(live.grant());
+        if is_of_before(&rows, id, &live)? {
+            silence(&home, id)?;
+            continue;
+        }
         let due = match waits.kind {
             Kind::Schedule => schedules::find(&rows, id)?.map(|it| it.due),
             Kind::Feed => feeds::find(&rows, id)?.map(|it| it.due),
@@ -796,64 +860,91 @@ fn bring_forward(
         let first = due.map(|due| later(&rows, id, &due, now)).transpose()?;
         let first = first.flatten();
         if first.is_none_or(|first| first < waits.due_at) {
-            due_at(&rows, id, waits.kind, first)?;
+            due_at(&rows, (id, live.revision()), waits.kind, first)?;
         }
     }
     Ok((ahead.last().map(|waits| waits.standing), left))
 }
 
-/// Has `id` say `note`: owes `record` to whoever says it, and keeps what is
-/// said and where for them as it is now, whatever becomes of `id` until they
-/// hear. A record never says what a person wrote.
+/// Has `id` say `note`, by the revision `by` of its standing: owes `record` to
+/// whoever says it, and keeps what is said and where for them as it is now,
+/// however `id` is set until they hear. A record never says what a person
+/// wrote.
 pub(crate) fn says(
     rows: &AthanorTx<'_, '_>,
-    id: StandingId,
+    (id, by): (StandingId, Revision),
     note: &Note,
     record: OutboxRecord,
 ) -> Result<(), Refusal> {
+    let source = record.source_id.clone();
+    let owed = rows.emit(record)?;
     let (id, thread) = (id.to_string(), note.thread.to_string());
     let kept = [
+        ("source_id", Value::Text(&source)),
         ("standing_id", Value::Text(&id)),
-        ("source_id", Value::Text(&record.source_id)),
+        ("standing_rev", stored(by.0)),
+        ("owed", stored(owed.0)),
         ("thread_id", Value::Text(&thread)),
         ("note", Value::Text(&note.note)),
     ];
-    ScopedTx::run(rows, ADD_NOTE, kept)?;
-    rows.emit(record)?;
-    Ok(())
+    Ok(ScopedTx::run(rows, ADD_NOTE, kept).map(drop)?)
 }
 
-/// A note as it was kept.
-struct Noted(Note);
+/// Deletes some of what was said by `standing`, or by any of theirs, before the
+/// record at `before`, which says that the right was gone: nobody says it any
+/// more. Whether there may be more.
+pub(crate) fn unsaid(
+    rows: &AthanorTx<'_, '_>,
+    standing: Option<StandingId>,
+    before: Seq,
+) -> Read<bool> {
+    let standing = standing.map(|id| id.to_string());
+    let which = [
+        ("before", stored(before.0)),
+        ("standing_id", text(&standing)),
+        ("most", stored(FORGETS)),
+    ];
+    Ok(ScopedTx::run(rows, DROP_NOTES_BEFORE, which)?.0 == FORGETS)
+}
+
+/// A note as it was kept, and what said it.
+struct Noted {
+    by: (StandingId, Revision),
+    note: Note,
+}
 
 impl Record for Noted {
     fn read(row: &Row<'_>) -> Read<Self> {
-        Ok(Self(Note {
-            thread: ThreadId::parse(row.text("thread_id")?).map_err(|_| CORRUPT)?,
-            note: row.text("note")?.to_owned(),
-        }))
+        let by = number(row, "standing_rev")?.ok_or(CORRUPT)?;
+        Ok(Self {
+            by: (standing(row)?, Revision(by)),
+            note: Note {
+                thread: ThreadId::parse(row.text("thread_id")?).map_err(|_| CORRUPT)?,
+                note: row.text("note")?.to_owned(),
+            },
+        })
     }
 }
 
 impl Opus {
-    /// What the schedule or the webhook `id` said as it fired, and where, as
-    /// it was set then: for whoever consumes `record`, a `SCHEDULE_FIRED` or a
+    /// What a schedule or a webhook said as it fired, and where, as it was
+    /// set then: for whoever consumes `record`, a `SCHEDULE_FIRED` or a
     /// `WEBHOOK_RECEIVED`, once and in the transaction that passes it. None
-    /// of one that was ended since.
+    /// where its right to say it was gone since, though it was given back.
     pub fn take_note(
         &self,
+        tx: &WriteTx<'_>,
         rows: &AthanorTx<'_, '_>,
-        id: StandingId,
         record: &Delivered<'_>,
     ) -> Result<Option<Note>, Refusal> {
-        let id = id.to_string();
-        let of = [
-            ("standing_id", Value::Text(&id)),
-            ("source_id", Value::Text(record.source_id())),
-        ];
+        let of = [("source_id", Value::Text(record.source_id()))];
         let kept: Option<Noted> = ScopedRead::one(rows, NOTE, of)?;
         ScopedTx::run(rows, DROP_NOTE, of)?;
-        Ok(kept.map(|Noted(note)| note))
+        let Some(Noted { by: (id, by), note }) = kept else {
+            return Ok(None);
+        };
+        let acting = self.sanctum.standings().acting(tx, id)?;
+        Ok((acting == Some(by)).then_some(note))
     }
 
     /// Gives `begun` out without having whoever claimed it wait for the

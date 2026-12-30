@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{AthanorTx, Lane, ScopedRead, Store};
+use arca::{Lane, ScopedRead, Store, WriteTx};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use prima::json::Value;
@@ -39,9 +39,18 @@ pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 
 /// Has `schedule`, which starts a note, say it as at `due_at`, whether or not
 /// it is due.
-pub fn fires(rows: &AthanorTx<'_, '_>, schedule: StandingId, due_at: u64) -> Result<(), Refusal> {
-    match schedules::find(rows, schedule)?.map(|it| it.starts) {
-        Some(Starts::Thread(note)) => schedules::says(rows, schedule, due_at, &note),
+pub fn fires(
+    sanctum: &Sanctum,
+    tx: &WriteTx<'_>,
+    schedule: StandingId,
+    due_at: u64,
+) -> Result<(), Refusal> {
+    let live = sanctum.standings().hold(tx, schedule)?;
+    let rows = tx.athanor(live.grant());
+    match schedules::find(&rows, schedule)?.map(|it| it.starts) {
+        Some(Starts::Thread(note)) => {
+            schedules::says(&rows, (schedule, live.revision()), due_at, &note)
+        }
         _ => panic!("{schedule} says nothing"),
     }
 }

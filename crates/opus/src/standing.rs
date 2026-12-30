@@ -55,10 +55,16 @@ impl Consumer for Changes {
         };
         if change == StandingChange::Reenabled {
             match (grant, standing) {
-                (Some(grant), Some(id)) => triggers::wake(opus, tx, grant, id, record.at().0)?,
+                (Some(grant), Some(id)) => {
+                    let by = (record.source_revision(), record.at().0);
+                    triggers::wake(opus, tx, grant, id, by)?;
+                }
                 (Some(grant), None) => {
                     let rows = tx.athanor(grant);
-                    if written_down(&rows)? {
+                    // Whoever would have said what their triggers did found
+                    // nobody here meanwhile.
+                    let more = triggers::unsaid(&rows, None, record.seq())?;
+                    if written_down(&rows)? || more {
                         return Ok(Reaction::More);
                     }
                     programs::written_down(&rows)?;
@@ -69,7 +75,7 @@ impl Consumer for Changes {
         }
         let home = tx.home::<OpusTables>();
         match standing {
-            Some(id) if triggers::is_gone(opus, tx, id) => {
+            Some(id) if opus.sanctum.standings().acting(tx, id)?.is_none() => {
                 triggers::silence(&home, id)?;
                 if let Some(grant) = grant {
                     schedules::moved(&tx.athanor(grant), id)?;
@@ -91,7 +97,8 @@ impl Consumer for Changes {
         let more = match (grant, standing) {
             (Some(grant), _) => {
                 let rows = tx.athanor(grant);
-                triggers::stop(&rows, &rows::open_before(&rows, standing, before)?)?
+                let more = triggers::unsaid(&rows, standing, before)?;
+                triggers::stop(&rows, &rows::open_before(&rows, standing, before)?)? || more
             }
             (None, None) => triggers::stop_all(opus, tx, athanor)?,
             // Their person's own place is gone too, and that stops them all.

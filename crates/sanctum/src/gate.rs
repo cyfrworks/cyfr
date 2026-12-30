@@ -388,6 +388,11 @@ pub struct Answered {
     /// owner said it drew on besides. Empty for a call that reached the
     /// home's own rows or nobody's.
     pub read: ScopeSet,
+    /// The place, among all the home ever made, of the decision that let the
+    /// call in: a later one has a later place, whatever a clock says. A call
+    /// that repeats another under its key has that one's. None of a call that
+    /// was not written down.
+    pub place: Option<Seq>,
 }
 
 impl Answered {
@@ -400,8 +405,11 @@ impl Answered {
 /// An answer that drew on nobody's rows.
 impl From<Box<RawValue>> for Answered {
     fn from(answer: Box<RawValue>) -> Self {
-        let read = ScopeSet::new();
-        Self { answer, read }
+        Self {
+            answer,
+            read: ScopeSet::new(),
+            place: None,
+        }
     }
 }
 
@@ -550,7 +558,7 @@ pub(crate) enum Decided<'a> {
 }
 
 /// A decision's own row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RecordId(pub(crate) u64);
 
 /// The admitted calls being answered now, by their rows. A row without an
@@ -762,6 +770,7 @@ pub(crate) struct Admission {
 pub struct CallKey {
     person: PersonId,
     key: String,
+    claim: RecordId,
 }
 
 /// Its size and never its text, which is the caller's to choose.
@@ -774,7 +783,7 @@ impl fmt::Debug for CallKey {
 impl CallKey {
     fn of(person: PersonId, given: &IdempotencyKey, claim: RecordId) -> Self {
         let key = format!("{}/{}", given.as_str(), claim.0);
-        Self { person, key }
+        Self { person, key, claim }
     }
 
     pub fn person(&self) -> PersonId {
@@ -1280,9 +1289,14 @@ impl Gate {
             // ended, and so is what that was read from. One that is refused
             // is written down as any refusal is.
             Passed::Repeat(call, read) => {
+                let place = Some(Seq(call.key.claim.0));
                 let again = repeat(call).await.map_err(GateRejection::from);
                 let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
-                return Ok(Answered { answer, read });
+                return Ok(Answered {
+                    answer,
+                    read,
+                    place,
+                });
             }
         };
         // Kept here and not by the handler, so that the call is at work
@@ -1307,6 +1321,7 @@ impl Gate {
         Ok(Answered {
             answer: outcome?,
             read,
+            place: working.as_ref().map(|it| Seq(it.record.0)),
         })
     }
 

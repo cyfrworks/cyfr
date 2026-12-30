@@ -12,10 +12,9 @@ use prima::chat::{BridgeCx, BridgeError, Inbound, Press, Said, Sink, Transport};
 use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Canceller, Token};
-use prima::{CardId, Class, EntryId, MessageId, OpName, Refusal, Seq, StandingId, ThreadRef};
-use sanctum::{Caller, Channels, Paired, Posted, RawCall, Writer, Written};
+use prima::{CardId, Class, EntryId, OpName, Refusal, Seq, StandingId, ThreadRef};
+use sanctum::{Answered, Caller, Channels, Paired, Posted, RawCall, Writer, Written};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use tokio::time::{Instant, sleep};
 
 use super::voice::Voice;
@@ -265,17 +264,14 @@ impl Bot {
         name: &'static str,
         idem: Option<String>,
         args: &impl Serialize,
-    ) -> Result<Box<RawValue>, Refusal> {
+    ) -> Result<Answered, Refusal> {
         let call = RawCall {
             idem,
             ..RawCall::of(args)?
         };
         let gate = self.voice.home.sanctum.gate();
         let answered = gate.dispatch(caller, OpName::declared(name), call).await;
-        match answered {
-            Ok(answered) => Ok(answered.answer),
-            Err(why) => Err(why.refusal().clone()),
-        }
+        answered.map_err(|why| why.refusal().clone())
     }
 
     /// What its person wrote: a stop, what is done in CYFR alone, or
@@ -292,11 +288,7 @@ impl Bot {
         #[derive(Deserialize)]
         #[serde(rename_all = "snake_case")]
         enum Answer {
-            Sent {
-                message: MessageId,
-                thread: ThreadRef,
-                seq: u64,
-            },
+            Sent { thread: ThreadRef, seq: u64 },
             Stopped {},
             Idle {},
         }
@@ -312,7 +304,6 @@ impl Bot {
             voice.replies(chat, IN_CYFR);
             return Ok(());
         }
-        let asked_at = store.now().0;
         let answer = if body.trim() == "/stop" {
             let told = tables::told(store, channel).await;
             let Some(told) = told.map_err(|_| BridgeError::Unavailable)? else {
@@ -328,28 +319,23 @@ impl Bot {
             self.calls(&caller, "message.send", idem, &Send { body })
                 .await
         };
-        match answer.map(|answer| read(&answer)) {
-            Ok(Some(Answer::Sent {
-                message,
-                thread,
-                seq,
-            })) => {
+        match answer.map(|it| (read(&it.answer), it.place)) {
+            Ok((Some(Answer::Sent { thread, seq }), Some(said))) => {
                 let on = Told {
                     thread,
                     seq: Seq(seq),
                 };
-                // One the platform delivers again was said when it first came.
-                let new = message.minted_at() >= asked_at;
-                let follows = tables::follows(store, channel, on, new).await;
+                let follows = tables::follows(store, channel, on, said).await;
                 follows.map_err(|_| BridgeError::Unavailable)
             }
-            Ok(Some(Answer::Idle {})) => {
+            Ok((Some(Answer::Idle {}), _)) => {
                 voice.replies(chat, NOTHING_TO_STOP);
                 Ok(())
             }
             // The thread itself says so.
-            Ok(Some(Answer::Stopped {})) => Ok(()),
-            Ok(None) => {
+            Ok((Some(Answer::Stopped {}), _)) => Ok(()),
+            // Whatever was sent is written down.
+            Ok((Some(Answer::Sent { .. }) | None, _)) => {
                 voice.replies(chat, NOT_KNOWN);
                 Ok(())
             }
