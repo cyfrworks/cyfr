@@ -89,6 +89,21 @@ pub(crate) const RUNNER_EXITED: Refusal = Refusal::new(
     Reason::new("runner_exited"),
     "What ran this stopped before it was done.",
 );
+pub(crate) const RUN_TOO_LARGE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("run_memory_exceeded"),
+    "This needed more memory than a run is given.",
+);
+pub(crate) const MEMORY_RAN_OUT: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("memory_ran_out"),
+    "Memory ran out while this ran. Try again when less is running.",
+);
+pub(crate) const MEMORY_LIMIT_MET: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("memory_limit_met"),
+    "This ran out of memory. It may need more than a run is given, or too much ran at once.",
+);
 pub(crate) const INPUT_TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_too_large"),
@@ -102,7 +117,7 @@ pub(crate) const UNDELIVERABLE: Refusal = Refusal::new(
     Reason::new("reagent_too_large"),
     "This reagent is too large to be run.",
 );
-const REFUSED_BY_LOCUS: Refusal = Refusal::new(
+pub(crate) const REFUSED_BY_LOCUS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("locus_refused"),
     "Nothing can run just now.",
@@ -1078,7 +1093,7 @@ mod tests {
     use compendium::{Compendium, Shipped};
     use prima::{Catalog, StandingId, TurnId};
     use sanctum::testing::{
-        AllowGate, Fences, NoQuota, Parts, Rights, athanor_of, channel, people, person,
+        AllowGate, Fences, NoQuota, Outside, Parts, Rights, athanor_of, channel, people, person,
     };
     use sanctum::{Caller, Execution, Place, RawCall, TurnClaim};
 
@@ -1124,7 +1139,13 @@ mod tests {
         let rights = gate.rights.clone();
         let sanctum = Arc::new(gate.sanctum(parts));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         let shipped = Shipped::all(&compendium::testkit::seed_folder()).unwrap();
         let filled = compendium::testkit::fill(&compendium, athanor_of(me), &shipped);
@@ -1372,7 +1393,13 @@ mod tests {
         let parts = parts.with_domains(&[compendium::DOMAIN, crate::DOMAIN]);
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let endpoint = LocusEndpoint {
             dial: Arc::new(runtime.clone()),
             service: SERVICE.to_owned(),

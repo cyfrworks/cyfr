@@ -10,6 +10,7 @@ import { mock, test } from "node:test";
 import { GUARD_MS, Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
 
@@ -17,19 +18,19 @@ const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
   "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
   "session.list": { listed: { devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }], sessions: [] } },
-  "vault.list": { entries: { entries: [{ entry: "ent_1", name: "OpenAI", state: "suspended" }, { entry: "ent_2", name: "Live key", state: "live" }], more: false } },
+  "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", state: "suspended" }, { entry: fixtureId("ent", 2), name: "Live key", state: "live" }], more: false } },
   "channel.list": {
     channels: {
       channels: [
-        { channel: "std_1", platform: "telegram", state: "suspended", reason: "restore", allow_once: false, chat: "4729" },
-        { channel: "std_2", platform: "external", label: "Matrix", state: "suspended", reason: "restore", allow_once: true },
-        { channel: "std_3", platform: "slack", state: "suspended", reason: "paused", allow_once: true, chat: "C024" },
-        { channel: "std_4", platform: "discord", state: "active", allow_once: false, chat: "<i>general" },
-        { channel: "std_5", platform: "whatsapp", state: "suspended", reason: "unpaired", allow_once: false },
-        { channel: "std_6", platform: "external", state: "suspended", reason: "person_denied", allow_once: false },
-        { channel: "std_7", platform: "telegram", label: "Old bot", state: "suspended", reason: "athanor_archived", allow_once: false, chat: "88" },
-        { channel: "std_9", platform: "discord", label: "Never paired", state: "suspended", reason: "restore", allow_once: false },
-        { channel: "std_8", platform: "telegram", label: "Ended", state: "revoked", allow_once: true },
+        { channel: fixtureId("std", 1), platform: "telegram", state: "suspended", reason: "restore", allow_once: false, chat: "4729" },
+        { channel: fixtureId("std", 2), platform: "external", label: "Matrix", state: "suspended", reason: "restore", allow_once: true },
+        { channel: fixtureId("std", 3), platform: "slack", state: "suspended", reason: "paused", allow_once: true, chat: "C024" },
+        { channel: fixtureId("std", 4), platform: "discord", state: "active", allow_once: false, chat: "<i>general" },
+        { channel: fixtureId("std", 5), platform: "whatsapp", state: "suspended", reason: "unpaired", allow_once: false },
+        { channel: fixtureId("std", 6), platform: "external", state: "suspended", reason: "person_denied", allow_once: false },
+        { channel: fixtureId("std", 7), platform: "telegram", label: "Old bot", state: "suspended", reason: "athanor_archived", allow_once: false, chat: "88" },
+        { channel: fixtureId("std", 9), platform: "discord", label: "Never paired", state: "suspended", reason: "restore", allow_once: false },
+        { channel: fixtureId("std", 8), platform: "telegram", label: "Ended", state: "revoked", allow_once: true },
       ],
       more: false,
     },
@@ -119,18 +120,18 @@ test("each thing is done by the one operation it says, on that thing", async () 
     ["Old laptop", "Let back in", ["pairing.readmit", { device: "k2" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
-    ["OpenAI", "Use again", ["system.reenable", { item: "ent_1" }]],
-    ["Telegram", "Use again", ["system.reenable", { item: "std_1" }]],
-    ["Telegram", "Let it allow once", ["channel.update", { channel: "std_1", allow_once: true }]],
-    ["Matrix", "Use again", ["system.reenable", { item: "std_2" }]],
-    ["Matrix", "Stop it allowing once", ["channel.update", { channel: "std_2", allow_once: false }]],
-    ["Slack", "Go on", ["channel.update", { channel: "std_3", paused: false }]],
-    ["Slack", "Stop it allowing once", ["channel.update", { channel: "std_3", allow_once: false }]],
-    ["Discord", "Pause", ["channel.update", { channel: "std_4", paused: true }]],
-    ["Discord", "Let it allow once", ["channel.update", { channel: "std_4", allow_once: true }]],
-    ["WhatsApp", "Let it allow once", ["channel.update", { channel: "std_5", allow_once: true }]],
-    ["Another chat app", "Go on", ["channel.update", { channel: "std_6", paused: false }]],
-    ["Old bot", "Go on", ["channel.update", { channel: "std_7", paused: false }]],
+    ["OpenAI", "Use again", ["system.reenable", { item: fixtureId("ent", 1) }]],
+    ["Telegram", "Use again", ["system.reenable", { item: fixtureId("std", 1) }]],
+    ["Telegram", "Let it allow once", ["channel.update", { channel: fixtureId("std", 1), allow_once: true }]],
+    ["Matrix", "Use again", ["system.reenable", { item: fixtureId("std", 2) }]],
+    ["Matrix", "Stop it allowing once", ["channel.update", { channel: fixtureId("std", 2), allow_once: false }]],
+    ["Slack", "Go on", ["channel.update", { channel: fixtureId("std", 3), paused: false }]],
+    ["Slack", "Stop it allowing once", ["channel.update", { channel: fixtureId("std", 3), allow_once: false }]],
+    ["Discord", "Pause", ["channel.update", { channel: fixtureId("std", 4), paused: true }]],
+    ["Discord", "Let it allow once", ["channel.update", { channel: fixtureId("std", 4), allow_once: true }]],
+    ["WhatsApp", "Let it allow once", ["channel.update", { channel: fixtureId("std", 5), allow_once: true }]],
+    ["Another chat app", "Go on", ["channel.update", { channel: fixtureId("std", 6), paused: false }]],
+    ["Old bot", "Go on", ["channel.update", { channel: fixtureId("std", 7), paused: false }]],
   ];
   for (const [row, label, asked] of cases) assert.deepEqual(await (await shown()).press(row, label), [asked], label);
 });
@@ -159,7 +160,7 @@ test("a chat that ended is not there, one that never sent its code is not had to
   const { rows } = await shown();
   const of = (name: string) => rows().find((row) => row.textContent.startsWith(name))?.querySelectorAll("button").map((made) => made.textContent);
   assert.deepEqual([of("Ended"), of("WhatsApp"), of("Never paired")], [undefined, ["Let it allow once"], ["Let it allow once"]]);
-  const none = await shown({ "channel.list": { ok: { channels: { channels: [{ channel: "std_8", platform: "telegram", state: "revoked", allow_once: false }], more: false } } } });
+  const none = await shown({ "channel.list": { ok: { channels: { channels: [{ channel: fixtureId("std", 8), platform: "telegram", state: "revoked", allow_once: false }], more: false } } } });
   assert.ok(none.page.querySelectorAll("p").some((made) => made.textContent === "None reaches your Aqua."));
 });
 

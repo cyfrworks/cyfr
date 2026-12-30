@@ -322,6 +322,54 @@ async fn a_session_that_opened_as_its_person_s_account_was_closed_does_not_begin
     home.backends.until_running(0).await;
 }
 
+/// Nothing is started for one that was being made ready meanwhile, not even to be
+/// ended again: a program may act as it starts.
+#[tokio::test]
+async fn nothing_starts_for_a_session_whose_person_s_account_was_closed_first() {
+    let home = Home::live().await;
+    home.backends.plays("the-shell", || echoes);
+    home.signs_for(&shell(), false).await;
+    home.backends.holds(Operation::Sync);
+    let meanwhile = async {
+        home.backends.until_heard(Operation::Sync).await;
+        is_closed(&home).await;
+        sanctum::testing::resumes(&home.sanctum, home.me).await;
+        home.backends.lets_go(Operation::Sync);
+    };
+    let (opened, ()) = tokio::join!(home.opens("shell"), meanwhile);
+    let why = opened.map(drop).unwrap_err();
+    assert_eq!(why.refusal().reason.as_str(), "session_ended");
+    // Whatever ends sessions by itself has not begun, so it would run still.
+    assert!(home.backends.running().is_empty());
+    let home = home.signed_in().await;
+    assert!(home.opens("shell").await.is_ok());
+    assert_eq!(home.backends.running().len(), 1);
+}
+
+/// However many were open as the account was closed, none takes the place of one
+/// that its person opens once they are back, whoever ends them later.
+#[tokio::test]
+async fn sessions_from_before_a_closing_take_no_place() {
+    let home = Home::live().await;
+    home.backends.plays("the-shell", || echoes);
+    home.signs_for(&shell(), false).await;
+    let mut before = 0;
+    let full = loop {
+        match home.opens("shell").await {
+            Ok(_) => before += 1,
+            Err(why) => break why,
+        }
+    };
+    assert_eq!(full.refusal().reason.as_str(), "program_sessions_limit");
+    assert_eq!(before, 16);
+    is_closed(&home).await;
+    let home = home.signed_in().await;
+    let anew = home.opens("shell").await.unwrap();
+    let _speaks = home.speaks();
+    home.backends.until_running(1).await;
+    assert!(home.types("shell", anew, "ls").await.is_ok());
+}
+
 /// A session from before its person's account was closed is no more theirs than
 /// anybody's once they are back: the first who uses it ends it, though whatever
 /// ends sessions by itself has not looked yet. One they open then goes on.

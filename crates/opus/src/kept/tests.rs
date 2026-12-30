@@ -129,6 +129,14 @@ impl Kept {
         self.home.opus.looks_after_runs(&mut None).await.unwrap();
     }
 
+    /// The home is off for as long as a tree is kept, and open since for so long
+    /// that it knows who read what.
+    async fn off_for_its_time(self, does: &[String]) -> Self {
+        let kept = self.off_for(KEPT_MS - LATELY_MS, does).await;
+        kept.clock.advance_ms(LATELY_MS);
+        kept
+    }
+
     /// The same, and once more when nobody comes for what they were told of any
     /// longer.
     async fn settles(&self) {
@@ -201,6 +209,14 @@ impl Kept {
             Ok(all.remove(0).schedule.last.unwrap().run)
         });
         last.await
+    }
+
+    /// How much their person stores in all.
+    async fn stores(&self) -> u64 {
+        let blobs = self.home.store().blobs(Arc::new(Ceiling(0)));
+        let allowance = blobs.allowance(self.home.athanor()).await.unwrap();
+        let all = self.home.store().read(move |tx| allowance.past(tx));
+        all.await.unwrap()
     }
 
     fn asked(&self, sql: &str) -> Vec<Vec<String>> {
@@ -448,7 +464,7 @@ async fn a_large_tree_goes_in_pieces_and_from_where_it_was() {
              SELECT '{athanor}', '{large}', n, 'op', 'lost', 0 FROM n"
         ),
     ];
-    let mut kept = kept.off_for(KEPT_MS, &made).await;
+    let mut kept = kept.off_for_its_time(&made).await;
     let runs = [below, large];
 
     // It is out of sight in one commit, and whole until then.
@@ -464,6 +480,7 @@ async fn a_large_tree_goes_in_pieces_and_from_where_it_was() {
         assert!(rows == ROWS || went == all, "{rows}");
         if went == 3 * ROWS {
             kept = kept.off_for(0, &[]).await;
+            kept.clock.advance_ms(LATELY_MS);
             assert_eq!(kept.left(large, &runs).0, all - went);
             assert!(!kept.is_told(large).await && !kept.is_told(below).await);
         }
@@ -497,7 +514,7 @@ async fn a_piece_of_what_is_large_has_fewer_rows() {
             "x".repeat(900_000)
         ),
     ];
-    let kept = kept.off_for(KEPT_MS, &made).await;
+    let kept = kept.off_for_its_time(&made).await;
     assert_eq!(kept.goes_on(root, &[root]).await, (0, 0));
     let mut pieces = Vec::new();
     while kept.stage(root).is_some() {
@@ -533,7 +550,7 @@ async fn nobody_waits_behind_all_that_another_ran() {
         .iter()
         .map(|run| kept.events(*run, 1_000, 10))
         .collect();
-    let kept = kept.off_for(KEPT_MS, &events).await;
+    let kept = kept.off_for_its_time(&events).await;
     assert_eq!(kept.stage(one).unwrap().0, "read");
     let mut last = None;
     for _ in 0..6 {
@@ -579,8 +596,7 @@ async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
     assert!(bytes > 30_000, "{bytes}");
     let its = [(root.to_string(), bytes)];
     // What the home came with is theirs too.
-    let blobs = "SELECT coalesce(sum(size), 0) FROM blobs WHERE charged_to IS NOT NULL";
-    let files: u64 = kept.asked(blobs)[0][0].parse().unwrap();
+    let files = kept.stores().await;
     let fits = async |kept: &Kept, most: u64| {
         let blobs = kept.home.store().blobs(Arc::new(Ceiling(most)));
         let charge = blobs.charge(kept.home.athanor(), 10).await;
@@ -625,7 +641,7 @@ struct Full {
     kept: Kept,
     waits: Arc<WaitsFor>,
     runs: Vec<RunId>,
-    /// What each run is charged for, and what their files are.
+    /// What each run is charged for, and what else is theirs.
     each: u64,
     files: u64,
 }
@@ -651,8 +667,7 @@ impl Full {
         kept.settles().await;
         let each = kept.left(runs[0], &runs[..1]).1;
         assert!(each > 10_000, "{each}");
-        let blobs = "SELECT coalesce(sum(size), 0) FROM blobs WHERE charged_to IS NOT NULL";
-        let files = kept.asked(blobs)[0][0].parse().unwrap();
+        let files = kept.stores().await - charged(&kept).iter().map(|it| it.1).sum::<u64>();
         Self {
             kept,
             waits,
@@ -771,7 +786,7 @@ async fn a_run_that_was_read_of_late_does_not_give_way() {
     full.kept.looks().await;
     assert_eq!(full.stages(), ["told", "gone", "told"]);
     assert!(blobs.charge(own, 1).await.is_err());
-    // It is read on until shortly before.
+    // It is read on shortly before that is over.
     full.kept.clock.advance_ms(LATELY_MS - 1);
     let now = full.kept.clock.now().0;
     full.kept.home.opus.lately.reads(full.runs[0], now);
@@ -794,6 +809,113 @@ async fn a_run_that_was_read_of_late_does_not_give_way() {
     full.kept.clock.advance_ms(1);
     full.kept.looks().await;
     assert_eq!(full.stages(), ["gone"]);
+}
+
+/// Whoever reads a run again and again has it stay for no longer than an hour
+/// from the first time, whichever of its tree they read, also where it is their
+/// time that is up and no room that is needed.
+#[tokio::test]
+async fn a_run_is_not_kept_by_reading_it_again_and_again() {
+    let every = 9 * 60 * 1_000;
+    for is_past in [true, false] {
+        let mut full = Full::new([], 1).await;
+        let root = full.runs[0];
+        if is_past {
+            full.may(0);
+        } else {
+            full.kept.clock.advance_ms(KEPT_MS - LATELY_MS - 1);
+        }
+        let mut read_for = 0;
+        while full.stages() != ["gone"] {
+            assert!(read_for <= HELD_MS + every, "{is_past}");
+            let now = full.kept.clock.now().0;
+            full.kept.home.opus.lately.reads(root, now);
+            full.kept.looks().await;
+            full.kept.clock.advance_ms(every);
+            full.kept.looks().await;
+            read_for += every;
+        }
+        assert!(read_for >= HELD_MS, "{is_past}: {read_for}");
+    }
+}
+
+/// A home that opens as a run's time is up does not know who was reading it,
+/// and has it stay for as long as they may be. It gives it no time beside that.
+#[tokio::test]
+async fn a_run_whose_time_is_up_as_the_home_opens_stays_a_little_longer() {
+    let full = Full::new([], 1).await;
+    let root = full.runs[0];
+    let kept = full.kept.off_for(KEPT_MS, &[]).await;
+    kept.looks().await;
+    assert!(kept.is_told(root).await);
+    kept.clock.advance_ms(LATELY_MS - 1);
+    kept.looks().await;
+    assert!(kept.is_told(root).await);
+    kept.clock.advance_ms(1);
+    kept.looks().await;
+    assert_eq!(kept.stage(root), None);
+}
+
+/// One that waited long enough for whoever was told of it goes before a newer
+/// one that was found so sooner, in the first round that looks at either.
+#[tokio::test]
+async fn an_older_run_that_may_go_by_now_goes_before_a_newer_one() {
+    let mut full = Full::new([0], 2).await;
+    full.waits.0.lock().unwrap().clear();
+    full.kept.clock.advance_ms(UNREAD_MS);
+    full.kept.looks().await;
+    assert_eq!(full.stages(), ["told", "read"]);
+    full.kept.clock.advance_ms(LATELY_MS);
+    full.may(2 * full.each - 1);
+    full.kept.looks().await;
+    assert_eq!(full.stages(), ["gone", "read"]);
+}
+
+/// A home that kept its list before anything was charged has it as it was: what
+/// goes on does, what was going goes, and what had been read is counted now.
+#[tokio::test]
+async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
+    let kept = Kept::open().await;
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        runs.push(kept.begins().await);
+    }
+    let [read, going, open] = runs[..] else {
+        unreachable!()
+    };
+    kept.ends(read).await;
+    kept.ends(going).await;
+    kept.heard().await;
+    let (athanor, now) = (kept.home.athanor(), kept.clock.now().0);
+    let migration = crate::DOMAIN.migrations[8];
+    assert_eq!(migration.name, "0009_kept_runs");
+    let (list, _) = migration.sql.split_once("-- `history` is").unwrap();
+    let before = [
+        "DROP TABLE opus_trees; DROP TABLE opus_kept;".to_owned(),
+        list.to_owned(),
+        "DELETE FROM migrations WHERE domain = 'opus_' AND number > 9".to_owned(),
+        format!(
+            "INSERT INTO opus_trees (root_id, athanor_id, said, state, due_at) VALUES
+             ('{read}', '{athanor}', 0, 'read', {now}), ('{going}', '{athanor}', 0, 'going', 0),
+             ('{open}', '{athanor}', 0, 'open', NULL)"
+        ),
+    ];
+    let kept = kept.off_for(0, &before).await;
+    let ended = "SELECT 1 FROM opus_trees t JOIN opus_runs r ON r.run_id = t.root_id
+        WHERE t.ended_at = r.ended_at";
+    assert_eq!(kept.asked(ended).len(), 2);
+    kept.looks().await;
+    assert_eq!(kept.stage(going), None);
+    assert_eq!(kept.stage(open).unwrap().0, "open");
+    assert_eq!(kept.stage(read).unwrap().0, "told");
+    assert_eq!(
+        charged(&kept),
+        [(read.to_string(), kept.left(read, &[read]).1)]
+    );
+    kept.ends(open).await;
+    kept.heard().await;
+    kept.looks().await;
+    assert_eq!(kept.stage(open).unwrap().0, "told");
 }
 
 /// What a run returned is read a piece at a time, and stays for whoever has the
@@ -1115,10 +1237,10 @@ async fn what_is_due_goes_while_a_clock_s_mistake_is_mended() {
     let ahead = kept.clock.now().0 + 100 * DAY_MS;
     let trees = format!(
         "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < {many})
-         INSERT INTO opus_trees (root_id, athanor_id, said, state, due_at, ended_at)
-         SELECT 'tree ' || n, '{athanor}', 0, 'read', {ahead}, 1 FROM n"
+         INSERT INTO opus_trees (root_id, athanor_id, said, state, due_at, ended_at, kept_until)
+         SELECT 'tree ' || n, '{athanor}', 0, 'read', {ahead}, 1, {ahead} FROM n"
     );
-    let kept = kept.off_for(KEPT_MS, &[trees]).await;
+    let kept = kept.off_for_its_time(&[trees]).await;
     let late = |kept: &Kept| {
         let latest = kept.clock.now().0 + KEPT_MS;
         let sql = format!("SELECT count(*) FROM opus_trees WHERE due_at > {latest}");

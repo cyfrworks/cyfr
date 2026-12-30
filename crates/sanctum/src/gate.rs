@@ -16,7 +16,8 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Replay, ScopeClass,
+    Bound, Bounded, CameTo, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
+    ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
@@ -162,6 +163,11 @@ impl Session {
     /// this.
     pub fn revoked(&self) -> &Token {
         &self.going.revoked
+    }
+
+    /// When it is over, by the time of the home whose rows `clock` has.
+    pub fn ends(&self, clock: &Store) -> Ends {
+        Ends::of(&self.going, clock)
     }
 }
 
@@ -491,6 +497,8 @@ pub(crate) struct Met {
     /// Whether its key is one call's: not for a call that may be made again
     /// as often as anyone likes.
     pub(crate) once: bool,
+    /// What it comes to as it changes something (`Operation::IF_CHANGED`).
+    pub(crate) if_changed: Option<CameTo>,
     /// Whether an admitted call of it has a row: not a read its catalog
     /// entry says is not recorded.
     pub(crate) recorded: bool,
@@ -544,6 +552,7 @@ impl Met {
             digest: digest(args),
             idem: None,
             once: false,
+            if_changed: None,
             recorded: true,
             reduces: false,
             light: false,
@@ -670,6 +679,8 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
+    /// What it came to, if it was answered.
+    pub(crate) came_to: Option<CameTo>,
     /// What the answer was read from.
     pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
@@ -926,16 +937,16 @@ pub(crate) trait Judge:
         footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, Refusal>>;
 
-    /// Writes down how `met`, which has no row, ended: with nothing changed,
-    /// or refused, whichever step or owner refused it. Past what its caller
-    /// has in an hour, and where it cannot be written, it is counted
-    /// (`tally`). It stands either way. One that waits for a card had room,
-    /// and is counted as a call too.
+    /// Writes down how `met`, which has no row, ended: with nothing changed
+    /// and answered so, or refused, whichever step or owner refused it. Past
+    /// what its caller has in an hour, and where it cannot be written, it is
+    /// counted (`tally`). It stands either way. One that waits for a card had
+    /// room, and is counted as a call too.
     fn keep<'a>(
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()>;
 
     /// What counts `met`, which was let in and has no row, unless something
@@ -998,7 +1009,14 @@ impl Core {
             return Err(ENDED);
         }
         let found = &basis.found;
-        let standing = self.judge.stands(&self.rows(tx), basis)?;
+        let standing = match self.judge.stands(&self.rows(tx), basis) {
+            // What waits for an account to be read again waits for nothing
+            // where that was closed since.
+            Err(why) if crate::people::is_paused(&why) && self.is_closed_on(tx, basis)? => {
+                return Err(ENDED);
+            }
+            standing => standing?,
+        };
         let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
@@ -1024,6 +1042,23 @@ impl Core {
             taken::enters(self, tx, basis.taking.as_ref())?;
         }
         Ok(grant)
+    }
+
+    /// Whether the account of whoever `basis` found was closed since what they
+    /// do was asked for, of an attempt or a step that is open.
+    fn is_closed_on<'x>(&self, tx: &impl Tx<'x>, basis: &Basis) -> Result<bool, Refusal> {
+        let (Some(execution), found) = (basis.execution, &basis.found) else {
+            return Ok(false);
+        };
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, found.standing);
+        let rows = tx.read_athanor(&grant);
+        if !self.fences.holds(&rows, execution)? {
+            return Ok(false);
+        }
+        match self.fences.asked_by(&rows, execution)? {
+            Some(record) => crate::live::is_closed_since(&self.rows(tx), found.person, record),
+            None => Ok(false),
+        }
     }
 
     /// Where the step of a turn that calls may act, if all the right stands
@@ -1298,6 +1333,7 @@ impl Gate {
         let mut met = Met::call(caller, O::NAME, &raw);
         met.once = met.idem.is_some() && O::DECL.replay != Replay::Safe;
         met.recorded = O::DECL.recorded;
+        met.if_changed = O::IF_CHANGED;
         if met.recorded || met.once {
             met.tried = Tried::call(caller, O::DECL);
         }
@@ -1466,6 +1502,7 @@ impl Gate {
         let unsaid = unwritten.then(|| judge.unsaid(&self.core, &met)).flatten();
         let unsaid = taking.as_ref().map(|it| &it.unsaid).or(unsaid.as_ref());
         let answer = first(call).await;
+        let came_to = answer.as_ref().ok().and_then(O::comes_to);
         let outcome = answer.and_then(|answer| as_json(&answer));
         let read = footing.read(reach, athanor);
         if let Some(unsaid) = unsaid {
@@ -1479,6 +1516,7 @@ impl Gate {
                     refused: outcome.as_ref().err().cloned(),
                     shut_out: footing.shut_out(),
                     bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
+                    came_to: came_to.filter(|_| outcome.is_ok()),
                     read: read.clone(),
                 };
                 let reduces = taking.is_some();
@@ -1487,7 +1525,9 @@ impl Gate {
             // It took nothing, or it is a read that has no row: how it ended
             // is what there is to say.
             (None, Err(why)) => judge.keep(&self.core, &met, Err(why)).await,
-            (None, Ok(_)) if O::DECL.recorded => judge.keep(&self.core, &met, Ok(())).await,
+            (None, Ok(_)) if O::DECL.recorded => {
+                judge.keep(&self.core, &met, Ok(came_to)).await;
+            }
             (None, Ok(_)) => {}
         }
         Ok(Answered {
@@ -1510,7 +1550,7 @@ impl Gate {
         let refusal = |why: GateRejection| why.refusal().clone();
         let (subject, basis, revoked, reach) =
             self.refuse_recorded(&met, decided).await.map_err(refusal)?;
-        self.core.judge.keep(&self.core, &met, Ok(())).await;
+        self.core.judge.keep(&self.core, &met, Ok(None)).await;
         let going = basis.going();
         let ends = Ends {
             // Signing out ends what was opened in that session, and so does
@@ -1558,6 +1598,29 @@ impl Gate {
         });
         let basis = found.await?;
         Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
+    }
+
+    /// Whether `call` of `name` by `caller` only takes authority away, as the
+    /// home stands now: by what its operation declares, and by what it says
+    /// where that decides. Whoever takes in no more of a caller's calls asks
+    /// this of one, and takes it all the same. It lets nobody in, and nothing
+    /// of it is written down. False for one that cannot be looked at.
+    pub async fn only_takes_away(&self, caller: &Caller, name: &OpName, call: &RawCall) -> bool {
+        let (Some(decl), Some(person)) = (self.catalog.operation(name), caller.person()) else {
+            return false;
+        };
+        match decl.reduces_authority {
+            Reduces::Yes => return true,
+            Reduces::No => return false,
+            Reduces::ByCard | Reduces::ByArguments => {}
+        }
+        let (core, via, said) = (self.core.clone(), caller.standing(), call.args.clone());
+        let read = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            let found = core.judge.whose(&rows, person, via)?;
+            room::only_takes_away(&core, &rows, decl, &found, &said)
+        });
+        read.await.unwrap_or(false)
     }
 
     /// Makes one call by name, from any plane. A name the catalog does not
@@ -1650,6 +1713,13 @@ impl<O: Operation> Admitted<O> {
         &self.admission
     }
 
+    /// The transaction it is in asks its person first, and does nothing else.
+    pub(crate) fn asks(&self) {
+        if let Some(taking) = &self.admission.basis.taking {
+            taking.asks();
+        }
+    }
+
     /// Who to write down as having acted.
     pub fn actor(&self) -> Actor {
         self.admission.actor
@@ -1675,9 +1745,10 @@ impl<O: Operation> Admitted<O> {
         });
     }
 
-    /// Whether its person let this very call go out with `credential`.
-    pub(crate) fn goes_with(&self, credential: EntryId) -> bool {
-        self.allowed.get() == Some(&Some(credential))
+    /// Whether its person let this very call go out with `credential`, or
+    /// with none.
+    pub(crate) fn goes_with(&self, credential: Option<EntryId>) -> bool {
+        self.allowed.get() == Some(&credential)
     }
 
     /// The standing the call was made by (`Caller::standing`): a chat's own,
@@ -1935,8 +2006,38 @@ pub struct Ends {
 }
 
 impl Ends {
+    pub(crate) fn of(going: &Arc<Going>, clock: &Store) -> Self {
+        Self {
+            revoked: going.revoked.clone(),
+            at: Some(going.expires_at()),
+            going: Some((going.clone(), clock.clone())),
+        }
+    }
+
+    /// The same, or once `revoked` is cancelled.
+    #[must_use]
+    pub fn or(mut self, revoked: &Token) -> Self {
+        self.revoked = self.revoked.or(revoked);
+        self
+    }
+
+    /// Of a right that no time ends.
+    pub fn by(revoked: Token) -> Self {
+        Self {
+            revoked,
+            ..Self::default()
+        }
+    }
+
+    /// When it ends by itself, as it stands now: a session that a device
+    /// unlocked goes on for as long as the device does.
+    pub fn expires_at(&self) -> Option<WallTime> {
+        let going = self.going.as_ref();
+        going.map(|(it, _)| it.expires_at()).or(self.at)
+    }
+
     /// Whether either has come.
-    pub(crate) fn have_come(&self) -> bool {
+    pub fn have_come(&self) -> bool {
         let going = self.going.as_ref();
         self.revoked.is_cancelled() || going.is_some_and(|(it, clock)| it.is_over(clock.now()))
     }

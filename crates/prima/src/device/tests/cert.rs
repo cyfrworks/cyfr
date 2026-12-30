@@ -43,10 +43,10 @@ fn a_certificate_is_the_one_its_home_signed() {
         key(named);
     }
 
-    let certificates = vectors.section("certificates").as_object().unwrap();
-    assert_eq!(certificates.len(), 4);
+    let cases = vectors.section("certificates").as_object().unwrap();
+    assert_eq!(cases.len(), 4);
     let mut signed = 0;
-    for (name, case) in certificates {
+    for (name, case) in cases {
         let json = value(&case["certificate"]);
         let read = Certificate::read(&json).unwrap();
         assert_eq!(read.to_json(), json, "{name}");

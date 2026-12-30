@@ -41,7 +41,7 @@ use crate::Opus;
 use crate::core::session::Over;
 use crate::loci::{At, rows};
 use crate::locus::backends::answer::{Attested, Opened, Written};
-use crate::locus::backends::client::{Asked as Answer, Backends, Controller, Undone};
+use crate::locus::backends::client::{Asked as Answer, Backends, Undone};
 use crate::locus::backends::message::{Open, Size};
 use crate::locus::backends::{Code, MAX_STATUS_OWNERS, OwnerVersion};
 use crate::locus::random;
@@ -63,8 +63,9 @@ enum Last {
 #[derive(Default)]
 pub(super) struct Resumes {
     all: Mutex<BTreeMap<RunId, Last>>,
-    /// The starts of a service that was asked something and not heard since.
-    unheard: Mutex<BTreeSet<String>>,
+    /// The starts of a service that was asked something and not heard since, and
+    /// how often each was not.
+    unheard: Mutex<BTreeMap<String, u64>>,
     /// The athanors whose programs run in a machine at a start of a service: all of
     /// them do, for as long as that start lasts.
     in_one: Mutex<BTreeSet<(String, AthanorId)>>,
@@ -366,33 +367,36 @@ impl Opus {
     /// The service at its start `boot` was not heard, and runs `owners`. What it
     /// has of them may be another by when it is.
     pub(super) fn lost_sight(&self, boot: &str, owners: &[Arc<Owner>]) {
-        lock(&self.held.resumes.unheard).insert(boot.to_owned());
+        *lock(&self.held.resumes.unheard)
+            .entry(boot.to_owned())
+            .or_default() += 1;
         for live in owners.iter().flat_map(|owner| self.held.of_owner(owner)) {
             self.held.resumes.doubts(live.id);
         }
     }
 
-    /// The service at its start `by` names is heard. Where it was not for a while
-    /// it is asked what each machine of `owners` is, until it says, and a session
-    /// is over whose machine is another. That spares none of the others being
-    /// found again before it is given anything: a machine that runs now may sleep
-    /// before then, and nothing is said of whose process is in it. Of one that
-    /// sleeps nothing is said.
-    pub(super) async fn sees_again(
-        &self,
-        backends: &Backends,
-        by: &Controller,
-        owners: &[Arc<Owner>],
-    ) {
-        if !lock(&self.held.resumes.unheard).contains(&by.boot) {
+    /// The service at its start `boot`, which runs `owners`, is heard. Where it was
+    /// not for a while it is asked what each machine of theirs is, until it says,
+    /// and a session is over whose machine is another. That spares none of the
+    /// others being found again before it is given anything: a machine that runs
+    /// now may sleep before then, and nothing is said of whose process is in it. Of
+    /// one that sleeps nothing is said. Where the service is out of sight once more
+    /// before it has said all, it is asked again.
+    pub(super) async fn sees_again(&self, boot: String, owners: Vec<Arc<Owner>>) {
+        let unheard = |boot: &str| lock(&self.held.resumes.unheard).get(boot).copied();
+        let (Some(times), Some(locus)) = (unheard(&boot), self.locus_of(&owners)) else {
             return;
-        }
+        };
+        let Ok(backends) = locus.backends() else {
+            return;
+        };
+        let by = self.controller(&boot);
         for owners in owners.chunks(MAX_STATUS_OWNERS) {
             let Ok(nonce) = nonce() else {
                 return;
             };
             let named = owners.iter().map(|it| OwnerVersion::from(&it.of).owner);
-            let reports = backends.status(by, named.collect(), nonce.clone()).await;
+            let reports = backends.status(&by, named.collect(), nonce.clone()).await;
             let Ok(reports) = reports else {
                 return;
             };
@@ -407,7 +411,7 @@ impl Opus {
                 self.sees(owner, &said, &nonce).await;
             }
         }
-        lock(&self.held.resumes.unheard).remove(&by.boot);
+        lock(&self.held.resumes.unheard).retain(|of, now| *of != boot || *now != times);
     }
 
     /// What `said` says of the machine of `owner`'s sessions.
