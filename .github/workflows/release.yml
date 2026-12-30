@@ -12,7 +12,8 @@
 #   images     the home's and the Locus image (cyfr, cyfr-locus), and then the
 #   hosting    hosting machine's on the home's (cyfr-enterprise), each built
 #              once for each architecture on that architecture's own runner,
-#              scanned, started, and pushed by its digest alone
+#              pushed by its digest alone, and scanned and started as it was
+#              pushed
 #   suites     what a merge to main is held to (suites.yml, in full.yml's
 #              words), on those very images, by those digests; and beside
 #              them the checks that have workflows of their own
@@ -151,11 +152,12 @@ jobs:
   # serves its runtime, its builds and its programs: every deploy pulls both,
   # and a folder `cyfr up` lays down carries no sources to build them from.
   #
-  # One build per image and platform, and no other in the run. It loads the
-  # image for the scan and the boot and pushes the same result by digest
-  # alone: no tag names it, so a digest whose scan or boot fails, or whose
-  # run's checks go red, stays where no version or `latest` reaches it, and a
-  # concurrent run cannot move what this run proves and merges.
+  # One build per image and platform, and no other in the run. It is pushed by
+  # its digest alone: no tag names it, so a digest whose scan or boot fails, or
+  # whose run's checks go red, stays where no version or `latest` reaches it,
+  # and a concurrent run cannot move what this run proves and merges. The scan
+  # and the boot are of what that digest then pulls, its entrypoint, its user
+  # and all else that is no file of it included.
   images:
     needs: [version]
     if: github.repository == 'cyfrworks/cyfr'
@@ -187,13 +189,6 @@ jobs:
       # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
-
-      # The loaded image carries its attestation, which the runner's classic
-      # image store cannot hold. The switch restarts the daemon, so it comes
-      # before buildx creates its builder.
-      - &image-store
-        name: Use the containerd image store
-        run: sudo scripts/ci/containerd-image-store.sh
 
       - &image-buildkit
         name: The BuildKit that builds it
@@ -237,17 +232,22 @@ jobs:
           file: ${{ matrix.file }}
           platforms: linux/${{ matrix.arch }}
           build-args: ${{ matrix.image == 'cyfr-locus' && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}
-          # The action drops its max-mode default when an output loads the
-          # image; the published attestation keeps the build's config,
-          # builder id and sources.
+          # The published attestation has the build's config, its builder's id
+          # and its sources.
           provenance: mode=max
-          outputs: |
-            type=docker,name=cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-            type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+
+      - &image-set-out
+        name: Set the image out as it was pushed
+        env:
+          PUSHED: ${{ env.REGISTRY }}/${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
+        run: scripts/ci/candidate-image.sh "$PUSHED" "$DIGEST" "$SET_OUT"
 
       # A fixable HIGH or CRITICAL finding fails the release. What
-      # .trivyignore.yaml lists it says why of. The scan reads the loaded
-      # image alone: a name missing from the daemon fails instead of being
+      # .trivyignore.yaml lists it says why of. The scan reads what was set
+      # out alone: a name missing from the daemon fails instead of being
       # fetched from a registry. The scanner is one of those programs that no
       # other job's cache may give, since this one may write to the registry.
       - &image-scan
@@ -258,25 +258,12 @@ jobs:
         with:
           version: v0.77.0
           cache: false
-          image-ref: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
+          image-ref: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
-
-      - &image-pushed
-        name: The scanned image is the pushed one
-        env:
-          SCANNED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-          PUSHED: ${{ env.REGISTRY }}/${{ matrix.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"
-          mkdir -p digest
-          echo "$DIGEST" > "digest/$ARCH"
-          echo "- $ARCH: \`$PUSHED@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
 
       # On the platform's own runner, so the arm64 image is started on
       # arm64: a digest whose image does not start and answer is never
@@ -285,14 +272,25 @@ jobs:
         name: The image boots
         env:
           IMAGE: ${{ matrix.image }}
-          LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-        run: scripts/ci/image-boots.sh "$IMAGE" "$LOADED"
+          SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
+        run: scripts/ci/image-boots.sh "$IMAGE" "$SET_OUT"
 
       - name: A person's own node runs in Locus, and never a cyfr-stub of theirs
         if: matrix.image == 'cyfr-locus'
         env:
-          LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-        run: python3 tests/locus-backends-image/kept_home.py --namesakes "$LOADED"
+          SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
+        run: python3 tests/locus-backends-image/kept_home.py --namesakes "$SET_OUT"
+
+      - &image-proved
+        name: Record the digest
+        env:
+          PUSHED: ${{ env.REGISTRY }}/${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p digest
+          echo "$DIGEST" > "digest/$ARCH"
+          echo "- $ARCH: \`$PUSHED@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Kept for as long as GitHub lets a run's failed jobs be run again, as is
       # each artifact of this run that a later job reads.
@@ -309,8 +307,8 @@ jobs:
   # place: the home's image of the same architecture, by the digest this run
   # pushed, given the program that runs many homes (enterprise/, Fair Source)
   # and both licences. That folder is its build context `hosting`, which no
-  # build of the home's image is given. In all else it is built, scanned,
-  # started and pushed as the two before it are.
+  # build of the home's image is given. In all else it is built, pushed,
+  # scanned and started as the two before it are.
   hosting:
     needs: [version, images]
     if: github.repository == 'cyfrworks/cyfr'
@@ -331,7 +329,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - *image-checkout
-      - *image-store
       - *image-buildkit
       - *image-buildx
       - *image-login
@@ -364,13 +361,12 @@ jobs:
             CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}
             VERSION=${{ needs.version.outputs.version }}
           provenance: mode=max
-          outputs: |
-            type=docker,name=cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-            type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
+      - *image-set-out
       - *image-scan
-      - *image-pushed
       - *image-boots
+      - *image-proved
       - *image-digest
 
   # Each image's multi-arch manifest, made from this run's proved digests

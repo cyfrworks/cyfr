@@ -8,11 +8,10 @@
 # Usage: sudo scripts/ci/containerd-image-store.sh
 #        scripts/ci/containerd-image-store.sh --check
 #
-# A release build loads the image it pushes through a type=docker output,
-# and the image carries the build's provenance attestation, which makes it
-# an index. Docker's classic image store cannot hold an index: buildx
-# refuses the build with "docker exporter does not currently support
-# exporting manifest lists". GitHub's runners start on the classic store.
+# That store alone names a local image by its digest, and holds one with its
+# attestation, which makes it an index. A proof that makes a release of local
+# images needs both (tests/lib/candidate-release.sh, scripts/release/rehearse.sh).
+# GitHub's runners may start on Docker's classic store.
 #
 # The script sets features.containerd-snapshotter in
 # /etc/docker/daemon.json, keeping every other setting there, and restarts

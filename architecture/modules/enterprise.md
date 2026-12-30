@@ -557,7 +557,7 @@ Verification for `enterprise/` splits into fast pure-rule checks, full race-chec
 | Benchmark | 20-home private RSS and wake latency benchmarks | `enterprise/bench/` | Reported, then enforced as a ceiling |
 | License boundary | Confirms no Apache-licensed component depends on `enterprise/` | `tests/license_boundary_test.py` | — |
 | Real programs | A home of the real `cyfrd` and `cyfr-teller`: opened, killed, moved, taken over, and refused with files that were put back | `enterprise/test/boot.sh PROGRAMS`, CI job `real-programs` | Under 2 min |
-| Parity proof | Create home, open setup link, sign in, close, wake on request, and remove | `tests/release-boot/enterprise.sh`, CI job `release-enterprise` | — |
+| Parity proof | Create home, open setup link, sign in, close, wake on request, and remove | `tests/release-boot/enterprise.sh`, on the hosting machine's image; CI job `hosting` | — |
 
 CI lane: `kernel-fortress.yml` ([VERIFICATION.md](../VERIFICATION.md)).
 

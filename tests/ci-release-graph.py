@@ -22,8 +22,8 @@
 # what is held: an image is built once for each architecture on that
 # architecture's own runner, from no cache, with max-mode provenance, and
 # neither the scanner nor what compiles the CLI is of a cache either; the
-# scan reads the loaded image and fails on a finding; the scanned image is
-# the pushed one; the image starts; only then is its digest handed on. The
+# image is pushed by its digest, and what that digest pulls is scanned, which
+# fails on a finding, and started; only then is the digest handed on. The
 # hosting machine's image is built on the home's of its architecture by the
 # digest this run pushed. The merge takes its image's two digests by exact
 # name and attests what it printed; the CLI release packs the scaffold and
@@ -264,22 +264,18 @@ IMAGES = {"cyfr": "Dockerfile", "cyfr-locus": "Dockerfile.locus"}
 ENTERPRISE = "cyfr-enterprise"
 MACHINES = [{"arch": "amd64", "runner": "ubuntu-latest"}, {"arch": "arm64", "runner": "ubuntu-24.04-arm"}]
 ARCHES = [row["arch"] for row in MACHINES]
-# The switch to the containerd image store, which alone can hold an image
-# with its attestation. It restarts the daemon, so it precedes buildx's
-# builder and every build.
-STORE_SWITCH = "sudo scripts/ci/containerd-image-store.sh"
 # The upgrade layer's cache key: the archive's (scripts/apt-key.sh), read on
 # every run that builds the Locus image, which alone holds Debian's packages.
 IS_LOCUS = "matrix.image == 'cyfr-locus'"
 APT_KEY_RUN = 'apt_key=$(scripts/apt-key.sh)\necho "key=$apt_key" >> "$GITHUB_OUTPUT"\n'
-LOADED = "cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}"
 PUSHED = "${{ env.REGISTRY }}/${{ matrix.image }}"
-# The image loaded for the scan and the boot, and the same result pushed by
-# digest alone: no tag, cache or second destination beside them.
-BUILD_OUTPUTS = f"type=docker,name={LOADED}\ntype=image,name={PUSHED},push-by-digest=true,name-canonical=true,push=true\n"
+# Pushed by digest alone: no tag, cache or second destination beside it.
+BUILD_OUTPUTS = f"type=image,name={PUSHED},push-by-digest=true,name-canonical=true,push=true"
+# What the scan and the start are of: the image that digest pulls, by the name
+# it has here alone.
+PULLED = "cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}"
 
 CHECKOUT = {"uses": "actions/checkout"}
-STORE = {"run": STORE_SWITCH}
 # BuildKit itself, by the digest .github/buildkit/Dockerfile names.
 BUILDKIT_RUN = 'buildkit=$(scripts/ci/buildkit.sh)\necho "image=$buildkit" >> "$GITHUB_OUTPUT"\n'
 BUILDKIT = {"id": "buildkit", "run": BUILDKIT_RUN}
@@ -287,16 +283,15 @@ BUILDX = {"uses": "docker/setup-buildx-action", "with": {"driver-opts": "image=$
 LOGIN = {"uses": "docker/login-action", "with": {
     "registry": "ghcr.io", "username": "${{ github.actor }}", "password": "${{ secrets.GITHUB_TOKEN }}"}}
 SCAN = {"uses": "aquasecurity/trivy-action", "env": {"TRIVY_IMAGE_SRC": "docker"}, "with": {
-    "version": "v0.77.0", "cache": False, "image-ref": LOADED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
+    "version": "v0.77.0", "cache": False, "image-ref": PULLED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
     "ignore-unfixed": True, "trivyignores": ".trivyignore.yaml"}}
-IS_PUSHED = {
-    "env": {"SCANNED": LOADED, "PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
-    "run": 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\nmkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\n'
-           'echo "- $ARCH: \\`$PUSHED@$DIGEST\\`" >> "$GITHUB_STEP_SUMMARY"\n'}
-BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "LOADED": LOADED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$LOADED"'}
-
-NAMESAKES = {"if": IS_LOCUS, "env": {"LOADED": LOADED},
-             "run": 'python3 tests/locus-backends-image/kept_home.py --namesakes "$LOADED"'}
+PULL = {"env": {"PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "SET_OUT": PULLED},
+        "run": 'scripts/ci/candidate-image.sh "$PUSHED" "$DIGEST" "$SET_OUT"'}
+BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "SET_OUT": PULLED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$SET_OUT"'}
+NAMESAKES = {"if": IS_LOCUS, "env": {"SET_OUT": PULLED},
+             "run": 'python3 tests/locus-backends-image/kept_home.py --namesakes "$SET_OUT"'}
+RECORD = {"env": {"PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
+          "run": 'mkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\necho "- $ARCH: \\`$PUSHED@$DIGEST\\`" >> "$GITHUB_STEP_SUMMARY"\n'}
 
 
 # What a later job reads is there for as long as GitHub lets a run's failed
@@ -381,22 +376,22 @@ JOBS = {
         {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN},
     ], outputs={"version": "${{ steps.version.outputs.version }}"}),
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, STORE, BUILDKIT, BUILDX, LOGIN,
+        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, BUILDKIT, BUILDX, LOGIN,
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
-        SCAN, IS_PUSHED, BOOTS, NAMESAKES, HAND_ON,
+        PULL, SCAN, BOOTS, NAMESAKES, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, STORE, BUILDKIT, BUILDX, LOGIN,
+        CHECKOUT, BUILDKIT, BUILDX, LOGIN,
         artifact_down("digest-cyfr-${{ matrix.arch }}", "home"),
         {"id": "home", "env": {"ARCH": "${{ matrix.arch }}"},
          "run": 'digest=$(cat "home/$ARCH")\necho "digest=$digest" >> "$GITHUB_OUTPUT"\n'},
         build(file="scripts/release/enterprise.Dockerfile", **{
             "build-contexts": "hosting=enterprise",
             "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ needs.version.outputs.version }}\n"}),
-        SCAN, IS_PUSHED, BOOTS, HAND_ON,
+        PULL, SCAN, BOOTS, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {"image": [ENTERPRISE], "arch": ARCHES, "include": MACHINES}}),
     "merge": on_a_runner(["images", "hosting", *CHECKS], {
         "contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, [
@@ -515,24 +510,28 @@ CANDIDATE_ALONE, NO_CANDIDATE = "inputs.candidate", "${{ !inputs.candidate }}"
 SET_OUT = {f"{image}:ci": {"if": CANDIDATE_ALONE, "uses": CANDIDATE, "with": {"image": image, "tag": f"{image}:ci"}}
            for image in (*IMAGES, ENTERPRISE)}
 # What is in a release's place where there is none, right before that step: the
-# home's image as the job home-image built it, and Locus's built here. The
-# hosting machine's is made by its own proof (HOSTING_PROOF), where it is
-# given none.
+# home's image as the job home-image built it, Locus's built here, and the
+# hosting machine's made here on the home's.
 IN_ITS_PLACE = {
     "cyfr:ci": {"if": NO_CANDIDATE, "uses": "./.github/actions/built-image", "with": {"image": "cyfr", "tag": "cyfr:ci"}},
-    "cyfr-locus:ci": {"if": NO_CANDIDATE, "uses": IMAGE_BUILD, "with": {"image": "locus", "write": "false"}}}
+    "cyfr-locus:ci": {"if": NO_CANDIDATE, "uses": IMAGE_BUILD, "with": {"image": "locus", "write": "false"}},
+    "cyfr-enterprise:ci": {"if": NO_CANDIDATE, "run": "scripts/release/hosting-image.sh cyfr:ci cyfr-enterprise:ci"}}
 BUILDS_THE_HOME = {"if": NO_CANDIDATE, "uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}
-HOSTING_PROOF = "tests/release-boot/enterprise-image.sh ${{ inputs.candidate && 'cyfr-enterprise:ci cyfr:ci' || '' }}"
 TAKES_THE_RUNNER = {"if": CANDIDATE_ALONE, "run": "scripts/runner.sh take cyfr-locus:ci"}
 # Which images each job of suites.yml runs in a release. One that is not here
 # runs none: it is of sources, or of what no image holds.
 HOME, LOCUS, HOSTS = "cyfr:ci", "cyfr-locus:ci", "cyfr-enterprise:ci"
 RUNS = {
     **dict.fromkeys(["stack", "custody", "link", "compose-core-a", "compose-core-b", "slice", "teller", "shared-thread",
-                     "chat", "card", "consent", "real-programs", "homes"], {HOME}),
+                     "chat", "card", "consent", "real-programs"], {HOME}),
     **dict.fromkeys(["locus-bins", "locus", "builder", "backends-core", "backends-drivers", "backends-machine"], {LOCUS}),
     **dict.fromkeys(["locus-home", "compose-locus", "backends-e2e", "update"], {HOME, LOCUS}),
-    "hosting": {HOME, HOSTS}}
+    "hosting": {HOME, HOSTS}, "homes": {HOSTS}}
+# The proofs of the hosting daemon, and where each runs. One that is not given a
+# hosting machine's image makes a daemon of its own (tests/multi-home-smoke/hosted.sh).
+HOSTING_PROOFS = {
+    "tests/release-boot/enterprise.sh": "hosting", "tests/release-boot/enterprise-image.sh": "hosting",
+    "tests/multi-home-smoke/run.sh": "homes"}
 RUNS_NONE = {
     "workspace", "workspace-tests", "parts", "prism-native", "enterprise", "keeper", "home-image", "runner", "runner-release",
     "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
@@ -568,13 +567,17 @@ def check_candidate(suites, action):
         steps = [{key: value for key, value in step.items() if key != "name"} for step in job.get("steps", [])]
         for i, step in enumerate(steps):
             # What is left out in a release is what stands in its images' place.
-            if step.get("uses") in (IMAGE_BUILD, IN_ITS_PLACE[HOME]["uses"], CANDIDATE) or step.get("if") == NO_CANDIDATE:
+            if (step.get("uses") in (IMAGE_BUILD, IN_ITS_PLACE[HOME]["uses"], CANDIDATE) or step.get("if") == NO_CANDIDATE
+                    or "hosting-image.sh" in str(step.get("run"))):
                 if name in RUNS_NONE:
                     if name.startswith("update-old-") or step == BUILDS_THE_HOME or name == "home-image" and step.get("if") == NO_CANDIDATE:
                         continue
                     return f"suites.yml's {name} sets out an image, and RUNS has none for it: {step}"
                 tag = next((tag for tag, there in IN_ITS_PLACE.items() if step == there), None)
                 if tag is not None and steps[i + 1 : i + 2] == [SET_OUT[tag]] or step in SET_OUT.values():
+                    continue
+                # The home's is there for the hosting machine's to be made on.
+                if tag == HOME and HOME not in RUNS[name] and steps[i + 1 : i + 2] == [IN_ITS_PLACE[HOSTS]]:
                     continue
                 if name == "update" and str((step.get("with") or {}).get("tag", "")).split(":")[-1].startswith("old-"):
                     continue
@@ -597,9 +600,10 @@ def check_candidate(suites, action):
                 return f"suites.yml's {name} tests what it names no image for: {step['name']}"
     if TAKES_THE_RUNNER not in [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["locus-bins"]["steps"]]:
         return "suites.yml's locus-bins builds the runner that a release's proofs run, and does not take the release's"
-    proofs = [step["run"] for job in suites["jobs"].values() for step in job.get("steps", []) if "enterprise-image.sh" in str(step.get("run"))]
-    if proofs != [HOSTING_PROOF]:
-        return f"suites.yml proves the hosting machine's image by {proofs}, not {HOSTING_PROOF!r}"
+    proofs = [(proof, name, (step.get("env") or {}).get("HOSTED_IMAGE")) for proof in HOSTING_PROOFS
+              for name, job in suites["jobs"].items() for step in job.get("steps", []) if proof in str(step.get("run"))]
+    if proofs != [(proof, name, HOSTS) for proof, name in HOSTING_PROOFS.items()]:
+        return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
     steps = action["runs"]["steps"]
     for step, want in zip(steps, CANDIDATE_STEPS):
         reason = step_differs(step, want)
@@ -695,10 +699,6 @@ def steps_using(job, action):
     return [s for s in job.get("steps", []) if str(s.get("uses", "")).split("@")[0] == action]
 
 
-def step_index(job, predicate):
-    return next((i for i, s in enumerate(job.get("steps", [])) if predicate(s)), None)
-
-
 # --- the images CI builds, and what is Debian's in them ---
 
 # The upgrade layer's RUN, continued lines and all, runs the key's guard on
@@ -731,7 +731,8 @@ def check_apt_layers(dockerfiles):
     return None
 
 
-# Every image build in CI but release.yml's (JOBS holds those) is made
+# Every image build in CI but release.yml's (JOBS holds those) and the hosting
+# machine's (IN_ITS_PLACE), which is made on an image that Docker has, is made
 # through the one action, .github/actions/image-build, whose Locus build
 # reads APT_REFRESH from the archive's key as release.yml's does: no step
 # of another workflow or composite action uses build-push-action or
@@ -821,9 +822,8 @@ def dockerfiles():
     return {path: read_text(path) for path in [OF_DEBIAN, *NOT_OF_DEBIAN]}
 
 
-# suites.yml's `tooling` job runs the publication test once and as a check,
-# after the switch: the test builds as release.yml does. full.yml, and so a
-# release, runs it by that word (check_suites).
+# suites.yml's `tooling` job runs the publication test once and as a check.
+# full.yml, and so a release, runs it by that word (check_suites).
 PUBLISH_TEST = "bash tests/ci-publish-test.sh"
 TOOLING = "contains(format(' {0} ', inputs.suites), ' tooling ')"
 
@@ -841,24 +841,6 @@ def check_publish_test(suites, full):
         return "suites.yml's tooling job does not run the publication test once"
     if "if" in tests[0] or "continue-on-error" in tests[0]:
         return "suites.yml's publication test is conditional or allowed to fail"
-    return check_store_switch(job, lambda s: str(s.get("run", "")).strip() == PUBLISH_TEST, "the publication test")
-
-
-def check_store_switch(job, before, what):
-    steps = job.get("steps", [])
-    at = [i for i, s in enumerate(steps) if "containerd-image-store.sh" in str(s.get("run", ""))]
-    if len(at) != 1:
-        return f"not one step switches to the containerd image store before {what}"
-    step = steps[at[0]]
-    if str(step.get("run", "")).strip() != STORE_SWITCH:
-        return f"the store switch runs {step.get('run')!r}, not {STORE_SWITCH!r}"
-    if "if" in step:
-        return f"the store switch runs only if {step['if']}"
-    if "continue-on-error" in step:
-        return "the store switch has continue-on-error"
-    first = step_index(job, before)
-    if first is None or at[0] > first:
-        return f"the store switch does not come before {what}"
     return None
 
 
@@ -2498,12 +2480,6 @@ def merged_by_pattern(wf):
     wf["jobs"]["release"]["steps"].insert(at, download)
 
 
-def loaded_under_the_registry(wf):
-    build_ = job_step(wf, "images", "build-push-action")["with"]
-    build_["outputs"] = build_["outputs"].replace("name=cyfr-scan/", "name=ghcr.io/cyfrworks/")
-    job_step(wf, "images", "trivy-action")["with"]["image-ref"] = "ghcr.io/cyfrworks/${{ matrix.image }}:${{ matrix.arch }}"
-
-
 def row(wf, image):
     return next(r for r in wf["jobs"]["images"]["strategy"]["matrix"]["include"] if r.get("image") == image)
 
@@ -2542,23 +2518,22 @@ def image_job_mutants(job):
         ("a scan of its critical findings alone", give(job, "trivy-action", severity="CRITICAL")),
         ("a scan allowed to fail", put_on(job, "trivy-action", **MAY_FAIL)),
         ("a scan run only if", put_on(job, "trivy-action", if_="matrix.arch == 'amd64'")),
-        ("no scanned-is-pushed step", remove_step(job, "scanned-is-pushed")),
-        ("|| : after the scanned-is-pushed check", replace_in_step(job, "scanned-is-pushed", '"$DIGEST"\n', '"$DIGEST" || :\n')),
-        ("no boot of the loaded image", remove_step(job, "image-boots.sh")),
+        ("the image loaded beside its push", give(job, BUILD, outputs=f"type=docker,name={PULLED}\n{BUILD_OUTPUTS}\n")),
+        ("the image set out by a tag", put_on(job, "candidate-image.sh", run='docker pull "$PUSHED:latest" && docker tag "$PUSHED:latest" "$SET_OUT"')),
+        ("no image set out", remove_step(job, "candidate-image.sh")),
+        ("the image set out once it is scanned", move_step(job, "candidate-image.sh", "image-boots.sh")),
+        ("|| : after the image's pull", put_on(job, "candidate-image.sh", run=PULL["run"] + " || :")),
+        ("the pull of another digest than the build's", change_step(job, "candidate-image.sh", lambda s: s["env"].update(DIGEST="${{ steps.home.outputs.digest }}"))),
+        ("another digest handed on than what was scanned and started",
+         change_step(job, "digest/$ARCH", lambda s: s["env"].update(DIGEST="${{ steps.other.outputs.digest }}"))),
+        ("no boot of the pushed image", remove_step(job, "image-boots.sh")),
         ("the boot on amd64 alone", put_on(job, "image-boots.sh", if_="matrix.arch == 'amd64'")),
         ("the boot after the digest's upload", move_step(job, "image-boots.sh", None)),
-        ("the boot of an image the build did not load", put_on(job, "image-boots.sh", env={"IMAGE": "${{ matrix.image }}", "LOADED": PUSHED})),
+        ("the boot of an image that was not pulled", put_on(job, "image-boots.sh", env={"IMAGE": "${{ matrix.image }}", "SET_OUT": "cyfr:ci"})),
         ("a boot step that runs nothing", put_on(job, "image-boots.sh", run="true")),
         ("a digest upload that may be empty", give(job, "upload-artifact", if_no_files_found="warn")),
         ("BuildKit by a tag that moves", withhold(job, "setup-buildx-action", "driver-opts")),
         ("another BuildKit than the file names", replace_in_step(job, "buildkit.sh", "$(scripts/ci/buildkit.sh)", "moby/buildkit:latest")),
-        ("no switch to the containerd image store", remove_step(job, STORE_SWITCH)),
-        ("the store switch after buildx's setup", move_step(job, STORE_SWITCH, "login-action")),
-        ("the store switch after the build", move_step(job, STORE_SWITCH, "trivy-action")),
-        ("the store switch with an if:", put_on(job, STORE_SWITCH, if_="runner.arch == 'X64'")),
-        ("continue-on-error on the store switch", put_on(job, STORE_SWITCH, **MAY_FAIL)),
-        ("|| true after the store switch", put_on(job, STORE_SWITCH, run=STORE_SWITCH + " || true\n")),
-        ("a store switch that only checks", put_on(job, STORE_SWITCH, run=STORE_SWITCH + " --check\n")),
     ]]
 
 
@@ -2637,7 +2612,6 @@ MUTANTS = [
     ("the home's image from another file", lambda wf: row(wf, "cyfr").update(file="scripts/release/enterprise.Dockerfile")),
     ("no AppArmor profile loaded for the Locus image", remove_step("images", "apparmor-profile.sh")),
     ("the home's image given the hosting program", give("images", BUILD, build_contexts="hosting=enterprise")),
-    ("the loaded image named under the registry", loaded_under_the_registry),
     ("no APT_REFRESH build argument", withhold("images", BUILD, "build-args")),
     ("an APT_REFRESH that is not the archive's key", replace_in_step("images", KEY, "$(scripts/apt-key.sh)", "2026-10-15")),
     ("an APT_REFRESH read for the home's image alone", put_on("images", KEY, if_="matrix.image == 'cyfr'")),
@@ -2647,6 +2621,7 @@ MUTANTS = [
     ("the APT_REFRESH key overwritten after it", replace_in_step("images", KEY, '"$GITHUB_OUTPUT"', '"$GITHUB_OUTPUT"\necho "key=2026-01-01" >> "$GITHUB_OUTPUT"')),
     ("whose programs run in Locus unproved", remove_step("images", "kept_home.py")),
     ("whose programs run in Locus proved on arm64 alone", put_on("images", "kept_home.py", if_=IS_LOCUS + " && matrix.arch == 'arm64'")),
+    ("whose programs run in Locus proved on an image that was not pulled", put_on("images", "kept_home.py", env={"SET_OUT": "cyfr-locus:ci"})),
     # The hosting machine's image.
     ("the hosting machine's image beside the home's", needs_dropped("hosting", "images")),
     ("the hosting machine's image on the home's of another release",
@@ -2844,9 +2819,14 @@ CANDIDATE_MUTANTS = [
     ("a runner of its own", drop("locus-bins", lambda s: "runner.sh take" in str(s.get("run")))),
     ("a job more that nobody says the images of", lambda suites, action: suites["jobs"].update(more={"steps": []})),
     ("a job of sources that builds an image", add("codex", {"uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}, 0)),
-    ("the hosting machine's image made again for a release", swap("hosting", lambda s: "enterprise-image.sh" in str(s.get("run")), {
-        "name": "Test", "run": "tests/release-boot/enterprise-image.sh", "env": {"RELEASE_BOOT_IMAGE": HOME, "RELEASE_BOOT_HOSTING_IMAGE": HOSTS}})),
-    ("the release's hosting image not set out", on_suite("hosting", lambda j: j["steps"].remove(step_of(j, lambda s: HOSTS in str(s.get("with")))))),
+    *[(f"{proof} on a daemon of its own", swap(name, lambda s, proof=proof: proof in str(s.get("run")), {
+        "name": "Test", "run": proof, "env": {"RELEASE_BOOT_IMAGE": HOME}})) for proof, name in HOSTING_PROOFS.items()],
+    ("the home's image pulled where the hosting machine's has it", add("homes", SET_OUT[HOME], 1)),
+    ("the home's image as this run built it, for no other to be made on", drop("homes", lambda s: s.get("run") == IN_ITS_PLACE[HOSTS]["run"])),
+    ("the homes' browsers on no proof", drop("homes", lambda s: "multi-home-smoke" in str(s.get("run")))),
+    ("the hosting machine's image made again for a release", add("homes", {"run": IN_ITS_PLACE[HOSTS]["run"]}, -1)),
+    ("the hosting machine's image made for a release, in its place", swap("hosting", lambda s: "hosting-image.sh" in str(s.get("run")), {"run": IN_ITS_PLACE[HOSTS]["run"]})),
+    *[(f"the release's hosting image not set out, in {job}", on_suite(job, lambda j: j["steps"].remove(step_of(j, lambda s: HOSTS in str(s.get("with")))))) for job in ("hosting", "homes")],
     ("suites that are a release's unless they are not", lambda suites, action: suites["on" if "on" in suites else True]["workflow_call"]["inputs"]["candidate"].update(default=True)),
     ("the candidate by a tag of the registry's", on_candidate(lambda steps: steps[1].update(run='docker pull "ghcr.io/cyfrworks/$IMAGE:latest" && docker tag "ghcr.io/cyfrworks/$IMAGE:latest" "$TAG"'))),
     ("the candidate by amd64's digest on both", on_candidate(lambda steps: steps[0]["with"].update(name="digest-${{ inputs.image }}-amd64"))),
@@ -2864,12 +2844,6 @@ ADVISORIES_MUTANTS = [
 
 # Mutants of suites.yml's tooling job, each refused by check_publish_test.
 SUITES_MUTANTS = [
-    ("no switch to the containerd image store", remove_step("tooling", STORE_SWITCH)),
-    ("the store switch after the publication test", move_step("tooling", STORE_SWITCH, None)),
-    ("the store switch with an if:", put_on("tooling", STORE_SWITCH, if_="runner.arch == 'X64'")),
-    ("continue-on-error on the store switch", put_on("tooling", STORE_SWITCH, **MAY_FAIL)),
-    ("|| true after the store switch", put_on("tooling", STORE_SWITCH, run=STORE_SWITCH + " || true\n")),
-    ("a store switch that only checks", put_on("tooling", STORE_SWITCH, run=STORE_SWITCH + " --check\n")),
     ("no publication test", remove_step("tooling", PUBLISH_TEST)),
     ("continue-on-error on the publication test", put_on("tooling", PUBLISH_TEST, **MAY_FAIL)),
     ("the tooling job by another word", on_job("tooling", lambda j: j.update({"if": TOOLING.replace("tooling", "tools")}))),
