@@ -32,6 +32,7 @@ const PEOPLE: DomainSpec = DomainSpec {
         key: &["athanor_id"],
     }],
     blobs: &[],
+    row_bytes: &[],
     search: &[],
     statements: &[],
     emits: &[],

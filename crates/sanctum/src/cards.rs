@@ -86,6 +86,9 @@ pub enum LineKind {
     Secret {
         need: String,
         field: String,
+        /// The addresses its person had the code send to, which a standing
+        /// answer is for too. None where its manifest leaves them none.
+        addresses: Vec<String>,
         to: Reader,
     },
     /// What a reagent asks leave for itself: an action its manifest
@@ -109,6 +112,9 @@ pub enum LineKind {
         /// standing answer of it stands (`Cards::forgets`).
         entry: Option<EntryRef>,
         registry: Option<Registry>,
+        /// Whether it would have that send where it does not now: no standing
+        /// answer is for that.
+        elsewhere: bool,
     },
     /// What a run or a turn is about to say where others read, which drew
     /// on what some of them could not have read.

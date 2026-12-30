@@ -9,16 +9,16 @@ use std::sync::Arc;
 
 use arca::{BlobRef, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
 use prima::digest::Digest;
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal, Revision, ScopeId, b64};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, Revision, ScopeId, ScopeSet, b64};
 use sanctum::Admitted;
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
 
-use crate::asking::{Acted, about};
+use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Bounds, Files, is_path};
 use crate::ops::source::Content;
 use crate::ops::{SourceWrite, SourceWriteArgs};
-use crate::rows::{CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
+use crate::rows::{CORRUPT, Columns, Count, NOT_FOUND, number, source_scopes, text_or_null};
 use crate::tables::{
     ADD_REVISION, ADD_SOURCE, DROP_REVISIONS, DROP_SOURCE, LAST_REVISION, SET_SOURCE, SOURCE,
 };
@@ -62,12 +62,17 @@ const CONTENT_MISSING: Refusal = Refusal::new(
 pub(crate) struct Tree {
     pub(crate) revision: Revision,
     pub(crate) files: BlobRef,
+    /// What it was written from: every scope that a turn which ever wrote a
+    /// file of it, or forked it, had read. It only grows, for as long as there
+    /// is a source of this name.
+    pub(crate) drew_on: ScopeSet,
 }
 
 struct TreeRow {
     revision: u64,
     digest: Digest,
     bytes: u64,
+    drew_on: ScopeSet,
 }
 
 impl Record for TreeRow {
@@ -76,6 +81,7 @@ impl Record for TreeRow {
             revision: row.count("revision")?,
             digest: row.digest("files_digest")?,
             bytes: row.count("files_bytes")?,
+            drew_on: row.drew_on()?,
         })
     }
 }
@@ -91,6 +97,7 @@ pub(crate) fn find(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Option<Tr
             digest: row.digest,
             size: row.bytes,
         },
+        drew_on: row.drew_on,
     }))
 }
 
@@ -118,16 +125,19 @@ fn revised(rows: &impl ScopedTx) -> Result<Revision, Refusal> {
     Ok(Revision(next))
 }
 
-/// Gives `entry` a source, where it has none.
+/// Gives `entry` a source, where it has none, which was written from what
+/// `drew_on` names.
 pub(crate) fn add(
     rows: &impl ScopedTx,
     entry: &EntryRef,
     (staged, charge): Put,
     from: Option<&EntryRef>,
+    drew_on: &ScopeSet,
 ) -> Result<Revision, Refusal> {
     let (revision, name) = (revised(rows)?, entry.to_string());
     let (holder, blob) = (holder(entry, revision), staged.blob());
     let (digest, from) = (blob.digest.to_string(), from.map(EntryRef::to_string));
+    let sources = source_scopes(drew_on)?;
     rows.run(
         ADD_SOURCE,
         [
@@ -137,22 +147,25 @@ pub(crate) fn add(
             ("files_holder", Value::Text(&holder.0)),
             ("files_bytes", Value::Integer(number(blob.size)?)),
             ("forked_from", text_or_null(from.as_deref())),
+            ("source_scopes", Value::Text(&sources)),
         ],
     )?;
     rows.publish_blob(staged, holder, charge)?;
     Ok(revision)
 }
 
-/// The next revision of `entry`'s source, which was at `before`.
+/// The next revision of `entry`'s source, which was at `before`, written from
+/// what `drew_on` names and nothing else.
 fn set(
     rows: &impl ScopedTx,
     entry: &EntryRef,
     before: Revision,
     (staged, charge): Put,
+    drew_on: &ScopeSet,
 ) -> Result<Revision, Refusal> {
     let (revision, name) = (revised(rows)?, entry.to_string());
     let (next, blob) = (holder(entry, revision), staged.blob());
-    let digest = blob.digest.to_string();
+    let (digest, sources) = (blob.digest.to_string(), source_scopes(drew_on)?);
     rows.release_blob(holder(entry, before))?;
     rows.run(
         SET_SOURCE,
@@ -162,6 +175,7 @@ fn set(
             ("files_digest", Value::Text(&digest)),
             ("files_holder", Value::Text(&next.0)),
             ("files_bytes", Value::Integer(number(blob.size)?)),
+            ("source_scopes", Value::Text(&sources)),
         ],
     )?;
     rows.publish_blob(staged, next, charge)?;
@@ -280,10 +294,15 @@ impl Sources {
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Some(Acted::Asked(card)));
             }
-            let revision = if tree.is_none() {
-                add(&rows, &entry, staged, None)?
-            } else {
-                set(&rows, &entry, at, staged)?
+            // A turn may have read on since it was admitted, and what the
+            // other files say stays where it was from.
+            let mut drew_on = op.read_scopes(tx)?;
+            let revision = match &tree {
+                None => add(&rows, &entry, staged, None, &drew_on)?,
+                Some(tree) => {
+                    drew_on.absorb(&tree.drew_on);
+                    set(&rows, &entry, at, staged, &drew_on)?
+                }
             };
             Ok::<_, Refusal>(Some(Acted::Done(SourceWritten::Written(revision))))
         });
@@ -306,7 +325,11 @@ impl Sources {
         let op = op.clone();
         let read = self.core.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            Ok::<_, Refusal>((rows.scope(), find(&rows, &op.args().entry)?))
+            let tree = find(&rows, &op.args().entry)?;
+            if let Some(tree) = &tree {
+                has_read(&op, &tree.drew_on);
+            }
+            Ok::<_, Refusal>((rows.scope(), tree))
         });
         let (scope, tree) = read.await?;
         let files = match &tree {
@@ -379,6 +402,7 @@ mod tests {
                 digest: Digest::of(b""),
                 size: 0,
             },
+            drew_on: ScopeSet::new(),
         };
         let (written, changed) = (SourceWritten::Written, SourceWritten::Changed);
         assert_eq!(told(Some(&tree), true), written(Revision(7)));

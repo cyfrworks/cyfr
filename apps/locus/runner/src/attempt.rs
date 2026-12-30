@@ -623,6 +623,7 @@ async fn attempt(
         host: host.clone(),
         entry_ref: reference.clone(),
         limits: authority.limits,
+        defaults: crate::imports::defaults(&start.input),
         libraries: usize::try_from(assignment.reagent.libraries).expect("two at most"),
         runner: runner.clone(),
         budget: crate::budget::Budget::new(),

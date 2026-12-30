@@ -26,19 +26,19 @@ use prima::entry::EntryKind;
 use prima::task::BoxFuture;
 use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
-    ScopeId, StandingId,
+    ScopeId, ScopeSet, StandingId,
 };
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
 use sanctum::{Admitted, Execution, Repeat};
 
-use crate::asking::{Acted, about};
+use crate::asking::{Acted, about, has_read};
 use crate::bundle::{Bounds, Files, is_path};
 use crate::component::WIT_BOUNDS;
 use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ops::BuildCompile;
-use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
+use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, source_scopes, text_or_null};
 use crate::scroll;
 use crate::sources::{self, Sources, TREE_BOUNDS, Tree};
 use crate::tables::{
@@ -325,6 +325,9 @@ pub(crate) struct BuildRow {
     toolchain: String,
     libraries: Vec<Embedded>,
     ordered_by: Actor,
+    /// What it builds was written from, the libraries among it, and all that a
+    /// turn which ordered it had read. So was what comes of it, and its log.
+    pub(crate) drew_on: ScopeSet,
 }
 
 /// What `Record` reads, before it is known whose rows it is of.
@@ -360,6 +363,7 @@ impl Record for Unplaced {
             toolchain: row.text("toolchain")?.to_owned(),
             libraries: serde_json::from_str(row.text("libraries")?).map_err(|_| CORRUPT)?,
             ordered_by: serde_json::from_str(row.text("ordered_by")?).map_err(|_| CORRUPT)?,
+            drew_on: row.drew_on()?,
         };
         Ok(Self(row, log))
     }
@@ -672,11 +676,14 @@ impl Builds {
             let (op, core, entry) = (op.clone(), core.clone(), entry.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                let libraries = libraries(&core, &rows, &named)?;
-                Ok::<_, Refusal>((sources::needed(&rows, &entry)?, libraries))
+                let (libraries, mut drew_on) = libraries(&core, &rows, &op, &named)?;
+                let tree = sources::needed(&rows, &entry)?;
+                has_read(&op, &tree.drew_on);
+                drew_on.absorb(&tree.drew_on);
+                Ok::<_, Refusal>((tree, libraries, drew_on))
             }
         });
-        let (tree, libraries) = read.await?;
+        let (tree, libraries, drew_on) = read.await?;
         let files = Sources::files(&self.core, &tree.files).await?;
         let plan = plan(&entry, &files)?;
         if entry.kind != EntryKind::Reagent && !libraries.is_empty() {
@@ -689,6 +696,7 @@ impl Builds {
             plan,
             tree,
             libraries,
+            drew_on,
         };
         let build = RunId::mint(self.core.store().now().0, random()?);
         let order = Order {
@@ -756,6 +764,8 @@ struct Planned {
     plan: Plan,
     tree: Tree,
     libraries: Vec<Embedded>,
+    /// What the source and the libraries were written from.
+    drew_on: ScopeSet,
 }
 
 impl Planned {
@@ -788,26 +798,30 @@ impl Planned {
     }
 }
 
-/// Finds each library in its caller's own rows.
+/// Finds each library in the rows of whoever `op` is of, and all that they
+/// were written from.
 fn libraries(
     core: &Core,
     rows: &impl ScopedRead,
+    op: &Admitted<BuildCompile>,
     named: &[EntryRef],
-) -> Result<Vec<Embedded>, Refusal> {
-    let mut found: Vec<Embedded> = Vec::new();
+) -> Result<(Vec<Embedded>, ScopeSet), Refusal> {
+    let (mut found, mut drew_on): (Vec<Embedded>, _) = (Vec::new(), ScopeSet::new());
     for entry in named {
         let once = !found.iter().any(|it| it.entry == *entry);
         if entry.kind != EntryKind::Reagent || entry.version().is_none() || !once {
             return Err(LIBRARY_INVALID);
         }
         let held = core.held(rows, entry)?;
+        has_read(op, &held.drew_on);
+        drew_on.absorb(&held.drew_on);
         found.push(Embedded {
             entry: entry.clone(),
             digest: held.artifact,
         });
     }
     (found.len() <= MAX_LIBRARIES)
-        .then_some(found)
+        .then_some((found, drew_on))
         .ok_or(LIBRARY_INVALID)
 }
 
@@ -826,6 +840,10 @@ fn queue(
     let as_text = |value: serde_json::Result<String>| value.map_err(|_| CORRUPT);
     let libraries = as_text(serde_json::to_string(&planned.libraries))?;
     let by = as_text(serde_json::to_string(&op.actor()))?;
+    // A turn may have read on since it was admitted.
+    let mut drew_on = op.read_scopes(tx)?;
+    drew_on.absorb(&planned.drew_on);
+    let sources = source_scopes(&drew_on)?;
     rows.run(
         ADD_BUILD,
         [
@@ -846,6 +864,7 @@ fn queue(
             ("ordered_by", Value::Text(&by)),
             ("call_key", text_or_null(op.key().map(|key| key.key()))),
             ("ordered_at", Value::Integer(number(rows.now().0)?)),
+            ("source_scopes", Value::Text(&sources)),
         ],
     )?;
     rows.publish_blob(staged, holder, charge)?;
@@ -1141,7 +1160,7 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
                 };
                 // Refused before anything of it is written.
                 rows::holds(&rows, &version)
-                    .and_then(|_| rows::store(&rows, &version, staged, &provenance))
+                    .and_then(|_| rows::store(&rows, &version, staged, &provenance, &row.drew_on))
                     .map(|()| version.digest)
             }
             (_, Some(Err(why))) => Err(why),

@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use arca::testkit::opening_in;
 use arca::{FileStanding, Lane, LeaseKeeper, Quota};
+use compendium::ops::EntryActivate;
 use compendium::testkit::FakeBuilds;
-use compendium::{Compendium, Shipped};
+use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
 use opus::ports::LocusDial;
 pub use opus::testkit::locus::runtime::Runtime;
@@ -324,7 +325,9 @@ impl Home {
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
-            catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
+            catalog: opus::ops::declare(compendium::ops::declare(sanctum::ops::declare(
+                Catalog::default(),
+            ))),
             custody: teller,
             handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
@@ -441,6 +444,19 @@ impl Home {
         function: &str,
         input: serde_json::Value,
     ) -> Result<RunId, sanctum::GateRejection> {
+        let called = (entry, function, input);
+        let answered = self.answers_start(caller, key, called).await?;
+        let RunStartAnswer::Started { run } = serde_json::from_str(answered.get()).unwrap();
+        Ok(run)
+    }
+
+    /// What `caller` is answered `run.start` by the Gate.
+    pub async fn answers_start(
+        &self,
+        caller: &Caller,
+        key: Option<&str>,
+        (entry, function, input): (&str, &str, serde_json::Value),
+    ) -> Outcome {
         let args = json!({ "entry": entry, "function": function, "input": input });
         let call = RawCall {
             idem: key.map(str::to_owned),
@@ -453,8 +469,7 @@ impl Home {
             |call| Box::pin(async move { RunHandlers::start(&*first, call).await }),
             |call| Box::pin(async move { RunHandlers::start_repeat(&*again, call).await }),
         );
-        let RunStartAnswer::Started { run } = serde_json::from_str(answered.await?.get()).unwrap();
-        Ok(run)
+        answered.await
     }
 
     /// The run as its person sees it.
@@ -547,22 +562,47 @@ impl Home {
 
     /// The same at the version named.
     pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
-        let root = Folder::new();
-        let version = root.join("entries/local/r").join(name).join(number);
-        std::fs::create_dir_all(&version).unwrap();
-        let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
-        let said = declares.as_object().unwrap().clone();
-        manifest.as_object_mut().unwrap().extend(said);
-        std::fs::write(version.join("cyfr-manifest.json"), manifest.to_string()).unwrap();
-        // It is a component that does nothing, and its WIT says so.
-        std::fs::write(version.join("reagent.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
-        std::fs::create_dir_all(version.join("wit")).unwrap();
-        let wit = "package local:empty;\nworld empty {}\n";
-        std::fs::write(version.join("wit/world.wit"), wit).unwrap();
-        let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
-        let shipped = [Shipped::read(&root, &entry).unwrap()];
+        // A component that does nothing, and its WIT says so.
+        let nothing = b"\0asm\x0d\0\x01\0";
+        let shipped = [shipped(name, number, declares, nothing)];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
+    }
+
+    /// `r:local.<name>:1.0.0` is removed, and another is made by its name, from
+    /// what `sources` name.
+    pub async fn makes_anew(
+        &self,
+        name: &str,
+        declares: serde_json::Value,
+        bytes: &[u8],
+        sources: &[ScopeId],
+    ) {
+        let made = shipped(name, "1.0.0", declares, bytes);
+        let sources = sources.iter().copied().collect();
+        let made = compendium::testkit::made_anew(&self.compendium, self.athanor, made, sources);
+        made.await.unwrap();
+    }
+
+    /// A turn that had read `sources` made `changes` of the entry's defaults.
+    pub async fn changed_from(&self, entry: &str, changes: serde_json::Value, sources: &[ScopeId]) {
+        let entry = prima::EntryRef::parse(entry).unwrap();
+        let sources = sources.iter().copied().collect();
+        let changes = changes.to_string();
+        let of = (&self.compendium, self.athanor);
+        let changed = compendium::testkit::changed(of.0, of.1, &entry, &changes, sources);
+        changed.await.unwrap();
+    }
+
+    /// `entry.activate` by the home's first person, who makes `changes` of the
+    /// version's defaults.
+    pub async fn changes(&self, entry: &str, changes: serde_json::Value) {
+        let args = json!({ "entry": entry, "changes": changes });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryActivate>(&person(self.me), call).await;
+        let activated = self.compendium.entries().activate(call.unwrap()).await;
+        assert!(matches!(activated.unwrap(), Acted::Done(_)));
     }
 
     /// One round of what Opus does by itself, as its own task does it: the
@@ -583,6 +623,24 @@ impl Home {
         });
         stopped.await.unwrap();
     }
+}
+
+/// `r:local.<name>` at `number`, of these bytes, whose manifest says
+/// `declares` beside its name.
+fn shipped(name: &str, number: &str, declares: serde_json::Value, bytes: &[u8]) -> Shipped {
+    let root = Folder::new();
+    let version = root.join("entries/local/r").join(name).join(number);
+    std::fs::create_dir_all(&version).unwrap();
+    let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
+    let said = declares.as_object().unwrap().clone();
+    manifest.as_object_mut().unwrap().extend(said);
+    std::fs::write(version.join("cyfr-manifest.json"), manifest.to_string()).unwrap();
+    std::fs::write(version.join("reagent.wasm"), bytes).unwrap();
+    std::fs::create_dir_all(version.join("wit")).unwrap();
+    let wit = "package local:empty;\nworld empty {}\n";
+    std::fs::write(version.join("wit/world.wit"), wit).unwrap();
+    let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
+    Shipped::read(&root, &entry).unwrap()
 }
 
 /// What the operator said of egress: these hosts are private ones it

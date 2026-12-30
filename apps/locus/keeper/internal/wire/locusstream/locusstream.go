@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package locusstream is the one stream between a home and the runtime of
-// its Locus in Go, cyfr-locus/5: a home's hello and what it comes to, the
+// its Locus in Go, cyfr-locus/6: a home's hello and what it comes to, the
 // frames either end writes and reads, and what one end holds the other to
 // (Ledger). crates/prima's locus/stream.rs is the same wire in Rust, and
 // contracts/vectors/locus_stream.json holds the two to one another. Nothing
@@ -29,12 +29,12 @@ import (
 
 const (
 	// Version is the version a hello names, which ALPN names too.
-	Version = 5
+	Version = 6
 	// ALPN is the protocol both ends name as they begin TLS.
-	ALPN = "cyfr-locus/5"
+	ALPN = "cyfr-locus/6"
 	// Exporter is the label both ends draw a connection's own 32 bytes by,
 	// with no context.
-	Exporter = "EXPORTER-cyfr-locus/5"
+	Exporter = "EXPORTER-cyfr-locus/6"
 	// ExporterBytes is how many bytes are drawn by it.
 	ExporterBytes = 32
 

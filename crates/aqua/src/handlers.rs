@@ -1101,7 +1101,7 @@ mod tests {
             // Her first question is posted to a new session, which answers.
             let thread = says("One.").await;
             let answered = owed!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())?;
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
@@ -1117,7 +1117,7 @@ mod tests {
             // The session is gone, and one is begun in its place under the
             // same name. Nothing is posted to it before the home closes.
             let begun = owed!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())
             });
             assert_eq!(begun, Some(Some(0)));
             // Nor before she stops the turn: the next owes it all the same.
@@ -1140,7 +1140,7 @@ mod tests {
             );
             // One that is begun in its place is owed all of it again.
             let other = owed!(thread, |turns, open| {
-                turns.note_session(open, "s2", Vec::new(), true)
+                turns.note_session(open, "s2", Vec::new(), true, &ScopeSet::new())
             });
             assert_eq!(other, Some(Some(0)));
         });
@@ -1219,7 +1219,7 @@ mod tests {
             thinks_with(&sanctum, &aqua, me, a_program()).await;
             let thread = says("One.").await;
             let (session, ..) = begun!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())?;
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));

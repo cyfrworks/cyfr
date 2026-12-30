@@ -416,7 +416,7 @@ impl Opus {
             };
             let opened = match self.holds_packs(live, &asked).await? {
                 Ok(packs) => {
-                    let nonce = nonce()?;
+                    let (nonce, name) = (nonce()?, packs.as_ref().map(|given| given.name));
                     *lock(&live.packs) = packs;
                     // From here on it may run, whatever is heard of it.
                     *lock(&live.asked) = Some(asked.clone());
@@ -424,7 +424,7 @@ impl Opus {
                         process: asked.process.clone(),
                         argv: live.argv.clone(),
                         size: live.size,
-                        packs,
+                        packs: name,
                         nonce: nonce.clone(),
                     };
                     let opened = backends.open(&asked.owner.of, open).await;

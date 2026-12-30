@@ -3,7 +3,9 @@
 
 //! The JSON boundary: a JSON caller's call of a reagent's typed export.
 //!
-//! A call is the document `{"function": <canonical name>, "args": {...}}`.
+//! A call is the document `{"function": <canonical name>, "args": {...}}`,
+//! and `"defaults": {...}` beside them where the reagent's manifest has any,
+//! which its guest finds in its environment (`crate::imports::DEFAULTS`).
 //! The caller reads its function's name (`function_name`),
 //! finds the export (`find`), builds the arguments as Wasmtime values
 //! (`arguments`) and, after the call, writes the result back as JSON text
@@ -509,6 +511,15 @@ impl<'a> Cx<'a> {
         count as usize
     }
 
+    /// Go past the arrays of `skipped`, a part of the call the scan counted
+    /// and nothing is built from.
+    fn pass(&mut self, skipped: &[u8]) {
+        let mut counts = Vec::new();
+        // The scan of the whole call found nothing to refuse in its part.
+        let _ = scan(skipped, Some(&mut counts), u64::MAX);
+        self.next_array += counts.len();
+    }
+
     /// The fault a reading ended with: the innermost refusal, or the
     /// parser's own words for text that is no JSON.
     fn fault(&mut self, error: Option<serde_json::Error>) -> Fault {
@@ -686,7 +697,8 @@ macro_rules! refuse_scalars {
     };
 }
 
-/// The call document: `function` and `args`, each once, nothing else.
+/// The call document: `function` and `args`, each once, `defaults` at most
+/// once, nothing else.
 #[derive(Clone, Copy)]
 enum Doc<'p> {
     /// Read the function's name and skip the arguments.
@@ -695,7 +707,8 @@ enum Doc<'p> {
     Build(&'p [(&'p str, Type)]),
 }
 
-const CALL: &str = "a call is an object of two members, function and args";
+const CALL: &str = "a call is an object of function, args and, where there are any, defaults";
+const DEFAULTS: &str = "the call's defaults are an object";
 const ARGS: &str = "the arguments are an object keyed by parameter name";
 
 struct DocSeed<'d, 'c, 'a> {
@@ -720,8 +733,12 @@ impl<'de> Visitor<'de> for DocSeed<'_, '_, '_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Call, A::Error> {
         let cx = self.cx;
-        let members = |key: &str| ["function", "args"].iter().position(|name| *name == key);
+        let members = |key: &str| {
+            let names = ["function", "args", "defaults"];
+            names.iter().position(|name| *name == key)
+        };
         let (mut function, mut args, mut skipped) = (None, None, false);
+        let mut defaults = false;
         while let Some(key) = map.next_key_seed(KeySeed { find: &members })? {
             match key {
                 Key::Known(0) if function.is_some() => {
@@ -729,6 +746,17 @@ impl<'de> Visitor<'de> for DocSeed<'_, '_, '_> {
                 }
                 Key::Known(0) => {
                     function = Some(map.next_value_seed(FunctionName { cx: &mut *cx })?)
+                }
+                Key::Known(2) if defaults => {
+                    return Err(cx.refuse("the call gives defaults twice"));
+                }
+                Key::Known(2) => {
+                    let given = map.next_value::<&serde_json::value::RawValue>()?.get();
+                    if !given.starts_with('{') {
+                        return Err(cx.refuse(DEFAULTS));
+                    }
+                    cx.pass(given.as_bytes());
+                    defaults = true;
                 }
                 Key::Known(_) if args.is_some() || skipped => {
                     return Err(cx.refuse("the call gives args twice"));

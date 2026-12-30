@@ -102,7 +102,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 
 | Table | Holds |
 |---|---|
-| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, outcome |
+| `opus_runs` | Entry version, manifest and artifact digests, what its person had changed of the defaults, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, outcome |
 | `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_holds` | Budget holds owned by an open attempt or session |
@@ -154,6 +154,8 @@ Opus runs seven outbox consumers:
 
 - **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its system cards go to that person regardless of what triggered the run.
 - **Initiator tracking.** `started_by` records who initiated the run: the principal, a standing belonging to them, or a share's audience. A shared reagent executes as its owner under the owner's answers.
+- **Defaults as they were.** The run's row keeps what its person had changed of the entry's defaults, and every host call of the run is held to that, its hosts included. A change made while it runs is of later runs. `run.get` shows it. The run has read what the defaults were written from before it does anything, and so has each child that starts with some.
+- **The same build throughout.** The row keeps the digests of the manifest and the artifact. A host call, and a child that is handed over again, go on only while the entry still holds that build under its name (`Entries::began`).
 - **Origin is informational.** `origin` (`interactive`, `programmatic`, `schedule`, `webhook`) is recorded for auditability and grants no authority.
 - **Shared-thread questions.** A question asked beside a shared thread executes as a run in the asker's own athanor.
 
@@ -204,6 +206,8 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
 | lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
 
+**What a guest is given besides.** A runner calls a function with the call document that the assignment's digest is of: `function`, `args`, and `defaults` where the version has any. The guest finds those defaults in its environment as `CYFR_DEFAULTS`, one JSON object. The environment holds nothing else, and none of it is ever a secret: a credential is attached to a request or asked for by `secrets`, and reaches a run in no other way.
+
 Any call outside the manifest's declarations is refused without prompting and recorded.
 
 **Cards belong to Sanctum.** When no standing answer covers a guarded call, Opus asks `sanctum::cards` to raise a `Line` card (or an `Ask` card for `ask.ask`) with the call facts (attempt, call, manifest digest, and requested action) and parks the attempt on the returned card ID. Sanctum formats the card, streams it on `system.cards`, and settles it via `system.settle` after verifying the answering surface. Opus resumes on `sanctum.card.settled` and re-reads the answer inside the transaction that performs the call. An unwatched run terminates as `lapsed` at an uncovered line, while its card remains open.
@@ -229,7 +233,7 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 - Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
 - The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
-- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's.
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
 
 ### 4.8 Schedules, webhooks, and feeds
 
@@ -278,7 +282,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 | Role | Connection | Vectors |
 |---|---|---|
-| Runtime | The home's stream, `cyfr-locus/5` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
+| Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client | `locus_builds.json` |
 | Backends | Client | `locus_backends.json`, `program_logins.json` |
 

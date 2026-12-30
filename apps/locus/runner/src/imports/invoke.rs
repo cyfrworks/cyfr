@@ -115,7 +115,8 @@ fn object(text: &str, what: &str) -> Result<Map<String, Value>, Error> {
 
 /// A child call's args and its ticket, read in the call's first poll. The
 /// guest's lineage keys never reach CYFR: the child's parent and root are
-/// the attempt's, and its input only the call's own function and args.
+/// the attempt's, and its input only the call's own function and args, with
+/// its defaults where the child has any.
 fn first_poll_child(run: &Run, child: Child) -> Result<(Map<String, Value>, Ticket), Error> {
     let lifted = (child.reference.len()
         + child.function.len()

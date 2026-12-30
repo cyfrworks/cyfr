@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use arca::testkit::Clock;
-use arca::{AthanorRead, AthanorTx, BlobRef, Lane, Quota};
+use arca::{AthanorRead, AthanorTx, BlobRef, Lane, Quota, StorageCeiling};
 use compendium::Compendium;
 use compendium::testkit::{FakeBuilds, Shelf, fill};
 use prima::digest::Digest;
@@ -121,7 +121,7 @@ const UNANSWERED: Refusal = Refusal::new(
 );
 
 impl Quota for Rooms {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let (most, unanswered, waits) = {
             let mut asked = self.0.lock().unwrap();
             asked.times += 1;
@@ -136,7 +136,9 @@ impl Quota for Rooms {
             if unanswered {
                 return Err(UNANSWERED);
             }
-            Ok(most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
+            Ok(most
+                .map_or(CapacityCeiling::Unlimited, CapacityCeiling::At)
+                .into())
         })
     }
 }
