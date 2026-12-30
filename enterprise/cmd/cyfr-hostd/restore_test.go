@@ -306,13 +306,20 @@ func TestAHomeWhoseFilesAreLostHoldsUpNoOther(t *testing.T) {
 // which runs virtual machines for others.
 func TestARestoreIsSaidAndHoldsWhomTheNodeTrusts(t *testing.T) {
 	t.Parallel()
-	other := daemons(t)
+	// Each has served once, and says who it is.
+	served := func() string {
+		root := daemons(t)
+		d := must(t, root)
+		d.ends(d.terminate)
+		return root
+	}
+	other, third := served(), served()
 	for what, serves := range map[string]bool{"a cyfr-hostd that serves": true, "a command": false} {
 		root := daemons(t)
 		database := filepath.Join(root, "hostd.db")
 		d := must(t, root)
 		stays := knows(t, root, other)
-		goes := knows(t, root, daemons(t))
+		goes := knows(t, root, third)
 		d.ends(d.terminate)
 		backup, err := os.ReadFile(database)
 		if err != nil {
@@ -464,7 +471,10 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 				}
 				does(t, first, "home", "remove", home, "--yes")
 			}
-			does(t, first, "node", "unbar")
+			// One that is on its way still is said not to be declared.
+			if _, said, exit := types(t, first, "node", "unbar"); exit != operator.Done || strings.Contains(said, "not declared: "+home) != handed || !strings.Contains(said, "trusted again") {
+				t.Errorf("it ended with %d, and said %s", exit, said)
+			}
 			creates(t, first, "new.example")
 			if handed {
 				if _, status := b.ask("home.example"); status != http.StatusOK {
