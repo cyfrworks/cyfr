@@ -56,10 +56,8 @@ const (
 	asksReserve   = "reserve"
 	asksRevoke    = "revoke"
 	asksRelease   = "release"
-	// asksForget has all that the home keeps be deleted, which is removed where it is, and
-	// asksHandoff has the home be known by the word of another node, To, which has it now.
-	asksForget  = "forget"
-	asksHandoff = "handoff"
+	// asksForget has all that the home keeps be deleted, which is removed where it is.
+	asksForget = "forget"
 	// asksDrained has a node that is drained say so, and changes nothing.
 	asksDrained = "drained"
 )
@@ -81,8 +79,12 @@ type ask struct {
 	Memory     int64 `json:"memory_bytes,omitempty"`
 	Processors int64 `json:"processors,omitempty"`
 	Pinned     bool  `json:"pinned,omitempty"`
-	// To is the node that a home is handed to.
-	To string `json:"to,omitempty"`
+	// Opening is the last that the home had at the node that asks. No handover that one
+	// signed before it counts any more.
+	Opening int64 `json:"opening,omitempty"`
+	// Handovers are what the nodes that had the home before signed, for one that knows it
+	// by the word of one of them.
+	Handovers [][]byte `json:"handovers,omitempty"`
 }
 
 // What an answer says that became of it.

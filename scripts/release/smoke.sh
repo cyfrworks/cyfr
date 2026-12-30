@@ -244,7 +244,7 @@ docker exec "$name-locus-1" sh -c "{ [ -d $kept ] || mkdir -m 1773 $kept; } && m
 does 'a snapshot' backup
 snapshot=$(find "$home/backups" -mindepth 1 -maxdepth 1 -type d)
 parts=$(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json")
-[ "$parts" = 'home teller homes scaffold .env compose' ] || fail "the snapshot holds $parts"
+[ "$parts" = 'home teller homes scaffold .env compose Caddyfile' ] || fail "the snapshot holds $parts"
 for held in home/home.db home/home.json teller/keyring.json teller/floor teller/policy.json; do
   [ -s "$snapshot/$held" ] || fail "the snapshot lacks $held"
 done
@@ -307,7 +307,7 @@ by=$new
 echo "$new" >"$releases/latest"
 does 'an update' update --yes --continue-as "$new"
 grep -q "image: ghcr.io/cyfrworks/cyfr:$new@" "$home/docker-compose.yml" || fail 'the stack does not name the new release'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$new" ] || fail 'the new release does not run'
+[ "$(of cyfrd '{{.Image}}')" = "$(docker image inspect --format '{{.Id}}' "$image")" ] || fail 'what runs is not the image of the new release'
 answers || fail 'the updated home does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the updated home has other keys'
 [ "$(find "$home/backups" -mindepth 2 -maxdepth 2 -name snapshot.json | wc -l)" = 2 ] || fail 'the update took no snapshot'
@@ -322,6 +322,6 @@ docker volume rm "${name}_homes" >/dev/null
 does 'putting it back over nothing' restore "$work/snapshot"
 answers || fail 'the home restored over nothing does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the home restored over nothing has other keys'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" != "$new" ] || fail 'the restored home runs another release than its snapshot'
+[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$old" ] || fail 'the restored home runs another release than its snapshot'
 ok 'and the first snapshot brings the release before back, over nothing'
 does 'the end of it' down

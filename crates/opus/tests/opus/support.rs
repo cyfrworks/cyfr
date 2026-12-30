@@ -28,8 +28,8 @@ use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
-    Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept,
-    athanor_of, bob, person,
+    Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Outside, Parts, alice,
+    athanor_kept, athanor_of, bob, person,
 };
 use sanctum::{
     Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, Subscribe,
@@ -37,6 +37,10 @@ use sanctum::{
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
+use wit_component::{
+    ComponentEncoder, IndexType, StringEncoding, dummy_module, embed_component_metadata,
+};
+use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
 
 /// A folder of a home's or of an entry's, which goes with the test however it
 /// ends.
@@ -71,8 +75,13 @@ pub fn seed() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed")
 }
 
-/// A run's fence as the Gate asks for it, as a home wires it.
+/// A run's fence as the Gate asks for it, as a home wires it. Every turn is
+/// under way, in one thread.
 pub struct RunFences;
+
+pub fn thread_of_turns() -> prima::ThreadId {
+    prima::ThreadId::mint(1, [6; 10])
+}
 
 impl sanctum::ExecutionFences for RunFences {
     fn holds(
@@ -84,8 +93,19 @@ impl sanctum::ExecutionFences for RunFences {
             sanctum::Execution::Run { run, attempt } => {
                 opus::ports::Fences.holds(rows, run, attempt)
             }
-            sanctum::Execution::Turn { .. } => Ok(false),
+            sanctum::Execution::Turn { .. } => Ok(true),
         }
+    }
+
+    fn place(
+        &self,
+        _: &arca::AthanorRead<'_, '_>,
+        execution: sanctum::Execution,
+    ) -> Result<Option<sanctum::Place>, Refusal> {
+        Ok(match execution {
+            sanctum::Execution::Run { .. } => None,
+            sanctum::Execution::Turn { .. } => Some(sanctum::Place::new(thread_of_turns(), None)),
+        })
     }
 }
 
@@ -335,7 +355,13 @@ impl Home {
         let papers = Papers::new(sanctum.store());
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(NoQuota);
-        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota, Vec::new()));
+        let compendium = Arc::new(Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        ));
         let (browser, me, athanor) = if live {
             let (browser, me, athanor) = signed_in(&sanctum).await;
             (Some(browser), me, athanor)
@@ -537,6 +563,36 @@ impl Home {
         let wit = "package local:empty;\nworld empty {}\n";
         std::fs::write(version.join("wit/world.wit"), wit).unwrap();
         let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
+        let shipped = [Shipped::read(&root, &entry).unwrap()];
+        let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
+        filled.await.unwrap();
+    }
+
+    /// Stores `r:local.<name>:1.0.0` of this `manifest` in its first person's
+    /// athanor: a component that exports what the world `name` of `wit` says,
+    /// and does nothing.
+    pub async fn holds_component(&self, name: &str, manifest: &str, wit: &str) {
+        let root = Folder::new();
+        let version = root.join("entries/local/r").join(name).join("1.0.0");
+        let host = version.join("wit/deps/cyfr-host");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
+        std::fs::write(version.join("wit/world.wit"), wit).unwrap();
+        let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wit/host.wit");
+        std::fs::copy(ours, host.join("host.wit")).unwrap();
+
+        let mut resolve = Resolve::default();
+        let (package, _) = resolve.push_dir(version.join("wit")).unwrap();
+        let world = resolve.select_world(&[package], Some(name)).unwrap();
+        let mangling = ManglingAndAbi::Legacy(LiftLowerAbi::Sync);
+        let mut module = dummy_module(&resolve, world, mangling, IndexType::I32);
+        embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false)
+            .unwrap();
+        let mut encoder = ComponentEncoder::default();
+        encoder.module(&module).unwrap().validate(true);
+        std::fs::write(version.join("reagent.wasm"), encoder.encode().unwrap()).unwrap();
+
+        let entry = prima::EntryRef::parse(&format!("r:local.{name}:1.0.0")).unwrap();
         let shipped = [Shipped::read(&root, &entry).unwrap()];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();

@@ -442,7 +442,7 @@ fn a_dropped_calls_answer_is_never_opened() {
     );
     let deep = format!(
         r#"{{"v":5,"ok":{}}}"#,
-        support::nested(cyfr_runner::wire::MAX_DEPTH)
+        support::nested(prima::json::MAX_DEPTH)
     );
     service.assign(
         &job,
@@ -713,8 +713,8 @@ fn largest_attached_body(url: &str, connection: &str) -> u64 {
     low as u64
 }
 
-/// The run's sentence, when it failed: its `fail`'s error.
-fn failure(service: &Service, job: &Job) -> String {
+/// The outcome the runner sends when the run fails.
+fn failure(service: &Service, job: &Job) -> Value {
     let wait = SOON.max(Duration::from_millis(job.timeout_ms));
     loop {
         let line = service.line(wait);
@@ -725,10 +725,7 @@ fn failure(service: &Service, job: &Job) -> String {
     }
     let fail = service.calls_of("fail");
     assert_eq!(fail.len(), 1, "{:?}", service.ops());
-    fail[0].args["outcome"]["error"]
-        .as_str()
-        .expect("a sentence")
-        .to_owned()
+    fail[0].args["outcome"].clone()
 }
 
 #[test]
@@ -755,8 +752,9 @@ fn a_list_u8_argument_passes_at_the_budgets_threshold_and_one_byte_more_is_refus
         if passes {
             assert_eq!(completed(&service, &job), json!(n));
         } else {
-            let sentence = failure(&service, &job);
-            assert!(sentence.starts_with("args/data: "), "{sentence}");
+            let refused = failure(&service, &job);
+            assert_eq!(refused["status"], "refused");
+            assert_eq!(refused["reason"], "call_arguments_too_large");
         }
     }
 }
@@ -776,7 +774,8 @@ fn a_list_u8_result_passes_at_the_fuels_threshold_and_one_byte_more_is_refused()
             let bytes = b64::decode_carried(output.as_str().expect("base64")).expect("its bytes");
             assert_eq!(bytes.len() as u64, n);
         } else {
-            let sentence = failure(&service, &job);
+            let failed = failure(&service, &job);
+            let sentence = failed["error"].as_str().expect("a sentence");
             assert!(
                 sentence.contains("past the 6338816 bytes one crossing may take"),
                 "{sentence}"

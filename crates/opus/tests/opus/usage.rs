@@ -18,7 +18,7 @@ use opus::testkit::locus::pool::{Of, Pool, has, uses};
 use prima::locus::pool::HolderKind;
 use prima::{Catalog, GateRejection, HomeId, PersonId};
 use sanctum::testing::{
-    AllowGate, NoQuota, Parts, athanor_of, bob, channel, chat_of, lets_in, people, person,
+    AllowGate, NoQuota, Outside, Parts, athanor_of, bob, channel, chat_of, lets_in, people, person,
 };
 use sanctum::{Caller, RawCall, Sanctum};
 use serde_json::json;
@@ -49,7 +49,13 @@ impl Home {
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let opus = Scripted::default().opus(sanctum.clone(), Arc::new(compendium));
         for with in with {
             has(&opus, *with).await.unwrap();

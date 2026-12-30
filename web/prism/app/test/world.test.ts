@@ -18,7 +18,7 @@ import type { Here, NodeView, Pointing } from "../src/canvas/types.ts";
 import { LOSSES, type Look, RESTORE_MS } from "../src/canvas/viewport3d.ts";
 import type { World, WorldId } from "../src/canvas/world.ts";
 import { Realm } from "../src/canvas/world3d.ts";
-import { FakeHome, THREAD, batch, clock, later, page as paged, settle, view } from "./canvas.ts";
+import { FakeHome, THREAD, batch, clock, later, page as paged, png, settle, view } from "./canvas.ts";
 import { FakeKernel } from "./home.ts";
 import { Page, page } from "./page.ts";
 
@@ -172,7 +172,7 @@ class FakeWorld implements World {
   }
 }
 
-async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | WorldId; shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; load?: CanvasOptions["loadWorld"]; messages?: Spoken[] } = {}) {
+async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | WorldId; shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; load?: CanvasOptions["loadWorld"]; messages?: Spoken[]; bitmap?: CanvasOptions["bitmap"] } = {}) {
   page();
   const home = new FakeHome({ "canvas.read": paged(4, nodes), "canvas.tell": { told: {} }, "canvas.act": { acted: { revision: 5, told: true } }, ...more.answers });
   const appearance = new Appearance(new FakeKernel().as);
@@ -189,6 +189,7 @@ async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | World
     name: (person) => (person === "per_ana" ? "Ana" : person),
     asks: { open() {}, copy() {} },
     posture: () => more.posture ?? "desk",
+    ...(more.bitmap ? { bitmap: more.bitmap } : {}),
     appearance,
     messages: () => messages,
     showMessage: (id) => void showed.push(id),
@@ -463,6 +464,41 @@ test("a change that is met first by the outline is drawn in the world all the sa
   assert.equal(card.getAttribute("aria-label"), "Changed, Button");
   frame(1);
   assert.deepEqual([sets() - before, world.survey.landmarks.find(({ id }) => id === "go")?.title], [1, "Changed"]);
+});
+
+test("a world reads the pictures that stand in it alone, and holds what a hand holds once its screen is held in one", async () => {
+  const MiB = 1024 * 1024;
+  const assets = ["a", "b", "c", "d", "e"].map((of) => ({ asset: of, blob: `sha256:${of.repeat(64)}`, media: "png" as const, size: 33, texture_bytes: Math.ceil((4096 * 4096 * 16) / 3), width: 4096, height: 4096 }));
+  const image = (of: string, more: Partial<NodeView>) => view(`pic_${of}`, { image: { asset: of, says: of } }, more);
+  const nodes = [...["a", "b", "c", "d"].map((of, nth) => image(of, at(nth * 400, 0))), view("album", { card: { title: "Album" } }, at(0, 400)), image("e", { inside: "album", ...at(10, 10, 50, 50) })];
+  const decodes: { wide: number | undefined; isClosed: boolean }[] = [];
+  const more: NonNullable<Parameters<typeof walked>[1]> = {
+    lens: "voxel",
+    answers: { "canvas.read": paged(4, nodes, { assets }) },
+    bitmap: async (_, { resizeWidth }) => {
+      const decode = { wide: resizeWidth, isClosed: false };
+      decodes.push(decode);
+      return { width: resizeWidth ?? 4096, height: resizeWidth ?? 4096, close: () => void (decode.isClosed = true) } as ImageBitmap;
+    },
+  };
+  const { made, home, worlds, frame, press } = await walked(nodes, more);
+  for (const { blob } of assets) home.files.set(blob, { media: "png", size: 33, bytes: png(4096, 4096).buffer as ArrayBuffer });
+  // The files are there from now on: the canvas is read anew.
+  home.says("canvas.changes", { reread: true });
+  await settle(8);
+  frame(2);
+  const { ledger } = made.viewports;
+  const pictured = () => (worlds[0] as FakeWorld).survey.landmarks.flatMap(({ id, picture }) => (picture ? [[id, picture.image.width]] : []));
+  assert.deepEqual([ledger.limit, ledger.total, pictured()], [512 * MiB, 256 * MiB, ["a", "b", "c", "d"].map((of) => [`pic_${of}`, 4096])]);
+  press("album");
+  await settle(8);
+  assert.equal(decodes.length, 4, "what a card holds is said in words there");
+  more.posture = "hand";
+  made.resize();
+  await settle(8);
+  frame(2);
+  assert.deepEqual([ledger.limit, ledger.total, pictured()], [192 * MiB, 64 * MiB, ["a", "b", "c", "d"].map((of) => [`pic_${of}`, 2048])]);
+  assert.deepEqual(decodes.map(({ wide, isClosed }) => [wide, isClosed]), [...Array(4).fill([undefined, true]), ...Array(4).fill([2048, false])]);
 });
 
 test("the keyboard goes from landmark to landmark, opens one, closes it, and leaves", async () => {

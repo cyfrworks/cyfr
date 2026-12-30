@@ -28,7 +28,7 @@ use prima::entry::EntryKind;
 use prima::locus::worker::Root;
 use prima::testkit::vectors;
 use prima::{Catalog, EntryRef, HomeId, Operation, RunId, Secret};
-use sanctum::testing::{AllowGate, Inline, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{AllowGate, Inline, NoQuota, Outside, Parts, athanor_of, people, person};
 use sanctum::{Admitted, RawCall, Sanctum};
 use serde::Serialize;
 use tokio::time::Instant;
@@ -440,7 +440,13 @@ impl Builds {
     fn compendium(sanctum: &Arc<Sanctum>, role: &BuildsRole) -> Arc<Compendium> {
         let builds = role.client(sanctum.store().home());
         let quota = Arc::new(NoQuota);
-        Arc::new(Compendium::new(sanctum.clone(), builds, quota, Vec::new()))
+        Arc::new(Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        ))
     }
 
     async fn admit<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
@@ -470,6 +476,7 @@ impl Builds {
         let args = EntryInspectArgs {
             entry: entry("r:local.made"),
             after: None,
+            digest: None,
             file: None,
             from: None,
             functions: None,

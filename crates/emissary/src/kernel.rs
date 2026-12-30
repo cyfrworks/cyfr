@@ -30,6 +30,7 @@ use tokio::time::{sleep, timeout};
 use crate::Home;
 use crate::asking::{Asking, Holder};
 use crate::outbox::{Outbox, Saying};
+use crate::places::Stranger;
 use crate::socket::{self, Broken, Closing, Incoming, Reader};
 use crate::sync::{self, Call, ENDED, GAP, Hello, REVOKED, Ready, Ret, Said, Sub};
 
@@ -156,13 +157,14 @@ pub(crate) async fn reached(store: &Store, at: Option<WallTime>) {
 }
 
 /// Carries a socket until either end closes it. `early` is what came over it
-/// before it was one, and `tracked` what ends it once the installation it
-/// came through the link by may hold it no more.
+/// before it was one, `stranger` the place it has until it is known whose it
+/// is, and `tracked` what ends it once the installation it came through the
+/// link by may hold it no more.
 pub(crate) async fn carry<S>(
     home: Arc<Home>,
     stream: S,
     early: Bytes,
-    asking: Asking,
+    (asking, stranger): (Asking, Stranger),
     mut tracked: Option<Tracked>,
 ) where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
@@ -180,10 +182,12 @@ pub(crate) async fn carry<S>(
         leaves: Arc::new(Semaphore::new(1)),
         unanswered: AtomicU32::new(0),
     });
+    // One that never says whose it is has its place until it is gone.
+    let mut stranger = Some(stranger);
     // Whichever ends first, the last thing said is written, and nothing after
     // it.
     let hears = async {
-        let why = socket.hears(&mut reader, asking).await;
+        let why = socket.hears(&mut reader, asking, &mut stranger).await;
         socket.out.close(None, why);
     };
     // A kernel that finds its socket closed comes back and reads its streams
@@ -245,7 +249,13 @@ impl Socket {
     }
 
     /// Reads the socket to its end, and answers why there is no more of it.
-    async fn hears<R>(self: &Arc<Self>, reader: &mut Reader<R>, asking: Asking) -> Closing
+    /// Once it is counted among its holder's own, it is no `stranger`'s.
+    async fn hears<R>(
+        self: &Arc<Self>,
+        reader: &mut Reader<R>,
+        asking: Asking,
+        stranger: &mut Option<Stranger>,
+    ) -> Closing
     where
         R: AsyncRead + Unpin,
     {
@@ -281,6 +291,7 @@ impl Socket {
         let Some(_seat) = Seat::take(self, holder) else {
             return Closing::Overrun;
         };
+        drop(stranger.take());
         let app = self.home.site.shell.as_ref().map(|shell| shell.app_hash());
         let activation = self.home.sanctum.store().activation();
         let app = app.unwrap_or_default();

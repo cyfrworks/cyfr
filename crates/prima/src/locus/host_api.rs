@@ -15,14 +15,14 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::b64;
 use crate::dest::Method;
 use crate::digest::Digest;
-use crate::json::{self, Members, Value, object};
+use crate::json::{self, MAX_VALUES, Members, Value, object};
 use crate::locus::envelope::{self, BodyRefusal, Retry};
 use crate::locus::worker::{Attempt, AttemptKeys, Token};
 use crate::mac::{Envelope, Field, FieldType, InvalidField, Key, Unchecked, Unverified, is_value};
 use crate::seal::{self, IV_BYTES, Unsealable};
+use crate::{Class, Reason, Refusal, b64};
 
 /// The most bytes an answer spans.
 pub const MAX_ANSWER_BYTES: usize = 5 * 1024 * 1024;
@@ -436,6 +436,60 @@ pub fn read_record_denial(args: &Members) -> Option<Denial> {
     })
 }
 
+/// Why the runner's JSON boundary refused a call before the reagent ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryRefusal {
+    UnknownFunction,
+    MissingArgument,
+    InvalidArguments,
+    UnsupportedType,
+    ArgumentsTooLarge,
+}
+
+impl BoundaryRefusal {
+    pub const ALL: [Self; 5] = [
+        Self::UnknownFunction,
+        Self::MissingArgument,
+        Self::InvalidArguments,
+        Self::UnsupportedType,
+        Self::ArgumentsTooLarge,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::UnknownFunction => "call_unknown_function",
+            Self::MissingArgument => "call_missing_argument",
+            Self::InvalidArguments => "call_invalid_arguments",
+            Self::UnsupportedType => "call_unsupported_type",
+            Self::ArgumentsTooLarge => "call_arguments_too_large",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| reason.name() == name)
+    }
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::UnknownFunction => "The reagent does not export the named function.",
+            Self::MissingArgument => "The call is missing a required input.",
+            Self::InvalidArguments => "The call does not match the function's JSON input.",
+            Self::UnsupportedType => "The function uses a type with no JSON form.",
+            Self::ArgumentsTooLarge => "The call's arguments exceed the runner's memory budget.",
+        }
+    }
+}
+
+impl From<BoundaryRefusal> for Refusal {
+    fn from(reason: BoundaryRefusal) -> Self {
+        Self::new(
+            Class::InvalidArgument,
+            Reason::new(reason.name()),
+            reason.message(),
+        )
+    }
+}
+
 /// How an attempt closed.
 #[derive(Clone, PartialEq)]
 pub enum End {
@@ -445,7 +499,7 @@ pub enum End {
     /// what it did is not known.
     Failed { error: String, abandoned: bool },
     /// The call itself was refused before anything of the reagent ran.
-    Refused { error: String },
+    Refused { reason: BoundaryRefusal },
 }
 
 /// Which end it is, and how long what it says is.
@@ -457,7 +511,7 @@ impl std::fmt::Debug for End {
                 let how = if *abandoned { "abandoned" } else { "failed" };
                 write!(f, "{how} in {} bytes", error.len())
             }
-            Self::Refused { error } => write!(f, "refused in {} bytes", error.len()),
+            Self::Refused { reason } => write!(f, "refused: {}", reason.name()),
         }
     }
 }
@@ -515,7 +569,12 @@ pub fn read_outcome(callback: Callback, args: &Members) -> Option<Outcome> {
                 },
             )
         }
-        (Callback::Fail, "refused") => (1, End::Refused { error: error()? }),
+        (Callback::Fail, "refused") => (
+            1,
+            End::Refused {
+                reason: BoundaryRefusal::from_name(&text(outcome, "reason")?)?,
+            },
+        ),
         _ => return None,
     };
     let uncertain = read_uncertain(outcome.get("uncertain")?)?;
@@ -772,12 +831,24 @@ pub enum MemoryEnd {
     Either,
 }
 
-/// `runner_exited`: the attempts a runner held when it ended.
+/// Why the keeper refused a runner that a worker service reports ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerRefusal {
+    Capacity,
+    MemoryUnavailable,
+    ExecFailed,
+    GuardUnavailable,
+    HostsUnresolved,
+}
+
+/// `runner_exited`: the attempts a runner held when it ended, and why it did
+/// where its service knows: its keeper refused it, or a memory limit ended it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerExited {
     pub member: String,
     pub runner: String,
     pub attempts: Vec<String>,
+    pub refusal: Option<RunnerRefusal>,
     pub memory: Option<MemoryEnd>,
 }
 
@@ -791,13 +862,26 @@ pub fn read_runner_exited(args: &Members) -> Option<RunnerExited> {
             _ => return None,
         }),
     };
+    let refusal = match args.get("refusal") {
+        None => None,
+        Some(value) => Some(match value.as_text()? {
+            "capacity" => RunnerRefusal::Capacity,
+            "memory_unavailable" => RunnerRefusal::MemoryUnavailable,
+            "exec_failed" => RunnerRefusal::ExecFailed,
+            "guard_unavailable" => RunnerRefusal::GuardUnavailable,
+            "hosts_unresolved" => RunnerRefusal::HostsUnresolved,
+            _ => return None,
+        }),
+    };
     let exited = RunnerExited {
         member: text(args, "member")?,
         runner: text(args, "runner")?,
         attempts: texts(args, "attempts")?,
+        refusal,
         memory,
     };
-    (args.len() == 3 + usize::from(memory.is_some())).then_some(exited)
+    let said = usize::from(refusal.is_some()) + usize::from(memory.is_some());
+    (args.len() == 3 + said).then_some(exited)
 }
 
 /// What an admitted `attached_fetch` is answered with, in this order: one
@@ -1045,7 +1129,7 @@ fn two(first: (&str, &Value), second: (&str, &Value)) -> Vec<u8> {
 }
 
 fn read_head(plaintext: &[u8]) -> Option<Frame> {
-    let head = Zeroizing::new(json::read_carried(plaintext).ok()?);
+    let head = Zeroizing::new(json::read_carried(plaintext, MAX_VALUES).ok()?);
     let members = head.as_object()?;
     only(members, ["headers", "status"])?;
     let status = members.get("status")?.as_integer()?;
@@ -1067,7 +1151,7 @@ fn read_head(plaintext: &[u8]) -> Option<Frame> {
 }
 
 fn read_error(plaintext: &[u8]) -> Option<Frame> {
-    let error = Zeroizing::new(json::read_carried(plaintext).ok()?);
+    let error = Zeroizing::new(json::read_carried(plaintext, MAX_VALUES).ok()?);
     let members = error.as_object()?;
     only(members, ["message", "type"])?;
     let (kind, message) = (text(members, "type")?, text(members, "message")?);
@@ -1149,6 +1233,7 @@ mod tests {
                 "retries",
                 "timeouts_ms",
                 "max_body_bytes",
+                "max_body_values",
                 "max_answer_bytes",
                 "outcome_cases",
                 "uncertain_ops",
@@ -1209,6 +1294,10 @@ mod tests {
         let vectors = vectors("host_api");
         assert_eq!(vectors.section("version"), envelope::VERSION);
         assert_eq!(vectors.section("max_body_bytes"), envelope::MAX_BODY_BYTES);
+        assert_eq!(
+            vectors.section("max_body_values"),
+            envelope::MAX_BODY_VALUES
+        );
         assert_eq!(vectors.section("max_answer_bytes"), MAX_ANSWER_BYTES);
         assert_eq!(vectors.section("window_ms"), mac::WINDOW_MS);
         assert_eq!(vectors.texts("uncertain_ops"), UNCERTAIN_OPS);
@@ -1504,7 +1593,10 @@ mod tests {
                 End::Failed {
                     abandoned: true, ..
                 } => "abandoned",
-                End::Refused { .. } => "refused",
+                End::Refused { reason } => {
+                    assert_eq!(reason.name(), text(&case["outcome"]["reason"]));
+                    "refused"
+                }
             });
             assert_eq!(expected, end, "{}", case["why"]);
         }
@@ -1579,8 +1671,25 @@ mod tests {
                 exited.memory.is_some(),
                 std::ptr::eq(case, &report["memory"])
             );
+            assert_eq!(exited.refusal, None);
         }
-        for case in crate::testkit::cases(&report["memory_refusals"]) {
+        // Each code a service's report may carry, and none beside them.
+        let mut carried = Vec::new();
+        for case in crate::testkit::cases(&report["refusals"]) {
+            let args = read_call(Callback::RunnerExited, text(&case["body"]).as_bytes()).unwrap();
+            assert!(read_runner_exited(&args).unwrap().refusal.is_some());
+            carried.push(args.get("refusal").unwrap().as_text().unwrap().to_owned());
+        }
+        let service = crate::testkit::vectors("worker_api");
+        assert_eq!(
+            service.section("report_refusals")["carried"],
+            serde_json::json!(carried)
+        );
+        let refused = ["memory_refusals", "refusal_refusals"];
+        for case in refused
+            .map(|cases| crate::testkit::cases(&report[cases]))
+            .concat()
+        {
             let args = read_call(Callback::RunnerExited, text(&case["body"]).as_bytes()).unwrap();
             assert_eq!(read_runner_exited(&args), None, "{case}");
         }

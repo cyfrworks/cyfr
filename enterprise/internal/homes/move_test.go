@@ -190,7 +190,8 @@ func TestAHomeThatArrivesAsTheNodeStopsIsMovingStill(t *testing.T) {
 }
 
 // What is taken away here of a home that is another node's, or that does not
-// come, is what is here: what the storage has of it stays.
+// come, is what is here: what the storage has of it stays. What its programs keep here
+// goes with a home that has gone from here, and with no other.
 func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Moving, Replicated: true}}, lives)
@@ -216,10 +217,32 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 		if storage {
 			t.Error("what the storage has of it is taken away")
 		}
-		if _, err := b.node.Enter(t.Context(), host); !errors.Is(err, ErrUnknown) {
+		if _, err := b.node.Enter(t.Context(), host, someone); !errors.Is(err, ErrUnknown) {
 			t.Errorf("its name leads somewhere: %v", err)
 		}
 	})
+	for state, departs := range map[store.State]bool{store.Moving: true, store.Standby: false, store.Closed: false} {
+		goes(t, state, settled, func(b bench) {
+			b.machine.unmakesOf = func(home store.Home) {
+				if home.Replicated {
+					t.Error("what the storage has of one that has gone is taken away")
+				}
+			}
+			if err := b.node.Depart(b.Context(), "one"); (err == nil) != departs {
+				t.Errorf("one that is %s has gone from here: %v", state, err)
+			}
+			if !departs {
+				b.is(state)
+				b.did()
+				return
+			}
+			b.did("row removed", "unmake, disks too", "row gone")
+			if err := b.node.Depart(b.Context(), "one"); err != nil {
+				t.Error(err)
+			}
+			b.did()
+		}, lives)
+	}
 	goes(t, store.Closed, settled, func(b bench) {
 		if err := b.node.Withdraw(b.Context(), "one"); err == nil {
 			t.Error("a home that goes nowhere is withdrawn")

@@ -331,6 +331,7 @@ fn a_scope_is_reached_by_what_its_row_needs() {
             "door",
             "invitation",
             "registry.defaults",
+            "registry.offer",
             "settings"
         ]
     );
@@ -582,7 +583,7 @@ fn reads_alone(name: &str) -> bool {
 /// whether the kernel alone sends it.
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
-    let table: [(Fresh, &[(&str, bool)]); 11] = [
+    let table: [(Fresh, &[(&str, bool)]); 12] = [
         (
             Fresh::ChannelPairing,
             &[("channel.create", true), ("channel.pair", true)],
@@ -610,6 +611,10 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
             ],
         ),
         (Fresh::QuestionAlwaysAny, &[("system.broaden", true)]),
+        (
+            Fresh::RegistryChoice,
+            &[("registry.add", false), ("registry.offer", false)],
+        ),
         (Fresh::RestoreReenable, &[("system.reenable", true)]),
     ];
     assert_eq!(table.map(|(row, _)| row), Fresh::ALL);
@@ -803,7 +808,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 48] = [
+    let roster: [(&str, &str); 49] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -894,6 +899,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ),
         ("vault.intake", "person athanor read external kernel"),
         ("vault.list", "person athanor read external"),
+        ("vault.providers", "person athanor read external"),
         ("vault.put", "person athanor write external kernel fresh"),
         (
             "vault.revoke",
