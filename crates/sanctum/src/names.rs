@@ -14,7 +14,8 @@
 //! call names a person by their id. `shared_thread.everyone` tells everyone the
 //! names of whoever is let in, and `door.list` tells an administrator those of
 //! whoever is not, too, as does the card they sign for a change to one of
-//! those. No other operation and no stream says a name.
+//! those. The card of a share names whom it is with to its owner. No other
+//! operation and no stream says a name.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

@@ -57,12 +57,12 @@ pub mod share {
                 arg: "share",
                 kind: "share",
             }),
-            labels: &[("audience", "Shared with"), ("share", "Share")],
+            labels: &[("audience", "Shared with"), ("share", "What")],
             summary: "Change who a credential of yours is shared with.",
             args_schema: None,
             title: "Change who this is shared with",
             sentence: Some(
-                "They can use it. It stays yours, and you can stop sharing at any time.",
+                "They can use it and read what you call it, and never see what it holds. It stays yours, and you can stop sharing at any time.",
             ),
         };
         type Args = ShareAudienceArgs;
@@ -147,7 +147,7 @@ pub mod share {
             args_schema: None,
             title: "Share this",
             sentence: Some(
-                "They can use it. It stays yours, and you can stop sharing at any time.",
+                "They can use it and read what you call it, and never see what it holds. It stays yours, and you can stop sharing at any time.",
             ),
         };
         type Args = ShareCreateArgs;
@@ -417,6 +417,7 @@ pub mod share {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Offered {
+        pub name: String,
         pub owner: ::prima::PersonId,
         pub share: ::prima::ShareId,
         pub subject: ::prima::EntryId,
@@ -429,6 +430,7 @@ pub mod share {
     }
     impl ::prima::op::Bounded for Offered {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("name", &self.name, 1, 80)?;
             ::prima::op::check_written("owner", &self.owner, 40, 40)?;
             ::prima::op::check_written("share", &self.share, 40, 40)?;
             ::prima::op::check_written("subject", &self.subject, 40, 40)?;

@@ -1151,6 +1151,9 @@ pub(crate) fn fresh(
     also.extend(lending.said);
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
+    let (lent, until_now) = crate::handlers::lent(&rows, found, decl, asked)?;
+    called.extend(lent);
+    also.extend(until_now);
     let asked = Content {
         args: asked,
         called: &called,

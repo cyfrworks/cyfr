@@ -359,7 +359,7 @@ export class Forms {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       "Share",
-      "They can use it and never see what it holds. You can end the share at any time.",
+      "They can use it and read what you call it, and never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;

@@ -428,7 +428,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (!lent || shareable(lent).shareable !== "now") return { refusal: refusal("invalid_argument", "credential_unbounded", "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.", "fresh") };
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
         const whom = kind === "everyone" ? "this CYFR" : who;
-        const waits = fresh(frame, "Share this", "They can use it and never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
+        const waits = fresh(frame, "Share this", "They can use it and read what you call it, and never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
         if (waits) return waits;
         return { ok: { shared: { share: id("shr") } } };
       }

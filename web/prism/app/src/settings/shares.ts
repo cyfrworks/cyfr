@@ -5,7 +5,7 @@
 
 import { button, el } from "../dom.ts";
 import type { Audience } from "../gen/share.ts";
-import type { Choice } from "../../../shared/src/names.ts";
+import { type Choice, titled } from "../../../shared/src/names.ts";
 import { type Ground, type Page, asks, empty, part, pill, row } from "../parts.ts";
 import { sharedChoices } from "../threads.ts";
 
@@ -57,7 +57,7 @@ export function shares(ground: Ground, page: Page): void {
       const { yours, offered: others, more } = answer.shares;
       if (after === undefined) offered.replaceChildren(noOffers);
       if (others.length > 0) noOffers.remove();
-      offered.append(...others.map(({ subject, owner }) => row(subject, people.shows(owner, (called) => `of ${called}`))));
+      offered.append(...others.map(({ name, owner }) => row(titled(name) ?? "No name", people.shows(owner, (called) => `of ${called}`))));
       const last = [yours.at(-1)?.share, others.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
       return { items: yours, next: more ? last : undefined };
     },

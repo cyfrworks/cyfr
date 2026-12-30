@@ -344,10 +344,9 @@ fn is_no_account(held: Option<&EntryRow>) -> Result<(), Refusal> {
 /// The arguments that are a credential's id, of each operation that shows its
 /// person one before they answer. Whatever else reads like an id is what it
 /// says, and no credential.
-const CREDENTIALS: [(&str, &[&str]); 9] = [
+const CREDENTIALS: [(&str, &[&str]); 8] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
     ("registry.add", &["entry"]),
-    ("share.create", &["subject"]),
     ("system.reenable", &["item"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),
@@ -784,6 +783,7 @@ mod tests {
     use prima::placement::Placement;
 
     use super::*;
+    use crate::ops::ShareCreate;
 
     fn row(number: u8, state: EntryState) -> EntryRow {
         EntryRow {
@@ -839,7 +839,8 @@ mod tests {
 
     /// Every argument that the catalog types as a credential's id is among
     /// `CREDENTIALS`, and nothing else is: its examples have one there. A list
-    /// is a read, which asks its person nothing.
+    /// is a read, which asks its person nothing, and the card of a share calls
+    /// its credential as `lent` does.
     #[test]
     fn an_argument_is_a_credentials_where_the_catalog_types_it_so() {
         let folder = concat!(
@@ -860,7 +861,8 @@ mod tests {
                 typed.extend(ids.map(|(arg, _)| (name.clone(), arg.clone())));
             }
         }
-        typed.retain(|(name, _)| name != VaultList::NAME.as_str());
+        let elsewhere = [VaultList::NAME, ShareCreate::NAME];
+        typed.retain(|(name, _)| elsewhere.iter().all(|it| name != it.as_str()));
         // One of several things, a credential among them, by an id of its own.
         typed.insert(("system.reenable".to_owned(), "item".to_owned()));
         let named = CREDENTIALS.iter().flat_map(|(name, args)| {

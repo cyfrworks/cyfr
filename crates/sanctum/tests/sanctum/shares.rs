@@ -377,7 +377,7 @@ async fn nobody_but_its_owner_learns_of_a_share_or_changes_it() {
             assert_eq!(refusal(refused), missing);
         }
     }
-    let told = json!({ "share": share, "subject": KEY, "owner": rows.owner });
+    let told = json!({ "share": share, "subject": KEY, "name": "OpenAI", "owner": rows.owner });
     assert_eq!(rows.offered(rows.other).await, [told]);
     let used = answer(rows.list(rows.owner, json!({ "share": share })).await);
     assert_eq!(used, json!({ "uses": { "share": share, "uses": [] } }));

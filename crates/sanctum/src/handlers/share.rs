@@ -14,7 +14,8 @@ use prima::{
 };
 
 use super::read;
-use crate::cards::{Also, Arguments};
+use crate::called;
+use crate::cards::{Also, Arguments, Called, Says};
 use crate::deck::{self, Stands, inert};
 use crate::gate::{CallKey, Found};
 use crate::ops::share::{
@@ -26,7 +27,7 @@ use crate::ops::{
     ShareListAnswer, ShareRevoke, ShareRevokeAnswer,
 };
 use crate::people::Belief;
-use crate::rows::{Audience, ShareRow};
+use crate::rows::{Audience, EntryRow, Kept, ShareRow};
 use crate::shares::{self, NOT_SHARED};
 use crate::tables::Rows;
 use crate::{Admitted, Core, Repeat, Sanctum, entropy};
@@ -110,8 +111,7 @@ struct Lending<'a> {
 }
 
 impl Lending<'_> {
-    /// What the confirmation of it says beside what was asked for: which
-    /// credential it is where the call names a share alone, and where that
+    /// What the confirmation of it says beside what was asked for: where that
     /// goes. What is lent stands as its person named, entered and narrowed it,
     /// at the revision of its share, and since they sit in the thread it is
     /// lent to. Fails for what is lent to nobody however it is signed.
@@ -127,10 +127,7 @@ impl Lending<'_> {
             Audience::Person(_) | Audience::Everyone => None,
         };
         let (revision, since) = (self.by.map(|it| it.revision), seat.map(|it| it.since));
-        let named = format!("{} ({})", inert(&row.name), row.id);
-        let named = self.by.map(|_| Also::says("lent", "Credential", named));
-        let mut shown: Vec<_> = named.into_iter().collect();
-        shown.extend(goes(&row.destination));
+        let shown = goes(&row.destination).into();
         Stands::of(shown, &(deck::bound(&row)?, &row.name, revision, since))
     }
 }
@@ -187,6 +184,51 @@ pub(crate) fn lending(
     shown.map_err(|why| why.at(Stage::Fresh))
 }
 
+/// Whom `audience` is, as its owner `whose` reads it.
+fn whom(rows: &Rows<'_, '_>, audience: Audience, whose: PersonId) -> Kept<String> {
+    match audience {
+        Audience::Person(person) => called::person(rows, person, whose),
+        Audience::Thread(thread) => called::thread(rows, thread, whose),
+        Audience::Everyone => Ok("Everyone in this CYFR".to_owned()),
+    }
+}
+
+/// What a call of `decl` lends and whom to, each by what it is called to its
+/// owner, and whom a share was with until now. Who sits in a thread and what
+/// anybody is called may be otherwise as it is signed for, and it holds all the
+/// same: it is with whoever sits there at each use.
+pub(crate) fn names(
+    rows: &Rows<'_, '_>,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<(Called, Option<Also>), Refusal> {
+    let (entry, by, audience) = if decl.name == ShareCreate::NAME {
+        let args: ShareCreateArgs = read(asked)?;
+        (args.subject, None, args.audience)
+    } else if decl.name == ShareAudience::NAME {
+        let args: ShareAudienceArgs = read(asked)?;
+        let row = own(rows, found.athanor, args.share)?;
+        (row.entry, Some(row.audience), args.audience)
+    } else {
+        return Ok((Called::new(), None));
+    };
+    let own = |row: &EntryRow| row.athanor == found.athanor;
+    let entry = rows.entry(entry)?.filter(own).ok_or(NOT_SHARED)?;
+    let what = if by.is_some() { "share" } else { "subject" };
+    let whose = found.person;
+    let named = Called::from([
+        (what, called::credential(rows, &entry)?),
+        (
+            "audience",
+            Says::Name(whom(rows, audience_of(&audience), whose)?),
+        ),
+    ]);
+    let until = by.map(|before| whom(rows, before, whose)).transpose()?;
+    let until = until.map(|before| Also::says("until_now", "Shared until now with", before));
+    Ok((named, until))
+}
+
 /// A share as its owner is shown it.
 fn shown(rows: &Rows<'_, '_>, row: ShareRow, day: u64) -> Result<Share, Refusal> {
     let today = rows.share_uses(row.id, day)?;
@@ -229,6 +271,7 @@ fn page(
         match owner {
             None => yours.push(shown(rows, row, day)?),
             Some(owner) => offered.push(Offered {
+                name: rows.entry(row.entry)?.ok_or(NOT_SHARED)?.name,
                 share: row.id,
                 subject: row.entry,
                 owner,
