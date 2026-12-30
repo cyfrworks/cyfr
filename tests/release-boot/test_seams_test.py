@@ -8,6 +8,7 @@
 # Usage: python3 -I tests/release-boot/test_seams_test.py
 
 import importlib.util
+import os
 import pathlib
 import shutil
 import subprocess
@@ -123,6 +124,24 @@ class Release(unittest.TestCase):
     def test_a_program_with_no_symbols_is_not_taken_for_a_clean_one(self):
         (self.rel / "bin/cyfrd").write_bytes(b"\x7fELF\0" + seams.PROGRAMS["cyfrd"][1])
         self.refused("cyfrd has no symbols")
+
+    def test_image_program_scan_checks_locus_identity_and_test_code(self):
+        fake = self.rel / "bin" / "docker"
+        fake.write_text("""#!/bin/sh
+case "$1" in
+    create) echo fixture ;;
+    cp) cp "$PROGRAM_FIXTURE" "$3" ;;
+esac
+""")
+        fake.chmod(0o755)
+        binary = self.rel / "keeper"
+        env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}", PROGRAM_FIXTURE=str(binary))
+        binary.write_bytes(b"\x7fELF\0\xff Go buildinf:\tpath\tgithub.com/cyfr/locus/keeper\nbuild\t-tags=directlaunch\n")
+        ran = subprocess.run([sys.executable, "-I", str(SCRIPT), "--image-programs", "cyfr-locus", "fixture"],
+                             env=env, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 1, ran.stderr)
+        self.assertIn("cyfr-locus was built with directlaunch", ran.stderr)
+        self.assertIn("cyfr-runner has no symbols, or is not that program", ran.stderr)
 
 
 if __name__ == "__main__":

@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# A release of `cyfrd` and `cyfr-teller` holds nothing a proof or a test would
-# come in by.
+# A release holds nothing a proof or a test would come in by. Check the
+# home's release contents and the CYFR programs in each shipped image.
 #
 #   python3 -I tests/release-boot/test_seams.py REL       release.sh's folder
 #   python3 -I tests/release-boot/test_seams.py --image IMAGE     Dockerfile's
+#   python3 -I tests/release-boot/test_seams.py --image-programs KIND IMAGE
 #
 # A test double is compiled in or it is not: no setting reaches one at run
 # time, so what is read is the release itself.
@@ -17,11 +18,11 @@
 #     has them and, in an image, what Dockerfile writes of users and
 #     licences, and the link service with those it trusts for its relays. So
 #     cyfr-fixture is in none, under any name.
-#   - Neither program has a function of a `testkit` or `testing` module of any
+#   - No Rust program has a function of a `testkit` or `testing` module of any
 #     crate, by its symbols, which a release keeps, nor says anything that only
 #     those modules' source says. That the symbols are there to be read, and
 #     that what a program does say is found, is held first.
-#   - No program names cyfr-fixture.
+#   - No program names cyfr-fixture, and no Go program enables directlaunch.
 #
 # Every finding is printed. Exit 0 and one line, `CYFR_TEST_SEAMS=ok`, when
 # there is none, 1 when there is, 64 on usage.
@@ -40,6 +41,34 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROGRAMS = {
     "cyfrd": (b"5cyfrd", b"usage: cyfrd serve --description"),
     "cyfr-teller": (b"6teller", b"it needs a user of its own"),
+}
+GO_BUILD_INFO = b"\xff Go buildinf:"
+KEEPER = "github.com/cyfr/locus/keeper"
+
+
+def go_program(path):
+    return GO_BUILD_INFO, f"path\t{path}\n".encode()
+
+
+HOME_IMAGE_PROGRAMS = {
+    **{f"usr/local/bin/{name}": markers for name, markers in PROGRAMS.items()},
+    "usr/local/bin/cyfr-link": go_program("github.com/cyfr/codex/cmd/cyfr-link"),
+}
+IMAGE_PROGRAMS = {
+    "cyfr": HOME_IMAGE_PROGRAMS,
+    "cyfr-enterprise": {
+        **HOME_IMAGE_PROGRAMS,
+        "usr/local/bin/cyfr-hostd": go_program("github.com/cyfrworks/cyfr/enterprise/cmd/cyfr-hostd"),
+    },
+    "cyfr-locus": {
+        "usr/local/bin/cyfr-locus": go_program(KEEPER),
+        "usr/local/bin/cyfr-runner": (b"11cyfr_runner", b"cyfr-runner: the control descriptor"),
+        "usr/local/bin/cyfr-guest": go_program(f"{KEEPER}/cmd/cyfr-guest"),
+        **{
+            f"opt/cyfr/bin/{name}": go_program(f"{KEEPER}/cmd/{name}")
+            for name in ("cyfr-stub", "cyfr-browser", "cyfr-claude-code", "cyfr-codex", "cyfr-acp")
+        },
+    },
 }
 DOUBLES = ("testkit", "testing")
 # A double's own words, long enough that nothing else says them by chance.
@@ -75,18 +104,43 @@ def doubles_words():
     return words
 
 
-def of_a_program(name, data, words):
-    crate, usage = PROGRAMS[name]
+def of_a_program(name, data, words, markers):
+    identity, usage = markers
     if data[:4] != b"\x7fELF":
         return [f"{name} is no program"]
-    if crate not in data or usage not in data:
+    if identity not in data or usage not in data:
         return [f"{name} has no symbols, or is not that program: nothing can be told of it"]
     # A path's parts are written with their length before them, in both of
     # rustc's manglings.
-    found = [f"{name} has functions of a `{it}` module" for it in DOUBLES if f"{len(it)}{it}".encode() in data]
-    found += [f"{name} says what only a test double does: {word.decode()!r}" for word in sorted(words) if word in data]
+    found = []
+    if identity == GO_BUILD_INFO:
+        if re.search(rb"build\t-tags=[^\n]*\bdirectlaunch\b", data):
+            found.append(f"{name} was built with directlaunch")
+    else:
+        found += [f"{name} has functions of a `{it}` module" for it in DOUBLES if f"{len(it)}{it}".encode() in data]
+        found += [f"{name} says what only a test double does: {word.decode()!r}" for word in sorted(words) if word in data]
     if b"cyfr-fixture" in data or b"cyfr_fixture" in data:
         found.append(f"{name} names cyfr-fixture")
+    return found
+
+
+def image_programs(kind, image, scratch, words):
+    """Check the actual image's CYFR programs without running any of them."""
+    made = subprocess.run(["docker", "create", "--pull", "never", image], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    found = []
+    try:
+        binary = pathlib.Path(scratch) / "program"
+        for path, markers in IMAGE_PROGRAMS[kind].items():
+            copied = subprocess.run(["docker", "cp", f"{made}:/{path}", str(binary)],
+                                    capture_output=True, check=False)
+            if copied.returncode or not binary.is_file():
+                found.append(f"it has no readable {path}")
+            else:
+                found += of_a_program(pathlib.Path(path).name, binary.read_bytes(), words, markers)
+            binary.unlink(missing_ok=True)
+    finally:
+        subprocess.run(["docker", "rm", "--volumes", made], check=True, capture_output=True)
     return found
 
 
@@ -155,19 +209,25 @@ def of_an_image(image, scratch):
 
 
 def main(argv):
-    if len(argv) not in (1, 2) or (len(argv) == 2) != (argv[0] == "--image"):
-        print("usage: test_seams.py REL | --image IMAGE", file=sys.stderr)
+    programs_only = len(argv) == 3 and argv[0] == "--image-programs" and argv[1] in IMAGE_PROGRAMS
+    from_image = len(argv) == 2 and argv[0] == "--image"
+    if not (programs_only or from_image or len(argv) == 1 and not argv[0].startswith("-")):
+        print("usage: test_seams.py REL | --image IMAGE | --image-programs KIND IMAGE", file=sys.stderr)
         return 64
     with tempfile.TemporaryDirectory(prefix="cyfr-test-seams.") as scratch:
-        files, read, prefix, also, programs = of_an_image(argv[1], scratch) if len(argv) == 2 else of_a_folder(pathlib.Path(argv[0]))
-        manifest = f"{prefix}/prism/manifest.json"
-        if manifest not in files:
-            sys.exit(f"test_seams: the release has no {manifest}")
-        found = of_the_files(files, shipped(prefix, read(manifest)) | also) + of_the_tree(files, read, prefix)
         words = doubles_words()
-        for name in PROGRAMS:
-            if f"{programs}/{name}" in files:
-                found += of_a_program(name, read(f"{programs}/{name}"), words)
+        if programs_only:
+            found = image_programs(argv[1], argv[2], scratch, words)
+        else:
+            files, read, prefix, also, programs = of_an_image(argv[1], scratch) if from_image else of_a_folder(pathlib.Path(argv[0]))
+            manifest = f"{prefix}/prism/manifest.json"
+            if manifest not in files:
+                sys.exit(f"test_seams: the release has no {manifest}")
+            found = of_the_files(files, shipped(prefix, read(manifest)) | also) + of_the_tree(files, read, prefix)
+            expected = HOME_IMAGE_PROGRAMS if from_image else {f"{programs}/{name}": markers for name, markers in PROGRAMS.items()}
+            for path, markers in expected.items():
+                if path in files:
+                    found += of_a_program(pathlib.Path(path).name, read(path), words, markers)
     for why in found:
         print(f"::error::the release: {why}", file=sys.stderr)
     if found:

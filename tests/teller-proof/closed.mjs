@@ -24,5 +24,24 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.argv[2];
   const wanted = inventory(JSON.parse(readFileSync(dir + "/canaries")));
   files(dir + "/cell/home", wanted);
-  for (const file of ["boot.log", "locus.log"]) clean(readFileSync(dir + "/cell/" + file), wanted, file);
+  for (const pass of ["first", "second"]) {
+    for (const role of ["boot", "teller", "locus"]) {
+      const file = role + "-" + pass + ".log";
+      const data = readFileSync(dir + "/cell/" + file);
+      const lines = data.toString().split("\n");
+      const start = lines.findLastIndex((line) => role === "boot"
+        ? line.startsWith('{"t":"ready",')
+        : line === "custody " + pass + " " + role + " start");
+      const stop = lines.findLastIndex((line) => role === "boot"
+        ? line.startsWith('{"t":"exit",')
+        : line === "custody " + pass + " " + role + " stop");
+      assert.ok(start >= 0, file + " lacks its start line");
+      assert.ok(stop > start, file + " lacks its stop line");
+      if (role === "locus") {
+        assert.ok(lines.slice(start + 1, stop).some((line) => line.startsWith("[Locus] runtime ready on ")),
+          file + " lacks its readiness line");
+      }
+      clean(data, wanted, file);
+    }
+  }
 }

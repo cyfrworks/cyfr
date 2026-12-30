@@ -67,11 +67,15 @@ case "$what:$all" in
   teller:'run --detach'*'-teller --restart'*) mkdir "$containers/$name"; exit 125 ;;
   no-locus:'run --detach'*'role runtime'*) mkdir "$containers/$name"; exit 125 ;;
   home:'run --detach'*'cyfrd serve'* | shared-home:'run --detach'*'cyfrd serve'*) mkdir "$containers/$name"; exit 125 ;;
+  failed-log:'logs --follow '*) exit 1 ;;
+  failed-teller-log:logs*'-teller') exit 1 ;;
+  failed-locus-log:'logs '*'-locus') if [ -f "$containers/$2/stopped" ]; then exit 1; fi ;;
 esac
 case "$all" in
   *'chown -R '*) printf '%s\n' "${all#*chown -R }" >"$owners" ;;
   *'admin setup-link'*) printf 'http://localhost:1/setup#%064d\n' 0 ;;
   'run --detach'*) mkdir "$containers/$name" ;;
+  'stop '*) [ -d "$containers/$2" ] && touch "$containers/$2/stopped" ;;
   'rm --force'*) shift 2; for word in "$@"; do rm -rf "${containers:?}/${word:?}"; done ;;
   logs*-locus) echo 'runtime ready' ;;
   inspect*Running*) echo true ;;
@@ -204,7 +208,7 @@ PY
     ;;
   *)
     cell one
-    [ "$what" != no-locus ] || cell_locus "$WORK/one"
+    case "$what" in no-locus|failed-locus-log) cell_locus "$WORK/one" ;; esac
     server_start "$WORK/one"
     ;;
 esac
@@ -233,6 +237,9 @@ one teller 1 'did not start'
 one home 1 'did not start'
 one shared-home 1 'did not start'
 one locus 0 ''
+one failed-log 1 'could not follow the log'
+one failed-teller-log 1 'could not collect the log'
+one failed-locus-log 1 'could not collect the log'
 one no-locus 1 'did not start'
 one locus-bins 0 ''
 one refused 0 ''
@@ -243,5 +250,29 @@ one sign-in 1 'was not signed in'
 [ "$(cat "$scratch/sign-in/there")" = sign-in.json ] || wrong "the control: the browser was given no passkey"
 [ -z "$(ls -A "$scratch/sign-in/out")" ] || wrong "sign-in leaves $(ls -A "$scratch/sign-in/out" | paste -sd ' ') in the output folder"
 one outline 0 ''
+
+# A quiet Teller still has bookends in each pass's Docker log. The
+# closed proof refuses a lost collector or a cut-off read.
+mkdir -p "$scratch/closed/cell/home"
+touch "$scratch/closed/cell/home/home.db" "$scratch/closed/cell/boot.log" "$scratch/closed/cell/locus.log"
+printf '{"probe":"synthetic-custody-control"}\n' >"$scratch/closed/canaries"
+for pass in first second; do
+  printf '{"t":"ready","activation":"test"}\n{"t":"exit","generation":1}\n' >"$scratch/closed/cell/boot-$pass.log"
+  printf 'custody %s teller start\ncustody %s teller stop\n' "$pass" "$pass" >"$scratch/closed/cell/teller-$pass.log"
+  printf 'custody %s locus start\n[Locus] runtime ready on 127.0.0.1:1\ncustody %s locus stop\n' \
+    "$pass" "$pass" >"$scratch/closed/cell/locus-$pass.log"
+done
+closed() { node "$root/tests/teller-proof/closed.mjs" "$scratch/closed" >"$scratch/closed.said" 2>&1; }
+closed || wrong "complete custody logs were refused: $(cat "$scratch/closed.said")"
+sed -i '$d' "$scratch/closed/cell/locus-first.log"
+if closed || ! grep -qF 'locus-first.log lacks its stop line' "$scratch/closed.said"; then
+  wrong "the closed custody proof did not refuse a cut-off Locus log"
+fi
+printf 'custody first locus stop\n' >>"$scratch/closed/cell/locus-first.log"
+: >"$scratch/closed/cell/teller-second.log"
+if closed || ! grep -qF 'teller-second.log lacks its start line' "$scratch/closed.said"; then
+  wrong "the closed custody proof did not refuse an empty Teller log"
+fi
+
 [ "$failed" = 0 ] || exit 1
 echo "release-test: all cases passed"
