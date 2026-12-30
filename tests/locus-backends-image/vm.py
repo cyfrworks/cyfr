@@ -1686,7 +1686,12 @@ def sleeps_for_anothers_room(image):
     try:
         up_wall(stack, TIGHT_WORK)
         c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+        def renewed():
+            for owner in (a, b):
+                c.running(owner, lease_ms=60_000)
+
         a_boot = boot_id(c, a)
+        renewed()
         uid = disk_record(stack, a)["uid"]
         expect(hog(c, a, 64 * MIB, "k") == 64 * MIB, "a program holds 64 MiB")
         expect(sh(c, a, "echo kept > kept")["status"] == 0, "the session writes a file")
@@ -1702,8 +1707,10 @@ def sleeps_for_anothers_room(image):
         expect(sh(c, a, beats, "gone")["status"] == 0, "the second session's child writes")
         rest(c.mcp(a, "probe", key="gone", home_id=row_of(a)).session)
         asked = stack.logs().count(GIVE_WAY_SAID)
+        renewed()
         charged_at_reading(stack, uid, "the VM to be charged its reading")
         rest()
+        renewed()
         b_boot = boot_id(c, b, "b")
         expect(b_boot != a_boot and list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and not ended(c, a, session)
                and stack.logs().count(GIVE_WAY_SAID) == asked,
@@ -1712,6 +1719,7 @@ def sleeps_for_anothers_room(image):
         closed(c, a, "gone")
         expect(uid not in vmms(stack).values(), "a session closed while its VM sleeps ends, and wakes nothing", vmms(stack))
         closed(c, b, "b")
+        renewed()
         began = time.monotonic()
         expect(hog(c, a, 0, "k") == 64 * MIB and boot_id(c, a) == a_boot, "woken, it is where it was")
         print(f"put to sleep for another's start, it answered its next messages in {(time.monotonic() - began) * 1000:.0f} ms",
@@ -1723,11 +1731,13 @@ def sleeps_for_anothers_room(image):
         # A checkpoint someone wrote to: the session ends, and the next boots the disk.
         slept_disk, _, slept_vm = said_of_vm(stack, c, a, session)
         rest()
+        renewed()
         boot_id(c, b, "b2")
         expect(vmms(stack) and uid not in vmms(stack).values(), "it sleeps again", vmms(stack))
         spoiled = stack.observe(f"printf x | dd of=$(ls {CHECKPOINTS}/machines/*/vmstate) bs=1 seek=4096 conv=notrunc")
         expect(spoiled.returncode == 0, "the checkpoint is written to", spoiled.stderr)
         closed(c, b, "b2")
+        renewed()
         c.send(a, session, [json.dumps({"jsonrpc": "2.0", "id": 99, "method": "ping"})])
         eventually(lambda: ended(c, a, session), "the session of a checkpoint that is not what was saved to end")
         expect("its vmstate differs" in stack.logs(), "the keeper says why", stack.logs()[-2000:])
@@ -1778,7 +1788,17 @@ def ends_with_its_homes_secret(image):
             uid = disk_record(stack, a)["uid"]
             charged_at_reading(stack, uid, "the VM to be charged its reading")
             session = c.mcp(a, "probe", key=key, home_id=row_of(a)).session
+            sleeps = stack.logs().count(SLEEPS_SAID)
             expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+            status, answer = c.mcp(b, "probe", key=key, home_id=row_of(b)).request("tools/list", {})
+            if status == 409 and answer.get("error") == "capacity":
+                # Saving can outlast an admission wait. Wait for this VM to give up its charge before opening again.
+                renewed()
+                eventually(lambda: stack.logs().count(SLEEPS_SAID) > sleeps,
+                           "the first VM's checkpoint to be saved and its place released", timeout_s=60)
+                renewed()
+            else:
+                expect(status == 200 and "result" in answer, "the second VM's session opens", answer)
             b_boot = boot_id(c, b, key)
             expect(list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and len(saved_files(stack)) == 4
                    and disk_record(stack, a).get("resumable") is True, "one VM sleeps and the other runs",

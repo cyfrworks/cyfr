@@ -6,8 +6,6 @@
 
 #[path = "programs/brain.rs"]
 mod brain;
-#[path = "programs/browser.rs"]
-mod browser;
 #[path = "programs/chats.rs"]
 mod chats;
 #[path = "programs/crash.rs"]

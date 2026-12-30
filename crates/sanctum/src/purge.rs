@@ -4,7 +4,8 @@
 //! Erasing an athanor or a shared thread that is being erased. Every domain
 //! deletes what it keeps there, unread, and Sanctum deletes its own rows
 //! and the athanor or the thread itself last. An athanor's go so many in one
-//! commit, and so do the decisions the home has kept long enough.
+//! commit, and so do the decisions the home has kept long enough and the
+//! invitations whose time is up.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,8 +29,8 @@ pub(crate) const RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 /// How many rows go in one commit: nobody else writes while they do.
 const BATCH: u64 = 500;
 
-/// How often the shared threads and the decisions that were kept long enough
-/// are looked for.
+/// How often the shared threads and the decisions that were kept long enough,
+/// and the invitations whose time is up, are looked for.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// Begins erasing `athanor`: nobody enters it again, and every domain is owed
@@ -113,6 +114,29 @@ pub(crate) async fn forget(core: &Arc<Core>, token: &Token) -> Result<usize, Ref
     Ok(gone)
 }
 
+/// Drops every invitation whose time is up, and says how many went: so many in
+/// one commit, and no other is begun once `token` is cancelled. A home whose
+/// storage is depleted still does it.
+pub(crate) async fn lapse(core: &Arc<Core>, token: &Token) -> Result<u64, Refusal> {
+    let mut gone = 0;
+    while !token.is_cancelled() {
+        let held = core.clone();
+        let due = core
+            .store
+            .read(move |tx| Ok::<_, Refusal>(held.rows(tx).invitations_over(tx.now().0)?));
+        if due.await? == 0 {
+            break;
+        }
+        let held = core.clone();
+        let dropped = core.store.write(Lane::Control, move |tx| {
+            let rows = held.rows_mut(tx);
+            Ok::<_, Refusal>(rows.drop_invitations_over(tx.now().0, BATCH)?)
+        });
+        gone += dropped.await?;
+    }
+    Ok(gone)
+}
+
 /// The decisions that go at `now`, as many as go in one commit.
 fn over(core: &Core, rows: &Rows<'_, '_>, now: u64) -> Kept<Vec<u64>> {
     let Some(before) = now.checked_sub(IDEMPOTENCY_RETENTION_MS) else {
@@ -126,12 +150,17 @@ fn over(core: &Core, rows: &Rows<'_, '_>, now: u64) -> Kept<Vec<u64>> {
     Ok(over)
 }
 
-/// Looks for threads to erase and decisions to drop when the home starts and
-/// every now and then after, for as long as it is open.
+/// Looks for threads to erase, and for decisions and invitations to drop, when
+/// the home starts and every now and then after, for as long as it is open.
 pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
     loop {
         // A home that is no longer this process's has another that looks.
-        for swept in [sweep(&core).await, forget(&core, &token).await] {
+        let swept = [
+            sweep(&core).await.map(drop),
+            forget(&core, &token).await.map(drop),
+            lapse(&core, &token).await.map(drop),
+        ];
+        for swept in swept {
             if swept.is_err_and(|why| why == Refusal::from(StoreError::NotOwner)) {
                 return Exit::Done;
             }

@@ -846,6 +846,55 @@
     },
     {
       "expect": {
+        "kept_bytes": 17,
+        "stderr_bytes": 17,
+        "stderr_tail": "before "
+      },
+      "kind": "tail",
+      "name": "the_tail_holds_an_unfinished_value_that_contains_a_complete_one",
+      "secrets": [
+        "abcdefgh",
+        "abcdefghijk"
+      ],
+      "writes": [
+        "before abcdefghij"
+      ]
+    },
+    {
+      "expect": {
+        "kept_bytes": 24,
+        "stderr_bytes": 24,
+        "stderr_tail": "before [REDACTED] after"
+      },
+      "kind": "tail",
+      "name": "the_tail_masks_the_longer_value_once_it_is_complete",
+      "secrets": [
+        "abcdefgh",
+        "abcdefghijk"
+      ],
+      "writes": [
+        "before abcdefghij",
+        "k after"
+      ]
+    },
+    {
+      "expect": {
+        "kept_bytes": 17,
+        "stderr_bytes": 17,
+        "stderr_tail": "before "
+      },
+      "kind": "tail",
+      "name": "the_tail_does_not_reveal_a_complete_value_that_crosses_the_cut",
+      "secrets": [
+        "abcdefghij",
+        "efghijklmnop"
+      ],
+      "writes": [
+        "before abcdefghij"
+      ]
+    },
+    {
+      "expect": {
         "kept_bytes": 69632,
         "stderr_bytes": 70004,
         "stderr_tail": {
@@ -6460,6 +6509,17 @@
       "token: sk-ca",
       "nary-01234",
       "56789 done\r\n",
+      "repeat ",
+      "abababa",
+      "b",
+      "a",
+      "x",
+      " again ",
+      "ababa",
+      "bab",
+      "a",
+      "c",
+      " done\n",
       "and sk-c"
     ],
     "end": "[REDACTED]",
@@ -6467,10 +6527,24 @@
       "token: ",
       "",
       "[REDACTED] done\r\n",
+      "repeat ",
+      "",
+      "",
+      "",
+      "[REDACTED]ax",
+      " again ",
+      "",
+      "",
+      "",
+      "[REDACTED]",
+      " done\n",
       "and "
     ],
     "secrets": [
-      "sk-canary-0123456789"
+      "sk-canary-0123456789",
+      "abababab",
+      "ababababac",
+      "babababaz"
     ]
   },
   "open": {
