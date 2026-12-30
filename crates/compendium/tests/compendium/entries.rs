@@ -134,6 +134,36 @@ async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
             .is_empty()
     );
 
+    // One that was written and never built is among them, in its place, and is
+    // said to come from nowhere yet.
+    home.write("r:local.github", 0, &[("a.txt", "a")])
+        .await
+        .unwrap();
+    home.write("s:local.pack", 0, &[("SKILL.md", "a")])
+        .await
+        .unwrap();
+    let mut all: Vec<_> = shipped_names()
+        .chain(["r:local.github", "s:local.pack", "t:local.weather-lookup"].map(str::to_owned))
+        .collect();
+    all.sort_unstable();
+    assert_eq!(search(&home, None, None).await, all);
+    assert_eq!(
+        search(&home, Some("github"), Some(Kind::Reagent)).await[0],
+        "r:local.github"
+    );
+    let args = EntrySearchArgs {
+        after: None,
+        kind: None,
+        text: Some("local.github".to_owned()),
+    };
+    let call = home.admit::<EntrySearch>(args).await;
+    let found = EntryHandlers::search(&*home.compendium, call)
+        .await
+        .unwrap();
+    let EntrySearchAnswer::Entries { entries, .. } = found;
+    let origins: Vec<_> = entries.into_iter().map(|it| it.origin).collect();
+    assert_eq!(origins, [None, Some(Origin::Seed)]);
+
     // Somebody else's athanor has none of them, and says so as of an entry
     // that never was.
     let other = person(people().seated[1]);

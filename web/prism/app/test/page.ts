@@ -13,6 +13,8 @@ export class Page {
   readonly style: Record<string, string> = {};
   readonly #listeners = new Map<string, Listener[]>();
   children: (Page | string)[] = [];
+  /** Taken out of what it was in. What was never put anywhere is taken to be on the screen. */
+  #isOut = false;
   parentElement: Page | undefined;
   value = "";
   disabled = false;
@@ -70,7 +72,14 @@ export class Page {
     return this.attributes.has("open");
   }
   set open(on: boolean) {
+    if (on === this.open) return;
     this.toggleAttribute("open", on);
+    // A browser says so once whatever opened or closed it is done.
+    queueMicrotask(() => this.dispatch("toggle"));
+  }
+
+  get isConnected(): boolean {
+    return this.parentElement?.isConnected ?? !this.#isOut;
   }
 
   get hidden(): boolean {
@@ -85,6 +94,7 @@ export class Page {
       if (typeof child !== "string") {
         child.remove();
         child.parentElement = this;
+        child.#isOut = false;
       }
       this.children.push(child);
     }
@@ -98,7 +108,7 @@ export class Page {
     return child;
   }
   replaceChildren(...children: (Page | string)[]): void {
-    for (const child of this.children) if (typeof child !== "string") child.parentElement = undefined;
+    for (const child of this.children) if (typeof child !== "string") child.#leaves();
     this.children = [];
     this.append(...children);
   }
@@ -107,11 +117,15 @@ export class Page {
     if (!parentElement) return;
     parentElement.children = parentElement.children.map((child) => (child === this ? other : child));
     other.parentElement = parentElement;
-    this.parentElement = undefined;
+    this.#leaves();
   }
   remove(): void {
     if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
+    this.#leaves();
+  }
+  #leaves(): void {
     this.parentElement = undefined;
+    this.#isOut = true;
   }
 
   get textContent(): string {
@@ -156,7 +170,10 @@ export class Page {
     for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
-    if (!this.disabled) this.dispatch("click");
+    if (this.disabled) return;
+    this.dispatch("click");
+    // A browser opens and closes what is folded once its summary was heard.
+    if (this.tagName === "summary" && this.parentElement) this.parentElement.open = !this.parentElement.open;
   }
   focus(): void {
     Object.assign(document, { activeElement: this });

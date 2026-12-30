@@ -243,7 +243,7 @@ pub mod build {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub reason: Option<String>,
+        pub reason: Option<Why>,
         pub state: BuildState,
     }
     ::prima::object_only!(Build);
@@ -256,9 +256,6 @@ pub mod build {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("build", &self.build, 41, 41)?;
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
-            if let Some(value) = &self.reason {
-                ::prima::op::check_text("reason", value, 1, 64)?;
-            }
             Ok(())
         }
     }
@@ -281,6 +278,71 @@ pub mod build {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Why {
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "reagent_invalid")]
+        ReagentInvalid,
+        #[serde(rename = "reagent_feature_refused")]
+        ReagentFeatureRefused,
+        #[serde(rename = "reagent_import_refused")]
+        ReagentImportRefused,
+        #[serde(rename = "wit_invalid")]
+        WitInvalid,
+        #[serde(rename = "wit_mismatch")]
+        WitMismatch,
+        #[serde(rename = "tincture_invalid")]
+        TinctureInvalid,
+        #[serde(rename = "scroll_empty")]
+        ScrollEmpty,
+        #[serde(rename = "scroll_path_invalid")]
+        ScrollPathInvalid,
+        #[serde(rename = "scroll_name_reserved")]
+        ScrollNameReserved,
+        #[serde(rename = "entry_too_large")]
+        EntryTooLarge,
+        #[serde(rename = "version_immutable")]
+        VersionImmutable,
+        #[serde(rename = "library_invalid")]
+        LibraryInvalid,
+        #[serde(rename = "storage_depleted")]
+        StorageDepleted,
+        #[serde(rename = "storage_quota_reached")]
+        StorageQuotaReached,
+        #[serde(rename = "capacity")]
+        Capacity,
+        #[serde(rename = "timeout")]
+        Timeout,
+        #[serde(rename = "memory")]
+        Memory,
+        #[serde(rename = "no_memory")]
+        NoMemory,
+        #[serde(rename = "unavailable")]
+        Unavailable,
+        #[serde(rename = "unauthorized")]
+        Unauthorized,
+        #[serde(rename = "malformed")]
+        Malformed,
+        #[serde(rename = "protocol_mismatch")]
+        ProtocolMismatch,
+        #[serde(rename = "output_invalid")]
+        OutputInvalid,
+        #[serde(rename = "abandoned")]
+        Abandoned,
+        #[serde(rename = "other")]
+        Other,
+    }
+    ::prima::name_only!(Why);
     /// What answers for `build`. `cyfrd` binds each method to its name.
     pub trait BuildHandlers: Send + Sync + 'static {
         /// Build a version of an entry from its source.

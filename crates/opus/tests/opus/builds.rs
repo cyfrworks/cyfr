@@ -498,7 +498,11 @@ impl Builds {
             State::Built => "built",
             State::Refused => "refused",
         };
-        (state, build.reason, versions.len())
+        let why = build.reason.map(|why| {
+            let named = serde_json::to_value(why).unwrap();
+            named.as_str().unwrap().to_owned()
+        });
+        (state, why, versions.len())
     }
 
     async fn log(&self, build: RunId) -> String {

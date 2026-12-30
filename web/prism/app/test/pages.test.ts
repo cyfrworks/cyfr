@@ -22,6 +22,7 @@ import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
+import { BUILT_NOTHING } from "../src/reasons.ts";
 import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
@@ -61,6 +62,7 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
   }
+  made.open = true;
   made.button(title).click();
   for (let turn = 0; turn < 5; turn++) await settle();
 }
@@ -414,7 +416,50 @@ test("a crew member's tools are sent only where they were changed, and one who i
   const named = { [words("crew.set").labels.name as string]: "Bo", [Text]: "Help." };
   await fill(made, "Add one to your crew", { ...named, [Tools]: " " });
   await fill(made, "Add one to your crew", { ...named, [Tools]: "file.read note.add" });
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", text: "Help." }, { name: "Bo", text: "Help.", tools: ["file.read", "note.add"] }]);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", seen: 0, text: "Help." }, { name: "Bo", seen: 0, text: "Help.", tools: ["file.read", "note.add"] }]);
+});
+
+test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {
+  const labels = words("crew.set").labels as { text: string; tools: string };
+  const member = (revision: number, text: string) => ({ name: "Ada", brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+  let held = member(3, "Be brief.");
+  const { ground: on, kernel } = await ground({
+    "crew.list": ({ after }: Json) => (after ? { crew: { members: [held] } } : { crew: { members: [{ ...member(1, "Yours."), name: "aqua" }], next: "aqua" } }),
+    "crew.set": ({ seen, text }: Json) => (seen === held.revision ? { set: { member: (held = member(seen + 1, text)) } } : { changed: { revision: held.revision } }),
+  });
+  const made = await shown(settings(on, "aqua"));
+  made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Crew")?.button("More").click();
+  await settle();
+  made.classed("row").find((row) => row.textContent.includes("Ada"))?.button("Change").click();
+  held = member(4, "Be thorough.");
+
+  await fill(made, "Change Ada", { [labels.text]: "Be kind." });
+  const open = form(made, "Change Ada");
+  const typed = open.tagged("textarea")[0] as Page;
+  assert.deepEqual([open.getAttribute("open"), typed.value, held.text], ["", "Be kind.", "Be thorough."]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^Ada was changed elsewhere since you opened this\. Nothing was saved/);
+  assert.deepEqual([open.tagged("dt").map((of) => of.textContent), open.tagged("dd").map((of) => of.textContent)], [[labels.text], ["Be thorough."]]);
+  assert.throws(() => open.button("Change Ada"));
+
+  // Whoever leaves the form there has agreed to nothing: it is asked anew.
+  open.button("Cancel").click();
+  open.open = true;
+  await fill(made, "Change Ada", {});
+  assert.equal(held.text, "Be thorough.");
+  open.button("Save mine over it").click();
+  await settle();
+  assert.deepEqual([held, kernel.asked("crew.set").map(({ seen }) => seen)], [member(5, "Be kind."), [3, 3, 4]]);
+  assert.equal(form(made, "Change Ada"), undefined);
+});
+
+test("a file of a source that was changed elsewhere is not removed, and the page says so", async () => {
+  const { ground: on, kernel } = await ground({ "source.write": { changed: { revision: 9 } } });
+  const made = await shown(entry(on, "t:local.weather-lookup"));
+  const read = kernel.asked("entry.inspect").length;
+  made.button("Remove").click();
+  await settle();
+  assert.match(made.classed("trouble")[0]?.textContent ?? "", /changed elsewhere since this page read it, and nothing was done/);
+  assert.equal(kernel.asked("entry.inspect").length, read);
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
@@ -698,29 +743,40 @@ test("a picture that is closed, or in whose place another file stands, is let go
   }
 });
 
-/** A home that keeps one source, its builds and its versions. */
+/** A home that keeps one entry of a person's own: its source, its builds and its versions. It answers as a home does. */
 function writes(entry: string, held: Json = {}) {
   const files = new Map<string, string>();
-  const state: Json = { revision: 0, versions: [], ...held };
+  // An athanor counts all its sources together, so none begins at 1.
+  const state: Json = { last: 40, revision: 0, versions: [], logs: {}, ...held };
+  const isThere = () => state.revision > 0 || state.versions.length > 0;
   const answers = {
-    "source.write": ({ at, path, content }: Json) => {
+    "source.write": ({ at, path, content, remove }: Json) => {
+      // What a file holds already is not written again, whichever revision it was seen at.
+      if (state.revision > 0 && files.get(path) === content?.text) return { written: { revision: state.revision } };
       if (at !== state.revision) return { changed: { revision: state.revision } };
-      files.set(path, content.text);
-      return { written: { revision: ++state.revision } };
+      if (remove) files.delete(path);
+      else files.set(path, content.text);
+      return { written: { revision: (state.revision = ++state.last) } };
     },
-    "entry.inspect": () => {
-      const { revision, ...rest } = state;
+    "entry.inspect": ({ file, log }: Json) => {
+      if (log) return { log: { build: log, text: state.logs[log] } };
+      if (!isThere()) return refusal("entry_not_found", "There is no such entry here.", "not_found");
+      if (file) return files.has(file) ? { file: { path: file, revision: state.revision, content: { text: files.get(file) } } } : refusal("file_not_found", "The source has no such file.", "not_found");
+      const { revision, versions, origin, build } = state;
       const source = { revision, more: false, files: [...files].map(([path, { length }]) => ({ path, bytes: length })) };
-      return { entry: { entry, ...rest, ...(revision ? { source } : {}) } };
+      return { entry: { entry, versions, ...(origin ? { origin } : {}), ...(build ? { build } : {}), ...(revision ? { source } : {}) } };
     },
-    "build.compile": () => ({ build: (state.build = { build: "exec_1", entry: `${entry}:0.1.0`, state: "queued" }) }),
+    "build.compile": () => ({ build: (state.build = { build: `exec_${++state.last}`, entry: `${entry}:0.1.0`, state: "queued" }) }),
     "build.validate": () => ({ valid: { entry: `${entry}:0.1.0`, toolchain: "rust" } }),
   };
   return { files, state, answers };
 }
 const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.0.0/skills/builder/${path}`, import.meta.url), "utf8");
+const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
+const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
+const areaOf = (on: Page) => on.classed("source")[0] as Page;
 
-test("a person begins an entry of their own with files that build as they are, and never over one they write", async () => {
+test("a person begins an entry of their own with files that build as they are", async () => {
   for (const [kind, named, paths] of [["r", "r:local.my-thing", ["cyfr-manifest.json", "wit/world.wit", "src/lib.rs"]], ["s", "s:local.my-thing", ["cyfr-manifest.json", "SKILL.md"]]] as [string, string, string[]][]) {
     const home = writes(named);
     const { ground: on, kernel, gone } = await ground(home.answers);
@@ -729,22 +785,55 @@ test("a person begins an entry of their own with files that build as they are, a
     assert.match(form(made, "Write your own").textContent, /lowercase letters, digits and hyphens/);
     assert.deepEqual(kernel.asked("source.write"), []);
     await fill(made, "Write your own", { What: kind, Name: "my-thing" });
+    await turns();
     assert.deepEqual([...home.files.keys()], paths);
-    assert.deepEqual(kernel.asked("source.write").map(({ entry, at }) => [entry, at]), paths.map((_, at) => [named, at]));
+    // Each at what the one before it was answered.
+    assert.deepEqual(kernel.asked("source.write").map(({ entry, at }) => [entry, at]), paths.map((_, at) => [named, at && 40 + at]));
     const manifest = JSON.parse(home.files.get("cyfr-manifest.json") ?? "");
     assert.deepEqual([manifest.name, manifest.publisher, manifest.version, "scroll" in manifest], ["my-thing", "local", "0.1.0", kind === "s"]);
     assert.deepEqual(gone, [{ page: "entries", entry: named }]);
-
-    const before = new Map(home.files);
-    await fill(made, "Write your own", { What: kind, Name: "my-thing" });
-    assert.ok(made.textContent.includes(`You write ${named} already.`));
-    assert.deepEqual([home.files, gone.length], [before, 1]);
-    // There is nothing to copy before it was built.
-    assert.equal(form(await shown(entry(on, named)), "Make your own"), undefined);
   }
   // A reagent's are the first example the guide that ships shows.
   const guide = read("SKILL.md");
   assert.ok(guide.includes(WORLD.replace("starter", "my-thing")) && guide.includes(PROGRAM));
+});
+
+test("an entry that is there is opened by its name and never begun again, whatever of it was changed", async () => {
+  for (const [kind, named, path] of [["r", "r:local.my-thing", "src/lib.rs"], ["s", "s:local.my-thing", "SKILL.md"]] as [string, string, string][]) {
+    const home = writes(named);
+    const { ground: on, kernel, gone } = await ground(home.answers);
+    const made = await shown(entries(on));
+    const begins = async () => {
+      await fill(made, "Write your own", { What: kind, Name: "my-thing" });
+      await turns();
+    };
+    await begins();
+    // The manifest stays as it was begun, which is the usual case.
+    home.files.set(path, "what I wrote");
+    const [before, asked] = [new Map(home.files), kernel.asked("source.write").length];
+    await begins();
+    assert.deepEqual(home.files, before);
+    assert.equal(kernel.asked("source.write").length, asked);
+    assert.deepEqual(gone, Array(2).fill({ page: "entries", entry: named }));
+    // So is one that has versions and no source.
+    Object.assign(home.state, { revision: 0, origin: "seed", versions: [{ version: "1.0.0", digest: "sha256:a", origin: "seed", stored_at: 1 }] });
+    await begins();
+    assert.equal(kernel.asked("source.write").length, asked);
+    assert.equal(gone.length, 3);
+  }
+});
+
+test("an entry that was begun and not built is listed as that, and its page says what comes next", async () => {
+  const named = "r:local.my-thing";
+  const home = writes(named, { revision: 7 });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on } = await ground({ ...home.answers, "entry.search": { entries: { more: false, entries: [{ entry: named, description: "" }, { entry: "r:local.http", active: "2.0.4", description: "", origin: "seed" }] } } });
+  const list = await shown(entries(on));
+  assert.deepEqual([named, "r:local.http"].map((name) => /Not built yet/.test(rowOf(list, name)?.textContent ?? list.classed("row").find((row) => row.textContent.includes(name))?.textContent ?? "")), [true, false]);
+  const made = await shown(entry(on, named));
+  assert.equal(made.tagged("h2")[0]?.textContent, "Not built yet");
+  assert.ok(form(made, "Build this") && !form(made, "Make your own"));
+  assert.match(made.textContent, /Removes its source\./);
 });
 
 test("an entry of one's own that has no source is given one, and none that came from elsewhere is", async () => {
@@ -755,19 +844,25 @@ test("an entry of one's own that has no source is given one, and none that came 
     assert.equal(made.tagged("h2").some(({ textContent }) => textContent === "Source"), false, origin);
     assert.match(form(made, "Make your own").textContent, /A copy brings no source/);
   }
-  for (const begins of [true, false]) {
+  for (const begins of ["example", "file", "late"]) {
     const home = writes("r:local.mine", { origin: "forked", versions: [version("forked")] });
     const { ground: on, kernel } = await ground(home.answers);
     const made = await shown(entry(on, "r:local.mine:2.3.4"));
     assert.equal(form(made, "Build this"), undefined);
-    if (begins) {
-      made.button("Begin with an example").click();
-      for (let turn = 0; turn < 5; turn++) await settle();
-      // The version it makes is none that is stored.
-      assert.equal(JSON.parse(home.files.get("cyfr-manifest.json") ?? "").version, "2.4.0");
-    } else await fill(made, "New file", { File: "src/lib.rs", Content: "a" });
-    assert.equal(kernel.asked("source.write")[0]?.at, 0);
-    assert.ok(form(made, "Build this") && !made.textContent.includes("It has no source here"));
+    if (begins === "late") {
+      // It was begun in another tab since, and changed there.
+      home.files.set("src/lib.rs", "what I wrote there");
+      home.state.revision = 50;
+    }
+    if (begins === "file") await fill(made, "New file", { File: "src/lib.rs", Content: "a" });
+    else made.button("Begin with an example").click();
+    await turns();
+    if (begins === "late") {
+      assert.deepEqual([kernel.asked("source.write"), home.files.get("src/lib.rs")], [[], "what I wrote there"]);
+    } else assert.equal(kernel.asked("source.write")[0]?.at, 0);
+    // The version it makes is none that is stored.
+    if (begins === "example") assert.equal(JSON.parse(home.files.get("cyfr-manifest.json") ?? "").version, "2.4.0");
+    assert.ok(form(made, "Build this") && !made.textContent.includes("It has no source here"), begins);
   }
 });
 
@@ -775,46 +870,109 @@ test("a source is built as the version its manifest names, and the page says how
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const home = writes("r:local.mine", { revision: 3, origin: "built" });
   home.files.set("src/lib.rs", "a");
-  const { ground: on, kernel } = await ground({ ...home.answers });
-  const inspects = home.answers["entry.inspect"];
-  kernel.answers["entry.inspect"] = ({ file }: Json) => (file ? { file: { path: file, revision: 3, content: { text: "a" } } } : inspects());
+  const { ground: on, kernel } = await ground(home.answers);
   const view = entry(on, "r:local.mine");
   const made = await shown(view);
   made.button("Check this source").click();
-  await settle();
-  assert.match(made.classed("feedback")[0]?.textContent ?? "", /built as r:local\.mine:0\.1\.0/);
-  await fill(made, "Build this", {});
+  await turns();
+  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /built as r:local\.mine:0\.1\.0/);
   await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
-  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine" }, { entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
 
-  made.button("Edit").click();
-  for (let turn = 0; turn < 5; turn++) await settle();
-  const area = made.classed("source")[0] as Page;
-  area.value = "what I wrote";
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "what I wrote";
   const last = () => made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Last build") as Page;
   const wait = async () => {
     at.mock.timers.tick(3000);
-    for (let turn = 0; turn < 5; turn++) await settle();
+    await turns();
   };
-  assert.match(last().textContent, /Queued/);
+  assert.match(last().textContent, /Waiting for the builder/);
   home.state.build = { ...home.state.build, state: "running" };
   await wait();
-  assert.match(last().textContent, /Running/);
+  assert.match(last().textContent, /Building/);
   assert.equal(last().button("Show the new version").hidden, true);
   home.state.build = { ...home.state.build, state: "built" };
   await wait();
-  assert.match(last().textContent, /Built/);
   assert.equal(last().button("Show the new version").hidden, false);
-  assert.equal((made.classed("source")[0] as Page).value, "what I wrote");
+  last().button("Show the new version").click();
+  await turns();
+  assert.equal(areaOf(made).value, "what I wrote");
   const asked = kernel.asked("entry.inspect").length;
   await wait();
   assert.equal(kernel.asked("entry.inspect").length, asked);
-
-  home.state.build = { ...home.state.build, state: "refused", reason: "failed" };
-  last().button("Show the new version").click();
-  for (let turn = 0; turn < 5; turn++) await settle();
-  assert.match(last().textContent, /does not build\. Its log says why/);
   view.end?.();
+});
+
+test("a build is of what is saved: what is not is said, and is saved and built at one press", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a").set("b.txt", "b");
+  const { ground: on, kernel } = await ground(home.answers);
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "what I wrote";
+  await fill(made, "Build this", {});
+  await turns();
+  const build = form(made, "Build this");
+  assert.match(build.textContent, /What you typed in src\/lib\.rs is not saved/);
+  assert.deepEqual(kernel.asked("build.compile"), []);
+  // Nor is it lost to another file that is opened, written or removed meanwhile.
+  rowOf(made, "b.txt").button("Edit").click();
+  await turns();
+  assert.equal(areaOf(made).value, "what I wrote");
+  await fill(made, "New file", { File: "c.txt", Content: "c" });
+  await turns();
+  assert.deepEqual([home.files.get("c.txt"), areaOf(made).value], ["c", "what I wrote"]);
+
+  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  await turns();
+  form(made, "Build this").button("Save and build").click();
+  await turns();
+  // Though the source is at another revision than it was opened at: this page moved it.
+  assert.equal(home.files.get("src/lib.rs"), "what I wrote");
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
+  assert.equal(areaOf(made), undefined);
+  assert.match(made.textContent, /Waiting for the builder/);
+
+  // One that somebody else changed is not saved, and so not built.
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "more of mine";
+  home.files.set("src/lib.rs", "theirs");
+  home.state.revision = ++home.state.last;
+  await fill(made, "Build this", {});
+  await turns();
+  form(made, "Build this").button("Save and build").click();
+  await turns();
+  assert.deepEqual([kernel.asked("build.compile").length, home.files.get("src/lib.rs"), areaOf(made).value], [1, "theirs", "more of mine"]);
+  view.end?.();
+});
+
+test("a build shows its own log and never the one before it, and says in words what to do where it made nothing", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const home = writes("r:local.mine", { revision: 3, origin: "built", build: { build: "exec_1", entry: "r:local.mine:0.1.0", state: "built" }, logs: { exec_1: "Compiling\nFinished", exec_41: "error: no such thing" } });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on } = await ground(home.answers);
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  const log = () => made.classed("log").find((it) => !it.hidden)?.textContent;
+  assert.equal(log(), undefined);
+  made.button("Log").click();
+  await turns();
+  assert.equal(log(), "Compiling\nFinished");
+  await fill(made, "Build this", {});
+  await turns();
+  assert.equal(log(), undefined);
+  home.state.build = { ...home.state.build, state: "refused", reason: "failed" };
+  at.mock.timers.tick(3000);
+  await turns();
+  assert.equal(log(), "error: no such thing");
+  assert.match(made.textContent, /The source does not build\. Its log says why: mend it, and build again\./);
+  view.end?.();
+  // None is the bare name of a reason.
+  for (const [reason, says] of Object.entries(BUILT_NOTHING)) assert.ok(/^[A-Z].*[.:] .+\.$/.test(says) && !says.includes("_"), reason);
 });
 
 test("a source file that changes while it is read is not opened to be edited", async () => {
@@ -939,8 +1097,8 @@ test("the Settings sections toggle controls its panel and returns focus after Es
 
 test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {
   const { ground: on, kernel } = await ground({
-    "entry.publish": {},
-    "file.offer": {},
+    "entry.publish": { published: { entry: "t:local.weather-lookup:0.5.0", registry: "https://registry.example", digest: "sha256:0" } },
+    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
   });
   const published = await shown(entry(on, "t:local.weather-lookup"));
   published.button("Publish this").click();
@@ -955,6 +1113,14 @@ test("publishing an entry and offering files are acknowledged in the quiet statu
     assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", words]);
     assert.ok(made.classed("trouble").every((alert) => alert.textContent === ""));
   }
+});
+
+test("an entry that was not published is not said to be", async () => {
+  const { ground: on } = await ground({ "entry.publish": { unpublished: { entry: "t:local.weather-lookup:0.5.0", registry: "https://registry.example", digest: "sha256:0", notice: "It would be public.", to_sign: true } } });
+  const made = await shown(entry(on, "t:local.weather-lookup"));
+  made.button("Publish this").click();
+  await settle();
+  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("trouble")[0]?.textContent], ["", "It was not published."]);
 });
 
 test("the appearance is chosen from a card for each theme, drawn in that theme, and from one for each way to walk a thread", async () => {
