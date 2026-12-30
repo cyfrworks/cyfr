@@ -1885,33 +1885,21 @@ async fn an_asking_is_answered_by_a_later_one_that_ends_first() {
     stalled.cancelled().await;
 }
 
-/// The first of two askings of `github`, whose request fails, and the later,
-/// which is let go of once `done`: each is asked by a check, in that order.
-async fn two_askings(home: &Home, done: impl AsyncFnOnce()) -> Result<Value, GateRejection> {
-    let looked_up = async |most: usize| {
-        while home.hosts.looked_up().len() < most {
-            tokio::task::yield_now().await;
-        }
-    };
-    let later = async {
-        looked_up(1).await;
-        let goes = async {
-            looked_up(2).await;
-            home.fails();
-            home.hosts.release(HOST);
-            while home.sent().is_empty() {
-                tokio::task::yield_now().await;
-            }
-            done().await;
-        };
-        // It is let go of before it hears of anything that was done since.
-        tokio::select! {
-            biased;
-            () = goes => {}
-            _ = home.checking("github") => panic!("it is let go of first"),
-        }
-    };
-    tokio::join!(home.checking("github"), later).0
+/// `github` is asked by somebody who is gone once `so_far` is over, before
+/// they hear of anything that was done by then.
+async fn is_asked_in_vain(home: &Home, so_far: impl Future<Output = ()>) {
+    tokio::select! {
+        biased;
+        () = so_far => {}
+        _ = home.checking("github") => panic!("they are gone first"),
+    }
+}
+
+/// Waits until so many names were looked up.
+async fn looked_up(home: &Home, most: usize) {
+    while home.hosts.looked_up().len() < most {
+        tokio::task::yield_now().await;
+    }
 }
 
 /// What is kept is what counts: whoever asked for it may be gone as it is, and
@@ -1919,35 +1907,51 @@ async fn two_askings(home: &Home, done: impl AsyncFnOnce()) -> Result<Value, Gat
 #[tokio::test]
 async fn what_is_kept_of_an_asking_is_known_though_whoever_asked_is_gone() {
     let folder = Folder::new();
-    let home = Home::within(&folder, hosts().holding(HOST));
+    let home = Home::within(&folder, hosts());
     home.connects(json!({ "server": "github", "at": home.at(URL) }))
         .await
         .unwrap();
-    let first = two_askings(&home, async || {
-        home.offers(json!([tool("get")]));
-        (0..2).for_each(|_| home.hosts.release(HOST));
-        while home.sent().len() < 3 {
+    // The first one's request is never answered.
+    let (_, stalled) = home.custody.clone().stalls(None);
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    let sent = async |most: usize| {
+        while home.sent().len() < most {
             tokio::task::yield_now().await;
         }
-    });
+    };
+    let later = async {
+        sent(1).await;
+        home.offers(json!([tool("get")]));
+        is_asked_in_vain(&home, sent(3)).await;
+    };
+    let both = async { tokio::join!(home.checks("github"), later).0 };
+    let within = std::time::Duration::from_secs(10);
+    let first = tokio::time::timeout(within, both).await.unwrap();
     let connected = json!({ "checked": { "server": "github", "state": "connected" } });
-    assert_eq!(first.await.unwrap(), connected);
+    assert_eq!(first, connected);
+    stalled.cancelled().await;
 }
 
-/// One that came to nothing is waited for no longer than a server has to
-/// answer.
-#[tokio::test(start_paused = true)]
-async fn an_asking_that_came_to_nothing_is_waited_for_only_so_long() {
+/// One that began later and comes to nothing takes nothing from the one before
+/// it, whose answer is kept.
+#[tokio::test]
+async fn a_later_asking_that_comes_to_nothing_costs_the_one_before_it_nothing() {
     let home = Home::on(hosts().holding(HOST), listed(&[]));
     home.connects(json!({ "server": "github", "at": home.at(URL) }))
         .await
         .unwrap();
-    let began = tokio::time::Instant::now();
-    let refused = why(two_askings(&home, async || {}).await);
-    let expected = (Class::Unavailable, "tool_server_not_asked".to_owned());
-    assert_eq!(refused, expected);
-    let took = began.elapsed().as_secs();
-    assert!((15..=16).contains(&took), "{took} s");
+    let later = async {
+        looked_up(&home, 1).await;
+        is_asked_in_vain(&home, looked_up(&home, 2)).await;
+        home.answers(json!({ "capabilities": { "tools": {} } }));
+        // They had the second number, and sent nothing.
+        home.asked.fetch_add(1, Ordering::Relaxed);
+        home.answers(json!({ "tools": [tool("get")] }));
+        (0..2).for_each(|_| home.hosts.release(HOST));
+    };
+    let first = tokio::join!(home.checks("github"), later).0;
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(first, connected);
 }
 
 #[tokio::test]

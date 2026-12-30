@@ -95,6 +95,19 @@ pub(super) fn entered<'x>(
     opus.sanctum.enter_execution(tx, person, claim, None)
 }
 
+/// The number of a look at `server`, which begins in the transaction that found
+/// it as it is, and is of that and of nothing it is made later. It is due again
+/// should this be cut off.
+fn begins(tx: &WriteTx<'_>, server: &Server) -> Result<u64, Refusal> {
+    let (now, mut look) = (tx.now().0, None);
+    rows::change_ask(&tx.home::<OpusTables>(), server.ask, |ask| {
+        (ask.asked_at, ask.due_at) = (Some(now), Some(now + HELD_MS));
+        ask.looks += 1;
+        look = Some(ask.looks);
+    })?;
+    look.ok_or(GONE)
+}
+
 impl ToolServers<'_> {
     /// Asks the server of `ask` what it offers, for `person`, and keeps it.
     /// It fails where nothing was asked, or where nothing of it could be kept.
@@ -104,42 +117,30 @@ impl ToolServers<'_> {
         person: PersonId,
         revision: u64,
     ) -> Result<(), Refusal> {
-        let (server, look) = self.begins(ask, person, revision).await?;
-        self.hears(&server, person, look).await
-    }
-
-    /// The server of `ask` as it is about to be asked, if it is as it was at
-    /// `revision`, and the number of this look at it. Of several at once the
-    /// one that began last is heard, and what comes of any other changes
-    /// nothing.
-    async fn begins(
-        &self,
-        ask: RunId,
-        person: PersonId,
-        revision: u64,
-    ) -> Result<(Server, u64), Refusal> {
         let opus = self.opus.clone();
         let begun = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
             let server = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
-            let (now, mut look) = (tx.now().0, None);
-            rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
-                (ask.asked_at, ask.due_at) = (Some(now), Some(now + HELD_MS));
-                ask.looks += 1;
-                look = Some(ask.looks);
-            })?;
-            Ok::<_, Refusal>((server, look.ok_or(GONE)?))
+            let look = begins(tx, &server)?;
+            Ok::<_, Refusal>((server, look))
         });
-        let begun = begun.await;
-        if begun.as_ref().is_err_and(|why| !undecided(why)) {
-            self.rests(ask, revision).await;
-        }
-        begun
+        let (server, look) = match begun.await {
+            Ok(begun) => begun,
+            Err(why) => {
+                if !undecided(&why) {
+                    self.rests(ask, revision).await;
+                }
+                return Err(why);
+            }
+        };
+        self.hears(&server, person, look).await
     }
 
-    /// Asks `server`, and keeps what comes of the look `look` at it, unless a
-    /// later one began. Why it does not answer as it should is kept too, and
-    /// what it offered before stays.
+    /// Asks `server`, and keeps what comes of the look `look` at it, unless
+    /// something of a later one is kept already: of several at once the one
+    /// that began last is what stays, and one that comes to nothing takes
+    /// nothing from another. Why it does not answer as it should is kept too,
+    /// and what it offered before stays.
     async fn hears(&self, server: &Server, person: PersonId, look: u64) -> Result<(), Refusal> {
         let (offers, greeted) = match self.offers(server, person).await {
             Ok((tools, greeted)) => (Ok(tools), Some(greeted)),
@@ -155,7 +156,7 @@ impl ToolServers<'_> {
                 return Err(GONE);
             }
             let home = tx.home::<OpusTables>();
-            if rows::ask(&home, ask)?.is_none_or(|ask| ask.looks != look) {
+            if rows::ask(&home, ask)?.is_none_or(|ask| ask.heard > look) {
                 return Ok(false);
             }
             match &offers {
@@ -176,10 +177,10 @@ impl ToolServers<'_> {
         let kept = kept.await;
         match (&kept, greeted) {
             (Ok(true), Some(greeted)) => self.opus.links.greets(server, greeted),
-            (Ok(_), _) => {}
-            // It, or the program it is, was changed or removed meanwhile, or
-            // the home let go of whoever it was asked for.
-            (Err(_), _) => self.opus.links.forgets(server),
+            (Ok(false), _) => {}
+            // It does not answer, or it, or the program it is, was changed or
+            // removed meanwhile, or the home let go of whoever it was asked for.
+            (Ok(true), None) | (Err(_), _) => self.opus.links.forgets(server),
         }
         kept.map(drop)
     }
@@ -189,51 +190,36 @@ impl ToolServers<'_> {
     /// it was made meanwhile, which nobody asked. What is kept says whether
     /// it was heard, and is read again until then, and before any refusal: of
     /// this look or a later one, whoever began that and whatever became of
-    /// them. A later one is waited for as long as a server has to answer.
+    /// them.
     pub async fn check(
         &self,
         op: Admitted<ToolserverCheck>,
     ) -> Result<ToolserverCheckAnswer, Refusal> {
         let op = Arc::new(op);
         let (store, by) = (self.opus.sanctum.store(), op.clone());
-        let found = store.write(Lane::Normal, move |tx| {
+        let begun = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&by.enter(tx)?);
             let server = rows::server(&rows, &by.args().server)?.ok_or(NO_SERVER)?;
             is_a_program(&rows, &server.at)?;
-            let now = tx.now().0;
-            // It is used from here on, and due should this be cut off.
-            rows::change_ask(&tx.home::<OpusTables>(), server.ask, |ask| {
-                (ask.used_at, ask.due_at) = (now, Some(now + HELD_MS));
-            })?;
-            Ok::<_, Refusal>(server)
+            // It is used from here on.
+            let (now, home) = (tx.now().0, tx.home::<OpusTables>());
+            rows::change_ask(&home, server.ask, |ask| ask.used_at = now)?;
+            let look = begins(tx, &server)?;
+            Ok::<_, Refusal>((server, look))
         });
-        let before = found.await?;
-        let (server, look) = match self.begins(before.ask, op.person(), before.revision).await {
-            Ok(begun) => begun,
-            Err(why) => {
-                self.stands(&op, &before).await?;
-                return Err(why);
-            }
-        };
+        let (server, look) = begun.await?;
         let mut hears = pin!(self.hears(&server, op.person(), look));
-        let mut until = None;
         loop {
-            let refused = tokio::select! {
-                heard = &mut hears, if until.is_none() => {
-                    until = Some(Instant::now() + ASK_WITHIN);
-                    heard.err()
-                }
-                () = tokio::time::sleep(SOON) => {
-                    let is_over = until.is_some_and(|until| Instant::now() >= until);
-                    is_over.then_some(NOT_ASKED)
-                }
+            let ended = tokio::select! {
+                heard = &mut hears => Some(heard),
+                () = tokio::time::sleep(SOON) => None,
             };
-            let (heard, answer) = self.stands(&op, &before).await?;
+            let (heard, answer) = self.stands(&op, &server).await?;
             if heard >= look {
                 return Ok(answer);
             }
-            if let Some(why) = refused {
-                return Err(why);
+            if let Some(heard) = ended {
+                return Err(heard.err().unwrap_or(NOT_ASKED));
             }
         }
     }
