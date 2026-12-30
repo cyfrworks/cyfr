@@ -104,7 +104,7 @@ impl<T: Send + 'static> There<T> {
 }
 
 /// Renews the lease for as long as it can be, and answers that it cannot.
-async fn renews(lease: &mut LeaseKeeper) -> Stop {
+pub(crate) async fn renews(lease: &mut LeaseKeeper) -> Stop {
     loop {
         if let Err(lost) = lease.renew().await {
             return lost.into();
