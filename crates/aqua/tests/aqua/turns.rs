@@ -1402,8 +1402,10 @@ async fn a_turn_that_cannot_be_written_ends_and_faults_nothing() {
     let tried = began.elapsed();
     assert!(tried > std::time::Duration::from_secs(20), "{tried:?}");
     assert!(tried < std::time::Duration::from_secs(60), "{tried:?}");
-    let read = lines([(1, "person: Hi"), (3, "Stopped")]);
+    // Nobody stopped it, and its person is told what keeps it from answering.
+    let read = lines([(1, "person: Hi"), (3, "Failed")]);
     assert_eq!(home.read(me(), thread).await, read);
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::NoRoom));
     // Once there is room, whatever is said next is answered.
     clock.leave_free(1 << 40);
     arca::testkit::look_at_disk(home.sanctum.store());
@@ -1548,6 +1550,15 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
             Unanswered::NobodyAllowed,
         ),
         (Ok(RunState::Ended(RunEnd::Stopped)), Unanswered::RunStopped),
+        // The request may have gone through, and nobody is told to repeat it.
+        (
+            Ok(RunState::Ended(RunEnd::Uncertain)),
+            Unanswered::ModelUnsure,
+        ),
+        (
+            Err(refused(Class::InvalidArgument, "model_key_elsewhere")),
+            Unanswered::KeyElsewhere,
+        ),
         (failed(Class::Unavailable, "test"), Unanswered::NothingRuns),
         (failed(Class::Internal, "test"), Unanswered::Fault),
         (
@@ -1593,6 +1604,24 @@ async fn a_turn_that_is_spent_or_takes_too_long_says_so() {
     // Their session is over by then as well, and they read it in this one.
     clock.set_back_ms(61 * 60 * 1_000);
     assert_eq!(unanswered(&home, thread).await, Some(Unanswered::TooLong));
+}
+
+/// What was looked at for one question goes with it, and none of it can be left
+/// out: once that is more than a model takes, its person is told to ask for
+/// less at once.
+#[tokio::test]
+async fn a_question_that_cannot_be_made_to_fit_says_so() {
+    let mut script = Scripted::default();
+    for _ in 0..12 {
+        script = script.then(ended(&calls("note-list", "{}")));
+    }
+    let home = home(script);
+    for _ in 0..12 {
+        home.tool_says(&json!({ "read": "a".repeat(32_000) }), ScopeSet::new());
+    }
+    let thread = home.say("k1", "Read it all").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::TooMuch));
 }
 
 #[tokio::test]

@@ -281,7 +281,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     showHistory(state);
     const failed = state.turn?.why && UNANSWERED[state.turn.why];
-    const does = thread.working ? "Your Aqua is working…" : failed ? `Your Aqua could not answer. ${failed.says}` : "";
+    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
     const notice = [state.elsewhere, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;

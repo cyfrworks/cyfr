@@ -343,6 +343,8 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   made.button("Open Your Aqua").click();
   assert.deepEqual(gone, [{ page: "settings", section: "aqua" }]);
   // What passes by itself leads nowhere, and what goes on again says nothing of the last one.
+  kernel.says(THREAD, { turn: { id: "t", state: "failed" } }, 2);
+  assert.equal(told(), "Your Aqua could not answer.");
   ends("provider_silent", 3);
   assert.equal(told(), "Your Aqua could not answer. The model’s provider did not answer. Ask again in a few minutes.");
   kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 4);
@@ -410,6 +412,19 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   await press(1, "Save");
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} m1 1`]]);
   view.end?.();
+});
+
+test("where an Aqua's model is unknown, another is chosen for it and sent for that one alone", async () => {
+  const brain = { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } };
+  const member = { name: "aqua", brain, retired: false, revision: 2, shipped: true, text: "You are Aqua.", tools: [] };
+  const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member] } }, "crew.set": { set: { member } } });
+  const made = await shown(settings(on, "aqua"));
+  const as = { name: "aqua", seen: 2, text: "You are Aqua.", retired: false };
+  for (const [values, sent] of [[{}, as], [{ "Which model": "gpt-5.2" }, { ...as, brain: { model: { ...brain.model, model: "gpt-5.2" } } }], [{ "Or with a program of yours": "claude" }, { ...as, brain: { program: { name: "claude" } } }]] as const) {
+    made.button("Change").click();
+    await fill(made, "Change aqua", values);
+    assert.deepEqual(kernel.asked("crew.set").at(-1), sent);
+  }
 });
 
 test("a crew member's tools are sent only where they were changed, and one who is added is given none unless some are named", async () => {

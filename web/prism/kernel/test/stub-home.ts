@@ -476,7 +476,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const verdict = await asked.verdict;
     if (turn !== mine) return;
     turn = undefined;
-    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed" } }, of);
+    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent" } }, of);
     say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg") } }, of);
     say({ turn: { id: mine.id, state: "answered" } }, of);
   }

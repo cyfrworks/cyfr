@@ -616,12 +616,18 @@ pub mod thread {
     pub enum Unanswered {
         #[serde(rename = "key_missing")]
         KeyMissing,
+        #[serde(rename = "key_elsewhere")]
+        KeyElsewhere,
         #[serde(rename = "key_refused")]
         KeyRefused,
         #[serde(rename = "model_unknown")]
         ModelUnknown,
         #[serde(rename = "not_taken")]
         NotTaken,
+        #[serde(rename = "too_much")]
+        TooMuch,
+        #[serde(rename = "model_unsure")]
+        ModelUnsure,
         #[serde(rename = "told_to_wait")]
         ToldToWait,
         #[serde(rename = "provider_silent")]
@@ -636,6 +642,8 @@ pub mod thread {
         ProgramNotReady,
         #[serde(rename = "program_signed_out")]
         ProgramSignedOut,
+        #[serde(rename = "folder_full")]
+        FolderFull,
         #[serde(rename = "program_failed")]
         ProgramFailed,
         #[serde(rename = "program_unsure")]

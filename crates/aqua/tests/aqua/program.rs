@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use opus::ops::{ProgramCreate, ProgramHandlers};
-use opus::testkit::locus::backends::FakeBackends;
+use opus::testkit::locus::backends::{Code, FakeBackends, Operation};
 use opus::testkit::programs::brain::FakeBrain;
 use prima::ScopeSet;
 use sanctum::testing::person;
@@ -194,7 +194,10 @@ async fn last(home: &Home, thread: prima::ThreadId) -> String {
 async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_signed_in() {
     let refused = |told: &Value, how: &str, is: &str| {
         let mut refused = FakeBrain::refuses(&told["id"], "not done", "sk-secret");
-        refused[how] = is.into();
+        refused[how.trim_start_matches("later ")] = is.into();
+        if how.starts_with("later ") {
+            return vec![json!({ "t": "later", "id": told["id"] }), refused];
+        }
         vec![refused]
     };
     let failed = |told: &Value, kind: &str| {
@@ -208,6 +211,9 @@ async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_sign
     for (how, is, why) in [
         ("program", "missing", Unanswered::ProgramNotReady),
         ("account", "signed_out", Unanswered::ProgramSignedOut),
+        // It may have it, whether that is said at once or later.
+        ("why", "uncertain", Unanswered::ProgramUnsure),
+        ("later why", "uncertain", Unanswered::ProgramUnsure),
         ("", "authentication", Unanswered::ProgramSignedOut),
         ("", "usage_limited", Unanswered::ToldToWait),
         ("", "unknown_model", Unanswered::ModelUnknown),
@@ -225,6 +231,29 @@ async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_sign
         assert_eq!(last(&home, thread).await, "Failed", "{is}");
         assert_eq!(unanswered(&home, thread).await, Some(why), "{is}");
     }
+}
+
+/// A driver looks at its program before it asks it anything. One that is too
+/// old ends there, and is no program that broke down. One whose folder is full
+/// is not opened at all.
+#[tokio::test]
+async fn a_program_that_does_not_start_says_what_would_have_it_start() {
+    let outdated = |told: &Value| {
+        (told["t"] == "start").then(|| vec![json!({ "t": "ending", "why": "outdated" })])
+    };
+    let (home, program, _service) = thinking(outdated).await;
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::ProgramNotReady));
+    assert!(program.heard("post").is_empty());
+
+    let (home, _, service) = thinking(|_| None).await;
+    service.refuses(Operation::Open, Code::HomeOverCap);
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::FolderFull));
 }
 
 /// One that is taken away leaves an Aqua that has nothing to think with.

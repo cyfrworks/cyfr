@@ -433,6 +433,13 @@ const SAID_NOTHING: Refusal = Refusal::new(
     Reason::new("program_said_nothing"),
     "The program gave no answer.",
 );
+/// The program may have what it was asked, and nobody heard. Its post stays
+/// named, for the program to answer still.
+const PERHAPS_TOLD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("program_uncertain"),
+    "It is not known whether the program was asked this.",
+);
 const SIGNED_OUT: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("program_signed_out"),
@@ -462,9 +469,8 @@ pub(crate) fn not_taken(how: &BrainNo) -> Refusal {
         BrainNo::NotDone {
             signed_out: true, ..
         } => SIGNED_OUT,
-        BrainNo::NotDone { .. } | BrainNo::Unsupported | BrainNo::Uncertain | BrainNo::Skipped => {
-            BRAIN_FAILED
-        }
+        BrainNo::Uncertain => PERHAPS_TOLD,
+        BrainNo::NotDone { .. } | BrainNo::Unsupported | BrainNo::Skipped => BRAIN_FAILED,
     }
 }
 

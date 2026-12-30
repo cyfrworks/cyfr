@@ -331,12 +331,18 @@ $defs:
     enum:
       # There is no key here for the model.
       - key_missing
+      # A key is here, and none for where the reagent was changed to ask.
+      - key_elsewhere
       # The provider did not take the key.
       - key_refused
       # The provider, or the program, has no such model.
       - model_unknown
       # The provider, or the program, did not take what it was asked.
       - not_taken
+      # What was asked, with all that was looked at, is more than fits.
+      - too_much
+      # Nobody knows whether the model was asked.
+      - model_unsure
       # Too much was asked of the provider for now.
       - told_to_wait
       # The provider did not answer.
@@ -350,6 +356,8 @@ $defs:
       # The program is not installed, or not in a version that works.
       - program_not_ready
       - program_signed_out
+      # The folder the program keeps has no room left.
+      - folder_full
       # The program could not go on.
       - program_failed
       # Nobody knows whether the program was asked.

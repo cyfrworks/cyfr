@@ -750,9 +750,10 @@ impl Turns<'_, '_, '_> {
         Ok(begun)
     }
 
-    /// Ends the turn `id`, which these rows were entered by.
-    pub(crate) fn give_up(&self, id: TurnId, why: StopReason) -> Result<(), Refusal> {
-        self.ends(self.turn(id)?, why)?;
+    /// Ends the turn `id`, which these rows were entered by, for what `why`
+    /// says of it.
+    pub(crate) fn give_up(&self, id: TurnId, why: TurnEvent) -> Result<(), Refusal> {
+        self.take(self.turn(id)?, None, vec![why])?;
         Ok(())
     }
 

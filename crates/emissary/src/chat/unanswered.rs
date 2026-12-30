@@ -10,6 +10,9 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
         "key_missing" => {
             "There is no key here for its model. Add one from the model’s provider, then ask again."
         }
+        "key_elsewhere" => {
+            "No key fits where this model is asked. You changed base_url: add a key for that address, or undo the change on the reagent’s page under Entries."
+        }
         "key_refused" => {
             "The model’s provider did not take the key. Replace it with one that works, then ask again."
         }
@@ -18,6 +21,12 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
         }
         "not_taken" => {
             "Its model did not take what it was asked. Ask in fewer words or without a file, or choose another model."
+        }
+        "too_much" => {
+            "What it was asked, with all it has looked at, is more than its model takes at once. Ask for less at once."
+        }
+        "model_unsure" => {
+            "It is not known whether its model was asked this: the request may have gone through. Look at the run under Automation before you ask again."
         }
         "told_to_wait" => {
             "The model’s provider asks to wait: too much was asked of it, or a plan is used up. Ask again later."
@@ -33,16 +42,19 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
             "There is no program here that it can think with under the name chosen. Add that program, or choose another."
         }
         "program_not_ready" => {
-            "The program it thinks with is not installed, or needs an update. Do that at its terminal, then ask again."
+            "The program it thinks with is not installed, or is too old to be used here. Have it think with another program or a model until that is mended."
         }
         "program_signed_out" => {
-            "The program it thinks with is not signed in. Sign in at its terminal, then ask again."
+            "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have your Aqua think with something else."
+        }
+        "folder_full" => {
+            "The folder of the program it thinks with is full. Give it more room under Programs, then ask again."
         }
         "program_failed" => {
             "The program it thinks with could not go on. Ask again. If that does not help, see how it stands under Programs."
         }
         "program_unsure" => {
-            "It is not known whether the program it thinks with was asked this. Ask again if you like."
+            "It is not known whether the program it thinks with was asked this: it may have done it already. Look at what it has changed before you ask again."
         }
         "nobody_allowed" => {
             "It needed your leave, and you were not there to give it. Ask again, and answer the card that comes."
