@@ -2179,6 +2179,7 @@ describe("ways on", () => {
   test("no page sends anybody to an app or a box, and the page that adds a device ends with it added", () => {
     const html = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
     for (const page of ["new", "sign", "add", "recover", "devices"]) assert.doesNotMatch(html(page), /\bapp\b|\bbox\b|approve/i, page)
+    assert.ok(html("devices").includes('To remove the passkey you are using, use another one or <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
     assert.match(html("add").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Added<\/h1>\s*<p>Your device is on your account\. Go on there\.<\/p>/)
   })
 
