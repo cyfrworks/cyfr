@@ -4,7 +4,8 @@
 //! What a home's image is made of and how its two programs are started
 //! (teller §2.1, cyfr-host §4.1 and §5): the image holds nothing that is for
 //! development, and each program is a user of its own, holds no right and
-//! has no folder of the other's.
+//! has no folder of the other's. And that nothing builds an image of a release
+//! but what its file names by a digest.
 
 use std::path::Path;
 
@@ -13,6 +14,12 @@ use serde_yaml_ng::Value;
 use crate::manifest;
 
 const IMAGE: &str = "Dockerfile";
+/// The files a release's images are built by, a home's first.
+const IMAGES: [&str; 3] = [
+    IMAGE,
+    "Dockerfile.locus",
+    "scripts/release/enterprise.Dockerfile",
+];
 const COMPOSE: &str = "docker-compose.yml";
 const TOOLCHAIN: &str = "rust-toolchain.toml";
 
@@ -42,6 +49,9 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
         std::fs::read_to_string(root.join(path)).map_err(|why| format!("{path}: {why}"))
     };
     let mut broken = image(&read(IMAGE)?, &channel(root)?);
+    for path in IMAGES {
+        broken.extend(unpinned(path, &read(path)?));
+    }
     broken.extend(services(&read(COMPOSE)?)?);
     Ok(broken)
 }
@@ -73,6 +83,42 @@ fn instructions(text: &str) -> Vec<String> {
     instructions
 }
 
+/// What a file has built by, or on, an image it names by no digest: the one
+/// BuildKit reads the file by, and each base. The first comments may name the
+/// former, which BuildKit fetches and runs, and which then decides what is
+/// built of the rest; a file that names none is read by BuildKit itself. A base
+/// that is an argument is whoever builds the image's to name.
+fn unpinned(path: &str, text: &str) -> Vec<String> {
+    let comments = text.lines().map_while(|line| line.trim().strip_prefix('#'));
+    let frontend = comments
+        .filter_map(|comment| comment.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("syntax"))
+        .map(|(_, image)| ("read by", image.trim().to_owned()));
+    let mut stages = vec!["scratch".to_owned()];
+    let mut bases = Vec::new();
+    for instruction in instructions(text) {
+        let Some(from) = instruction.strip_prefix("FROM ") else {
+            continue;
+        };
+        let words: Vec<&str> = from.split_whitespace().collect();
+        let base = words.first().copied().unwrap_or_default().to_owned();
+        if !stages.contains(&base) && !base.starts_with("${") {
+            bases.push(("built from", base));
+        }
+        if let [.., name, stage] = words[..]
+            && name.eq_ignore_ascii_case("as")
+        {
+            stages.push(stage.to_owned());
+        }
+    }
+    frontend
+        .into_iter()
+        .chain(bases)
+        .filter(|(_, image)| !image.contains("@sha256:"))
+        .map(|(how, image)| format!("{path} is {how} {image}, which names no digest"))
+        .collect()
+}
+
 fn image(text: &str, channel: &str) -> Vec<String> {
     let instructions = instructions(text);
     let mut broken = Vec::new();
@@ -90,9 +136,6 @@ fn image(text: &str, channel: &str) -> Vec<String> {
         };
         last = at;
         let base = from.split_whitespace().next().unwrap_or_default();
-        if base != "scratch" && !base.contains("@sha256:") {
-            refuse(format!("is built from {base}, which names no digest"));
-        }
         if let Some(release) = base.strip_prefix("rust:") {
             rust = true;
             if !release.starts_with(&format!("{channel}-")) {
@@ -293,9 +336,6 @@ mod tests {
             );
         }
         assert_eq!(image(&real, "0.0.0").len(), 1);
-        let node = real.split("FROM node:").nth(1).unwrap();
-        let digest = &node[node.find('@').unwrap()..node.find(" AS").unwrap()];
-        assert_eq!(image(&with(&real, digest, ""), &release).len(), 1);
         // The label and the user of an earlier stage are not the image's.
         let early = with(&real, "USER 10001:10001\n", "");
         let early = with(
@@ -308,6 +348,41 @@ mod tests {
         // A comment ships nothing.
         let said = format!("# cyfr-fixture\n{real}");
         assert!(image(&said, &release).is_empty());
+    }
+
+    #[test]
+    fn an_image_that_is_built_by_what_may_move_is_refused() {
+        let refused = |how: &str| [format!("a file is {how}, which names no digest")];
+        for path in IMAGES {
+            let real = real(path);
+            assert_eq!(unpinned("a file", &real), [] as [String; 0], "{path}");
+            // Each base that has a digest, without it.
+            for line in real
+                .lines()
+                .filter(|it| it.starts_with("FROM ") && it.contains('@'))
+            {
+                let named = line.split(' ').nth(1).unwrap();
+                let moves = named.split('@').next().unwrap();
+                assert_eq!(
+                    unpinned("a file", &with(&real, line, &line.replace(named, moves))),
+                    refused(&format!("built from {moves}"))
+                );
+            }
+        }
+        // What BuildKit reads a file by, as BuildKit finds it: in any case and
+        // with spaces, after another line of the kind, and in the first comments
+        // alone.
+        for line in ["# syntax=x:1", "#SYNTAX = x:1", "# escape=`\n# syntax=x:1"] {
+            let text = format!("{line}\nFROM scratch\n");
+            assert_eq!(unpinned("a file", &text), refused("read by x:1"), "{line}");
+        }
+        for text in [
+            "# syntax=x:1@sha256:0\nFROM scratch\n",
+            "FROM scratch\n# syntax=x:1\n",
+            "# A comment\nFROM x@sha256:0 AS made\nFROM made\nFROM ${GIVEN}\n",
+        ] {
+            assert_eq!(unpinned("a file", text), [] as [String; 0], "{text}");
+        }
     }
 
     #[test]

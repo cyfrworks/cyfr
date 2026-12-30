@@ -237,7 +237,8 @@ jobs:
       # A fixable HIGH or CRITICAL finding fails the release. What
       # .trivyignore.yaml lists it says why of. The scan reads the loaded
       # image alone: a name missing from the daemon fails instead of being
-      # fetched from a registry.
+      # fetched from a registry. The scanner is one of those programs that no
+      # other job's cache may give, since this one may write to the registry.
       - &image-scan
         name: Scan the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -245,6 +246,7 @@ jobs:
           TRIVY_IMAGE_SRC: docker
         with:
           version: v0.77.0
+          cache: false
           image-ref: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
           format: table
           exit-code: '1'
@@ -458,10 +460,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # No cache: what a run of a tag restores may be what a job of main's
+      # wrote, which runs others' programs, and this is compiled and signed.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/codex/go.mod
-          cache-dependency-path: apps/codex/go.sum
+          cache: false
 
       # The cosign is named, since the installer's own default is older. Since
       # v3.1.5 cosign reads the log entry back when Rekor answers 409 to the

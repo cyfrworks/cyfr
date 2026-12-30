@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7-labs
+# syntax=docker/dockerfile:1.7-labs@sha256:b99fecfe00268a8b556fad7d9c37ee25d716ae08a5d7320e6d51c4dd83246894
 # The Locus container: the untrusted things CYFR runs, and nothing else.
 # Given the folder its homes have their files in, /srv/locus, cyfr-locus starts
 # three roles, each as a process of its own. Its own `role runtime` is the

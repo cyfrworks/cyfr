@@ -839,7 +839,7 @@ fixture_workflow() {
 trivy_scans() {
   python3 -I - "$1" <<'PY'
 import glob, os, re, sys, yaml
-INPUTS = {"version", "image-ref", "scan-type", "scan-ref", "scanners", "format", "exit-code", "severity",
+INPUTS = {"version", "cache", "image-ref", "scan-type", "scan-ref", "scanners", "format", "exit-code", "severity",
           "ignore-unfixed", "trivyignores"}
 IMAGE = {"severity": "CRITICAL,HIGH", "ignore-unfixed": "true", "trivyignores": ".trivyignore.yaml"}
 FS = {"secret": {}, "misconfig": {"severity": "CRITICAL,HIGH", "trivyignores": ".trivyignore.yaml"}}

@@ -20,7 +20,8 @@
 # or its whole script and everything it is given. So a step added, dropped,
 # moved, made conditional or let fail is refused, and what the data says is
 # what is held: an image is built once for each architecture on that
-# architecture's own runner, from no cache, with max-mode provenance; the
+# architecture's own runner, from no cache, with max-mode provenance, and
+# neither the scanner nor what compiles the CLI is of a cache either; the
 # scan reads the loaded image and fails on a finding; the scanned image is
 # the pushed one; the image starts; only then is its digest handed on. The
 # hosting machine's image is built on the home's of its architecture by the
@@ -275,7 +276,7 @@ BUILDX = {"uses": "docker/setup-buildx-action"}
 LOGIN = {"uses": "docker/login-action", "with": {
     "registry": "ghcr.io", "username": "${{ github.actor }}", "password": "${{ secrets.GITHUB_TOKEN }}"}}
 SCAN = {"uses": "aquasecurity/trivy-action", "env": {"TRIVY_IMAGE_SRC": "docker"}, "with": {
-    "version": "v0.77.0", "image-ref": LOADED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
+    "version": "v0.77.0", "cache": False, "image-ref": LOADED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
     "ignore-unfixed": True, "trivyignores": ".trivyignore.yaml"}}
 IS_PUSHED = {
     "env": {"SCANNED": LOADED, "PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
@@ -394,7 +395,7 @@ JOBS = {
     ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
     "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {"contents": "write", "id-token": "write", "attestations": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
-        {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache-dependency-path": "apps/codex/go.sum"}},
+        {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
         {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
@@ -2454,6 +2455,7 @@ def image_job_mutants(job):
         ("a scan that may fetch from a registry", change_step(job, "trivy-action", lambda s: s.pop("env"))),
         ("a scan whose findings never fail it", give(job, "trivy-action", exit_code="0")),
         ("a scan of another image", give(job, "trivy-action", image_ref=PUSHED)),
+        ("a scanner from a cache other jobs write", withhold(job, "trivy-action", "cache")),
         ("a scan of its critical findings alone", give(job, "trivy-action", severity="CRITICAL")),
         ("a scan allowed to fail", put_on(job, "trivy-action", **MAY_FAIL)),
         ("a scan run only if", put_on(job, "trivy-action", if_="matrix.arch == 'amd64'")),
@@ -2598,6 +2600,8 @@ MUTANTS = [
     ("the merged digests downloaded by pattern", merged_by_pattern),
     ("one merged digest not downloaded", lambda wf: wf["jobs"]["release"]["steps"].remove(
         next(s for s in wf["jobs"]["release"]["steps"] if s.get("with", {}).get("name") == f"merged-{ENTERPRISE}"))),
+    ("the CLI compiled from a cache other jobs write", withhold("release", "setup-go", "cache")),
+    ("the CLI compiled from a cache other jobs write, said", give("release", "setup-go", cache=True)),
     ("another cosign", give("release", "cosign-installer", cosign_release="v3.0.0")),
     ("the scaffold packed without the digests", put_on("release", "scaffold.sh", run="scripts/release/scaffold.sh apps/codex/cyfr-scaffold.tar.gz\n")),
     ("the scaffold packed again after the validation",
