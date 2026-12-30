@@ -113,7 +113,8 @@ package guard
 // connection passes, and a new one is refused the metadata, the control
 // plane and the island's subnets, and every private address but the
 // namespace's loopback and the private hosts. Its resolver alone passes
-// before those refusals, at port 53. What it sends into a space
+// before those refusals: Azure's at port 53 or, in its place, the one that
+// CYFR_GUARD_RESOLVER names, at the port named there. What it sends into a space
 // is refused, the ICMP that answers a space's refused packet, the reset of a
 // connection its route no longer passes and the answers of its route's
 // listener, both on a connection carrying that route's mark, and a connection
