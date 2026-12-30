@@ -538,6 +538,9 @@ type Part struct {
 	// Home and Teller are its folders. Kept is the folder of what its
 	// programs keep, or empty where they keep nothing.
 	Home, Teller, Kept string
+	// Rest is what else there is beside its folders, of what is on the disk alone (OnDisk): a
+	// snapshot has no use for it.
+	Rest []string
 }
 
 // Parts is what a snapshot of the node is made of. There is an answer only

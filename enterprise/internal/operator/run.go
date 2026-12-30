@@ -618,6 +618,8 @@ type part struct {
 	Home     string `json:"home,omitempty"`
 	Teller   string `json:"teller,omitempty"`
 	Programs string `json:"programs,omitempty"`
+	// Rest is what else there is of the home, of a list of what is on the disk.
+	Rest []string `json:"rest,omitempty"`
 }
 
 // Unopened is whether the command is answered without hostd.db where no cyfr-hostd serves: it
@@ -643,11 +645,14 @@ func parts(all []homes.Part, database string, beside []string, c Command) Answer
 		cells = append(cells, []string{"-", "-", "database", path})
 	}
 	for _, one := range all {
-		whole.Homes = append(whole.Homes, part{one.ID, one.Host, one.Home, one.Teller, one.Kept})
+		whole.Homes = append(whole.Homes, part{one.ID, one.Host, one.Home, one.Teller, one.Kept, one.Rest})
 		for _, is := range [][2]string{{"home", one.Home}, {"teller", one.Teller}, {"programs", one.Kept}} {
 			if is[1] != "" {
 				cells = append(cells, []string{one.ID, one.Host, is[0], is[1]})
 			}
+		}
+		for _, path := range one.Rest {
+			cells = append(cells, []string{one.ID, one.Host, "rest", path})
 		}
 	}
 	if !c.Null {

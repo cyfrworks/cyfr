@@ -78,8 +78,12 @@ func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@" --root "$ROOT"; }; `+reads+`| xargs -0 printf '%s\n'`)
 		shell.Env = append(os.Environ(), "OWN="+own, "ROOT="+root)
 		out, err := shell.Output()
-		if got := strings.Split(strings.TrimSpace(string(out)), "\n"); err != nil || !slices.Equal(got, want) {
-			t.Errorf("%q hands on %q, %v, and not %q", line, got, err, want)
+		paths := want
+		if strings.Contains(line, "--on-disk") { // What a snapshot has no use for is here too.
+			paths = append(slices.Clone(want), filepath.Join(home, "run"))
+		}
+		if got := strings.Split(strings.TrimSpace(string(out)), "\n"); err != nil || !slices.Equal(got, paths) {
+			t.Errorf("%q hands on %q, %v, and not %q", line, got, err, paths)
 		}
 	}
 	if lines != 2 {

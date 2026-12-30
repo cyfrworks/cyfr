@@ -318,7 +318,8 @@ first.
 
 --on-disk is for deleting what is here before a snapshot is put back. It goes by what is
 on the disk alone, so it answers where hostd.db is damaged or gone too. It prints what is
-beside hostd.db as well, and "-" for each hostname. It is no list for a snapshot.
+beside hostd.db and beside each home's folders as well, and "-" for each hostname. It is
+no list for a snapshot.
 
 --null prints the paths alone, each ended by a NUL, as xargs -0 reads them. A path may have a
 space in it, so nothing else is to be cut into words. --json prints the same for a program.`,
