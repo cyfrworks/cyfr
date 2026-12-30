@@ -147,6 +147,7 @@ type guestVM interface {
 
 // vmBoot is what a person's VM is started with (startVM).
 type vmBoot struct {
+	ctx            context.Context
 	Disk, KeptRoot string
 	UID            int
 	MemoryMiB      int
@@ -179,7 +180,7 @@ func startVM(b vmBoot) (guestVM, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := vm.Start(vm.Config{Device: device, VCPUs: b.VCPUs, MemoryMiB: b.MemoryMiB, BootMiB: b.BootMiB, Groups: b.Groups,
+	m, err := vm.Start(b.ctx, vm.Config{Device: device, VCPUs: b.VCPUs, MemoryMiB: b.MemoryMiB, BootMiB: b.BootMiB, Groups: b.Groups,
 		Disk: b.Disk, KeptRoot: b.KeptRoot, UID: b.UID, Route: b.Route, Start: b.Start, Save: b.Save, SaveAt: b.SaveAt, Resume: b.Resume, ResumeAt: b.ResumeAt})
 	if err != nil {
 		return nil, err
@@ -447,7 +448,7 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 		s.log.Error("the VM of a person's disk of uid %d is not started: %v", at.uid, err)
 		return protocol.CodeUnavailable
 	}
-	g, code, err := s.startMachine(m, vmBoot{Disk: image, KeptRoot: s.keptRoot(), UID: at.uid, MemoryMiB: m.ceiling, BootMiB: vm.BootMiB(m.ceiling),
+	g, code, err := s.startMachine(m, vmBoot{ctx: context.Background(), Disk: image, KeptRoot: s.keptRoot(), UID: at.uid, MemoryMiB: m.ceiling, BootMiB: vm.BootMiB(m.ceiling),
 		VCPUs: s.machineVCPUs(r), Groups: r.groups, Start: s.startTool}, known)
 	if err != nil {
 		s.log.Error("the VM of a person's disk of uid %d did not start: %v", at.uid, err)
@@ -551,7 +552,7 @@ func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, 
 		s.dropFolder(b.Save)
 		return nil, code, err
 	}
-	b.Resume, b.ResumeAt = "", ""
+	b.ctx, b.Resume, b.ResumeAt = nil, "", ""
 	s.mu.Lock()
 	m.booted = b
 	s.mu.Unlock()
