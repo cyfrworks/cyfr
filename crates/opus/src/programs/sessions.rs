@@ -132,6 +132,7 @@ pub(super) struct Wants {
 /// The refusal of whatever is asked of a session that ended so.
 pub(super) fn over(over: Option<&Over>) -> Refusal {
     match over {
+        Some(over) if *over == Over::ASKED => super::brain::PROGRAM_PERMISSION_DENIED,
         Some(over) => Refusal {
             message: format!("The session has ended. {}", over.says()).into(),
             ..SESSION_OVER

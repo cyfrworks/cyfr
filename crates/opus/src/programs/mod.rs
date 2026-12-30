@@ -44,8 +44,9 @@ pub use brain::{
     Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall, BrainChoice,
     BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel, BrainModels,
     BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion,
-    BrainRefused, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus,
-    BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse, BrainWoke,
+    BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart,
+    BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
+    BrainWoke, PROGRAM_PERMISSION_DENIED,
 };
 pub use browser::{
     Browser, BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears, BrowserLeft,
