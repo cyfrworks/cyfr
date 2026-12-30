@@ -806,7 +806,7 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
-  assert.deepEqual(kernel.hosted, [["download", `${SHARED} m1 1`]]);
+  assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
   view.end?.();
 });
 
