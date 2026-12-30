@@ -1219,6 +1219,102 @@ async fn an_entry_sends_nowhere_else_by_what_was_allowed_for_good() {
     }
 }
 
+/// What is changed of the version in use is changed of one that is run by its
+/// name too. Where that takes for an address what the other does not, its new
+/// place is on the card, whole, and it goes to no place that was on none.
+#[tokio::test]
+async fn a_card_says_where_a_version_that_is_named_would_send() {
+    const LABEL: &str = "Another version sends to?";
+    let home = Turned::new().await;
+    let a = "https://gw.example/team-a";
+    home.ships_sending("1.0.0", &sending(&["gw.example"], "at", a))
+        .await;
+    home.ships_sending("1.1.0", &sending(&["gw.example"], "at", a))
+        .await;
+    home.ships_sending("2.0.0", &sending(&["{at}"], "at", a))
+        .await;
+    let goes_to = async |version: &str| {
+        let named = entry(&format!("r:local.sends:{version}"));
+        let read = home.home.read(athanor_of(me()), move |compendium, rows| {
+            Ok(compendium.entries().runnable(rows, &named)?.addresses)
+        });
+        read.await.map_err(|why| why.reason.as_str().to_owned())
+    };
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    let card = home.asked("entry.activate", &sends("1.1.0", None)).await;
+    home.says(card, "allow_always").await.unwrap();
+    home.goes("entry.activate", &sends("1.1.0", None)).await;
+    home.goes("entry.activate", &sends("1.0.0", None)).await;
+
+    // The version in use sends where it did, and so does nothing on the card
+    // but the other's place.
+    let at = |to: &str| sends("1.0.0", Some(json!({ "at": to })));
+    let b = "https://gw.example/team-b";
+    let no_places = (vec![], vec![], true);
+    for (change, to) in [(at(b), b), (sends("1.0.0", Some(json!({}))), a)] {
+        let card = home.asked("entry.activate", &change).await;
+        let (_, _, facts) = home.shown(card).await;
+        let others = facts.iter().filter(|(label, _)| label == LABEL);
+        let others: Vec<_> = others.map(|(_, value)| value.as_str()).collect();
+        assert_eq!(others, [to]);
+        assert_eq!(home.says_of_places(card).await, no_places);
+        assert!(home.says(card, "allow_always").await.is_err());
+        home.says(card, "allow_once").await.unwrap();
+        home.goes("entry.activate", &change).await;
+        assert_eq!(goes_to("2.0.0").await.unwrap(), [to]);
+    }
+
+    // One that comes after the change was on no card, and is not run until its
+    // place was. Its person is asked of the very same change again.
+    home.does("entry.remove", json!({ "entry": "r:local.sends" }))
+        .await;
+    home.ships_sending("1.0.0", &sending(&["gw.example"], "at", a))
+        .await;
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    let card = home.asked("entry.activate", &at(b)).await;
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("entry.activate", &at(b)).await;
+    home.ships_sending("2.0.0", &sending(&["{at}"], "at", a))
+        .await;
+    assert_eq!(goes_to("2.0.0").await.unwrap_err(), "changes_do_not_fit");
+    assert_eq!(goes_to("1.0.0").await.unwrap(), Vec::<String>::new());
+    let card = home.asked("entry.activate", &at(b)).await;
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("entry.activate", &at(b)).await;
+    assert_eq!(goes_to("2.0.0").await.unwrap(), [b]);
+}
+
+/// Every place is on the card, each of them whole, and a card that has no room
+/// for one is not put.
+#[tokio::test]
+async fn a_card_leaves_out_no_place_an_entry_would_send_to() {
+    let home = Turned::new().await;
+    let long = |at: usize| format!("https://gw{at}.example/{}", "p".repeat(300));
+    let addressed = |many: usize| {
+        let names: Vec<_> = (0..many).map(|at| format!("{{at{at}}}")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let mut says = sending(&names, "at0", &long(0));
+        for at in 1..many {
+            says["defaults"][format!("at{at}")] = json!(long(at));
+        }
+        says
+    };
+    home.ships_sending("1.0.0", &addressed(4)).await;
+    home.ships_sending("2.0.0", &addressed(40)).await;
+    home.does("entry.deactivate", json!({ "entry": "r:local.sends" }))
+        .await;
+    let card = home.asked("entry.activate", &sends("1.0.0", None)).await;
+    let (_, _, facts) = home.shown(card).await;
+    let places = facts.iter().filter(|(it, _)| it == "Sends requests to?");
+    let places: Vec<_> = places.map(|(_, value)| value.clone()).collect();
+    assert_eq!(places, (0..4).map(long).collect::<Vec<_>>());
+    assert!(facts.iter().all(|(label, _)| label != "Not shown"));
+
+    let all = home.calls(&home.turn, "entry.activate", sends("2.0.0", None));
+    let refused = all.await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "line_not_shown");
+}
+
 /// A secret that code reads is held to no host by CYFR, and the card does not
 /// say that it is. What a version has no use for is said too.
 #[tokio::test]

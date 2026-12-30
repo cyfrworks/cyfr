@@ -9,7 +9,7 @@ use prima::{ScopeId, SharedThreadId};
 use sanctum::RawCall;
 use serde_json::value::to_raw_value;
 
-use super::children::{CHILD, PARENT, asks_for, child, family};
+use super::children::{CHILD, PARENT, asks_for, child, family, guest};
 use super::*;
 
 const ASKS: &str = "r:local.asks";
@@ -286,6 +286,40 @@ async fn a_version_is_not_run_that_would_send_where_its_person_moved_from() {
     assert_eq!(starts(new).await.unwrap_err().message, says("2.0.0"));
     home.changes(old, json!({})).await;
     starts(new).await.unwrap();
+
+    // Switched off, the entry keeps what was changed, and what that refuses.
+    for (changes, runs) in [
+        (json!({ "at": "https://example.com/v1" }), false),
+        (json!({ "days": 4 }), true),
+        (json!({}), true),
+    ] {
+        home.changes(new, changes.clone()).await;
+        assert_eq!(starts(old).await.is_ok(), runs, "{changes}");
+        home.switches_off("r:local.asks").await;
+        assert_eq!(starts(old).await.is_ok(), runs, "{changes}, off");
+        starts(new).await.unwrap();
+    }
+}
+
+/// A dependency is named exactly, and is refused as whoever starts it is, in
+/// use or switched off, until its person takes the address back.
+#[tokio::test]
+async fn a_child_is_not_run_that_would_send_where_its_person_moved_from() {
+    let (home, mut worker) = family(vec![]).await;
+    home.holds_version("child", "2.0.0", addressed()).await;
+    let new = "r:local.child:2.0.0";
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let moved = json!({ "at": "https://example.com/v1" });
+    home.changes(new, moved).await;
+    for key in ["ck_1", "ck_2"] {
+        let asks = asks_for(key, CHILD);
+        let refused = runner.call(Callback::AdmitChild, &asks);
+        assert_eq!(guest(refused.await), "dispatch_error");
+        home.switches_off("r:local.child").await;
+    }
+    home.changes(new, json!({})).await;
+    home.switches_off("r:local.child").await;
+    child(&mut runner, "ck_3", CHILD).await;
 }
 
 /// What is named at an earlier version goes on for whoever changed what only a

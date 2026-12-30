@@ -309,7 +309,9 @@ pub async fn changed(
         let before = rows::activated(&rows, &entry)?
             .ok_or(rows::NOT_FOUND)?
             .changes;
-        let changes = Changes { text, sources };
+        let active = rows::find(&rows, &entry)?.ok_or(rows::NOT_FOUND)?.manifest;
+        let versions = rows::manifests(&rows, &entry)?;
+        let changes = Changes::of(text, sources, &active, &versions)?;
         rows::change(
             &rows,
             &entry,

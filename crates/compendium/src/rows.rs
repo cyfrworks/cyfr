@@ -4,6 +4,8 @@
 //! The entries an athanor holds, their versions and which one runs, as its
 //! rows say.
 
+use std::collections::BTreeSet;
+
 use arca::{
     AthanorTx, BlobRef, Charge, HolderId, HomeTx, Record, Row, RowQuota, ScopedRead, ScopedTx,
     StagedBlob, StoreError, Value,
@@ -19,8 +21,9 @@ use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
 use crate::tables::{
     ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_CHANGES, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED,
-    ADD_VERSION, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES, ENTRIES, ENTRY, SEEDED,
-    SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
+    ADD_VERSION, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES, ENTRIES, ENTRY,
+    MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED, TOUCH_ENTRY,
+    VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version, wit_text};
 
@@ -126,11 +129,8 @@ fn provenance(row: &Row<'_>) -> Result<Provenance, StoreError> {
 
 impl Record for Held {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let entry = versioned(row.text("entry")?, row.text("version")?)?;
-        // What was stored was read whole once, and reads so again.
-        let manifest = Manifest::read(&entry, row.text("manifest")?.as_bytes());
         Ok(Self {
-            manifest: manifest.map_err(|_| CORRUPT)?,
+            manifest: Record::read(row)?,
             artifact: row.digest("artifact_digest")?,
             bytes: row.count("artifact_bytes")?,
             wit: row.maybe("wit")?,
@@ -142,6 +142,23 @@ impl Record for Held {
             provenance: provenance(row)?,
         })
     }
+}
+
+impl Record for Manifest {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let entry = versioned(row.text("entry")?, row.text("version")?)?;
+        // What was stored was read whole once, and reads so again.
+        Self::read(&entry, row.text("manifest")?.as_bytes()).map_err(|_| CORRUPT)
+    }
+}
+
+/// What every version of `entry` says of itself.
+pub(crate) fn manifests(
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<Vec<Manifest>, Refusal> {
+    let name = entry.unversioned().to_string();
+    Ok(rows.many(MANIFESTS, [("entry", Value::Text(&name))])?)
 }
 
 /// The version `entry` names in `rows`: the one named, or the active one.
@@ -436,16 +453,54 @@ pub(crate) struct Changes {
     /// What it was written from: every scope that a turn which wrote it had
     /// read, and none for what its person wrote.
     pub(crate) sources: ScopeSet,
+    /// Those that are addresses of the version that runs, or that ran last
+    /// where none does.
+    pub(crate) used: BTreeSet<String>,
+    /// Those that are addresses of any version there was as they were changed:
+    /// all that their person was told of.
+    pub(crate) told: BTreeSet<String>,
 }
 
 impl Changes {
+    /// `text` made of the defaults, written from `sources`, where `active` is
+    /// to run and its entry has `versions`.
+    pub(crate) fn of(
+        text: String,
+        sources: ScopeSet,
+        active: &Manifest,
+        versions: &[Manifest],
+    ) -> Result<Self, Refusal> {
+        let mut told = BTreeSet::new();
+        for version in versions {
+            told.append(&mut version.addressed(&text)?);
+        }
+        Ok(Self {
+            used: active.addressed(&text)?,
+            told,
+            sources,
+            text,
+        })
+    }
+
+    /// Whether it changes the same, whatever each was written from.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        (&self.text, &self.used, &self.told) == (&other.text, &other.used, &other.told)
+    }
+
     fn read(row: &Row<'_>) -> Result<Option<Self>, StoreError> {
         let Some(text) = row.maybe("changes")? else {
             return Ok(None);
         };
         let sources = serde_json::from_str(row.text("source_scopes")?);
-        let sources = sources.map_err(|_| CORRUPT)?;
-        Ok(Some(Self { text, sources }))
+        let names = |column: &str| -> Result<BTreeSet<String>, StoreError> {
+            serde_json::from_str(row.text(column)?).map_err(|_| CORRUPT)
+        };
+        Ok(Some(Self {
+            text,
+            sources: sources.map_err(|_| CORRUPT)?,
+            used: names("used_addresses")?,
+            told: names("told_addresses")?,
+        }))
     }
 }
 
@@ -549,10 +604,14 @@ pub(crate) fn change(
     };
     if stood != Some(next) {
         let sources = serde_json::to_string(&next.sources).map_err(|_| CORRUPT)?;
+        let used = serde_json::to_string(&next.used).map_err(|_| CORRUPT)?;
+        let told = serde_json::to_string(&next.told).map_err(|_| CORRUPT)?;
         let row = [
             at,
             ("changes", Value::Text(&next.text)),
             ("source_scopes", Value::Text(&sources)),
+            ("used_addresses", Value::Text(&used)),
+            ("told_addresses", Value::Text(&told)),
             (
                 "stored_bytes",
                 Value::Integer(number(next.text.len() as u64)?),
