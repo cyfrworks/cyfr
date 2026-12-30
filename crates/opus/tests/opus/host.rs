@@ -42,6 +42,7 @@ use std::net::IpAddr;
 use opus::testkit::Hosts;
 use opus::{RunEnd, RunState};
 use prima::dest::{HostPattern, Method, Scheme};
+use prima::json::MAX_DEPTH;
 use prima::locus::host_api::{Callback, Frame};
 use prima::teller::{Answer, Job, Placement};
 use prima::{CardId, Class};
@@ -166,6 +167,26 @@ async fn a_run_asked_for_again_under_its_key_is_the_one_that_was_started() {
         assert!(matches!(class, Class::InvalidArgument | Class::NotFound));
     }
     assert!(worker.started.try_recv().is_err());
+}
+
+/// Its runner reads a document so deep and no deeper, and what a run is given
+/// is one with its arguments in it.
+#[tokio::test]
+async fn a_run_is_given_nothing_deeper_than_its_runner_reads() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let start = |levels: usize| {
+        let input = (1..levels).fold(json!({}), |within, _| json!({ "a": within }));
+        home.start_keyed(None, HTTP, "api#fetch", input)
+    };
+    let refused = start(MAX_DEPTH).await.unwrap_err();
+    assert_eq!(refused.class(), Class::InvalidArgument);
+    assert_eq!(refused.refusal().reason.as_str(), "input_too_large");
+    assert!(worker.started.try_recv().is_err());
+
+    start(MAX_DEPTH - 1).await.unwrap();
+    let given = worker.started.recv().await.unwrap().input;
+    let read = prima::json::read(given.as_bytes()).unwrap();
+    assert_eq!(read.depth(), MAX_DEPTH);
 }
 
 #[tokio::test]

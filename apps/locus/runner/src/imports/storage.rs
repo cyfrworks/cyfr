@@ -47,8 +47,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         accessor: &Accessor<U, Self>,
         path: String,
     ) -> wasmtime::Result<Result<Vec<u8>, Error>> {
-        let run = run_of(accessor);
-        operate(&run, "read", path, None, Stored::content).await
+        read(&run_of(accessor), path).await
     }
 
     async fn write(
@@ -104,6 +103,12 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         })
         .await
     }
+}
+
+/// The contents of the run's file at `path`, or the guest's refusal. An
+/// `Err` of the outer result ends the run.
+pub async fn read(run: &Run, path: String) -> wasmtime::Result<Result<Vec<u8>, Error>> {
+    operate(run, "read", path, None, Stored::content).await
 }
 
 /// CYFR's answer to a storage call, read under the run's opening, which it
@@ -186,9 +191,14 @@ async fn operate<T>(
 ) -> wasmtime::Result<Result<T, Error>> {
     let started = Instant::now();
     let ask_no = run.ask_no();
-    let answer = match first_poll(run, action, ask_no, path, contents) {
-        Err(refusal) => Ok(Err(refusal)),
-        Ok((call, ticket)) => asked(run, action, call, ask_no, ticket).await,
+    // The ticket goes last: what is answered is counted until the guest has
+    // it, however long the event waits for the channel.
+    let (answer, _ticket) = match first_poll(run, action, ask_no, path, contents) {
+        Err(refusal) => (Ok(Err(refusal)), None),
+        Ok((call, ticket)) => {
+            let answer = asked(run, action, call, ask_no, &ticket).await;
+            (answer, Some(ticket))
+        }
     };
     // The event's status is the guest's answer's, its typed value made.
     let answer = answer.map(|stored| stored.and_then(|stored| typed(&stored)));
@@ -254,12 +264,12 @@ async fn asked(
     action: &'static str,
     call: serde_json::Map<String, Value>,
     ask_no: u64,
-    ticket: Ticket,
+    ticket: &Ticket,
 ) -> wasmtime::Result<Result<Stored, Error>> {
     if let Err(refusal) = ticket.admit(answer_room(action)).await {
         return Ok(Err(refusal));
     }
-    let (outcome, opening) = guarded(&run.host, Callback::Storage, &call, ask_no, &ticket).await?;
+    let (outcome, opening) = guarded(&run.host, Callback::Storage, &call, ask_no, ticket).await?;
     Ok(match outcome {
         Outcome::Answered(Reading::Raw { text, at }) => {
             match crate::wire::members(&text[at.clone()]) {

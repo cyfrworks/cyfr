@@ -18,6 +18,8 @@ mod budget;
 mod engine;
 #[path = "runner/filter.rs"]
 mod filter;
+#[path = "runner/held.rs"]
+mod held;
 #[path = "runner/imports.rs"]
 mod imports;
 #[path = "runner/instance_wire.rs"]
