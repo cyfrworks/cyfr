@@ -173,6 +173,8 @@ interface Reading {
   /** Lane 0 has none. */
   credit?: number;
   waiting: Json[];
+  /** The last number it was told, of a stream that says no more. */
+  change?: number;
 }
 
 export async function stubHome(options: Options): Promise<StubHome> {
@@ -245,6 +247,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** What was written among the person's files since the home began, by its path. */
   const written = new Map<string, { bytes: Buffer; revision: number }>();
   let cardSeq = 0;
+  let listsSeq = 0;
   let turn: { id: string; card?: string } | undefined;
 
   const load = async () => {
@@ -293,6 +296,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** Says to whoever follows a thread's cards that they changed: what they are is read with `card.list`. */
   function cardsChanged(of: string): void {
     publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
+  }
+
+  /** Tells whoever follows the lists that they may be others, by the next number. */
+  function listsChanged(): void {
+    for (const reading of readings) if (reading.stream === "thread.changes") deliver(reading, ++listsSeq, { item: { refresh: false, data: { change: (reading.change = (reading.change ?? 1) + 1) } } });
   }
 
   function say(data: Json, of = thread): number {
@@ -500,17 +508,21 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "thread.create": {
         const made = { id: id("thr"), kind: args.member ? "crew" : "workspace", title: args.title, archived: false, at: Date.now(), ...(args.member ? { member: args.member } : {}) };
         threads.splice(1, 0, made);
+        listsChanged();
         return { ok: { created: { thread: made.id } } };
       }
       case "thread.update": {
         const held = threads.find(({ id }) => id === args.thread);
         if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
         const { thread: _, ...change } = args;
-        return { ok: { updated: { thread: Object.assign(held, change) } } };
+        Object.assign(held, change);
+        listsChanged();
+        return { ok: { updated: { thread: held } } };
       }
       case "shared_thread.create": {
         const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: false };
         sharedThreads.push(made);
+        listsChanged();
         return { ok: { created: { thread: made.thread } } };
       }
       case "shared_thread.list":
@@ -519,6 +531,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const held = sharedThreads.find(({ thread }) => thread === args.thread);
         if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
         Object.assign(held, args);
+        listsChanged();
         return { ok: { updated: { thread: args.thread } } };
       }
       case "thread.stop": {
@@ -615,6 +628,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }
+          } else if (frame.stream === "thread.changes") {
+            reading.credit = frame.credit ?? 0;
+            readings.add(reading);
+            deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
+            deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }

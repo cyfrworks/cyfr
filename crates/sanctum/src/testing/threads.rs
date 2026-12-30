@@ -15,7 +15,7 @@ use crate::rows::{AthanorRow, PersonRow, SharedThreadRow, ThreadKind, ThreadStat
 use crate::settings::Settings;
 use crate::shared_threads::{
     Manner, NO_PERSON, OTHERS, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated,
-    drawn, seat_changed, unseat_everywhere,
+    changes, drawn, rises_for, seat_changed, unseat_everywhere,
 };
 use crate::tables::paired;
 
@@ -158,6 +158,15 @@ impl Seats for Allow {
         Ok(rooms.map(|(id, room)| (*id, room.standing())).collect())
     }
 
+    fn seats_of(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+    ) -> Result<Vec<SharedThreadId>, Refusal> {
+        let sits_in = self.sits_in(rows, person)?.into_iter();
+        Ok(sits_in.map(|(thread, _)| thread).collect())
+    }
+
     fn sitting(
         &self,
         _rows: &Rows<'_, '_>,
@@ -260,10 +269,10 @@ impl Seats for Allow {
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
-        _thread: SharedThreadId,
+        thread: SharedThreadId,
         _title: &str,
     ) -> Result<(), Refusal> {
-        core.rows_mut(tx).signal(SHARED_THREADS);
+        changes(&core.rows_mut(tx), thread);
         Ok(())
     }
 
@@ -272,11 +281,12 @@ impl Seats for Allow {
         core: &Core,
         tx: &WriteTx<'_>,
         _thread: SharedThreadId,
-        _person: PersonId,
+        person: PersonId,
         _manner: Manner,
     ) -> Result<(), Refusal> {
-        core.rows_mut(tx).signal(SHARED_THREADS);
-        Ok(())
+        let rows = core.rows_mut(tx);
+        rows.signal(SHARED_THREADS);
+        Ok(rises_for(&rows, person, SHARED_THREADS)?)
     }
 
     fn add(
@@ -355,6 +365,14 @@ impl Seats for Refuse {
         _rows: &Rows<'_, '_>,
         _person: PersonId,
     ) -> Result<Vec<(SharedThreadId, StandingRev)>, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn seats_of(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+    ) -> Result<Vec<SharedThreadId>, Refusal> {
         Err(self.why.clone())
     }
 

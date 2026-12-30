@@ -24,20 +24,20 @@ use crate::ops::card::{
     CardStands, Now,
 };
 use crate::ops::note::{Note, NoteBy as Wrote};
-use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
+use crate::ops::thread::{Lists, Thread, ThreadEvent, ThreadKind as Kind};
 use crate::ops::{
     CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
     CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewInspect,
     CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
     MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd,
     NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
-    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
-    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
 use crate::turns::Begun;
-use crate::{Aqua, canvas, events};
+use crate::{Aqua, canvas, events, lists};
 
 const NOT_ASIDE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -367,6 +367,14 @@ impl ThreadHandlers for Aqua {
             });
             stopped.await
         })
+    }
+
+    fn changes(
+        &self,
+        grant: Grant<ThreadChanges>,
+        after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Lists>>>, Refusal>> {
+        Box::pin(lists::open(self.engine.store(), grant, after))
     }
 
     fn events(

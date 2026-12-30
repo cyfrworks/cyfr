@@ -21,6 +21,7 @@ mod engine;
 mod events;
 mod hand;
 mod handlers;
+mod lists;
 mod messages;
 mod notes;
 #[path = "gen.rs"]

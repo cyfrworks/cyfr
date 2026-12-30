@@ -325,6 +325,43 @@ pub mod thread {
             Some(::prima::ThreadRef::Own(args.thread))
         }
     }
+    /// That your threads, or those you share, may not be as they were.
+    pub struct ThreadChanges;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ThreadChangesSubject {}
+    ::prima::object_only!(ThreadChangesSubject);
+    impl ::std::fmt::Debug for ThreadChangesSubject {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ThreadChangesSubject")
+        }
+    }
+    impl ::prima::op::Bounded for ThreadChangesSubject {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    impl ::prima::Stream for ThreadChanges {
+        const NAME: ::prima::StreamName = ::prima::StreamName::declared(
+            "thread.changes",
+        );
+        const DECL: &'static ::prima::StreamDecl = &::prima::StreamDecl {
+            name: Self::NAME,
+            owner: "aqua",
+            lane: ::prima::op::Lane::Interactive,
+            kind: ::prima::op::StreamKind::Projection,
+            replay_items: 0,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+        };
+        type Subject = ThreadChangesSubject;
+        type Item = ::prima::op::Projected<Lists>;
+        fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// What is said and done in a thread, in order.
     pub struct ThreadEvents;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -413,6 +450,28 @@ pub mod thread {
                     ::prima::op::check_written("home", held, 40, 40)?;
                 }
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Lists {
+        pub change: u64,
+    }
+    ::prima::object_only!(Lists);
+    impl ::std::fmt::Debug for Lists {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Lists")
+        }
+    }
+    impl ::prima::op::Bounded for Lists {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "change",
+                i128::from(self.change),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -736,6 +795,18 @@ pub mod thread {
             &self,
             call: ::sanctum::Admitted<ThreadUpdate>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadUpdateAnswer, ::prima::Refusal>>;
+        /// That your threads, or those you share, may not be as they were.
+        fn changes(
+            &self,
+            grant: ::sanctum::Grant<ThreadChanges>,
+            after: Option<::prima::Seq>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<
+                ::sanctum::Source<::sanctum::Event<::prima::op::Projected<Lists>>>,
+                ::prima::Refusal,
+            >,
+        >;
         /// What is said and done in a thread, in order.
         fn events(
             &self,
@@ -753,12 +824,13 @@ pub mod thread {
             .with::<ThreadList>()
             .with::<ThreadStop>()
             .with::<ThreadUpdate>()
+            .with_stream::<ThreadChanges>()
             .with_stream::<ThreadEvents>()
     }
 }
 pub use thread::{
-    ThreadCreate, ThreadCreateAnswer, ThreadCreateArgs, ThreadEvents,
-    ThreadEventsSubject, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadListArgs,
-    ThreadStop, ThreadStopAnswer, ThreadStopArgs, ThreadUpdate, ThreadUpdateAnswer,
-    ThreadUpdateArgs,
+    ThreadChanges, ThreadChangesSubject, ThreadCreate, ThreadCreateAnswer,
+    ThreadCreateArgs, ThreadEvents, ThreadEventsSubject, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadListArgs, ThreadStop, ThreadStopAnswer, ThreadStopArgs,
+    ThreadUpdate, ThreadUpdateAnswer, ThreadUpdateArgs,
 };

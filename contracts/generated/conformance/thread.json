@@ -554,6 +554,50 @@
     }
   },
   "streams": {
+    "thread.changes": {
+      "items": {
+        "least": {
+          "item": {
+            "data": {
+              "change": 1
+            },
+            "refresh": false
+          }
+        },
+        "most": {
+          "item": {
+            "data": {
+              "change": 9007199254740991
+            },
+            "refresh": true
+          }
+        }
+      },
+      "subjects": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
+        }
+      ]
+    },
     "thread.events": {
       "items": {
         "least": {

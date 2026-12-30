@@ -6,4 +6,4 @@
 /** What the kernel forwards for the application, of `thread`. */
 export const operations: readonly string[] = ["thread.create","thread.list","thread.stop","thread.update"];
 /** The streams the application may read. */
-export const streams: readonly string[] = ["thread.events"];
+export const streams: readonly string[] = ["thread.changes","thread.events"];

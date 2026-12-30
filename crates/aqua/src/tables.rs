@@ -331,6 +331,10 @@ pub(crate) const EVENTS: Head = Head::new("aqua.thread.events");
 /// that is made, renamed or put away: with all a canvas draws of either.
 pub(crate) const CARD_CHANGED: Head = Head::new("aqua.card.changed");
 
+/// Rises within an athanor with every thread there that is made, renamed or
+/// put away, and with every change of the crew: with all `thread.list` tells.
+pub(crate) const LISTED: Head = Head::new("aqua.thread.listed");
+
 /// A number as a column holds it. None of these comes near a column's end.
 pub(crate) fn integer(number: u64) -> Value<'static> {
     Value::Integer(i64::try_from(number).unwrap_or(i64::MAX))

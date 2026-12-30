@@ -12,6 +12,7 @@ use arca::{
     WriteTx,
 };
 use prima::canvas::Pointing;
+use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
     CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, StandingId, ThreadCardId,
@@ -23,11 +24,11 @@ use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 use canvas::Canvas;
 
 use crate::Aqua;
-use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
+use crate::ops::thread::{Author, Lists, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
     MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
-    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
-    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{
     ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN,
@@ -644,6 +645,19 @@ impl ThreadHandlers for ScriptedThreads {
             Ok(ThreadStopAnswer::Idle {})
         };
         Box::pin(self.store.write(Lane::Normal, stopped))
+    }
+
+    /// Whoever scripts what is said hears of no list.
+    fn changes(
+        &self,
+        grant: Grant<ThreadChanges>,
+        _after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Lists>>>, Refusal>> {
+        let read = move |tx: &ReadTx<'_>| {
+            grant.read(tx)?;
+            Ok(Source::new(Listed(VecDeque::new())))
+        };
+        Box::pin(self.store.read(read))
     }
 
     fn events(

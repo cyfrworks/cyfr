@@ -151,7 +151,30 @@ streams:
     scope: thread
     kernel_only: false
 
+  # That these lists may not be as they were, and never what of them is
+  # another, nor whether anything is: a title, a name or a word is read of
+  # `thread.list` and `shared_thread.list`, by the right their reader has then.
+  thread.changes:
+    summary: That your threads, or those you share, may not be as they were.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Lists" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+
 $defs:
+  Lists:
+    type: object
+    additionalProperties: false
+    required: [change]
+    properties:
+      # One as the stream opens, and one more each time: whoever hears it
+      # reads the lists again.
+      change: { type: integer, minimum: 1, maximum: 9007199254740991 }
   ThreadId:
     type: string
     minLength: 40

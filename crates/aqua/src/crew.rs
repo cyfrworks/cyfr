@@ -14,7 +14,7 @@ use crate::ops::{CrewSetAnswer, CrewSetArgs};
 use crate::seed::Shipped;
 use crate::tables::{
     ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_HEAD, CREW_ONE, CREW_SHIPPED, CrewRow, HeadRow,
-    LAST_REVISION, Pinned, RevisionRow, SET_CREW, integer, json, maybe,
+    LAST_REVISION, LISTED, Pinned, RevisionRow, SET_CREW, integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
@@ -429,6 +429,7 @@ fn revise(
         ];
         rows.run(ADD_CREW, row)?;
     }
+    rows.signal(LISTED.within(rows.scope()));
     let tools = content.tools.map(json).transpose()?;
     let brain = content.brain.map(json).transpose()?;
     let row = [

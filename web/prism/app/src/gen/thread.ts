@@ -31,6 +31,9 @@ export interface ThreadUpdateArgs {
 }
 export type ThreadUpdateAnswer = { updated: { thread: Thread } };
 
+/** That your threads, or those you share, may not be as they were. */
+export type ThreadChangesSubject = Record<string, never>;
+
 /** What is said and done in a thread, in order. */
 export interface ThreadEventsSubject {
   thread: ThreadRef;
@@ -43,6 +46,10 @@ export interface Attached {
 }
 
 export type Author = { person: PersonId } | { aqua: PersonId } | { home: PersonId };
+
+export interface Lists {
+  change: number;
+}
 
 export type MessageId = string;
 
@@ -117,6 +124,7 @@ export interface Operations {
 }
 
 export interface Streams {
+  "thread.changes": { subject: ThreadChangesSubject; item: { item: { refresh: boolean; data: Lists } } | { snapshot: { at: number; revision: number } } | { resync: Record<string, never> } };
   "thread.events": { subject: ThreadEventsSubject; item: ThreadEvent };
 }
 
@@ -164,6 +172,10 @@ export const operations = {
 } as const;
 
 export const streams = {
+  "thread.changes": {
+    "kind": "projection",
+    "lane": "interactive"
+  },
   "thread.events": {
     "kind": "journal",
     "lane": "interactive"
