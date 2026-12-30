@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -25,6 +26,8 @@ import (
 // answers it, or nothing where there is none.
 type markedDocker struct {
 	marks map[string]string
+	// turns are the turns of the marks after the first.
+	turns map[string]int
 	calls []string
 	under access.Docker
 	// before runs before a call is kept.
@@ -58,16 +61,23 @@ func (d *markedDocker) Run(ctx context.Context, c access.Call) (access.Result, e
 	case strings.HasPrefix(line, "volume ls ") && strings.Contains(line, "label="+folderLabel):
 		for _, project := range slices.Sorted(maps.Keys(d.marks)) {
 			if of := after("label=" + projectLabel + "="); of == "" || of == project {
-				fmt.Fprintf(&out, "[%q,%q,%q]\n", project+markSuffix, d.marks[project], project)
+				fmt.Fprintf(&out, "[%q,%q,%q]\n", project+markSuffix+d.turn(project, 0), d.marks[project], project)
 			}
 		}
 	case strings.HasSuffix(line, "--format [{{json .Name}}]"):
-	case strings.HasPrefix(line, "volume create ") && strings.HasSuffix(line, markSuffix):
-		if project := after(projectLabel + "="); d.marks[project] == "" {
+	case strings.HasPrefix(line, "volume create ") && strings.Contains(line, markSuffix):
+		project := after(projectLabel + "=")
+		if d.marks[project] == "" {
+			d.marks[project] = after(folderLabel + "=")
+		} else if strings.HasSuffix(line, markSuffix+d.turn(project, 1)) {
+			if d.turns == nil {
+				d.turns = map[string]int{}
+			}
+			d.turns[project] = max(d.turns[project], 1) + 1
 			d.marks[project] = after(folderLabel + "=")
 		}
-	case strings.HasPrefix(line, "volume rm ") && strings.HasSuffix(line, markSuffix):
-		delete(d.marks, strings.TrimSuffix(c.Args[2], markSuffix))
+	case strings.HasPrefix(line, "volume rm ") && strings.Contains(line, markSuffix):
+		// Of a turn before.
 	case strings.HasPrefix(line, "ps ") && strings.Contains(line, projectLabel+".working_dir"):
 	default:
 		if d.before != nil {
@@ -79,6 +89,14 @@ func (d *markedDocker) Run(ctx context.Context, c access.Call) (access.Result, e
 		}
 	}
 	return access.Result{Stdout: []byte(out.String())}, nil
+}
+
+// turn is what the name of project's mark ends in, more turns from now.
+func (d *markedDocker) turn(project string, more int) string {
+	if turn := max(d.turns[project], 1) + more; turn > 1 {
+		return fmt.Sprintf("-%d", turn)
+	}
+	return ""
 }
 
 // treeAt is every file under dir with its bytes, but the engine's own under
@@ -209,6 +227,149 @@ func TestAnUpdateOfACopyAsksTheOriginalNothing(t *testing.T) {
 	for _, call := range r.dockerLog() {
 		if strings.Contains(call, "exec ") {
 			t.Errorf("docker ran %s", call)
+		}
+	}
+}
+
+// cyfr up in a folder whose stack is of a CYFR that is not where it was asks at a
+// terminal whether that one was moved here. Only a yes gives this folder the stack,
+// and says what it would mean of a copy; a no, and no terminal, are refused with
+// what to type, and leave .env and Docker's mark as they were. A folder that lost its
+// .env is asked the same by the first run.
+func TestUpAsksWhetherTheCYFRWasMovedHere(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		for _, c := range []struct {
+			terminal bool
+			answer   string
+			moved    bool
+		}{{true, "yes\n", true}, {true, "no\n", false}, {true, "\n", false}, {false, "", false}} {
+			t.Run(fmt.Sprintf(".env lost %v, terminal %v, answer %q", lost, c.terminal, c.answer), func(t *testing.T) {
+				s := newFirstRunScenario(t)
+				before := filepath.Join(t.TempDir(), "gone")
+				docker := &markedDocker{marks: map[string]string{"cyfr-kept": before}}
+				useRealEngine(t, docker)
+				recorded(t, s.project, "cyfr-kept")
+				if !lost {
+					for name, text := range map[string]string{".env": "CYFR_BROWSER=none\n" + access.ProjectVar + "=cyfr-kept\n", composeName: string(shippedCompose(t))} {
+						if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				files := treeAt(t, s.project)
+				askWith(t, c.terminal, strings.NewReader(c.answer))
+				var out strings.Builder
+				var err error
+				if lost {
+					err = initProject(t.Context(), initOptions{noPull: true}, &out, &out)
+				} else {
+					err = ownFolder(t.Context(), &out)
+				}
+				if asked := strings.Contains(out.String(), "Was that CYFR moved here?"); asked != c.terminal || asked && (!strings.Contains(out.String(), before) || !strings.Contains(out.String(), "on a disk that is not plugged in, answer no")) {
+					t.Errorf("it said\n%s", out.String())
+				}
+				if c.moved {
+					if err != nil || !sameFolder(docker.marks["cyfr-kept"], s.project) || envAssignments(".env")[access.ProjectVar] != "cyfr-kept" {
+						t.Errorf("said to be moved, it answered %v, the marks are %v and .env states %q", err, docker.marks, envAssignments(".env")[access.ProjectVar])
+					}
+					return
+				}
+				if err == nil || strings.Contains(err.Error(), "docker ") || !strings.Contains(err.Error(), "run `cyfr up` in a terminal, which asks") {
+					t.Errorf("it answered %v", err)
+				}
+				if now := treeAt(t, s.project); !maps.Equal(now, files) || docker.marks["cyfr-kept"] != before {
+					t.Errorf("the folder holds %v, and the marks are %v", slices.Sorted(maps.Keys(now)), docker.marks)
+				}
+			})
+		}
+	}
+}
+
+// typing answers yes, and does while the person types it.
+type typing struct {
+	while func()
+	r     io.Reader
+}
+
+func (t *typing) Read(p []byte) (int, error) {
+	if t.while != nil {
+		t.while()
+		t.while = nil
+	}
+	return t.r.Read(p)
+}
+
+// The yes is for the folder that was asked about, and for a CYFR that is still away:
+// another folder put in its place while the person types, and one whose disk is back
+// by then, are refused, with Docker's mark and both folders as they were.
+func TestTheAnswerIsForTheFolderThatWasAsked(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		for _, while := range []string{"another is put in its place", "the old one is back", "its project is another"} {
+			t.Run(fmt.Sprintf(".env lost %v, %s", lost, while), func(t *testing.T) {
+				s := newFirstRunScenario(t)
+				before, aside, other := filepath.Join(t.TempDir(), "gone"), filepath.Join(t.TempDir(), "aside"), t.TempDir()
+				docker := &markedDocker{marks: map[string]string{"cyfr-kept": before}}
+				useRealEngine(t, docker)
+				cyfr := func(dir string) {
+					t.Helper()
+					for name, text := range map[string]string{".env": "CYFR_BROWSER=none\n" + access.ProjectVar + "=cyfr-kept\n", composeName: string(shippedCompose(t))} {
+						if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				recorded(t, s.project, "cyfr-kept")
+				if !lost {
+					cyfr(s.project)
+				}
+				cyfr(other)
+				mine, others := treeAt(t, s.project), treeAt(t, other)
+				at := s.project
+				askWith(t, true, &typing{r: strings.NewReader("yes\n"), while: func() {
+					if while == "the old one is back" {
+						if err := os.Mkdir(before, 0o755); err != nil {
+							t.Error(err)
+						}
+						cyfr(before)
+						return
+					}
+					if while == "its project is another" {
+						if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"+access.ProjectVar+"=cyfr-another\n"), 0o600); err != nil {
+							t.Error(err)
+						}
+						mine = treeAt(t, s.project)
+						return
+					}
+					at = aside
+					if err := os.Rename(s.project, aside); err != nil {
+						t.Skip("this system keeps a folder that is in use: ", err)
+					}
+					if err := os.Rename(other, s.project); err != nil {
+						t.Error(err)
+					}
+					other = s.project
+				}})
+				var out strings.Builder
+				var err error
+				if lost {
+					err = initProject(t.Context(), initOptions{noPull: true}, &out, &out)
+				} else {
+					err = ownFolder(t.Context(), &out)
+				}
+				want := "is another folder by now than the one that was asked about"
+				switch while {
+				case "the old one is back":
+					want = "is of the CYFR in " + before
+				case "its project is another":
+					want = "has another project by now than cyfr-kept, which was asked about"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(out.String(), "Was that CYFR moved here?") {
+					t.Errorf("it answered %v\n%s", err, out.String())
+				}
+				if len(docker.marks) != 1 || docker.marks["cyfr-kept"] != before || !maps.Equal(treeAt(t, at), mine) || !maps.Equal(treeAt(t, other), others) {
+					t.Errorf("the marks are %v, and the folders hold %v and %v", docker.marks, slices.Sorted(maps.Keys(treeAt(t, at))), slices.Sorted(maps.Keys(treeAt(t, other))))
+				}
+			})
 		}
 	}
 }
