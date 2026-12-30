@@ -1728,7 +1728,7 @@ async fn whoever_is_told_that_an_entry_is_switched_off_has_read_what_it_is_from(
         let functions = json!({ "entry": entry, "functions": true });
         let forks = json!({ "entry": entry, "into": "r:alice.next" });
         for (named, args) in [("entry.inspect", functions), ("entry.fork", forks)] {
-            let key = format!("{named} {entry}");
+            let key = format!("{named}-{reason}");
             let refused = home.answers(&home.turn, named, args, key).await;
             let refused = refused.map(drop).unwrap_err();
             assert_eq!(refused.refusal().reason.as_str(), reason, "{named}");
@@ -1736,6 +1736,10 @@ async fn whoever_is_told_that_an_entry_is_switched_off_has_read_what_it_is_from(
             assert_eq!(refused.read().contains(&shared), is_told, "{named} {entry}");
         }
     }
+    // Nor does what a webhook may start of it say less.
+    let webhook = json!({ "entry": "r:alice.off", "webhook": "api#fetch" });
+    let read = home.reads("entry.inspect", &webhook).await;
+    assert!(read.contains(&shared));
 }
 
 /// A build takes a library as it was when it was ordered. One that was made
