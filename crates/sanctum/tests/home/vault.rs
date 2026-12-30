@@ -77,7 +77,7 @@ impl Home {
 }
 
 /// A run's request to the address of `lendable`, with whatever fits it.
-fn to_send(person: PersonId, number: u64) -> Line {
+pub(super) fn to_send(person: PersonId, number: u64) -> Line {
     Line {
         kind: LineKind::Credential {
             need: "OpenAI".to_owned(),

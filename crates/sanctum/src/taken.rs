@@ -17,10 +17,11 @@ use arca::{WallTime, WriteTx};
 use prima::{AthanorId, Refusal};
 
 use crate::Core;
-use crate::gate::{Footing, Reach, RecordId, STILL_AT_WORK, Unsaid};
+use crate::gate::{Footing, Reach, RecordId, STILL_AT_WORK};
 use crate::live::{Holder, holder};
 use crate::rows::DecisionRow;
 use crate::tables::RowsMut;
+use crate::tally::Unsaid;
 
 /// What the last step of a transaction that takes away is asked for under:
 /// one call enters it, however often.

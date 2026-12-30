@@ -8,9 +8,10 @@
 # The graph: nothing is published unless every check passed. Each job that
 # publishes (one that may write a tag, a release, a package or an
 # attestation) needs every one of the checks itself, not through another
-# job, under a condition no red or cancelled need passes; the builds run
-# beside the checks and push by digest alone, what no tag names. The suites
-# it calls are full.yml's, word for word and machine for machine. It can
+# job, under a condition no red or cancelled need passes and only a tag's
+# push does; the builds push by digest alone, what no tag names, and the last
+# job is the one that gives a tag. The suites it calls are full.yml's, word
+# for word and machine for machine, on the images the builds pushed. It can
 # neither be cancelled nor let a failure pass, reads no secret but the token
 # GitHub makes for the run, and grants each job only what it needs.
 #
@@ -26,9 +27,12 @@
 # digest this run pushed. The merge takes its image's two digests by exact
 # name and attests what it printed; the CLI release packs the scaffold and
 # writes release.json from the merged digests, validates it, signs it and
-# then runs GoReleaser.
+# then runs GoReleaser; and the tags name the merged digests.
 #
-# Beside it: .goreleaser.yml, codex-ci.yml's rehearsal of it, suites.yml's
+# Beside it: that each job of suites.yml that runs an image of this tree's
+# runs the one release.yml pushed when it is a release's, by the artifact the
+# merge reads too (.github/actions/candidate-image), and builds none;
+# .goreleaser.yml, codex-ci.yml's rehearsal of it, suites.yml's
 # publication test, and that every image CI builds, it builds through
 # .github/actions/image-build, with the Locus image's upgrade layer keyed on
 # Debian's archive (scripts/apt-key.sh, APT_REFRESH) and no other image
@@ -80,6 +84,7 @@ SUITES = os.path.join(WORKFLOWS, "suites.yml")
 CODEX_CI = os.path.join(WORKFLOWS, "codex-ci.yml")
 ACTIONS = os.path.join(ROOT, ".github", "actions")
 IMAGE_BUILD = "./.github/actions/image-build"
+CANDIDATE = "./.github/actions/candidate-image"
 GORELEASER = os.path.join(ROOT, "apps", "codex", ".goreleaser.yml")
 COMPOSE = os.path.join(ROOT, "docker-compose.yml")
 CARGO_TOML = "Cargo.toml"
@@ -92,7 +97,7 @@ VECTORS = os.path.join(ROOT, "contracts", "vectors", "release_manifest.json")
 # The checks a release waits for, each a workflow release.yml calls.
 CHECKS = ["suites", "codex-ci", "keeper-ci", "license-lint", "security"]
 VERIFY = {"./.github/workflows/%s.yml" % n for n in CHECKS}
-TERM_OK = re.compile(r"^github\.(repository|ref)\s*==\s*'[^']*'$")
+TERM_OK = re.compile(r"^github\.(repository|ref|event_name)\s*==\s*'[^']*'$")
 
 
 def read_text(*path):
@@ -113,8 +118,8 @@ def together(work, items):
 
 
 def if_allowed(expr):
-    """No condition, or a conjunction of repository/ref equalities with at
-    most one bare success(); never ||, !, always(), failure() or cancelled()."""
+    """No condition, or a conjunction of repository, ref and event equalities
+    with at most one bare success(); never ||, !, always(), failure() or cancelled()."""
     if expr is None:
         return True
     e = str(expr).strip()
@@ -199,35 +204,45 @@ def check_graph(wf):
 # --- the jobs, exactly ---
 
 HERE = "github.repository == 'cyfrworks/cyfr'"
+# What publishes does so for a tag alone: started by hand, the workflow makes
+# a candidate and stops at its checks.
+FOR_A_TAG = HERE + " && github.event_name == 'push'"
 READS = {"contents": "read"}
 # The tags that start the workflow, as GitHub's filter patterns: a release
 # version, and one with a pre-release. They admit more than SEMVER does;
 # the tag check is the exact one.
 TAG_FILTERS = ["[0-9]+.[0-9]+.[0-9]+", "[0-9]+.[0-9]+.[0-9]+-*"]
 # The rest of the workflow. Its name on disk is the identity a release is
-# verified by, and one run of a tag waits for another.
+# verified by, and one publication waits for another, whatever its version.
 WORKFLOW = {
     "name": "Release",
-    "on": {"push": {"tags": TAG_FILTERS}},
+    "on": {"push": {"tags": TAG_FILTERS}, "workflow_dispatch": None},
     "permissions": READS,
-    "concurrency": {"group": "publish-${{ github.ref }}", "cancel-in-progress": False},
+    "concurrency": {"group": "${{ github.event_name == 'push' && 'publish' || format('candidate-{0}', github.ref) }}", "cancel-in-progress": False},
     "env": {"REGISTRY": "ghcr.io/cyfrworks"},
 }
 
-# The tag check: a job of its own, its checkout, the comparison of the tag
-# with the version Cargo.toml declares (scripts/release/version.sh) and the
-# release's written note.
+# The tag check: a job of its own, whose checkout has the whole history: that
+# the commit may be released (scripts/ci/release-commit.sh), the
+# version Cargo.toml declares (scripts/release/version.sh), which a tag has to
+# be, and the release's written note.
 TAG_JOB = "version"
+COMMIT_RUN = 'scripts/ci/release-commit.sh "$GITHUB_SHA"'
+# The release job asks it again right before the first thing that is public,
+# for GitHub keeps the tag check's answer when a run's failed jobs are run
+# again. No job after it does: the release is out by then.
+MAY_RELEASE = {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN}
 TAG_RUN = """set -euo pipefail
 declared=$(scripts/release/version.sh) || {
   echo "::error::Cargo.toml declares no release's version for the workspace"
   exit 1
 }
-if [ "$GITHUB_REF_NAME" != "$declared" ]; then
+if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "$declared" ]; then
   echo "::error::the tag $GITHUB_REF_NAME is not the version $declared that Cargo.toml declares"
   exit 1
 fi
-echo "The tag $GITHUB_REF_NAME is the version Cargo.toml declares."
+echo "This is release $declared, by Cargo.toml."
+echo "version=$declared" >> "$GITHUB_OUTPUT"
 """
 # The release's written note, the annotated tag's message beneath its
 # subject (scripts/release.sh writes it from --notes): the version job
@@ -235,6 +250,10 @@ echo "The tag $GITHUB_REF_NAME is the version Cargo.toml declares."
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
 NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
+PRISM_KERNEL_RUN = (
+    'python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" '
+    '"$RUNNER_TEMP/release/prism-kernel.js"'
+)
 
 # The images. The home's and Locus's are built from the tree, and the
 # hosting machine's on the home's, given the hosting program as a build
@@ -267,15 +286,19 @@ SCAN = {"uses": "aquasecurity/trivy-action", "env": {"TRIVY_IMAGE_SRC": "docker"
     "ignore-unfixed": True, "trivyignores": ".trivyignore.yaml"}}
 IS_PUSHED = {
     "env": {"SCANNED": LOADED, "PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
-    "run": 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\nmkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\n'}
+    "run": 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\nmkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\n'
+           'echo "- $ARCH: \\`$PUSHED@$DIGEST\\`" >> "$GITHUB_STEP_SUMMARY"\n'}
 BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "LOADED": LOADED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$LOADED"'}
-BROWSER = {"if": IS_LOCUS + " && matrix.arch == 'arm64'", "env": {"LOADED": LOADED},
-           "run": 'python3 tests/locus-backends-image/browser.py --first-start "$LOADED"'}
+
+NAMESAKES = {"if": IS_LOCUS, "env": {"LOADED": LOADED},
+             "run": 'python3 tests/locus-backends-image/kept_home.py --namesakes "$LOADED"'}
 
 
+# What a later job reads is there for as long as GitHub lets a run's failed
+# jobs be run again.
 def artifact_up(name, path):
     return {"uses": "actions/upload-artifact", "with": {
-        "name": name, "path": path, "if-no-files-found": "error", "retention-days": 1}}
+        "name": name, "path": path, "if-no-files-found": "error", "retention-days": 30}}
 
 
 def artifact_down(name, path):
@@ -288,12 +311,13 @@ def build(**given):
 
 
 HAND_ON = artifact_up("digest-${{ matrix.image }}-${{ matrix.arch }}", "digest/${{ matrix.arch }}")
-# The merge hands its printed digest to the CLI release.
+# The merge hands its printed digest to the CLI release and to the tags.
 RECORD_RUN = 'mkdir -p merged\necho "$DIGEST" > merged/digest\n'
 MERGE_RUN = (
-    'digest=$(scripts/ci/merge-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat digests/amd64)" "$(cat digests/arm64)")\n'
+    'digest=$(scripts/ci/merge-image.sh "$IMAGE" "$(cat digests/amd64)" "$(cat digests/arm64)")\n'
     'echo "digest=$digest" >> "$GITHUB_OUTPUT"\n'
 )
+NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/digest)"'
 # The CLI release's manifest steps, in this order: the scaffold pinned to
 # the merged digests, release.json written once, checked, then signed.
 # release.json and its bundle live outside the checkout, in
@@ -301,6 +325,7 @@ MERGE_RUN = (
 # Both signatures run through scripts/ci/retry.sh: a keyless signing is
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
+PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
 SCAFFOLD_RUN = """set -euo pipefail
 cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
 locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
@@ -337,8 +362,8 @@ GORELEASER_STEP = {"id": "goreleaser", "uses": "goreleaser/goreleaser-action", "
 PROVENANCE = "slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0"
 
 
-def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", **more):
-    return {**({"needs": needs} if needs else {}), "if": HERE, "permissions": permissions, "runs-on": runs_on, **more, "steps": steps}
+def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", when=HERE, **more):
+    return {**({"needs": needs} if needs else {}), "if": when, "permissions": permissions, "runs-on": runs_on, **more, "steps": steps}
 
 
 # Every job but the suites, which are full.yml's (check_suites): exactly
@@ -346,13 +371,16 @@ def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", **more):
 # its name, and its action without the commit it is pinned to.
 JOBS = {
     **{name: {"if": HERE, "uses": f"./.github/workflows/{name}.yml"} for name in CHECKS if name != "suites"},
-    TAG_JOB: on_a_runner([], READS, [CHECKOUT, {"run": TAG_RUN}, {"run": NOTE_CHECK_RUN}]),
+    TAG_JOB: on_a_runner([], {**READS, "actions": "read"}, [
+        {**CHECKOUT, "with": {"fetch-depth": 0}}, MAY_RELEASE,
+        {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN},
+    ], outputs={"version": "${{ steps.version.outputs.version }}"}),
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
         CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, STORE, BUILDX, LOGIN,
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
-        SCAN, IS_PUSHED, BOOTS, BROWSER, HAND_ON,
+        SCAN, IS_PUSHED, BOOTS, NAMESAKES, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
@@ -362,7 +390,7 @@ JOBS = {
          "run": 'digest=$(cat "home/$ARCH")\necho "digest=$digest" >> "$GITHUB_OUTPUT"\n'},
         build(file="scripts/release/enterprise.Dockerfile", **{
             "build-contexts": "hosting=enterprise",
-            "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ github.ref_name }}\n"}),
+            "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ needs.version.outputs.version }}\n"}),
         SCAN, IS_PUSHED, BOOTS, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {"image": [ENTERPRISE], "arch": ARCHES, "include": MACHINES}}),
     "merge": on_a_runner(["images", "hosting", *CHECKS], {
@@ -374,21 +402,28 @@ JOBS = {
             "subject-name": PUSHED, "subject-digest": "${{ steps.manifest.outputs.digest }}", "push-to-registry": True}},
         {"env": {"DIGEST": "${{ steps.manifest.outputs.digest }}"}, "run": RECORD_RUN},
         artifact_up("merged-${{ matrix.image }}", "merged/digest"),
-    ], strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
-    "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {"contents": "write", "id-token": "write", "attestations": "write"}, [
+    ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
+    "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {
+        "actions": "read", "contents": "write", "id-token": "write", "attestations": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache-dependency-path": "apps/codex/go.sum"}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
-        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
-        GORELEASER_STEP,
+        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
+        {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
         {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
         {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
-    ], outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
+    ], when=FOR_A_TAG, outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
     "provenance": {
-        "if": HERE, "needs": ["release", *CHECKS],
+        "if": FOR_A_TAG, "needs": ["release", *CHECKS],
         "permissions": {"actions": "read", "id-token": "write", "contents": "write"}, "uses": PROVENANCE,
         "with": {"base64-subjects": "${{ needs.release.outputs.hashes }}", "upload-assets": True}},
+    # The last there is: no public name leads to an image before the release
+    # that names it by its digest is published.
+    "tags": on_a_runner(["merge", "release", "provenance", *CHECKS], {"contents": "read", "packages": "write"}, [
+        CHECKOUT, LOGIN, artifact_down("merged-${{ matrix.image }}", "merged"),
+        {"env": {"GH_TOKEN": "${{ github.token }}", "IMAGE": PUSHED}, "run": NAME_RUN},
+    ], when=FOR_A_TAG, strategy={"fail-fast": False, "matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
 }
 # The longest a job of its own may be let run, in minutes.
 LONGEST = 60
@@ -453,16 +488,135 @@ def check_job(name, job, want):
 
 def check_suites(wf, full):
     """The suites job is full.yml's: the same words on the same machines, so
-    what a tag is held to is what each merge to main is, and it carries
-    nothing else."""
+    what a tag is held to is what each merge to main is. All it has of its own
+    is that they run on the images this run pushed, which it waits for."""
     theirs = full["jobs"]["suites"]
     if set(theirs) != {"name", "strategy", "uses", "with"} or theirs["uses"] != "./.github/workflows/suites.yml":
         return f"full.yml's suites job is {sorted(theirs)} of {theirs.get('uses')}, which this does not read"
     machines = [row["runner"] for row in theirs["strategy"]["matrix"]["include"]]
     if sorted(machines) != sorted(row["runner"] for row in MACHINES):
         return f"full.yml's suites run on {machines}, not on each architecture an image is for"
-    if wf["jobs"].get("suites") != {**theirs, "if": HERE}:
-        return f"the suites are {apart(wf['jobs'].get('suites'), {**theirs, 'if': HERE})}, as full.yml's are"
+    want = {**theirs, "if": HERE, "needs": ["images", "hosting"], "with": {**theirs["with"], "candidate": True}}
+    if wf["jobs"].get("suites") != want:
+        return f"the suites are {apart(wf['jobs'].get('suites'), want)}, as full.yml's are, on the images this run pushed"
+    return None
+
+
+# --- the images the suites run on ---
+
+CANDIDATE_ALONE, NO_CANDIDATE = "inputs.candidate", "${{ !inputs.candidate }}"
+# Each image of this tree's that a suite runs, by the name it runs it by, and
+# the step that sets a release's out: the one its run pushed, by its digest.
+SET_OUT = {f"{image}:ci": {"if": CANDIDATE_ALONE, "uses": CANDIDATE, "with": {"image": image, "tag": f"{image}:ci"}}
+           for image in (*IMAGES, ENTERPRISE)}
+# What is in a release's place where there is none, right before that step: the
+# home's image as the job home-image built it, and Locus's built here. The
+# hosting machine's is made by its own proof (HOSTING_PROOF), where it is
+# given none.
+IN_ITS_PLACE = {
+    "cyfr:ci": {"if": NO_CANDIDATE, "uses": "./.github/actions/built-image", "with": {"image": "cyfr", "tag": "cyfr:ci"}},
+    "cyfr-locus:ci": {"if": NO_CANDIDATE, "uses": IMAGE_BUILD, "with": {"image": "locus", "write": "false"}}}
+BUILDS_THE_HOME = {"if": NO_CANDIDATE, "uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}
+HOSTING_PROOF = "tests/release-boot/enterprise-image.sh ${{ inputs.candidate && 'cyfr-enterprise:ci cyfr:ci' || '' }}"
+TAKES_THE_RUNNER = {"if": CANDIDATE_ALONE, "run": "scripts/runner.sh take cyfr-locus:ci"}
+# Which images each job of suites.yml runs in a release. One that is not here
+# runs none: it is of sources, or of what no image holds.
+HOME, LOCUS, HOSTS = "cyfr:ci", "cyfr-locus:ci", "cyfr-enterprise:ci"
+RUNS = {
+    **dict.fromkeys(["stack", "custody", "link", "compose-core-a", "compose-core-b", "slice", "teller", "shared-thread",
+                     "chat", "card", "consent", "real-programs", "homes"], {HOME}),
+    **dict.fromkeys(["locus-bins", "locus", "builder", "backends-core", "backends-drivers", "backends-machine"], {LOCUS}),
+    **dict.fromkeys(["locus-home", "compose-locus", "backends-e2e", "update"], {HOME, LOCUS}),
+    "hosting": {HOME, HOSTS}}
+RUNS_NONE = {
+    "workspace", "workspace-tests", "parts", "prism-native", "enterprise", "keeper", "home-image", "runner", "runner-release",
+    "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
+    "rings", "update-plan",
+    # These two build an older commit's, which is no release's.
+    "update-old-home", "update-old-locus"}
+# The steps of those jobs that test something and name no image: what they
+# read is no program of ours, or what the step before took out of the image.
+NAMES_NONE = {
+    "tests/proxy-hsts/run.sh", 'enterprise/test/boot.sh "$RUNNER_TEMP/programs"',
+    "bash tests/update-proof/choose-test.sh\nbash tests/update-proof/lib-test.sh"}
+# The digest is the one the merge reads too (HAND_ON).
+ARCH_HERE = "${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}"
+CANDIDATE_STEPS = [
+    artifact_down("digest-${{ inputs.image }}-" + ARCH_HERE, "${{ runner.temp }}/digest-${{ inputs.image }}"),
+    {"shell": "bash", "env": {"IMAGE": "${{ inputs.image }}", "ARCH": ARCH_HERE, "TAG": "${{ inputs.tag }}"},
+     "run": 'scripts/ci/candidate-image.sh "ghcr.io/cyfrworks/$IMAGE" "$(cat "$RUNNER_TEMP/digest-$IMAGE/$ARCH")" "$TAG"'},
+]
+
+
+def check_candidate(suites, action):
+    """A release's suites run on the images its run pushed, and on no other.
+    Each job runs the images RUNS says and each of its tests names one, the
+    first step that names an image is the one that sets it out, a step that
+    builds or loads one stands right before that and is passed over in a
+    release, and nothing gives its name to another."""
+    given = suites.get("on", suites.get(True))["workflow_call"]["inputs"].get("candidate", {})
+    if (given.get("type"), given.get("default")) != ("boolean", False):
+        return f"suites.yml's input candidate is {given}, not a boolean that is false unless it is said"
+    if set(suites["jobs"]) != set(RUNS) | RUNS_NONE:
+        return f"suites.yml's jobs {sorted(set(suites['jobs']) ^ (set(RUNS) | RUNS_NONE))} are in one of RUNS and suites.yml alone"
+    for name, job in suites["jobs"].items():
+        steps = [{key: value for key, value in step.items() if key != "name"} for step in job.get("steps", [])]
+        for i, step in enumerate(steps):
+            # What is left out in a release is what stands in its images' place.
+            if step.get("uses") in (IMAGE_BUILD, IN_ITS_PLACE[HOME]["uses"], CANDIDATE) or step.get("if") == NO_CANDIDATE:
+                if name in RUNS_NONE:
+                    if name.startswith("update-old-") or step == BUILDS_THE_HOME or name == "home-image" and step.get("if") == NO_CANDIDATE:
+                        continue
+                    return f"suites.yml's {name} sets out an image, and RUNS has none for it: {step}"
+                tag = next((tag for tag, there in IN_ITS_PLACE.items() if step == there), None)
+                if tag is not None and steps[i + 1 : i + 2] == [SET_OUT[tag]] or step in SET_OUT.values():
+                    continue
+                if name == "update" and str((step.get("with") or {}).get("tag", "")).split(":")[-1].startswith("old-"):
+                    continue
+                return f"suites.yml's {name} has an image that no step sets the release's out in place of: {step}"
+        if name in RUNS_NONE:
+            continue
+        in_a_release = [step for step in steps if step.get("if") != NO_CANDIDATE]
+        named = {tag for tag in SET_OUT if any(tag in json.dumps(step) for step in in_a_release)}
+        if named != RUNS[name]:
+            return f"suites.yml's {name} runs {sorted(named)} in a release, not {sorted(RUNS[name])}"
+        for tag in named:
+            first = next(step for step in in_a_release if tag in json.dumps(step))
+            if first != SET_OUT[tag]:
+                return f"suites.yml's {name} runs {tag} without setting the release's out: {first}"
+            if any(re.search(rf"docker (image )?tag \S+ [\"']?{tag}", str(step.get("run"))) for step in steps):
+                return f"suites.yml's {name} gives the name {tag} to another image"
+        for step in job["steps"]:
+            tests = str(step.get("name", "")).startswith("Test") and str(step.get("run", "")).strip() not in NAMES_NONE
+            if tests and not any(tag in json.dumps(step) for tag in RUNS[name]):
+                return f"suites.yml's {name} tests what it names no image for: {step['name']}"
+    if TAKES_THE_RUNNER not in [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["locus-bins"]["steps"]]:
+        return "suites.yml's locus-bins builds the runner that a release's proofs run, and does not take the release's"
+    proofs = [step["run"] for job in suites["jobs"].values() for step in job.get("steps", []) if "enterprise-image.sh" in str(step.get("run"))]
+    if proofs != [HOSTING_PROOF]:
+        return f"suites.yml proves the hosting machine's image by {proofs}, not {HOSTING_PROOF!r}"
+    steps = action["runs"]["steps"]
+    for step, want in zip(steps, CANDIDATE_STEPS):
+        reason = step_differs(step, want)
+        if reason:
+            return f"{CANDIDATE}'s step {reason}"
+    if len(steps) != len(CANDIDATE_STEPS):
+        return f"{CANDIDATE} has {len(steps)} steps, not {len(CANDIDATE_STEPS)}"
+    return None
+
+
+# The advisories are read each week, and for whatever release.yml makes: a
+# tag's release, and a candidate that is started by hand.
+ADVISORIES = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')"
+
+
+def check_advisories(security):
+    job = security["jobs"].get("workspace-advisories") or {}
+    if job.get("if") != ADVISORIES:
+        return f"security.yml reads the advisories if {job.get('if')!r}, not {ADVISORIES!r}"
+    asked = [str(step["run"]).strip() for step in job["steps"] if "check advisories" in str(step.get("run"))]
+    if asked != ["cargo deny --locked check advisories", "cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories"]:
+        return f"security.yml reads the advisories by {asked}"
     return None
 
 
@@ -748,6 +902,7 @@ ATTACHED = [
     "../../scripts/install.sh",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
+    PRISM_KERNEL_GLOB,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -781,8 +936,8 @@ def check_goreleaser(config):
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB]:
-        return f".goreleaser.yml's checksums sum {summed}, not exactly {SCAFFOLD_GLOB}"
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold and browser kernel"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -1243,19 +1398,33 @@ def tag_failure(version_sh):
     """The tag check's step (JOBS) with version_sh, on each of tag_cases: the
     first that does not go as it has to, or None, and how many there are."""
     cases = tag_cases(version_sh)
-    ran = together(lambda case: run_step(TAG_RUN, case[1], {"GITHUB_REF_NAME": case[2]}), cases)
-    for (what, _, tag, passes), (status, output) in zip(cases, ran):
+
+    def told(tree, name, event="push"):
+        """How the step ends, what it says, and the version it hands on."""
+        output = write(os.path.join(folder("output"), "output"), "")
+        ended = run_step(TAG_RUN, tree, {"GITHUB_EVENT_NAME": event, "GITHUB_REF_NAME": name, "GITHUB_OUTPUT": output})
+        return (*ended, read_text(output))
+
+    ran = together(lambda case: told(*case[1:3]), cases)
+    for (what, _, tag, passes), (status, output, handed) in zip(cases, ran):
         if passes and status != 0:
             return f"the tag check refuses {what} ({tag!r}): exit {status}: {output.strip()[-300:]}", len(cases)
         if not passes and status == 0:
             return f"the tag check accepts {what} ({tag!r})", len(cases)
         if not passes and "::error::" not in output:
             return f"the tag check refuses {what} ({tag!r}) without an ::error:: line: {output.strip()[-300:]}", len(cases)
+        if handed != (f"version={tag}\n" if passes else ""):
+            return f"the tag check hands on {handed!r} for {what} ({tag!r})", len(cases)
     # A mismatch names both the tag and the declared version.
     real, other = cases[0][2], cases[1][2]
     error = next((line for line in ran[1][1].splitlines() if line.startswith("::error::")), "")
     if other not in error or real not in error:
         return f"the tag check's refusal of {other!r} does not name it and {real!r}: {error!r}", len(cases)
+    # A candidate has no tag: it is started on a branch, of the version its
+    # tree declares.
+    status, output, handed = told(cases[0][1], "main", "workflow_dispatch")
+    if status != 0 or handed != f"version={real}\n":
+        return f"the tag check of a candidate exits {status} and hands on {handed!r}: {output.strip()[-300:]}", len(cases)
     return None, len(cases)
 
 
@@ -1274,7 +1443,7 @@ def tag_failures():
     reason, cases = tag_failure(script)
     failures = [reason] if reason else []
     # In the checkout itself too, whose tree the workflow runs it in.
-    status, output = run_step(TAG_RUN, ROOT, {"GITHUB_REF_NAME": real_version()})
+    status, output = run_step(TAG_RUN, ROOT, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": real_version(), "GITHUB_OUTPUT": os.devnull})
     if status != 0:
         failures.append(f"the tag check refuses this tree's own version: exit {status}: {output.strip()[-300:]}")
     return failures + mutants_accepted("version.sh", script, VERSION_SH_MUTANTS, lambda mutant: tag_failure(mutant)[0]), cases
@@ -2435,9 +2604,12 @@ def checks_through_the_build(wf):
 
 
 def no_image_jobs(wf):
-    for job in ("images", "hosting", "merge"):
+    gone = ("images", "hosting", "merge")
+    for job in gone:
         del wf["jobs"][job]
-    wf["jobs"]["release"]["needs"].remove("merge")
+    for job in wf["jobs"].values():
+        if "needs" in job:
+            job["needs"] = [n for n in needs_of(job) if n not in gone]
 
 
 def no_tag_job(wf):
@@ -2474,7 +2646,7 @@ def row(wf, image):
 BUILD = "build-push-action"
 MAY_FAIL = {"continue_on_error": True}
 PUBLISHES_NOTES = {
-    "needs": ["version", *CHECKS], "if": HERE, "timeout-minutes": 5, "permissions": {"contents": "write"},
+    "needs": ["version", *CHECKS], "if": FOR_A_TAG, "timeout-minutes": 5, "permissions": {"contents": "write"},
     "runs-on": "ubuntu-latest", "steps": [{"run": "gh release create x"}]}
 
 
@@ -2527,8 +2699,9 @@ MUTANTS = [
     # The workflow and its graph.
     ("another name", lambda wf: wf.update(name="Publish")),
     ("no pre-release tag starts the workflow", lambda wf: wf["on" if "on" in wf else True]["push"].update(tags=TAG_FILTERS[:1])),
-    ("the workflow started by hand", lambda wf: wf["on" if "on" in wf else True].update(workflow_dispatch=None)),
-    ("the concurrency group publish", lambda wf: wf["concurrency"].update(group="publish")),
+    ("the workflow started by a push to main", lambda wf: wf["on" if "on" in wf else True]["push"].update(branches=["main"])),
+    *[(f"a candidate that goes on to {job}", on_job(job, lambda j: j.update({"if": HERE}))) for job in ("merge", "release", "provenance", "tags")],
+    ("two publications at a time", lambda wf: wf["concurrency"].update(group="publish-${{ github.ref }}")),
     ("a run that a later one cancels", lambda wf: wf["concurrency"].update({"cancel-in-progress": True})),
     ("broad default permissions", lambda wf: wf.update(permissions={"contents": "write", "packages": "write"})),
     ("another registry", lambda wf: wf["env"].update(REGISTRY="ghcr.io/other")),
@@ -2537,6 +2710,7 @@ MUTANTS = [
     ("a check dropped from the merge's needs", needs_dropped("merge", "security")),
     ("a check dropped from the CLI release's needs", needs_dropped("release", "suites")),
     ("a check dropped from the provenance's needs", needs_dropped("provenance", "keeper-ci")),
+    ("a check dropped from the tags' needs", needs_dropped("tags", "suites")),
     ("the merge reaching the checks only through the build", checks_through_the_build),
     ("the merge without the hosting machine's image", needs_dropped("merge", "hosting")),
     ("the merge runs always()", on_job("merge", lambda j: j.update({"if": "${{ always() }}"}))),
@@ -2554,6 +2728,10 @@ MUTANTS = [
         suites=j["strategy"]["matrix"]["include"][0]["suites"].replace(" seed", "")))),
     ("suites given to no machine of their own", on_job("suites", lambda j: j["with"].pop("runner"))),
     ("the suites allowed to fail", on_job("suites", lambda j: j.update({"continue-on-error": True}))),
+    ("the suites on images of their own", on_job("suites", lambda j: j["with"].pop("candidate"))),
+    ("the suites on images of their own, said", on_job("suites", lambda j: j["with"].update(candidate=False))),
+    ("the suites beside the builds of what they run", needs_dropped("suites", "images")),
+    ("the suites beside the hosting machine's build", needs_dropped("suites", "hosting")),
     # The secrets.
     ("another secret read", put_on("release", "goreleaser-action", env={
         **GORELEASER_STEP["env"], "HOMEBREW_TAP_TOKEN": "${{ secrets.HOMEBREW_TAP_TOKEN }}"})),
@@ -2568,6 +2746,14 @@ MUTANTS = [
     ("continue-on-error on the tag comparison", put_on(TAG_JOB, "version.sh", **MAY_FAIL)),
     ("continue-on-error on the tag check job", on_job(TAG_JOB, lambda j: j.update({"continue-on-error": True}))),
     ("an inexact tag comparison", replace_in_step(TAG_JOB, "version.sh", '"$GITHUB_REF_NAME" != ', '"${GITHUB_REF_NAME#v}" != ')),
+    ("a tag taken for a candidate's branch", replace_in_step(TAG_JOB, "version.sh", '"$GITHUB_EVENT_NAME" = push', '"$GITHUB_EVENT_NAME" = tag')),
+    ("a commit that nothing proves", remove_step(TAG_JOB, "release-commit.sh")),
+    ("the commit's proof after the tag's comparison", move_step(TAG_JOB, "release-commit.sh", "release-note.sh")),
+    ("the commit's proof of main's head and not of the tag's", put_on(TAG_JOB, "release-commit.sh", run='scripts/ci/release-commit.sh origin/main')),
+    ("the commit's proof with an if:", put_on(TAG_JOB, "release-commit.sh", if_="github.event_name == 'push'")),
+    ("continue-on-error on the commit's proof", put_on(TAG_JOB, "release-commit.sh", **MAY_FAIL)),
+    ("the commit alone checked out, without what was released before", withhold(TAG_JOB, "actions/checkout", "fetch-depth")),
+    ("another version handed on", on_job(TAG_JOB, lambda j: j["outputs"].update(version="${{ github.ref_name }}"))),
     ("a tag mismatch that exits 0", replace_in_step(TAG_JOB, "version.sh", "exit 1\nfi", "exit 0\nfi")),
     ("the version read from another file", replace_in_step(TAG_JOB, "version.sh", "$(scripts/release/version.sh)", "$(scripts/release/version.sh apps/prism/Cargo.toml)")),
     ("GITHUB_REF_NAME fixed on the tag comparison", put_on(TAG_JOB, "version.sh", env={"GITHUB_REF_NAME": "1.2.3"})),
@@ -2591,7 +2777,8 @@ MUTANTS = [
     ("an APT_REFRESH step after the build", move_step("images", KEY, None)),
     ("an exit before the APT_REFRESH key", replace_in_step("images", KEY, "apt_key=", "exit 0\napt_key=")),
     ("the APT_REFRESH key overwritten after it", replace_in_step("images", KEY, '"$GITHUB_OUTPUT"', '"$GITHUB_OUTPUT"\necho "key=2026-01-01" >> "$GITHUB_OUTPUT"')),
-    ("the browser unproved on arm64", remove_step("images", "browser.py")),
+    ("whose programs run in Locus unproved", remove_step("images", "kept_home.py")),
+    ("whose programs run in Locus proved on arm64 alone", put_on("images", "kept_home.py", if_=IS_LOCUS + " && matrix.arch == 'arm64'")),
     # The hosting machine's image.
     ("the hosting machine's image beside the home's", needs_dropped("hosting", "images")),
     ("the hosting machine's image on the home's of another release",
@@ -2614,6 +2801,19 @@ MUTANTS = [
     ("a merged digest upload that may be empty", give("merge", "upload-artifact", if_no_files_found="warn")),
     ("a merged digest that is not merge-image.sh's", put_on("merge", "merged/digest", env={"DIGEST": "${{ needs.images.outputs.digest }}"})),
     ("the merged digest recorded before the merge", move_step("merge", "merged/digest", "merge-image.sh")),
+    ("the merge given the version's name", replace_in_step("merge", "merge-image.sh", '"$IMAGE" ', '"$IMAGE" "$GITHUB_REF_NAME" ')),
+    ("the version named in the merge", add_step("merge", {"name": "x", "env": {"IMAGE": PUSHED}, "run": NAME_RUN})),
+    # The tags.
+    ("no tags", lambda wf: wf["jobs"].pop("tags")),
+    ("the tags moved before the release is signed", needs_dropped("tags", "release")),
+    ("the tags moved before the provenance", needs_dropped("tags", "provenance")),
+    ("the tags of an image that was built apart", put_on("tags", "tag-image.sh", run='scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat digests/amd64)"')),
+    ("the tags by another run's digest", give("tags", "download-artifact", run_id="1")),
+    ("no tag of the hosting machine's image", on_job("tags", lambda j: j["strategy"]["matrix"]["image"].remove(ENTERPRISE))),
+    ("a digest that is gone when the tags are given again", give("merge", "upload-artifact", retention_days=1)),
+    ("a build's digest that is gone when the merge is run again", give("images", "upload-artifact", retention_days=1)),
+    ("a tag that may fail", put_on("tags", "tag-image.sh", **MAY_FAIL)),
+    ("contents: write on the tags", on_job("tags", lambda j: j["permissions"].update(contents="write"))),
     # The CLI release.
     ("packages: write on the CLI release", on_job("release", lambda j: j["permissions"].update(packages="write"))),
     ("the CLI release without the merge", needs_dropped("release", "merge")),
@@ -2633,6 +2833,15 @@ MUTANTS = [
     ("the manifest validation with an if:", put_on("release", "--manifest", if_="github.event_name == 'push'")),
     ("the manifest validated inside the checkout", replace_in_step("release", "--manifest", '"$RUNNER_TEMP/release/release.json"', "apps/codex/release.json")),
     ("the manifest signed before its validation", move_step("release", "sign-blob", "--manifest")),
+    ("a release that is tried again on the answer of its first try", remove_step("release", "release-commit.sh")),
+    ("the commit asked about once the manifest is signed", move_step("release", "release-commit.sh", "release-note.sh")),
+    ("the commit asked about before the manifest is written", move_step("release", "release-commit.sh", "scaffold.sh")),
+    ("the commit asked about again on the first try alone", put_on("release", "release-commit.sh", if_="github.run_attempt == 1")),
+    ("continue-on-error on the commit's second proof", put_on("release", "release-commit.sh", **MAY_FAIL)),
+    ("the release job without the right to read the runs", on_job("release", lambda j: j["permissions"].pop("actions"))),
+    ("the release job without what was released before", withhold("release", "actions/checkout", "fetch-depth")),
+    ("the tags held back by a red run once the release is out",
+     add_step("tags", {"name": "x", "env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN})),
     ("no manifest signature", remove_step("release", "sign-blob")),
     ("a manifest signature without --bundle", replace_in_step("release", "sign-blob", "--bundle", "--output-signature")),
     ("a manifest signed into the legacy bundle", replace_in_step("release", "sign-blob", " --new-bundle-format", "")),
@@ -2690,7 +2899,7 @@ CI_BUILD_MUTANTS = [
     ("the older home's image made with a plain docker build", built_otherwise(
         "suites.yml", "update-old-home", run="docker build -t cyfr:old .")),
     ("the arm64 Locus image made with docker buildx build", built_otherwise(
-        "locus-arm64.yml", "pinned-programs", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
+        "locus-arm64.yml", "image", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
     ("another action that builds an image", lambda workflows, actions: actions.update(
         planted={"runs": {"using": "composite", "steps": [{"uses": "docker/build-push-action@v7"}]}})),
     ("the action's key the UTC date", action_key(lambda s: s.update(run=s["run"].replace("$(scripts/apt-key.sh)", "$(date -u +%F)")))),
@@ -2702,6 +2911,83 @@ CI_BUILD_MUTANTS = [
     ("the action's home image given the hosting program", action_build(lambda s: s["with"].update({"build-contexts": "hosting=enterprise"}))),
     ("the action building a second time with no key", on_action(lambda runs: runs["steps"].append(
         {"name": "Build again", "shell": "bash", "run": "docker build -f Dockerfile.locus ."}))),
+]
+
+
+def on_suite(job, change):
+    return lambda suites, action: change(suites["jobs"][job])
+
+
+def step_of(job, holds):
+    return next(s for s in job["steps"] if holds(s))
+
+
+def swap(job, holds, step):
+    """The job's step that `holds`, made `step`."""
+    def change(its):
+        found = step_of(its, holds)
+        found.clear()
+        found.update(copy.deepcopy(step))
+
+    return on_suite(job, change)
+
+
+def drop(job, holds):
+    return on_suite(job, lambda j: j["steps"].remove(step_of(j, holds)))
+
+
+def add(job, step, at):
+    return on_suite(job, lambda j: j["steps"].insert(at, copy.deepcopy(step)))
+
+
+def builds_here(step):
+    return step.get("uses") == IMAGE_BUILD
+
+
+def loads_the_home(step):
+    return step.get("uses") == IN_ITS_PLACE[HOME]["uses"]
+
+
+def sets_out(step):
+    return step.get("uses") == CANDIDATE
+
+
+def on_candidate(change):
+    return lambda suites, action: change(action["runs"]["steps"])
+
+
+# Each puts another image in the place of the one a release's run pushed, and
+# is refused by check_candidate.
+CANDIDATE_MUTANTS = [
+    ("Locus's image built for a release's proofs", swap("backends-machine", builds_here, {k: v for k, v in IN_ITS_PLACE[LOCUS].items() if k != "if"})),
+    ("the release's Locus image not set out", drop("builder", sets_out)),
+    ("the home's image as this run built it for a release's proofs",
+     swap("teller", loads_the_home, {k: v for k, v in IN_ITS_PLACE[HOME].items() if k != "if"})),
+    ("the release's home image not set out", drop("chat", sets_out)),
+    ("the home's image set out as Locus's", swap("compose-locus", sets_out, {**SET_OUT[LOCUS], "with": {"image": "cyfr", "tag": LOCUS}})),
+    ("another image given the home's name", add("chat", {"run": "docker tag alpine cyfr:ci"}, -1)),
+    ("the slice on programs of its own", on_suite("slice", lambda j: step_of(j, lambda s: "proof.mjs" in str(s.get("run"))).pop("env"))),
+    ("the home beside a Locus on programs of its own", on_suite("slice", lambda j: step_of(j, lambda s: "locus.sh" in str(s.get("run")))["env"].pop("RELEASE_BOOT_IMAGE"))),
+    ("the custody of a teller of its own", on_suite("custody", lambda j: step_of(j, lambda s: "proof.py" in str(s.get("run"))).update(
+        run="python3 -I crates/teller/tests/custody-proof/proof.py --runs 1"))),
+    ("a runner of its own", drop("locus-bins", lambda s: "runner.sh take" in str(s.get("run")))),
+    ("a job more that nobody says the images of", lambda suites, action: suites["jobs"].update(more={"steps": []})),
+    ("a job of sources that builds an image", add("codex", {"uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}, 0)),
+    ("the hosting machine's image made again for a release", swap("hosting", lambda s: "enterprise-image.sh" in str(s.get("run")), {
+        "name": "Test", "run": "tests/release-boot/enterprise-image.sh", "env": {"RELEASE_BOOT_IMAGE": HOME, "RELEASE_BOOT_HOSTING_IMAGE": HOSTS}})),
+    ("the release's hosting image not set out", on_suite("hosting", lambda j: j["steps"].remove(step_of(j, lambda s: HOSTS in str(s.get("with")))))),
+    ("suites that are a release's unless they are not", lambda suites, action: suites["on" if "on" in suites else True]["workflow_call"]["inputs"]["candidate"].update(default=True)),
+    ("the candidate by a tag of the registry's", on_candidate(lambda steps: steps[1].update(run='docker pull "ghcr.io/cyfrworks/$IMAGE:latest" && docker tag "ghcr.io/cyfrworks/$IMAGE:latest" "$TAG"'))),
+    ("the candidate by amd64's digest on both", on_candidate(lambda steps: steps[0]["with"].update(name="digest-${{ inputs.image }}-amd64"))),
+    ("the candidate by a digest the merge does not read", on_candidate(lambda steps: steps[0]["with"].update(name="proved-${{ inputs.image }}-" + ARCH_HERE))),
+    ("the candidate that may not be there", on_candidate(lambda steps: steps[1].update({"continue-on-error": True}))),
+]
+
+
+ADVISORIES_MUTANTS = [
+    ("a candidate whose advisories nobody reads", on_job("workspace-advisories", lambda j: j.update({"if": j["if"].replace(" || github.event_name == 'workflow_dispatch'", "")}))),
+    ("a tag whose advisories nobody reads", on_job("workspace-advisories", lambda j: j.update({"if": "github.event_name == 'schedule'"}))),
+    ("the native client's advisories unread", lambda wf: wf["jobs"]["workspace-advisories"]["steps"].pop()),
 ]
 
 
@@ -2740,6 +3026,7 @@ def attach(change):
 
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
+    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop()),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),
@@ -2801,9 +3088,12 @@ def graph_mode():
 
     real, full, suites, codex_ci, goreleaser = map(loaded, (RELEASE, FULL, SUITES, CODEX_CI, GORELEASER))
     files, ci = dockerfiles(), ci_build_sources()
+    candidate, security = (suites, ci[1]["candidate-image"]), ci[0]["security.yml"]
     for name, reason in [
         ("release.yml", refusal(real, full)),
         ("suites.yml", check_publish_test(suites, full)),
+        ("the images the suites run on", check_candidate(*candidate)),
+        ("security.yml", check_advisories(security)),
         ("the Dockerfiles", check_apt_layers(files)),
         ("CI's image builds", check_ci_builds(*ci)),
         (".goreleaser.yml", check_goreleaser(goreleaser) or check_ignored(CHECKOUT_WRITES)),
@@ -2820,6 +3110,8 @@ def graph_mode():
         failures.append("the graph check refused an allowed condition")
     failures += documents_accepted("release.yml", real, MUTANTS, lambda wf: refusal(wf, full))
     failures += documents_accepted("suites.yml", suites, SUITES_MUTANTS, lambda wf: check_publish_test(wf, full))
+    failures += documents_accepted("the images the suites run on", candidate, CANDIDATE_MUTANTS, lambda mutant: check_candidate(*mutant))
+    failures += documents_accepted("security.yml", security, ADVISORIES_MUTANTS, check_advisories)
     failures += documents_accepted("codex-ci.yml", codex_ci, REHEARSAL_MUTANTS, lambda wf: check_rehearsal(wf, real))
     failures += documents_accepted("CI's image builds", ci, CI_BUILD_MUTANTS, lambda mutant: check_ci_builds(*mutant))
     failures += documents_accepted(".goreleaser.yml", goreleaser, GORELEASER_MUTANTS, check_goreleaser)
@@ -2895,7 +3187,7 @@ def graph_mode():
         f"the Dockerfiles; the tag check run in {tags} cases, the scaffold and release.sh for {len(accepted)} versions and against "
         f"{len(no_versions)}, release.json made and refused, the release note, and {modes} manifest-mode cases, under {range_locale()}, "
         f"{'with' if shutil.which('cargo') else 'without'} the real cargo; "
-        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, "
+        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, {len(CANDIDATE_MUTANTS)} of the images it runs on, {len(ADVISORIES_MUTANTS)} of security.yml, "
         f"{len(REHEARSAL_MUTANTS)} of codex-ci.yml, {len(CI_BUILD_MUTANTS)} of CI's image builds, {len(GORELEASER_MUTANTS)} of .goreleaser.yml, "
         f"{len(layers)} of the Dockerfiles, {len(VERSION_SH_MUTANTS)} of version.sh, {len(SCAFFOLD_MUTANTS)} of scaffold.sh, "
         f"{len(SCHEMA_MUTANTS)} of schema.sh, {len(MANIFEST_MUTANTS)} of manifest.sh, {len(RELEASE_SH_MUTANTS)} of release.sh and "
