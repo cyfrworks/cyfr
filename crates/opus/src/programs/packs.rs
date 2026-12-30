@@ -155,7 +155,7 @@ impl Opus {
         let mut files = files.iter();
         for scroll in scrolls {
             // Its files are in the order its row lists them in.
-            let held = self.files(scroll).await?;
+            let held = self.scroll_files(scroll).await?;
             for (bytes, file) in held.values().zip(files.by_ref()) {
                 parts
                     .left
@@ -170,7 +170,10 @@ impl Opus {
     }
 
     /// The files of `scroll`. One that is stored no more was removed.
-    async fn files(&self, scroll: &ActiveScroll) -> Result<BTreeMap<String, Vec<u8>>, Unready> {
+    async fn scroll_files(
+        &self,
+        scroll: &ActiveScroll,
+    ) -> Result<BTreeMap<String, Vec<u8>>, Unready> {
         let files = self.compendium.entries().files(scroll).await;
         files.map_err(|why| match why.class {
             Class::NotFound => Unready::Moved,

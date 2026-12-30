@@ -137,8 +137,9 @@ async fn an_entry_is_gone_through_beside_everything_else() {
 
     // So is what a build made, or a scroll that is its own source.
     let source = r#"{"name":"mine","publisher":"local","version":"1.1.0","scroll":{}}"#;
-    let made = home.write("s:local.mine", 1, &[("cyfr-manifest.json", source)]);
-    made.await.unwrap();
+    home.write("s:local.mine", 1, &[("cyfr-manifest.json", source)])
+        .await
+        .unwrap();
     let args = BuildCompileArgs {
         entry: entry("s:local.mine"),
         libraries: None,
