@@ -262,13 +262,17 @@ func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log)
 // buildsService is the builds role's service (package builds): its limits from
 // its settings, its builds on its keeper for the homes the keeper knows, the
 // answering count's bound, and a table of the nonces its listener saw.
-func buildsService(_ context.Context, s roleSettings, k keeperOf, log *Log) (serving, error) {
+func buildsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (serving, error) {
 	b := s.(BuildsSettings)
-	return overHTTP(builds.NewService(builds.ServiceOptions{
+	svc, err := builds.NewService(ctx, builds.ServiceOptions{
 		Keys: homekeys.New(k.builds, ""), TimeoutMs: uint64(b.TimeoutMs), Cap: b.MaxConcurrent, CargoSeed: b.CargoSeed,
 		Keeper: k.builds, Count: count.New(int64(locusroles.Builds.Memory.Answering)),
 		Nonces: NewNonces(builderprotocol.WindowMs), Log: log,
-	}).Handler(), log), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return overHTTP(svc.Handler(), log), nil
 }
 
 // backendsService is the backends role's service (package backends): a boot of
