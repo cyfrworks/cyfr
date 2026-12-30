@@ -1291,6 +1291,30 @@ test("whoever changes what an Aqua thinks with is sent as they chose, and nothin
   assert.equal(await changes(model, { [Thinks]: "program" }), "Say which program of yours it is.");
 });
 
+test("what was changed elsewhere of a program is shown whole before it is written over, and what no form asks for stays as it is now", async () => {
+  const at = (revision: number, program: Json) => ({ name: "Ada", brain: { program: { name: "claude", ...program } }, retired: false, revision, shipped: false, text: "Be brief.", tools: ["file.read"] });
+  /** What is sent over what is there by then, once `values` were filled in. */
+  const saves = async (values: Json) => {
+    let held = at(3, { model: "opus", effort: "low" });
+    const { ground: on, kernel } = await ground({
+      "crew.list": () => ({ crew: { members: [held] } }),
+      "crew.set": ({ seen }: Json) => (seen === held.revision ? { set: { member: held } } : { changed: { revision: held.revision } }),
+    });
+    const made = await shown(settings(on, "aqua"));
+    made.button("Change").click();
+    held = at(4, { model: "sonnet", effort: "high", access: "plan" });
+    await fill(made, "Change Ada", values);
+    const open = form(made, "Change Ada");
+    assert.deepEqual(open.tagged("dd").map((of) => of.textContent), ["the program claude, model sonnet, effort high, access plan"]);
+    open.button("Save mine over it").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return kernel.asked("crew.set").at(-1);
+  };
+  const as = { name: "Ada", seen: 4, text: "Be brief.", retired: false };
+  assert.deepEqual(await saves({ [words("crew.set").labels.text as string]: "Be kind." }), { ...as, text: "Be kind." });
+  assert.deepEqual(await saves({ "Which model": "haiku" }), { ...as, brain: { program: { name: "claude", model: "haiku", effort: "high", access: "plan" } } });
+});
+
 test("a crew member's tools are sent only where they were changed, and one who is added is given none unless some are named", async () => {
   const member = (tools: string[]) => ({ name: "Ada", brain: { program: { name: "claude" } }, retired: false, revision: 3, shipped: false, text: "Be brief.", tools });
   const changes = async (tools: string[], values: Json) => {

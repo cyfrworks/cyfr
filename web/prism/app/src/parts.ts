@@ -136,6 +136,8 @@ export class Choices {
 /** What is there where a form writes, and the revision it is of. */
 export interface There {
   revision: number;
+  /** The thing itself, for whoever makes the call of what was filled in. */
+  is?: unknown;
   /** What its person is shown before it is written over: a sentence, the thing itself, and what writing over it is called. None where nothing is there. With no `send` it is not written over from here. */
   now?: { says: string; shown: Node[]; send?: string };
 }
@@ -266,12 +268,13 @@ export class Page implements View {
    * sends anything more, and the one that is there then says how it ended. Where the home answers that the thing was
    * changed elsewhere, that is said at once, and what was filled in stays.
    * `over` then finds what is there: only once its person was shown that is
-   * it written over, and `args` is given the very revision they were shown.
+   * it written over, and `args` is given the very revision they were shown,
+   * and what was shown (`There.is`): never what a later look found.
    */
   form<Name extends Operation>(
     op: Name,
     fields: Field[],
-    args: (filled: Filled, over?: number) => Args<Name>,
+    args: (filled: Filled, over?: number, is?: any) => Args<Name>,
     then: (done: Done<Name>) => unknown = () => {},
     title = words(op).title,
     sentence = words(op).sentence,
@@ -312,13 +315,13 @@ export class Page implements View {
       saidOf = key;
       return { key, isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
     };
-    let shown: number | undefined;
+    let shown: There | undefined;
     /** What is asked about, or nothing any more: another name, another look, or a form that was closed ends it. */
     let asked: There | undefined;
     /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
     const stands = (says = "", there?: There) => {
       asked = there;
-      shown = there?.now?.send === undefined ? undefined : there.revision;
+      shown = there?.now?.send === undefined ? undefined : there;
       trouble.textContent = says;
       send.textContent = there?.now?.send ?? label;
       current.replaceChildren(...(there?.now?.shown ?? []));
@@ -367,9 +370,9 @@ export class Page implements View {
           const there = await look(filled, over);
           if (isOver()) return undefined;
           if (there.now) return stands(there.now.says, there);
-          seen = there.revision;
+          seen = there;
         }
-        const call = args(filled, seen);
+        const call = args(filled, seen?.revision, seen?.is);
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);
