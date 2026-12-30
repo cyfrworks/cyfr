@@ -40,7 +40,8 @@ fn of(why: &Refusal) -> Unanswered {
         "model_answer_unreadable" | "model_said_nothing" | "program_said_nothing" => {
             Unanswered::NothingSaid
         }
-        "entry_not_found" | "entry_not_active" => Unanswered::ReagentMissing,
+        "entry_not_found" => Unanswered::ReagentMissing,
+        "entry_not_active" => Unanswered::ReagentOff,
         "program_not_found" | "program_no_brain" => Unanswered::ProgramMissing,
         "program_signed_out" => Unanswered::ProgramSignedOut,
         "program_not_ready" | "program_outdated" | "program_unrunnable" => {

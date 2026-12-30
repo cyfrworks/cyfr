@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -145,16 +146,19 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 // up only once it had asked.
 func TestAnotherSnapshotsBarRefusesTheRestore(t *testing.T) {
 	const other = "/elsewhere/backups/20200101T000000Z"
-	const want = "A cyfr restore of " + other + " was cut short (CYFR_RESTORE_INCOMPLETE is set in .env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore " + other + "' again, which puts every part of that snapshot back"
+	const want = "A cyfr restore of " + other + " was cut short (CYFR_RESTORE_INCOMPLETE is set in .cyfr/restore.env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore " + other + "' again, which puts every part of that snapshot back"
 	for _, late := range []bool{false, true} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		r.edit(databaseAt, migratedDatabase)
-		barred := string(r.live) + "\n" + restoreBarrier + "=" + other + "\n"
+		if err := os.MkdirAll(filepath.Dir(access.RestoreRecord), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		barred := restoreBarrier + "=" + other + "\n"
 		var answers io.Reader = noInput{t}
 		if late {
-			answers = &onRead{Reader: strings.NewReader(r.folderName() + "\n"), then: func() { r.edit(".env", barred) }}
+			answers = &onRead{Reader: strings.NewReader(r.folderName() + "\n"), then: func() { r.edit(access.RestoreRecord, barred) }}
 		} else {
-			r.edit(".env", barred)
+			r.edit(access.RestoreRecord, barred)
 		}
 		askedOf(t, true, answers)
 		before := treeOf(t, filepath.Join(r.project, "data"))
@@ -165,7 +169,7 @@ func TestAnotherSnapshotsBarRefusesTheRestore(t *testing.T) {
 		if calls := r.dockerLog(); calls != nil {
 			t.Errorf("late %t: docker ran:\n%s", late, strings.Join(calls, "\n"))
 		}
-		if slices.Contains(r.log(), "ENGINE resume") || read(t, ".env") != barred || !maps.Equal(before, treeOf(t, filepath.Join(r.project, "data"))) {
+		if slices.Contains(r.log(), "ENGINE resume") || read(t, access.RestoreRecord) != barred || read(t, ".env") != string(r.live) || !maps.Equal(before, treeOf(t, filepath.Join(r.project, "data"))) {
 			t.Errorf("late %t: the refused restore changed something", late)
 		}
 	}

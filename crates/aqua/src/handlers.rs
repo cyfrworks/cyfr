@@ -508,7 +508,7 @@ const LISTED: usize = 15;
 
 /// A card as whoever lists it reads it.
 fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
-    let (question, labels) = (card.asks, card.labels());
+    let (asks, labels, question) = (card.asks, card.labels(), card.question());
     Card {
         after: card.follows,
         answer: card.answer.map(|answer| Answered {
@@ -516,7 +516,9 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
             picked: labels,
             words: answer.words,
         }),
-        asks: match question {
+        by: card.person,
+        holds: reach.holds(card.id),
+        asks: match asks {
             Asks::None => CardAsks::None,
             Asks::One => CardAsks::One,
             Asks::Many => CardAsks::Many,
@@ -524,12 +526,13 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
         },
         card: card.id,
         card_kind: card.kind,
-        choices: question.picks().then_some(card.choices),
+        choices: asks.picks().then_some(card.choices),
         cut: None,
         closed_at: card.closed_at.map(|at| at.0),
         inside: card.inside,
         key: reach.key(stands),
         made_at: card.made_at.0,
+        question,
         mark: match card.mark {
             Mark::Open => CardMark::Open,
             Mark::Done => CardMark::Done,
@@ -589,17 +592,23 @@ fn fitted(mut card: Card) -> Result<Card, Refusal> {
 }
 
 /// The cards of `thread` that `args` ask for, with all they were written
-/// from.
+/// from. A person who asks for one card alone reads it `whole`: a turn is
+/// told no more of a card than one answer to it holds.
 fn list_cards(
     rows: &impl ScopedRead,
     thread: ThreadRef,
     args: &CardListArgs,
+    whole: bool,
 ) -> Result<(CardListAnswer, ScopeSet), Refusal> {
     let reach = Reach::of(rows, thread)?;
     let is_closed = args.closed.unwrap_or(false);
-    let is_asked = |card: &&StandsRow| match args.card {
-        Some(one) => card.id == one,
-        None => (reach.stands(card) != Mark::Open) == is_closed,
+    if args.inside.is_some_and(|outer| reach.get(outer).is_none()) {
+        return Err(NO_CARD);
+    }
+    let is_asked = |card: &&StandsRow| match (args.card, args.inside) {
+        (Some(one), _) => card.id == one,
+        (None, Some(outer)) => reach.is_inside(card, outer) && reach.stands(card) != Mark::Dropped,
+        (None, None) => (reach.stands(card) != Mark::Open) == is_closed,
     };
     let past = match args.after {
         Some(after) => {
@@ -616,7 +625,7 @@ fn list_cards(
         let written_from = card.source_scopes.clone();
         let card = listed(&reach, stands, card);
         // The first is told whatever it holds, so that the next is reached.
-        let card = if cards.is_empty() {
+        let card = if cards.is_empty() && !whole {
             fitted(card)?
         } else {
             card
@@ -714,12 +723,13 @@ impl CardHandlers for Aqua {
         let sanctum = self.engine.sanctum.clone();
         Box::pin(self.engine.store().read(move |tx| {
             let args = call.args();
+            let whole = args.card.is_some() && call.execution().is_none();
             let (scope, (cards, read)) = match args.thread {
                 Some(at @ ThreadRef::Shared(thread)) => {
                     let seat = call.seat(tx, thread)?;
                     sanctum.shared_threads().hears(tx, &call, &seat)?;
                     let rows = tx.shared(&seat);
-                    (rows.scope(), list_cards(&rows, at, args)?)
+                    (rows.scope(), list_cards(&rows, at, args, whole)?)
                 }
                 own => {
                     let rows = tx.athanor(&call.enter(tx)?);
@@ -730,7 +740,7 @@ impl CardHandlers for Aqua {
                         }
                         (None, _) => return Err(NO_THREAD_NAMED),
                     };
-                    (rows.scope(), list_cards(&rows, thread, args)?)
+                    (rows.scope(), list_cards(&rows, thread, args, whole)?)
                 }
             };
             // Whoever reads a card has read its thread, and all the card was
@@ -995,17 +1005,9 @@ mod tests {
                 };
                 turns.land(turns.turn(turn.id)?, &open, vec![raised])?;
                 assert!(turns::open(&rows, turn.id)?.is_none());
-                Ok::<_, Refusal>(Carrying {
-                    turn: turn.id,
-                    thread,
-                    person: me,
-                    standing: None,
-                    fence: turn.fence,
-                    landed: std::sync::atomic::AtomicU64::new(0),
-                    takes: std::sync::OnceLock::new(),
-                })
+                Ok::<_, Refusal>(Carrying::of(&turns.turn(turn.id)?))
             });
-            let turn = Arc::new(waits.await.unwrap());
+            let turn = waits.await.unwrap();
             let carrying = Doing::Carrying(turn.turn);
             // Whoever carried it there has it still as its person says yes.
             let carries = engine.hand.take(carrying);
@@ -1014,7 +1016,7 @@ mod tests {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
                 let next = of
                     .turns(tx, &rows)
-                    .card_settled(card, true, prima::Seq(1))?;
+                    .card_settled(card, true, Some(prima::Seq(1)))?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());
@@ -1048,7 +1050,7 @@ mod tests {
 
     fn a_model() -> crate::ops::crew::Brain {
         crate::ops::crew::Brain::Model(crate::ops::crew::Model {
-            reagent: "r:local.openai:2.0.3".to_owned(),
+            reagent: "r:local.openai".to_owned(),
             model: "m-1".to_owned(),
         })
     }
@@ -1172,9 +1174,9 @@ mod tests {
                 owed!(thread, |turns, open| turns.note_heard(open)),
                 Some(None)
             );
-            // Another session than the turn had is owed all of it again.
+            // One that is begun in its place is owed all of it again.
             let other = owed!(thread, |turns, open| {
-                turns.note_session(open, "s2", Vec::new(), false)
+                turns.note_session(open, "s2", Vec::new(), true)
             });
             assert_eq!(other, Some(Some(0)));
         });

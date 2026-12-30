@@ -84,6 +84,13 @@ pub(super) async fn list(home: &Home, thread: ThreadId, mut args: Value) -> Vec<
     cards
 }
 
+/// The dismissal of `card` as `me` reads it alone now: at its revision, with
+/// what stands inside it.
+async fn dismissal(home: &Home, thread: ThreadId, card: ThreadCardId) -> Value {
+    let shown = list(home, thread, json!({ "card": card })).await.remove(0);
+    json!({ "dismiss": { "card": card, "seen": shown.revision, "holds": shown.holds } })
+}
+
 /// What `who` is answered when they do `acts` in `thread`.
 pub(super) async fn acts(
     home: &Home,
@@ -160,10 +167,18 @@ async fn a_turn_puts_cards_and_changes_them_and_is_told_once_what_was_done_with_
     assert!(question.waits && question.asks == CardAsks::One && !task.waits);
     // All that is done at once is said once, and answered by one turn.
     let which = asked(&home, thread, question.card).await;
+    // Whoever lists a card reads the question an answer names, and none of a
+    // card that asks nothing.
+    assert_eq!(
+        (question.question.as_deref(), &task.question),
+        (Some(which.as_str()), &None)
+    );
+    // And whose Aqua put it there.
+    assert_eq!(question.by, me());
     let done = json!([
         { "answer": { "card": question.card, "question": which, "picked": [1], "words": "It is \"ours\"" } },
         { "change": { "card": task.card, "set": { "title": "Write four pages" }, "base": 1 } },
-        { "dismiss": { "card": group.card } },
+        { "dismiss": { "card": group.card, "seen": group.revision, "holds": group.holds } },
     ]);
     assert_eq!(revisions(acts(&home, me(), thread, done).await), [2, 2, 2]);
     home.carry().await;
@@ -267,7 +282,8 @@ async fn cards_are_put_whole_or_not_at_all() {
         assert_eq!(there, [("A", 1)], "{cards}");
     }
     // Once its person dismissed it, it is theirs to have done so.
-    revisions(acts(&home, me(), thread, json!([{ "dismiss": { "card": a } }])).await);
+    let gone = json!([dismissal(&home, thread, a).await]);
+    revisions(acts(&home, me(), thread, gone).await);
     for cards in [
         json!([{ "card": a, "base": 2, "title": "Z" }]),
         json!([inside(&id)]),
@@ -302,7 +318,13 @@ async fn acts_are_done_together_on_cards_and_questions_as_they_were_seen() {
         }
         json!({ "answer": of })
     };
-    let drops = |card: ThreadCardId| json!({ "dismiss": { "card": card } });
+    // Nothing stands inside any of them.
+    let nothing = list(&home, thread, json!({ "card": cups }))
+        .await
+        .remove(0)
+        .holds;
+    let drops =
+        |card: ThreadCardId| json!({ "dismiss": { "card": card, "seen": 1, "holds": nothing } });
     let titles = |card: ThreadCardId, base: u64| json!({ "change": { "card": card, "set": { "title": "Mugs" }, "base": base } });
     // What was seen is another by now, and so nothing is done.
     for (acts_, at) in [
@@ -409,6 +431,10 @@ async fn acts_are_done_together_on_cards_and_questions_as_they_were_seen() {
     assert!(of_tea.answer.is_some() && !of_tea.waits);
     let again = json!([{ "change": { "card": tea, "set": { "text": "Or coffee" }, "base": 3 } }]);
     assert_eq!(revisions(acts(&home, me(), thread, again).await), [4]);
+    // A card is dismissed as it was shown, and not once it is another.
+    let late = json!([{ "dismiss": { "card": tea, "seen": 3, "holds": nothing } }]);
+    let stale = acts(&home, me(), thread, late).await.unwrap();
+    assert!(matches!(stale, CardActAnswer::Refused { revision: 4, .. }));
     let of_tea = list(&home, thread, json!({ "card": tea })).await.remove(0);
     assert!(of_tea.answer.is_none() && of_tea.waits);
     let stale = acts(&home, me(), thread, answer).await.unwrap();
@@ -653,8 +679,11 @@ async fn a_card_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
         let short = json!({ "card_kind": "note", "title": "Whole", "text": "All of it." });
         let put = puts(&home, thread, json!([long, short])).await.unwrap();
         let (long, last) = (put[0].0, put[1].0);
+        // A person who reads the one card reads all of it, whatever a turn
+        // is told of it.
+        let of = list(&home, thread, json!({ "card": long })).await.remove(0);
+        assert_eq!((&of.text, of.cut), (text, None));
         if let Some(words) = words {
-            let of = list(&home, thread, json!({ "card": long })).await.remove(0);
             let picked: Vec<_> = (0..of.choices.map_or(0, |it| it.len())).collect();
             let answer = json!([{ "answer": {
                 "card": long, "question": asked(&home, thread, long).await,
@@ -684,9 +713,65 @@ async fn a_card_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
         };
         assert_eq!((second.card, second.cut, next), (last, None, None));
         assert_eq!(second.text, "All of it.");
-        let gone = json!([{ "dismiss": { "card": long } }, { "dismiss": { "card": last } }]);
+        let gone = json!([
+            dismissal(&home, thread, long).await,
+            dismissal(&home, thread, last).await,
+        ]);
         revisions(acts(&home, me(), thread, gone).await);
     }
+}
+
+/// A dismissal drops what is inside a card with it, so it names what stood
+/// there when the card was shown: a card that came in since is not dropped
+/// unseen.
+#[tokio::test]
+async fn a_dismissal_drops_nothing_that_came_into_the_card_after_it_was_shown() {
+    let home = home(Scripted::default());
+    let thread = home.say("k1", "Hi").await;
+    let cards = json!([{ "card_kind": "group", "title": "Move" }]);
+    let group = puts(&home, thread, cards).await.unwrap()[0].0;
+    let shown = dismissal(&home, thread, group).await;
+    let child = json!([{ "card_kind": "task", "title": "Pack", "inside": group }]);
+    puts(&home, thread, child).await.unwrap();
+    // The group itself is at the revision it was shown at.
+    let stale = acts(&home, me(), thread, json!([shown])).await.unwrap();
+    assert!(matches!(stale, CardActAnswer::Refused { revision: 1, .. }));
+    assert_eq!(list(&home, thread, json!({})).await.len(), 2);
+    let now = json!([dismissal(&home, thread, group).await]);
+    assert_eq!(revisions(acts(&home, me(), thread, now).await), [2]);
+    assert!(list(&home, thread, json!({})).await.is_empty());
+}
+
+/// Whoever is to dismiss a card reads first what goes with it: all inside it,
+/// however deep, that is open or done, and nothing that is dropped already or
+/// is beside it.
+#[tokio::test]
+async fn what_a_dismissal_drops_with_a_card_is_listed_before_it() {
+    let home = home(Scripted::default());
+    let thread = home.say("k1", "Hi").await;
+    let cards = json!([
+        { "as": "move", "card_kind": "group", "title": "Move" },
+        { "as": "pack", "card_kind": "group", "title": "Pack", "inside": "move" },
+        { "card_kind": "task", "title": "Books", "inside": "pack", "mark": "done" },
+        { "card_kind": "task", "title": "Lamps", "inside": "pack", "mark": "dropped" },
+        { "card_kind": "task", "title": "Tea" },
+    ]);
+    let put = puts(&home, thread, cards).await.unwrap();
+    let (group, tea) = (put[0].0, put[4].0);
+    let inside = async |of: ThreadCardId| {
+        let listed = list(&home, thread, json!({ "inside": of })).await;
+        listed.into_iter().map(|it| it.title).collect::<Vec<_>>()
+    };
+    assert_eq!(inside(group).await, ["Pack", "Books"]);
+    assert!(inside(tea).await.is_empty());
+    let gone = json!([dismissal(&home, thread, group).await]);
+    revisions(acts(&home, me(), thread, gone).await);
+    assert!(inside(group).await.is_empty());
+    // A card that is not in the thread has nothing inside it to read.
+    let args = json!({ "thread": thread, "inside": ThreadCardId::mint(1, [9; 10]) });
+    let call = admitted::<CardList>(&home, me(), "l", &args).await;
+    let refused = CardHandlers::list(&*home.aqua, call).await.unwrap_err();
+    assert_eq!(refused.class, Class::NotFound);
 }
 
 /// What an entry leaves out of a card stays, and an empty `inside` takes it
@@ -713,7 +798,7 @@ async fn a_card_is_taken_out_of_its_group_by_an_empty_inside_and_by_nothing_else
     puts(&home, thread, edits).await.unwrap();
     assert_eq!(inside().await, None);
     // What becomes of the group is nothing to it any more.
-    let gone = json!([{ "dismiss": { "card": group } }]);
+    let gone = json!([dismissal(&home, thread, group).await]);
     revisions(acts(&home, me(), thread, gone).await);
     let open = list(&home, thread, json!({})).await;
     assert_eq!(open.iter().map(|it| it.card).collect::<Vec<_>>(), [task]);
@@ -845,7 +930,7 @@ async fn a_canvas_is_drawn_every_card_it_shows_and_drawn_anew_after_each_change(
         { "card_kind": "task", "title": "Gone too", "inside": "gone" },
     ]);
     let put = puts(&home, thread, cards).await.unwrap();
-    let gone = json!([{ "dismiss": { "card": put[5].0 } }]);
+    let gone = json!([dismissal(&home, thread, put[5].0).await]);
     revisions(acts(&home, me(), thread, gone).await);
 
     let mut changes = changes(&home, ThreadRef::Own(thread)).await;
@@ -975,7 +1060,7 @@ async fn a_day_draws_what_is_open_of_the_days_before_and_every_workspace() {
         (&json!(busy), &json!("needs_you"))
     );
     // What is still open is acted on where it is shown.
-    let drops = json!([{ "dismiss": { "card": earlier[0].0 } }]);
+    let drops = json!([dismissal(&home, today, earlier[0].0).await]);
     assert_eq!(revisions(acts(&home, me(), today, drops).await), [2]);
     assert_eq!(
         home_said(&home, today).await,

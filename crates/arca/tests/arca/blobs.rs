@@ -7,8 +7,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, PurgeTx, Purged, Quota, RowBytes, RowQuota,
-    SharedTx, StagedBlob, StorageCeiling,
+    BlobRef, Blobs, Changed, Charge, EndingCap, HolderId, PIECE_BYTES, PurgeTx, Purged, Quota,
+    RowBytes, RowQuota, SharedTx, StagedBlob, StorageCeiling,
 };
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
@@ -1607,4 +1607,124 @@ async fn the_same_bytes_are_staged_again_in_the_next_opening() {
     let kept = keep(&unlimited(store), store, 1, b"twice").await.unwrap();
     assert_eq!(store.collect().await, Ok(0));
     assert_eq!(unlimited(store).read(&kept).await.unwrap(), b"twice");
+}
+
+/// What there is of each ask in the thread: its state, and what it holds.
+fn asks(tx: &WriteTx<'_>) -> Vec<String> {
+    let rows = tx.shared(&testkit::seated(tx, ids().1, ids().2));
+    let asks: Vec<Body> = rows.many(ASKS, ()).unwrap();
+    asks.into_iter().map(|ask| ask.0).collect()
+}
+
+/// A home where the first of the two members asked the other three things, one
+/// after another, each with a picture of its own and each an hour longer.
+async fn asking() -> (Opening, Clock) {
+    let clock = testkit::clock();
+    let opening = home(&clock).await;
+    let blobs = unlimited(&opening.store);
+    let [(asker, payer), (asked, _)] = members();
+    for (at, ask) in (1..).zip(["one", "two", "three"]) {
+        let (staged, charge) = stage(&blobs, thread_scope(), payer, ask.as_bytes()).await;
+        let due = i64::try_from(clock.now().0).unwrap() + at * HOUR_MS;
+        let asks = opening.store.write(Lane::Normal, move |tx| {
+            let rows = tx.shared(&testkit::seated(tx, ids().1, asker));
+            let blob = rows.publish_blob(staged, holder(ask), charge)?;
+            let (blob, people) = (
+                blob.digest.to_string(),
+                [asker, asked].map(|it| it.to_string()),
+            );
+            let row = [
+                ("ask", Value::Text(ask)),
+                ("asker", Value::Text(&people[0])),
+                ("asked", Value::Text(&people[1])),
+                ("state", Value::Text("open")),
+                ("begun_at", Value::Integer(at)),
+                ("due_at", Value::Integer(due)),
+                ("picture", Value::Text(&blob)),
+                ("holder", Value::Text(ask)),
+            ];
+            rows.run(ASK, row).map(drop)
+        });
+        asks.await.unwrap();
+    }
+    (opening, clock)
+}
+
+const HOUR_MS: i64 = 60 * 60 * 1_000;
+
+/// Leave to end something is given for what is found in that transaction: once
+/// its time has come to whoever began it, and before that to either of its two
+/// for what was there since before they left. It is for that one thing, whose
+/// picture goes with it, and what is beside it keeps its own.
+#[tokio::test]
+async fn one_thing_is_ended_as_its_persons_and_nothing_beside_it() {
+    let ([(asker, payer), (asked, _)], thread) = (members(), ids().1);
+    let (Opening { store, cap, .. }, clock) = asking().await;
+    clock.advance_ms(u64::try_from(HOUR_MS).unwrap());
+    let done = store.write(Lane::Normal, move |tx| {
+        let kept = |cap: &SecurityCap| tx.security(cap).read().stored(payer);
+        let due = |at, thing| EndingCap::due(&cap, tx, CLOSE, at, thing).map(|it| it.is_some());
+        let elsewhere = SharedThreadId::mint(1, [6; 10]);
+        assert_eq!(due((thread, asker), "one"), Ok(true));
+        for (at, thing) in [
+            // Its time has not come, there is none, or it is not theirs to end.
+            ((thread, asker), "two"),
+            ((thread, asker), "none"),
+            ((thread, asked), "one"),
+            ((elsewhere, asker), "one"),
+        ] {
+            assert_eq!(due(at, thing), Ok(false), "{at:?} {thing}");
+        }
+        let left = |person, thing, before: u64| {
+            let of = (thing, Revision(before));
+            let cap = EndingCap::begun(&cap, tx, CLOSE, (thread, person), of);
+            cap.map(|cap| cap.is_some())
+        };
+        let stranger = PersonId::mint(1, [9; 10]);
+        for person in [asker, asked] {
+            assert_eq!(left(person, "two", 3), Ok(true));
+            // It was not there yet as they left.
+            assert_eq!(left(person, "two", 2), Ok(false));
+        }
+        assert_eq!(left(stranger, "two", 3), Ok(false));
+
+        let all = kept(&cap)?;
+        let one = EndingCap::due(&cap, tx, CLOSE, (thread, asker), "one")?.unwrap();
+        assert_eq!((one.thread(), one.person()), (thread, asker));
+        tx.end(one)?;
+        assert_eq!(asks(tx), ["one over", "three open three", "two open two"]);
+        assert_eq!(kept(&cap)?, all - "one".len() as u64);
+        // It is over, and is ended once.
+        assert_eq!(due((thread, asker), "one"), Ok(false));
+        let of = ("two", Revision(3));
+        let two = EndingCap::begun(&cap, tx, CLOSE, (thread, asked), of)?.unwrap();
+        tx.end(two)?;
+        assert_eq!(asks(tx), ["one over", "three open three", "two over"]);
+        assert_eq!(kept(&cap)?, "three".len() as u64);
+        Ok::<_, StoreError>(())
+    });
+    done.await.unwrap();
+}
+
+/// Whoever sits there ends what is theirs as they say, and once: never as what
+/// it is already, and nothing that is of two others.
+#[tokio::test]
+async fn whoever_sits_there_ends_what_is_theirs_and_as_they_say() {
+    let [(asker, _), (asked, _)] = members();
+    let (Opening { store, .. }, _) = asking().await;
+    let done = store.write(Lane::Normal, move |tx| {
+        let ends = |person, thing, state| {
+            let rows = tx.shared(&testkit::seated(tx, ids().1, person));
+            rows.end(CLOSE, thing, state)
+        };
+        let beside = PersonId::mint(1, [9; 10]);
+        assert_eq!(ends(beside, "one", "taken"), Ok(Changed(0)));
+        assert_eq!(ends(asked, "one", "open"), Ok(Changed(0)));
+        assert_eq!(asks(tx).len(), 3);
+        assert_eq!(ends(asked, "one", "taken"), Ok(Changed(1)));
+        assert_eq!(ends(asker, "one", "over"), Ok(Changed(0)));
+        assert_eq!(asks(tx), ["one taken", "three open three", "two open two"]);
+        Ok::<_, StoreError>(())
+    });
+    done.await.unwrap();
 }

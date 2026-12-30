@@ -17,7 +17,8 @@ use prima::locus::worker::{Assignment, Token, TokenRefusal};
 use prima::seal::sealed_len;
 use prima::{Class, Reason, Refusal, b64};
 
-use super::{Gone, LOST, Live, Of, Step, unread};
+use super::events::write;
+use super::{ENDED, Gone, LOST, Live, Of, Step, unread};
 use crate::core::run::Closed;
 use crate::locus::calls::read_report_events;
 use crate::locus::host::{Answer, Call};
@@ -49,10 +50,9 @@ const GUEST_FAILED: Refusal = Refusal::new(
 /// What a close is answered: what its runner posted, or why that was not
 /// taken.
 fn closed_answer(end: &End, answer: CloseAnswer) -> Answer {
-    let failed = |message: &str| Answer::refused("failed").with("message", message.into());
     match answer {
-        CloseAnswer::TooLarge => failed("the output exceeds the node's response size"),
-        CloseAnswer::Unmasked => failed(&UNMASKED.message),
+        CloseAnswer::TooLarge => Answer::failed("the output exceeds the node's response size"),
+        CloseAnswer::Unmasked => Answer::failed(&UNMASKED.message),
         CloseAnswer::Posted | CloseAnswer::Masked => match end {
             End::Completed { output } => Answer::Ok(output.clone()),
             End::Failed { error, .. } => Answer::Ok(error.as_str().into()),
@@ -247,10 +247,11 @@ impl Opus {
                 Some((said, end)) => (said, end, false),
                 None => (Vec::new(), end, true),
             };
-            for event in said {
-                rows::tell(&live.rows, of.run, &rows::Told::Said(event))?;
+            // Its tree said more than it may, and has ended with that.
+            if !write(&live, said)? {
+                return Ok(Answer::refused(ENDED));
             }
-            let most = live.runnable(&of)?.limits.max_response_size;
+            let most = live.run.most_output.ok_or(rows::CORRUPT)?;
             let (ended, answer) = match &end {
                 End::Completed { .. } if unmasked => {
                     (RunEnd::Failed(UNMASKED), CloseAnswer::Unmasked)

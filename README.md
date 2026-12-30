@@ -101,6 +101,8 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
 3. CYFR asks you to sign for it with your passkey. You come back to the same tab.
 
+When the provider gives you a new key, press **Replace** beside the old one there. The card you sign names each tool server and program that goes on with the new one. Whatever else you had allowed with the old one, a card asks once more.
+
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
 For another provider's models, use `r:local.openrouter`, with an OpenRouter key for `openrouter.ai`: have your Aqua think with it, or one of your crew, in **Settings → Your Aqua**.
@@ -198,7 +200,7 @@ A program that Aqua thinks with also has its own tools. CYFR's cards do not cove
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
@@ -349,11 +351,11 @@ A restore replaces everything CYFR holds now, on the release the snapshot was ta
 cyfr update
 ```
 
-It updates `cyfr` to the newest release, then your CYFR to the same one. It shows what changes and asks. `--yes` does not ask, and without a terminal it changes nothing unless you give it. It verifies the release's signature, pulls the images while CYFR still runs, stops CYFR, takes a snapshot and starts the new release. `--version <version>` chooses a release.
+It updates `cyfr` to the newest release, then your CYFR to the same one. It shows what changes and asks. `--yes` does not ask, and without a terminal it changes nothing unless you give it. A `docker-compose.yml` or a `Caddyfile` you have edited is asked about even with `--yes`, and without a terminal the update is refused. It verifies the release's signature, pulls the images while CYFR still runs, stops CYFR, takes a snapshot and starts the new release. `--version <version>` chooses a release.
 
 At the switch, `cyfr update` removes settings declared by the old release's verified `.env.example` and omitted by the new one. It lists the names it removes and keeps the original `.env` in the snapshot. Use the old release's `cyfr` to restore a snapshot with settings the new release does not read. An unknown `CYFR_*` name with no verified retirement still causes a refusal.
 
-A release runs only on a database that its own version of the database's layout made. Where the new release has another layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` is replaced by the release's; yours is in the snapshot. If the new release does not start, the command says how to put the snapshot back.
+A release runs only on a database that its own version of the database's layout made. Where the new release has another layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the snapshot. If the new release does not start, the command says how to put the snapshot back.
 
 ### Uninstalling
 
@@ -415,7 +417,7 @@ The commands, on the same machine as root:
 
 | Document | For |
 |---|---|
-| [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |

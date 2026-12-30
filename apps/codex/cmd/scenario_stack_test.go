@@ -309,9 +309,21 @@ var storageFiles = map[string]string{storageAt + "/home.db": sqliteBytes, storag
 func barless(t *testing.T) string {
 	t.Helper()
 	compose := string(shippedCompose(t))
-	const bar = "    environment:\n      - CYFR_RESTORE_INCOMPLETE=${CYFR_RESTORE_INCOMPLETE:-}\n"
-	if strings.Count(compose, bar) != 1 {
+	if strings.Count(compose, recordInCompose) != 1 {
 		t.Fatal("docker-compose.yml no longer gives cyfrd the bar alone")
 	}
-	return strings.Replace(compose, bar, "", 1)
+	return strings.Replace(compose, recordInCompose, "", 1)
+}
+
+// recordInCompose is how the shipped compose file gives cyfrd the bar.
+const recordInCompose = "    env_file:\n      - path: " + access.RestoreRecord + "\n        required: false\n"
+
+// askingEnv is the shipped compose file as the releases before the restore's record
+// have it: cyfrd is given the bar from .env.
+func askingEnv(t *testing.T) []byte {
+	t.Helper()
+	barless := barless(t)
+	const user = "    user: \"10001:10001\"\n"
+	i := strings.Index(barless, user) + len(user)
+	return []byte(barless[:i] + "    environment:\n      - CYFR_RESTORE_INCOMPLETE=${CYFR_RESTORE_INCOMPLETE:-}\n" + barless[i:])
 }

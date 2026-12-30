@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use arca::testkit::Clock;
 use arca::{AthanorRead, Quota, StorageCeiling};
 use compendium::ops::build::{Build, BuildState};
+use compendium::ops::entry::Why;
 use compendium::ops::source::Content;
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildToolchains,
@@ -81,6 +82,12 @@ fn ordered(answer: BuildCompileAnswer) -> Build {
 }
 
 /// What stands of the last build of an entry, and the versions there are.
+/// By the name everybody knows it by.
+fn why(why: Why) -> String {
+    let named = serde_json::to_value(why).unwrap();
+    named.as_str().unwrap().to_owned()
+}
+
 async fn stands(home: &Home, named: &str) -> (Option<(BuildState, Option<String>)>, usize) {
     let args = EntryInspectArgs {
         entry: entry(named),
@@ -109,7 +116,7 @@ async fn stands(home: &Home, named: &str) -> (Option<(BuildState, Option<String>
             State::Built => BuildState::Built,
             State::Refused => BuildState::Refused,
         };
-        (state, it.reason)
+        (state, it.reason.map(why))
     });
     (state, versions.len())
 }

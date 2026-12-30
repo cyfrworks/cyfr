@@ -22,6 +22,7 @@ import {
   Group,
   HemisphereLight,
   InstancedMesh,
+  type Intersection,
   Line,
   LineBasicMaterial,
   Matrix3,
@@ -450,11 +451,12 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
 
 /** What a ray met first in a scene: the node it belongs to, and the hit. Nothing where it met nothing of the document's. */
 export function castRay(built: BuiltScene, ray: Raycaster, surfaces: (owner: NodeId) => boolean): { node: NodeId; hit: Hit } | undefined {
-  // A skinned part is met where its bones have it now.
-  built.scene.traverse((object) => object instanceof SkinnedMesh && object.skeleton.update());
-  for (const met of ray.intersectObjects(built.scene.children, true)) {
+  // What is hidden is not drawn, and is met by nothing.
+  const hits: Intersection[] = [];
+  built.scene.traverseVisible((object) => void ray.intersectObject(object, false, hits));
+  for (const met of hits) {
     const owner = met.object.userData.owner as Owned | undefined;
-    if (!owner || !met.object.visible) continue;
+    if (!owner) continue;
     const part = met.object.userData.part as PartData | undefined;
     let moving = false;
     for (let above: Object3D | null = met.object; above && !moving; above = above.parent) moving = above.userData.moving === true;

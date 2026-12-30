@@ -229,6 +229,9 @@ export class Page {
   addEventListener(type: string, run: Listener): void {
     this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), run]);
   }
+  removeEventListener(type: string, run: Listener): void {
+    this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
+  }
   dispatch(type: string, more: object = {}): void {
     // What is filled in is heard of by all it is in.
     const heard = type === "input" || type === "change";
@@ -239,6 +242,10 @@ export class Page {
     this.dispatch("click");
     // A browser opens and closes what is folded once its summary was heard.
     if (this.tagName === "summary" && this.parentElement) this.parentElement.open = !this.parentElement.open;
+  }
+  /** Tells whoever listens of an event, as a page's own script may. */
+  dispatchEvent(event: { type: string }): void {
+    this.dispatch(event.type);
   }
   focus(): void {
     Object.assign(document, { activeElement: this });
@@ -256,11 +263,18 @@ export class Page {
   }
 }
 
-/** Makes `document` one of these, and resolves to its body. */
+/** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
-  const body = new Page("body");
-  Object.assign(globalThis, { document: { body, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
+  const [body, defaultView] = [new Page("body"), new Page("window")];
+  Object.assign(globalThis, {
+    addEventListener: defaultView.addEventListener.bind(defaultView),
+    removeEventListener: defaultView.removeEventListener.bind(defaultView),
+    document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) },
+  });
   return body;
 }
+
+/** Something happens to the window: it is made another size, or a key is pressed. */
+export const happens = (type: string, more: object = {}): void => (document.defaultView as unknown as Page).dispatch(type, more);
 
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));

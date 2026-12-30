@@ -5,6 +5,7 @@
 // what it shows as its home changes.
 
 import assert from "node:assert/strict";
+import { checkedCall } from "../../test/checked-calls.ts";
 import { test } from "node:test";
 
 import { type Home, portTransport } from "../src/bridge.ts";
@@ -15,7 +16,7 @@ import { workspace } from "../src/workspace.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, page, settle } from "./page.ts";
+import { type Page, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -25,8 +26,7 @@ const day = Math.floor(Date.now() / 86_400_000);
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
 async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string) {
   const body = page();
-  const listeners = new Map<string, (event: Json) => void>();
-  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} }, addEventListener: (type: string, run: (event: Json) => void) => void listeners.set(type, run) });
+  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   let epoch = 1;
@@ -52,10 +52,19 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
   };
-  async function answer(under: number, { t, id, op, args, draft }: Json): Promise<void> {
+  async function answer(under: number, { t, id, op, args, draft, thread, blob }: Json): Promise<void> {
     if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
     if (t === "draft") keptDraft = draft;
+    if (t === "asset") {
+      const why = checkedCall("canvas.asset", { thread, blob });
+      const refusal = why
+        ? { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" }
+        : { class: "not_found", reason: "not_found", message: "There is no such asset here.", stage: "handler" };
+      return tells({ epoch: under, msg: { t: "ret", id, refusal } });
+    }
     if (t !== "op") return;
+    const why = checkedCall(op, args);
+    if (why) return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } } });
     const held = op in answers ? await answers[op] : defaults[op] ?? reads(op, args);
     const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
     tells({ epoch: under, msg });
@@ -70,14 +79,14 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const reading = () => posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => ({ id, stream, args }));
   const heading = () => body.classed("page")[0]?.tagged("h1")[0]?.textContent;
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
-  return { body, says, tells, home, posted, asked, reading, heading, press, turns, listeners, draft: () => keptDraft };
+  return { body, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["cards.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
@@ -100,7 +109,7 @@ test("each page is a press away, and what one read is read no more once another 
   const open = new Map(posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => [id, [stream, args.thread]]));
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
   const shown = THREAD.replace("8798", "8799");
-  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.events", shown]]);
+  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.events", shown]]);
 });
 
 test("that a card is open is said, with how many wait, and nothing of what it says", async () => {
@@ -343,6 +352,59 @@ test("where it could not be found out who answers that is said, and asked again 
   }
 });
 
+test("a key that is held while it is found out who answers sends nothing, and one that is pressed anew does", async () => {
+  for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
+    for (const from of ["composer", "Try again"]) {
+      const { answers, row, rows, link, type, waits, told, words, composer, asked, press, turns } = await withAda(was);
+      const enter = async (how: Json = {}) => (words().dispatch("keydown", { key: "Enter", ...how }), turns());
+      await press("Settings");
+      const held = later<unknown>();
+      answers["thread.list"] = from === "composer" ? held.promise : undefined;
+      link().click();
+      await turns();
+      type("What do you think?");
+      if (from === "composer") await enter();
+      else {
+        // Enter on the button presses it, and goes on in the composer, which has the focus then.
+        answers["thread.list"] = held.promise;
+        await press("Try again", composer());
+        assert.equal(document.activeElement, words());
+      }
+      assert.equal(waits(), FINDING);
+      await enter({ repeat: true });
+      held.resolve(rows(row(now)));
+      await turns();
+      await enter({ repeat: true });
+      assert.deepEqual([asked("message.send"), words().value, waits(), told()], [[], "What do you think?", "", says], from);
+      await enter({ shiftKey: true });
+      assert.equal(asked("message.send").length, 0);
+      await enter();
+      assert.deepEqual([asked("message.send").length, words().value], [1, ""], from);
+    }
+  }
+});
+
+test("one's own thread that could not be read can be written in once it is read, by the list or by asking again", async () => {
+  for (const by of ["the list", "Try again"]) {
+    const made = { id: THREAD.replace("8798", "879a"), kind: "workspace", title: "Plans", archived: false, at: 1 };
+    const { answers, rows, waits, words, type, sends, composer, heading, body, press } = await withAda({}, { "thread.create": { created: { thread: made.id } } });
+    const list = body.classed("threads")[0] as Page;
+    answers["thread.list"] = rows();
+    await press("Show those put away");
+    answers["thread.list"] = undefined;
+    (list.tagged("input")[0] as Page).value = "Plans";
+    await press("New thread", list);
+    type("The first of them");
+    assert.equal(await sends(), 0);
+    assert.match(waits(), /^It could not be found out who answers here/);
+    answers["thread.list"] = rows(made);
+    if (by === "the list") await press("Show those in use");
+    else await press("Try again", composer());
+    assert.deepEqual([heading(), waits(), words().value, composer().button("Send").disabled], ["Plans", "", "The first of them", false], by);
+    assert.equal(await sends(), 1, by);
+  }
+});
+
 test("who answers is asked again once a home that was out of reach is back", async () => {
   const { answers, row, rows, link, type, sends, waits, told, home, turns } = await withAda({});
   link().click();
@@ -387,7 +449,9 @@ test("in today's thread, one's own and a shared one nobody waits for who answers
   for (const label of ["Today", "Move the blog", "Garden"]) {
     answers["thread.list"] = later<unknown>().promise;
     await press(label);
-    (body.classed("composer")[0]?.tagged("textarea")[0] as Page).value = "hello";
+    const words = body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+    words.value = "hello";
+    words.dispatch("input");
     await press("Send");
     assert.equal(asked("message.send").length, ++sent, label);
   }
@@ -473,7 +537,7 @@ test("a person's own threads are listed though those they share cannot be read",
 });
 
 test("the drawer and canvas pane are local and send no frame or layout messages", async () => {
-  const { body, press, posted, listeners, heading } = await opened(400);
+  const { body, press, posted, heading } = await opened(400);
   const list = body.classed("threads")[0] as Page;
   const main = body.classed("page")[0];
   assert.ok(main);
@@ -485,7 +549,7 @@ test("the drawer and canvas pane are local and send no frame or layout messages"
   assert.equal(main.inert, true);
   assert.equal(rail.inert, false);
   assert.equal(document.activeElement, list.button("Today"));
-  listeners.get("keydown")?.({ key: "Escape" });
+  happens("keydown", { key: "Escape" });
   assert.equal(list.classList.contains("open"), false);
   assert.equal(drawer.getAttribute("aria-expanded"), "false");
   assert.equal(main.inert, false);
@@ -530,7 +594,9 @@ test("the shared threads of a list that was read again since say nothing over th
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {
   const { body, asked, heading, reading, press } = await opened(1200, { "thread.list": undefined, "message.send": { sent: { message: "m", seq: 1, thread: THREAD } } });
   assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "No thread.list.", 0]);
-  (body.tagged("textarea")[0] as Page).value = "hello";
+  const composer = body.tagged("textarea")[0] as Page;
+  composer.value = "hello";
+  composer.dispatch("input");
   await press("Send");
   assert.deepEqual([asked("message.send"), reading().find(({ stream }) => stream === "thread.events")?.args], [[{ body: "hello" }], { thread: THREAD }]);
 });

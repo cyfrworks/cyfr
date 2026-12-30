@@ -21,7 +21,9 @@ use crate::tables::{
 pub const SOUL: &str = "aqua";
 /// The name of what every one of the crew is told besides.
 pub const RULES: &str = "rules";
-const REAGENT: &str = "r:local.openai:2.0.3";
+/// The one Aqua begins with, at whichever version its person uses: a release
+/// that ships another changes nothing here.
+const REAGENT: &str = "r:local.openai";
 const MODEL: &str = "gpt-5.2";
 
 const AS_SHIPPED: &str = "You are Aqua, the assistant of one person. You answer them, and nobody \
@@ -273,6 +275,20 @@ fn said_tools(row: &CrewRow) -> Result<Option<Vec<String>>, Refusal> {
 fn said_brain(row: &CrewRow) -> Result<Option<Brain>, Refusal> {
     let brain = row.brain.as_deref().map(serde_json::from_str);
     brain.transpose().map_err(|_| UNREADABLE)
+}
+
+/// The digest of what the row says, of one that came with `brought`, if it
+/// came with anything. `content` is of what it said as it was written.
+fn says(row: &CrewRow, brought: Option<&Brought>) -> Result<Digest, Refusal> {
+    let (tools, brain) = (said_tools(row)?, said_brain(row)?);
+    let own = brought.map(|it| has_own_text(row, it)).transpose()?;
+    let content = Content {
+        text: &row.text,
+        own: own.unwrap_or(false),
+        tools: tools.as_deref(),
+        brain: brain.as_ref(),
+    };
+    content.digest()
 }
 
 fn member(row: &CrewRow) -> Result<Member, Refusal> {
@@ -576,11 +592,10 @@ impl Crew {
             brain: args.brain.as_ref(),
         };
         // To say what is so already makes no revision of it.
+        let digest = content.digest()?;
         let is_as_it_is = match (&stands, &release) {
-            (Some(row), _) => {
-                row.retired == retired && row.content == content.digest()?.to_string()
-            }
-            (None, Some(release)) => content.digest()? == Content::told(&release.text).digest()?,
+            (Some(row), _) => row.retired == retired && says(row, release.as_ref())? == digest,
+            (None, Some(release)) => digest == Content::told(&release.text).digest()?,
             (None, None) => false,
         };
         if !is_as_it_is {
