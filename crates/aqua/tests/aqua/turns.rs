@@ -221,6 +221,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
                 Leave::Given => FileWriteAnswer::Written {
                     revision: 1,
                     size: 4,
+                    already: None,
                 },
             })
         })
