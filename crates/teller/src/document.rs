@@ -59,7 +59,7 @@ fn is_in_segment(b: u8) -> bool {
 /// Whether masking `text` would leave it as it was: it is what stands where a
 /// credential was, or has that for its last word (`forms_of`). No credential is
 /// that. So whoever has a text masked and has it back unchanged knows that none
-/// was in it.
+/// was in it, unless several together do that: pieces of the mask that spell it.
 fn is_the_mask(text: &str) -> bool {
     text.rsplit(' ').next() == Some(MASK)
 }

@@ -314,8 +314,9 @@ impl Opus {
     /// Whether `bytes` hold nothing the attempt `of` was shown: the teller
     /// looks through them, and they are refused where masking would change
     /// any of them. It does wherever it finds a credential: none is the mask
-    /// itself (`teller.md` §4.3). A file is no text to mask a part of. Where
-    /// the teller cannot look, nobody can say, and that is refused too.
+    /// itself, unless several together do spell it (`teller.md` §4.3). A file
+    /// is no text to mask a part of. Where the teller cannot look, nobody can
+    /// say, and that is refused too.
     async fn unshown(&self, of: &Of, bytes: &[u8]) -> Result<(), Refusal> {
         match self.masked((of.run, of.fence), bytes, false).await {
             Ok(masked) if masked == bytes => Ok(()),
