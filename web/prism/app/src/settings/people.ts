@@ -14,29 +14,27 @@ import type { Member, Rule } from "../gen/door.ts";
 import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
 import { called } from "../../../shared/src/names.ts";
 
-/** What those of one list are called, each told from everyone else there: a name in it may change as more of the list is read. */
+/** What those of one list are called, by their accounts, each told from everyone else there: a name in it may change as more of the list is read. Where a name is not enough the end of the account says who it is, which the card for a change to them says whole. */
 class Called {
   readonly #names = new Map<string, string | undefined>();
   readonly #shown = new Map<string, HTMLElement>();
-  readonly #mine: string | undefined;
+  #mine: string | undefined;
 
-  constructor(mine?: string) {
-    this.#mine = mine;
-  }
-
-  add(some: readonly (readonly [id: string, name?: string | undefined])[]): this {
-    for (const [id, name] of some) this.#names.set(id, name);
-    for (const [id, on] of this.#shown) on.textContent = this.name(id);
+  /** Reads `some` in, and whose account this page's person has, where it is among them. */
+  add(some: readonly { account: string; name?: string | undefined }[], mine?: string): this {
+    for (const { account, name } of some) this.#names.set(account, name);
+    this.#mine ??= mine;
+    for (const [account, on] of this.#shown) on.textContent = this.name(account);
     return this;
   }
 
-  name(id: string): string {
-    return id === this.#mine ? "You" : called(id, this.#names, this.#mine);
+  name(account: string): string {
+    return account === this.#mine ? "You" : called(account, this.#names, this.#mine);
   }
 
-  shows(id: string): HTMLElement {
-    const on = el("span", {}, this.name(id));
-    this.#shown.set(id, on);
+  shows(account: string): HTMLElement {
+    const on = el("span", {}, this.name(account));
+    this.#shown.set(account, on);
     return on;
   }
 }
@@ -72,14 +70,14 @@ function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => b
       const answer = await kernel.call("door.list", { show: "people", ...(after ? { after } : {}) });
       if (!("people" in answer)) return { items: [] };
       const { people, more } = answer.people;
-      const names = (after === undefined ? new Called(who.me?.person) : here).add(people.map(({ person, name }) => [person, name]));
+      const names = (after === undefined ? new Called() : here).add(people, people.find(({ person }) => person === who.me?.person)?.account);
       return { items: people.map((member): [Member, Called] => [member, names]), next: more ? people.at(-1)?.account : undefined };
     },
     ([member, names]) => {
       here = names;
-      const { person, account, admitted, administrator, state, bytes: kept } = member;
+      const { account, admitted, administrator, state, bytes: kept } = member;
       return row(
-        names.shows(person),
+        names.shows(account),
         el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept`),
         admitted && page.act(administrator ? "door.demote" : "door.promote", { account }, again),
         admitted && page.act("door.deny", { account }, again),
@@ -107,7 +105,7 @@ function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => b
         from = more ? rules.at(-1)?.account : undefined;
         if (items.length === 0 && from !== undefined) continue;
         shows(after !== undefined || items.length > 0);
-        const names = (after === undefined ? new Called() : strangers).add(items.map(({ account }) => [account]));
+        const names = (after === undefined ? new Called() : strangers).add(items);
         return { items: items.map((rule): [Rule, Called] => [rule, names]), next: from };
       }
     },

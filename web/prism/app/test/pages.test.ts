@@ -466,21 +466,23 @@ test("whoever was removed is let back in where they stand, by the name they had,
   assert.equal(made.tagged("details").length, 0);
 });
 
-test("two of one name are told apart on the page, and an administrator's names stay on it", async () => {
-  const [gone, here] = [fixtureId("usr", 1), fixtureId("usr", 2)];
-  const people = [[gone, false, "archived"], [here, true, "live"]].map(([person, admitted, state], nth) => ({ account: `a${nth}`, administrator: false, admitted, bytes: 1, person, name: "bob", state }));
+test("whoever a name is not enough for is told by the end of their account, as on the card, and an administrator's names stay on the page", async () => {
+  const [gone, here, nameless] = [fixtureId("usr", 1), fixtureId("usr", 2), fixtureId("usr", 3)];
+  // Their accounts end otherwise than their ids here: the card for a change to them says the account, and no id is on it.
+  const of = (person: string, end: string, name?: string) => ({ account: `per_${"0".repeat(60)}${end}`, administrator: person === ME, admitted: person !== gone, bytes: 1, person, ...(name ? { name } : {}), state: person === gone ? "archived" : "live" });
+  const pages = [[of(gone, "beef", "bob"), of(nameless, "8690")], [of(here, "cafe", "bob"), of(ME, "f00d", "alice")]];
   let isRead = false;
   const { ground: on } = await ground({
-    "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: { more: !after, people: [people[after ? 1 : 0]] } }),
+    "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: { more: !after, people: pages[after ? 1 : 0] } }),
     "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "alice" }, { person: here, name: isRead ? "bob" : "carol" }] } }),
   });
   const made = await shown(settings(on, "people"));
   const names = () => made.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
-  assert.deepEqual(names(), ["@bob"]);
+  assert.deepEqual(names(), ["@bob", "Someone (…8690)"]);
   // Whoever is read after says who the first is not.
   made.button("More").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual(names(), ["@bob (…0001)", "@bob (…0002)"]);
+  assert.deepEqual(names(), ["@bob (…beef)", "Someone (…8690)", "@bob (…cafe)", "You"]);
   // Nobody else is told what whoever is out was called, and this page's person is told it here alone.
   isRead = true;
   await on.people.refresh(true);
