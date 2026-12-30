@@ -335,7 +335,7 @@ These four kinds are the whole set. Every card is persisted as a database row, s
 
 ### 5.4 Shares
 
-A share is a single owner's explicit grant of one resource—a vault entry or a reagent—to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. A shared reagent executes as its owner inside the owner's athanor under the owner's approvals. Revoking the owner's standing ends all of their shares, and taking their seat in a thread away ends those with that thread. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
+A share is a single owner's explicit grant of one credential of their vault to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. Revoking the owner's standing ends all of their shares, and taking their seat in a thread away ends those with that thread. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
 
 ### 5.5 Speaking where others can read
 
@@ -370,7 +370,7 @@ Accordingly, every athanor belongs to one person, every person has one Aqua, and
 | Goal | Mechanism |
 |---|---|
 | Shared workspace | Shared thread with its canvas |
-| Shared tool or dashboard | Controls, tables, charts, and scenes on the thread's canvas, or a member's shared reagent |
+| Shared tool or dashboard | Controls, tables, charts, and scenes on the thread's canvas |
 | Shared API credential | Attach-only vault share to the thread's members, with caps and no disclosure |
 | Recurring team automation | One member's schedule whose Aqua posts to the thread under that member's seat |
 | Membership, limits, and billing | Home-level door, invitations, administrators, caps, and content-free usage totals |

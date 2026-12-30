@@ -1183,6 +1183,12 @@ async fn whoever_left_a_thread_ends_what_was_theirs_whoever_sits_there() {
     assert_eq!(left_by(another, thread, a, false).await, None);
     assert_eq!(left_by(SEAT_CHANGED, thread, a, true).await, None);
     assert_eq!(left_by(SEAT_CHANGED, other, a, false).await, None);
+    // Nobody is anybody in a thread that never was, or of a home that never
+    // knew them.
+    let no_thread = SharedThreadId::mint(1, [9; 10]);
+    assert_eq!(in_time(no_thread, a).await, None);
+    let stranger = PersonId::mint(1, [9; 10]);
+    assert_eq!(in_time(thread, stranger).await, None);
     erasing(&home.sanctum, thread).await;
     assert_eq!((left(a).await, in_time(thread, a).await), (None, None));
 }

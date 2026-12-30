@@ -113,8 +113,8 @@ fn has(folder: &Path, person: PersonId, many: u32) {
         ),
         (
             "sanctum_shares",
-            "share_id, athanor_id, subject_kind, subject, audience_kind, state, made_at",
-            format!("'h{athanor}' || i, '{athanor}', 'entry', '', 'everyone', 'revoked', 0"),
+            "share_id, athanor_id, entry_id, audience_kind, state, made_at",
+            format!("'h{athanor}' || i, '{athanor}', '', 'everyone', 'revoked', 0"),
         ),
         (
             "sanctum_share_uses",
@@ -395,7 +395,8 @@ async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
 }
 
 /// A home that had frames keeps the cards none of them raised, with what
-/// became of each, and the shares of what may be shared.
+/// became of each, and the shares of keys. One of a bundle ends, since nobody
+/// can use it.
 #[tokio::test]
 async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     let folder = Folder::new();
@@ -425,10 +426,17 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
              (3, 'home', 'signed', 0, 'open');
          INSERT INTO sanctum_shares (share_id, athanor_id, subject_kind, subject, audience_kind,
              state, made_at)
-         VALUES ('reagent', 'home', 'reagent', '', 'everyone', 'live', 0),
+         VALUES ('key', 'home', 'entry', 'api_key', 'everyone', 'live', 0),
+             ('bundle', 'home', 'entry', 'bundle', 'everyone', 'live', 0),
+             ('reagent', 'home', 'reagent', '', 'everyone', 'live', 0),
              ('tincture', 'home', 'tincture', '', 'everyone', 'live', 0);
+         INSERT INTO sanctum_vault_entries (entry_id, athanor_id, name, kind, destination,
+             disclosable, preferred, state, revision, entered)
+         SELECT kind, 'home', kind, kind, '', 0, 0, 'live', 1, 1
+             FROM (SELECT 'api_key' AS kind UNION ALL SELECT 'bundle');
          INSERT INTO sanctum_share_uses (share_id, person_id, day, athanor_id, uses)
-         VALUES ('reagent', 'me', 1, 'home', 1), ('tincture', 'me', 1, 'home', 1);",
+         VALUES ('key', 'me', 1, 'home', 1), ('reagent', 'me', 1, 'home', 1),
+             ('tincture', 'me', 1, 'home', 1);",
     );
     drop(sanctum_of(folder, parts));
     let frames = "SELECT count(*) FROM sqlite_schema WHERE tbl_name = 'sanctum_frames'";
@@ -436,8 +444,9 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     for (table, left) in [
         ("sanctum_cards", "line"),
         ("sanctum_card_events", "line"),
-        ("sanctum_shares", "reagent"),
-        ("sanctum_share_uses", "reagent"),
+        ("sanctum_shares WHERE state = 'live'", "key"),
+        ("sanctum_shares WHERE state = 'revoked'", "bundle"),
+        ("sanctum_share_uses", "key"),
     ] {
         let id = if table.contains("card") {
             "card_id"

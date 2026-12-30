@@ -19,9 +19,9 @@
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Params, Reaction,
-    Record, Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StandingRev, StoreError, Tx, Value,
-    WriteTx,
+    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, EndingTx, HolderId, Lane, Params,
+    Reaction, Record, Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StandingRev, StoreError, Tx,
+    Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::flow::Widening;
@@ -33,7 +33,7 @@ use prima::{
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{
-    Admitted, Clearance, Execution, Left, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged, Seated,
+    Admitted, Clearance, Execution, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged, Seated,
 };
 
 use super::sweep::{self, Kind};
@@ -228,7 +228,7 @@ impl Ends for SharedTx<'_, '_> {
     }
 }
 
-impl Ends for Left<'_, '_> {
+impl Ends for EndingTx<'_, '_> {
     fn ends(&self, params: impl Params) -> Result<(), StoreError> {
         self.run(END_OFFER, params).map(drop)
     }
@@ -709,7 +709,7 @@ impl Consumer for LostSeats {
         let home = tx.home::<OpusTables>();
         let over = sweep::offers_before(&home, of, left.person(), ENDED_AT_ONCE)?;
         for id in &over {
-            ends(tx, &left, *id, OfferState::Ended)?;
+            ends(tx, &tx.ending(&left), *id, OfferState::Ended)?;
         }
         Ok(if over.len() == ENDED_AT_ONCE {
             Reaction::More

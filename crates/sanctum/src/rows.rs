@@ -3,18 +3,14 @@
 
 //! What Sanctum keeps, row by row. `tables` reads and writes them.
 
-use std::fmt;
-
 use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::entry::EntryKind;
 use prima::link::PeerKey;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, Ingress, PersonId, SessionId, ShareId, SharedThreadId,
-    StandingId,
+    AthanorId, CardId, EntryId, Ingress, PersonId, SessionId, ShareId, SharedThreadId, StandingId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -433,45 +429,6 @@ impl EntryRow {
     }
 }
 
-/// What one share is of.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Subject {
-    Entry(EntryId),
-    Reagent(EntryRef),
-}
-
-impl Subject {
-    /// What `text` names, or none where it is no name of anything that is
-    /// shared.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        if let Ok(entry) = EntryId::parse(text) {
-            return Some(Self::Entry(entry));
-        }
-        let entry = EntryRef::parse(text).ok()?;
-        (entry.kind == EntryKind::Reagent).then_some(Self::Reagent(entry))
-    }
-
-    /// Whether what this names holds `other`: the very same thing, or the
-    /// reagent that `other` is one version of.
-    pub(crate) fn holds(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Reagent(all), Self::Reagent(one)) => {
-                all == one || (all.version().is_none() && *all == one.unversioned())
-            }
-            _ => self == other,
-        }
-    }
-}
-
-impl fmt::Display for Subject {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Entry(entry) => entry.fmt(f),
-            Self::Reagent(entry) => entry.fmt(f),
-        }
-    }
-}
-
 /// Whom a share is with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
@@ -488,7 +445,8 @@ pub(crate) struct ShareRow {
     pub(crate) id: ShareId,
     /// The owner's.
     pub(crate) athanor: AthanorId,
-    pub(crate) subject: Subject,
+    /// The credential of theirs it is of.
+    pub(crate) entry: EntryId,
     pub(crate) audience: Audience,
     /// The most uses a day by each person, and by everyone together. None
     /// is no cap, and nothing is used under one of zero.

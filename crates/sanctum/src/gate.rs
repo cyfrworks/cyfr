@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use arca::{
-    Access, AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime,
-    WriteTx,
+    AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json;
@@ -927,7 +926,7 @@ impl Core {
         }
         let found = &basis.found;
         let standing = self.judge.stands(&self.rows(tx), basis)?;
-        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
             // anyone else is not among them.

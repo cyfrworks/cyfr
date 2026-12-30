@@ -37,9 +37,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::testkit::{self, Clock};
 use arca::{
-    Access, AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead,
-    Export, Head, Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind,
-    Row, ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
+    AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead, Export, Head,
+    Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row,
+    ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
     StoreError, Table, TableScope, Tx as _, Value, WriteTx,
 };
 use prima::{AthanorId, PersonId, Refusal, Revision, ScopeId, SharedThreadId};
@@ -428,13 +428,7 @@ async fn a_capability_is_good_in_its_own_opening_alone() {
     let (here, elsewhere) = (testkit::opening(&clock), testkit::opening(&clock));
     let athanor = ids().0;
     let own = here.store.read(move |tx| {
-        let grant = AthanorGrant::mint(
-            &here.cap,
-            tx,
-            athanor,
-            Access::Own,
-            StandingRev(Revision(1)),
-        );
+        let grant = AthanorGrant::mint(&here.cap, tx, athanor, StandingRev(Revision(1)));
         assert_eq!(grant.athanor(), athanor);
         Ok::<_, StoreError>(here.cap)
     });

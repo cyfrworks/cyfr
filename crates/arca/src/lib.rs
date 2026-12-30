@@ -58,8 +58,8 @@ pub use store::{
     WallTime,
 };
 pub use tx::{
-    AthanorRead, AthanorTx, Changed, EitherRead, HomeRead, HomeTx, Params, PurgeTx, Purged, ReadTx,
-    Record, Row, ScopedRead, ScopedTx, SecurityRead, SecurityTx, SharedRead, SharedTx, Tx, Value,
-    WriteTx,
+    AthanorRead, AthanorTx, Changed, EitherRead, EndingTx, HomeRead, HomeTx, Params, PurgeTx,
+    Purged, ReadTx, Record, Row, ScopedRead, ScopedTx, SecurityRead, SecurityTx, SharedRead,
+    SharedTx, Tx, Value, WriteTx,
 };
-pub use witness::{Access, AthanorGrant, PurgeCap, SeatCheck, SecurityCap, StandingRev};
+pub use witness::{AthanorGrant, EndingCap, PurgeCap, SeatCheck, SecurityCap, StandingRev};

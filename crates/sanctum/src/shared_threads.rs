@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Head, ReadTx, SeatCheck, StandingRev, Tx, WriteTx};
+use arca::{AthanorGrant, EndingCap, Head, ReadTx, SeatCheck, StandingRev, Tx, WriteTx};
 use prima::{
     AthanorId, Class, Operation, PersonId, Reason, Refusal, Revision, SharedThreadId, ThreadRef,
 };
@@ -21,11 +21,10 @@ use crate::events::{self, SeatChanged};
 use crate::gate::{CallKey, NOWHERE};
 use crate::live::{Live, whose};
 use crate::ops::shared_thread::{Person, Sitting, SittingKind};
-use crate::reactions::Left;
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
-use crate::{Admitted, Core, shares};
+use crate::{Admitted, Core, reactions, shares};
 
 /// Rises whenever a shared thread, or how someone sits in one, changes.
 pub const SHARED_THREADS: Head = Head::new("sanctum.shared_thread.changed");
@@ -45,11 +44,6 @@ pub(crate) const PAIR_STAYS: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("pair_is_of_two"),
     "This thread is between two people, and stays so.",
-);
-const NOT_THEIR_OWN: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("not_the_persons_own"),
-    "What someone shares with you does not speak for them.",
 );
 const CHANGED: Refusal = Refusal::new(
     Class::Stale,
@@ -128,7 +122,7 @@ impl SharedThreads {
         title: &str,
         key: Option<&CallKey>,
     ) -> Result<SharedThreadId, Refusal> {
-        let maker = own(maker)?;
+        let maker = maker.athanor();
         self.core.judge.make(&self.core, tx, maker, title, key)
     }
 
@@ -140,7 +134,7 @@ impl SharedThreads {
         one: &AthanorGrant<'x>,
         other: PersonId,
     ) -> Result<SharedThreadId, Refusal> {
-        self.core.judge.pair(&self.core, tx, own(one)?, other)
+        self.core.judge.pair(&self.core, tx, one.athanor(), other)
     }
 
     pub fn rename<'x>(
@@ -282,15 +276,16 @@ impl SharedThreads {
     }
 
     /// `person`, as whom something they began in `thread` is ended once its
-    /// time has come, whether or not they still sit there. None once the
-    /// thread is being erased.
-    pub fn left<'t, 'x>(
+    /// time has come, whether or not they still sit there. Its owner's own row
+    /// says whose it is and that it is due. None of a thread that is not there
+    /// or is being erased.
+    pub fn left<'x>(
         &self,
-        tx: &'t WriteTx<'x>,
+        tx: &WriteTx<'x>,
         thread: SharedThreadId,
         person: PersonId,
-    ) -> Result<Option<Left<'t, 'x>>, Refusal> {
-        Left::of(&self.core, tx, thread, person)
+    ) -> Result<Option<EndingCap<'x>>, Refusal> {
+        reactions::ending(&self.core, tx, thread, person)
     }
 
     /// The thread that was made by the call of `key`.
@@ -325,15 +320,6 @@ impl SharedThreads {
         } else {
             Err(CHANGED)
         }
-    }
-}
-
-/// The athanor of `grant`, if it is its own person's right. Whoever uses a
-/// share of someone's makes no thread in their name.
-fn own(grant: &AthanorGrant<'_>) -> Result<AthanorId, Refusal> {
-    match grant.access() {
-        Access::Own => Ok(grant.athanor()),
-        Access::Share => Err(NOT_THEIR_OWN),
     }
 }
 

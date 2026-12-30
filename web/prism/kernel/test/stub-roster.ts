@@ -82,7 +82,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "program.list":
       return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, hosts: [], revision: 1, sessions: [], ended: [] }] } };
     case "share.list":
-      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
+      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8791", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8792", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":

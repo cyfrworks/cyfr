@@ -252,8 +252,9 @@ impl Files<'_> {
         let sanctum = self.opus.sanctum.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let left = sanctum.shared_threads().left(tx, thread, sender)?;
+            let left = left.ok_or(NOT_ITS_PLACE)?;
             // It is open: whatever ends one takes it off the list.
-            ends(tx, &left.ok_or(NOT_ITS_PLACE)?, offer, OfferState::Ended)
+            ends(tx, &tx.ending(&left), offer, OfferState::Ended)
         });
         ended.await
     }

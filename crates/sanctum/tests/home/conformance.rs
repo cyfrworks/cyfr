@@ -761,7 +761,7 @@ impl Home {
         testing::seat(home, thread, person).await;
         testing::seat(home, thread, mate).await;
         let everyone = json!({ "everyone": {} });
-        let share = self.lends(person, WEATHER, everyone).await;
+        let share = self.lends(person, everyone).await;
 
         let run = RunId::mint(1, numbered(number));
         let code = format!("code {number}");
@@ -2481,7 +2481,7 @@ async fn a_share_moves_as_its_machine_says_and_no_other_way() {
         let things = home.things(&me, &me, number).await;
         let everyone = json!({ "everyone": {} });
         let entry = things.entry.to_string();
-        let share = home.lends(person_of(&me), &entry, everyone).await;
+        let share = home.lends_key(person_of(&me), &entry, everyone).await;
         assert_eq!(is(&me, share).await, "live", "{way}");
         // Another audience is no end of it, and is signed for.
         let audience = args(

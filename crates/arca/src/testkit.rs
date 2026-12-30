@@ -28,7 +28,7 @@ use crate::replica::{Pace, Replica};
 use crate::reserve::Marks;
 use crate::store::{OpenError, Opening, Store, WallTime, Workers};
 use crate::tx::{Tx, WriteTx};
-use crate::witness::{Access, AthanorGrant, SeatCheck, SecurityCap, StandingRev};
+use crate::witness::{AthanorGrant, SeatCheck, SecurityCap, StandingRev};
 
 pub use crate::points::Point;
 pub use storage::{Asked, Fault, Storage};
@@ -387,13 +387,7 @@ const REV: StandingRev = StandingRev(Revision(1));
 
 /// A grant of `athanor` in `tx`.
 pub fn athanor<'x>(tx: &impl Tx<'x>, athanor: AthanorId) -> AthanorGrant<'x> {
-    AthanorGrant::mint(
-        &SecurityCap::of(tx.opening()),
-        tx,
-        athanor,
-        Access::Own,
-        REV,
-    )
+    AthanorGrant::mint(&SecurityCap::of(tx.opening()), tx, athanor, REV)
 }
 
 /// `person`'s seat in `thread`, in `tx`.

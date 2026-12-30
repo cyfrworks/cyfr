@@ -89,7 +89,7 @@ fn shown(rows: &Rows<'_, '_>, row: ShareRow, day: u64) -> Result<Share, Refusal>
     let today = rows.share_uses(row.id, day)?;
     Ok(Share {
         share: row.id,
-        subject: row.subject.to_string(),
+        subject: row.entry,
         audience: named(row.audience),
         caps: Caps {
             each_person: row.cap_each,
@@ -127,7 +127,7 @@ fn page(
             None => yours.push(shown(rows, row, day)?),
             Some(owner) => offered.push(Offered {
                 share: row.id,
-                subject: row.subject.to_string(),
+                subject: row.entry,
                 owner,
             }),
         }
@@ -168,7 +168,7 @@ fn create(
 ) -> Result<ShareId, Refusal> {
     let grant = call.enter(tx)?;
     let (rows, args, now) = (core.rows_mut(tx), call.args(), tx.now().0);
-    let subject = shares::subject(core, tx, &grant, &args.subject)?;
+    shares::may_share(&rows, grant.athanor(), args.subject)?;
     let audience = audience_of(&args.audience);
     shares::may_share_with(&rows, call.person(), audience)?;
     drop(call.consume_confirmation(tx)?);
@@ -176,7 +176,7 @@ fn create(
     let row = ShareRow {
         id: ShareId::mint(now, drawn),
         athanor: grant.athanor(),
-        subject,
+        entry: args.subject,
         audience,
         cap_each: caps.and_then(|caps| caps.each_person),
         cap_all: caps.and_then(|caps| caps.everyone),

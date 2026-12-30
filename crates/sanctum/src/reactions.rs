@@ -5,16 +5,14 @@
 
 use std::sync::Arc;
 
-use arca::{
-    Access, AthanorGrant, Change, Changed, Delivered, Domain, HolderId, Params, PurgeCap, ScopedTx,
-    SeatCheck, SharedTx, StandingRev, StoreError, WriteTx,
-};
-use prima::{Class, PersonId, Reason, Refusal, Revision, ScopeId, SharedThreadId};
+use arca::{AthanorGrant, Delivered, EndingCap, PurgeCap, SeatCheck, WriteTx};
+use prima::{Class, PersonId, Reason, Refusal, ScopeId, SharedThreadId};
 
 use crate::Core;
 use crate::events::{SEAT_CHANGED, SeatChanged};
 use crate::live::{Live, whose};
 use crate::rows::{AthanorState, ThreadState};
+use crate::tables::Rows;
 
 /// Where the record's scope can be entered.
 pub enum Entered<'x> {
@@ -25,63 +23,18 @@ pub enum Entered<'x> {
     Nothing,
 }
 
-/// Someone as whom what they had begun in a shared thread is ended, whether or
-/// not they sit there by now, and whoever else does. It is no seat, and
-/// nothing of the thread is read by it: a statement that changes rows finds
-/// them as `:seat`, and answers how many it changed.
-///
-/// ```compile_fail,E0277
-/// fn reads(rows: &impl arca::ScopedRead) {
-///     let _ = rows.scope();
-/// }
-/// fn looks(left: &sanctum::Left<'_, '_>) {
-///     reads(left);
-/// }
-/// ```
-pub struct Left<'t, 'x> {
+/// `person`, as whom what they had begun in `thread` is ended, whether or not
+/// they sit there by now, and whoever else does. None of a thread that is not
+/// there or is being erased, which has everything of it deleted, and none of
+/// somebody the home never knew.
+pub(crate) fn ending<'x>(
+    core: &Core,
+    tx: &WriteTx<'x>,
+    thread: SharedThreadId,
     person: PersonId,
-    rows: SharedTx<'t, 'x>,
-}
-
-impl<'t, 'x> Left<'t, 'x> {
-    /// Of `person` in `thread`. None once that is being erased, which has
-    /// everything of it deleted.
-    pub(crate) fn of(
-        core: &Core,
-        tx: &'t WriteTx<'x>,
-        thread: SharedThreadId,
-        person: PersonId,
-    ) -> Result<Option<Self>, Refusal> {
-        let row = core.rows(tx).thread(thread)?;
-        if row.is_some_and(|row| row.state == ThreadState::Purging) {
-            return Ok(None);
-        }
-        // It opens the thread's rows for `Left` alone, which hands neither it
-        // nor them to anybody, and stands for nobody's right to be there.
-        let nobodys = StandingRev(Revision(0));
-        let seat = SeatCheck::mint(&core.cap, tx, thread, person, nobodys);
-        Ok(Some(Self {
-            person,
-            rows: tx.shared(&seat),
-        }))
-    }
-
-    pub fn person(&self) -> PersonId {
-        self.person
-    }
-
-    pub fn run<D: Domain>(
-        &self,
-        change: &'static Change<D>,
-        params: impl Params,
-    ) -> Result<Changed, StoreError> {
-        self.rows.run(change, params)
-    }
-
-    /// Lets go of all `held_by` holds there, and of what it was charged.
-    pub fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError> {
-        self.rows.release_blob(held_by)
-    }
+) -> Result<Option<EndingCap<'x>>, Refusal> {
+    let known = core.judge.ends(&core.rows(tx), thread, person)?;
+    Ok(known.then(|| EndingCap::mint(&core.cap, tx, thread, person)))
 }
 
 pub struct Reactions {
@@ -120,7 +73,7 @@ impl Reactions {
         match whose(&rows, athanor.person, None) {
             Ok(found) if found.athanor == id => {
                 let standing = found.standing;
-                let grant = AthanorGrant::mint(&self.core.cap, tx, id, Access::Own, standing);
+                let grant = AthanorGrant::mint(&self.core.cap, tx, id, standing);
                 Ok(Entered::Athanor(grant))
             }
             Ok(_) => Ok(Entered::Nothing),
@@ -136,11 +89,11 @@ impl Reactions {
     /// revision of the thread than the record's. They may sit there again,
     /// and what they began since is not. None where nobody lost a seat, and
     /// once the thread is being erased.
-    pub fn left<'t, 'x>(
+    pub fn left<'x>(
         &self,
-        tx: &'t WriteTx<'x>,
+        tx: &WriteTx<'x>,
         record: &Delivered<'x>,
-    ) -> Result<Option<Left<'t, 'x>>, Refusal> {
+    ) -> Result<Option<EndingCap<'x>>, Refusal> {
         let Some(ScopeId::Shared(thread)) = record.scope() else {
             return Ok(None);
         };
@@ -155,7 +108,7 @@ impl Reactions {
         if seated || of != thread {
             return Ok(None);
         }
-        Left::of(&self.core, tx, thread, person)
+        ending(&self.core, tx, thread, person)
     }
 
     /// For a consumer of a `…purging` record, once `tx` shows the scope is
@@ -189,6 +142,26 @@ impl Reactions {
 }
 
 /// What is decided for whoever reacts to a record.
-pub(crate) trait Reacting: Send + Sync {}
+pub(crate) trait Reacting: Send + Sync {
+    /// Whether what `person` had begun in `thread` may be ended: the thread is
+    /// there and is not being erased, and the home knows them.
+    fn ends(
+        &self,
+        rows: &Rows<'_, '_>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Result<bool, Refusal>;
+}
 
-impl Reacting for Live {}
+impl Reacting for Live {
+    fn ends(
+        &self,
+        rows: &Rows<'_, '_>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Result<bool, Refusal> {
+        let there = rows.thread(thread)?;
+        let there = there.is_some_and(|row| row.state != ThreadState::Purging);
+        Ok(there && rows.person(person)?.is_some())
+    }
+}

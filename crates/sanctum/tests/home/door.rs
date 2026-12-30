@@ -7,8 +7,8 @@ use sanctum::ops::{
     AthanorErase, AthanorGet, AthanorHandlers, DecisionHandlers, DecisionList, DoorAllow,
     DoorDemote, DoorDeny, DoorHandlers, DoorList, DoorPromote, InvitationCreate,
     InvitationHandlers, InvitationRevoke, SettingsGet, SettingsHandlers, SettingsUpdate,
-    ShareCreateArgs, ShareHandlers, ShareList, SharedThreadHandlers, SharedThreadPair,
-    SystemHandlers, SystemReenable,
+    ShareHandlers, ShareList, SharedThreadHandlers, SharedThreadPair, SystemHandlers,
+    SystemReenable,
 };
 
 /// How long the home keeps what nobody reads any more.
@@ -406,12 +406,10 @@ async fn one_commit_ends_the_seats_shares_cards_and_standings_of_whoever_is_remo
     testing::sits(sanctum, both, &[me, him]).await;
     testing::sits(sanctum, alone, &[him]).await;
     let pair = pairs_with(&home, &admin, him).await;
-    // A chat acts for him, he shares a reagent with everyone, and a card
-    // waits for him.
+    // A chat acts for him, he shares a key with everyone, and a card waits
+    // for him.
     let chat = testing::chat_of(sanctum, him).await;
-    let shared = json!({ "subject": "r:local.weather-lookup", "audience": { "everyone": {} } });
-    let shared: ShareCreateArgs = serde_json::from_value(shared).unwrap();
-    let share = testing::lend(sanctum, him, shared).await;
+    let share = home.lends(him, json!({ "everyone": {} })).await;
     let run = RunId::mint(1, [7; 10]);
     asked_card(home.checks(http(run, him, 1, "a manifest")).await);
     let acting = sanctum.watch_execution(him, Some(chat));

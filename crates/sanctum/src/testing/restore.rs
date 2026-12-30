@@ -17,7 +17,7 @@ use crate::rows::{
     AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
     Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
     EntryState, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow,
-    SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject,
+    SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
     ThreadKind, ThreadState,
 };
 use crate::tables::RowsMut;
@@ -389,25 +389,16 @@ fn things(
         }
     }
 
-    let entry = |text: &str| EntryRef::parse(text).expect("it is a reference");
     let shared = [
-        (Subject::Entry(key.id), Audience::Person(filled.other), true),
-        (
-            Subject::Reagent(entry("r:local.weather:1.0.0")),
-            Audience::Everyone,
-            true,
-        ),
-        (
-            Subject::Reagent(entry("r:local.http:2.0.4")),
-            Audience::Thread(filled.thread),
-            false,
-        ),
+        (Audience::Person(filled.other), true),
+        (Audience::Everyone, true),
+        (Audience::Thread(filled.thread), false),
     ];
-    for (at, (subject, audience, live)) in (1..).zip(shared) {
+    for (at, (audience, live)) in (1..).zip(shared) {
         let share = ShareRow {
             id: ShareId::mint(2, [at; 10]),
             athanor: mine,
-            subject,
+            entry: key.id,
             audience,
             cap_each: Some(3),
             cap_all: None,

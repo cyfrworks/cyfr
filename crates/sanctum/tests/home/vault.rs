@@ -191,9 +191,11 @@ async fn a_credential_that_ended_holds_nothing_again() {
     home.keeps_key(&me, key.clone()).await;
     assert_eq!(home.known(&me, KEY).await, (vec![key.clone()], Some(key)));
     let everyone = || json!({ "everyone": {} });
-    let share = home.lends(owner, KEY, everyone()).await;
-    let beside = home.lends(owner, WEATHER, everyone()).await;
-    assert!(home.enters(bob, share).await.is_ok());
+    let share = home.lends_key(owner, KEY, everyone()).await;
+    let third = PersonId::mint(1, [3; 10]);
+    testing::resident(&home.sanctum, third).await;
+    let beside = home.lends(third, json!({ "person": bob })).await;
+    assert!(home.offered(bob, share).await.is_some());
     // Its person lets the reagent use it always.
     let card = asked_card(home.checks(to_send(owner, 1)).await);
     answer(home.says(&me, card, "allow_always").await);
@@ -207,9 +209,8 @@ async fn a_credential_that_ended_holds_nothing_again() {
     assert_eq!(home.known(&me, KEY).await, (Vec::new(), None));
     let sent = home.checks(to_send(owner, 3)).await;
     assert_eq!(refused(sent), "no_credential_fits");
-    let nothing = home.nothing(bob).await;
-    assert_eq!(home.enters(bob, share).await, Err(nothing));
-    assert!(home.enters(bob, beside).await.is_ok());
+    assert_eq!(home.offered(bob, share).await, None);
+    assert_eq!(home.offered(bob, beside).await, Some(third));
     let listed = answer(home.vault_list(&me, json!({ "entry": KEY })).await);
     assert_eq!(listed["entry"]["entry"]["state"], "revoked");
 
@@ -426,7 +427,7 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     let (owner, bob) = (person_of(&me), PersonId::mint(1, [2; 10]));
     testing::resident(&home.sanctum, bob).await;
     home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
-    let share = home.lends(owner, KEY, json!({ "everyone": {} })).await;
+    let share = home.lends_key(owner, KEY, json!({ "everyone": {} })).await;
     let card = asked_card(home.checks(to_send(owner, 1)).await);
     answer(home.says(&me, card, "allow_always").await);
     let sent = home.checks(to_send(owner, 2)).await;
@@ -435,7 +436,7 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     home.seals();
     let change = json!({ "entry": KEY, "destination": to_paths(&["/v1/chat"]) });
     answer(home.update(&me, change).await);
-    assert!(home.enters(bob, share).await.is_ok());
+    assert!(home.offered(bob, share).await.is_some());
     asked_card(home.checks(to_send(owner, 3)).await);
     // And what goes past it now fits nothing.
     home.seals();

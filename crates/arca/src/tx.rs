@@ -147,13 +147,13 @@ use std::marker::PhantomData;
 use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
-use crate::domain::{Change, Domain, Query};
+use crate::domain::{Change, Domain, Query, Shape};
 use crate::engine::{Engine, Place, unsigned};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
 use crate::holding::Row as Claimed;
 use crate::store::{OpeningId, WallTime};
-use crate::witness::{AthanorGrant, Brand, PurgeCap, SeatCheck, SecurityCap};
+use crate::witness::{AthanorGrant, Brand, EndingCap, PurgeCap, SeatCheck, SecurityCap};
 
 /// A value bound to a statement or read from a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +336,16 @@ impl<'x> WriteTx<'x> {
             tx: self,
             scope: ScopeId::Shared(seat.thread()),
             person: seat.person(),
+        }
+    }
+
+    /// What one person had begun in a shared thread, to be ended and nothing
+    /// else.
+    pub fn ending(&self, cap: &EndingCap<'x>) -> EndingTx<'_, 'x> {
+        EndingTx {
+            tx: self,
+            scope: ScopeId::Shared(cap.thread()),
+            person: cap.person(),
         }
     }
 
@@ -987,6 +997,37 @@ impl<D: Domain> HomeTx<'_, '_, D> {
     /// Tells whoever watches `head` to look again, once this commits.
     pub fn signal(&self, head: Head) {
         self.tx.raise(head);
+    }
+}
+
+/// Ends what somebody had begun in a shared thread. It reads nothing and puts
+/// nothing there. Every statement finds that person as `:seat`, as one of
+/// `SharedTx` does.
+pub struct EndingTx<'t, 'x> {
+    tx: &'t WriteTx<'x>,
+    scope: ScopeId,
+    person: PersonId,
+}
+
+impl EndingTx<'_, '_> {
+    /// Changes or deletes rows of the thread, and says of how many it was.
+    pub fn run<D: Domain>(
+        &self,
+        change: &'static Change<D>,
+        params: impl Params,
+    ) -> Result<Changed, StoreError> {
+        let statement = change.statement();
+        if matches!(statement.shape, Shape::Insert { .. }) {
+            let why = "it puts a row where what was begun is only ended";
+            return Err(crate::db::defect(statement.name, why));
+        }
+        let place = Place::Shared(self.scope, self.person);
+        run((self.tx.engine, place), change, &params)
+    }
+
+    /// Lets go of all `held_by` holds there, and of what it was charged.
+    pub fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError> {
+        self.tx.let_go(self.scope, &held_by)
     }
 }
 

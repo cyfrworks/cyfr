@@ -73,11 +73,11 @@
 //! ```
 //!
 //! ```compile_fail
-//! # use arca::{Access, AthanorGrant, Lane, SecurityCap, StandingRev, Store, StoreError};
+//! # use arca::{AthanorGrant, Lane, SecurityCap, StandingRev, Store, StoreError};
 //! async fn keep(store: &Store, cap: SecurityCap, id: prima::AthanorId, rev: StandingRev) {
 //!     let _ = store
 //!         .write(Lane::Normal, move |tx| {
-//!             Ok::<_, StoreError>(AthanorGrant::mint(&cap, tx, id, Access::Own, rev))
+//!             Ok::<_, StoreError>(AthanorGrant::mint(&cap, tx, id, rev))
 //!         })
 //!         .await;
 //! }
@@ -210,20 +210,11 @@ impl SecurityCap {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StandingRev(pub Revision);
 
-/// Under what right an athanor is entered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// Its own person's, present or by one of their standings.
-    Own,
-    /// A share of its owner's.
-    Share,
-}
-
-/// In this transaction, this athanor may be entered.
+/// In this transaction, this athanor may be entered, as its own person or as
+/// what acts for them.
 #[must_use]
 pub struct AthanorGrant<'x> {
     athanor: AthanorId,
-    access: Access,
     standing: StandingRev,
     _brand: Brand<'x>,
 }
@@ -234,13 +225,11 @@ impl<'x> AthanorGrant<'x> {
         cap: &SecurityCap,
         tx: &impl Tx<'x>,
         athanor: AthanorId,
-        access: Access,
         standing: StandingRev,
     ) -> Self {
         cap.holds(tx.opening());
         Self {
             athanor,
-            access,
             standing,
             _brand: PhantomData,
         }
@@ -248,10 +237,6 @@ impl<'x> AthanorGrant<'x> {
 
     pub fn athanor(&self) -> AthanorId {
         self.athanor
-    }
-
-    pub fn access(&self) -> Access {
-        self.access
     }
 
     pub fn standing(&self) -> StandingRev {
@@ -296,6 +281,52 @@ impl<'x> SeatCheck<'x> {
 
     pub fn standing(&self) -> StandingRev {
         self.standing
+    }
+}
+
+/// In this transaction, what this person had begun in this shared thread may
+/// be ended, whether or not they sit there by now. It is no seat, and stands
+/// for nobody's right to be there: what it opens reads nothing and puts nothing
+/// there.
+///
+/// ```compile_fail,E0277
+/// fn reads(rows: &impl arca::ScopedRead) {
+///     let _ = rows.scope();
+/// }
+/// fn looks<'x>(tx: &arca::WriteTx<'x>, left: arca::EndingCap<'x>) {
+///     reads(&tx.ending(&left));
+/// }
+/// ```
+#[must_use]
+pub struct EndingCap<'x> {
+    thread: SharedThreadId,
+    person: PersonId,
+    _brand: Brand<'x>,
+}
+
+impl<'x> EndingCap<'x> {
+    /// Says so. The caller read in `tx` that the thread is there and is not
+    /// being erased.
+    pub fn mint(
+        cap: &SecurityCap,
+        tx: &WriteTx<'x>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Self {
+        cap.holds(tx.opening());
+        Self {
+            thread,
+            person,
+            _brand: PhantomData,
+        }
+    }
+
+    pub fn thread(&self) -> SharedThreadId {
+        self.thread
+    }
+
+    pub fn person(&self) -> PersonId {
+        self.person
     }
 }
 

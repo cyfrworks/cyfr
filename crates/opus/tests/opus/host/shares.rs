@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A run whose request goes out with a credential that somebody else shares
-//! with its person, at a home whose Gate decides by its own rows.
+//! A run whose request goes out with a credential, its person's own or one that
+//! somebody else shares with them, at a home whose Gate decides by its own
+//! rows.
 
 use arca::Lane;
-use prima::teller::CredentialKind;
+use prima::teller::{CredentialKind, Envelope};
 use prima::{EntryId, PersonId, SharedThreadId};
-use sanctum::ops::{ShareCreateArgs, ShareHandlers, ShareList};
+use sanctum::ops::{
+    ShareCreateArgs, ShareHandlers, ShareList, VaultHandlers, VaultRevoke, VaultUpdate,
+};
 use sanctum::testing::{self, by_device};
-use sanctum::{RawCall, VaultEntry};
+use sanctum::{Caller, RawCall, VaultEntry};
 
 use super::*;
 use crate::support::settles;
 
+/// Where a key for the model reagent's requests goes, below `path`.
+fn below(path: &str) -> serde_json::Value {
+    json!({
+        "hosts": ["api.openai.com"], "scheme": "https", "port": 443,
+        "methods": ["GET"], "paths": [path],
+    })
+}
+
 /// A key for the model reagent's requests, by the name `name`.
 fn key(number: u8, name: &str) -> VaultEntry {
-    let destination = json!({
-        "hosts": ["api.openai.com"], "scheme": "https", "port": 443,
-        "methods": ["GET"], "paths": ["/v1"],
-    });
+    let destination = below("/v1");
     VaultEntry {
         entry: EntryId::mint(1, [number; 10]),
         revision: 1,
@@ -55,6 +63,113 @@ async fn used(home: &Home, owner: PersonId) -> Vec<serde_json::Value> {
     let listed: serde_json::Value = serde_json::from_str(listed.get()).unwrap();
     let yours = listed["shares"]["yours"].as_array().unwrap().iter();
     yours.map(|share| share["used_today"].clone()).collect()
+}
+
+/// A run of the caller's that asked to send a request with a key, and was
+/// allowed to once. The request is `models(1, …)`, made again.
+async fn allowed(home: &Home, browser: &Caller, worker: &mut Worker) -> (prima::RunId, Runner) {
+    let function = "model:chat/chat@1.0.0#models";
+    let run = home.start_as(browser, None, OPENAI, function, json!({}));
+    let run = run.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+    let asks = models(1, CALL_ONE, "");
+    let asked = runner.call(Callback::AttachedFetch, &asks).await;
+    assert_eq!(asked.refused().0, "asked");
+    let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+        panic!("it waits at a card")
+    };
+    settles(&home.sanctum, browser, card, "allow_once").await;
+    home.settle(card, true).await;
+    (run, runner)
+}
+
+/// What a person does to their own key while a request that it was allowed for
+/// waits, and what the run is told of that. One that they ended, or narrowed,
+/// goes out with nothing.
+#[tokio::test]
+async fn a_request_goes_out_with_its_persons_key_as_it_was_allowed_or_not_at_all() {
+    const GONE: &str = "No credential here fits this request.";
+    const CHANGED: &str = "This credential changed. Look at it again.";
+    for (does, told) in [
+        ("ends it", Some(GONE)),
+        ("narrows it", Some(CHANGED)),
+        ("nothing", None),
+    ] {
+        let head = Answer::Head {
+            status: 200,
+            headers: Vec::new(),
+        };
+        let mut custody = FakeCustody::default();
+        if does == "narrows it" {
+            let envelope = Envelope("sealed again".to_owned());
+            custody = custody.answers(Ok(Answer::Sealed { envelope }));
+        }
+        let custody = custody.answers(Ok(head));
+        let teller = custody.unkept();
+        // The lookup waits until the test lets it go.
+        let hosts = Hosts::default()
+            .at("api.openai.com", public())
+            .holding("api.openai.com");
+        let mut worker = Worker::serve();
+        let opened = Home::open_with(&worker.runtime, hosts, listed(&[]), custody, teller);
+        let (home, browser) = opened.await;
+        let mine = key(1, "Mine");
+        let entry = mine.entry;
+        testing::store(&home.sanctum, home.me, CredentialKind::ApiKey, mine).await;
+        let (_, mut runner) = allowed(&home, &browser, &mut worker).await;
+
+        let changes = async {
+            while home.hosts.looked_up().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            let (sanctum, gate) = (home.sanctum.clone(), home.sanctum.gate());
+            let raw = |args: serde_json::Value| {
+                RawCall::new(serde_json::value::to_raw_value(&args).unwrap().into())
+            };
+            let changed = match does {
+                "ends it" => {
+                    gate.answer::<VaultRevoke>(
+                        &browser,
+                        raw(json!({ "entry": entry })),
+                        move |call| {
+                            Box::pin(async move { VaultHandlers::revoke(&*sanctum, call).await })
+                        },
+                        sanctum::unrepeatable,
+                    )
+                    .await
+                }
+                "narrows it" => {
+                    gate.answer::<VaultUpdate>(
+                        &browser,
+                        raw(json!({ "entry": entry, "destination": below("/v1/models") })),
+                        move |call| {
+                            Box::pin(async move { VaultHandlers::update(&*sanctum, call).await })
+                        },
+                        sanctum::unrepeatable,
+                    )
+                    .await
+                }
+                _ => return home.hosts.release("api.openai.com"),
+            };
+            changed.unwrap_or_else(|why| panic!("{does}: {why}"));
+            home.hosts.release("api.openai.com");
+        };
+        let sends = models(1, CALL_TWO, "");
+        let (answered, ()) = tokio::join!(runner.call(Callback::AttachedFetch, &sends), changes);
+        match told {
+            Some(told) => {
+                let (error, fields) = answered.refused();
+                assert_eq!(error, "guest_error", "{does}");
+                assert!(fields.contains(told), "{does}: {fields}");
+            }
+            None => assert!(matches!(answered, Reply::Frames(_)), "{answered:?}"),
+        }
+        let asked = home.custody.asked().into_iter();
+        let sent = asked.filter(|(job, _)| matches!(job, Job::Send { .. }));
+        assert_eq!(sent.count(), usize::from(told.is_none()), "{does}");
+    }
 }
 
 /// What comes between a request's being allowed and its being sent.
@@ -133,21 +248,7 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
             testing::read_before(&home.sanctum, owner, all_but_one).await;
         }
 
-        let function = "model:chat/chat@1.0.0#models";
-        let run = home.start_as(&browser, None, OPENAI, function, json!({}));
-        let run = run.await.unwrap();
-        let started = worker.started.recv().await.unwrap();
-        let mut runner = Runner::of(&home.opus, &started, "run_one");
-        assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
-        let asks = models(1, CALL_ONE, "");
-        let asked = runner.call(Callback::AttachedFetch, &asks).await;
-        assert_eq!(asked.refused().0, "asked");
-        let RunState::Parked(card) = home.run(run).await.unwrap().state else {
-            panic!("it waits at a card")
-        };
-        settles(&home.sanctum, &browser, card, "allow_once").await;
-        home.settle(card, true).await;
-
+        let (run, mut runner) = allowed(&home, &browser, &mut worker).await;
         let leaves = async {
             // Allowed, and its host being looked up.
             while home.hosts.looked_up().is_empty() {

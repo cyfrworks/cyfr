@@ -222,8 +222,6 @@ struct Taken {
     standings: BTreeMap<StandingId, standings::Stood>,
     /// The chats a test tells of, each by the hash of its token.
     tokens: Vec<(Digest, StandingId)>,
-    /// The shares a test made.
-    shares: BTreeMap<ShareId, shares::Lent>,
     /// The credentials a test keeps, each with its owner.
     vault: BTreeMap<EntryId, (PersonId, VaultEntry)>,
 }

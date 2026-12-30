@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
 use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
@@ -37,7 +37,7 @@ use crate::people::signed_by;
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
-use crate::{Admitted, Core, shares};
+use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -746,19 +746,20 @@ impl Cards {
         deck::is_used_up(&rows, by, fence, (number, tx.now().0))
     }
 
-    /// Fails where what `allowed` attaches is somebody else's and they share it
-    /// no more with whom it was allowed to: the share it was allowed by ended,
-    /// or is with others by now, or either of the two gave up their seat in the
-    /// thread it is with. No other share is taken for it. Whoever sends a
-    /// request asks this in the transaction that writes down that it is sent:
-    /// what was allowed may be over since, and from there on nobody takes it
-    /// back. The use was counted as it was allowed, and is not counted here.
+    /// Fails where what `allowed` attaches may be attached no more. The
+    /// credential ended, or waits for its person: it is not found. Its person
+    /// entered, authorized or narrowed it since: that is another one, and this
+    /// is stale. Or it is somebody else's, and the share it was allowed by
+    /// ended, is with others by now, or lost either of its two seats: that is
+    /// not found either, and no other share is taken for it.
+    ///
+    /// Whoever sends a request asks this in the transaction that writes down
+    /// that it is sent: what was allowed may be over since, and from there on
+    /// nobody takes it back. A use of a share was counted as it was allowed,
+    /// and is not counted here.
     pub fn stands(&self, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
-        let Some((share, person)) = allowed.lent else {
-            return Ok(());
-        };
-        let stands = shares::stands(&self.core, tx, person, share)?;
-        stands.then_some(()).ok_or(deck::NO_CREDENTIAL)
+        let judge = &self.core.judge;
+        judge.stands_still(&self.core, tx, allowed)
     }
 
     /// Settles a card as `system.settle` was called: with a verdict the
@@ -862,13 +863,6 @@ impl Cards {
     /// so nobody who entered an athanor another way is allowed by this:
     ///
     /// ```compile_fail,E0308
-    /// fn visit(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, shared: &sanctum::SharedUse<'_>) {
-    ///     let entry = prima::EntryId::mint(1, [1; 10]);
-    ///     let _ = cards.registry(tx, shared, entry);
-    /// }
-    /// ```
-    ///
-    /// ```compile_fail,E0308
     /// fn act(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, grant: &arca::AthanorGrant<'_>) {
     ///     let entry = prima::EntryId::mint(1, [1; 10]);
     ///     let _ = cards.registry(tx, grant, entry);
@@ -892,7 +886,7 @@ impl Cards {
             Actor::Turn { .. } => call.goes_with(entry),
             Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
         };
-        if !theirs || owner.access() != Access::Own {
+        if !theirs {
             return Err(NOT_ITS_PERSON);
         }
         judge.registry(&self.core, &rows, owner.athanor(), entry)
@@ -950,7 +944,7 @@ impl Cards {
         method: Method,
         line: Digest,
     ) -> Result<Allowed, Refusal> {
-        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let (rows, athanor) = (self.core.rows(tx), owner.athanor());
         let judge = &self.core.judge;
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
     }
@@ -969,7 +963,7 @@ impl Cards {
         entry: &EntryRef,
         doing: Option<&OpName>,
     ) -> Result<(), Refusal> {
-        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry, doing)
+        deck::forgets(&self.core.rows_mut(tx), owner.athanor(), entry, doing)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if
@@ -984,7 +978,7 @@ impl Cards {
         owner: &AthanorGrant<'x>,
         program: &Program,
     ) -> Result<Vec<VaultEntry>, Refusal> {
-        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let (rows, athanor) = (self.core.rows(tx), owner.athanor());
         let judge = &self.core.judge;
         judge.program_may(&self.core, &rows, athanor, program)
     }
@@ -1002,7 +996,7 @@ impl Cards {
         to: &SessionOwner,
     ) -> Result<Vec<Allowed>, Refusal> {
         let judge = &self.core.judge;
-        judge.program_session(&self.core, tx, own(owner)?, program, to)
+        judge.program_session(&self.core, tx, owner.athanor(), program, to)
     }
 
     /// Leave for one request with `method` to `url` of `program` of `owner`'s,
@@ -1016,7 +1010,7 @@ impl Cards {
         (method, url): (Method, &str),
         line: Digest,
     ) -> Result<Allowed, Refusal> {
-        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let (rows, athanor) = (self.core.rows(tx), owner.athanor());
         let judge = &self.core.judge;
         judge.program_key(
             &self.core,
@@ -1038,7 +1032,7 @@ impl Cards {
         defined: Defined<'_>,
     ) -> Result<(), Refusal> {
         let judge = &self.core.judge;
-        judge.undefine(&self.core, tx, own(owner)?, defined)
+        judge.undefine(&self.core, tx, owner.athanor(), defined)
     }
 
     /// Ends the cards `asker` raised that still wait: the open ones when the
@@ -1070,16 +1064,6 @@ impl Cards {
     }
 }
 
-/// The athanor of `owner`, whose own person acts there. Whoever visits it by
-/// a share is given nothing of its owner's vault, and is told what anyone
-/// is of a definition that was given nothing.
-fn own(owner: &AthanorGrant<'_>) -> Result<AthanorId, Refusal> {
-    match owner.access() {
-        Access::Own => Ok(owner.athanor()),
-        Access::Share => Err(deck::NOT_CONFIRMED),
-    }
-}
-
 /// What is decided of cards: a guarded call, a card nobody watches, a
 /// credential its person uses themselves or gives what they define, and a
 /// signature that is used up.
@@ -1094,6 +1078,11 @@ pub(crate) trait Asking: Send + Sync {
 
     /// Decides a guarded call (`Cards::check`).
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
+
+    /// Whether what `allowed` attaches may be attached still
+    /// (`Cards::stands`).
+    fn stands_still(&self, core: &Core, tx: &WriteTx<'_>, allowed: &Allowed)
+    -> Result<(), Refusal>;
 
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
@@ -1187,6 +1176,15 @@ impl Asking for Live {
 
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         deck::line(core, tx, line)
+    }
+
+    fn stands_still(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        deck::stands(core, tx, allowed)
     }
 
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {

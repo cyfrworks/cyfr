@@ -3,7 +3,7 @@
 
 //! What a statement may reach, and what a transaction shows it.
 
-use arca::{Changed, Migration, Purged, SearchIndex, Statement};
+use arca::{Changed, EndingCap, Migration, Purged, SearchIndex, Statement};
 
 use super::*;
 
@@ -1065,6 +1065,41 @@ async fn a_seat_shows_what_is_between_the_person_who_has_it_and_another() {
         let withdraw = [("offer", Value::Integer(1))];
         assert_eq!(to.run(WITHDRAW, withdraw), Ok(Changed(0)));
         assert_eq!(from.run(WITHDRAW, withdraw), Ok(Changed(1)));
+        Ok::<_, StoreError>(())
+    });
+    done.await.unwrap();
+}
+
+/// What somebody had begun in a thread is ended as theirs, with nobody's seat:
+/// of that thread alone and of nobody else, and nothing is put there.
+#[tokio::test]
+async fn what_somebody_began_is_ended_as_theirs_and_nothing_is_put_there() {
+    let (_, thread, sender) = ids();
+    let recipient = PersonId::mint(1, [5; 10]);
+    let elsewhere = SharedThreadId::mint(1, [6; 10]);
+    let Opening { store, cap, .. } = home(&testkit::clock()).await;
+    let done = store.write(Lane::Normal, move |tx| {
+        let from = tx.shared(&testkit::seated(tx, thread, sender));
+        let ids = [sender, recipient].map(|person| person.to_string());
+        let offer = [
+            ("offer", Value::Integer(1)),
+            ("sender", Value::Text(&ids[0])),
+            ("recipient", Value::Text(&ids[1])),
+        ];
+        from.run(OFFER, offer)?;
+        let ends = |thread, person| {
+            let left = EndingCap::mint(&cap, tx, thread, person);
+            assert_eq!((left.thread(), left.person()), (thread, person));
+            tx.ending(&left)
+        };
+        let withdraw = [("offer", Value::Integer(1))];
+        for (thread, person) in [(thread, recipient), (elsewhere, sender)] {
+            assert_eq!(ends(thread, person).run(WITHDRAW, withdraw), Ok(Changed(0)));
+        }
+        let theirs = ends(thread, sender);
+        assert_eq!(theirs.run(OFFER, offer), Err(StoreError::Internal));
+        assert_eq!(theirs.run(WITHDRAW, withdraw), Ok(Changed(1)));
+        assert_eq!(from.many::<_, Num>(OFFERS, ()), Ok(vec![]));
         Ok::<_, StoreError>(())
     });
     done.await.unwrap();

@@ -46,7 +46,7 @@ use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, 
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{VaultEntry, known};
+use crate::vault::{NO_ENTRY, VaultEntry, known};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -135,7 +135,7 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Reason::new("line_without_asker"),
     "Only a run or a turn asks this.",
 );
-pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
+const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
@@ -1693,6 +1693,21 @@ fn attaching(
         lent: None,
         disclosure: None,
     })
+}
+
+/// Fails where what `allowed` attaches may be attached no more
+/// (`Cards::stands`).
+pub(crate) fn stands(core: &Core, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+    let Some(held) = &allowed.credential else {
+        return Ok(());
+    };
+    let of = &held.binding;
+    let same = grants::same(&core.rows(tx), of.entry, of.revision);
+    same.map_err(|why| if why == NO_ENTRY { NO_CREDENTIAL } else { why })?;
+    match allowed.lent {
+        Some((share, person)) if !shares::stands(core, tx, person, share)? => Err(NO_CREDENTIAL),
+        Some(_) | None => Ok(()),
+    }
 }
 
 /// Permission for the one call `line`, answered in `way`. A secret's is

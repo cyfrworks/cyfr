@@ -1056,9 +1056,10 @@ async fn a_share_says_who_it_is_with_on_its_card() {
             thread.as_str(),
         ),
     ];
+    const KEY: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
     let share = "shr_01a09fee-045b-770b-b745-a62792bb8798";
     for (audience, name, label, value) in audiences {
-        let created = json!({ "subject": "r:local.weather-lookup", "audience": audience });
+        let created = json!({ "subject": KEY, "audience": audience });
         let card = asked(
             sanctum
                 .gate()
@@ -1072,7 +1073,7 @@ async fn a_share_says_who_it_is_with_on_its_card() {
                 .admit::<ShareAudience>(&caller, raw(changed))
                 .await,
         );
-        for (card, resource) in [(card, "r:local.weather-lookup"), (other, share)] {
+        for (card, resource) in [(card, KEY), (other, share)] {
             let shown = signatures.preview(card).unwrap();
             assert_eq!(shown.resource.as_deref(), Some(resource));
             let said = shown.details.get(name);
@@ -1121,7 +1122,7 @@ async fn a_registry_credential_is_allowed_its_person_and_no_standing_of_theirs()
     }
 }
 
-/// A test's Gate holds the standings and the shares a test tells it of, and
+/// A test's Gate holds the standings a test tells it of, and
 /// its teller says of a body what a test has it say: nothing another
 /// crate's test asks of them is left unanswered.
 #[tokio::test]
@@ -1143,10 +1144,8 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
         custody: teller.custody(),
         ..Parts::default()
     }));
-    let people = people();
-    let (owner, other, outsider) = (people.seated[0], people.seated[1], people.administrator);
+    let [owner, other, _] = people().seated;
     let standing = StandingId::mint(1, [3; 10]);
-    let share = prima::ShareId::mint(1, [4; 10]);
     let kind = StandingKind::Webhook;
 
     let held = || {
@@ -1161,42 +1160,19 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
             held.await.map_err(|why| why.class)
         }
     };
-    let entered = |person| {
-        let sanctum = sanctum.clone();
-        async move {
-            let shares = sanctum.shares();
-            let entered = sanctum.store().read(move |tx| {
-                let used = shares.enter(tx, person, share)?;
-                let theirs = ScopedRead::scope(&arca::Tx::read_athanor(tx, used.grant()));
-                Ok::<_, Refusal>((used.owner(), used.user(), used.share(), theirs))
-            });
-            entered.await.map_err(|why| why.class)
-        }
-    };
     let athanor = ScopeId::Athanor(testing::athanor_of(owner));
 
-    // Nothing acts, and nothing is shared, until a test says so.
+    // Nothing acts until a test says so.
     assert_eq!(held().await, Err(Class::Unauthenticated));
-    assert_eq!(entered(other).await, Err(Class::NotFound));
     rights.stand(standing, owner, kind);
     assert_eq!(held().await, Ok((owner, kind, athanor)));
-    rights.share(share, owner, [other]);
-    assert_eq!(entered(other).await, Ok((owner, other, share, athanor)));
-    // Whoever it is not shared with finds nothing, an administrator too.
-    assert_eq!(entered(outsider).await, Err(Class::NotFound));
-    assert_eq!(entered(people.seated[2]).await, Err(Class::NotFound));
 
-    // Each ends when a test ends it, and both with their owner's place in
-    // the home.
-    rights.end_share(share);
-    assert_eq!(entered(other).await, Err(Class::NotFound));
-    rights.share(share, owner, [other]);
+    // It ends when a test ends it, and with its owner's place in the home.
     rights.end_standing(standing);
     assert_eq!(held().await, Err(Class::Unauthenticated));
     rights.stand(standing, owner, kind);
     rights.deny(owner);
     assert_eq!(held().await, Err(Class::Unauthenticated));
-    assert_eq!(entered(other).await, Err(Class::NotFound));
 
     // A body is signed unless a test said otherwise, and what verified it
     // names the standing and the very bytes.
