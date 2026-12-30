@@ -129,7 +129,7 @@ Each persistence crate declares its own crate-private `arca::Domain` marker and 
 |---|---|---|
 | `aqua_threads` | `Athanor` | Own threads only: ID, kind (`daily`, `workspace`, `crew`), title, day, archived flag |
 | `aqua_messages` | `Either` | Thread, seq, author (person, crew member, server), body, `pointing`, origin surface, `idem`, plus `turn_id` and `source_scopes` when written by Aqua |
-| `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing, `read_scopes`, the shared thread it was asked beside, fence, end reason, person-stop cutoff (`stopped_at`), and program session tracking (`brain_session`, `brain_posts`, `brain_heard`, `brain_unheard`) |
+| `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing, `read_scopes`, the shared thread it was asked beside, fence, the place of the home's last record as it began ([arca.md](arca.md) §4.4), end reason, person-stop cutoff (`stopped_at`), and program session tracking (`brain_session`, `brain_posts`, `brain_heard`, `brain_unheard`) |
 | `aqua_live` | `Athanor` | Single active turn carrier fence per own thread (CAS-enforced) |
 | `aqua_settled` | `Athanor` | Early card settlements held while an in-flight call may yet record its card; swept once no call is in flight |
 | `aqua_steps` | `Athanor` | Turn, seq, decision taken, idempotency key, outcome (`pending`, `done`, `uncertain`), and the reference of a picture it looked at |
@@ -172,11 +172,11 @@ Ten outbox consumers run across the two persistence crates—seven in `crates/aq
 | Consumer | Crate | Reads | Reaction |
 |---|---|---|---|
 | `aqua.fill` | `crates/aqua` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Seeds a new athanor's soul and rules; in an existing one, brings each that nobody changed up to the release (§4.8) |
-| `aqua.wake` | `crates/aqua` | `opus.schedule.fired`, `opus.webhook.received`, `canvas.acted` | Posts the trigger note to the bound thread—or, for a press on an own thread's canvas, a note of what the person did (§4.11)—and starts a turn |
+| `aqua.wake` | `crates/aqua` | `opus.schedule.fired`, `opus.webhook.received`, `canvas.acted` | Posts the note as it was when the trigger fired, where it was to go then (`Opus::take_note`)—or, for a press on an own thread's canvas, a note of what the person did (§4.11)—and starts a turn |
 | `aqua.work` | `crates/aqua` | `opus.run.ended`, `compendium.build.ended` | Delivers the outcome to the waiting turn (program session exit is observed directly by the turn's live carrier) |
 | `aqua.card` | `crates/aqua` | `sanctum.card.settled` | Feeds `CardSettled` to the waiting turn, or starts a new turn for a card settled after its original turn ended |
-| `aqua.standing` | `crates/aqua` | `sanctum.standing.changed` | Stops turns started under a revoked or suspended standing |
-| `aqua.seat` | `crates/aqua` | `sanctum.seat.changed` | Ends that person's turns running beside the thread; recall requires no deletion (§4.10) |
+| `aqua.standing` | `crates/aqua` | `sanctum.standing.changed` | Stops the turns that had begun under a standing when it was suspended or revoked |
+| `aqua.seat` | `crates/aqua` | `sanctum.seat.changed` | Ends the turns that person had begun beside the thread when they lost the seat; recall requires no deletion (§4.10) |
 | `aqua.purge` | `crates/aqua` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every `AquaTables` row and blob reference for that scope under Arca's `PurgeCap<'x>`, then advances its cursor in `aqua_outbox_cursors`. Because the capability is deletion-only, bound to this transaction, reads no content, and needs no `SeatCheck`, a shared thread with no seated members is purged cleanly |
 | `aqua.memory` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Calls `sanctum::Reactions::enter(tx, record)` inside the capturing `WriteTx<'x>` for a transaction-branded witness (skipping cleanly when a shared thread has no seated members or the source row is already purged), reads committed content and `source_scopes` through `CaptureSource` for Aqua records or Opus's scoped facade for `opus.run.ended` (capturing failures/uncertain ordinary runs and bounded top-level schedule/webhook results while skipping completed ordinary/model runs, sub-runs, and feeds), writes raw rows into `aqua_memory_items`, and advances `aqua_memory_outbox_cursors` in one transaction |
 | `aqua.memory.publish` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Waits behind `aqua.memory`'s cursor (waking on capture commit or parked capture), embeds outside any transaction, and commits FTS5 and vector rows fenced by lease fence and base revision |

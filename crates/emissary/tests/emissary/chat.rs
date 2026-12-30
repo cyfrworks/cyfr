@@ -616,6 +616,26 @@ async fn what_a_person_writes_reaches_their_aqua_once_and_its_answer_comes_back(
     chats.hears_nothing().await;
 }
 
+/// What was written yesterday and comes again today was answered yesterday: the
+/// chat stays where its person writes now, and a stop stops what goes on there.
+#[tokio::test]
+async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
+    const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let yesterdays = chats.place;
+    chats.house.clock.advance_ms(24 * 60 * 60 * 1_000);
+    *chats.house.thread.today.lock().unwrap() = TOMORROW;
+    assert_eq!(chats.writes("77", "Good morning").await, Ok(()));
+    assert_eq!(chats.delivered("77", yesterdays, "Hi").await, Ok(()));
+    assert_eq!(chats.sent(), ["Hi", "Good morning"]);
+
+    chats.house.thread.turn("working");
+    assert_eq!(chats.writes("77", "/stop").await, Ok(()));
+    assert_eq!(*chats.house.thread.stopped.lock().unwrap(), [TOMORROW]);
+}
+
 #[tokio::test]
 async fn a_stop_is_a_stop_and_no_message() {
     let mut chats = Chats::new().await;

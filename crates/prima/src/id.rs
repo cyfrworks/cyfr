@@ -102,6 +102,13 @@ macro_rules! ids {
                 Self(Builder::from_unix_timestamp_millis(at_ms, &random).into_uuid())
             }
 
+            /// When it was minted, in Unix milliseconds: its `at_ms`.
+            pub fn minted_at(self) -> u64 {
+                let mut at = [0; 8];
+                at[2..].copy_from_slice(&self.0.as_bytes()[..6]);
+                u64::from_be_bytes(at)
+            }
+
             /// The id `text` spells, exactly as `Display` writes it.
             pub fn parse(text: &str) -> Result<Self, InvalidId> {
                 parse_uuid(Self::PREFIX, text).map(Self)
@@ -473,6 +480,8 @@ mod tests {
         assert!(early < late);
         assert!(early.to_string() < late.to_string());
         assert_eq!(RunId::parse(&early.to_string()), Ok(early));
+        assert_eq!(early.minted_at(), 1_789_305_249_602);
+        assert_eq!(late.minted_at(), 1_789_305_249_603);
     }
 
     #[test]

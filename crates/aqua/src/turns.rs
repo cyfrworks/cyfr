@@ -474,6 +474,7 @@ impl Turns<'_, '_, '_> {
             stopped_at: None,
             stopped_by: None,
             since: self.rows.now().0,
+            began_after: self.rows.emitted()?,
         };
         self.add(&turn)?;
         if let Some(beside) = question.beside
@@ -608,6 +609,7 @@ impl Turns<'_, '_, '_> {
         turn.fence = turn.fence.next().ok_or(NOT_DECIDED)?;
         turn.live = true;
         turn.since = self.rows.now().0;
+        turn.began_after = self.rows.emitted()?;
         self.lives(&turn)?;
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = self.carrying(&turn);
@@ -706,16 +708,20 @@ impl Turns<'_, '_, '_> {
         self.ends(self.turn(id)?, why)
     }
 
-    /// Ends every turn of these rows that goes on and that `which` names,
-    /// and begins what each one's thread holds next.
+    /// Ends every turn of these rows that goes on, that `which` names and that
+    /// had begun by the record at `before`, which says that a right is gone:
+    /// it may have been given back since, and what began by it then goes on.
+    /// Begins what each one's thread holds next.
     pub(crate) fn end_where(
         &self,
         why: StopReason,
+        before: Seq,
         which: impl Fn(&TurnRow) -> bool,
     ) -> Result<Vec<Begun>, Refusal> {
         let going: Vec<TurnRow> = self.rows.many(LIVE_TURNS, ())?;
         let mut next = Vec::new();
-        for turn in going.into_iter().filter(which) {
+        let going = going.into_iter().filter(|turn| turn.began_after < before);
+        for turn in going.filter(which) {
             next.extend(self.ends(turn, why)?);
         }
         Ok(next)
@@ -1306,6 +1312,7 @@ impl Turns<'_, '_, '_> {
             ("stopped_at", Value::Null),
             ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
+            ("began_after", integer(turn.began_after.0)),
         ];
         self.rows.run(ADD_TURN, row)?;
         self.lives(turn)
@@ -1343,6 +1350,7 @@ impl Turns<'_, '_, '_> {
             ),
             ("stopped_by", maybe(stopped_by.as_deref())),
             ("at", integer(turn.since)),
+            ("began_after", integer(turn.began_after.0)),
         ];
         self.rows.run(SAVE_TURN, row)?;
         self.rows.signal(EVENTS);

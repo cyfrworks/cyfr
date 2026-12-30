@@ -622,6 +622,15 @@ impl Engine {
         })
     }
 
+    /// The place of the last record that was emitted, of those that are kept.
+    pub(crate) fn emitted(&self) -> Result<Seq, StoreError> {
+        self.own("outbox", |db| {
+            let last = "SELECT coalesce(max(seq), 0) FROM main.outbox";
+            let last = db.row(last, params![], |row| unsigned(row, 0))?;
+            Ok(Seq(last.unwrap_or(0)))
+        })
+    }
+
     /// Whether it is time to delete records again, and nobody was told so yet.
     /// A home that is gone with its process keeps them all.
     pub(crate) fn owes_a_prune(&self) -> bool {

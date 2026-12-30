@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `aqua.seat`: ends the turns of whoever lost their seat that were asked
-//! beside that thread. What they remember of it needs no deleting: without
+//! beside that thread by then. What they remember of it needs no deleting: without
 //! a seat nothing of the thread is read.
 
 use aqua_core::StopReason;
@@ -60,7 +60,9 @@ impl Consumer for Seats {
             };
             let rows = tx.athanor(&grant);
             let turns = engine.turns(tx, &rows);
-            let next = turns.end_where(StopReason::SeatLost, |turn| turn.id == live.turn)?;
+            let next = turns.end_where(StopReason::SeatLost, record.seq(), |turn| {
+                turn.id == live.turn
+            })?;
             engine.starts_after(tx, next);
         }
         Ok(Reaction::Done)

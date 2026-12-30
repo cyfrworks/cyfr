@@ -132,18 +132,24 @@ pub(crate) async fn told(store: &Store, channel: StandingId) -> Result<Option<To
     told.await
 }
 
-/// Has the chat of `channel` go on in `on`, unless that is the thread it is
-/// in: how far it was told of one stays as it is.
+/// Has the chat of `channel` go on in `on`, where its person wrote, unless
+/// that is the thread it is in: how far it was told of one stays as it is.
+///
+/// What they wrote is `new`, or came again. That was written before, and takes
+/// the chat on to its thread, where it was not taken before the home stopped,
+/// and never back from one that began later.
 pub(crate) async fn follows(
     store: &Store,
     channel: StandingId,
     on: Told,
+    new: bool,
 ) -> Result<(), StoreError> {
     let follows = store.write(Lane::Normal, move |tx| {
         let rows = tx.home::<EmissaryTables>();
         let (channel, thread) = (channel.to_string(), on.thread.to_string());
         let there: Option<Told> = rows.one(TOLD, [("channel", Value::Text(&channel))])?;
-        if there.is_some_and(|there| there.thread == on.thread) {
+        let stays = |there: Told| there.thread == on.thread || (!new && there.thread > on.thread);
+        if there.is_some_and(stays) {
             return Ok(());
         }
         let params = [
@@ -253,13 +259,13 @@ mod tests {
             rose
         };
 
-        follows(&store, one, at("8798", 4)).await.unwrap();
+        follows(&store, one, at("8798", 4), true).await.unwrap();
         assert!(rose());
         tells(&store, one, at("8798", 9), Seq(4)).await.unwrap();
         // Neither whoever read it from where it was before, nor what is
         // written there again, takes it back.
         tells(&store, one, at("8798", 7), Seq(4)).await.unwrap();
-        follows(&store, one, at("8798", 5)).await.unwrap();
+        follows(&store, one, at("8798", 5), true).await.unwrap();
         assert!(!rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 9))));
 
@@ -273,12 +279,21 @@ mod tests {
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 6))));
 
         // Another thread counts anew, and the last one is told of no more.
-        follows(&store, one, at("8799", 1)).await.unwrap();
+        follows(&store, one, at("8799", 1), false).await.unwrap();
         assert!(rose());
         tells(&store, one, at("8798", 12), Seq(6)).await.unwrap();
         untells(&store, one, at("8798", 0)).await.unwrap();
         assert_eq!(told(&store, one).await, Ok(Some(at("8799", 1))));
         assert_eq!(told(&store, other).await, Ok(None));
+
+        // What was written in an earlier one and comes again takes it back
+        // to that one never. What is written there now does.
+        follows(&store, one, at("8798", 5), false).await.unwrap();
+        assert!(!rose());
+        assert_eq!(told(&store, one).await, Ok(Some(at("8799", 1))));
+        follows(&store, one, at("8798", 13), true).await.unwrap();
+        assert!(rose());
+        assert_eq!(told(&store, one).await, Ok(Some(at("8798", 13))));
     }
 
     #[tokio::test]
@@ -296,7 +311,7 @@ mod tests {
                 takes(&store, of, offset.to_owned()).await.unwrap();
             }
         }
-        follows(&store, channel, on).await.unwrap();
+        follows(&store, channel, on, true).await.unwrap();
 
         forget_all_but(&store, vec![bot], vec![channel])
             .await

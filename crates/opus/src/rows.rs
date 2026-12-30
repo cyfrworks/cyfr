@@ -33,9 +33,9 @@ use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
     ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END,
     GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO,
-    LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS,
-    RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE,
-    SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    LINE, LIVE, OPEN_BEFORE, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST,
+    POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE,
+    SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -826,6 +826,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("refusal", Value::Null),
         ("output", Value::Null),
         ("ended_at", Value::Null),
+        ("began_after", stored(rows.emitted()?.0)),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
     let attempt = [
@@ -935,18 +936,26 @@ pub(crate) fn tree(rows: &impl ScopedRead, root: RunId) -> Result<Vec<Node<RunId
     rows.many(TREE, [("root_id", Value::Text(&root))])
 }
 
-/// The runs of this athanor that have not ended: those `standing` started,
-/// or every one.
-pub(crate) fn open(
-    rows: &impl ScopedRead,
-    standing: Option<StandingId>,
-) -> Result<Vec<RunId>, StoreError> {
-    let Some(standing) = standing else {
-        return rows.many(OPEN_RUNS, ()).map(named);
-    };
+/// The runs `standing` started that have not ended.
+pub(crate) fn open(rows: &impl ScopedRead, standing: StandingId) -> Result<Vec<RunId>, StoreError> {
     let standing = standing.to_string();
     let under = [("standing_id", Value::Text(&standing))];
     rows.many(OPEN_UNDER, under).map(named)
+}
+
+/// The runs of this athanor that have not ended and began before the record
+/// at `before`: those `standing` started, or every one.
+pub(crate) fn open_before(
+    rows: &impl ScopedRead,
+    standing: Option<StandingId>,
+    before: Seq,
+) -> Result<Vec<RunId>, StoreError> {
+    let standing = standing.map(|standing| standing.to_string());
+    let which = [
+        ("standing_id", text(&standing)),
+        ("before", stored(before.0)),
+    ];
+    rows.many(OPEN_BEFORE, which).map(named)
 }
 
 /// Has the run draw on `scope` too, before anything of it is shown to it.

@@ -74,7 +74,7 @@ async fn a_schedule_that_fires_ends_no_turn_that_waits_and_is_answered_after_it(
     testing::resident(&home.sanctum, me()).await;
     let (thread, id) = waits_at(&home, card(5)).await;
     let schedule = schedule(&home, thread, "Good morning").await;
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     // It is said there, and waits for the thread to be free.
     assert!(home.begun().is_none());
     assert_eq!(home.fence(me(), id).await, Some(1));
@@ -140,7 +140,7 @@ async fn two_wait(home: &Home, older: CardId, newer: CardId) -> (ThreadId, [Turn
     let thread = workspace(home).await;
     let schedule = schedule(home, thread, "Water the plants").await;
     asks_first(home, older);
-    fires(home, schedule, thread, 1).await;
+    fires(home, schedule, 1).await;
     home.carry().await;
     let first = turn(home, thread).await;
     assert_eq!(home.fence(me(), first).await, None);
@@ -192,7 +192,7 @@ async fn a_stop_lets_what_waited_for_the_thread_go_on() {
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
     asks_first(&home, card(5));
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     let first = turn(&home, thread).await;
     let asks = json!({ "body": "Hi", "thread": thread });
@@ -299,7 +299,7 @@ async fn a_yes_that_is_quicker_goes_on_with_a_turn_nobody_watches_too() {
     asks_first(&home, card(5));
     says_yes_first(&home, card(5));
     keeps(&home);
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     let id = turn(&home, thread).await;
     // It ends there with nobody to ask, and goes on at once: she was asked,
     // and has answered.
@@ -380,7 +380,7 @@ async fn what_her_stop_held_back_stays_so_when_an_older_turn_she_said_yes_to_end
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
     asks_first(&home, card(5));
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     let first = turn(&home, thread).await;
     let asks = |key: &'static str, body: &'static str| {
@@ -469,7 +469,7 @@ async fn a_turn_is_said_to_have_ended_once_and_only_when_it_has_for_good() {
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
     asks_first(&home, card(5));
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     let id = turn(&home, thread).await;
     home.carry().await;
     assert_eq!(said(&home, thread).await.last().unwrap(), "Waiting");
@@ -516,11 +516,11 @@ mod of_the_homes_own {
     use aqua::ops::{
         CrewHandlers, CrewSet, CrewSetAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
     };
-    use arca::{Delivery, Lane, OutboxRecord, ScopedTx as _};
+    use arca::{Delivery, Lane};
     use opus::RunState;
     use opus::testkit::Scripted;
     use prima::task::Exit;
-    use prima::{CardId, Refusal, Revision, StandingId, ThreadId};
+    use prima::{CardId, Refusal, StandingId, ThreadId};
     use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
     use sanctum::testing::{self, alice};
     use sanctum::{Caller, RawCall, RawSubject, Sanctum};
@@ -621,22 +621,11 @@ mod of_the_homes_own {
     }
 
     /// The schedule fires, and whoever hears of it is told.
-    async fn fires(home: &Home, me: &Caller, schedule: StandingId, thread: ThreadId) {
+    async fn fires(home: &Home, me: &Caller, schedule: StandingId) {
         let athanor = testing::athanor_kept(&home.sanctum, me.person().unwrap()).await;
         let owed = home.sanctum.store().write(Lane::Normal, move |tx| {
-            let fired = opus::ScheduleFired {
-                schedule,
-                due_at: 1,
-                thread,
-            };
-            tx.athanor(&arca::testkit::athanor(tx, athanor))
-                .emit(OutboxRecord {
-                    kind: opus::SCHEDULE_FIRED,
-                    source_id: format!("{schedule}:1"),
-                    source_revision: Revision(1),
-                    payload: json!(fired),
-                })?;
-            Ok::<_, Refusal>(())
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            opus::testkit::fires(&rows, schedule, 1)
         });
         owed.await.unwrap();
         hears(home, "aqua.wake").await;
@@ -656,7 +645,7 @@ mod of_the_homes_own {
         let (me, _) = signs_in(&home, &alice()).await;
         writes_files(&home, &me).await;
         let (schedule, thread) = scheduled(&home, &me, "Write the lists").await;
-        fires(&home, &me, schedule, thread).await;
+        fires(&home, &me, schedule).await;
         home.carry().await;
         assert_eq!(last(&home, &me, thread).await, "Waiting");
         let (first, _) = card_of(&home.sanctum, &me).await.expect("she is asked");

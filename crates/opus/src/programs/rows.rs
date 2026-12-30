@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use arca::{AthanorTx, HomeRead, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
-use prima::{AthanorId, Generation, PersonId, RunId, StandingId};
+use prima::{AthanorId, Generation, PersonId, RunId, Seq, StandingId};
 use sanctum::cards;
 
 use crate::core::program::Definition;
@@ -371,6 +371,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("ended", Value::Null),
         ("written", Value::Integer(0)),
         ("close_owed", Value::Integer(0)),
+        ("began_after", stored(rows.emitted()?.0)),
     ];
     HomeRows::run(rows, ADD_ATTACHED, attached).map(drop)
 }
@@ -579,17 +580,19 @@ pub(crate) fn attached_now(home: &HomeRead<'_, '_, OpusTables>) -> Result<Vec<Ru
     home.many(ATTACHED_NOW, ()).map(named)
 }
 
-/// The sessions of `athanor` that have not ended: those `standing` started,
-/// or every one.
+/// The sessions of `athanor` that have not ended and began before the record
+/// at `before`: those `standing` started, or every one.
 pub(crate) fn attached_under(
     home: &impl HomeRows,
     athanor: AthanorId,
     standing: Option<StandingId>,
+    before: Seq,
 ) -> Result<Vec<RunId>, StoreError> {
     let (athanor, standing) = (athanor.to_string(), standing.map(|it| it.to_string()));
     let under = [
         ("athanor_id", Value::Text(&athanor)),
         ("standing_id", text(&standing)),
+        ("before", stored(before.0)),
     ];
     home.many(ATTACHED_UNDER, under).map(named)
 }

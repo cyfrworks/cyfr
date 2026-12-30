@@ -29,6 +29,7 @@ use crate::ops::{
     FeedDelete, FeedSet, FeedSetAnswer, ScheduleDelete, ScheduleList, ScheduleListAnswer,
     ScheduleSet, ScheduleSetAnswer, WebhookCreate,
 };
+use crate::rows;
 use crate::runs::{RunState, RunView};
 use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SLUG};
 use crate::testkit::Hosts;
@@ -313,7 +314,28 @@ impl Home {
         heard.await.unwrap()
     }
 
-    /// Tells Opus that `standing` changed, or its person's own place.
+    /// Has `id` paused, given back or ended, and tells nobody yet.
+    async fn turns(&self, id: StandingId, change: StandingChange) {
+        let (sanctum, athanor) = (self.sanctum.clone(), self.athanor());
+        let turned = self.store().write(Lane::Control, move |tx| {
+            let (grant, standings) = (arca::testkit::athanor(tx, athanor), sanctum.standings());
+            match change {
+                StandingChange::Suspended => standings.suspend(tx, &grant, id),
+                StandingChange::Reenabled => standings.reenable(tx, &grant, id, None),
+                StandingChange::Revoked => standings.revoke(tx, &grant, id),
+            }
+        });
+        turned.await.unwrap();
+    }
+
+    /// Tells Opus of every right that changed.
+    async fn hears_all(&self) -> usize {
+        let changes = crate::standing::Changes(self.opus.clone());
+        self.delivers(changes).await
+    }
+
+    /// Tells Opus that `standing` changed, or its person's own place, and of
+    /// nothing else.
     async fn changed(&self, standing: Option<StandingId>, change: StandingChange) {
         let changed = json!(StandingChanged {
             person: self.me,
@@ -541,7 +563,7 @@ async fn a_schedule_fires_though_its_last_run_still_goes_on() {
     let runs = home.runs().await;
     let of_it = |run: &RunView| run.standing == Some(id) && run.origin == Origin::Schedule;
     assert!(runs.len() == 2 && runs.iter().all(of_it));
-    let open = home.among(move |rows| Ok(rows::open(rows, Some(id))?.len()));
+    let open = home.among(move |rows| Ok(rows::open(rows, id)?.len()));
     assert_eq!(open.await, 2);
 }
 
@@ -798,18 +820,7 @@ async fn a_single_time_that_is_over_keeps_its_place() {
 async fn one_that_does_not_act_is_due_nothing_until_it_is_given_back() {
     let home = Home::open().await;
     let (id, _) = home.sets(fetches(every_minute())).await.unwrap();
-    let suspends = |back: bool| {
-        let (sanctum, athanor) = (home.sanctum.clone(), home.athanor());
-        home.store().write(Lane::Control, move |tx| {
-            let (grant, standings) = (arca::testkit::athanor(tx, athanor), sanctum.standings());
-            if back {
-                standings.reenable(tx, &grant, id, None)
-            } else {
-                standings.suspend(tx, &grant, id)
-            }
-        })
-    };
-    suspends(false).await.unwrap();
+    home.turns(id, StandingChange::Suspended).await;
     home.clock.advance_ms(MINUTE);
     assert_eq!(home.due().await.len(), 1);
     assert!(home.claims().await.is_empty());
@@ -817,13 +828,108 @@ async fn one_that_does_not_act_is_due_nothing_until_it_is_given_back() {
     assert!(home.runs().await.is_empty());
 
     home.clock.advance_ms(10 * MINUTE);
-    suspends(true).await.unwrap();
-    home.changed(Some(id), StandingChange::Reenabled).await;
+    home.turns(id, StandingChange::Reenabled).await;
+    assert_eq!(home.hears_all().await, 2);
     let next = home.next(id).await.unwrap();
     assert!(next > home.clock.now().0);
     assert!(home.claims().await.is_empty());
     home.clock.advance_ms(MINUTE);
     assert_eq!(home.claims().await.len(), 1);
+}
+
+/// Opus hears late that a right was gone, and it was given back by then. What
+/// had begun by it before is stopped. What began since goes on, and so does
+/// the schedule, which is due when its person's own word has it due.
+#[tokio::test]
+async fn a_loss_that_is_heard_of_late_stops_nothing_that_began_since() {
+    let home = Home::open().await;
+    let (id, _) = home.sets(fetches(every_minute())).await.unwrap();
+    home.clock.advance_ms(MINUTE);
+    let [before] = home.claims().await[..] else {
+        panic!("it is due");
+    };
+    for paused in [true, false] {
+        let mut same = fetches(every_minute());
+        (same["schedule"], same["paused"]) = (json!(id), json!(paused));
+        home.sets(same).await.unwrap();
+    }
+    home.clock.advance_ms(MINUTE);
+    let [since] = home.claims().await[..] else {
+        panic!("it goes on");
+    };
+    let next = home.next(id).await;
+    assert!(next.is_some());
+
+    assert_eq!(home.hears_all().await, 2);
+    assert_eq!(home.state(before).await, RunState::Ended(RunEnd::Stopped));
+    assert_eq!(home.state(since).await, RunState::Admitted);
+    assert_eq!(home.next(id).await, next);
+    // What it has since is stopped as it is paused again.
+    home.turns(id, StandingChange::Suspended).await;
+    assert_eq!(home.hears_all().await, 1);
+    assert_eq!(home.state(since).await, RunState::Ended(RunEnd::Stopped));
+    assert_eq!(home.next(id).await, None);
+}
+
+/// The same of a person's own place in the home, which each of their
+/// standings follows by a record of its own.
+#[tokio::test]
+async fn a_person_who_is_let_in_again_keeps_what_they_began_since() {
+    let home = Home::open().await;
+    let (id, _) = home.sets(fetches(every_minute())).await.unwrap();
+    home.clock.advance_ms(MINUTE);
+    let [before] = home.claims().await[..] else {
+        panic!("it is due");
+    };
+    let me = home.me;
+    sanctum::testing::deny(&home.sanctum, me).await;
+    sanctum::testing::readmit(&home.sanctum, me).await;
+    home.clock.advance_ms(MINUTE);
+    let [since] = home.claims().await[..] else {
+        panic!("it goes on");
+    };
+    let next = home.next(id).await;
+    assert!(next.is_some() && home.hears_all().await > 0);
+    assert_eq!(home.state(before).await, RunState::Ended(RunEnd::Stopped));
+    assert_eq!(home.state(since).await, RunState::Admitted);
+    assert_eq!(home.next(id).await, next);
+}
+
+/// A single time that comes after its schedule was given back is fired, though
+/// it has passed by when Opus hears of that. One that passed before is not.
+#[tokio::test]
+async fn a_single_time_is_not_lost_as_it_is_heard_of_late() {
+    let home = Home::open().await;
+    let at = home.clock.now().0 + 10 * MINUTE;
+    // Its person gives one back by setting it, which has it due, and the
+    // other as whoever signs after a restore does.
+    let mut set = fetches(json!({ "at": at }));
+    set["paused"] = json!(true);
+    let (by_set, _) = home.sets(set.clone()).await.unwrap();
+    let (by_standing, _) = home.sets(set.clone()).await.unwrap();
+    (set["schedule"], set["paused"]) = (json!(by_set), json!(false));
+    home.sets(set).await.unwrap();
+    home.turns(by_standing, StandingChange::Reenabled).await;
+    home.clock.advance_ms(11 * MINUTE);
+    home.hears_all().await;
+    for id in [by_set, by_standing] {
+        assert_eq!(home.next(id).await, Some(at));
+    }
+    assert_eq!(home.claims().await.len(), 2);
+    for id in [by_set, by_standing] {
+        home.turns(id, StandingChange::Suspended).await;
+        home.turns(id, StandingChange::Reenabled).await;
+    }
+    home.hears_all().await;
+    assert!(home.claims().await.is_empty());
+
+    let mut late = fetches(json!({ "at": home.clock.now().0 + MINUTE }));
+    late["paused"] = json!(true);
+    let (late, _) = home.sets(late).await.unwrap();
+    home.clock.advance_ms(2 * MINUTE);
+    home.turns(late, StandingChange::Reenabled).await;
+    home.hears_all().await;
+    assert_eq!(home.next(late).await, None);
 }
 
 #[tokio::test]
@@ -839,29 +945,27 @@ async fn what_a_standing_started_ends_with_it_and_nothing_else_does() {
     assert_eq!(claimed.len(), 2);
     let stopped = RunState::Ended(RunEnd::Stopped);
 
-    home.changed(Some(one), StandingChange::Suspended).await;
+    home.turns(one, StandingChange::Suspended).await;
+    home.hears_all().await;
     assert_eq!(home.state(of(one)).await, stopped);
     assert_eq!(home.state(of(other)).await, RunState::Admitted);
     assert_eq!(home.next(one).await, None);
     assert!(home.next(other).await.is_some() && home.is_reached().await);
 
-    home.changed(Some(webhook), StandingChange::Suspended).await;
+    home.turns(webhook, StandingChange::Suspended).await;
+    home.hears_all().await;
     assert!(!home.is_reached().await);
-    home.changed(Some(webhook), StandingChange::Reenabled).await;
+    home.turns(webhook, StandingChange::Reenabled).await;
+    home.hears_all().await;
     assert!(home.is_reached().await);
 
     // One that was ended for good is kept no more, and comes back for
     // nothing.
     for ended in [one, webhook] {
-        home.changed(Some(ended), StandingChange::Revoked).await;
-        let revoked = json!(StandingChanged {
-            person: home.me,
-            standing: Some(ended),
-            change: StandingChange::Revoked,
-        });
-        let consumer = crate::standing::Endings(home.opus.clone());
-        let heard = home.hears(consumer, STANDING_CHANGED, revoked).await;
-        assert_eq!(heard, Reaction::Done);
+        home.turns(ended, StandingChange::Revoked).await;
+        home.hears_all().await;
+        home.delivers(crate::standing::Endings(home.opus.clone()))
+            .await;
     }
     assert!(!home.is_reached().await);
     let left = home.admits::<ScheduleList>(json!({})).await;
@@ -1169,9 +1273,11 @@ async fn a_person_who_waits_for_their_account_holds_up_nobody() {
     let stands = sanctum::testing::standing(&home.sanctum, hook).await;
     assert_eq!(stands.unwrap().state, "suspended");
     // Neither does what becomes of a standing of theirs wait.
-    other.changed(Some(waits), StandingChange::Suspended).await;
+    other.turns(waits, StandingChange::Suspended).await;
+    home.hears_all().await;
     assert_eq!(home.next(waits).await, None);
-    other.changed(Some(waits), StandingChange::Reenabled).await;
+    other.turns(waits, StandingChange::Reenabled).await;
+    home.hears_all().await;
     assert!(home.next(waits).await.unwrap() < ahead);
     drop((home, other));
     lease.release().await.unwrap();
@@ -1289,7 +1395,7 @@ async fn however_much_a_right_that_is_gone_started_is_stopped() {
             let sent = home.sends(&format!("d-{nth}")).await;
             assert_eq!(sent, Ok(Received::New));
         }
-        let open = || home.among(|rows| Ok(rows::open(rows, None)?.len()));
+        let open = || home.among(move |rows| Ok(rows::open(rows, hook)?.len()));
         assert_eq!(open().await, STOPS + 5);
         let standing = if is_let_in {
             resident(&home.sanctum, home.me).await;
@@ -1372,9 +1478,8 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
     };
     home.clock.advance_ms(5 * MINUTE);
     assert!(home.claims().await.is_empty());
-    let results = || crate::feeds::Results(home.opus.clone());
+    // It is kept as the run ends, however soon the next begins.
     home.returns(first, json!({ "n": 1 })).await;
-    home.delivers(results()).await;
     assert_eq!(kept(&home).await, [(1, r#"{"value":{"n":1}}"#.to_owned())]);
 
     // What is of another shape is not kept, and the run stands as it ended.
@@ -1383,7 +1488,6 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
         panic!("it is due again");
     };
     home.returns(second, json!({ "n": "two" })).await;
-    home.delivers(results()).await;
     assert_eq!(kept(&home).await, [(1, r#"{"value":{"n":1}}"#.to_owned())]);
     let returned = json::read(br#"{"n":"two"}"#).unwrap();
     let ended = RunState::Ended(RunEnd::Completed(returned));
@@ -1395,14 +1499,14 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
     assert_eq!((home.next(feed).await, kept(&home).await.len()), (due, 1));
 
     // Set otherwise, it is the same feed with nothing of the one before: the
-    // run it had is stopped, and one that ended is not taken for its own.
+    // run it had is stopped, and what one before it returned is kept no more.
     home.clock.advance_ms(5 * MINUTE);
     let [third] = home.claims().await[..] else {
         panic!("it is due again");
     };
     home.returns(third, json!({ "n": 3 })).await;
+    assert_eq!(kept(&home).await, [(2, r#"{"value":{"n":3}}"#.to_owned())]);
     assert_eq!(home.feeds(counts("many", 10)).await, Ok(feed));
-    home.delivers(results()).await;
     assert_eq!(kept(&home).await, []);
     let [fourth] = home.claims().await[..] else {
         panic!("it runs at once");
@@ -1416,8 +1520,7 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
         panic!("it runs at once");
     };
     home.returns(fifth, json!({ "n": 5 })).await;
-    home.delivers(results()).await;
-    assert_eq!(kept(&home).await[0].0, 2);
+    assert_eq!(kept(&home).await[0].0, 3);
     let call = home.admits::<FeedDelete>(json!({ "name": "many" })).await;
     home.opus.feeds().delete(call).await.unwrap();
     let again = home.feeds(counts("many", 5)).await.unwrap();
@@ -1426,34 +1529,63 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
         panic!("it runs at once");
     };
     home.returns(sixth, json!({ "n": 6 })).await;
-    home.delivers(results()).await;
-    assert_eq!(kept(&home).await, [(3, r#"{"value":{"n":6}}"#.to_owned())]);
+    assert_eq!(kept(&home).await, [(4, r#"{"value":{"n":6}}"#.to_owned())]);
 }
 
-/// A note is told by a record that names whose it is and where it goes, and
-/// says nothing its person wrote: whoever consumes it reads that.
+/// Whoever consumes the record of a note takes what it said as it fired, once,
+/// whatever the schedule is set to say by then.
 #[tokio::test]
-async fn a_notes_record_says_where_it_goes_and_never_what_it_says() {
+async fn a_note_is_taken_as_it_was_when_it_fired() {
+    let home = Home::open().await;
+    let schedule = home.places(StandingKind::Schedule, noting()).await;
+    let webhook = home.places(StandingKind::Webhook, noting()).await;
+    let now = home.clock.now().0;
+    assert!(home.claims().await.is_empty());
+    assert_eq!(home.sends("d-1").await, Ok(Received::New));
+    let otherwise = json!({ "thread": ThreadId::mint(1, [2; 10]), "note": "Good evening" });
+    let set = json!({
+        "schedule": schedule, "title": "Say it", "when": every_minute(),
+        "starts": { "thread": otherwise },
+    });
+    home.sets(set).await.unwrap();
+    let takes = async |id: StandingId, source_id: String| {
+        let (opus, athanor) = (home.opus.clone(), home.athanor());
+        let taken = home.store().write(Lane::Normal, move |tx| {
+            let record = OutboxRecord {
+                kind: crate::SCHEDULE_FIRED,
+                source_id,
+                source_revision: Revision(1),
+                payload: json!({}),
+            };
+            let record = delivered(tx, Some(ScopeId::Athanor(athanor)), record);
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            opus.take_note(&rows, id, &record)
+        });
+        taken.await.unwrap()
+    };
+    let said = Note {
+        note: "Good morning".to_owned(),
+        thread: ThreadId::mint(1, [1; 10]),
+    };
+    let at_that_time = format!("{schedule}/{now}");
+    assert!(takes(schedule, at_that_time.clone()).await.as_ref() == Some(&said));
+    assert!(takes(schedule, at_that_time).await.is_none());
+    let sent = format!("{webhook}/{}", Digest::of(b"d-1").hex());
+    assert!(takes(webhook, sent).await == Some(said));
+}
+
+/// A note is told by a record that names whose it is, and says nothing its
+/// person wrote.
+#[tokio::test]
+async fn a_notes_record_never_says_what_it_says() {
     let (folder, clock) = (Folder::new(), arca::testkit::clock());
     let (home, lease) = Home::in_folder(&folder.0, &clock).await;
     let schedule = home.places(StandingKind::Schedule, noting()).await;
     let webhook = home.places(StandingKind::Webhook, noting()).await;
+    let (now, of_it) = (clock.now().0, Digest::of(b"d-1").hex());
     assert!(home.claims().await.is_empty());
     assert_eq!(home.sends("d-1").await, Ok(Received::New));
     assert_eq!(home.sends("d-1").await, Ok(Received::Already));
-    let (opus, thread) = (home.opus.clone(), ThreadId::mint(1, [1; 10]));
-    let read = home.among(move |rows| {
-        let schedule = opus.schedules().note(rows, schedule)?;
-        let webhook = opus.webhooks().note(rows, webhook)?;
-        let another = opus.schedules().note(rows, StandingId::mint(1, [1; 10]))?;
-        Ok([schedule, webhook, another])
-    });
-    let [one, other, none] = read.await;
-    let said = Note {
-        note: "Good morning".to_owned(),
-        thread,
-    };
-    assert!(one.as_ref() == Some(&said) && other == one && none.is_none());
     drop(home);
     lease.release().await.unwrap();
 
@@ -1463,20 +1595,19 @@ async fn a_notes_record_says_where_it_goes_and_never_what_it_says() {
         .into_iter()
         .map(|row| row.into_iter().map(|(_, value)| value).collect())
         .collect();
-    let (now, scope) = (clock.now().0, athanor_of(people().seated[0]).to_string());
-    let of_it = prima::digest::Digest::of(b"d-1").hex();
+    let scope = athanor_of(people().seated[0]).to_string();
     let expected = [
         [
             "opus.schedule.fired".to_owned(),
             format!("{schedule}/{now}"),
             scope.clone(),
-            json!({ "schedule": schedule, "due_at": now, "thread": thread }).to_string(),
+            json!({ "schedule": schedule, "due_at": now }).to_string(),
         ],
         [
             "opus.webhook.received".to_owned(),
             format!("{webhook}/{of_it}"),
             scope,
-            json!({ "webhook": webhook, "thread": thread }).to_string(),
+            json!({ "webhook": webhook }).to_string(),
         ],
     ];
     assert_eq!(owed, expected);
@@ -1495,14 +1626,13 @@ async fn nothing_is_left_of_what_started_by_itself_once_its_athanor_is_erased() 
     ] {
         home.places(kind, fetching()).await;
     }
+    home.places(StandingKind::Schedule, noting()).await;
     assert_eq!(home.sends("d-1").await, Ok(Received::New));
     let runs = home.claims().await;
     assert_eq!(runs.len(), 2);
     for run in runs {
         home.returns(run, json!({ "n": 1 })).await;
     }
-    home.delivers(crate::feeds::Results(home.opus.clone()))
-        .await;
     drop(home);
     lease.release().await.unwrap();
 
@@ -1515,6 +1645,7 @@ async fn nothing_is_left_of_what_started_by_itself_once_its_athanor_is_erased() 
             "opus_webhooks",
             "opus_slugs",
             "opus_deliveries",
+            "opus_notes",
             "opus_feeds",
             "opus_feed_results",
             "opus_runs",

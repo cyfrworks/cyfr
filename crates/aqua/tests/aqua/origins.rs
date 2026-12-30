@@ -133,7 +133,7 @@ async fn what_nobody_wrote_in_a_chat_is_told_to_none() {
     let thread = asks(&home, &chat, "Hi").await;
     home.carry().await;
     let set = schedule(&home, thread, "Plants").await;
-    fires(&home, set, thread, 1).await;
+    fires(&home, set, 1).await;
     home.carry().await;
     let all = reads(&home, &person(me()), thread).await;
     assert!(

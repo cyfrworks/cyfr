@@ -9,7 +9,7 @@ use arca::{
     WallTime,
 };
 use prima::json;
-use prima::{Class, Reason, Refusal, Revision, RunId, StandingId, ThreadId};
+use prima::{Class, Reason, Refusal, Revision, RunId, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::cards::Fact;
@@ -43,15 +43,13 @@ pub(crate) const SCHEDULE_CHANGED: Head = Head::new("opus.schedule.changed");
 /// How many of the times schedules of one person came due are kept.
 pub(crate) const OCCURRENCES_KEPT: u64 = 100;
 
-/// What a `SCHEDULE_FIRED` record says. What the note is, its owner reads by
-/// `Schedules::note`.
+/// What a `SCHEDULE_FIRED` record says. What the note is and where it goes, its
+/// owner takes by `Opus::take_note`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleFired {
     pub schedule: StandingId,
     /// The time it was due, in Unix milliseconds.
     pub due_at: u64,
-    /// Where the note goes.
-    pub thread: ThreadId,
 }
 
 const NO_TIME: Refusal = Refusal::new(
@@ -309,6 +307,26 @@ fn came_due(
     Ok(())
 }
 
+/// Has the schedule `id` say `note`, as it fires for `due_at`.
+pub(crate) fn says(
+    rows: &AthanorTx<'_, '_>,
+    id: StandingId,
+    due_at: u64,
+    note: &Note,
+) -> Result<(), Refusal> {
+    let fired = ScheduleFired {
+        schedule: id,
+        due_at,
+    };
+    let record = OutboxRecord {
+        kind: SCHEDULE_FIRED,
+        source_id: format!("{id}/{due_at}"),
+        source_revision: Revision(1),
+        payload: json!(fired),
+    };
+    triggers::says(rows, id, note, record)
+}
+
 /// Fires the schedule of `acts` for `due_at`, once. It fires each time it is
 /// due, whether or not the run it started last still goes on: nothing is
 /// passed over because two would run at once.
@@ -332,17 +350,7 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
             )?
             .map(Some),
         Starts::Thread(note) => {
-            let fired = ScheduleFired {
-                schedule: id,
-                due_at,
-                thread: note.thread,
-            };
-            rows.emit(OutboxRecord {
-                kind: SCHEDULE_FIRED,
-                source_id: format!("{id}/{due_at}"),
-                source_revision: Revision(1),
-                payload: json!(fired),
-            })?;
+            says(rows, id, due_at, note)?;
             Ok(None)
         }
     };
@@ -374,17 +382,6 @@ impl Schedules<'_> {
         });
         let first = first.await?.and_then(|first| first.0);
         Ok(first.map(WallTime))
-    }
-
-    /// What the note of a schedule that fired says, for whoever consumes
-    /// `SCHEDULE_FIRED`, in the rows of the athanor its record is of. None
-    /// once the schedule is gone, or starts something else.
-    pub fn note(
-        &self,
-        rows: &impl ScopedRead,
-        schedule: StandingId,
-    ) -> Result<Option<Note>, Refusal> {
-        triggers::note(rows, schedule)
     }
 
     /// Sets a schedule, a new one or one there is. What is so already stays as

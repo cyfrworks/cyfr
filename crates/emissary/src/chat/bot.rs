@@ -12,7 +12,7 @@ use prima::chat::{BridgeCx, BridgeError, Inbound, Press, Said, Sink, Transport};
 use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Canceller, Token};
-use prima::{CardId, Class, EntryId, OpName, Refusal, Seq, StandingId, ThreadRef};
+use prima::{CardId, Class, EntryId, MessageId, OpName, Refusal, Seq, StandingId, ThreadRef};
 use sanctum::{Caller, Channels, Paired, Posted, RawCall, Writer, Written};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -292,7 +292,11 @@ impl Bot {
         #[derive(Deserialize)]
         #[serde(rename_all = "snake_case")]
         enum Answer {
-            Sent { thread: ThreadRef, seq: u64 },
+            Sent {
+                message: MessageId,
+                thread: ThreadRef,
+                seq: u64,
+            },
             Stopped {},
             Idle {},
         }
@@ -308,6 +312,7 @@ impl Bot {
             voice.replies(chat, IN_CYFR);
             return Ok(());
         }
+        let asked_at = store.now().0;
         let answer = if body.trim() == "/stop" {
             let told = tables::told(store, channel).await;
             let Some(told) = told.map_err(|_| BridgeError::Unavailable)? else {
@@ -324,12 +329,18 @@ impl Bot {
                 .await
         };
         match answer.map(|answer| read(&answer)) {
-            Ok(Some(Answer::Sent { thread, seq })) => {
+            Ok(Some(Answer::Sent {
+                message,
+                thread,
+                seq,
+            })) => {
                 let on = Told {
                     thread,
                     seq: Seq(seq),
                 };
-                let follows = tables::follows(store, channel, on).await;
+                // One the platform delivers again was said when it first came.
+                let new = message.minted_at() >= asked_at;
+                let follows = tables::follows(store, channel, on, new).await;
                 follows.map_err(|_| BridgeError::Unavailable)
             }
             Ok(Some(Answer::Idle {})) => {

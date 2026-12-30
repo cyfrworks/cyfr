@@ -67,6 +67,33 @@ async fn standing(store: &Store) -> (Vec<i64>, Option<i64>, Vec<i64>) {
     read.await.unwrap()
 }
 
+/// Whoever keeps the last place there is as something begins tells what a
+/// record says happened before from what happened since, and in the same
+/// transaction as well.
+#[tokio::test]
+async fn what_begins_knows_which_records_are_of_what_happened_since() {
+    let store = home(&testkit::clock()).await.store;
+    let begins = async || {
+        let begun = store.write(Lane::Normal, |tx| {
+            tx.athanor(&testkit::athanor(tx, ids().0)).emitted()
+        });
+        begun.await.unwrap()
+    };
+    let first = begins().await;
+    let before = owe(&store, "a", serde_json::json!({})).await.unwrap();
+    let begun = begins().await;
+    assert!(first < before && before <= begun);
+    let within = store.write(Lane::Normal, |tx| {
+        let rows = tx.athanor(&testkit::athanor(tx, ids().0));
+        let before = rows.emit(changed("b", serde_json::json!({})))?;
+        let begun = rows.emitted()?;
+        let since = rows.emit(changed("c", serde_json::json!({})))?;
+        Ok::<_, StoreError>([before, begun, since])
+    });
+    let [before, within, since] = within.await.unwrap();
+    assert!(begun < before && before <= within && within < since);
+}
+
 #[tokio::test]
 async fn a_record_commits_with_its_cause_and_a_reaction_with_its_cursor() {
     let store = home(&testkit::clock()).await.store;

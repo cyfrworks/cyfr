@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `aqua.standing`: stops the turns that go on under a standing that was
-//! suspended or revoked.
+//! `aqua.standing`: stops the turns that had begun under a standing by when it
+//! was suspended or revoked.
 
 use aqua_core::StopReason;
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
@@ -42,7 +42,7 @@ impl Consumer for Changes {
         let turns = engine.turns(tx, &rows);
         // Their own place in the home is what every turn of theirs is under.
         let under = |turn: &crate::tables::TurnRow| standing.is_none() || turn.standing == standing;
-        let next = turns.end_where(StopReason::StandingEnded, under)?;
+        let next = turns.end_where(StopReason::StandingEnded, record.seq(), under)?;
         engine.starts_after(tx, next);
         Ok(Reaction::Done)
     }

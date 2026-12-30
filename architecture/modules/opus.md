@@ -107,6 +107,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | `opus_holds` | Budget holds owned by an open attempt or session |
 | `opus_schedules`, `opus_fires` | A schedule and its `standing_id`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
 | `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
+| `opus_notes` | What a schedule or webhook bound to a thread said as it fired, and where it goes, until `aqua.wake` takes it |
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
 | `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
@@ -124,21 +125,20 @@ The canonical event list lives in [arca.md](arca.md) §4.4: a record goes into t
 
 | Outbox record Opus emits | Consumers |
 |---|---|
-| `opus.run.ended` | `sanctum.run` withdraws its open cards; `opus.feed` keeps what a feed's run returned; `aqua.work` delivers the outcome to the waiting turn; `aqua.memory` captures it and `aqua.memory.publish` publishes it |
+| `opus.run.ended` | `sanctum.run` withdraws its open cards; `aqua.work` delivers the outcome to the waiting turn; `aqua.memory` captures it and `aqua.memory.publish` publishes it |
 | `opus.session.ended` | `sanctum.run` withdraws its open cards. A turn whose brain it was learns of the end from the session itself, not from this record ([aqua.md](aqua.md) §3.5) |
 | `opus.schedule.fired` | `aqua.wake` for schedules bound to a thread. Schedules bound to a reagent start their run in the same transaction and emit no outbox record |
 | `opus.webhook.received` | `aqua.wake` for webhooks bound to a thread. Webhooks bound to a reagent start their run in the same transaction and emit no outbox record |
 
 Signal-only notifications (not persisted in the outbox): `opus.run.started`, `opus.run.events`, `opus.offer.changed`, and program status changes.
 
-Opus runs eight outbox consumers:
+Opus runs seven outbox consumers:
 
 | Opus's consumer | Of | Reaction, committed with its cursor |
 |---|---|---|
 | `opus.card` | `sanctum.card.settled` | Resumes or terminates the parked attempt |
-| `opus.standing` | `sanctum.standing.changed` | Stops runs and sessions backed by the revoked or suspended standing |
+| `opus.standing` | `sanctum.standing.changed` | Stops the runs and sessions that had begun by a standing when it was suspended or revoked; what began since it was given back goes on. Arms the schedule, webhook, or feed of one given back: due at the first time after that, unless whoever gave it back has set a time already |
 | `opus.trigger` | `sanctum.standing.changed` | Deletes what is kept of a schedule, webhook, or feed whose standing was revoked for good, a bounded number of rows at a time |
-| `opus.feed` | `opus.run.ended` | Keeps the result of a feed's latest completed run, when it fits the shape the feed declares |
 | `opus.usage` | `sanctum.athanor.made` | Writes down the new athanor and its person, so its work is counted from then on (§4.14) |
 | `opus.offer` | `sanctum.seat.changed` | Ends open file offers between people who no longer sit in the same thread |
 | `opus.entry` | `compendium.entry.deactivated`, `compendium.entry.removed` | Suspends schedules, webhooks, and feeds that invoke the entry, whichever version they name. One that is active again by then changes nothing. Until it is heard, nothing starts all the same: a schedule, webhook, or feed is dispatched, and one given back is armed, only where the entry has an active version in that very transaction |
@@ -232,10 +232,10 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 Each trigger stores its own `standing_id` owned by its person (and no permissions of its own); [Sanctum](sanctum.md) owns the standing row. Each acts inside its person's athanor and stops when that trigger's standing is suspended or revoked (including when its person leaves or is denied, or on declared restore; disconnecting an unrelated chat channel does not kill schedules the person created). Opus cannot read Sanctum's tables directly; instead, it claims a fire or delivery only inside a transaction where Sanctum—taking Opus's `&WriteTx`—confirms the standing is live via `sanctum::Standings::hold(&tx, standing_id) -> Result<StandingLive, Refusal>` ([ARCHITECTURE.md](../ARCHITECTURE.md) §4.4). Suspending a standing therefore requires no writes to Opus's tables.
 
-- **Schedules.** `core::next_fire` is pure. Fires are tracked as unbroken `due_at` spans so no time fires twice across clock steps; a reagent target starts a run directly, while a thread target emits `opus.schedule.fired`. Missed fires collapse to one; scheduled times fire even while an earlier run of the same schedule is still active. `cyfrd` reports the earliest `due_at` so a hosted home can be woken on time ([enterprise.md](enterprise.md)). Live triggers are capped at 128 per person across schedules, webhooks, and feeds.
+- **Schedules.** `core::next_fire` is pure. Fires are tracked as unbroken `due_at` spans so no time fires twice across clock steps; a reagent target starts a run directly, while a thread target keeps its note in `opus_notes` as it is at that moment and emits `opus.schedule.fired`, so a later edit changes nothing of what was said (`Opus::take_note`). Missed fires collapse to one; scheduled times fire even while an earlier run of the same schedule is still active. `cyfrd` reports the earliest `due_at` so a hosted home can be woken on time ([enterprise.md](enterprise.md)). Live triggers are capped at 128 per person across schedules, webhooks, and feeds.
 - **Webhooks.** Opus alone owns delivery deduplication and receipt. Emissary reads the request body within its size bound and calls `Webhooks::receive` without keeping any delivery table. Opus verifies the MAC over the raw bytes through `sanctum::Custody` before opening a transaction, then runs one transaction containing `Standings::hold`, the `opus_deliveries` insert, and either the run start or `opus.webhook.received`. A repeated delivery ID trips the unique constraint, returns `Already`, and performs no side effect. Only headers listed in `wit/host.wit` are forwarded.
 - **After a restore.** Every standing starts suspended, so nothing fires and Opus notifies no one. The `RestoreChecklist` card belongs to Sanctum and is presented only to its subject.
-- **Feeds.** A feed binds a reagent function's output to a declared stream, governed by `feed.json`.
+- **Feeds.** A feed binds a reagent function's output to a declared stream, governed by `feed.json`. It runs one at a time, and what a run returned is kept in the transaction that ends the run, when it fits the shape the feed declares. Setting a feed otherwise stops the run it has.
 
 ### 4.9 Outside tool servers
 

@@ -32,6 +32,7 @@ arca::domain! {
         opus_webhooks: Athanor,
         opus_slugs: Home,
         opus_deliveries: Athanor,
+        opus_notes: Athanor,
         opus_feeds: Athanor,
         opus_feed_results: Athanor,
         opus_programs: Athanor,
@@ -133,7 +134,7 @@ arca::statements! { OpusTables;
         WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
     ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
         root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
-        output, ended_at);
+        output, ended_at, began_after);
     // The first end stands.
     END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, ended_at = :ended_at"
         where "run_id = :run_id AND ended IS NULL";
@@ -141,7 +142,10 @@ arca::statements! { OpusTables;
         WHERE r.root_id = :root_id ORDER BY r.run_id";
     OPEN_UNDER = query "SELECT r.run_id FROM own_opus_runs r
         WHERE r.standing_id = :standing_id AND r.ended IS NULL ORDER BY r.run_id";
-    OPEN_RUNS = query "SELECT r.run_id FROM own_opus_runs r WHERE r.ended IS NULL ORDER BY r.run_id";
+    // Those that began before a record, of what one standing started or of all.
+    OPEN_BEFORE = query "SELECT r.run_id FROM own_opus_runs r
+        WHERE r.ended IS NULL AND r.began_after < :before
+            AND (:standing_id IS NULL OR r.standing_id = :standing_id) ORDER BY r.run_id";
     READS = update opus_runs set "read_scopes = :read_scopes" where "run_id = :run_id";
     BY_KEY = query "SELECT r.run_id FROM own_opus_runs r WHERE r.call_key = :call_key";
     LAST_GIVEN = query "SELECT r.run_id FROM own_opus_runs r
@@ -355,7 +359,15 @@ arca::statements! { OpusTables;
         WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
     ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
 
+    ADD_NOTE = insert opus_notes (standing_id, source_id, thread_id, note);
+    NOTE = query "SELECT n.thread_id, n.note FROM own_opus_notes n
+        WHERE n.standing_id = :standing_id AND n.source_id = :source_id";
+    DROP_NOTE = delete opus_notes where "standing_id = :standing_id AND source_id = :source_id";
+
     // At most so many of what is left of one that was ended.
+    DROP_NOTES = delete opus_notes
+        where "standing_id = :standing_id AND source_id IN
+            (SELECT n.source_id FROM own_opus_notes n WHERE n.standing_id = :standing_id LIMIT :most)";
     DROP_DELIVERIES = delete opus_deliveries
         where "standing_id = :standing_id AND delivery_id IN
             (SELECT d.delivery_id FROM own_opus_deliveries d WHERE d.standing_id = :standing_id LIMIT :most)";
@@ -597,10 +609,11 @@ arca::statements! { OpusTables;
         WHERE a.ended IS NULL AND a.opening <> :opening ORDER BY a.session_id LIMIT 64";
     ATTACHED_NOW = query "SELECT a.session_id FROM opus_attached a WHERE a.ended IS NULL ORDER BY a.session_id";
     ATTACHED_UNDER = query "SELECT a.session_id FROM opus_attached a
-        WHERE a.ended IS NULL AND a.athanor_id = :athanor_id AND (:standing_id IS NULL OR a.standing_id = :standing_id)
+        WHERE a.ended IS NULL AND a.athanor_id = :athanor_id AND a.began_after < :before
+            AND (:standing_id IS NULL OR a.standing_id = :standing_id)
         ORDER BY a.session_id";
     ADD_ATTACHED = insert opus_attached (session_id, athanor_id, person_id, standing_id, server_id, generation, epoch,
-        opening, folder_id, process_key, mode, lifetime, ended, written, close_owed);
+        opening, folder_id, process_key, mode, lifetime, ended, written, close_owed, began_after);
     ASK_ATTACHED = update opus_attached set "lifetime = :lifetime" where "session_id = :session_id AND ended IS NULL";
     TAKE_ATTACHED = update opus_attached set "generation = :generation" where "session_id = :session_id AND ended IS NULL";
     // The first end stands. One that was asked for is to be closed, whatever came of asking.

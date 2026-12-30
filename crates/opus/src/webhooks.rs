@@ -10,7 +10,7 @@
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
-use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId, b64};
+use prima::{Class, Reason, Refusal, Revision, StandingId, b64};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::{Admitted, PresentedMac, Repeat, Verified};
@@ -39,13 +39,11 @@ use crate::triggers::{self, Acts, Count, Last, Named, keyed, stored, text};
 /// takes the delivery.
 pub const WEBHOOK_RECEIVED: RecordKind = RecordKind::new("opus.webhook.received");
 
-/// What a `WEBHOOK_RECEIVED` record says. What the note is, its owner reads
-/// by `Webhooks::note`.
+/// What a `WEBHOOK_RECEIVED` record says. What the note is and where it goes,
+/// its owner takes by `Opus::take_note`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebhookReceived {
     pub webhook: StandingId,
-    /// Where the note goes.
-    pub thread: ThreadId,
 }
 
 /// What became of a delivery.
@@ -365,18 +363,16 @@ impl Delivery {
                 }
             }
             Starts::Thread(note) => {
-                let received = WebhookReceived {
-                    webhook: id,
-                    thread: note.thread,
-                };
-                rows.emit(OutboxRecord {
+                let received = WebhookReceived { webhook: id };
+                let record = OutboxRecord {
                     kind: WEBHOOK_RECEIVED,
                     // Its sender's id for it is theirs to choose, and no
                     // record repeats what somebody wrote.
                     source_id: format!("{id}/{}", Digest::of(self.id.as_bytes()).hex()),
                     source_revision: Revision(1),
                     payload: json!(received),
-                })?;
+                };
+                triggers::says(rows, id, note, record)?;
                 None
             }
         };
@@ -467,17 +463,6 @@ impl Webhooks<'_> {
             Claimed::Already => Ok(Received::Already),
             Claimed::Gone => Err(NOT_TAKEN),
         }
-    }
-
-    /// What the note of a webhook says, for whoever consumes
-    /// `WEBHOOK_RECEIVED`, in the rows of the athanor its record is of. None
-    /// once the webhook is gone.
-    pub fn note(
-        &self,
-        rows: &impl ScopedRead,
-        webhook: StandingId,
-    ) -> Result<Option<Note>, Refusal> {
-        triggers::note(rows, webhook)
     }
 
     pub(crate) async fn create(

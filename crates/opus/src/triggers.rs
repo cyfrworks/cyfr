@@ -15,26 +15,27 @@
 use std::time::Duration;
 
 use arca::{
-    AthanorGrant, AthanorTx, Change, Head, Lane, Query, Record, Row, ScopedRead, ScopedTx, Value,
-    WriteTx,
+    AthanorGrant, AthanorTx, Change, Delivered, Head, Lane, OutboxRecord, Query, Record, Row,
+    ScopedRead, ScopedTx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, StandingId};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, StandingId, ThreadId};
 use sanctum::asking::{About, Doing};
 use sanctum::cards::Fact;
 use sanctum::{CallKey, StandingLive};
 
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
-use crate::rows::{self, HomeRows};
+use crate::rows::HomeRows;
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
 use crate::tables::{
-    ADD_DUE, ADD_FIRES, ADD_SLUG, AHEAD, DROP_DELIVERIES, DROP_DUE, DROP_FEED, DROP_FIRES,
-    DROP_OCCURRENCES, DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT,
-    FIRES_BEFORE, FIRES_GO_ON, OPEN_OF, OpusTables, TRIGGERS,
+    ADD_DUE, ADD_FIRES, ADD_NOTE, ADD_SLUG, AHEAD, DROP_DELIVERIES, DROP_DUE, DROP_FEED,
+    DROP_FIRES, DROP_NOTE, DROP_NOTES, DROP_OCCURRENCES, DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK,
+    DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT, FIRES_BEFORE, FIRES_GO_ON, NOTE, OPEN_OF, OpusTables,
+    TRIGGERS,
 };
 use crate::{Opus, feeds, schedules, webhooks};
 
@@ -324,6 +325,13 @@ pub(crate) fn acting<'x>(
     }
 }
 
+/// Whether the standing `id` acts no more, as `tx` has it. One whose person
+/// waits for their account only waits.
+pub(crate) fn is_gone(opus: &Opus, tx: &WriteTx<'_>, id: StandingId) -> bool {
+    let held = opus.sanctum.standings().hold(tx, id);
+    held.is_err_and(|why| !undecided(&why))
+}
+
 /// Pauses `id`, as its person does. One that does not act stays as it is,
 /// for the reason it has. Whether its person waits for their account is not
 /// asked: this only takes away.
@@ -371,24 +379,38 @@ pub(crate) fn is_used(
     Ok(true)
 }
 
-/// Puts `id` back where it is found, now that its standing acts again: due
-/// at the next time it names, and not at one that passed meanwhile. One
-/// whose reagent is gone or switched off by now is paused, as that pauses it.
+/// Puts `id` back where it is found, now that its standing was given back at
+/// `given_back`: due at the first time it names after that, though that has
+/// passed since, and not at one that passed before. Whoever set it going again
+/// themselves has said when it is due, and that stands. One whose reagent is
+/// gone or switched off by now is paused, as that pauses it, and one whose
+/// standing acts no more by now stays as it is.
 pub(crate) fn wake<'x>(
     opus: &Opus,
     tx: &WriteTx<'x>,
     owner: &AthanorGrant<'x>,
     id: StandingId,
+    given_back: u64,
 ) -> Result<(), Refusal> {
+    if is_gone(opus, tx, id) {
+        return Ok(());
+    }
     let rows = &tx.athanor(owner);
-    let now = rows.now().0;
+    // By a clock that may have been set back since.
+    let after = given_back.min(rows.now().0);
+    let named = id.to_string();
+    let due: Option<Waits> = HomeRows::one(rows, DUE_OF, [("standing_id", Value::Text(&named))])?;
+    let is_due = due.is_some_and(|due| due.due_at >= after);
     let starts = |starts: &Starts| match starts {
         Starts::Reagent(reagent) => is_used(opus, rows, &reagent.entry),
         Starts::Thread(_) => Ok(true),
     };
     if let Some(schedule) = schedules::find(rows, id)? {
         if starts(&schedule.starts)? {
-            let next = later(rows, id, &schedule.due, now)?;
+            if is_due {
+                return Ok(());
+            }
+            let next = later(rows, id, &schedule.due, after)?;
             return Ok(due_at(rows, id, Kind::Schedule, next)?);
         }
     } else if let Some(webhook) = webhooks::find(rows, id)? {
@@ -397,7 +419,10 @@ pub(crate) fn wake<'x>(
         }
     } else if let Some(feed) = feeds::find(rows, id)? {
         if is_used(opus, rows, &feed.version)? {
-            return Ok(due_at(rows, id, Kind::Feed, Some(now))?);
+            if is_due {
+                return Ok(());
+            }
+            return Ok(due_at(rows, id, Kind::Feed, Some(after))?);
         }
     } else {
         return Ok(());
@@ -405,13 +430,8 @@ pub(crate) fn wake<'x>(
     pause(opus, tx, owner, id)
 }
 
-/// Stops some of the runs of this athanor that are open: those `standing`
-/// started, or any. Whether there are more.
-pub(crate) fn stop(
-    rows: &AthanorTx<'_, '_>,
-    standing: Option<StandingId>,
-) -> Result<bool, Refusal> {
-    let open = rows::open(rows, standing)?;
+/// Stops some of the runs `open` of this athanor. Whether there are more.
+pub(crate) fn stop(rows: &AthanorTx<'_, '_>, open: &[RunId]) -> Result<bool, Refusal> {
     for run in open.iter().take(STOPS) {
         settle(rows, *run, &RunEnd::Stopped, Ending::HERE)?;
     }
@@ -502,7 +522,7 @@ pub(crate) fn forget(rows: &AthanorTx<'_, '_>, id: StandingId) -> Result<bool, R
     drops(rows, id)?;
     let id = id.to_string();
     let mut more = false;
-    for batch in [DROP_DELIVERIES, DROP_FIRES] {
+    for batch in [DROP_DELIVERIES, DROP_FIRES, DROP_NOTES] {
         let batch_of = [("standing_id", Value::Text(&id)), ("most", stored(FORGETS))];
         more |= ScopedTx::run(rows, batch, batch_of)?.0 == FORGETS;
     }
@@ -782,21 +802,60 @@ fn bring_forward(
     Ok((ahead.last().map(|waits| waits.standing), left))
 }
 
-/// What a note says to whom, for whoever consumes the record of its fire or
-/// of its delivery: a record never says what a person wrote. None once the
-/// trigger is gone.
-pub(crate) fn note(rows: &impl ScopedRead, id: StandingId) -> Result<Option<Note>, Refusal> {
-    let starts = match schedules::find(rows, id)? {
-        Some(schedule) => Some(schedule.starts),
-        None => webhooks::find(rows, id)?.map(|webhook| webhook.starts),
-    };
-    Ok(match starts {
-        Some(Starts::Thread(note)) => Some(note),
-        Some(Starts::Reagent(_)) | None => None,
-    })
+/// Has `id` say `note`: owes `record` to whoever says it, and keeps what is
+/// said and where for them as it is now, whatever becomes of `id` until they
+/// hear. A record never says what a person wrote.
+pub(crate) fn says(
+    rows: &AthanorTx<'_, '_>,
+    id: StandingId,
+    note: &Note,
+    record: OutboxRecord,
+) -> Result<(), Refusal> {
+    let (id, thread) = (id.to_string(), note.thread.to_string());
+    let kept = [
+        ("standing_id", Value::Text(&id)),
+        ("source_id", Value::Text(&record.source_id)),
+        ("thread_id", Value::Text(&thread)),
+        ("note", Value::Text(&note.note)),
+    ];
+    ScopedTx::run(rows, ADD_NOTE, kept)?;
+    rows.emit(record)?;
+    Ok(())
+}
+
+/// A note as it was kept.
+struct Noted(Note);
+
+impl Record for Noted {
+    fn read(row: &Row<'_>) -> Read<Self> {
+        Ok(Self(Note {
+            thread: ThreadId::parse(row.text("thread_id")?).map_err(|_| CORRUPT)?,
+            note: row.text("note")?.to_owned(),
+        }))
+    }
 }
 
 impl Opus {
+    /// What the schedule or the webhook `id` said as it fired, and where, as
+    /// it was set then: for whoever consumes `record`, a `SCHEDULE_FIRED` or a
+    /// `WEBHOOK_RECEIVED`, once and in the transaction that passes it. None
+    /// of one that was ended since.
+    pub fn take_note(
+        &self,
+        rows: &AthanorTx<'_, '_>,
+        id: StandingId,
+        record: &Delivered<'_>,
+    ) -> Result<Option<Note>, Refusal> {
+        let id = id.to_string();
+        let of = [
+            ("standing_id", Value::Text(&id)),
+            ("source_id", Value::Text(record.source_id())),
+        ];
+        let kept: Option<Noted> = ScopedRead::one(rows, NOTE, of)?;
+        ScopedTx::run(rows, DROP_NOTE, of)?;
+        Ok(kept.map(|Noted(note)| note))
+    }
+
     /// Gives `begun` out without having whoever claimed it wait for the
     /// worker service.
     pub(crate) fn hand_out(&self, begun: Begun) {

@@ -100,7 +100,7 @@ arca::statements! { AquaTables;
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
         standing_id, beside, read_scopes, ended, brain_session, brain_posts, brain_heard,
         brain_unheard, crew_revisions,
-        settled_call, settled_allowed, stopped_at, stopped_by, at
+        settled_call, settled_allowed, stopped_at, stopped_by, at, began_after
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
@@ -108,7 +108,7 @@ arca::statements! { AquaTables;
             brain_posts = :brain_posts, brain_heard = :brain_heard,
             brain_unheard = :brain_unheard, settled_call = :settled_call,
             settled_allowed = :settled_allowed, stopped_at = :stopped_at,
-            stopped_by = :stopped_by, at = :at"
+            stopped_by = :stopped_by, at = :at, began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
@@ -478,6 +478,10 @@ pub(crate) struct TurnRow {
     pub(crate) stopped_by: Option<StandingId>,
     /// When it began, or was last taken up.
     pub(crate) since: u64,
+    /// The place of the home's last record as it began, or went on from the
+    /// card it had ended at. What a record of a later place takes away, it
+    /// began by.
+    pub(crate) began_after: Seq,
 }
 
 impl Record for TurnRow {
@@ -505,6 +509,7 @@ impl Record for TurnRow {
             stopped_at: unless_null(row, "stopped_at", || number(row, "stopped_at"))?.map(Seq),
             stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
             since: number(row, "at")?,
+            began_after: Seq(number(row, "began_after")?),
         })
     }
 }

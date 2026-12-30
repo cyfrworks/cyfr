@@ -5,6 +5,7 @@
 //! Opus with nothing to run, and a thread with somebody else's Aqua in it.
 //! And whatever is outside, over connections in memory.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -29,9 +30,9 @@ use prima::op::{
 };
 use prima::task::{BoxFuture, Canceller, Computing, Tasks, Token, Work};
 use prima::{
-    AcceptedIngress, Actor, CardId, Catalog, Class, EntryRef, Generation, Ingress, OpDecl, OpName,
-    Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream, StreamDecl,
-    StreamName, ThreadRef, TurnId,
+    AcceptedIngress, Actor, CardId, Catalog, Class, EntryRef, Generation, Ingress, MessageId,
+    OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream,
+    StreamDecl, StreamName, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::ops::{
@@ -260,6 +261,12 @@ pub struct Thread {
     revoked: (Canceller, Token),
     /// How many calls said something, a repeat apart.
     pub sent: Mutex<Vec<String>>,
+    /// The thread of the day, which what is sent goes to, and what each call
+    /// that sent something was answered.
+    pub today: Mutex<&'static str>,
+    answered: Mutex<BTreeMap<String, Value>>,
+    /// Each thread that something was to stop in.
+    pub stopped: Mutex<Vec<String>>,
 }
 
 /// Said to whoever asks for what is sent again no more.
@@ -476,6 +483,8 @@ impl Handlers for Roster {
                     let first = move |call: Admitted<Send>| -> Answered<Value> {
                         Box::pin(async move {
                             let body = call.args().body.clone();
+                            let message = MessageId::mint(store.now().0, [1; 10]);
+                            let key = call.key().map(|key| key.key().to_owned());
                             let entered =
                                 store.write(Lane::Normal, move |tx| call.enter(tx).map(drop));
                             entered.await?;
@@ -484,24 +493,30 @@ impl Handlers for Roster {
                                 "at": 1, "author": { "person": "usr_1" }, "body": body,
                                 "id": MESSAGE,
                             } }));
-                            Ok(json!({ "sent": {
-                                "message": MESSAGE, "seq": seq, "thread": THREAD,
-                            } }))
+                            let today = *thread.today.lock().unwrap();
+                            let sent = json!({ "sent": {
+                                "message": message, "seq": seq, "thread": today,
+                            } });
+                            if let Some(key) = key {
+                                let mut answered = thread.answered.lock().unwrap();
+                                answered.insert(key, sent.clone());
+                            }
+                            Ok(sent)
                         })
                     };
-                    let again = |_: Repeat<Send>| -> Answered<Value> {
-                        Box::pin(async {
-                            Ok(json!({ "sent": {
-                                "message": MESSAGE, "seq": 1, "thread": THREAD,
-                            } }))
-                        })
+                    let thread = of.thread.clone();
+                    let again = move |call: Repeat<Send>| -> Answered<Value> {
+                        let answered = thread.answered.lock().unwrap()[call.key().key()].clone();
+                        Box::pin(async move { Ok(answered) })
                     };
                     gate.answer::<Send>(&caller, raw, first, again).await
                 }
                 "thread.stop" => {
                     let thread = of.thread.clone();
-                    let first = move |_: Admitted<Stop>| -> Answered<Value> {
+                    let first = move |call: Admitted<Stop>| -> Answered<Value> {
                         Box::pin(async move {
+                            let of = call.args().thread.to_string();
+                            thread.stopped.lock().unwrap().push(of);
                             let last = thread.said.borrow().last().cloned();
                             let works = last.is_some_and(|it| it["turn"]["state"] == "working");
                             Ok(if works {
@@ -741,6 +756,9 @@ impl House {
             gone: AtomicU64::new(0),
             revoked: Token::new(),
             sent: Mutex::default(),
+            today: Mutex::new(THREAD),
+            answered: Mutex::default(),
+            stopped: Mutex::default(),
         });
         let parted = Arc::new(Parted {
             sanctum: sanctum.clone(),
