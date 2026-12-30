@@ -76,6 +76,15 @@ pub mod entry {
         };
         type Args = EntryActivateArgs;
         type Answer = EntryActivateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryActivateAnswer::Activated { .. } => ::prima::op::CameTo::Done,
+                    EntryActivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -145,6 +154,17 @@ pub mod entry {
         };
         type Args = EntryDeactivateArgs;
         type Answer = EntryDeactivateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryDeactivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryDeactivateAnswer::Deactivated { .. } => {
+                        ::prima::op::CameTo::Done
+                    }
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -222,6 +242,15 @@ pub mod entry {
         };
         type Args = EntryForkArgs;
         type Answer = EntryForkAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryForkAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryForkAnswer::Forked { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -550,6 +579,18 @@ pub mod entry {
         };
         type Args = EntryPublishArgs;
         type Answer = EntryPublishAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryPublishAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryPublishAnswer::Published { .. } => ::prima::op::CameTo::Done,
+                    EntryPublishAnswer::Unpublished { .. } => {
+                        ::prima::op::CameTo::Nothing
+                    }
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -631,6 +672,15 @@ pub mod entry {
         };
         type Args = EntryPullArgs;
         type Answer = EntryPullAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryPullAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryPullAnswer::Pulled { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -700,6 +750,15 @@ pub mod entry {
         };
         type Args = EntryRemoveArgs;
         type Answer = EntryRemoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryRemoveAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryRemoveAnswer::Removed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -888,7 +947,7 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
             if let Some(value) = &self.files {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("files", value)?;
             }
             ::prima::op::check_document("manifest", &self.manifest, 65536)?;
             ::prima::op::check_text("version", &self.version, 5, 64)?;
@@ -931,9 +990,14 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }
@@ -1045,9 +1109,14 @@ pub mod entry {
     impl ::prima::op::Bounded for Source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),

@@ -76,6 +76,15 @@ pub mod memory {
         };
         type Args = MemoryForgetArgs;
         type Answer = MemoryForgetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    MemoryForgetAnswer::Absent { .. } => ::prima::op::CameTo::Nothing,
+                    MemoryForgetAnswer::Forgotten { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             args.thread.map(::prima::ThreadRef::Shared)
         }

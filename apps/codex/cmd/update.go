@@ -1751,7 +1751,7 @@ func (u *updater) fetchScaffold() error {
 		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
 	}
 	for _, name := range r.Managed() {
-		if info, err := os.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		if info, err := os.Lstat(filepath.FromSlash(name)); err == nil && !info.Mode().IsRegular() {
 			return fmt.Errorf("%s, a scaffold file cyfr update replaces, is not a regular file, so the snapshot cannot hold it; %s", name, u.unchanged(nothingWasChanged))
 		}
 	}

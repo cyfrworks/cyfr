@@ -149,7 +149,7 @@ func (n *Node) HandOver(ctx context.Context, id string, without bool, written fu
 // sends opens the home, as whoever asks for it does, for as long as it takes to
 // have a whole copy of it be in object storage.
 func (h *Home) sends(ctx context.Context) error {
-	visit, err := h.enter(ctx)
+	visit, err := h.enter(ctx, itself)
 	if err != nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -175,8 +175,9 @@ func (d *Declined) Unwrap() error { return d.Why }
 // Expect has a home that is another node's have a place here: its name, its
 // users, and room for so many bytes. It is moving until it opens here, or on
 // standby where this node is to stand by for it, and there is nothing of it but
-// what written writes down. It is a *Declined where this node does not take it.
-func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written func(store.Home) error) error {
+// what written writes down, which is told whether something is kept here under its id. It
+// is a *Declined where this node does not take it, also where that is not the home's.
+func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written func(home store.Home, kept bool) error) error {
 	ctx, done, err := n.works(ctx)
 	if err != nil {
 		return err
@@ -212,17 +213,22 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 			return fmt.Errorf("what is left of the last home at %s: %w", is.Host, err)
 		}
 	}
+	// Whatever comes to be kept from here on is by a word that is written down.
+	kept, err := n.Machine.Programs(ctx, store.Home{ID: is.ID}, false)
+	if err != nil {
+		return err
+	}
 	var failed error
 	home, err := n.begins(is.ID, is.Host, as, func(row store.Home) error {
-		failed = written(row)
+		failed = written(row, kept)
 		return failed
 	})
 	switch {
 	case err == nil:
-	case failed != nil && !errors.Is(failed, store.ErrTaken):
+	case failed != nil && !errors.Is(failed, store.ErrTaken) && !errors.As(failed, new(*store.Elses)):
 		return err // Which may be written the next time.
 	default:
-		return &Declined{err} // The name or the users are others'.
+		return &Declined{err} // The name, the users or what is kept are others'.
 	}
 	home.back()
 	return nil
@@ -251,7 +257,7 @@ func (n *Node) held(ctx context.Context, id string, in []store.State, do func(co
 func (n *Node) Prepare(ctx context.Context, id, transfer string, anew bool) (to Recipient, err error) {
 	err = n.moving(ctx, id, func(ctx context.Context, home *Home) error {
 		if anew {
-			if err := n.Machine.Unmake(ctx, home.here()); err != nil {
+			if err := n.Machine.Unmake(ctx, home.here(), false); err != nil {
 				return err
 			}
 			if err := n.Machine.Make(ctx, home.row); err != nil {
@@ -369,10 +375,25 @@ func (h *Home) arrives(in store.State, takeover string) (now *life, wait time.Du
 	return h.life, 0, nil
 }
 
-// Withdraw takes a home away that is moving, or that this node stands by for, with all there is of it here, and
-// leaves what the object storage has of it, whosever that is. Nothing is left to
-// do where there is no such home any more.
+// Withdraw takes a home away that does not come to this node after all, or that it is
+// not to stand by for any more, with all that was made of it here. What the object
+// storage has of the home stays, and so does what its programs keep on this machine:
+// the home was placed here by the node that has it, and its people's disks are there for
+// that one. Nothing is left to do where there is no such home any more.
 func (n *Node) Withdraw(ctx context.Context, id string) error {
+	return n.goes(ctx, id, false, store.Moving, store.Standby)
+}
+
+// Depart takes a home away that is another node's by now, with all there is of it here
+// and what its programs kept on this machine. What the object storage has of it is that
+// one's, and stays. It is as Withdraw where there is no such home any more.
+func (n *Node) Depart(ctx context.Context, id string) error {
+	return n.goes(ctx, id, true, store.Moving)
+}
+
+// goes takes away what is here of a home that is in one of the states, or that was as
+// this was begun before.
+func (n *Node) goes(ctx context.Context, id string, disks bool, from ...store.State) error {
 	home, err := n.home(id)
 	if errors.Is(err, ErrNoID) {
 		return nil
@@ -380,12 +401,12 @@ func (n *Node) Withdraw(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return home.put(ctx, []store.State{store.Moving, store.Standby, store.Removed}, func(ctx context.Context) error {
+	return home.put(ctx, append(from, store.Removed), func(ctx context.Context) error {
 		if home.listed().State != store.Removed {
 			if err := home.move(Arrived, home.written); err != nil {
 				return err
 			}
 		}
-		return n.takesAway(ctx, home, home.here())
+		return n.takesAway(ctx, home, home.here(), disks)
 	})
 }

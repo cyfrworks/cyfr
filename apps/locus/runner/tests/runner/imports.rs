@@ -453,7 +453,7 @@ fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked(
 fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
     let deep = format!(
         r#"{{"v":5,"ok":{}}}"#,
-        support::nested(cyfr_runner::wire::MAX_DEPTH)
+        support::nested(prima::json::MAX_DEPTH)
     );
     let mut service = Service::start();
     let job = probe("in-turn", json!({"ops": [{"list": "notes/"}]}));

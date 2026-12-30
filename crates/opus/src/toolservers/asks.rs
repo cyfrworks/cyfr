@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use arca::{AthanorGrant, Head, Lane, ScopedRead, Tx, WriteTx};
 use prima::digest::Digest;
+use prima::json::Value;
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
 use sanctum::Execution;
@@ -22,7 +23,7 @@ use super::reach::Whose;
 use super::rows::{self, Server};
 use super::{ToolServers, unanswered};
 use crate::Opus;
-use crate::core::tools::{self, Declared};
+use crate::core::tools::{self, Declared, Taking};
 use crate::mcp::client::{Client, schema_of};
 use crate::ops::toolserver::{At, ServerState};
 use crate::runs::undecided;
@@ -155,14 +156,15 @@ impl ToolServers<'_> {
         };
         self.opus.links.forgets(server.ask);
         let (greeted, has_tools) = client.greets(until).await.map_err(unanswered)?;
-        let listed = if has_tools {
-            client.tools(&greeted, until).await.map_err(unanswered)?
-        } else {
-            Vec::new()
-        };
+        let place = server.place();
+        let mut taking = Taking::of(server.patterns.as_deref(), &place);
+        if has_tools {
+            let mut takes = |tool: &Value| taking.takes(tool, schema_of(tool));
+            let listed = client.tools(&greeted, until, &mut takes);
+            listed.await.map_err(unanswered)?;
+        }
         self.opus.links.greets(server, greeted);
-        let listed = listed.iter().map(|tool| (tool, schema_of(tool)));
-        let tools = tools::taken(listed, server.patterns.as_deref(), &server.place())?;
+        let tools = taking.kept();
         let digest = tools::digest_of(&tools);
         Ok((tools, digest))
     }

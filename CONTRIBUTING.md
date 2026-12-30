@@ -116,7 +116,7 @@ Do not run the whole suite on your machine: GitHub does. Logs and scratch files 
 
 ### The checks on GitHub
 
-Two checks are required. Both must be green on the commit that is merged:
+Two checks are required. Both must be green on the commit that is merged, even if `main` has moved since:
 
 | Required check | Workflow | What it covers |
 |---|---|---|
@@ -205,17 +205,23 @@ WantedBy=timers.target
 
 ## Releasing
 
-A maintainer releases, with the version and a written note:
+A version is the root `Cargo.toml`'s. It changes by a pull request, as anything else does:
+
+```bash
+scripts/release/bump.sh <version>          # writes it there and in each lockfile that records it
+```
+
+A maintainer then checks out the commit of `main` that is to be released, and tags it with the version and a written note:
 
 ```bash
 scripts/release.sh <version> --notes <file> --push
 ```
 
-- It runs only on `origin`'s `main` head, and only when that commit's own run on GitHub is green.
+- It checks and tags, and changes nothing else. The commit has to be on `main` and declare that version, and everything GitHub ran for it has to be green, `full.yml` first of all. `main` may have moved on since.
 - The note says what the release changes for a CYFR that runs, and what a person does before they update. It goes into the tag's message and is published as the release's notes. It may have 64 KiB.
-- `--push` pushes `main` and the tag together. The tag starts `release.yml`, which refuses a commit that is not on `main`, or whose push there started a run of `full.yml` that is not green. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red. The images' tags come last, once `release.json` is signed and published. A job of it that failed can be run again for 30 days.
+- `--push` pushes the tag, which only an administrator of the repository may. The tag starts `release.yml`, which refuses a commit that is not on `main`, or whose push there started a run of `full.yml` that is not green. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red. The images' tags come last, once `release.json` is signed and published. A job of it that failed can be run again for 30 days, with `gh run rerun --failed`; what is left to do once the release is published is in jobs of its own, so nothing is published twice.
 - `gh workflow run release.yml` makes a candidate of `main`: the same images and the same checks, and nothing of what publishes. Its summary names each image by its digest.
 - The workflow signs `checksums.txt` and `release.json`, which names each image by its digest, at that tag. `cyfr` and `scripts/install.sh` accept no other signature. The workflow's file name is part of what they check, so it does not change.
-- A version is the root `Cargo.toml`'s. A pre-release leaves the images' `:latest` tag where it was, and no release moves it back from a later one.
+- A pre-release leaves the images' `:latest` tag where it was, and no release moves it back from a later one.
 
 Before a release that changes what a person meets, somebody who does not know the change uses the product as a stranger would, and what they find is mended first.

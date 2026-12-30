@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::hooks::{Authorization, Wal};
@@ -105,6 +106,31 @@ impl Drop for Shutting<'_> {
 }
 
 impl Db {
+    /// Copies one SQLite snapshot, including the committed journal, into an
+    /// empty private file without folding or changing the source.
+    pub(crate) fn backup(
+        &self,
+        path: &Path,
+        mut holds: impl FnMut() -> bool,
+    ) -> rusqlite::Result<()> {
+        let flags = OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_READ_WRITE;
+        let mut to = Connection::open_with_flags(path, flags)?;
+        self.under(Mode::Own, None, |from| {
+            let copy = Backup::new(from, &mut to)?;
+            while holds() {
+                match copy.step(STEPS)? {
+                    StepResult::Done => return Ok(()),
+                    StepResult::More => {}
+                    _ => break,
+                }
+            }
+            Err(rusqlite::Error::SqliteFailure(
+                ffi::Error::new(ffi::SQLITE_INTERRUPT),
+                None,
+            ))
+        })
+    }
+
     pub(crate) fn open(site: Site<'_>, names: Arc<Names>) -> rusqlite::Result<Self> {
         let flags = OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let mut conn = match site {
