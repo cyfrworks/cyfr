@@ -126,7 +126,7 @@ type Service struct {
 
 type serviceMsg struct {
 	start    *start
-	gives    *start
+	gives    *givenUp
 	kill     *killAsk
 	attempts *attemptsAsk
 	ends     *endAsk
@@ -197,8 +197,8 @@ type start struct {
 	// closes once it is answered.
 	given chan bool
 	done  chan struct{}
-	// gave is that it gave its place up before it had a runner.
-	gave bool
+	// gave is why it gave its place up before it had a runner, nil for one that did not.
+	gave *workerapi.Refusal
 }
 
 func (s *start) answer(a startAnswer) {
@@ -543,11 +543,7 @@ func (st *serviceState) taken(s *start, e PoolEvent) {
 		if e.Runner != nil {
 			st.s.pool.Taint(e.Runner.ID(), 0, execution)
 		}
-		answer := startAnswer{outcome: startUnavailable}
-		if s.gave {
-			answer.refusal = &noRoom
-		}
-		st.answer(s, answer)
+		st.answer(s, startAnswer{outcome: startUnavailable, refusal: s.gave})
 	case e.Err == nil:
 		st.assigning[e.Runner] = &assigning{start: s}
 		s.given <- true
@@ -574,7 +570,7 @@ func (s *Service) houses(it *start, room *request) {
 	defer func() { room.gone(); place.gone() }()
 	settles := time.NewTimer(startSettles)
 	defer settles.Stop()
-	gives := func() { s.box.Put(serviceMsg{gives: it}) }
+	gives := func(why *workerapi.Refusal) { s.box.Put(serviceMsg{gives: &givenUp{start: it, why: why}}) }
 	for {
 		select {
 		case <-it.done:
@@ -589,20 +585,27 @@ func (s *Service) houses(it *start, room *request) {
 			}
 		case <-settles.C:
 			holds := int64(len(it.work.Assignment.Token)+len(it.work.Input)) + startHolds
-			if place = s.shared.starts.take(it.work.Opening.Home, holds, gives); place == nil {
-				gives()
+			if place = s.shared.starts.take(it.work.Opening.Home, holds, func() { gives(&gaveWay) }); place == nil {
+				gives(&noRoom)
 			}
 			room.gone()
 		}
 	}
 }
 
+// givenUp is a start that gives its place up, and why.
+type givenUp struct {
+	start *start
+	why   *workerapi.Refusal
+}
+
 // onGives has a start that waits for a runner still give its place up: it is answered
 // unavailable, and nothing of it ran.
-func (st *serviceState) onGives(s *start) {
+func (st *serviceState) onGives(g *givenUp) {
+	s := g.start
 	if what := s.what(); st.starting[what] == s && st.assignedRunner(s) == nil {
 		st.s.pool.Withdraw(what.id)
-		st.killed[what], s.gave = true, true
+		st.killed[what], s.gave = true, g.why
 	}
 }
 

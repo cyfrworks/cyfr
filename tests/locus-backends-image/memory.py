@@ -42,8 +42,8 @@ And the service's own memory has a bound, in a service started afresh:
   is read as it comes. The group's peak stays within its idle peak and the
   allowance `allowance()` computes from the figures the Go role has, as
   harness.py reads them: what
-  its counts let it hold and the one keeper frame each session's spawn is
-  read by at a time, which Go's collector may let grow to GO_HEAP_GROWTH
+  its counts let it hold and the two keeper frames it has of each session's
+  spawn at a time, which Go's collector may let grow to GO_HEAP_GROWTH
   times before it collects, that much again of freed heap not yet given
   back, the kernel's queue of each spawn's relay and BACKENDS_SLACK,
   measured; the suite prints the peak beside the allowance whether it
@@ -137,8 +137,8 @@ def held(spawns):
     The unread count, no more than each session's own bound together; the
     answering count; the count of what its requests say, no more than
     those who ask at once here say together, none of it more than a control
-    message; and the one keeper frame each session's spawn is read by at a
-    time, its next handed only once the session took it.
+    message; and two keeper frames of each session's spawn, the one that
+    comes and the one its session has not done with.
     """
     return (min(UNREAD_BOUND, spawns * SESSION_UNREAD) + ANSWERING_BOUND
             + min(BODIES_BOUND, ASKING * BOUNDS["max_control_bytes"]) + spawns * SHARED["keeper_read_bytes"])
@@ -427,7 +427,7 @@ def bounds_the_service(stack):
           f"{after_flood['current'] // MIB} MiB, its peak {after_flood['peak'] // MIB} MiB "
           f"({(after_flood['peak'] - idle['peak']) // MIB} MiB past idle, {after_flood['peak'] - idle['peak']} bytes, "
           f"of the {allowed} allowed: {GO_HEAP_GROWTH + 1} x {held(len(floods) + 1)} held (the unread and answering "
-          f"counts, what it is asked and {len(floods) + 1} keeper frames) + {len(floods) + 1} x {SHARED['relay_queue_bytes']} relay "
+          f"counts, what it is asked and two keeper frames of each of {len(floods) + 1}) + {len(floods) + 1} x {SHARED['relay_queue_bytes']} relay "
           f"queues + {BACKENDS_SLACK} measured); keeper events {after_flood['events']}, "
           f"container events {container}; {answering.asked} health asks, {rounds + 1} rounds read as they came")
 

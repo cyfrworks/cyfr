@@ -262,7 +262,7 @@ func TestFourHomesWhoseStartsWaitBlockNoFifth(t *testing.T) {
 		}()
 		return answered
 	}
-	told := noRoomAnswer(t)
+	told := strings.Replace(noRoomAnswer(t), noRoom.Message, gaveWay.Message, 1)
 	var all []chan [2]string
 	var homes []*guest
 	for range 4 {

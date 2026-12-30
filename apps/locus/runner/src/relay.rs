@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use prima::b64;
 use prima::json::{Hex, MAX_SAFE_INTEGER, text_len, write_text};
@@ -1228,6 +1229,24 @@ pub struct Relay {
     places: Arc<tokio::sync::Semaphore>,
     guest_places: Arc<tokio::sync::Semaphore>,
     connections: Arc<tokio::sync::Semaphore>,
+    /// How many wait for places among those.
+    unconnected: Arc<AtomicUsize>,
+}
+
+/// One that waits for its connection's places, until it is dropped.
+struct Unconnected(Arc<AtomicUsize>);
+
+impl Unconnected {
+    fn new(all: &Arc<AtomicUsize>) -> Self {
+        all.fetch_add(1, Ordering::AcqRel);
+        Self(all.clone())
+    }
+}
+
+impl Drop for Unconnected {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// The places of one fetch's connection (`Relay::connection`), given back as
@@ -1542,6 +1561,7 @@ impl Relay {
             places,
             guest_places: Arc::new(tokio::sync::Semaphore::new(MAX_GUEST_CALLS)),
             connections: Arc::new(tokio::sync::Semaphore::new(CONNECTION_PLACES)),
+            unconnected: Arc::default(),
         }
     }
 
@@ -1554,11 +1574,20 @@ impl Relay {
         } else {
             PLAIN_PLACES
         };
+        let waits = Unconnected::new(&self.unconnected);
         let all = self.connections.clone();
         let taken = all.acquire_many_owned(places as u32).await;
+        drop(waits);
         Connection {
             _places: taken.expect("the relay's places are never closed"),
         }
+    }
+
+    /// Whether a fetch of the subtree's waits for its connection's places now.
+    /// A run that keeps answers open leaves fewer for those it calls, and
+    /// where none are left what they ask waits until its run's budget ends.
+    pub fn lacks_connections(&self) -> bool {
+        self.unconnected.load(Ordering::Acquire) > 0
     }
 
     /// Carry `attempt` alone, for the subtree it roots; refused while the

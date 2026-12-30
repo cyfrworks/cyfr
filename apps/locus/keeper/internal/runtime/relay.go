@@ -834,7 +834,11 @@ func (s *relayState) hands(p *poster, home string, reply *stream.Reply) bool {
 			// More than every call may keep has room of what its home's runs ask, and gives
 			// way as that does, whether or not the runner takes what it was handed: the
 			// call then has no answer.
-			room, ok := s.p.Shared.asks.take(p.ctx, home, admitsHold, func(*request) { reads.over(); p.cancel() })
+			room, ok := s.p.Shared.asks.take(p.ctx, home, admitsHold, func(*request) {
+				if !reads.gives() {
+					p.cancel()
+				}
+			})
 			if !ok {
 				return false
 			}
@@ -896,6 +900,18 @@ func (r *reading) over() {
 	defer r.mu.Unlock()
 	r.text, r.found = nil, true
 	r.room.gone()
+}
+
+// gives gives its room back to what waits for it, and answers whether all of it had come:
+// then it is there to be read still, and the call goes on. Else it never will be.
+func (r *reading) gives() (whole bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if whole = r.found; !whole {
+		r.text, r.found = nil, true
+	}
+	r.room.gone()
+	return whole
 }
 
 // maxAdmits is more than what admits a child spans, sealed, for all that a manifest

@@ -694,3 +694,24 @@ func TestARoleOfNoNameItServesIsRefusedItsUsage(t *testing.T) {
 		}
 	}
 }
+
+// Whatever a stranger words itself in what it is not taken for, it is told once an hour,
+// and a home that is refused meanwhile is told of still.
+func TestAStrangersWordsLeaveRoomForARefusal(t *testing.T) {
+	var out bytes.Buffer
+	lines := &errorLines{log: NewLog(&out, "warning", "text"), untaken: map[string]time.Time{}}
+	says := func(why string) { _, _ = fmt.Fprintf(lines, "http: TLS handshake error from 172.18.0.9:4711: %s\n", why) }
+	for i := range 300 {
+		says(fmt.Sprintf("tls: client requested unsupported application protocols ([%q])", fmt.Sprint("p: ", i)))
+		says(fmt.Sprintf("tls: client offered only unsupported versions: [%x]", i))
+		says(fmt.Sprintf("tls: oversized record received with length %d", 20_000+i))
+		says(fmt.Sprintf("tls: received record with version %x when expecting version %x", i, 0x303))
+		says(fmt.Sprintf("remote error: tls: alert(%d)", i))
+	}
+	says("remote error: tls: bad certificate")
+	says("remote error: tls: expired certificate")
+	if told := strings.Count(out.String(), "a connection was not taken"); told != 7 ||
+		!strings.Contains(out.String(), "bad certificate") || !strings.Contains(out.String(), "expired certificate") {
+		t.Fatalf("%d were told:\n%s", told, out.String())
+	}
+}

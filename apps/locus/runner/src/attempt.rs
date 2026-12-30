@@ -679,7 +679,11 @@ async fn attempt(
             outcome
         }
         () = tokio::time::sleep(Duration::from_millis(budget_ms)) => {
-            Run_::Stopped(words::timeout(budget_ms))
+            Run_::Stopped(if runner.relay.lacks_connections() {
+                words::timeout_unconnected(budget_ms)
+            } else {
+                words::timeout(budget_ms)
+            })
         }
         () = renewing => Run_::Stopped(words::LEASE_LOST.to_owned()),
         () = stop.stopped() => Run_::Stopped(words::CANCELLED.to_owned()),

@@ -1541,6 +1541,43 @@ fn a_fetch_waits_for_its_connections_places_before_its_pin_is_asked_for() {
 }
 
 #[test]
+fn a_run_past_its_budget_says_that_a_request_waited_for_a_connection() {
+    // Two children keep three answers over https open each, which is all the
+    // runner has places for, and one of them asks for one more.
+    let get = |at: usize| {
+        json!({"fetch": {"method": "get", "url": format!("https://n{at}.example.test/"),
+            "headers": [], "body": "", "fill": 0, "end": true}})
+    };
+    let asks = [(0..3), (3..7)].map(|all| json!({"ops": all.map(get).collect::<Vec<_>>()}));
+    let ops: Vec<Value> = asks.iter().map(|ops| run("together", ops)).collect();
+    let mut job = probe("together", json!({"ops": ops}));
+    job.timeout_ms = 3_000;
+    let children = asks.map(|ops| child(&job, "together", ops)).to_vec();
+    let mut admitted = admitting(children);
+    let mut service = Service::start();
+    service.assign_fetching(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => {
+                let url = call.args["url"].as_str().expect("a url");
+                pin("pin_1", "https", &url["https://".len()..url.len() - 1])
+            }
+            _ => admitted(call, job),
+        }),
+        // Its head, and its end never.
+        Box::new(|_fetch, _job| vec![Upstream::Head(200, vec![], b"some".to_vec())]),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["execution_id"], json!(job.execution_id), "{last}");
+    assert_eq!(service.calls_of("egress_pin").len(), 6);
+    let fail = calls(&service, "fail", &job);
+    assert_eq!(
+        fail[0].args["outcome"]["error"],
+        json!(words::timeout_unconnected(3_000))
+    );
+}
+
+#[test]
 fn a_cancelled_child_with_a_fetch_outstanding_closes_abandoned_and_its_sibling_completes() {
     let mut service = Service::start();
     let fetching = json!({"ops": [{"fetch": {"method": "get",

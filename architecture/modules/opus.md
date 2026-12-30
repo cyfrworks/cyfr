@@ -305,7 +305,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 ### 4.11 Locus wires
 
-`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. The home dials its Locus's runtime and keeps one authenticated stream to it; nothing of Locus ever connects to a home ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). It asks the other two roles over HTTP, one connection for each question. A Locus may be other homes' too, so whatever is asked is asked as this home:
+`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. The home dials its Locus's runtime and keeps one authenticated stream to it; nothing of Locus ever connects to a home ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). It asks the other two roles over HTTPS, one connection for each question. A Locus may be other homes' too, so whatever is asked is asked as this home:
 
 | Role | Connection | Vectors |
 |---|---|---|
@@ -315,7 +315,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
 
-**One secret, one key for each role.** Everything is signed under a key made from the home's one secret for the role that is asked (`prima::locus::worker::Root`, `locus_homes.json`). The header of each request over HTTP names the home first, and a body names an athanor as the home knows it: the role puts the home before it. A Locus that does not know the home, or cannot say, is an unavailable one, and is asked again.
+**One secret, one key for each role.** Everything is signed under a key made from the home's one secret for the role that is asked (`prima::locus::worker::Root`, `locus_homes.json`). The header of each request over HTTPS names the home first, and a body names an athanor as the home knows it: the role puts the home before it. A Locus that does not know the home, or cannot say, is an unavailable one, and is asked again.
 
 **Whom it asks.** Neither of the other two roles holds a key of its Locus's. Each shows a certificate that the Locus made for that role, and the home takes a connection to it by nothing else ([SECURITY.md](../SECURITY.md) §11). Each question has a connection of its own and none is kept: on one machine a handshake takes some 0.8 ms of both ends' processors together (a question of 300 bytes: 0.17 ms in the clear, 0.95 ms with it, 0.055 ms on a connection that is kept), and between two it adds one round trip. Who answers and does not prove to be the role puts the home's place there in doubt (§4.16).
 
