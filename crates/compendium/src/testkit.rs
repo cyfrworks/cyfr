@@ -250,7 +250,7 @@ pub async fn chooses(compendium: &Arc<Compendium>, athanor: AthanorId, registrie
             registries,
             ..before
         };
-        registry::keeps(&rows, &next, at)
+        registry::keeps(&rows, &next, at).map(drop)
     });
     used.await.expect("the settings are written");
 }

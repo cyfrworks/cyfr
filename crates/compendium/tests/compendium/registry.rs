@@ -13,9 +13,10 @@ use compendium::ops::registry::{Kind, Namespace, Published, Registry, Standing};
 use compendium::ops::{
     EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryPublish,
     EntryPublishAnswer, EntryPublishArgs, EntryPull, EntryPullAnswer, EntryPullArgs, RegistryAdd,
-    RegistryAddAnswer, RegistryAddArgs, RegistryDefaults, RegistryDefaultsArgs, RegistryHandlers,
-    RegistryOffer, RegistryOfferAnswer, RegistryOfferArgs, RegistrySearch, RegistrySearchAnswer,
-    RegistrySearchArgs, RegistrySet, RegistrySetAnswer, RegistrySetArgs,
+    RegistryAddAnswer, RegistryAddArgs, RegistryDefaults, RegistryDefaultsAnswer,
+    RegistryDefaultsArgs, RegistryHandlers, RegistryInspect, RegistryInspectAnswer,
+    RegistryInspectArgs, RegistryOffer, RegistryOfferAnswer, RegistryOfferArgs, RegistrySearch,
+    RegistrySearchAnswer, RegistrySearchArgs, RegistrySet, RegistrySetAnswer, RegistrySetArgs,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::Method;
@@ -119,29 +120,49 @@ pub fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
     }
 }
 
-async fn settle(home: &Home, namespaces: Vec<Namespace>) -> RegistrySetAnswer {
+async fn settle(home: &Home, namespaces: Vec<Namespace>) -> Standing {
     uses(home, Some(credential()), namespaces).await
 }
 
 /// Its person uses the one registry, with `credential` or as anybody does.
-async fn uses(
-    home: &Home,
-    credential: Option<EntryId>,
-    namespaces: Vec<Namespace>,
-) -> RegistrySetAnswer {
+async fn uses(home: &Home, credential: Option<EntryId>, namespaces: Vec<Namespace>) -> Standing {
     let used = vec![Registry {
         address: AT.to_owned(),
         credential,
     }];
-    compendium::testkit::chooses(&home.compendium, athanor_of(me()), used).await;
-    let args = RegistrySetArgs {
-        namespaces: Some(namespaces),
-        registries: None,
-    };
-    let call = home.admit::<RegistrySet>(args).await;
-    RegistryHandlers::set(&*home.compendium, call)
+    compendium::testkit::chooses(&home.compendium, athanor_of(me()), used.clone()).await;
+    sets(home, stands(home).await.revision, used, namespaces)
         .await
         .unwrap()
+}
+
+/// What its person chose, and what holds where they chose nothing.
+async fn stands(home: &Home) -> Standing {
+    let call = home.admit::<RegistryInspect>(RegistryInspectArgs {}).await;
+    let RegistryInspectAnswer::Registries(stands) =
+        RegistryHandlers::inspect(&*home.compendium, call)
+            .await
+            .unwrap();
+    stands
+}
+
+/// Has them be this whole, for somebody who saw them at `seen`.
+async fn sets(
+    home: &Home,
+    seen: u64,
+    registries: Vec<Registry>,
+    namespaces: Vec<Namespace>,
+) -> Result<Standing, Refusal> {
+    let args = RegistrySetArgs {
+        namespaces,
+        registries,
+        seen,
+    };
+    let call = home.admit::<RegistrySet>(args).await;
+    match RegistryHandlers::set(&*home.compendium, call).await? {
+        RegistrySetAnswer::Registries(stands) => Ok(stands),
+        RegistrySetAnswer::Changed(_) => panic!("it was as they saw it"),
+    }
 }
 
 fn signed_by(seed: u8) -> Vec<Namespace> {
@@ -558,10 +579,12 @@ async fn a_manifest_is_read_as_far_as_one_may_span() {
     ] {
         let manifest = vec![b' '; spans];
         let named = Digest::of(&manifest);
+        // As a socket brings them.
+        let pieces: Vec<_> = manifest.chunks(16 * 1024).map(<[u8]>::to_vec).collect();
         for with in [None, Some(credential())] {
             let custody = FakeCustody::default()
                 .answers(Ok(head(200, &[("docker-content-digest", &named)])))
-                .answers_with(Ok(head(200, &[])), vec![manifest.clone()]);
+                .answers_with(Ok(head(200, &[])), pieces.clone());
             let home = Home::with(FakeBuilds::default(), &custody);
             uses(&home, with, Vec::new()).await;
             let tag = ("docker-content-digest".to_owned(), named.to_string());
@@ -573,6 +596,62 @@ async fn a_manifest_is_read_as_far_as_one_may_span() {
             assert_eq!(refused.reason.as_str(), reason, "{spans} {with:?}");
         }
     }
+}
+
+/// What is said of a registry that gave no whole answer is the same by either
+/// way it is asked, before its answer begins and once it has.
+#[tokio::test]
+async fn an_answer_that_does_not_come_whole_is_said_to_be_the_registrys() {
+    use sanctum::outward::ELSEWHERE;
+    let named = Digest::of(b"a manifest");
+    let tag = ("docker-content-digest".to_owned(), named.to_string());
+    // Its manifest begins, and breaks off or goes silent for too long.
+    let home = Home::new();
+    uses(&home, None, Vec::new()).await;
+    let gets = async |home: &Home| {
+        let refused = pull(home, "r:alice.weather:1.0.0").await;
+        refused.map(drop).unwrap_err().reason.as_str().to_owned()
+    };
+    home.outside.answers(200, vec![tag], Vec::new());
+    home.outside.breaks_off(200, vec![b"{".to_vec()]);
+    assert_eq!(gets(&home).await, "registry_unavailable");
+    // The home sends nothing there, which its operator can mend.
+    home.outside.refuses(ELSEWHERE);
+    assert_eq!(gets(&home).await, "registry_address_refused");
+
+    let of = |class, reason| Refusal::new(class, prima::Reason::new(reason), "So it is.");
+    for (why, reason) in [
+        (
+            of(Class::Uncertain, "send_uncertain"),
+            "registry_unavailable",
+        ),
+        (of(Class::Timeout, "send_timeout"), "registry_unavailable"),
+        (
+            of(Class::Forbidden, "address_refused"),
+            "registry_address_refused",
+        ),
+        (
+            of(Class::InvalidArgument, "too_large"),
+            "registry_answer_unknown",
+        ),
+        // The home's own teller is down: no registry is blamed for it.
+        (
+            of(Class::Unavailable, "credentials_unavailable"),
+            "credentials_unavailable",
+        ),
+    ] {
+        let custody = FakeCustody::default().answers(Err(why));
+        let home = Home::with(FakeBuilds::default(), &custody);
+        settle(&home, Vec::new()).await;
+        assert_eq!(gets(&home).await, reason);
+    }
+    // By the teller too, a manifest that goes on for longer than is passed on.
+    let custody = FakeCustody::default()
+        .answers(Ok(head(200, &[("docker-content-digest", &named)])))
+        .answers_with(Ok(head(200, &[])), vec![vec![b' '; 16 * 1024]; 40]);
+    let home = Home::with(FakeBuilds::default(), &custody);
+    settle(&home, Vec::new()).await;
+    assert_eq!(gets(&home).await, "registry_answer_unknown");
 }
 
 /// What one person has on its way is counted for them, and one more waits.
@@ -617,13 +696,11 @@ async fn one_person_gets_so_many_entries_at_once() {
 async fn an_address_that_was_not_there_is_added_and_comes_in_no_other_way() {
     let home = Home::new();
     let sets = async |registries: Option<Vec<Registry>>, namespaces: Option<Vec<Namespace>>| {
-        let args = RegistrySetArgs {
-            namespaces,
-            registries,
-        };
-        let call = home.admit::<RegistrySet>(args).await;
-        let set = RegistryHandlers::set(&*home.compendium, call).await;
-        set.map(|RegistrySetAnswer::Registries(stands)| stands.registries)
+        let there = stands(&home).await;
+        let registries = registries.unwrap_or(there.registries);
+        let namespaces = namespaces.unwrap_or(there.namespaces);
+        let set = sets(&home, there.revision, registries, namespaces).await;
+        set.map(|stands| stands.registries)
     };
     let adds = async |address: &str| {
         let args = RegistryAddArgs {
@@ -664,8 +741,13 @@ async fn an_address_that_was_not_there_is_added_and_comes_in_no_other_way() {
     let turned = vec![one("https://more.example"), one(new)];
     assert!(sets(Some(turned.clone()), None).await.unwrap() == turned);
     sets(None, Some(vec![placed(new)])).await.unwrap();
-    // Taken away, and out of every namespace, it is to be added again.
-    sets(Some(Vec::new()), Some(Vec::new())).await.unwrap();
+    // It is not taken away under a namespace that comes from it: that one is
+    // placed elsewhere in the same step, or let go of.
+    let in_use = sets(Some(Vec::new()), None).await.map(drop).unwrap_err();
+    assert_eq!(in_use.reason.as_str(), "registry_in_use");
+    let elsewhere = vec![placed("https://registry.cyfr.run")];
+    sets(Some(Vec::new()), Some(elsewhere)).await.unwrap();
+    // Taken away, it is to be added again.
     not_chosen(sets(Some(vec![one(new)]), None).await);
     for number in 0..16 {
         adds(&format!("https://{number}.example")).await.unwrap();
@@ -741,6 +823,115 @@ async fn what_there_is_to_get_is_listed_a_page_at_a_time() {
         (custody.asked().len(), home.outside.sent().len()),
         (1, sent)
     );
+}
+
+/// Two pages read the same, and each changes a thing of its own. The second
+/// is told that it was changed, and brings back nothing the first took away.
+#[tokio::test]
+async fn what_another_page_changed_meanwhile_is_not_undone() {
+    let home = Home::new();
+    let [one, other] = [AT, "https://other.example"].map(|address| Registry {
+        address: address.to_owned(),
+        credential: Some(credential()),
+    });
+    let both = vec![one.clone(), other.clone()];
+    compendium::testkit::chooses(&home.compendium, athanor_of(me()), both).await;
+    let seen = stands(&home).await.revision;
+    let bare = |of: &Registry| Registry {
+        credential: None,
+        ..of.clone()
+    };
+    let sets = async |registries: Vec<Registry>| {
+        let args = RegistrySetArgs {
+            namespaces: Vec::new(),
+            registries,
+            seen,
+        };
+        let call = home.admit::<RegistrySet>(args).await;
+        let set = RegistryHandlers::set(&*home.compendium, call).await;
+        set.unwrap()
+    };
+    let first = sets(vec![one.clone(), bare(&other)]).await;
+    let RegistrySetAnswer::Registries(first) = first else {
+        panic!("it was as it was seen")
+    };
+    assert_eq!(first.revision, seen + 1);
+    let second = sets(vec![bare(&one), other.clone()]).await;
+    let RegistrySetAnswer::Changed(changed) = second else {
+        panic!("it was changed since")
+    };
+    assert_eq!(changed.revision, first.revision);
+    let now = stands(&home).await;
+    assert!(now.registries == [one, bare(&other)] && now.revision == first.revision);
+
+    // So it is of what holds for everyone.
+    let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
+    let keeps = async |seen: u64, registries: Vec<String>| {
+        let args = RegistryDefaultsArgs {
+            namespaces: Vec::new(),
+            registries,
+            seen,
+        };
+        let call = home
+            .admit_as::<RegistryDefaults>(&administrator, args)
+            .await;
+        let set = RegistryHandlers::defaults(&*home.compendium, call).await;
+        set.unwrap()
+    };
+    let RegistryDefaultsAnswer::Defaults(none) = keeps(0, Vec::new()).await else {
+        panic!("nobody said anything yet")
+    };
+    let again = keeps(0, now.defaults.registries).await;
+    let RegistryDefaultsAnswer::Changed(changed) = again else {
+        panic!("it was changed since")
+    };
+    assert_eq!(changed.revision, none.revision);
+    assert!(stands(&home).await.defaults.registries.is_empty());
+}
+
+/// A registry of the home's that is taken away is asked nothing more, also
+/// where a person had a namespace come from there: that one says so, and the
+/// rest can be changed all the same.
+#[tokio::test]
+async fn a_registry_that_was_taken_away_is_asked_nothing() {
+    let home = Home::new();
+    let placed = vec![Namespace {
+        namespace: "alice".to_owned(),
+        registry: "https://registry.cyfr.run".to_owned(),
+        signer: None,
+    }];
+    sets(&home, 0, Vec::new(), placed.clone()).await.unwrap();
+    let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
+    let args = RegistryDefaultsArgs {
+        namespaces: Vec::new(),
+        registries: Vec::new(),
+        seen: 0,
+    };
+    let call = home
+        .admit_as::<RegistryDefaults>(&administrator, args)
+        .await;
+    let set = RegistryHandlers::defaults(&*home.compendium, call).await;
+    set.map(drop).unwrap();
+    let refused = pull(&home, "r:alice.weather:1.0.0").await.map(drop);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "registry_not_chosen");
+    assert!(home.outside.sent().is_empty());
+
+    let used = Registry {
+        address: AT.to_owned(),
+        credential: None,
+    };
+    let args = RegistryAddArgs {
+        address: AT.to_owned(),
+        credential: None,
+    };
+    let call = home.admit::<RegistryAdd>(args).await;
+    let added = RegistryHandlers::add(&*home.compendium, call).await;
+    let RegistryAddAnswer::Registries(added) = added.unwrap();
+    assert!(added.registries == [used.clone()] && added.namespaces == placed);
+    sets(&home, added.revision, vec![used], placed)
+        .await
+        .unwrap();
 }
 
 /// Nobody publishes as anybody: it is refused at the first asking, before
@@ -1111,8 +1302,9 @@ async fn a_person_chooses_their_registries_and_the_home_the_rest() {
     };
     let holds = async |registries: &[&str]| {
         let args = RegistryDefaultsArgs {
-            namespaces: None,
-            registries: Some(registries.iter().map(|it| (*it).to_owned()).collect()),
+            namespaces: Vec::new(),
+            registries: registries.iter().map(|it| (*it).to_owned()).collect(),
+            seen: stands(&home).await.defaults.revision,
         };
         let call = home
             .admit_as::<RegistryDefaults>(&administrator, args)
@@ -1122,7 +1314,7 @@ async fn a_person_chooses_their_registries_and_the_home_the_rest() {
     };
     // A home whose administrator said nothing gets what it is asked for from
     // CYFR's own.
-    let RegistrySetAnswer::Registries(Standing { defaults, .. }) = settle(&home, Vec::new()).await;
+    let Standing { defaults, .. } = settle(&home, Vec::new()).await;
     assert_eq!(defaults.registries, ["https://registry.cyfr.run"]);
     // Another is offered, and only then said to be the one there is.
     let unchosen = holds(&["https://CYFR.example/"]).await.unwrap_err();
@@ -1132,37 +1324,19 @@ async fn a_person_chooses_their_registries_and_the_home_the_rest() {
     assert_eq!(both.registries, both_of_them);
     holds(&["https://CYFR.example/"]).await.unwrap();
 
-    let RegistrySetAnswer::Registries(Standing {
+    let Standing {
         registries,
         defaults,
         ..
-    }) = settle(&home, signed_by(7)).await;
+    } = settle(&home, signed_by(7)).await;
     assert_eq!(registries.len(), 1);
     assert_eq!(defaults.registries, ["https://cyfr.example"]);
-    // What a call leaves out stays, so one of nothing says what stands.
-    let nothing = RegistrySetArgs {
-        namespaces: None,
-        registries: None,
-    };
-    let call = home.admit::<RegistrySet>(nothing).await;
-    let answer = RegistryHandlers::set(&*home.compendium, call)
-        .await
-        .unwrap();
-    let RegistrySetAnswer::Registries(Standing {
-        registries: still,
-        namespaces,
-        ..
-    }) = answer;
-    assert!(still == registries && namespaces == signed_by(7));
+    let still = stands(&home).await;
+    assert!(still.registries == registries && still.namespaces == signed_by(7));
     // An administrator who wants none has none, and nothing takes its place.
     holds(&[]).await.unwrap();
-    let nothing = RegistrySetArgs {
-        namespaces: Some(Vec::new()),
-        registries: Some(Vec::new()),
-    };
-    let call = home.admit::<RegistrySet>(nothing).await;
-    let none = RegistryHandlers::set(&*home.compendium, call).await;
-    let RegistrySetAnswer::Registries(Standing { defaults, .. }) = none.unwrap();
+    let none = sets(&home, still.revision, Vec::new(), Vec::new()).await;
+    let Standing { defaults, .. } = none.unwrap();
     assert!(defaults.registries.is_empty());
     let refused = pull(&home, "r:alice.weather:1.0.0")
         .await

@@ -69,7 +69,7 @@ pub mod registry {
             args_schema: None,
             title: "Use a registry",
             sentence: Some(
-                "What you ask it for, and what you publish there, goes to this address.",
+                "What you get and publish goes to this address. Your first registry is where every namespace you placed nowhere comes from, in place of the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
             ),
         };
         type Args = RegistryAddArgs;
@@ -84,18 +84,9 @@ pub mod registry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct RegistryDefaultsArgs {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub namespaces: Option<Vec<Namespace>>,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub registries: Option<Vec<String>>,
+        pub namespaces: Vec<Namespace>,
+        pub registries: Vec<String>,
+        pub seen: u64,
     }
     ::prima::object_only!(RegistryDefaultsArgs);
     impl ::std::fmt::Debug for RegistryDefaultsArgs {
@@ -105,24 +96,28 @@ pub mod registry {
     }
     impl ::prima::op::Bounded for RegistryDefaultsArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.namespaces {
-                ::prima::op::check_len("namespaces", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+            ::prima::op::check_len("namespaces", self.namespaces.len(), 0, 64)?;
+            for item in &self.namespaces {
+                ::prima::op::Bounded::check(item)?;
             }
-            if let Some(value) = &self.registries {
-                ::prima::op::check_len("registries", value.len(), 0, 16)?;
-                for item in value {
-                    ::prima::op::check_text("registries", item, 8, 280)?;
-                }
+            ::prima::op::check_len("registries", self.registries.len(), 0, 16)?;
+            for item in &self.registries {
+                ::prima::op::check_text("registries", item, 8, 280)?;
             }
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum RegistryDefaultsAnswer {
+        #[serde(rename = "changed")]
+        Changed(Changed),
         #[serde(rename = "defaults")]
         Defaults(Defaults),
     }
@@ -157,6 +152,63 @@ pub mod registry {
         };
         type Args = RegistryDefaultsArgs;
         type Answer = RegistryDefaultsAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// Which registries you use, and what holds where you chose none.
+    pub struct RegistryInspect;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct RegistryInspectArgs {}
+    ::prima::object_only!(RegistryInspectArgs);
+    impl ::std::fmt::Debug for RegistryInspectArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("RegistryInspectArgs")
+        }
+    }
+    impl ::prima::op::Bounded for RegistryInspectArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum RegistryInspectAnswer {
+        #[serde(rename = "registries")]
+        Registries(Standing),
+    }
+    ::prima::object_only!(RegistryInspectAnswer);
+    impl ::std::fmt::Debug for RegistryInspectAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("RegistryInspectAnswer")
+        }
+    }
+    impl ::prima::Operation for RegistryInspect {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("registry.inspect");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "compendium",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[],
+            summary: "Which registries you use, and what holds where you chose none.",
+            args_schema: None,
+            title: "Your registries",
+            sentence: None,
+        };
+        type Args = RegistryInspectArgs;
+        type Answer = RegistryInspectAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -332,18 +384,9 @@ pub mod registry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct RegistrySetArgs {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub namespaces: Option<Vec<Namespace>>,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub registries: Option<Vec<Registry>>,
+        pub namespaces: Vec<Namespace>,
+        pub registries: Vec<Registry>,
+        pub seen: u64,
     }
     ::prima::object_only!(RegistrySetArgs);
     impl ::std::fmt::Debug for RegistrySetArgs {
@@ -353,24 +396,28 @@ pub mod registry {
     }
     impl ::prima::op::Bounded for RegistrySetArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.namespaces {
-                ::prima::op::check_len("namespaces", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+            ::prima::op::check_len("namespaces", self.namespaces.len(), 0, 64)?;
+            for item in &self.namespaces {
+                ::prima::op::Bounded::check(item)?;
             }
-            if let Some(value) = &self.registries {
-                ::prima::op::check_len("registries", value.len(), 0, 16)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+            ::prima::op::check_len("registries", self.registries.len(), 0, 16)?;
+            for item in &self.registries {
+                ::prima::op::Bounded::check(item)?;
             }
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum RegistrySetAnswer {
+        #[serde(rename = "changed")]
+        Changed(Changed),
         #[serde(rename = "registries")]
         Registries(Standing),
     }
@@ -411,9 +458,32 @@ pub mod registry {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Changed {
+        pub revision: u64,
+    }
+    ::prima::object_only!(Changed);
+    impl ::std::fmt::Debug for Changed {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Changed")
+        }
+    }
+    impl ::prima::op::Bounded for Changed {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Defaults {
         pub namespaces: Vec<Namespace>,
         pub registries: Vec<String>,
+        pub revision: u64,
     }
     ::prima::object_only!(Defaults);
     impl ::std::fmt::Debug for Defaults {
@@ -431,6 +501,12 @@ pub mod registry {
             for item in &self.registries {
                 ::prima::op::check_text("registries", item, 8, 280)?;
             }
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -541,6 +617,7 @@ pub mod registry {
         pub defaults: Defaults,
         pub namespaces: Vec<Namespace>,
         pub registries: Vec<Registry>,
+        pub revision: u64,
     }
     ::prima::object_only!(Standing);
     impl ::std::fmt::Debug for Standing {
@@ -559,6 +636,12 @@ pub mod registry {
             for item in &self.registries {
                 ::prima::op::Bounded::check(item)?;
             }
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -581,6 +664,14 @@ pub mod registry {
         ) -> ::prima::task::BoxFuture<
             '_,
             Result<RegistryDefaultsAnswer, ::prima::Refusal>,
+        >;
+        /// Which registries you use, and what holds where you chose none.
+        fn inspect(
+            &self,
+            call: ::sanctum::Admitted<RegistryInspect>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<RegistryInspectAnswer, ::prima::Refusal>,
         >;
         /// Have everyone here who chooses no other use this registry.
         fn offer(
@@ -611,6 +702,7 @@ pub mod registry {
         catalog
             .with::<RegistryAdd>()
             .with::<RegistryDefaults>()
+            .with::<RegistryInspect>()
             .with::<RegistryOffer>()
             .with::<RegistrySearch>()
             .with::<RegistrySet>()
@@ -618,7 +710,8 @@ pub mod registry {
 }
 pub use registry::{
     RegistryAdd, RegistryAddAnswer, RegistryAddArgs, RegistryDefaults,
-    RegistryDefaultsAnswer, RegistryDefaultsArgs, RegistryHandlers, RegistryOffer,
-    RegistryOfferAnswer, RegistryOfferArgs, RegistrySearch, RegistrySearchAnswer,
-    RegistrySearchArgs, RegistrySet, RegistrySetAnswer, RegistrySetArgs,
+    RegistryDefaultsAnswer, RegistryDefaultsArgs, RegistryHandlers, RegistryInspect,
+    RegistryInspectAnswer, RegistryInspectArgs, RegistryOffer, RegistryOfferAnswer,
+    RegistryOfferArgs, RegistrySearch, RegistrySearchAnswer, RegistrySearchArgs,
+    RegistrySet, RegistrySetAnswer, RegistrySetArgs,
 };

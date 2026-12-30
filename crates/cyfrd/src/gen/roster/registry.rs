@@ -41,6 +41,16 @@ pub(super) mod registry {
                 }
             });
         table
+            .operation::<
+                ::compendium::ops::RegistryInspect,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.inspect(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::compendium::ops::RegistryOffer,
             >(
@@ -84,6 +94,7 @@ pub(super) mod registry {
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::compendium::ops::RegistryAdd>().await;
         held.operation::<::compendium::ops::RegistryDefaults>().await;
+        held.operation::<::compendium::ops::RegistryInspect>().await;
         held.operation::<::compendium::ops::RegistryOffer>().await;
         held.operation::<::compendium::ops::RegistrySearch>().await;
         held.operation::<::compendium::ops::RegistrySet>().await;

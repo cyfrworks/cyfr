@@ -8,12 +8,12 @@ use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 
 use crate::custody::Attached;
-use crate::outward::{OutwardHttp, Unattached};
+use crate::outward::{CUT, OutwardHttp, TOO_LONG, Unattached};
 use crate::source::{Items, Source};
 
-/// What one request is answered: a status, its headers and its body in
-/// pieces.
-type Answer = (u16, Vec<(String, String)>, Vec<Vec<u8>>);
+/// What one request is answered: a status, its headers, its body in pieces,
+/// and whether that breaks off behind them.
+type Answer = (u16, Vec<(String, String)>, Vec<Vec<u8>>, bool);
 
 #[derive(Default)]
 struct Script {
@@ -28,12 +28,31 @@ struct Script {
 #[derive(Clone, Default)]
 pub struct Outside(Arc<Mutex<Script>>);
 
-/// The pieces of a body that are still to come.
-struct Pieces(VecDeque<Vec<u8>>);
+/// The pieces of a body that are still to come, how much more of one is read,
+/// and whether it breaks off behind them.
+struct Pieces {
+    to_come: VecDeque<Vec<u8>>,
+    left: u64,
+    breaks_off: bool,
+}
 
 impl Items<Result<Vec<u8>, Refusal>> for Pieces {
     fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
-        Box::pin(std::future::ready(self.0.pop_front().map(Ok)))
+        let next = match self.to_come.pop_front() {
+            None => std::mem::take(&mut self.breaks_off).then_some(Err(CUT)),
+            Some(piece) => Some(match self.left.checked_sub(piece.len() as u64) {
+                None => {
+                    self.to_come.clear();
+                    self.breaks_off = false;
+                    Err(TOO_LONG)
+                }
+                Some(left) => {
+                    self.left = left;
+                    Ok(piece)
+                }
+            }),
+        };
+        Box::pin(std::future::ready(next))
     }
 }
 
@@ -50,7 +69,13 @@ impl Outside {
 
     /// The next request is answered so.
     pub fn answers(&self, status: u16, headers: Vec<(String, String)>, body: Vec<Vec<u8>>) {
-        let answer = Ok((status, headers, body));
+        let answer = Ok((status, headers, body, false));
+        self.script().answers.push_back(Some(answer));
+    }
+
+    /// The next request is answered with `body` and no end of it.
+    pub fn breaks_off(&self, status: u16, body: Vec<Vec<u8>>) {
+        let answer = Ok((status, Vec::new(), body, true));
         self.script().answers.push_back(Some(answer));
     }
 
@@ -72,20 +97,25 @@ impl Outside {
 
 impl OutwardHttp for Outside {
     fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>> {
+        let left = request.limits.response_bytes;
         let answer = {
             let mut script = self.script();
             script.sent.push(request);
             script.answers.pop_front().unwrap_or(Some(Err(NOBODY)))
         };
-        Box::pin(async {
+        Box::pin(async move {
             let Some(answer) = answer else {
                 return std::future::pending().await;
             };
-            let (status, headers, pieces) = answer?;
+            let (status, headers, pieces, breaks_off) = answer?;
             Ok(Attached {
                 status,
                 headers,
-                body: Source::new(Pieces(pieces.into())),
+                body: Source::new(Pieces {
+                    to_come: pieces.into(),
+                    left,
+                    breaks_off,
+                }),
             })
         })
     }

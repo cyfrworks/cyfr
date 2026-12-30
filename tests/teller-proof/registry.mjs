@@ -41,7 +41,8 @@ export async function install({ alice, hosts }, ...probes) {
     res.end(part.bytes);
   });
   await confirmed(alice, "registry.add", { address: registry, credential });
-  await alice.call("registry.set", { namespaces: [{ namespace: "proof", registry, signer }] });
+  const { registries: { revision: seen, registries } } = await alice.call("registry.inspect", {});
+  await alice.call("registry.set", { seen, registries, namespaces: [{ namespace: "proof", registry, signer }] });
   for (const probe of probes) {
     const name = probe.replaceAll("_", "-");
     const version = "1.0.0";

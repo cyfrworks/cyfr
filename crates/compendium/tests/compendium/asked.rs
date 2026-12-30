@@ -16,8 +16,8 @@ use compendium::Shipped;
 use compendium::ops::registry::Registry;
 use compendium::ops::{
     BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryFork, EntryHandlers,
-    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd, RegistryHandlers, RegistrySet,
-    SourceHandlers, SourceWrite,
+    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd, RegistryHandlers,
+    RegistryInspect, RegistrySet, SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
@@ -265,12 +265,28 @@ impl Turned {
             "entry.pull" => answer!(EntryPull, EntryHandlers::pull),
             "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
             "registry.add" => answer!(RegistryAdd, RegistryHandlers::add),
+            "registry.inspect" => answer!(RegistryInspect, RegistryHandlers::inspect),
             "registry.set" => answer!(RegistrySet, RegistryHandlers::set),
             "source.write" => answer!(SourceWrite, SourceHandlers::write),
             _ => panic!("{named} is called by no test"),
         };
         let answered = answered.map_err(|why: GateRejection| why.refusal().clone())?;
         Ok(serde_json::from_str(answered.get()).unwrap())
+    }
+
+    /// Their registries with what `changes` says in place of what they have.
+    async fn sets(&self, changes: Value) -> Result<Value, Refusal> {
+        let there = self.does("registry.inspect", json!({})).await;
+        let there = &there["registries"];
+        let mut args = json!({
+            "seen": there["revision"],
+            "registries": there["registries"],
+            "namespaces": there["namespaces"],
+        });
+        for (name, changed) in changes.as_object().unwrap() {
+            args[name] = changed.clone();
+        }
+        self.calls(&self.me, "registry.set", args).await
     }
 
     /// Its person does it themselves, whom nobody asks.
@@ -1583,7 +1599,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "My registry"),
                 (
                     whole,
-                    "Get this: r:alice.weather at https://203.0.113.7:5000, with the credential My registry",
+                    "Get this with the credential My registry: r:alice.weather at https://203.0.113.7:5000",
                 ),
             ],
         ),
@@ -1598,7 +1614,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "The other one"),
                 (
                     whole,
-                    "Get this: r:alice.weather at https://203.0.113.8, with the credential The other one",
+                    "Get this with the credential The other one: r:alice.weather at https://203.0.113.8",
                 ),
             ],
         ),
@@ -1735,8 +1751,9 @@ async fn a_turn_pulls_without_a_credential_once_its_person_let_it() {
     let args = json!({ "entry": "r:alice.weather:1.0.0" });
     let before = home.asked("entry.pull", &args).await;
     home.says(before, "allow_always").await.unwrap();
-    home.does("registry.set", json!({ "registries": [{ "address": AT }] }))
-        .await;
+    home.sets(json!({ "registries": [{ "address": AT }] }))
+        .await
+        .unwrap();
     let card = home.asked("entry.pull", &args).await;
     let (title, _, facts) = home.shown(card).await;
     assert_eq!(title, "Get this");
@@ -1830,7 +1847,7 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
     };
     // Number 29 is nobody's.
     for number in [20, 21, 22, 23, 24, 25, 29] {
-        let refused = home.calls(&home.me, "registry.set", with(number)).await;
+        let refused = home.sets(with(number)).await;
         let refused = refused.map(drop).unwrap_err();
         assert_eq!(
             refused.reason.as_str(),
@@ -1838,11 +1855,11 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
             "{number}"
         );
     }
-    let stands = home.does("registry.set", json!({})).await;
+    let stands = home.does("registry.inspect", json!({})).await;
     let stands = &stands["registries"]["registries"];
     assert_eq!(*stands, json!([{ "address": at }]));
     for number in [26, 27, 28] {
-        home.does("registry.set", with(number)).await;
+        home.sets(with(number)).await.unwrap();
     }
 
     // One that is gone by now is said to be, where it is to be used, and
@@ -1858,15 +1875,16 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
     ends.await.unwrap();
     let mut more = with(28);
     more["namespaces"] = json!([{ "namespace": "alice", "registry": at }]);
-    home.does("registry.set", more).await;
+    home.sets(more).await.unwrap();
     let pulls = json!({ "entry": "r:alice.weather:1.0.0" });
     let refused = home.calls(&home.me, "entry.pull", pulls.clone()).await;
     let gone = "registry_credential_gone";
     assert_eq!(refused.unwrap_err().reason.as_str(), gone);
     assert_eq!(home.refused("entry.pull", &pulls).await, gone);
     // Taken off, it is asked for as anybody would.
-    home.does("registry.set", json!({ "registries": [{ "address": at }] }))
-        .await;
+    home.sets(json!({ "registries": [{ "address": at }] }))
+        .await
+        .unwrap();
     home.home.outside.answers(404, Vec::new(), Vec::new());
     let refused = home.calls(&home.me, "entry.pull", pulls).await;
     assert_eq!(refused.unwrap_err().reason.as_str(), "registry_has_none");
@@ -1889,7 +1907,7 @@ async fn a_registry_that_nobody_chose_is_asked_nothing() {
         json!({ "registries": [{ "address": unchosen }] }),
         json!({ "namespaces": [{ "namespace": "alice", "registry": unchosen }] }),
     ] {
-        let refused = home.calls(&home.me, "registry.set", sets).await;
+        let refused = home.sets(sets).await;
         assert_eq!(refused.unwrap_err().reason.as_str(), not_chosen);
     }
     let adds = json!({ "address": unchosen });

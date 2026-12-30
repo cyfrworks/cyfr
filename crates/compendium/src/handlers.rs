@@ -22,11 +22,12 @@ use crate::ops::{
     EntryDeactivateAnswer, EntryFork, EntryForkAnswer, EntryHandlers, EntryInspect,
     EntryInspectAnswer, EntryPublish, EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove,
     EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryAdd, RegistryAddAnswer,
-    RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistryOffer, RegistryOfferAnswer,
-    RegistrySearch, RegistrySearchAnswer, RegistrySet, RegistrySetAnswer, SourceHandlers,
-    SourceWrite, SourceWriteAnswer, build, entry, registry,
+    RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistryInspect,
+    RegistryInspectAnswer, RegistryOffer, RegistryOfferAnswer, RegistrySearch,
+    RegistrySearchAnswer, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
+    SourceWriteAnswer, build, entry, registry,
 };
-use crate::registry::{Published, Settings};
+use crate::registry::{Changed, Published, Stands};
 use crate::rows::{self, CORRUPT, NOT_FOUND};
 use crate::sources::{self, SourceWritten, Sources};
 use crate::version::Origin;
@@ -511,23 +512,35 @@ impl SourceHandlers for Compendium {
     }
 }
 
-/// What someone chose, and what holds where they chose nothing.
-fn standing((own, defaults): (Settings, registry::Defaults)) -> registry::Standing {
-    registry::Standing {
-        defaults,
-        namespaces: own.namespaces,
-        registries: own.registries,
+impl From<Stands> for registry::Standing {
+    fn from(stands: Stands) -> Self {
+        Self {
+            defaults: stands.defaults,
+            namespaces: stands.own.namespaces,
+            registries: stands.own.registries,
+            revision: stands.at.0,
+        }
     }
 }
 
 impl RegistryHandlers for Compendium {
+    fn inspect(
+        &self,
+        call: Admitted<RegistryInspect>,
+    ) -> BoxFuture<'_, Result<RegistryInspectAnswer, Refusal>> {
+        Box::pin(async move {
+            let stands = self.registries().inspect(call).await?;
+            Ok(RegistryInspectAnswer::Registries(stands.into()))
+        })
+    }
+
     fn add(
         &self,
         call: Admitted<RegistryAdd>,
     ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
         Box::pin(async move {
             let added = self.registries().add(call).await?;
-            Ok(RegistryAddAnswer::Registries(standing(added)))
+            Ok(RegistryAddAnswer::Registries(added.into()))
         })
     }
 
@@ -537,7 +550,7 @@ impl RegistryHandlers for Compendium {
     ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
         Box::pin(async move {
             let added = self.registries().added(call).await?;
-            Ok(RegistryAddAnswer::Registries(standing(added)))
+            Ok(RegistryAddAnswer::Registries(added.into()))
         })
     }
 
@@ -566,8 +579,12 @@ impl RegistryHandlers for Compendium {
         call: Admitted<RegistrySet>,
     ) -> BoxFuture<'_, Result<RegistrySetAnswer, Refusal>> {
         Box::pin(async move {
-            let set = self.registries().set(call).await?;
-            Ok(RegistrySetAnswer::Registries(standing(set)))
+            Ok(match self.registries().set(call).await? {
+                Changed::Done(stands) => RegistrySetAnswer::Registries(stands.into()),
+                Changed::Meanwhile(at) => {
+                    RegistrySetAnswer::Changed(registry::Changed { revision: at.0 })
+                }
+            })
         })
     }
 
@@ -576,8 +593,12 @@ impl RegistryHandlers for Compendium {
         call: Admitted<RegistryDefaults>,
     ) -> BoxFuture<'_, Result<RegistryDefaultsAnswer, Refusal>> {
         Box::pin(async move {
-            let defaults = self.registries().set_defaults(call).await?;
-            Ok(RegistryDefaultsAnswer::Defaults(defaults))
+            Ok(match self.registries().set_defaults(call).await? {
+                Changed::Done(defaults) => RegistryDefaultsAnswer::Defaults(defaults),
+                Changed::Meanwhile(at) => {
+                    RegistryDefaultsAnswer::Changed(registry::Changed { revision: at.0 })
+                }
+            })
         })
     }
 
