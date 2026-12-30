@@ -434,7 +434,9 @@ func (p *Pool) answersHome(ctx context.Context, conn net.Conn, o *opening) {
 }
 
 // places is a place for what the home asks one for: on the node it names, or on the
-// one that has most left of those that have room.
+// one that has most left of those that have room. One that is asked for again is held as
+// another: it counts twice until the one before lapses, and a node with little room left may
+// refuse it for so long.
 func (p *Pool) places(ctx context.Context, o *opening, q question) told {
 	all, err := p.candidates(q)
 	if err != nil {

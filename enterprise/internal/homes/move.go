@@ -354,6 +354,16 @@ func (n *Node) Rests(ctx context.Context, id string, do func(context.Context) er
 	return n.held(ctx, id, []store.State{store.Closed, store.Barred}, func(ctx context.Context, _ *Home) error { return do(ctx) })
 }
 
+// Empties has nothing be left here of the own files of a home that came here, or is taken over, and
+// has yet to answer here for the first time: nothing that anybody did is in them, and it opens by what
+// object storage has. What its teller keeps stays. A home that goes from here is on its way as well,
+// and is not for this: whoever asks knows which it is.
+func (n *Node) Empties(ctx context.Context, id string) error {
+	return n.held(ctx, id, []store.State{store.Moving, store.Standby}, func(_ context.Context, home *Home) error {
+		return n.Machine.Empties(home.told())
+	})
+}
+
 // Renews has nothing be left of the files that were put back of a home which comes to this node
 // again, where a restore of them was declared: what object storage has is not put over those.
 func (n *Node) Renews(ctx context.Context, id string) error {

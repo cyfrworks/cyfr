@@ -27,6 +27,7 @@
 //	silent   it is never ready
 //	silent-claimed  nor is it, once it is claimed in object storage
 //	end-claimed  it faults then, before it is ready
+//	end-opened   it faults once its own files are there too, before it is ready
 //	unread   nor does it read its description
 //	hoard    nor does what it leaves in `heir`, which holds the pipe of it
 //	unwell   it is ready, and answers that it is not
@@ -236,6 +237,9 @@ func (h *home) run() (why string, err error) {
 	}
 	if err := h.opens(); err != nil {
 		return "corrupt", err
+	}
+	if h.fault == "end-opened" {
+		return "panicked", errors.New("as it was told")
 	}
 	if _, err := asks(h.told.Teller, h.generation, tellerWithin); err != nil {
 		return "teller_absent", err

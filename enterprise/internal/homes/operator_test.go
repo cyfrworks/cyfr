@@ -900,6 +900,21 @@ func TestWhatWasPutBackGivesWayToAHomeThatComesBack(t *testing.T) {
 	})
 }
 
+// The own files of a home are taken away for what the object storage has while it is on its way or
+// stood by for alone: of one that is closed or barred here they are what somebody did.
+func TestAHomeThatIsHereKeepsItsOwnFiles(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for state, want := range map[store.State][]string{store.Moving: {"empties"}, store.Standby: {"empties"}, store.Closed: nil, store.Barred: nil} {
+			b := with(t, []store.Home{{ID: "one", Host: host, State: state, Replicated: true}}, lives)
+			b.take()
+			if err := b.node.Empties(t.Context(), "one"); (err == nil) != (want != nil) {
+				t.Errorf("%s: %v", state, err)
+			}
+			b.did(want...)
+		}
+	})
+}
+
 // A home that is held and on its way stays after all, and is barred: nobody opens it before
 // its restore is declared, and it may be removed. One that is another node's by now is waited
 // for no more, and stays on its way.

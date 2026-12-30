@@ -122,12 +122,18 @@ func (h *home) claims() (*claimed, string, error) {
 				return nil, "unrestorable", errors.New("there is no whole copy of it")
 			}
 		}
-		if _, here := numberAt(filepath.Join(h.told.Folder, generationFile)); c.claim.Owner != own || !here {
+		_, undeclared := os.Stat(filepath.Join(h.told.Folder, declaredFile))
+		had, here := numberAt(filepath.Join(h.told.Folder, generationFile))
+		switch at := c.claim.At; {
+		case c.claim.Owner != own || !here:
 			has, err := c.fetches(authorityKey)
 			if err != nil {
 				return nil, "claim_unknown", err
 			}
 			fetched = &has
+		case undeclared != nil && at != nil && had < at.Generation:
+			// Its own is not fetched where a file is here, whatever that has.
+			return nil, "rolled_back", errors.New("the home's file has less than object storage was told of it")
 		}
 	}
 	if err := h.comes(fetched); err != nil {

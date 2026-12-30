@@ -176,5 +176,10 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 	if err := e.is(t, row); err != nil {
 		return err
 	}
+	// It may have been claimed as the backup was made, with a file here since. That is from then, and
+	// with one here nothing is fetched of a home that is this node's.
+	if err := e.Homes.Empties(ctx, row.Home); err != nil {
+		return err
+	}
 	return e.tries(ctx, t, row, "")
 }

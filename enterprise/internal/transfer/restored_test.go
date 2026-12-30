@@ -700,6 +700,45 @@ func TestLine8AHomeThatWasToComeHereDoes(t *testing.T) {
 	}
 }
 
+// The backup is of the moment at which this node had claimed the home, and was ended before the home
+// had answered here once, with a file of its own there. The home has answered since, and gone on. That
+// file is behind by then, and is not what it opens with: it opens by what the object storage has.
+func TestLine8AHomeThatWasCutOffAsItFirstOpened(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	own := filepath.Join(b.root, "homes", home, "home")
+	free := holds(bucket, points["draining"].refuses)
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferDraining)
+	eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+	if err := os.WriteFile(filepath.Join(own, "fault"), []byte("end-opened"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	free()
+	b.comes(id, store.TransferClaimed)
+	eventually(t, "its own file is there", func() bool { _, err := os.Stat(filepath.Join(own, "generation")); return err == nil }, b)
+	if _, err := os.Stat(filepath.Join(own, "generation")); err != nil || b.state(home) != store.Moving {
+		t.Fatalf("it is %s, with a file of its own: %v", b.state(home), err)
+	}
+	b.stops()
+	if err := os.Remove(filepath.Join(own, "fault")); err != nil {
+		t.Fatal(err)
+	}
+	back := b.backup()
+	arrives(t, bucket, a, b, home, id, was)
+	b.again()
+	b.is(host)
+	b.reduces()
+	is := b.is(host)
+	back()
+	b.comes(id, store.TransferDone)
+	if now := b.is(host); now.Teller.Keyring != was.Teller.Keyring || now.Generation <= is.Generation || now.Authority != is.Authority {
+		t.Errorf("it answers %+v, and did %+v", now, is)
+	}
+	quiet(t, bucket, a, b)
+}
+
 // The key that what the other node sent is sealed to was made after the backup. It is lost, and
 // the home does not open here. Its operator gives it back, and it is where it was.
 func TestLine8AHomeWhoseKeyIsLostIsGivenBack(t *testing.T) {

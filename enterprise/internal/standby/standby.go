@@ -63,6 +63,8 @@ type Homes interface {
 	Receive(ctx context.Context, id, standby string, bundle []byte, is store.Custody) error
 	Holds(ctx context.Context, id string) (store.Custody, error)
 	Opening(id string) bool
+	// Empties has nothing be left of the own files of one that has yet to answer here.
+	Empties(ctx context.Context, id string) error
 	Claim(ctx context.Context, id, version string) error
 	Settle(id string) error
 	Withdraw(ctx context.Context, id string) error

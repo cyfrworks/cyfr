@@ -345,6 +345,41 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 	}
 }
 
+// The same of a backup from when this node had claimed the home, and it had not answered here yet:
+// the file of its own that it had by then is behind, and is not what it opens with.
+func TestLine11AHomeThatWasCutOffAsItWasTakenOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	own := filepath.Join(b.root, "homes", home, "home")
+	plants(t, filepath.Join(own, "fault"), "end-opened")
+	if err := b.Standbys.TakeOver(t.Context(), home); err == nil {
+		t.Fatal("it says that it is open")
+	}
+	if _, err := os.Stat(filepath.Join(own, "generation")); err != nil || b.state(home) != store.Standby {
+		t.Fatalf("it is %s, with a file of its own: %v", b.state(home), err)
+	}
+	b.stops()
+	if err := os.Remove(filepath.Join(own, "fault")); err != nil {
+		t.Fatal(err)
+	}
+	back := b.backup()
+	b.over(home, store.StandbyTaken, "took the home over")
+	b.is()
+	b.again()
+	is := b.is()
+	back()
+	b.says(home, "names this node", "standby takeover "+home)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if now := b.is(); now.Teller.Keyring != is.Teller.Keyring || now.Generation <= is.Generation {
+		t.Errorf("it answers %+v, and did %+v", now, is)
+	}
+}
+
 // This node stands by for the home no more, by its claim. What it has of it may be the last that
 // opens the home all the same, so it stays until this node's operator takes it away.
 func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
