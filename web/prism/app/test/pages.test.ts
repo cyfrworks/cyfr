@@ -28,7 +28,6 @@ import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
-import { expectMalformedCall } from "../../test/checked-calls.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page, settle } from "./page.ts";
 
@@ -1169,6 +1168,7 @@ test("a thread is said in, its cards read and answered where they were put, its 
   assert.equal(items().at(-1)?.getAttribute("class"), "mine");
   kernel.answers["message.send"] = refusal("slow_down", "Wait a moment.");
   body.value = "again";
+  body.dispatch("input");
   made.button("Send").click();
   await settle();
   assert.deepEqual([body.value, threadTrouble(made)], ["again", "Wait a moment."]);
@@ -1194,6 +1194,7 @@ test("what is attached is read here, no more and no larger than a message carrie
   t.mock.method(URL, "revokeObjectURL", () => {});
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
   const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  assert.equal(made.button("Send").disabled, true);
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   const pick = async (...files: File[]) => {
     kernel.picked = await Promise.all(files.map(async (file) => ({ name: file.name, media: file.type, size: file.size, bytes: await file.arrayBuffer() })));
@@ -1207,12 +1208,15 @@ test("what is attached is read here, no more and no larger than a message carrie
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
   assert.deepEqual(kernel.picks, Array.from({ length: 3 }, () => ({ accept: [], many: true })));
   made.button("Take x.svg off").click();
-  (made.tagged("textarea")[0] as Page).value = "See attached.";
+  assert.equal(made.button("Send").disabled, false);
   made.button("Send").click();
   await settle();
-  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "See attached.", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
+  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
+  assert.equal(made.button("Send").disabled, true);
   kernel.says(THREAD, { message: { id: "m1", body: "", at: 1, author: { person: ME }, attachments: [{ name: "cat.png", media_type: "image/png", size: 2 }] } }, 1);
   assert.deepEqual(made.tagged("img").map(({ src }) => src), ["blob:null/1"]);
+  assert.ok(made.tagged("figure")[0]?.textContent.includes("cat.png"));
+  assert.ok(made.tagged("button").every(({ textContent }) => textContent !== "Copy"));
   // One that somebody else sent is named, and its bytes are read once they are asked for.
   kernel.says(THREAD, { message: { id: "m2", body: "", at: 1, author: { aqua: ME }, attachments: [{ name: "dog.png", media_type: "image/png", size: 2000 }] } }, 2);
   assert.ok((made.classed("said")[0] as Page).textContent.includes("dog.png, 2.0 kB"));
@@ -1220,17 +1224,29 @@ test("what is attached is read here, no more and no larger than a message carrie
   assert.deepEqual(kernel.asked("message.attachment"), []);
 });
 
-test("the message contract refuses an attachment sent from the composer without words", async () => {
-  const { ground: on, kernel } = await ground();
+test("blank words and an empty file cannot make a message", async () => {
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
   const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
-  kernel.picked = [{ name: "photo.png", media: "image/png", size: 2, bytes: new Uint8Array([1, 2]).buffer }];
+  const body = made.tagged("textarea")[0] as Page;
+  body.value = "\uFEFF\u0085\u200B";
+  body.dispatch("input");
+  assert.equal(made.button("Send").disabled, true);
+  const empty = { name: "empty.txt", media: "text/plain", size: 0, bytes: new ArrayBuffer(0) };
+  kernel.picked = [empty];
   made.button("Attach files").click();
   await settle();
-  expectMalformedCall("message.send", /body must NOT have fewer than 1 characters/);
+  assert.match(threadTrouble(made), /empty\.txt is empty/);
+  assert.equal(made.button("Send").disabled, true);
+  assert.deepEqual(kernel.asked("message.send"), []);
+
+  kernel.picked = [empty, { name: "photo.png", media: "image/png", size: 2, bytes: new Uint8Array([1, 2]).buffer }];
+  made.button("Attach files").click();
+  await settle();
+  assert.match(threadTrouble(made), /empty\.txt is empty/);
+  assert.equal(made.button("Send").disabled, false);
   made.button("Send").click();
   await settle();
-  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "", attachments: [{ name: "photo.png", media_type: "image/png", base64: "AQI=" }] }]);
-  assert.match(threadTrouble(made), /message\.send: body/);
+  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "\uFEFF\u0085\u200B", attachments: [{ name: "photo.png", media_type: "image/png", base64: "AQI=" }] }]);
 });
 
 test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {
