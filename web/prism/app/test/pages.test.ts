@@ -1295,9 +1295,14 @@ test("words that are typed go to no registry before they are searched for, when 
   await answers(HOMES, [{ entry: "r:cyfr.clock:1.0.0", description: "" }]);
   assert.equal(gets(), 1);
 
-  // What failed is asked again as it was, whatever the field says by then.
+  // An Enter that ends a word of an input method is still typing.
   text.value = "rain";
-  part.button("Search").click();
+  for (const more of [{ isComposing: true }, { keyCode: 229 }]) text.dispatch("keydown", { key: "Enter", ...more });
+  await settle();
+  assert.equal(asked().length, 2);
+
+  // What failed is asked again as it was, whatever the field says by then.
+  text.dispatch("keydown", { key: "Enter" });
   waits.shift()?.(Promise.reject(refusal("registry_unreachable", "No.")));
   await shown({ element: made } as unknown as View);
   text.value = "another draft";

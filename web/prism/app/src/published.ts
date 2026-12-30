@@ -28,7 +28,10 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     const search = () => look(text.value.trim());
     // One that is chosen is looked through from its start: words that were typed go nowhere until they are searched for.
     where.addEventListener("change", () => look(""));
-    text.addEventListener("keydown", (event) => void (event.key === "Enter" && search()));
+    text.addEventListener("keydown", (event) => {
+      // An Enter that ends a word of an input method searches for nothing yet.
+      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) search();
+    });
     look("");
     shown.replaceChildren(
       el("p", { class: "quiet" }, "The registry named here is asked when you open this page and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
