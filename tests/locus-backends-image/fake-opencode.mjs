@@ -54,6 +54,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { writeHeapSnapshot } from 'node:v8';
 
 // Its version, named as opencode names it, which the driver reads before it
 // runs the program.
@@ -246,7 +247,27 @@ function toolCall(id, name, kind, rawInput) {
 
 async function turn(words, texts, earlier) {
   if (await asks(words)) return undefined;
-  if (words.includes('hello')) {
+  if (words === 'Check the provider attachment.') {
+    try {
+      const { baseURL, apiKey } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).providers.openai.settings;
+      const response = await fetch(`${baseURL}/responses`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'fixture', input: 'Check the provider attachment.' }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`provider answered ${response.status}`);
+      const { proof } = await response.json();
+      // Hold the disclosed control live in the heap and in a file for the
+      // image proof's observer. The program is never given the expected key.
+      globalThis.providerProofControl = process.env.PROBE_SECRET;
+      fs.writeFileSync(path.join(home, 'provider-proof-control'), globalThis.providerProofControl);
+      writeHeapSnapshot(path.join(home, 'provider-proof.heapsnapshot'));
+      reply(proof);
+    } catch (error) {
+      reply(`Provider proof failed: ${error.message}`);
+    }
+  } else if (words.includes('hello')) {
     const end = toolCall(`call_${crypto.randomInt(2 ** 47)}`, 'read', 'read', { path: path.join(home, 'notes.md') });
     fs.readFileSync(path.join(home, 'notes.md'), 'utf8');
     end();
