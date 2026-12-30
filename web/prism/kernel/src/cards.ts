@@ -291,7 +291,7 @@ export class SystemLayer {
       if (!this.#shown || this.dialog.open) return;
       this.dialog.showModal();
       this.#answers.guard.arm();
-      (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus();
+      (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
     });
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
   }
@@ -352,7 +352,9 @@ export class SystemLayer {
     );
     if (!this.dialog.open) this.dialog.showModal();
     this.#answers.guard.arm();
-    (buttons.find((_, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus();
+    // A card longer than its window is read from its beginning: the safe answer has the focus where it stands, and nothing is scrolled to it.
+    (buttons.find((_, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus({ preventScroll: true });
+    this.dialog.scrollTop = 0;
   }
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {
