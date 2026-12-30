@@ -53,10 +53,9 @@ const GUEST_REFUSED: Refusal = Refusal::new(
 /// What a close is answered: what its runner posted, or why that was not
 /// taken.
 fn closed_answer(end: &End, answer: CloseAnswer) -> Answer {
-    let failed = |message: &str| Answer::refused("failed").with("message", message.into());
     match answer {
-        CloseAnswer::TooLarge => failed("the output exceeds the node's response size"),
-        CloseAnswer::Unmasked => failed(&UNMASKED.message),
+        CloseAnswer::TooLarge => Answer::failed("the output exceeds the node's response size"),
+        CloseAnswer::Unmasked => Answer::failed(&UNMASKED.message),
         CloseAnswer::Posted | CloseAnswer::Masked => match end {
             End::Completed { output } => Answer::Ok(output.clone()),
             End::Failed { error, .. } | End::Refused { error } => Answer::Ok(error.as_str().into()),

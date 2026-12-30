@@ -16,7 +16,7 @@ use prima::json::{Members, Value, object};
 use prima::locus::host_api::{Callback, MAX_ANSWER_BYTES};
 use prima::seal::sealed_len;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, RunId, ScopeSet, b64};
+use prima::{Class, GuestCase, Reason, Refusal, RunId, ScopeSet, b64};
 use sanctum::cards::{LineKind, StorageAction};
 
 use super::shown::Stopped;
@@ -188,24 +188,23 @@ fn too_large(what: &str, bytes: u64, most: u64) -> Answer {
     Answer::guest("response_too_large", &message)
 }
 
-/// What a guest is told of an act that was not done, or nothing where nobody
-/// can say.
+/// What a guest is told of an act that came to nothing. `Class::guest_case`
+/// says which of `cyfr:host/types.error` it is, and each has a shape of its
+/// own on the wire, by which its runner tells them apart (`guest_error.json`'s
+/// `cases`): no answer where nobody can say, `failed` for what was begun, and
+/// any other refusal for what was not.
 fn refused(why: &Refusal) -> Answer {
+    match why.class.guest_case() {
+        GuestCase::Uncertain => return Answer::Unsure,
+        GuestCase::Failed => return Answer::failed(&why.message),
+        GuestCase::Refused => {}
+    }
     let kind = match why.class {
-        Class::Uncertain => return Answer::Unsure,
         Class::NotFound => "not_found",
         Class::Conflict | Class::Stale => "storage_conflict",
         Class::InvalidArgument => "invalid_request",
         Class::Forbidden | Class::RateLimited => "storage_quota_exceeded",
-        Class::Unauthenticated
-        | Class::ConfirmationRequired
-        | Class::SetupRequired
-        | Class::NotOwner
-        | Class::Unavailable
-        | Class::Corrupt
-        | Class::Timeout
-        | Class::Cancelled
-        | Class::Internal => return Answer::refused("unavailable"),
+        _ => return Answer::refused("unavailable"),
     };
     Answer::guest(kind, &why.message)
 }
@@ -560,15 +559,28 @@ mod tests {
         assert!(answer(most + 200) > MAX_ANSWER_BYTES);
     }
 
+    /// The home's half of the one mapping: what it answers for each class is
+    /// what the vectors have its runner tell a guest as that case.
     #[test]
-    fn a_store_that_is_unavailable_is_answered_the_word_a_guest_reads_as_refused() {
-        let store = prima::testkit::vectors("guest_error").section("store_unavailable");
-        let class: Class = serde_json::from_value(store["class"].clone()).unwrap();
-        let why = Refusal::new(class, Reason::new("as_told"), "No.");
-        let Answer::Refused { error, fields } = refused(&why) else {
-            panic!("it is refused");
-        };
-        assert_eq!((store["answered"].as_str(), fields.len()), (Some(error), 0));
+    fn an_act_that_came_to_nothing_is_answered_as_the_case_its_class_is() {
+        let vectors = prima::testkit::vectors("guest_error");
+        let mut met = Vec::new();
+        for case in vectors.cases("cases") {
+            let class: Class = serde_json::from_value(case["class"].clone()).unwrap();
+            met.push(class);
+            let why = Refusal::new(class, Reason::new("as_told"), "As told.");
+            let answered = match refused(&why) {
+                Answer::Unsure => serde_json::Value::Null,
+                Answer::Refused { error, mut fields } => {
+                    fields.insert("error".to_owned(), error.into());
+                    let written = prima::json::write(&Value::Object(fields));
+                    serde_json::from_str(&written).unwrap()
+                }
+                _ => panic!("{class:?} is answered as done"),
+            };
+            assert_eq!(answered, case["answer"], "{class:?}");
+        }
+        assert_eq!(met, Class::ALL);
     }
 
     #[test]
