@@ -4,7 +4,9 @@
 //! A socket to a chat platform: over a connection of the home's own to an
 //! address the platform made, and over the teller's where a token goes in it.
 
-use prima::StandingId;
+use std::sync::Arc;
+use std::time::Duration;
+
 use prima::b64;
 use prima::chat::{
     Base, BridgeCx, BridgeError, Came, ChatBridge, Delivered, InboundSink, Need, Outbound,
@@ -13,11 +15,12 @@ use prima::chat::{
 use prima::dest::Method;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, Envelope, Flow, Frame, Job, Template};
+use prima::{Refusal, StandingId};
 use sanctum::testing::{FakeCustody, stop};
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::timeout;
 
 use crate::support::{House, WITHIN};
@@ -30,6 +33,8 @@ const OPENER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8801";
 struct Sockets {
     platform: Platform,
     request: SocketRequest,
+    /// One for each time the token may go in.
+    greeted: Arc<Semaphore>,
     came: mpsc::UnboundedSender<Result<Came, BridgeError>>,
 }
 
@@ -56,7 +61,9 @@ impl ChatBridge for Sockets {
             let mut socket = opened.inspect_err(|why| drop(self.came.send(Err(*why))))?;
             if matches!(self.request, SocketRequest::WithToken { .. }) {
                 socket.say("before".to_owned()).await?;
-                socket.identifies().await?;
+                self.greeted.acquire().await.unwrap().forget();
+                let identified = socket.identifies().await;
+                identified.inspect_err(|why| drop(self.came.send(Err(*why))))?;
             }
             loop {
                 let came = socket.next().await;
@@ -78,6 +85,7 @@ impl ChatBridge for Sockets {
         &'a self,
         _cx: &'a BridgeCx,
         _out: Outbound,
+        _taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async { Err(BridgeError::Malformed) })
     }
@@ -90,6 +98,7 @@ struct Opens {
     /// What a chat is paired with there.
     pairing: serde_json::Value,
     channel: StandingId,
+    greeted: Arc<Semaphore>,
     came: mpsc::UnboundedReceiver<Result<Came, BridgeError>>,
 }
 
@@ -100,31 +109,18 @@ impl Opens {
         script: impl FnOnce(FakeCustody) -> FakeCustody,
     ) -> Self {
         let (reports, came) = mpsc::unbounded_channel();
+        let greeted = Arc::new(Semaphore::new(0));
         let bridge = Sockets {
             platform,
             request,
+            greeted: greeted.clone(),
             came: reports,
-        };
-        let sealed = || {
-            Ok(Answer::Sealed {
-                envelope: Envelope("sealed-by-the-teller".to_owned()),
-            })
         };
         let custody = FakeCustody::default().answers(sealed()).answers(sealed());
         let house = House::with(script(custody), vec![Box::new(bridge)]);
         let cookie = house.alice().await;
         for entry in [BOT, OPENER] {
-            let args = json!({
-                "entry": entry, "revision": 1, "name": entry, "kind": "chat",
-                "destination": {
-                    "hosts": ["slack.test", "slack.com"], "scheme": "https", "port": 443,
-                    "methods": ["GET", "POST"], "paths": [],
-                },
-                "disclosable": false,
-                "sealed": {
-                    "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
-                },
-            });
+            let args = token(entry, 1);
             house.signed(&cookie, "vault.put", &args).await;
         }
         let mut args = json!({ "platform": platform.word(), "bot": BOT });
@@ -138,6 +134,7 @@ impl Opens {
             cookie,
             pairing: args,
             channel: StandingId::mint(1, [9; 10]),
+            greeted,
             came,
         };
         opens.pairs().await;
@@ -152,10 +149,89 @@ impl Opens {
         self.channel = StandingId::parse(channel).unwrap();
     }
 
+    /// The token of `entry` is no more what it was: its person revokes it, or
+    /// enters it again.
+    async fn turns(&self, entry: &str, how: &str) {
+        if how == "revoked" {
+            let args = json!({ "entry": entry });
+            let revoked = self.house.calls(&self.cookie, "vault.revoke", &args).await;
+            assert_eq!(revoked.status, 200, "{revoked:?}");
+        } else {
+            drop(self.house.custody.clone().answers(sealed()));
+            let (cookie, args) = (&self.cookie, token(entry, 2));
+            self.house.signed(cookie, "vault.put", &args).await;
+        }
+    }
+
+    /// How often the teller was asked for a socket.
+    fn asked(&self) -> usize {
+        let jobs = self.house.custody.asked();
+        let sockets = jobs
+            .iter()
+            .filter(|(job, _)| matches!(job, Job::Socket { .. }));
+        sockets.count()
+    }
+
     async fn came(&mut self) -> Result<Came, BridgeError> {
         let came = timeout(WITHIN, self.came.recv()).await;
         came.expect("something comes").unwrap()
     }
+}
+
+fn sealed() -> Result<Answer, Refusal> {
+    Ok(Answer::Sealed {
+        envelope: Envelope("sealed-by-the-teller".to_owned()),
+    })
+}
+
+/// What puts the token `entry` in its person's vault, for the time `revision`.
+fn token(entry: &str, revision: u64) -> serde_json::Value {
+    json!({
+        "entry": entry, "revision": revision, "name": entry, "kind": "chat",
+        "destination": {
+            "hosts": ["slack.test", "slack.com"], "scheme": "https", "port": 443,
+            "methods": ["GET", "POST"], "paths": [],
+        },
+        "disclosable": false,
+        "sealed": {
+            "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
+        },
+    })
+}
+
+fn with_token() -> SocketRequest {
+    SocketRequest::WithToken {
+        url: "wss://slack.test/?v=10&encoding=json".to_owned(),
+        message: Template::parse(r#"{"op":2,"d":{"token":"{}"}}"#).unwrap(),
+    }
+}
+
+/// The teller's answer to `job`, which opens the socket it asks for.
+fn opened(job: &Job) -> Answer {
+    let Job::Socket { head, .. } = job else {
+        panic!("a socket is asked for")
+    };
+    let of = |name: &str| {
+        let mut named = head.headers.iter().filter(|(given, _)| given == name);
+        named.next().map(|(_, value)| value.clone())
+    };
+    let accept = accept_of(&of("sec-websocket-key").unwrap());
+    Answer::Head {
+        status: 101,
+        // The teller keeps what frames a request to itself, `upgrade` too.
+        headers: vec![("sec-websocket-accept".to_owned(), accept)],
+    }
+}
+
+/// Waits until `is` so.
+async fn until(what: &str, is: impl Fn() -> bool) {
+    let waits = async {
+        while !is() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let waited = timeout(WITHIN, waits).await;
+    waited.unwrap_or_else(|_| panic!("{what}"));
 }
 
 fn alone(url: &str) -> SocketRequest {
@@ -294,6 +370,97 @@ async fn a_socket_ends_with_the_channel_that_opened_it() {
     asked(&mut second).await;
 }
 
+/// A socket is good for the token it was opened with. The home closes it when
+/// that is revoked, and when it is entered again, which opens another; what
+/// comes over it from then on is heard by nobody. Another credential's end is
+/// nothing to it.
+#[tokio::test]
+async fn a_socket_ends_with_the_token_it_was_opened_with() {
+    for how in ["revoked", "entered again"] {
+        let url = "wss://wss.slack.test/link/";
+        let mut opens = Opens::new(Platform::Slack, alone(url), |custody| custody).await;
+        let (_, _, mut stream) = opens.house.dialed.next().await;
+        let head = asked(&mut stream).await;
+        let switches = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\
+             sec-websocket-accept: {}\r\n\r\n",
+            accept_of(key_in(&head))
+        );
+        let greets = [switches.as_bytes(), &frame(0x81, b"hello")].concat();
+        stream.write_all(&greets).await.unwrap();
+        assert_eq!(opens.came().await, Ok(Came::Text("hello".to_owned())));
+        assert_eq!(heard(&mut stream).await, (0x81, b"heard hello".to_vec()));
+        opens.turns(BOT, "revoked").await;
+        stream.write_all(&frame(0x81, b"still")).await.unwrap();
+        assert_eq!(opens.came().await, Ok(Came::Text("still".to_owned())));
+        assert_eq!(heard(&mut stream).await, (0x81, b"heard still".to_vec()));
+
+        opens.turns(OPENER, how).await;
+        // It may be closed by then.
+        let _ = stream.write_all(&frame(0x81, b"late")).await;
+        assert_eq!(opens.came().await, Err(BridgeError::Ended), "{how}");
+        assert_eq!(heard(&mut stream).await.0, 0x88);
+        let mut rest = Vec::new();
+        let ends = timeout(WITHIN, stream.read_to_end(&mut rest)).await;
+        ends.expect("it is closed").unwrap();
+        assert!(rest.is_empty(), "{rest:?}");
+        if how == "entered again" {
+            let (_, _, mut another) = opens.house.dialed.next().await;
+            asked(&mut another).await;
+        }
+    }
+}
+
+/// A platform says when the token is to go in, and may take its time. What
+/// was revoked or entered again meanwhile does not go in.
+#[tokio::test]
+async fn no_token_goes_in_that_ended_since_the_socket_was_opened() {
+    for how in ["revoked", "entered again"] {
+        let script = |custody: FakeCustody| custody.goes_by(opened, Vec::new());
+        let mut opens = Opens::new(Platform::Discord, with_token(), script).await;
+        let custody = opens.house.custody.clone();
+        until("it is open", || !custody.heard().is_empty()).await;
+        opens.turns(BOT, how).await;
+        opens.greeted.add_permits(1);
+        assert_eq!(opens.came().await, Err(BridgeError::Ended), "{how}");
+        let injected = custody.heard().contains(&Flow::Inject.into());
+        assert!(!injected, "{how}");
+    }
+}
+
+/// Where a platform is takes a moment to find out. A token that is revoked in
+/// that moment opens no socket, whoever has the connection.
+#[tokio::test]
+async fn no_socket_is_asked_for_by_a_token_that_ended_while_it_was_looked_up() {
+    let url = "wss://wss.slack.test/link/";
+    for (platform, request, entry) in [
+        (Platform::Slack, alone(url), OPENER),
+        (Platform::Discord, with_token(), BOT),
+    ] {
+        let script = |custody: FakeCustody| custody.goes_by(opened, Vec::new());
+        let mut opens = Opens::new(platform, request, script).await;
+        // The first is asked for by then, and nobody answers it.
+        let house = &opens.house;
+        until("it is looked up", || !house.pinned.asked().is_empty()).await;
+        let _first = if platform == Platform::Slack {
+            Some(house.dialed.next().await)
+        } else {
+            until("it is open", || !house.custody.heard().is_empty()).await;
+            None
+        };
+        let (looked_up, asked) = (house.pinned.asked().len(), opens.asked());
+        let goes_on = house.pinned.holds_the_next();
+        opens.pairs().await;
+        let pinned = opens.house.pinned.clone();
+        until("it is looked up", || pinned.asked().len() > looked_up).await;
+        opens.turns(entry, "revoked").await;
+        goes_on.cancel();
+        assert_eq!(opens.came().await, Err(BridgeError::Ended));
+        assert!(opens.house.dialed.is_quiet().await);
+        assert_eq!(opens.asked(), asked);
+    }
+}
+
 /// An address that is not the platform's own is dialed by nobody, and not
 /// even looked up.
 #[tokio::test]
@@ -323,30 +490,12 @@ async fn a_platform_that_sends_elsewhere_is_not_followed() {
 /// is where, and in which words the token's place is.
 #[tokio::test]
 async fn a_token_goes_in_by_the_teller_alone_and_where_the_bridge_says() {
-    let request = SocketRequest::WithToken {
-        url: "wss://slack.test/?v=10&encoding=json".to_owned(),
-        message: Template::parse(r#"{"op":2,"d":{"token":"{}"}}"#).unwrap(),
-    };
-    let opened = |job: &Job| {
-        let Job::Socket { head, .. } = job else {
-            panic!("a socket is asked for")
-        };
-        let of = |name: &str| {
-            let mut named = head.headers.iter().filter(|(given, _)| given == name);
-            named.next().map(|(_, value)| value.clone())
-        };
-        let accept = accept_of(&of("sec-websocket-key").unwrap());
-        Answer::Head {
-            status: 101,
-            // The teller keeps what frames a request to itself, `upgrade` too.
-            headers: vec![("sec-websocket-accept".to_owned(), accept)],
-        }
-    };
     // A message in two pieces, cut where nobody would.
     let hello = frame(0x81, b"hello");
     let pieces = vec![hello[..3].to_vec(), hello[3..].to_vec()];
     let script = |custody: FakeCustody| custody.goes_by(opened, pieces);
-    let mut opens = Opens::new(Platform::Discord, request, script).await;
+    let mut opens = Opens::new(Platform::Discord, with_token(), script).await;
+    opens.greeted.add_permits(1);
     assert_eq!(opens.came().await, Ok(Came::Text("hello".to_owned())));
     let jobs = opens.house.custody.asked();
     let sockets = jobs.iter().filter_map(|(job, _)| match job {

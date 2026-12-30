@@ -33,6 +33,12 @@ use crate::{Opus, rows};
 /// The most bytes of a function's canonical name.
 const MAX_FUNCTION_BYTES: usize = 512;
 
+const NO_SHARE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("runs_full"),
+    "CYFR has as many runs just now as it can hear.",
+);
+
 const GIVEN_BACK: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("child_given_back"),
@@ -258,6 +264,10 @@ impl Opus {
             chain: &chain(&live.rows, run)?,
             deadline,
         })?;
+        // It is claimed as it is admitted, as `Attach` is of any other.
+        if !self.nonces.sets_aside((run.id, Generation::FIRST)) {
+            return Err(Halt::Failed(NO_SHARE));
+        }
         let unsealed = |_| Halt::Failed(UNASSIGNABLE);
         let root = &endpoint.root;
         let own = root.attempt_keys(&of.call.attempt).map_err(unsealed)?;

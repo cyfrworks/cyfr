@@ -72,8 +72,12 @@ impl SessionHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Control, move |tx| {
             drop(call.enter(tx)?);
-            let session = call.session().ok_or(NO_SESSION)?;
-            let row = core.rows(tx).session(session.id())?.ok_or(NO_SESSION)?;
+            // A device is in none: it locks what it unlocked.
+            call.session().ok_or(NO_SESSION)?;
+            let row = core.rows(tx).session(call.args().session)?;
+            // Anybody else's is no session to them.
+            let own = row.filter(|row| row.person == call.person());
+            let row = own.ok_or(NO_SESSION)?;
             end_session(&core, tx, row)?;
             Ok(SessionEndAnswer::Ended {})
         }))

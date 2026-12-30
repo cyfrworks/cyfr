@@ -26,13 +26,13 @@ use opus::ops::{
     FileAccept, FileDecline, FileDelete, FileHandlers, FileList, FileLook, FileMove, FileOffer,
     FileOffers, FileRead, FileWithdraw, FileWrite,
 };
-use opus::testkit::Outside;
 use opus::{EgressPolicy, LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
 use prima::{AthanorId, Catalog, Generation, PersonId, Refusal, SharedThreadId, TurnId};
 use sanctum::testing::{
-    Directory, Inline, Parts, alice, athanor_of, by_device, neighbour, numbered, sits, unhurried,
+    Directory, Inline, Outside, Parts, alice, athanor_of, by_device, neighbour, numbered, sits,
+    unhurried,
 };
 use sanctum::{
     Caller, Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum, TurnClaim,
@@ -136,6 +136,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(rooms.clone()),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let [sender, recipient, other, outsider] =
             [1, 2, 3, 4].map(|n| PersonId::mint(1, numbered(n)));
