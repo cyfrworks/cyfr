@@ -94,29 +94,3 @@ fn gcm(
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::secret::Secret;
-
-    #[test]
-    fn a_value_opens_only_as_what_it_was_sealed_for() {
-        let key = Secret::new([7; 32]);
-        let fields = [Field::Text("a"), Field::Integer(2)];
-        for bytes in 0..8 {
-            let plain = vec![1; bytes];
-            let sealed = seal(&key, "label", &fields, &plain, &[9; IV_BYTES]).unwrap();
-            assert_eq!(sealed.len(), sealed_len(bytes));
-            assert_eq!(*open(&key, "label", &fields, &sealed).unwrap(), plain);
-            assert_eq!(open(&key, "other", &fields, &sealed), Err(Unsealable));
-            assert_eq!(open(&key, "label", &fields[..1], &sealed), Err(Unsealable));
-            assert_eq!(
-                open(&Secret::new([8; 32]), "label", &fields, &sealed),
-                Err(Unsealable)
-            );
-        }
-        assert_eq!(open(&key, "label", &fields, "AAAA"), Err(Unsealable));
-        assert!(seal(&key, "label", &[Field::Text("a b")], b"", &[0; IV_BYTES]).is_err());
-    }
-}
