@@ -60,20 +60,25 @@ const TOLERANCE_MS: u64 = 60_000;
 const CLIENT: &str = "pcl_";
 
 /// Every reason a device is not let in over its channel, said alike: the
-/// home does not know it, it waits, it was removed, it is someone else's, or
-/// it did not prove its key.
+/// home does not know it, it was removed, it is someone else's, or it did not
+/// prove its key.
 const NOT_LET_IN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
 );
-/// Said to a device that a restore put out, until the home has read its
-/// person's account since: its key may have been taken away meanwhile.
+/// Said to a device that a restore put out, and to its person as they let it
+/// back in, until the home has read their account since: its key may have
+/// been taken away meanwhile.
 const UNREAD_SINCE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("account_unread_since"),
     "This CYFR was restored and has not read your account since. This device waits until it has.",
 );
+/// What a device that waits shows its person: where they answer for it.
+const LET_IT_IN: &str = "This device waits for you. Open this CYFR in a browser or on another device of yours, and let it in under Security.";
+/// The same of one that a restore put out.
+const LET_IT_BACK_IN: &str = "This CYFR was restored, so this device waits for you. Open this CYFR in a browser or on another device of yours, and let it back in under Security.";
 /// Said to a device that calls itself what its person could not be shown,
 /// wherever it stands with the home. What the home calls it stays.
 const NOT_A_NAME: Refusal = Refusal::new(
@@ -378,14 +383,14 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     core.unlocking.end(tx, kid, None);
     rows.signal(DEVICES);
     // The installation it said hello through is listed no more: nothing
-    // makes it a way back for a device its person let go.
+    // keeps it for a device its person let go.
     rows.drop_link_peers_by(&kid)?;
     core.link.changed(tx);
     Ok(())
 }
 
-/// Ends every device of `person` that waits, is let in or may come back by
-/// itself, and that `ends` says.
+/// Ends every device of `person` that waits, is let in or is suspended, and
+/// that `ends` says.
 pub(crate) fn end_where(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -394,7 +399,7 @@ pub(crate) fn end_where(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     for device in rows.devices_of(person)? {
-        let is_out = device.state == DeviceState::Removed && !may_return(&rows, &device)?;
+        let is_out = device.state == DeviceState::Removed && !is_suspended(&rows, &device)?;
         if !is_out && ends(&device) {
             end(core, tx, device)?;
         }
@@ -522,23 +527,25 @@ fn named(
     (device.state == state).then_some(device).ok_or(NO_DEVICE)
 }
 
-/// Whether `device`, which a declared restore put out, may come back by
-/// itself: the installation it said hello through waits for it
-/// (`Devices::answer`), until its person removes it.
-pub(crate) fn may_return(rows: &Rows<'_, '_>, device: &DeviceRow) -> Kept<bool> {
+/// Whether a declared restore put `device` out and its person has not answered
+/// for it since: the installation it said hello through is kept for it, and
+/// there it waits (`Devices::answer`) until they let it back in or remove it.
+pub(crate) fn is_suspended(rows: &Rows<'_, '_>, device: &DeviceRow) -> Kept<bool> {
     Ok(device.state == DeviceState::Removed && !rows.ways_back(&device.kid)?.is_empty())
 }
 
 /// `person`'s device that they name `named`, where removing it takes
-/// anything away: it is let in, or may come back by itself.
+/// anything away: it is let in, or is suspended.
 fn removable(rows: &Rows<'_, '_>, person: PersonId, named: &str) -> Result<DeviceRow, Refusal> {
     let device = theirs(rows, person, named)?;
     let is_in = device.state == DeviceState::Admitted;
-    let is_removable = is_in || may_return(rows, &device)?;
+    let is_removable = is_in || is_suspended(rows, &device)?;
     is_removable.then_some(device).ok_or(NO_DEVICE)
 }
 
 /// The same for one that is to be let in, whose account still lists its key.
+/// Of one that a restore put out, what the snapshot knew of the account does
+/// not say so.
 fn listed(
     rows: &Rows<'_, '_>,
     person: PersonId,
@@ -548,6 +555,9 @@ fn listed(
     let device = named(rows, person, device, state)?;
     let person = rows.person(person)?.ok_or(NO_DEVICE)?;
     key_of(&held_of(&person)?, &device.kid).ok_or(NO_DEVICE)?;
+    if rows.ways_back(&device.kid)?.iter().any(|row| row.unread) {
+        return Err(UNREAD_SINCE);
+    }
     Ok((person, device))
 }
 
@@ -598,7 +608,7 @@ pub(crate) fn is_removed(
     device: &str,
 ) -> Result<bool, Refusal> {
     match theirs(rows, person, device) {
-        Ok(device) => Ok(device.state == DeviceState::Removed && !may_return(rows, &device)?),
+        Ok(device) => Ok(device.state == DeviceState::Removed && !is_suspended(rows, &device)?),
         Err(why) if why == NO_DEVICE => Ok(false),
         Err(why) => Err(why),
     }
@@ -758,6 +768,8 @@ impl Asking {
 /// whoever has its channel.
 #[must_use]
 pub struct Waits {
+    /// What it shows its person meanwhile: where they answer for it.
+    pub message: &'static str,
     kid: Digest,
     person: PersonId,
     peer: Option<PeerKey>,
@@ -961,13 +973,13 @@ impl Devices {
     /// someone the home knows waits for them, unless it is let in already:
     /// then it has another certificate.
     ///
-    /// A key a declared restore suspended is a way back for the device that
-    /// said hello through it before (`may_return`): that device, its person's
-    /// account read afresh, is let in again though the restore removed it,
-    /// and the installation is theirs as it was. That is once the account was
-    /// read since the restore, and until then it waits. Nobody else, and no other
-    /// device of theirs, is let in through that key by anything: what somebody
-    /// new brought, as an invitation, is good at another.
+    /// A key a declared restore suspended is kept for the device that said
+    /// hello through it before (`is_suspended`): that device waits there for
+    /// its person, whatever it brings, and the installation is theirs as it
+    /// was once they let it back in. Until the account was read since the
+    /// restore it does not even wait. Nobody else, and no other device of
+    /// theirs, is let in through that key by anything: what somebody new
+    /// brought, as an invitation, is good at another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -1003,7 +1015,7 @@ impl Devices {
             let (rows, now) = (held.rows_mut(tx), tx.now());
             let person = rows.person(id)?.ok_or(NOT_LET_IN)?;
             let at = (&asking.home, asking.ingress);
-            // Whose way back the installation is, if a restore suspended it.
+            // Whom the installation is kept for, if a restore suspended it.
             let suspended = match &asking.peer {
                 Some(peer) => rows.link_peer(peer)?.filter(|row| row.suspended),
                 None => None,
@@ -1044,17 +1056,15 @@ impl Devices {
             }
             let issued = match device.state {
                 DeviceState::Admitted => certify(&held, &rows, &person, &mut device, at.0, now.0)?,
-                _ if begins || returns => {
-                    // One that comes back is let in by the key that had let it
-                    // in before, and ends with that.
-                    let by = device.signer.filter(|_| !begins);
-                    let signed = (by.unwrap_or(device.kid), at.0);
+                DeviceState::Waiting if begins => {
+                    let signed = (device.kid, at.0);
                     admit(&held, &rows, &person, &mut device, signed, now.0)?
                 }
-                _ => {
+                DeviceState::Waiting | DeviceState::Removed => {
                     rows.set_device(&device)?;
                     rows.signal(DEVICES);
                     return Ok(Greeted::Waits(Waits {
+                        message: if returns { LET_IT_BACK_IN } else { LET_IT_IN },
                         kid: device.kid,
                         person: id,
                         peer: asking.peer,
@@ -1073,15 +1083,17 @@ impl Devices {
     }
 
     /// Whether the person of a device that waits has answered it: it is let
-    /// in, or none while it waits still. One they refused is refused.
+    /// in, or none while it waits still. One they refused or removed is
+    /// refused.
     pub async fn settled(&self, waits: &Waits) -> Result<Option<LetIn>, Refusal> {
         let core = self.core.clone();
         let (kid, of, peer) = (waits.kid, waits.person, waits.peer);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
-            let waits = |row: DeviceRow| row.person == of && row.state == DeviceState::Waiting;
-            if rows.device(&kid)?.is_some_and(waits) {
+            if let Some(row) = rows.device(&kid)?.filter(|row| row.person == of)
+                && (row.state == DeviceState::Waiting || is_suspended(&rows, &row)?)
+            {
                 return Ok(None);
             }
             let (person, mut device) = let_in(&rows, kid)?;

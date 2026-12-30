@@ -264,8 +264,8 @@ impl Roster {
     }
 }
 
-/// Said to whoever comes with a word of their own through what waits for
-/// somebody else to come back.
+/// Said to whoever comes with a word of their own through what is kept for
+/// somebody else's device.
 pub(crate) const ANOTHERS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("installation_anothers"),
@@ -286,7 +286,7 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
         if admitted && !row.suspended && device_stands {
             return Ok(Reach::Standing(row.person));
         }
-        // That key alone is a way back for its person, whatever else is open.
+        // Its person's device waits there for them, whatever else is open.
         if admitted && row.suspended {
             return Ok(Reach::Joining);
         }
@@ -311,9 +311,9 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
 /// them or their `device` in through it. A peer that stands already stays
 /// whose it is, and one they came through by a browser alone is the first
 /// device's of theirs that is let in through it: it stands for as long as
-/// that is, and is its way back. One that a restore suspended is the way back
-/// of the one person and the one device it was of, and nobody else who comes
-/// through it is let in: whatever they brought is good at another.
+/// that is. One that a restore suspended is kept for the one person and the one
+/// device it was of, and nobody else who comes through it is let in: whatever
+/// they brought is good at another.
 pub(crate) fn came_through(
     core: &Core,
     tx: &WriteTx<'_>,

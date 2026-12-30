@@ -19,7 +19,7 @@ use prima::{CardId, RestoreId};
 use crate::authority::StandingKind;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
-use crate::devices::may_return;
+use crate::devices::is_suspended;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::rows::{
     AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, DeviceRow,
@@ -156,14 +156,14 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
 
     let mut devices = Vec::new();
     for device in rows.devices_of(person.id)? {
-        if may_return(rows, &device)? {
+        if is_suspended(rows, &device)? {
             devices.push(called(device));
         }
     }
     groups.push(Group {
         untrusted: true,
-        page: Some("Settings → Devices"),
-        ..Group::of("Devices that may come back", devices)
+        page: Some("Security"),
+        ..Group::of("Suspended devices", devices)
     });
 
     let of_a_kind = |kind| match kind {
@@ -347,8 +347,8 @@ mod tests {
         let last = format!("{} and 4 more", names[4..8].join(", "));
         assert_eq!(cut, [names[..4].join(", "), last.clone()]);
         // Where each is to be answered for, it says where they all are.
-        let cut = lines(&names, 2, Some("Settings → Devices"));
-        assert_eq!(cut[1], format!("{last}, in Settings → Devices"));
+        let cut = lines(&names, 2, Some("Security"));
+        assert_eq!(cut[1], format!("{last}, in Security"));
         assert!(cut[1].chars().count() <= MAX_VALUE_CHARS);
     }
 }

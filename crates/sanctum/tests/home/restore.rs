@@ -159,7 +159,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
                 return None;
             }
             set(&mut row, "state", "suspended");
-            // It is a way back once its person's account was read again.
+            // It is good for nothing until its person's account was read again.
             set(&mut row, "unread", "1");
         }
         // A token nobody opened is spent, at the time of the restore.
@@ -716,7 +716,7 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
             ),
             // The one the home let in until then, and one that an earlier
             // restore put out, each through its installation.
-            a_fact("Devices that may come back", "Phone 2, Phone 4", true),
+            a_fact("Suspended devices", "Phone 2, Phone 4", true),
             a_fact(
                 "Suspended chats",
                 "Chat app 1, Chat app 2, Telegram chat-7",

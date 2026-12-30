@@ -365,10 +365,12 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         self.says(&admitted).await.map_err(|_| None)
     }
 
-    /// Waits until the person of a device that waits has answered for it.
-    /// The device says nothing meanwhile, and after a while says hello
-    /// again.
+    /// Waits until the person of a device that waits has answered for it,
+    /// which is told where they do. The device says nothing meanwhile, and
+    /// after a while says hello again.
     async fn waits(&mut self, waits: &Waits) -> Result<LetIn, Ends> {
+        let told = FromHome::Waits(waits.message.to_owned());
+        self.says(&told).await.map_err(|_| None)?;
         let within = Instant::now() + WAITS_WITHIN;
         let mut changed = self.home.sanctum.store().signal(DEVICES);
         loop {

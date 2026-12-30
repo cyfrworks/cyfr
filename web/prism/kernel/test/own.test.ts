@@ -94,7 +94,7 @@ test("the page says who acts for its person and how each stands, every page of i
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
-      ["Tablet, which calls itself Kitchen now, put out by a restore, and may come back by itself", ["Remove", "Let back in"]],
+      ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["Old laptop removed", ["Let back in"]],
       ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],

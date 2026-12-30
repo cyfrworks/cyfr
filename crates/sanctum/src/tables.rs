@@ -2067,8 +2067,8 @@ impl RowsMut<'_, '_> {
         self.takes(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
     }
 
-    /// The account of `person` was read: each way back of theirs is one from
-    /// here on.
+    /// The account of `person` was read: whatever of theirs a restore suspended
+    /// waits for them from here on.
     pub(crate) fn read_since(&self, person: PersonId) -> Kept<()> {
         self.run(READ_LINK_PEERS, Binds(vec![("person_id", text(person))]))
     }

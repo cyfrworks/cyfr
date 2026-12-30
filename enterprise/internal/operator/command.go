@@ -268,8 +268,7 @@ it be opened again. It prints the restore's id for each
 A declared restore is run as the home opens next. It signs every person out,
 ends their devices, shares, invitations and setup links, and suspends every
 credential, paired chat, schedule, webhook and feed until its person turns
-it on again. A device that had come in through its own link can come back by
-its key, until its person removes it. That is so whether or not the home's files were changed while it
+it on again. That is so whether or not the home's files were changed while it
 was barred, which cyfr-hostd cannot know.`,
 	},
 	{

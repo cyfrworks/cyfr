@@ -292,7 +292,7 @@ impl Home {
         )
     }
 
-    async fn asks_return(&self, me: &Caller, args: RawCall) -> Outcome {
+    pub(super) async fn asks_return(&self, me: &Caller, args: RawCall) -> Outcome {
         call!(
             self,
             me,

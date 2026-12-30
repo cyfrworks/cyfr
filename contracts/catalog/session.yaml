@@ -24,7 +24,7 @@ operations:
 
   # The person's sessions that go on, the newest first, the last that one
   # frame holds, and a page of their devices here: first those that are let in
-  # or may come back, then those that were removed, each the newest first. A
+  # or suspended, then those that were removed, each the newest first. A
   # device that waits is in `pairing.waiting`. No part of a session's token is
   # said.
   session.list:
@@ -143,9 +143,9 @@ $defs:
       # itself something else since, that.
       name: { type: string, minLength: 1, maxLength: 64 }
       calls_itself: { type: string, minLength: 1, maxLength: 64 }
-      # Suspended is one that a restore put out and that may come back by
-      # itself, through the installation it came by, until its person removes
-      # it.
+      # Suspended is one that a restore put out, for which its person has not
+      # answered since: it waits where it came by until they let it back in
+      # (`pairing.readmit`) or remove it.
       state: { type: string, enum: [admitted, suspended, removed] }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }

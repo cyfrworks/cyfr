@@ -69,7 +69,7 @@ const (
 	restoreBarrier = "CYFR_RESTORE_INCOMPLETE"
 )
 
-// restoredSignIns is what the declared restore cannot take away, said once: a
+// restoredSignIns is the declared restore's one exception, said once: a
 // program's own sign-in is no credential CYFR holds, so the restore cannot
 // suspend it, and it comes back live with the folder that holds it.
 const restoredSignIns = "Every program's sign-in in the folders programs keep is back as the snapshot held it, and works: one signed out since the snapshot is signed in again. Where a copy of the snapshot may be known, sign each program out at its provider and reset its folder (Reset folder on the program), then sign it in again."
