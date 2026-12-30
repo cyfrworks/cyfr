@@ -22,6 +22,7 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 	var v struct {
 		Comment        string            `json:"comment"`
 		FloorBytes     uint64            `json:"floor_bytes"`
+		RelayBytes     uint64            `json:"relay_bytes"`
 		FloorRunners   int               `json:"floor_runners"`
 		MachineBytes   uint64            `json:"machine_bytes"`
 		MachineCeiling uint64            `json:"machine_ceiling_bytes"`
@@ -50,7 +51,7 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 	}
 	names := map[string]Class{"runner": Runner, "build": Build, "session": Session}
 	ms := func(d time.Duration) int64 { return d.Milliseconds() }
-	if v.FloorBytes != FloorBytes || v.FloorRunners != FloorRunners || v.MachineBytes != MachineBytes ||
+	if v.FloorBytes != FloorBytes || v.RelayBytes != RelayBytes || v.FloorRunners != FloorRunners || v.MachineBytes != MachineBytes ||
 		v.MachineCeiling != MachineCeilingBytes || v.RoomWaitMs != ms(RoomWait) ||
 		v.AllowanceMs != ms(AllowanceFor) || v.StaleMs != ms(StaleAfter) {
 		t.Fatalf("the vector's numbers %+v differ from the keeper's", v)
@@ -99,8 +100,8 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 const mib = 1 << 20
 
 // The sizing rule, at the machines the plan names, beside core (a reserve
-// of 2,304 MiB and a share of 800): at 8 GiB W is 4,832 and rest 4,792; at
-// 4 GiB 608 and 568; at 3,104 MiB and under no work at all. Rest is W less
+// of 2,304 MiB and a share of 800): at 8 GiB W is 4,832 and rest 4,786; at
+// 4 GiB 608 and 562; at 3,104 MiB and under no work at all. Rest is W less
 // F to the byte, and none where W is one byte short of F. A container's
 // own limit below the machine's less the reserve is the budget, and a
 // keeper with no floor's role keeps no F.
@@ -110,12 +111,12 @@ func TestTheSizingRule(t *testing.T) {
 		limited, floor  bool
 		budget, w, rest uint64
 	}{
-		"8 GiB":                   {7936 * mib, 0, false, true, 5632 * mib, 4832 * mib, 4792 * mib},
-		"4 GiB":                   {3712 * mib, 0, false, true, 1408 * mib, 608 * mib, 568 * mib},
+		"8 GiB":                   {7936 * mib, 0, false, true, 5632 * mib, 4832 * mib, 4786 * mib},
+		"4 GiB":                   {3712 * mib, 0, false, true, 1408 * mib, 608 * mib, 562 * mib},
 		"3,104 MiB":               {3104 * mib, 0, false, true, 800 * mib, 0, 0},
 		"under the reserve":       {2048 * mib, 0, false, true, 0, 0, 0},
-		"a smaller container":     {7936 * mib, 2048 * mib, true, true, 2048 * mib, 1248 * mib, 1208 * mib},
-		"a larger container":      {7936 * mib, 16384 * mib, true, true, 5632 * mib, 4832 * mib, 4792 * mib},
+		"a smaller container":     {7936 * mib, 2048 * mib, true, true, 2048 * mib, 1248 * mib, 1202 * mib},
+		"a larger container":      {7936 * mib, 16384 * mib, true, true, 5632 * mib, 4832 * mib, 4786 * mib},
 		"W a byte over F":         {3104*mib + FloorBytes + 1, 0, false, true, 800*mib + FloorBytes + 1, FloorBytes + 1, 1},
 		"W at F":                  {3104*mib + FloorBytes, 0, false, true, 800*mib + FloorBytes, FloorBytes, 0},
 		"W a byte under F":        {3104*mib + FloorBytes - 1, 0, false, true, 800*mib + FloorBytes - 1, FloorBytes - 1, 0},

@@ -57,6 +57,10 @@ pub mod session {
         };
         type Args = SessionEndArgs;
         type Answer = SessionEndAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -174,6 +178,10 @@ pub mod session {
         };
         type Args = SessionLockArgs;
         type Answer = SessionLockAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -243,6 +251,14 @@ pub mod session {
         };
         type Args = SessionUnlockArgs;
         type Answer = SessionUnlockAnswer;
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    SessionUnlockAnswer::Challenge(..) => ::prima::op::CameTo::Begun,
+                    SessionUnlockAnswer::Ticketed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
