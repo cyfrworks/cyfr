@@ -17,7 +17,7 @@
 # which keeps the guest from cyfr.run and tailcat.dev, candidate_release_load
 # and candidate_images_load, this tree's release and its images in the guest,
 # account_standin and account_service, the account service in the guest,
-# home_settings, which has the guest's home read accounts there, link_off, and
+# home_settings, which has the guest's home read accounts there, and
 # guest_forward, a port of this machine's that is the guest's.
 #
 # No setup link's token is kept: pane_save takes it out of every transcript,
@@ -701,15 +701,6 @@ YAML
     fail ".env was not given the account service"
 }
 
-# link_off: once the first run has written .env, before the start, the home's
-# link is off, CYFR_LINK out of .env as `cyfr access link off` leaves it: on,
-# the guest would reach tailcat.dev and Tailscale's relays every night.
-# tests/link-proof proves the link, against a relay of its own.
-link_off() {
-  guest_ssh "sed -i '/^CYFR_LINK=/d' ~/cyfr/.env" >"$GUEST_DIR/link-off.txt" 2>&1 || fail "the home's link was not turned off ($GUEST_DIR/link-off.txt)"
-  check "the home's .env has the link off" guest_ssh "! grep -q '^CYFR_LINK=' ~/cyfr/.env"
-}
-
 # Nothing in the run reaches cyfr.run: before the install script, the
 # guest's firewall drops every packet to cyfr.run's addresses, as this
 # host resolves them, whether a program on the guest or a container sends
@@ -717,11 +708,11 @@ link_off() {
 # at every boot. Their counters say whether anything tried.
 #
 # Nor does anything learn an address of tailcat.dev, where a link service
-# fetches its relays at every start, though the home's own link is off
-# (link_off). The same unit drops every DNS question for that name sent to
+# fetches its relays at every start: a CYFR's link is off until somebody turns
+# it on, and nobody does here. The same unit drops every DNS question for that name sent to
 # port 53, UDP or TCP, over IPv4 or IPv6, so neither family's address, nor
 # one the name answers with later, is ever learnt. Those rules count the
-# questions for the name, which each guard read says.
+# questions for the name, of which there are none.
 CYFR_RUN_ADDRESSES=""
 cyfr_run_guard() {
   local exec="" a family chain proto
@@ -751,9 +742,8 @@ ExecStart=/usr/sbin/iptables -w -t raw -A PREROUTING -d $a -m comment --comment 
 # cyfr_run_guarded WHEN [final]: the guard's rules stand, each address's
 # two, in GUEST_DIR/cyfr-run-guard-WHEN.txt with their counters, and the
 # eight for tailcat.dev, in GUEST_DIR/link-guard-WHEN.txt with theirs,
-# whose sum, the questions for the name dropped since the last boot, the
-# check names; with final, the cyfr.run counters since the last boot say
-# nothing tried.
+# whose sum is the questions for the name since the last boot; with final,
+# the counters since the last boot say that nothing tried either.
 cyfr_run_guarded() {
   local file="$GUEST_DIR/cyfr-run-guard-$1.txt" link="$GUEST_DIR/link-guard-$1.txt" tried asked
   guest_root_out 'iptables -w -t raw -L -v -n -x' >"$file"
@@ -761,11 +751,12 @@ cyfr_run_guarded() {
     sh -c 'for a in $2; do [ "$(grep cyfr-proof-guard "$1" | grep -c " $a ")" = 2 ] || exit 1; done' sh "$file" "$CYFR_RUN_ADDRESSES"
   guest_root_out 'iptables -w -t raw -L -v -n -x && ip6tables -w -t raw -L -v -n -x' >"$link"
   asked=$(awk '/cyfr-proof-link-guard/ { n += $1 } END { print n + 0 }' "$link")
-  check "the guest drops every DNS question for tailcat.dev, over IPv4 and IPv6 ($asked dropped since its last boot)($1)" \
+  check "the guest drops every DNS question for tailcat.dev, over IPv4 and IPv6 ($1)" \
     sh -c '[ "$(grep -c cyfr-proof-link-guard "$1")" = 8 ]' sh "$link"
   [ "${2:-}" = final ] || return 0
   tried=$(awk '/cyfr-proof-guard/ { n += $1 } END { print n + 0 }' "$file")
   check "nothing on the guest sent a packet to cyfr.run since its last boot ($tried dropped)" test "$tried" = 0
+  check "nothing on the guest asked for tailcat.dev since its last boot ($asked dropped)" test "$asked" = 0
 }
 
 # guest_root COMMAND: COMMAND as root over SSH, the harness's own setup, the
@@ -811,7 +802,7 @@ guest_forward() {
 home_answers() { guest_ssh "curl -sf --max-time 5 $HOME_AT/ | grep -q '/_k/[0-9a-f]*\.js'"; }
 
 # home_runs [RECORD]: whether the services that run are those of a home reached
-# from this computer alone, its link off, within a minute, named in
+# from this computer alone, with no link, within a minute, named in
 # GUEST_DIR/RECORD (runs.txt): the teller ends and starts again when it has had
 # nothing to do.
 home_runs() {

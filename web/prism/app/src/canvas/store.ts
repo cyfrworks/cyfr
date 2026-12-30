@@ -8,7 +8,8 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
-import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
+import { stopped } from "../stopped.ts";
+import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Material, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
 import { propsOf } from "./types.ts";
 
@@ -39,10 +40,10 @@ export interface Draft {
   made: Revision;
   /** The face it was last laid against. */
   face: Blob | undefined;
-  values: Record<string, Value>;
-  labels: Record<string, string>;
+  values: Map<string, Value>;
+  labels: Map<string, string>;
   /** The choices each picked answer was picked among, by their words: an answer names a choice by its place among them. */
-  choices: Record<string, readonly string[]>;
+  choices: Map<string, readonly string[]>;
   /** It was written for an earlier form: the person reads it over before sending. */
   earlier: boolean;
   /** Answers whose questions are gone, as their person gave them. They are not sent. */
@@ -113,7 +114,14 @@ function carried(picked: readonly number[], from: readonly string[], to: readonl
   }
   return { still, lost };
 }
-const draft = (view: NodeView): Draft => ({ made: view.made, face: view.face, values: {}, labels: {}, choices: {}, earlier: false, unsent: [], sending: false, edits: 0 });
+/** The files a node names, as its home counts them: its own, and the picture of each material it has. */
+function named(view: NodeView): AssetId[] {
+  const [props] = Object.values(view.is) as { asset?: AssetId; material?: Material; blocks?: { material?: Material }[]; parts?: { material?: Material }[] }[];
+  const materials = [props?.material, ...(props?.blocks ?? []).map(({ material }) => material), ...(props?.parts ?? []).map(({ material }) => material)];
+  return [props?.asset, ...materials.map((material) => material?.texture)].filter((asset) => asset !== undefined);
+}
+
+const draft = (view: NodeView): Draft => ({ made: view.made, face: view.face, values: new Map(), labels: new Map(), choices: new Map(), earlier: false, unsent: [], sending: false, edits: 0 });
 const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
 
 interface Held {
@@ -152,7 +160,10 @@ export class CanvasStore {
   readonly #watchers = new Set<(told: Told) => void>();
   readonly #noticed: (notice: Notice) => void;
   readonly #nodes = new Map<NodeId, NodeView>();
-  readonly #assets = new Map<AssetId, Asset>();
+  /** The facts of the files each node names, as they came with the view of it that was taken: they go when it goes. */
+  readonly #facts = new Map<NodeId, readonly Asset[]>();
+  /** The assets the nodes name, in the order of their names: worked out once for each change. */
+  #assets: Map<AssetId, Asset> | undefined;
   /** The highest revision each ID was told anything at, a removal's included. */
   readonly #told = new Map<NodeId, Revision>();
   readonly #drafts = new Map<NodeId, Draft>();
@@ -195,7 +206,8 @@ export class CanvasStore {
     if (this.#ended) return;
     const reading = this.#halt();
     this.#nodes.clear();
-    this.#assets.clear();
+    this.#facts.clear();
+    this.#assets = undefined;
     this.#told.clear();
     this.#drafts.clear();
     this.#inside = undefined;
@@ -285,12 +297,20 @@ export class CanvasStore {
   }
 
   asset(asset: AssetId | undefined): Asset | undefined {
-    return asset === undefined ? undefined : this.#assets.get(asset);
+    return asset === undefined ? undefined : this.#named().get(asset);
   }
 
-  /** Every asset of the canvas, in the order of their names. */
+  /** Every asset the canvas names now, in the order of their names: what its home counts, and no file that a node named once. */
   assets(): Asset[] {
-    return [...this.#assets.values()].sort((one, other) => (one.asset < other.asset ? -1 : 1));
+    return [...this.#named().values()];
+  }
+
+  /** What each asset ID stands for. An ID that was let go of may name another file later: the node that changed last says which it is now. */
+  #named(): ReadonlyMap<AssetId, Asset> {
+    if (this.#assets) return this.#assets;
+    const changed = (node: NodeId) => this.#nodes.get(node)?.changed ?? 0;
+    const newest = new Map([...this.#facts].sort(([one], [other]) => changed(one) - changed(other)).flatMap(([, assets]) => assets.map((asset) => [asset.asset, asset] as const)));
+    return (this.#assets = new Map([...newest].sort(([one], [other]) => (one < other ? -1 : 1))));
   }
 
   // ── reading and following ────────────────────────────────────
@@ -356,28 +376,31 @@ export class CanvasStore {
           const { revision, nodes, gone, assets } = change.batch;
           this.#merge(revision, nodes, gone, assets);
         },
-        end: (reason) => {
+        end: (reason, message) => {
           if (reading !== this.#reading) return;
           this.#stop = undefined;
           if (reason === "gap" || reason === "activation_changed") return this.open();
-          this.#over(reason === "revoked" ? "You are in this thread no more." : "This canvas cannot be followed any further. Open it again.");
+          this.#over(stopped(reason, "this canvas", message));
         },
       },
       String(after),
     );
   }
 
-  /** The one rule: a view or a removal is taken only at a higher revision than its ID was last told at. */
+  /** The one rule: a view or a removal is taken only at a higher revision than its ID was last told at. A view that is not taken brings no facts of its files. */
   #merge(revision: Revision, nodes: readonly NodeView[], gone: Batch["gone"], assets: readonly Asset[]): void {
     const changed = new Set<NodeId>();
     const remade = new Set<NodeId>();
-    for (const asset of assets) this.#assets.set(asset.asset, asset);
+    const facts = new Map(assets.map((asset) => [asset.asset, asset]));
     for (const view of nodes) {
       if (view.changed <= (this.#told.get(view.node) ?? -1)) continue;
       const was = this.#nodes.get(view.node);
       if (was && was.made !== view.made) remade.add(view.node);
       this.#told.set(view.node, view.changed);
       this.#nodes.set(view.node, view);
+      const files = named(view).flatMap((asset) => facts.get(asset) ?? []);
+      if (files.length > 0) this.#facts.set(view.node, files);
+      else this.#facts.delete(view.node);
       changed.add(view.node);
       this.#lay(view);
     }
@@ -385,6 +408,7 @@ export class CanvasStore {
       if (at <= (this.#told.get(node) ?? -1)) continue;
       this.#told.set(node, at);
       if (!this.#nodes.delete(node)) continue;
+      this.#facts.delete(node);
       changed.add(node);
       remade.add(node);
       this.#drafts.delete(node);
@@ -402,6 +426,7 @@ export class CanvasStore {
       moved.add(node);
     }
     this.#forget();
+    if (changed.size > 0) this.#assets = undefined;
     if (changed.size > 0 || moved.size > 0) this.#inside = undefined;
     this.#say({ nodes: changed, moved, remade, all: false });
   }
@@ -618,7 +643,7 @@ export class CanvasStore {
     held.edits++;
     delete held.trouble;
     if (earlier) held.earlier = true;
-    const label = held.labels[key] ?? (field ? labelOf(field) : key);
+    const label = held.labels.get(key) ?? (field ? labelOf(field) : key);
     let now = value;
     // What was picked among an earlier form's choices is picked among the ones there are now, by its words.
     if (earlier && field && value && "picked" in value) {
@@ -633,10 +658,10 @@ export class CanvasStore {
       if (now !== undefined && !empty(now)) held.unsent.push({ label, says: saidOf(now, field?.choices ?? among) });
       return this.#touched(node);
     }
-    if (now === undefined) delete held.values[key];
-    else held.values[key] = now;
-    held.labels[key] = labelOf(field);
-    held.choices[key] = field.choices ?? [];
+    if (now === undefined) held.values.delete(key);
+    else held.values.set(key, now);
+    held.labels.set(key, labelOf(field));
+    held.choices.set(key, field.choices ?? []);
     if (earlier) this.#touched(node);
   }
 
@@ -666,7 +691,7 @@ export class CanvasStore {
     // Only what the form as it is now asks, in a way it takes, is sent.
     let unfit = false;
     const misformed: string[] = [];
-    for (const [key, value] of Object.entries(held.values)) {
+    for (const [key, value] of [...held.values]) {
       const field = fields.find((one) => one.key === key);
       if (field && (fits(field, value) || empty(value))) continue;
       // What its person typed here, into this question, stays for them to mend. Anything else is no answer to it.
@@ -674,11 +699,11 @@ export class CanvasStore {
         misformed.push(`${labelOf(field)} is not a ${field.asks === "date" ? "day" : "figure"}`);
         continue;
       }
-      held.unsent.push({ label: held.labels[key] ?? key, says: saidOf(value, held.choices[key]) });
-      delete held.values[key];
+      held.unsent.push({ label: held.labels.get(key) ?? key, says: saidOf(value, held.choices.get(key)) });
+      held.values.delete(key);
       held.earlier = unfit = true;
     }
-    const missing = fields.filter((field) => field.needed && empty(held.values[field.key]));
+    const missing = fields.filter((field) => field.needed && empty(held.values.get(field.key)));
     if (unfit) held.trouble = "Some answers no longer fit this form. Read it over, then send.";
     else if (misformed.length > 0) held.trouble = `${misformed.join(", ")}.`;
     else if (missing.length > 0) held.trouble = `Still needed: ${missing.map(labelOf).join(", ")}.`;
@@ -687,7 +712,7 @@ export class CanvasStore {
       this.#touched(node);
       return "refused";
     }
-    const sent: Filled[] = fields.flatMap(({ key }) => (empty(held.values[key]) ? [] : [{ key, value: held.values[key] as Value }]));
+    const sent: Filled[] = fields.flatMap(({ key }) => (empty(held.values.get(key)) ? [] : [{ key, value: held.values.get(key) as Value }]));
     const edits = held.edits;
     const reading = this.#reading;
     held.sending = true;
@@ -711,26 +736,26 @@ export class CanvasStore {
     if (held.made !== view.made) return void this.#drafts.delete(view.node);
     if (held.face === view.face) return;
     const fields = propsOf(view, "form")?.fields ?? [];
-    for (const [key, value] of Object.entries(held.values)) {
+    for (const [key, value] of [...held.values]) {
       const field = fields.find((one) => one.key === key);
-      const label = held.labels[key] ?? key;
-      const among = held.choices[key] ?? [];
-      if (field) held.labels[key] = labelOf(field);
+      const label = held.labels.get(key) ?? key;
+      const among = held.choices.get(key) ?? [];
+      if (field) held.labels.set(key, labelOf(field));
       // A choice is carried by its words: its place among the others may be another now.
       const moved = field && "picked" in value ? carried(value.picked, among, field.choices ?? []) : undefined;
       const now = moved ? { picked: moved.still } : value;
       if (field && fits(field, now) && !moved?.lost.length) {
-        held.values[key] = now;
-        held.choices[key] = field.choices ?? [];
+        held.values.set(key, now);
+        held.choices.set(key, field.choices ?? []);
         continue;
       }
       // Of several choices, those the field still has stay where it still takes several.
       const still = field?.asks === "many" && moved ? moved.still : [];
       held.unsent.push({ label, says: moved ? (still.length > 0 ? moved.lost : [...moved.still.map((at) => field?.choices?.[at] as string), ...moved.lost]).join(", ") : saidOf(value, among) });
       if (still.length > 0) {
-        held.values[key] = { picked: still };
-        held.choices[key] = field?.choices ?? [];
-      } else delete held.values[key];
+        held.values.set(key, { picked: still });
+        held.choices.set(key, field?.choices ?? []);
+      } else held.values.delete(key);
     }
     held.face = view.face;
     held.earlier = true;

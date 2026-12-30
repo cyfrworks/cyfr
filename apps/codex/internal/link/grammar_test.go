@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tailscale/tailcat"
 )
 
 // Each link reads as its row says and is written back as the same text;
@@ -26,7 +28,11 @@ func TestLinkVectors(t *testing.T) {
 		if l.Port != row.Port || string(l.Tailcat) != row.Tailcat || string(l.Role) != row.Role || l.Secret != row.Secret {
 			t.Errorf("%s: read as %+v", row.Why, l)
 		}
-		if got := l.Public().String(); got != row.Public {
+		ci, err := tailcat.ParseAddr(l.Tailcat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Public(ci.ServerPublic.Raw32()).String(); got != row.Public {
 			t.Errorf("%s: names the server key %s, want %s", row.Why, got, row.Public)
 		}
 		if got := l.String(); got != row.Text {

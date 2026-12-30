@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -25,12 +26,24 @@ func tunnelledTo(private, token string) string {
 	return "\n" + tunnelled(private) + "\nThen open " + private + "/setup#" + token + " in a browser there to set up its first person.\n" + lostLink
 }
 
+// hereAlone is what follows a setup link of a CYFR that started on this
+// computer alone.
+const hereAlone = "It opens at this address alone. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there.\n"
+
+// besides is how a first start over SSH (overSSH) says its setup link of token
+// at both of its addresses: private, and beside it the browser's, at, with
+// what it opens on.
+func besides(private, at, token, on string) string {
+	return strings.TrimSuffix(tunnelledTo(private, token), lostLink) +
+		"Or open " + at + "/setup#" + token + on + " to do it there, once that address answers.\n" + lostLink
+}
+
 // The command that brings an address of this machine to the person's own
 // computer names its port at both ends and this machine as SSH reached it: its
 // port where that is not SSH's own, and a place to fill in where the session
 // does not say.
 func TestAnAddressIsBroughtOverSSH(t *testing.T) {
-	const said = "This CYFR's address answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n"
+	const said = " answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n"
 	for name, c := range map[string]struct{ address, connection, user, want string }{
 		"SSH's own port":     {"http://localhost:4123", "198.51.100.4 50000 203.0.113.7 22", "ops", "  ssh -L 4123:127.0.0.1:4123 ops@203.0.113.7"},
 		"another":            {"http://localhost:4000", "198.51.100.4 50000 203.0.113.7 2222", "ops", sshLine},
@@ -42,7 +55,7 @@ func TestAnAddressIsBroughtOverSSH(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("USER", c.user)
 			t.Setenv("SSH_CONNECTION", c.connection)
-			if got := tunnelled(c.address); got != said+c.want {
+			if got := tunnelled(c.address); got != c.address+said+c.want {
 				t.Errorf("it says\n%s\nwant\n%s", got, said+c.want)
 			}
 		})

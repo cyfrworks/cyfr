@@ -47,6 +47,8 @@ const (
 	EventExited
 	// EventGiveWay: the keeper asked the spawn's place to give way.
 	EventGiveWay
+	// EventHostRefused: the spawn asked for a host by name and did not reach it (Refused).
+	EventHostRefused
 	// EventReleased: the keeper retired the spawn; nothing of it is left.
 	EventReleased
 	// EventChannelLost: the keeper's channel is lost; nothing follows.
@@ -78,12 +80,14 @@ type Event struct {
 	// ExitBeforeRelease says the keeper reported this exit before this
 	// client asked to release the spawn.
 	ExitBeforeRelease bool
+	// Refused is an EventHostRefused's.
+	Refused protocol.RefusedHost
 }
 
 var kindNames = map[EventKind]string{
 	EventSpawned: "spawned", EventRefused: "refused", EventAttached: "attached", EventData: "data",
 	EventControlClosed: "control closed", EventRelayClosed: "relay closed", EventRelayFault: "relay fault",
-	EventExited: "exited", EventGiveWay: "give way", EventReleased: "released", EventChannelLost: "channel lost",
+	EventExited: "exited", EventGiveWay: "give way", EventHostRefused: "host refused", EventReleased: "released", EventChannelLost: "channel lost",
 }
 
 // String is the event's kind, spawn id, code, stream and size.

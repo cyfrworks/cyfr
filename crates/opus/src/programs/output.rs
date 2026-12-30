@@ -28,6 +28,10 @@ use crate::locus::backends::message::Mode;
 use crate::locus::backends::{Code, MAX_BUFFER_BYTES, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
 use crate::places::{SESSION_WAITS, Use};
 
+/// The longest line of a process that is read. Masked, one may be longer than
+/// it was.
+pub(super) const LONGEST_LINE_BYTES: usize = 2 * MAX_LINE_BYTES;
+
 /// How long the service is asked again that says nothing, and how often.
 const RETRIES: u32 = 60;
 const RETRY_EVERY: Duration = Duration::from_secs(1);
@@ -178,7 +182,10 @@ impl Pulls {
         Ok(())
     }
 
-    fn comes<T>(&self, after: u64, reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
+    fn comes<T>(&self, after: u64, mut reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
+        let now = self.opus.sanctum.store().now().0;
+        let refused = std::mem::take(&mut reading.refused_hosts);
+        self.opus.held.refuses(&self.live, refused, now);
         let mut came = lock(&self.came);
         came.after = reading.past(after);
         if reading.dropped > 0 {
@@ -263,6 +270,9 @@ impl Written {
     pub(super) async fn line(&mut self) -> Line {
         loop {
             let ends = self.begun[self.looked..].iter().position(|b| *b == b'\n');
+            if ends.map_or(self.begun.len(), |at| self.looked + at) > LONGEST_LINE_BYTES {
+                return self.breaks(Over::TOO_LARGE);
+            }
             if let Some(at) = ends {
                 let rest = self.begun.split_off(self.looked + at + 1);
                 let mut line = std::mem::replace(&mut self.begun, rest);
@@ -271,10 +281,6 @@ impl Written {
                 return Line::Said(line);
             }
             self.looked = self.begun.len();
-            // Masked, a line may be longer than it was.
-            if self.begun.len() > 2 * MAX_LINE_BYTES {
-                return self.breaks(Over::driver("too_large"));
-            }
             match self.next().await {
                 Next::Wrote(bytes) => self.begun.extend(bytes),
                 Next::Missed(_) => return self.breaks(Over::driver("dropped")),
@@ -496,6 +502,7 @@ pub(super) mod tests {
                 .into_iter()
                 .collect(),
             dropped: 0,
+            refused_hosts: Vec::new(),
             ended: has_ended.then_some(Ended {
                 exit_code: Some(0),
                 ended_by: None,

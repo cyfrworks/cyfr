@@ -395,7 +395,7 @@ pub mod shared_thread {
             args_schema: None,
             title: "Remove from this thread",
             sentence: Some(
-                "They read nothing said there after this. What they said stays.",
+                "They read nothing said there after this, and what they share with this thread ends for good. What they said stays.",
             ),
         };
         type Args = SharedThreadRemoveArgs;
@@ -562,7 +562,7 @@ pub mod shared_thread {
                 ::prima::op::check_text("title", value, 1, 120)?;
             }
             if let Some(value) = &self.with {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("with", value)?;
             }
             Ok(())
         }

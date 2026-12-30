@@ -266,16 +266,20 @@ func (t *table) tell(w *word, m lb.ControlMessage, held *listener.Held) (answer,
 	var fx later
 	t.mu.Lock()
 	var a answer
+	var finish func() answer
 	var wait <-chan answer
 	if code := w.refusal(); code != "" {
 		a = refuse(code)
 	} else if m, is := m.(*lb.StatusMessage); is {
-		a, wait = t.statusLocked(m, held, &fx)
+		finish, wait = t.statusLocked(m, held, &fx)
 	} else {
 		wait = t.job(&fx, held, t.homesList)
 	}
 	t.mu.Unlock()
 	fx.run()
+	if finish != nil {
+		a = finish()
+	}
 	return a, wait
 }
 
@@ -590,8 +594,9 @@ func released(own *owner) lb.OwnerVersion {
 	return lb.OwnerVersion{Athanor: own.athanor, Server: own.server, G: own.v.g, E: own.v.e}
 }
 
-func (t *table) statusLocked(m *lb.StatusMessage, held *listener.Held, fx *later) (answer, <-chan answer) {
+func (t *table) statusLocked(m *lb.StatusMessage, held *listener.Held, fx *later) (func() answer, <-chan answer) {
 	a := lb.StatusAnswer{Owners: []lb.OwnerReport{}}
+	var redact later
 	running := map[int]string{}
 	now := t.clock.Now()
 	for _, ref := range m.Owners {
@@ -608,17 +613,19 @@ func (t *table) statusLocked(m *lb.StatusMessage, held *listener.Held, fx *later
 			r.LeaseMsLeft = uint64(left / time.Millisecond)
 		}
 		for _, p := range own.programs {
-			r.Programs = append(r.Programs, t.programReportLocked(own, p))
+			r.Programs = append(r.Programs, t.programReportLocked(own, p, &redact))
 		}
 		if i := slices.IndexFunc(own.sessions, func(s *session) bool { return s.stage == stageRunning && s.refusal == "" }); i >= 0 {
 			running[len(a.Owners)] = own.sessions[i].id
 		}
 		a.Owners = append(a.Owners, r)
 	}
+	// Keep the request's answer grant while masking, after the table unlocks.
+	fx.add(redact.run)
 	if len(running) == 0 {
-		return written(lb.WriteStatus(a)), nil
+		return func() answer { return written(lb.WriteStatus(a)) }, nil
 	}
-	return answer{}, t.status(fx, held, a, m.Nonce, running)
+	return nil, t.status(fx, held, a, m.Nonce, running)
 }
 
 // programStatusLocked is failed while any of the program's keys is, else
@@ -645,18 +652,25 @@ func (t *table) runningLocked(own *owner, name string) uint64 {
 	return n
 }
 
-func (t *table) programReportLocked(own *owner, p lb.Program) lb.ProgramReport {
+func (t *table) programReportLocked(own *owner, p lb.Program, redact *later) lb.ProgramReport {
 	ps := own.progs[p.Name]
 	r := lb.ProgramReport{Name: p.Name, Status: t.programStatusLocked(own, p.Name), Restarts: ps.restarts, Home: p.Home,
 		Sessions: t.runningLocked(own, p.Name)}
 	if ps.lastError != "" {
-		e := lb.Mask(ps.lastError, lb.Masked(own.secrets))
-		r.Error = &e
+		message, secrets := ps.lastError, own.secrets
+		r.Error = &message
+		redact.add(func() { message = lb.Mask(message, lb.Masked(secrets)) })
 	}
 	var tail string
 	var bytes uint64
 	if ps.last != nil {
-		tail, bytes = t.bufs.stderrReport(ps.last.out, p.Home == "kept")
+		out := ps.last.out
+		var stderr lb.StderrSnapshot
+		stderr, bytes = t.bufs.stderrSnapshot(out, p.Home == "kept")
+		if p.Home != "kept" {
+			secrets := out.secrets
+			redact.add(func() { tail = t.bufs.maskStderr(stderr, secrets) })
+		}
 	}
 	if p.Home == "kept" {
 		r.StderrBytes = &bytes

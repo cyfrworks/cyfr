@@ -64,7 +64,7 @@ type session struct {
 	gate    gateKey
 	life    lifeKey
 	open    lb.Open
-	out     *output // under the buffers' lock
+	out     *output // framing belongs to run, and publication to the buffers' lock
 	// ctx is the session's own, on the role's, ended once the service ends
 	// the session or it holds nothing more: its ask for a place waits on it.
 	ctx    context.Context
@@ -220,6 +220,8 @@ func (s *session) handle(e keeperclient.Event) {
 			t.bufs.stderr(s.out, e.Data)
 		}
 		s.spawn.Taken()
+	case keeperclient.EventHostRefused:
+		t.bufs.refused(s.out, e.Refused)
 	case keeperclient.EventExited:
 		t.exited(s, e)
 	case keeperclient.EventRelayFault:

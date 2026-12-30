@@ -21,7 +21,21 @@ pub(super) enum Greets {
     #[default]
     Well,
     Badly,
+    /// With more than is read.
+    Much,
     Never,
+}
+
+/// More values than an answer has, in few bytes, and more depth than one has.
+const MUCH: [&str; 2] = ["many", "deep"];
+
+/// The answer to `id` that is so much.
+fn much(id: &Value, how: &str) -> Does {
+    let much = match how {
+        "many" => format!("[{}]", vec!["0"; 1 << 18].join(",")),
+        _ => format!("{}{}", "[".repeat(200), "]".repeat(200)),
+    };
+    Does::line(&format!(r#"{{"jsonrpc":"2.0","result":{much},"id":{id}}}"#))
 }
 
 /// What such a program was told so far, by every process of it, and how it
@@ -82,7 +96,8 @@ impl Told {
 
     /// Plays a server with one tool, which says its arguments back. `hold`
     /// is answered by nothing, `die` ends it badly and `stop` well, `leave`
-    /// ends it well once it has answered, and `ask` has it ask CYFR for
+    /// ends it well once it has answered, `many` and `deep` are answered with
+    /// more than is read, and `ask` has it ask CYFR for
     /// something of its own first. For `consult` it waits until that was
     /// answered.
     pub(super) fn plays(&self, home: &Home) {
@@ -115,6 +130,7 @@ impl Told {
                         let answer = json!({ "jsonrpc": "2.0", "id": said["id"], "error": error });
                         vec![Does::line(&answer.to_string())]
                     }
+                    (Some("initialize"), Greets::Much) => vec![much(&said["id"], "many")],
                     (Some("initialize"), Greets::Well) => vec![
                         Does::line("listening"),
                         answers(json!({ "capabilities": { "tools": {} } })),
@@ -131,6 +147,15 @@ impl Told {
                                 "id": format!("own-{}", said["id"]) });
                             consulting.push(said.clone());
                             vec![Does::line(&asks.to_string())]
+                        }
+                        Some(how) if MUCH.contains(&how) => vec![much(&said["id"], how)],
+                        // What has its number and says nothing of it, and
+                        // then its answer.
+                        Some("stray") => {
+                            let (id, much) = (&said["id"], vec!["0"; 1 << 18].join(","));
+                            let stray = format!(r#"{{"jsonrpc":"2.0","id":{id},"x":[{much}]}}"#);
+                            let answer = json!({ "content": [said["params"]["arguments"]] });
+                            vec![Does::line(&stray), answers(answer)]
                         }
                         Some("stop") => vec![Does::Exits(0)],
                         Some("leave") => {
@@ -279,6 +304,34 @@ async fn a_program_that_is_spoken_with_no_more_is_over() {
     let used = used.expect("another process of it is started");
     assert_eq!(used.unwrap(), json!([{ "b": 2 }]));
     assert_eq!(home.backends.running().len(), 1);
+}
+
+/// Whoever waits for an answer that is more than is read is told so as it
+/// comes, and not once their time is up. Its program goes on for everybody
+/// else.
+#[tokio::test]
+async fn an_answer_that_is_more_than_is_read_ends_its_own_wait_at_once() {
+    let (home, told) = Home::with_server().await;
+    let mut other = pin!(home.uses(json!({ "do": "hold" })));
+    tokio::select! {
+        _ = &mut other => unreachable!("nothing answers it"),
+        () = told.until(|told| !told.calls().is_empty()) => {}
+    }
+    let process = home.backends.running().remove(0).0;
+    let soon = std::time::Duration::from_secs(20);
+    for how in MUCH {
+        let used = tokio::select! {
+            _ = &mut other => unreachable!("nothing answers it"),
+            used = tokio::time::timeout(soon, home.uses(json!({ "do": how }))) => used,
+        };
+        let no = used.expect("it is told at once").unwrap_err();
+        assert_eq!(refused(&no), (Class::Uncertain, "tool_use_unread"), "{how}");
+    }
+    for asked in [json!({ "do": "stray" }), json!({ "b": 2 })] {
+        let used = home.uses(asked.clone()).await;
+        assert_eq!(used.unwrap(), json!([asked]));
+    }
+    assert_eq!(home.backends.running().remove(0).0, process);
 }
 
 /// Whoever was known to a process that is gone is known to nobody, and the
@@ -519,18 +572,20 @@ async fn a_use_that_did_not_leave_is_made_of_the_next_process() {
 async fn a_greeting_that_failed_is_not_kept() {
     let (home, told) = Home::with_server().await;
     home.uses(json!({})).await.unwrap();
-    told.greets_with(Greets::Badly);
     let (process, _) = home.backends.running().remove(0);
     home.backends.has(&process, vec![Does::Dies]);
-    let no = home.uses(json!({})).await.unwrap_err();
-    assert_eq!(
-        refused(&no),
-        (Class::Unavailable, "tool_server_not_greeted")
-    );
-    assert_eq!(home.stands().await.0, "ended");
+    for (greets, why) in [
+        (Greets::Badly, "tool_server_not_greeted"),
+        (Greets::Much, "tool_server_answer_too_long"),
+    ] {
+        told.greets_with(greets);
+        let no = home.uses(json!({})).await.unwrap_err();
+        assert_eq!(refused(&no), (Class::Unavailable, why));
+        assert_eq!(home.stands().await.0, "ended");
+        // So many of its processes ended badly by now that the next waits.
+        home.clock.advance_ms(60_000);
+    }
     told.greets_with(Greets::Well);
-    // Two of its processes ended badly by now, so the next waits.
-    home.clock.advance_ms(5_000);
     assert_eq!(
         home.uses(json!({ "a": 1 })).await.unwrap(),
         json!([{ "a": 1 }])

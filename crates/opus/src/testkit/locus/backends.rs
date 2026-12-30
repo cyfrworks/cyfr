@@ -114,6 +114,8 @@ pub enum Does {
     Writes(Vec<u8>),
     /// It writes to its standard error.
     Complains(Vec<u8>),
+    /// It asks for a host it is not let reach.
+    IsRefused(&'static str),
     Exits(u8),
     /// It is ended by a signal, and nobody of the service's sent it.
     Dies,
@@ -134,6 +136,7 @@ impl std::fmt::Debug for Does {
         match self {
             Self::Writes(bytes) => write!(f, "writes {} bytes", bytes.len()),
             Self::Complains(bytes) => write!(f, "complains in {} bytes", bytes.len()),
+            Self::IsRefused(host) => write!(f, "is refused {host}"),
             Self::Exits(code) => write!(f, "exits with {code}"),
             Self::Dies => f.write_str("dies"),
             Self::Starves(by) => write!(f, "is ended for memory: {}", by.name()),

@@ -10,8 +10,9 @@ use arca::AthanorRead;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
-use prima::{Generation, Refusal, RunId, ScopeSet};
-use sanctum::{Attached, BegunBy, ToolFacts, ToolProxy};
+use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet};
+use sanctum::cards::{Defining, Definition};
+use sanctum::{Attached, BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
@@ -62,7 +63,8 @@ pub trait OutwardHttp: Send + Sync {
     /// Sends `request` once, to its address and nowhere else, and answers
     /// what came back as it came: a redirect is an answer like any other. A
     /// refusal of class `uncertain` says that it may have left, and any other
-    /// that it did not.
+    /// that it did not. A body that goes past the request's limits ends with
+    /// [`sanctum::ANSWER_TOO_LARGE`].
     fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
 }
 
@@ -211,5 +213,20 @@ impl ToolProxy for ToolTable {
         tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
         crate::toolservers::declared(rows, server, tool)
+    }
+}
+
+/// What a person defined here, as their rows have it.
+pub struct DefinitionTable;
+
+impl Definitions for DefinitionTable {
+    fn shows(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        operation: &OpName,
+        args: &str,
+        lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+    ) -> Result<Defining, Refusal> {
+        crate::toolservers::shows(rows, operation, args, lost)
     }
 }

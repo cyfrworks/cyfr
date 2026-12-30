@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -289,14 +288,12 @@ func TestUpdateWritesTheDevicesThisMachineHas(t *testing.T) {
 // What an update says of the devices, before it changes anything: the
 // update that first gives the Locus services both devices, which only an
 // update does, that each person signs their programs in again, in the
-// change it shows before its question, in the change the CYFR app's page
-// shows, and on a home on its release before its question; the update
+// change it shows before its question, a home on its release's too; the update
 // that takes them away, since the machine no longer has them, that a
 // program kept in a person's own computer does not start, said and not
 // asked. No other update says either. At a terminal or with --yes, a
 // device setting this machine does not have is emptied first, both
-// together, and said at once, whatever the update is then answered: the
-// app's offer empties nothing.
+// together, and said at once, whatever the update is then answered.
 func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 	const on, off, neither = "on", "off", ""
 	strayKVM := kvmEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n"
@@ -361,15 +358,6 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 				t.Errorf("a declined update left .env as %q, want %q", got, left)
 			}
 
-			s.edit(".env", scenarioEnv+c.env)
-			out.Reset()
-			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-				t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
-			}
-			if got := said(offered(t, out.String()).Change); got != c.says {
-				t.Errorf("the app's offer says %q of the devices, want %q:\n%s", got, c.says, out.String())
-			}
-
 			s = newUpdateScenario(t, switched(shippedCompose(t)), nil)
 			s.edit(".env", scenarioEnv+c.env)
 			got, err := s.run(context.Background())
@@ -389,17 +377,6 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 	}
 }
 
-// offered is the app's offer an --offer run printed last.
-func offered(t *testing.T, out string) shownChange {
-	t.Helper()
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	var shown shownChange
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &shown); err != nil {
-		t.Fatalf("the app's offer is %q (%v)", out, err)
-	}
-	return shown
-}
-
 // cyfr update makes the device settings true whatever it is then asked or
 // refused: at a terminal or with --yes it empties a device setting this
 // machine does not have, both together, and says so at once, before the
@@ -407,8 +384,8 @@ func offered(t *testing.T, out string) shownChange {
 // it says that from this update on programs run in spaces; for a value cyfr
 // never writes, on a machine that has both, that it emptied it, and then
 // asks to give them as any update does. Declined, it changed that and
-// nothing else, and cyfr up starts. With no terminal and no --yes, and for
-// the CYFR app's offer, it changes nothing.
+// nothing else, and cyfr up starts. With no terminal and no --yes it changes
+// nothing.
 func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) {
 	for name, c := range map[string]struct {
 		has          bool
@@ -431,20 +408,11 @@ func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) 
 				t.Fatal("the test's premise: cyfr up is refused for .env's devices")
 			}
 
-			// The app's offer empties nothing, even run at a terminal.
-			askWith(t, true, strings.NewReader(""))
 			var out bytes.Buffer
-			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-				t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
-			}
-			if got := read(t, filepath.Join(s.project, ".env")); got != scenarioEnv+c.env {
-				t.Fatalf("the app's offer changed .env to %q:\n%s", got, out.String())
-			}
 			askWith(t, false, strings.NewReader(""))
-			out.Reset()
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
 			if got := read(t, filepath.Join(s.project, ".env")); got != scenarioEnv+c.env || strings.Contains(out.String(), "emptied") {
-				t.Fatalf("the app's offer, or an update with no terminal and no --yes (%v), changed .env to %q:\n%s", err, got, out.String())
+				t.Fatalf("an update with no terminal and no --yes (%v), changed .env to %q:\n%s", err, got, out.String())
 			}
 
 			askWith(t, true, strings.NewReader("no\n"))
@@ -626,54 +594,205 @@ func TestTheUpdateWritesTheDevicesItShowed(t *testing.T) {
 	}
 }
 
-// The CYFR app's confirmed update holds to the devices its offer showed:
-// where this machine's devices, or .env's, changed since, it changes
-// nothing and the app offers again; where neither did, it is made, the
-// devices with it. On a home on its release, the offer that would first
-// give the devices shows that change.
-func TestTheAppsConfirmedUpdateHoldsToTheDevicesItShowed(t *testing.T) {
-	refused := "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now"
-	for release, compose := range map[string]func(*testing.T) []byte{
-		"switch":         shippedCompose,
-		"on its release": func(t *testing.T) []byte { return switched(shippedCompose(t)) },
-	} {
-		for name, change := range map[string]func(t *testing.T, s *updateScenario){
-			"the machine's devices changed": func(t *testing.T, s *updateScenario) { devicesHere(t, false) },
-			".env's devices changed":        func(t *testing.T, s *updateScenario) { s.edit(".env", scenarioEnv+deviceLines("", "/dev/net/tun")) },
-			"nothing changed":               func(t *testing.T, s *updateScenario) {},
+// cyfr up asks the running Locus keeper (`cyfr-locus wall`) after a confirmed
+// start and warns whenever each person's programs run in Linux namespaces on
+// the shared kernel (no_room or lacking) or when the keeper cannot be asked,
+// independent of container logs or .env device settings, distinguishing
+// programs from the reagent runner's own namespace, and saying nothing about
+// running workloads before or on a refused start.
+func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
+	const (
+		wantExploit  = "a namespace sandbox cannot defend against Linux kernel exploits"
+		wantReagents = "Reagents always run in the runner's own namespace."
+		wantNoRoom   = "not enough work-pool memory for a VM"
+		wantLacking  = "KVM, /dev/net/tun, guest files, or guard support is unavailable"
+		wantUnknown  = "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel"
+	)
+	locusRunning := []access.Container{{Service: readerService, Name: "p-locus-1", State: "running"}}
+
+	t.Run("WallGiven does not warn even when .env leaves devices empty", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("", ""))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallGiven+"\n")
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("cyfr up with WallGiven unexpectedly warned:\n%s", out.String())
+		}
+		if !slices.ContainsFunc(s.log(), func(l string) bool { return strings.HasPrefix(l, "exec p-locus-1 cyfr-locus wall") }) {
+			t.Errorf("cyfr up did not ask the running keeper:\n%s", strings.Join(s.log(), "\n"))
+		}
+	})
+
+	t.Run("both devices passed and WallNoRoom warns on initial and later up independent of logs", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallNoRoom+"\n")
+		// Even with noisy or JSON container logs lacking any startup line,
+		// repeated `cyfr up` asks the running keeper directly.
+		s.answer("container-logs.out", `{"level":"info","msg":"ordinary activity"}`+"\n")
+		for _, pass := range []string{"initial up", "later up after log activity"} {
+			var out bytes.Buffer
+			if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+				t.Fatalf("%s failed: %v\n%s", pass, err, out.String())
+			}
+			got := out.String()
+			if !strings.Contains(got, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+				!strings.Contains(got, wantNoRoom) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+				t.Errorf("%s with WallNoRoom printed:\n%s", pass, got)
+			}
+		}
+		if slices.ContainsFunc(s.log(), func(l string) bool { return strings.HasPrefix(l, "logs ") }) {
+			t.Errorf("cyfr up read container logs instead of asking cyfr-locus wall:\n%s", strings.Join(s.log(), "\n"))
+		}
+	})
+
+	t.Run("both devices passed and WallLacking warns", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallLacking+"\n")
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		got := out.String()
+		if !strings.Contains(got, wantLacking) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+			t.Errorf("cyfr up with WallLacking printed:\n%s", got)
+		}
+	})
+
+	t.Run("both devices passed and keeper cannot be asked says it could not find out", func(t *testing.T) {
+		for name, setup := range map[string]func(*updateScenario){
+			"wall subcommand fails": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: locusRunning}
+				s.answer("wall.exit", "1")
+			},
+			"older keeper without wall subcommand": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: locusRunning}
+				s.answer("wall.exit", "64")
+			},
+			"unexpected output": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: locusRunning}
+				s.answer("wall.out", "something-else\n")
+			},
+			"locus container not running": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: []access.Container{{Service: readerService, Name: "p-locus-1", State: "exited"}}}
+			},
+			"no locus container observed": func(s *updateScenario) {
+				s.engine.locusWallErr = errors.New("no running locus container")
+			},
 		} {
-			t.Run(release+", "+name, func(t *testing.T) {
+			t.Run(name, func(t *testing.T) {
 				devicesHere(t, true)
-				s := newUpdateScenario(t, compose(t), nil)
+				s := newUpdateScenario(t, shippedCompose(t), nil)
+				s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+				s.engine.startReceipt = okReceipt("start")
+				setup(s)
 				var out bytes.Buffer
-				if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-					t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
+				if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+					t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
 				}
-				shown := offered(t, out.String())
-				if shown.Confirmation == "" || !strings.Contains(shown.Change, devicesSignInAgain+"\n") {
-					t.Fatalf("the app's offer shows %+v, want a change that says what giving the devices removes", shown)
-				}
-				if shown.OnRelease != (release == "on its release") {
-					t.Fatalf("the app's offer says it is on its release: %t, at its %s", shown.OnRelease, release)
-				}
-				change(t, s)
-				before := read(t, filepath.Join(s.project, ".env"))
-				out.Reset()
-				err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: shown.Confirmation})
-				if name == "nothing changed" {
-					if err != nil {
-						t.Fatalf("the confirmed update answered %v:\n%s", err, out.String())
-					}
-					devicesAre(t, "/dev/kvm", "/dev/net/tun")
-					return
-				}
-				if err == nil || err.Error() != refused {
-					t.Fatalf("the confirmed update answered %v, want %q:\n%s", err, refused, out.String())
-				}
-				if got := read(t, filepath.Join(s.project, ".env")); got != before {
-					t.Errorf("the refused update left .env as %q, want %q", got, before)
+				got := out.String()
+				if !strings.Contains(got, "CYFR is running.\n"+wantUnknown) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+					t.Errorf("%s: cyfr up did not report that it could not ask the keeper:\n%s", name, got)
 				}
 			})
 		}
-	}
+	})
+
+	t.Run("startedLocally with WallNoRoom still warns without claiming started", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = startedLocalReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallNoRoom+"\n")
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil || ExitStatus(err) != exitStartedLocally {
+			t.Fatalf("upSetUp answered %v (exit %d), want startedLocally", err, ExitStatus(err))
+		}
+		if !strings.Contains(out.String(), wantNoRoom) || !strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "started") {
+			t.Errorf("startedLocally with WallNoRoom printed:\n%s", out.String())
+		}
+	})
+
+	t.Run("first run confirms start before warning", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newFirstRunScenario(t)
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallLacking+"\n")
+		out, err := firstUp(t, false)
+		if err != nil {
+			t.Fatalf("first run failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+			!strings.Contains(out, wantLacking) || !strings.Contains(out, wantExploit) || !strings.Contains(out, wantReagents) {
+			t.Errorf("first run without KVM printed:\n%s", out)
+		}
+	})
+
+	t.Run("first run with WallGiven does not warn", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newFirstRunScenario(t)
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallGiven+"\n")
+		out, err := firstUp(t, false)
+		if err != nil {
+			t.Fatalf("first run failed: %v\n%s", err, out)
+		}
+		if strings.Contains(out, wantExploit) || strings.Contains(out, "Warning:") {
+			t.Errorf("first run with WallGiven unexpectedly warned:\n%s", out)
+		}
+	})
+
+	t.Run("first run without compose file does not claim anything is running", func(t *testing.T) {
+		devicesHere(t, false)
+		newInitProject(t)
+		useFakeEngine(t)
+		initDocker(t, "", 0)
+		out := runInitHere(t)
+		if strings.Contains(out, wantExploit) || strings.Contains(out, "Warning:") {
+			t.Errorf("initProject without start unexpectedly warned:\n%s", out)
+		}
+	})
+
+	t.Run("refused start with lock held does not warn", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.holder = "update"
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil {
+			t.Fatal("expected upSetUp to fail when lock is held")
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("refused start unexpectedly warned:\n%s", out.String())
+		}
+	})
+
+	t.Run("failed start does not warn", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.startErr = errors.New("start refused")
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil {
+			t.Fatal("expected upSetUp to fail when Start errors")
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("failed start unexpectedly warned:\n%s", out.String())
+		}
+	})
 }

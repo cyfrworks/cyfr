@@ -22,9 +22,9 @@ import (
 // an answer that selects one) and `elicitation/create` in form mode (the
 // elicitation page: a flat schema, and accept with the content, decline or
 // cancel). Each goes out as one wire `question` in the program's words and
-// options, in its order, and the driver waits: nothing answers it but the
-// person's `reply`, written once, but for the program's prompt for a call of
-// CYFR's own server (settleOwnServer). A question the wire cannot carry
+// options, in its order. The driver gives the holder's `reply` once. It
+// settles the program's prompt for a call of CYFR's own server through
+// settleOwnServer. A question the wire cannot carry
 // ends the session `asked` (asks). The program withdraws
 // one by ACP's `$/cancel_request` (`unasked`); one the turn's end leaves
 // open is unasked too, and answered as cancelled, since the program waits on
@@ -324,7 +324,7 @@ func orderedProperties(raw json.RawMessage) ([]string, []property, error) {
 	return names, props, nil
 }
 
-// reply returns the person's reply to the program, by the answer its
+// reply returns the holder's reply to the program, by the answer its
 // request documents, once: the option chosen, the form as filled, or the
 // form declined. A reply that does not fit the question, or to one the
 // program waits on no longer, is refused and nothing is written.

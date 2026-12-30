@@ -72,6 +72,67 @@ func TestTheNoncesFallAfterTheWindow(t *testing.T) {
 	}
 }
 
+type pausedMasker struct {
+	terminalMasker
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (m pausedMasker) Chunk(data []byte) []byte {
+	close(m.started)
+	<-m.resume
+	return m.terminalMasker.Chunk(data)
+}
+
+// While one home masks a terminal write, another home can buffer and read
+// its own output. The first home receives its bytes only once masked.
+func TestAnotherHomeCanReadWhileATerminalWriteIsBeingMasked(t *testing.T) {
+	b := newBuffers(1 << 20)
+	first := b.open("home_a", "ss_terminal", true, []string{"sample-value"})
+	other := b.open("home_b", "ss_other", false, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	masker := pausedMasker{first.masker, make(chan struct{}), make(chan struct{})}
+	first.masker = masker
+	defer close(masker.resume)
+
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		b.stdout(first, []byte("sample-value"))
+	}()
+	select {
+	case <-masker.started:
+	case <-ctx.Done():
+		t.Fatal("terminal masking did not start")
+	}
+	read := make(chan reading, 1)
+	go func() {
+		b.stdout(other, []byte("ready\n"))
+		r, _, _ := b.read(other, 0, lb.MaxSessionBytes)
+		read <- r
+	}()
+	select {
+	case r := <-read:
+		if len(r.entries) != 1 || string(r.entries[0].Data) != "ready" {
+			t.Fatalf("the other home received %+v", r.entries)
+		}
+	case <-ctx.Done():
+		t.Fatal("the other home's output waited for terminal masking")
+	}
+
+	masker.resume <- struct{}{}
+	select {
+	case <-written:
+	case <-ctx.Done():
+		t.Fatal("the terminal write did not finish")
+	}
+	r, _, _ := b.read(first, 0, lb.MaxSessionBytes)
+	if len(r.entries) != 1 || string(r.entries[0].Data) != "[REDACTED]" {
+		t.Fatal("the terminal did not receive its masked output")
+	}
+}
+
 // A forgotten session's output is never charged to the unread count again:
 // a read, a write or an end that still holds it, as one racing its forget
 // does, charges nothing.

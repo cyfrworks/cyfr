@@ -43,13 +43,21 @@ pub(crate) struct PersonRow {
 
 impl PersonRow {
     /// Has the account be a closed one, until its directory serves its log
-    /// again: all of it waits, and no reading of it is believed.
+    /// again: all of it waits, and no reading of it is believed. What they
+    /// were admitted to before stands on the row as it was.
     pub(crate) fn close(&mut self) {
         (self.paused, self.read_at) = (Paused::All, 0);
+        self.rev += 1;
     }
 
     pub(crate) fn is_closed(&self) -> bool {
         self.paused == Paused::All && self.read_at == 0
+    }
+
+    /// Whether they administer the home: someone it lets in, whose account
+    /// is not closed.
+    pub(crate) fn administers(&self) -> bool {
+        self.administrator && self.admitted && !self.is_closed()
     }
 }
 
@@ -57,8 +65,9 @@ impl PersonRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Paused {
     No,
-    /// What they are reached by from outside: a chat and a webhook.
-    /// Whoever is on the home's own machine goes on beside them.
+    /// What they are reached by: from outside by a chat and a webhook, and
+    /// by others here through what they share. Whoever is on the home's own
+    /// machine goes on beside them.
     Reached,
     /// All of it: a session or a device of theirs is at an address others
     /// reach.
@@ -386,6 +395,9 @@ pub(crate) struct AskedGrant {
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
+    /// The session that asked, which alone may bring what they come back
+    /// with.
+    pub(crate) session: SessionId,
 }
 
 /// What is known of a credential. Its secret is in its envelopes.
@@ -421,6 +433,13 @@ impl EntryRow {
     /// Whether it may be attached now.
     pub(crate) fn live(&self) -> bool {
         self.state == EntryState::Live
+    }
+
+    /// Whether whoever says `name` means it, in upper case or in lower: a
+    /// manifest names a credential so, and no two of a vault are called the
+    /// same.
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
     }
 }
 
@@ -467,7 +486,7 @@ impl fmt::Display for Subject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
     Person(PersonId),
-    /// Whoever sits in the thread at each use.
+    /// Whoever sits in the thread at each use, while its owner does.
     Thread(SharedThreadId),
     /// Everyone the home lets in.
     Everyone,
@@ -509,15 +528,6 @@ pub(crate) struct DisclosureRow {
     pub(crate) revision: u64,
     pub(crate) field: String,
     pub(crate) at: u64,
-}
-
-/// How often a caller did one kind of thing since `began_at`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RateRow {
-    pub(crate) caller: String,
-    pub(crate) bucket: String,
-    pub(crate) began_at: u64,
-    pub(crate) count: u64,
 }
 
 /// How the home is set up, as JSON, and how often that changed.
@@ -568,6 +578,9 @@ pub(crate) struct CardRow {
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
+    /// How what a confirmation defines, and each credential it gives, stood as
+    /// its person was asked (`deck::Stands`). None for any other card.
+    pub(crate) stood: Option<Digest>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,
@@ -669,4 +682,8 @@ pub(crate) struct DecisionRow {
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
+    /// How many more calls of its caller it stands for: those of the same
+    /// name that came after it, by `ended_at`, ended in the same class and
+    /// were only counted (`tally`).
+    pub(crate) more: u64,
 }
