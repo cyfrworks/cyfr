@@ -50,6 +50,9 @@ const (
 	// keepsWithin is how long an operator waits for the storage to say whose the
 	// home is that is not to go after all.
 	keepsWithin = 15 * time.Second
+	// answersWithin is how long they wait for another node to say that it has a home: three times
+	// as long as a node takes to look.
+	answersWithin = 3 * listensEach
 )
 
 // Homes are the homes of this node, each step of which internal/homes has.
@@ -142,7 +145,9 @@ type Config struct {
 	// is under way, Silent how long a claim has to stand before a home is taken by it, and
 	// Now what the time is, or nothing for the usual.
 	Listens, Looks, Silent time.Duration
-	Now                    func() time.Time
+	// Answers is how long another node's word is waited for that it has a home.
+	Answers time.Duration
+	Now     func() time.Time
 }
 
 // Transfers are those of one node: of the homes that leave it and of those that
@@ -226,6 +231,9 @@ func still(config Config) *Transfers {
 	}
 	if e.Silent == 0 {
 		e.Silent = replica.SilentFor
+	}
+	if e.Answers == 0 {
+		e.Answers = answersWithin
 	}
 	if e.Now == nil {
 		e.Now = time.Now

@@ -233,7 +233,7 @@ func (n *node) Abandon(_ context.Context, id string, meant bool) (string, error)
 		return "", replica.ErrHanded
 	}
 	if n.at != "" && !meant {
-		return "", &transfer.Takes{Home: one, Node: n.at}
+		return "", &transfer.Takes{Node: n.at}
 	}
 	return transfer.Stays, n.do("abandon", id)
 }
