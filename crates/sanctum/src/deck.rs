@@ -106,6 +106,12 @@ const NOT_SIGNED: Refusal = Refusal::new(
     Reason::new("confirmation_not_signed"),
     "This was not confirmed.",
 );
+/// What a card said of the thing it is for is so no more.
+const OUTDATED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("confirmation_outdated"),
+    "What you signed for is no longer as you were shown, and nothing was changed. Look at it again.",
+);
 const USED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("confirmation_used"),
@@ -835,29 +841,43 @@ pub(crate) fn fresh(
             && row.digest == change.digest
     };
     let read = |why| GateRejection::from(Refusal::from(why).at(Stage::Fresh));
-    if let Some(named) = change.confirmation {
-        let row = rows.card(named).map_err(read)?.filter(of_this_call);
-        if let Some(row) = row {
-            // A signature is good for a while. One that was not used in it
-            // lets nothing on: its person is asked anew. One that was used
-            // goes on to where a call that is made again is answered.
-            let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
-            if signed && !lapsed(&row, now) || row.state == CardState::Spent {
+    let named = change.confirmation.map(|named| rows.card(named));
+    let named = named.transpose().map_err(read)?.flatten();
+    let named = named.filter(of_this_call);
+    // One that was used goes on to where a call that is made again is answered.
+    if named
+        .as_ref()
+        .is_some_and(|row| row.state == CardState::Spent)
+    {
+        return Ok(());
+    }
+    let first = || defining(core, tx, &change.basis, decl, asked);
+    let first = first().map_err(|why| why.at(Stage::Fresh))?;
+    if let Some(mut row) = named {
+        // A signature is good for a while, and for what its card said. One
+        // that was not used in it, or that was given for a thing that stands
+        // otherwise by now, lets nothing on: its person is asked anew.
+        let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
+        if signed && !lapsed(&row, now) {
+            if still_says(&row, decl, &first)? {
                 return Ok(());
             }
+            lapse(&rows, &mut row).map_err(read)?;
         }
     }
     // Nobody is asked, or asked again, for what cannot be done.
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
-    let first = defining(core, tx, &change.basis, decl, asked);
-    let first = first.map_err(|why| why.at(Stage::Fresh))?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
-        let row = current(&rows, row, now).map_err(read)?;
+        let mut row = current(&rows, row, now).map_err(read)?;
         if waits(&row) {
-            return Err(GateRejection::confirm(row.id));
+            if still_says(&row, decl, &first)? {
+                return Err(GateRejection::confirm(row.id));
+            }
+            row.state = CardState::Withdrawn;
+            close(&rows, &mut row).map_err(read)?;
         }
     }
     // A change is signed at the address its caller reached the home at: a
@@ -939,6 +959,34 @@ pub(crate) fn defining<'x>(
     let lost = |definition: &Definition| core.judge.lost(core, &rows, athanor, definition);
     let owned = tx.read_athanor(&own);
     core.definitions.shows(&owned, &decl.name, &args, &lost)
+}
+
+/// Whether the card `row` of a change that `decl` is says of the thing it
+/// defines what is so of it now, which is `first`: no less, and no more. Of a
+/// change that defines nothing there is nothing to say.
+fn still_says(row: &CardRow, decl: &OpDecl, first: &[Also]) -> Result<bool, Refusal> {
+    if decl.fresh != Some(Fresh::ProgramDefinition) {
+        return Ok(true);
+    }
+    let (_, record) = signing(row)?;
+    let Preview {
+        labels, details, ..
+    } = record.preview;
+    let said = |(label, it): (&(String, String), &Also)| {
+        (label.0.as_str(), label.1.as_str()) == (it.name, it.label)
+            && details.get(it.name) == Some(&it.value)
+    };
+    // Behind it stand the arguments, and each is shown under a name of its own.
+    let is_argument = |(name, _): &(String, String)| {
+        let mut arguments = decl.labels.iter();
+        arguments.any(|(argument, _)| {
+            let rest = name.strip_prefix(argument);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+        })
+    };
+    Ok(labels.len() >= first.len()
+        && labels.iter().zip(first).all(said)
+        && labels[first.len()..].iter().all(is_argument))
 }
 
 /// The credentials `definition` was signed for with that it is not given any
@@ -1040,6 +1088,15 @@ pub(crate) fn confirmed<'x>(
     let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
     if !signed || lapsed(&row, now) {
         return Err(NOT_SIGNED);
+    }
+    // What it said may be so no more since the call was let in.
+    if let Some(args) = &admission.defining {
+        let decl = core.catalog.operation(&admission.named);
+        let decl = decl.ok_or(NOT_SIGNED)?;
+        let first = defining(core, tx, &admission.basis, decl, Arguments(args))?;
+        if !still_says(&row, decl, &first)? {
+            return Err(OUTDATED);
+        }
     }
     let (_, record) = signing(&row)?;
     row.state = CardState::Spent;

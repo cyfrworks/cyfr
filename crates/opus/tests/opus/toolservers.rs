@@ -380,10 +380,10 @@ impl Home {
         let card = waits.unwrap_err().card().unwrap();
         let shown = self.signatures.preview(card).unwrap();
         let labels = shown.labels.into_iter();
-        let first = labels.take_while(|(_, label)| label != "Called");
+        let first = labels.take_while(|(_, label)| !label.starts_with("At: "));
         let text = |(name, label): (String, String)| match &shown.details[&name] {
             Detail::Text(text) => (label, text.clone()),
-            Detail::List(items) => (label, items.join(", ")),
+            Detail::List(_) => panic!("{label} is one line"),
         };
         first.map(text).collect()
     }
@@ -852,6 +852,10 @@ async fn a_server_said_back_as_it_was_inspected_stays_as_it_is() {
     );
 }
 
+/// A change of a server: where it is from then on, which tools it may offer, and
+/// what its card says first.
+type Change<'s> = (Value, Option<Value>, Vec<(&'s str, &'s str)>);
+
 /// Whoever signs for a server is told what is let in anew before anything
 /// else, each part of it whole and to the letter, and how each part that is
 /// another now was until then.
@@ -878,21 +882,16 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
     assert_eq!(home.shows_first(&made).await, facts(&[EVERY]));
     let mut named = made.clone();
     named["tools"] = json!(["get"]);
-    assert_eq!(
-        home.shows_first(&named).await,
-        facts(&[("Tools", "\"get\"")])
-    );
+    assert_eq!(home.shows_first(&named).await, facts(&[("Tool", "“get”")]));
 
     home.connects(named).await.unwrap();
     let long: Vec<String> = (10..34)
         .map(|n| format!("{n}{}", "t".repeat(198)))
         .collect();
-    let all_long = long
-        .iter()
-        .map(|it| format!("\"{it}\""))
-        .collect::<Vec<_>>();
-    let shortened = format!("{}, {} and 22 more", all_long[0], all_long[1]);
-    let all_long = all_long.join(", ");
+    let named: Vec<String> = long.iter().map(|it| format!("“{it}”")).collect();
+    let shortened = format!("{}, {} and 22 more", named[0], named[1]);
+    let mut all_long: Vec<_> = named.iter().map(|it| ("Tool", it.as_str())).collect();
+    all_long.push(("Tools until now", "Every tool it offered"));
     let (alone, others) = (
         format!("{key} in x-key, alone"),
         format!("{other} in x-key, alone"),
@@ -900,14 +899,14 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
     let bearer = format!("{other} in x-key, as \"Bearer {{}}\"");
     let elsewhere = "https://tools.example/other";
     let get = || Some(json!(["get"]));
-    let changes: Vec<(Value, Option<Value>, Vec<(&str, &str)>)> = vec![
+    let changes: Vec<Change> = vec![
         (
             plain(URL),
             Some(json!(["get", "set"])),
             vec![
-                ("New tools", "\"set\""),
-                ("Tools", "\"get\""),
-                ("Tools until now", "\"get\""),
+                ("New tool", "“set”"),
+                ("Tool", "“get”"),
+                ("Tools until now", "“get”"),
             ],
         ),
         // One goes and another comes.
@@ -915,58 +914,47 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             plain(URL),
             Some(json!(["set", "read, write"])),
             vec![
-                ("New tools", "\"read, write\""),
-                ("Tools", "\"set\""),
-                ("Tools until now", "\"get\", \"set\""),
+                ("New tool", "“read, write”"),
+                ("Tool", "“set”"),
+                ("Tools until now", "“get”, “set”"),
             ],
         ),
         (
             plain(URL),
             Some(json!([" *"])),
             vec![
-                ("New tools", "\" *\""),
-                ("Tools until now", "\"set\", \"read, write\""),
+                ("New tool", "“ *”"),
+                ("Tools until now", "“set”, “read, write”"),
             ],
         ),
-        (plain(URL), None, vec![EVERY, ("Tools until now", "\" *\"")]),
-        (
-            plain(URL),
-            Some(json!(long)),
-            vec![
-                ("Tools", &all_long),
-                ("Tools until now", "Every tool it offered"),
-            ],
-        ),
+        (plain(URL), None, vec![EVERY, ("Tools until now", "“ *”")]),
+        (plain(URL), Some(json!(long)), all_long),
         (
             with(key, None),
             get(),
             vec![
-                ("New tools", "\"get\""),
+                ("New tool", "“get”"),
                 ("Tools until now", &shortened),
                 ("Credential until now", "None"),
                 ALONE,
             ],
         ),
-        (with(key, None), get(), vec![("Tools", "\"get\""), ALONE]),
+        (with(key, None), get(), vec![("Tool", "“get”"), ALONE]),
         (
             with(other, Some("{}")),
             get(),
-            vec![
-                ("Tools", "\"get\""),
-                ("Credential until now", &alone),
-                ALONE,
-            ],
+            vec![("Tool", "“get”"), ("Credential until now", &alone), ALONE],
         ),
         (
             with(other, Some("Bearer {}")),
             get(),
-            vec![("Tools", "\"get\""), ("Credential until now", &others)],
+            vec![("Tool", "“get”"), ("Credential until now", &others)],
         ),
         (
             plain(elsewhere),
             get(),
             vec![
-                ("Tools", "\"get\""),
+                ("Tool", "“get”"),
                 ("At until now", URL),
                 ("Credential until now", &bearer),
                 ("Credential", "None"),
@@ -1056,6 +1044,81 @@ async fn a_card_says_that_a_credential_which_was_taken_back_is_given_again() {
         home.key
     );
     assert_eq!(said, expected);
+}
+
+/// What a card said of a credential is held to until the change is made: one
+/// that was taken back since is given again by no card that did not say so,
+/// whether it waits, is signed, or was let in to be made already.
+#[tokio::test]
+async fn no_card_gives_a_credential_again_that_was_taken_back_after_it() {
+    for stage in ["waits", "is signed", "is let in"] {
+        let (home, browser) = Home::live().await;
+        home.connects_as(&browser, "github").await;
+        let at = home.at(URL);
+        let args = json!({ "server": "github", "seen": 1, "at": at, "tools": ["get"] });
+        let card_of = async |call: RawCall| {
+            let asked = home.update(&browser, call).await;
+            asked.unwrap_err().card().unwrap()
+        };
+        let card = card_of(raw(None, &args)).await;
+        let signed = RawCall {
+            confirmation: Some(card),
+            ..raw(None, &args)
+        };
+        if stage != "waits" {
+            signs(&home.sanctum, &browser, card).await;
+        }
+        let gate = home.sanctum.gate();
+        let let_in = match stage {
+            "is let in" => Some(
+                gate.admit::<ToolserverUpdate>(&browser, signed.clone())
+                    .await,
+            ),
+            _ => None,
+        };
+        home.forgets(&browser, "credential").await;
+        if let Some(let_in) = let_in {
+            let changed = home.opus.tool_servers().update(let_in.unwrap()).await;
+            let why = changed.map(drop).unwrap_err();
+            assert_eq!(why.reason.as_str(), "confirmation_outdated");
+        }
+        let another = card_of(signed).await;
+        assert_ne!(another, card, "{stage}");
+        let facts = raised(&home.sanctum, &browser, another).await.facts;
+        let says = |fact: &sanctum::ops::system::Fact| fact.value.ends_with("this gives it again");
+        assert!(facts.iter().any(says), "{stage}");
+        assert_eq!(answers_kept(&home.sanctum, home.me).await, 0);
+        let stands = home.inspect(&browser, "github").await.unwrap();
+        assert_eq!(stands["server"]["revision"], 1, "nothing was changed");
+    }
+}
+
+/// A name is written down once, however many of its characters text spells by
+/// two: what could be signed for whole is.
+#[tokio::test]
+async fn names_that_text_spells_by_two_have_room_on_a_card() {
+    let (home, browser) = Home::live().await;
+    let slashes = "\\".repeat(198);
+    let tools: Vec<String> = (10..34).map(|n| format!("{n}{slashes}")).collect();
+    let at = json!({ "url": { "url": URL } });
+    let mut args = json!({ "server": "github", "at": at, "tools": tools });
+    for _ in 0..2 {
+        let asked = match args.get("seen") {
+            Some(_) => home.update(&browser, raw(None, &args)).await,
+            None => home.create(&browser, raw(None, &args)).await,
+        };
+        let card = asked.unwrap_err().card().expect("a card has room for it");
+        signs(&home.sanctum, &browser, card).await;
+        let signed = RawCall {
+            confirmation: Some(card),
+            ..raw(None, &args)
+        };
+        match args.get("seen") {
+            Some(_) => home.update(&browser, signed).await.unwrap(),
+            None => home.create(&browser, signed).await.unwrap(),
+        };
+        args["seen"] = json!(1);
+    }
 }
 
 /// However much a server may be said to be, and may have been, its card has

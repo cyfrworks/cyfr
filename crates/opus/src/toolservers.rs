@@ -249,6 +249,14 @@ pub(crate) fn declared(
     }))
 }
 
+/// What each tool a card names is called there, the first as the argument they
+/// are all of.
+const NAMES: [&str; 24] = [
+    "tools", "tools_2", "tools_3", "tools_4", "tools_5", "tools_6", "tools_7", "tools_8",
+    "tools_9", "tools_10", "tools_11", "tools_12", "tools_13", "tools_14", "tools_15", "tools_16",
+    "tools_17", "tools_18", "tools_19", "tools_20", "tools_21", "tools_22", "tools_23", "tools_24",
+];
+
 /// What a confirmation of a server shows first. Each tool the change lets in
 /// is named whole, apart from those that were let in before it, and every tool
 /// is said where none is named. Of each part that is another than it was, what
@@ -267,10 +275,13 @@ pub(crate) fn shows(
         label,
         value: Detail::Text(value.to_owned()),
     };
-    let names = |name, label, patterns: Vec<&String>| Also {
-        name,
-        label,
-        value: Detail::List(patterns.into_iter().map(|it| tools::quoted(it)).collect()),
+    // Each is a fact of its own: what is between two of them is nobody's.
+    let mut names = NAMES.into_iter();
+    let mut each = |label, patterns: Vec<&String>| -> Vec<Also> {
+        let shown = patterns.into_iter().zip(&mut names);
+        shown
+            .map(|(it, name)| text(name, label, &tools::quoted(it)))
+            .collect()
     };
     let every = || text("tools", "Tools", "Every tool it offers");
     let alone = |at: &At| {
@@ -286,12 +297,12 @@ pub(crate) fn shows(
     };
     if *operation == ToolserverCreate::NAME {
         let args: ToolserverCreateArgs = said(args)?;
-        let tools = args.tools.as_ref();
-        let tools = tools.map_or_else(every, |it| names("tools", "Tools", it.iter().collect()));
-        return Ok([Some(tools), alone(&args.at)]
-            .into_iter()
-            .flatten()
-            .collect());
+        let mut shown = match &args.tools {
+            None => vec![every()],
+            Some(patterns) => each("Tool", patterns.iter().collect()),
+        };
+        shown.extend(alone(&args.at));
+        return Ok(shown);
     }
     if *operation != ToolserverUpdate::NAME {
         return Ok(Vec::new());
@@ -309,14 +320,8 @@ pub(crate) fn shows(
                 tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(*it)))
             };
             let (before, new): (Vec<_>, Vec<_>) = patterns.iter().partition(let_in);
-            if before.is_empty() {
-                shown.push(names("tools", "New tools", new));
-            } else {
-                if !new.is_empty() {
-                    shown.push(names("new_tools", "New tools", new));
-                }
-                shown.push(names("tools", "Tools", before));
-            }
+            shown.extend(each("New tool", new));
+            shown.extend(each("Tool", before));
         }
     }
     if args.tools != was.patterns {

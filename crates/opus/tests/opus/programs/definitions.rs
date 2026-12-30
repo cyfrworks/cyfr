@@ -235,7 +235,7 @@ async fn a_program_s_folder_is_removed_once_the_program_is() {
     home.until_folders(&[&kept]).await;
     // One that keeps none any more leaves the folder it had.
     let changes =
-        json!({ "program": "other", "seen": 1, "command": "x", "folder": { "scratch": {} } });
+        json!({ "program": "other", "seen": 2, "command": "x", "folder": { "scratch": {} } });
     home.update(raw(&changes)).await.unwrap();
     home.until_folders(&[]).await;
     speaks.cancel();

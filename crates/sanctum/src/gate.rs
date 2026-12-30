@@ -14,8 +14,8 @@ use arca::{
     WriteTx,
 };
 use prima::digest::Digest;
-use prima::json;
-use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
+use prima::json::{self, Members};
+use prima::op::{Bounded, Fresh, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
@@ -466,8 +466,8 @@ pub(crate) enum Named {
 }
 
 /// A call or a subscription as the Gate met it: what is decided on, and
-/// what is written down of it. It holds the digest of what was asked and
-/// never its text.
+/// what is written down of it. It holds the digest of what was asked, and
+/// its text for no longer than a change that defines something is made.
 #[derive(Clone)]
 pub(crate) struct Met {
     pub(crate) caller: Caller,
@@ -488,6 +488,9 @@ pub(crate) struct Met {
     /// entry says is not recorded.
     pub(crate) recorded: bool,
     pub(crate) confirmation: Option<CardId>,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
     pub(crate) tried: Option<Tried>,
@@ -527,6 +530,7 @@ impl Met {
             once: false,
             recorded: true,
             confirmation: None,
+            defining: None,
             tried: None,
         }
     }
@@ -744,6 +748,9 @@ pub(crate) struct Admission {
     pub(crate) digest: Digest,
     pub(crate) key: Option<CallKey>,
     pub(crate) confirmation: Option<CardId>,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
 }
 
 /// What an owner keeps and finds a call's answer by: the person the caller's
@@ -1191,6 +1198,7 @@ impl Gate {
                     digest: met.digest,
                     key,
                     confirmation: met.confirmation,
+                    defining: met.defining.clone(),
                 },
                 working,
                 footing: Arc::default(),
@@ -1233,6 +1241,9 @@ impl Gate {
         if O::DECL.fresh.is_some() {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
+            if O::DECL.fresh == Some(Fresh::ProgramDefinition) {
+                met.defining = Some(Arc::new(asked.0.clone()));
+            }
             judge.fresh(&self.core, O::DECL, met, &basis, asked).await?;
         }
         Ok((args, reach, basis, actor))

@@ -274,7 +274,7 @@ A fresh confirmation is an account-key signature over the digest of the stored c
 
 This table is immutable across all homes—no setting disables any row. Each catalog operation declares its row via the `fresh` field; modifying `fresh` requires amending this table.
 
-**A change of a program or tool server shows what it adds.** What is allowed anew stands first on the card, each part whole and apart from the next, and is never counted in place of being shown. What leaving something out allows is said too, and how each part that changes stood until now. A credential the person took back, or changed since, is given again only by a card that says so. The card is for the revision it was made from and for no other thing of that name: removing the thing withdraws what waits to be signed for it and ends what was signed and not used ([sanctum.md](modules/sanctum.md) §4.10, [opus.md](modules/opus.md) §4.9).
+**A change of a program or tool server shows what it adds.** What is allowed anew stands first on the card, each part whole and apart from the next, and is never counted in place of being shown. What leaving something out allows is said too, and how each part that changes stood until now. A credential the person took back, or changed since, is given again only by a card that says so. What the card said is checked again in the transaction that makes the change, and where it is so no more nothing is changed. The card is for the revision it was made from and for no other thing of that name: removing the thing withdraws what waits to be signed for it and ends what was signed and not used ([sanctum.md](modules/sanctum.md) §4.10, [opus.md](modules/opus.md) §4.9).
 
 ## 7. What a turn has read, and who may hear it
 
