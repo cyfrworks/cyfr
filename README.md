@@ -144,13 +144,24 @@ const { thread, seq } = (await answer.json()).sent;
 
 const sync = new WebSocket(`${CYFR.replace("http", "ws")}/sync`, { headers });
 const say = (frame) => sync.send(JSON.stringify(frame));
+let silence;
 const end = (why) => {
+  clearTimeout(silence);
+  sync.onmessage = sync.onclose = null;
   if (why) console.error(why);
-  process.exit(why ? 1 : 0);
+  process.stdout.write("", () => process.exit(why ? 1 : 0));
 };
+const cut = () => end("The connection was cut.");
+// CYFR says something every 5 seconds.
+const heard = () => {
+  clearTimeout(silence);
+  silence = setTimeout(cut, 20_000);
+};
+heard();
 sync.onopen = () => say({ t: "hello", v: 1 });
-sync.onclose = () => end("The connection was cut.");
+sync.onclose = cut;
 sync.onmessage = ({ data }) => {
+  heard();
   const { t, reason, data: { message, turn, state, title } = {} } = JSON.parse(data);
   if (t === "ping") say({ t: "pong" });
   if (t === "ready") {

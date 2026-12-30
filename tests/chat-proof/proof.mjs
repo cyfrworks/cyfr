@@ -114,7 +114,8 @@ async function exercise(ctx, platform) {
 // The README's script, run as it says, asks and prints what the Aqua answers.
 // The key its turn needs is allowed by its person, whom it told to. Where they
 // deny it, and where they end the script's token meanwhile, no answer comes:
-// it says so, and ends with a code.
+// it says so, and ends with a code. Whoever reads it takes the first byte, and
+// the rest a while later: an answer longer than a pipe holds comes whole.
 async function script({ alice, cards }) {
   const file = work + "/ask.mjs";
   writeFileSync(file, SCRIPT);
@@ -122,8 +123,9 @@ async function script({ alice, cards }) {
   const asks = async (body, answers) => {
     const from = cards.here;
     const calls = asked.length;
-    const env = { CYFR: cell.home("loopback").origin, TOKEN: created.token };
-    const ran = spawn(process.execPath, [file, body], { env, stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
+    const env = { PATH: process.env.PATH, CYFR: cell.home("loopback").origin, TOKEN: created.token };
+    const piped = 'set -o pipefail; "$0" "$1" "$2" | { head -c 1; sleep 1; cat; }';
+    const ran = spawn("bash", ["-c", piped, process.execPath, file, body], { env, stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
     const [out, err, ended] = [text(ran.stdout), text(ran.stderr), once(ran, "close")];
     const card = await cards.until((it) => it.line === "credential" && it.state === "open" ? it : undefined, { from });
     await answers(card);
@@ -132,8 +134,9 @@ async function script({ alice, cards }) {
     assert.equal(told, `Waits for your answer in CYFR: ${card.title}`);
     return { status, out: await out, rest, calls: asked.length - calls };
   };
-  const answered = await asks("Hello from a script", (card) => settle(alice, card, "allow_once"));
-  assert.deepEqual(answered, { status: 0, out: "You said: Hello from a script\n", rest: [], calls: 1 });
+  const long = "€".repeat(30_000);
+  const answered = await asks(long, (card) => settle(alice, card, "allow_once"));
+  assert.deepEqual(answered, { status: 0, out: `You said: ${long}\n`, rest: [], calls: 1 });
   const denied = await asks("Do not answer a script", (card) => settle(alice, card, "deny"));
   assert.deepEqual(denied, { status: 1, out: "", rest: ["No answer: your Aqua's turn failed."], calls: 0 });
   const cut = await asks("Cut a script off", () => alice.call("channel.revoke", { channel: created.channel }));
