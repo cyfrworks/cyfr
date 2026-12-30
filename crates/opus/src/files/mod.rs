@@ -484,7 +484,8 @@ impl Files<'_> {
             if let Some(card) = asked((&sanctum, tx), &call, about)? {
                 return Ok(Came::Asked(card));
             }
-            Ok(Came::Done(moving.moves(&rows)?.files))
+            let read = call.read_scopes(tx)?;
+            Ok(Came::Done(moving.moves(&rows, &read)?.files))
         });
         moved.await
     }

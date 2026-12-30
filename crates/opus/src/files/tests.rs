@@ -314,6 +314,57 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
     assert_eq!(deletes("data/c.txt").await, all(&[own]));
 }
 
+/// A turn chooses what a file is called and where it is from all it has read,
+/// so a name says something of that to whoever finds it there. What its person
+/// calls a file they chose themselves.
+#[tokio::test]
+async fn what_a_turn_moves_draws_on_what_the_turn_had_read() {
+    let (home, [own, studio, pair]) = written_from_elsewhere().await;
+    let (me, read) = (home.sender, elsewhere(9));
+    let moves = async |who: &Caller, from: &str, to: &str| {
+        let args = FileMoveArgs {
+            path: path(from),
+            to: path(to),
+        };
+        home.has_read::<FileMove>(who, &args, handler!(r#move))
+            .await;
+    };
+    let drew_on = async |named: &str| {
+        let named = FilePath::parse(named).unwrap();
+        let found = home.rows(me, move |rows| tree::find(rows, &named)).await;
+        found.unwrap().unwrap().drew_on
+    };
+    moves(&by_device(me), "data/in/", "data/kept/").await;
+    moves(&by_device(me), "data/mine.txt", "data/kept/mine.txt").await;
+    assert_eq!(drew_on("data/kept/a.txt").await, all(&[studio]));
+    assert_eq!(drew_on("data/kept/mine.txt").await, all(&[]));
+
+    let turn = home.turn(me);
+    home.turn_reads(me, &all(&[read]));
+    moves(&turn, "data/kept/mine.txt", "data/Tuesday.txt").await;
+    assert_eq!(drew_on("data/Tuesday.txt").await, all(&[own, read]));
+    // Each file of a folder goes on drawing on what it did, and on no more
+    // than the turn had read beside that.
+    home.puts(me, "data/kept/plain.txt", TEN).await;
+    moves(&turn, "data/kept/", "data/Tuesday/").await;
+    for (named, from) in [
+        ("data/Tuesday/a.txt", &[own, studio, read][..]),
+        ("data/Tuesday/deep/b.txt", &[own, pair, read]),
+        ("data/Tuesday/plain.txt", &[own, read]),
+    ] {
+        assert_eq!(drew_on(named).await, all(from), "{named}");
+    }
+
+    // Whoever finds one there later has read it too.
+    let later = home.turn(me);
+    let args = FileReadArgs {
+        path: path("data/Tuesday.txt"),
+        from: None,
+    };
+    let has = home.has_read::<FileRead>(&later, &args, handler!(read));
+    assert_eq!(has.await, all(&[own, read]));
+}
+
 /// A refusal tells of a file as well: that it is there, that it is another
 /// than was seen, what it is not, or that it is in the way.
 #[tokio::test]

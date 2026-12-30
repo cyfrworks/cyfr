@@ -12,7 +12,7 @@ use prima::Revision;
 use sanctum::RawCall;
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{SystemSettle, SystemSettleArgs};
-use sanctum::testing::by_device;
+use sanctum::testing::{athanor_of, by_device};
 
 use super::*;
 use crate::files::home::{Home, home, live_home};
@@ -528,6 +528,43 @@ async fn a_yes_for_good_covers_no_file_that_was_written_from_elsewhere() {
         assert!(matches!(offer(name).await, Offering::Made(_)), "{name}");
     }
     assert!(matches!(offer("c.txt").await, Offering::Asked(_)));
+}
+
+/// Which files a turn offers says something of what it had read, whatever is
+/// in them. So a yes for good that was given before it read elsewhere is none
+/// to that, and what it offered is told with all of it, to its sender alone.
+#[tokio::test]
+async fn a_turn_that_has_read_elsewhere_is_asked_about_before_it_offers_anything() {
+    let home = live_home().await;
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let elsewhere = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
+    let caller = home.turn(home.sender);
+    home.puts(home.sender, "data/a.txt", TEN).await;
+    let offer = async || {
+        let call = home.offering(&caller, &["a.txt"]).await;
+        home.files().offer(call).await.unwrap()
+    };
+    let card = offer().await.asked();
+    home.settles(card, Verdict::AllowAlways).await;
+    offer().await.made();
+
+    home.turn_reads(home.sender, &ScopeSet::from_iter([elsewhere]));
+    let wider = offer().await.asked();
+    assert_ne!(wider, card);
+    home.settles(wider, Verdict::AllowOnce).await;
+    let made = offer().await.made();
+
+    let thread = home.thread;
+    let drew_on = async |who: PersonId| {
+        let found = home.opus.sanctum.store().read(move |tx| {
+            let seat = arca::testkit::seated(tx, thread, who);
+            find(&tx.shared(&seat), made.id)
+        });
+        drawn(&found.await.unwrap().files)
+    };
+    let all = ScopeSet::from_iter([own, elsewhere]);
+    assert_eq!(drew_on(home.sender).await, all);
+    assert_eq!(drew_on(home.recipient).await, ScopeSet::new());
 }
 
 /// A card holds as many lines as there may be files with the longest names.
