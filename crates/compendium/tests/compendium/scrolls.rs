@@ -198,12 +198,17 @@ async fn a_scroll_of_ones_own_is_made_from_its_source() {
     let same = compile(&home, named).await.unwrap_err();
     assert_eq!(same.reason.as_str(), "version_exists");
 
-    fork(&home, named, "s:local.yours").await.unwrap();
+    let forked = fork(&home, named, "s:local.yours").await.unwrap();
+    let EntryForkAnswer::Forked { source, .. } = forked else {
+        panic!("a fork")
+    };
     let next = [
         ("skills/a/SKILL.md", "two"),
         ("cyfr-manifest.json", &*manifest("yours", "0.2.0")),
     ];
-    home.write("s:local.yours", 1, &next).await.unwrap();
+    home.write("s:local.yours", source.unwrap(), &next)
+        .await
+        .unwrap();
     compile(&home, "s:local.yours").await.unwrap();
     home.activate("s:local.yours:0.2.0").await.unwrap();
     let in_use = home.scrolls().await;
