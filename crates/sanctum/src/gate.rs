@@ -16,7 +16,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, CameTo, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Replay,
+    Bound, Bounded, CameTo, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
     ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
@@ -163,6 +163,11 @@ impl Session {
     /// this.
     pub fn revoked(&self) -> &Token {
         &self.going.revoked
+    }
+
+    /// When it is over, by the time of the home whose rows `clock` has.
+    pub fn ends(&self, clock: &Store) -> Ends {
+        Ends::of(&self.going, clock)
     }
 }
 
@@ -845,6 +850,17 @@ use crate::shares::Sharing;
 use crate::standings::Acting;
 use crate::vault::Keeping;
 
+/// Whether work of a person's may begin or go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoOn {
+    Now,
+    /// Once their account is read again (`PERSON_RESUMED`).
+    Later,
+    /// What started it acts no more, the home lets them in no more, or their
+    /// account was closed since it was asked for.
+    Never,
+}
+
 pub(crate) trait Judge:
     Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Counting + Send + Sync
 {
@@ -959,6 +975,16 @@ pub(crate) trait Judge:
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
+    /// Whether work of `person`'s, started by the standing `via` if it was by
+    /// one, may begin or go on as `rows` have both now.
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal>;
+
     /// Whether whoever was `found` is let ask for what is the home's own
     /// (`Admitted::administers`): their person, and the standing they act
     /// by or were started by.
@@ -991,6 +1017,13 @@ impl Core {
             let rows = tx.read_athanor(&grant);
             if !self.fences.holds(&rows, execution)? {
                 return Err(NOT_OPEN);
+            }
+            // Whoever does it was cancelled as the account was closed, unless
+            // they had not begun to: the account may be read again by now.
+            if let Some(record) = self.fences.asked_by(&rows, execution)?
+                && crate::live::is_closed_since(&self.rows(tx), found.person, record)?
+            {
+                return Err(ENDED);
             }
         }
         // Counted and written down for whoever answers the call, whichever
@@ -1089,6 +1122,25 @@ impl Core {
             taking: None,
             reduces: false,
         })
+    }
+
+    /// `person`'s athanor for whoever looks after the work `claim`, which is
+    /// still open: to end it, or to ask whether it may go on. It is no right
+    /// to go on with it: neither what started it nor whether their account was
+    /// read is asked.
+    pub(crate) fn looks_after<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        person: PersonId,
+        claim: Execution,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        let found = self.judge.whose(&self.rows(tx), person, None)?;
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, found.standing);
+        if self.fences.holds(&tx.read_athanor(&grant), claim)? {
+            Ok(grant)
+        } else {
+            Err(NOT_OPEN)
+        }
     }
 
     /// The rows of `reach`, and never the right to them.
@@ -1524,6 +1576,29 @@ impl Gate {
         Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
     }
 
+    /// Whether `call` of `name` by `caller` only takes authority away, as the
+    /// home stands now: by what its operation declares, and by what it says
+    /// where that decides. Whoever takes in no more of a caller's calls asks
+    /// this of one, and takes it all the same. It lets nobody in, and nothing
+    /// of it is written down. False for one that cannot be looked at.
+    pub async fn only_takes_away(&self, caller: &Caller, name: &OpName, call: &RawCall) -> bool {
+        let (Some(decl), Some(person)) = (self.catalog.operation(name), caller.person()) else {
+            return false;
+        };
+        match decl.reduces_authority {
+            Reduces::Yes => return true,
+            Reduces::No => return false,
+            Reduces::ByCard | Reduces::ByArguments => {}
+        }
+        let (core, via, said) = (self.core.clone(), caller.standing(), call.args.clone());
+        let read = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            let found = core.judge.whose(&rows, person, via)?;
+            room::only_takes_away(&core, &rows, decl, &found, &said)
+        });
+        read.await.unwrap_or(false)
+    }
+
     /// Makes one call by name, from any plane. A name the catalog does not
     /// have is refused here, and whoever owns any other admits the call and
     /// answers it.
@@ -1907,8 +1982,38 @@ pub struct Ends {
 }
 
 impl Ends {
+    pub(crate) fn of(going: &Arc<Going>, clock: &Store) -> Self {
+        Self {
+            revoked: going.revoked.clone(),
+            at: Some(going.expires_at()),
+            going: Some((going.clone(), clock.clone())),
+        }
+    }
+
+    /// The same, or once `revoked` is cancelled.
+    #[must_use]
+    pub fn or(mut self, revoked: &Token) -> Self {
+        self.revoked = self.revoked.or(revoked);
+        self
+    }
+
+    /// Of a right that no time ends.
+    pub fn by(revoked: Token) -> Self {
+        Self {
+            revoked,
+            ..Self::default()
+        }
+    }
+
+    /// When it ends by itself, as it stands now: a session that a device
+    /// unlocked goes on for as long as the device does.
+    pub fn expires_at(&self) -> Option<WallTime> {
+        let going = self.going.as_ref();
+        going.map(|(it, _)| it.expires_at()).or(self.at)
+    }
+
     /// Whether either has come.
-    pub(crate) fn have_come(&self) -> bool {
+    pub fn have_come(&self) -> bool {
         let going = self.going.as_ref();
         self.revoked.is_cancelled() || going.is_some_and(|(it, clock)| it.is_over(clock.now()))
     }

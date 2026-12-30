@@ -48,14 +48,15 @@ operations:
       required: [address]
       properties:
         address: { $ref: "#/$defs/Address" }
-        credential: { $ref: "#/$defs/EntryId" }
+        # The credential that is sent there.
+        entry: { $ref: "#/$defs/EntryId" }
     answers:
       registries: { $ref: "#/$defs/Standing" }
     comes_to: { registries: done }
     words:
       title: Use a registry
       sentence: What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.
-      labels: { address: Address, credential: Credential }
+      labels: { address: Address, entry: Credential }
 
   # The whole of it, as it is to stand, if it is as its person saw it. It
   # orders what is there, takes it away, and changes its credential: an address

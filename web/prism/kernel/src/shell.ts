@@ -103,6 +103,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation = "";
+  /** The id of the session this page is of. */
+  let own = "";
   /** Whether the home is there. */
   let live = false;
   /** How long the application that is loaded next may say nothing. */
@@ -212,7 +214,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     waiting = undefined;
     browser.arrived();
     // Another activation is another run of the home, whose streams have ended by now.
-    activation = told.activation;
+    [activation, own] = [told.activation, told.session_id];
     shown?.tell(home());
     watch();
     if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
@@ -333,9 +335,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     void showOwn(confirmations, forms, () => began === session && !layer.open && !forms.dialog.open);
   });
   // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
-  // It is asked once for each press: by the next time the browser may have another session's cookie.
+  // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.
   signOut.addEventListener("click", async () => {
-    if (!(await browser.post("/api/v2/call/session.end", "{}"))?.ok) status.textContent = "You are still signed in: your CYFR could not be reached.";
+    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in: your CYFR could not be reached.";
   });
 
   // What waited for a form to close is loaded once it has.

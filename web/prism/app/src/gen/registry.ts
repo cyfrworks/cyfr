@@ -6,7 +6,7 @@
 /** Use another registry. */
 export interface RegistryAddArgs {
   address: Address;
-  credential?: EntryId;
+  entry?: EntryId;
 }
 export type RegistryAddAnswer = { registries: Standing };
 export type RegistryAddRefusal = "registries_full" | "registry_address_invalid" | "registry_credential_unfit";
@@ -114,7 +114,7 @@ export const operations = {
     "words": {
       "labels": {
         "address": "Address",
-        "credential": "Credential"
+        "entry": "Credential"
       },
       "sentence": "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.",
       "title": "Use a registry"

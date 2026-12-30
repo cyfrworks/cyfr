@@ -221,6 +221,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
                 Leave::Given => FileWriteAnswer::Written {
                     revision: 1,
                     size: 4,
+                    already: None,
                 },
             })
         })
@@ -284,6 +285,17 @@ impl ExecutionFences for Steps {
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
             // What a program is opened by is an attempt of Opus's own.
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
+        }
+    }
+
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
         }
     }
 

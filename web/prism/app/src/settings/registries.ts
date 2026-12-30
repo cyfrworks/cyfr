@@ -57,9 +57,9 @@ export function registries(ground: Ground, page: Page): void {
       "registry.add",
       [
         { name: "address", label: "Address", like: "https://registry.example" },
-        { name: "credential", kind: "choice", optional: true, label: "Credential", options: [["", NONE_NEEDED], ...credentials] },
+        { name: "entry", kind: "choice", optional: true, label: "Credential", options: [["", NONE_NEEDED], ...credentials] },
       ],
-      ({ address, credential }) => ({ address, ...(credential ? { credential } : {}) }),
+      ({ address, entry }) => ({ address, ...(entry ? { entry } : {}) }),
       read,
     );
 

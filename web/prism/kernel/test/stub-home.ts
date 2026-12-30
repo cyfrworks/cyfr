@@ -642,6 +642,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
     }
     if (request.method === "POST" && pathname === "/api/v2/call/session.end") {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
+      // It ends the session it is told, and no other.
+      if ((await body(request)).session !== sessionOf(request)) return void response.writeHead(409, shared).end();
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
       return ended();
     }

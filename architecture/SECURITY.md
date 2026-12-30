@@ -518,7 +518,7 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 
 | Revoked right | New work rejected | Existing work terminated |
 |---|---|---|
-| Session, device, or channel | At commit | On cancellation signal, plus session expiry for a session-backed `/sync` socket and device-certificate expiry for a device channel (`/device/websocket`); a sessionless external-channel `/sync` socket has no expiry timer *(5 s periodic revocation sweep not built yet)* |
+| Session, device, or channel | At commit | On cancellation signal, plus session expiry for a session-backed `/sync` socket and device-certificate expiry for a device channel (`/device/websocket`); a sessionless external-channel `/sync` socket has no expiry timer *(5 s periodic revocation sweep not built yet)*. What was read by it and still waits is not written, and 1 s is left for a frame that is being written, for being told and for the closing together; past that the connection is cut ([emissary.md](modules/emissary.md) §4.2) |
 | Shared-thread seat, and what its person shares with that thread | At commit (checked on every access) | Streams as above. A canvas presence screen ends with its stream, and a client's right to hand out that thread's asset bytes ends with the last stream covering it; a connection silent for 10 s is not live |
 | Home member | At commit | Streams as above; runs at next host call; turns at next step |
 | Vault entry, share, or standing approval | At commit. A request already allowed by a share is refused where the share ends before it is recorded as sent | In-flight HTTP request finishes; next request re-prompts |

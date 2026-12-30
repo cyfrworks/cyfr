@@ -338,7 +338,7 @@ fn is_no_account(held: Option<&EntryRow>) -> Result<(), Refusal> {
 /// says, and no credential.
 const CREDENTIALS: [(&str, &[&str]); 8] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
-    ("registry.add", &["credential"]),
+    ("registry.add", &["entry"]),
     ("system.reenable", &["item"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),

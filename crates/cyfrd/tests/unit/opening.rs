@@ -46,9 +46,15 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "sanctum.standing.changed",
-        &["aqua.standing", "opus.standing", "opus.trigger"],
+        &[
+            "aqua.next",
+            "aqua.standing",
+            "opus.standing",
+            "opus.trigger",
+        ],
     ),
     ("sanctum.seat.changed", &["aqua.seat", "opus.offer"]),
+    ("sanctum.person.resumed", &["aqua.next"]),
     ("sanctum.authority.reduced", &["sanctum.witness"]),
     ("sanctum.card.settled", &["aqua.card", "opus.card"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
@@ -78,7 +84,12 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "aqua.turn.ended",
-        &["aqua.memory", "aqua.memory.publish", "sanctum.run"],
+        &[
+            "aqua.memory",
+            "aqua.memory.publish",
+            "aqua.next",
+            "sanctum.run",
+        ],
     ),
 ];
 
@@ -235,13 +246,18 @@ fn a_home_opens_with_every_domain_and_hears_of_ends_by_their_owners_names() {
 }
 
 #[test]
-fn how_far_a_bot_was_read_and_a_chat_was_told_is_the_homes_own_to_keep() {
+fn how_far_a_bot_was_read_and_what_a_chat_was_told_is_the_homes_own_to_keep() {
     let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
     let held: Vec<_> = tables
         .filter(|table| table.name.starts_with("emissary_"))
         .map(|table| (table.name, table.scope))
         .collect();
-    let expected = ["emissary_bot_cursors", "emissary_bridge_cursors"];
+    let expected = [
+        "emissary_bot_cursors",
+        "emissary_bridge_cursors",
+        "emissary_bridge_owed",
+        "emissary_bridge_sent",
+    ];
     assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
 }
 
@@ -649,10 +665,14 @@ async fn a_home_opens_though_everybody_in_it_is_full() {
     assert_eq!(held.map(|of| rows(&folder, of)), [versions, 4, 0, 0]);
 }
 
-/// What the athanor that stores the most stores in the home in `folder`.
+/// What the athanor that stores the most stores in the home in `folder`: its
+/// blobs, and what the rows of its entries keep beside them.
 fn stored(folder: &Folder) -> u64 {
-    let sql = "SELECT max(stored) FROM (SELECT sum(size) AS stored FROM blobs \
-               WHERE state = 'live' GROUP BY charged_to)";
+    let sql = "SELECT max(stored) FROM (SELECT sum(bytes) AS stored FROM ( \
+               SELECT charged_to AS payer, size AS bytes FROM blobs WHERE state = 'live' \
+               UNION ALL SELECT athanor_id, stored_bytes FROM compendium_versions \
+               UNION ALL SELECT athanor_id, stored_bytes FROM compendium_changes \
+               ) GROUP BY payer)";
     let read = arca::testkit::read_by_hand(&folder.0, sql);
     read[0][0].1.parse().unwrap()
 }
