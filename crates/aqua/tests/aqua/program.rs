@@ -541,8 +541,8 @@ async fn a_program_is_told_what_was_said_since_it_last_spoke() {
     assert_eq!(texts(&posts[1]["context"]), before);
 }
 
-/// What a chat asked waited for its person's account, and what she asked behind
-/// it was answered. The program is told the chat's once: as what it is asked
+/// What a chat asked behind a turn waited for its person's account once that had
+/// ended, and what she asked after it was answered. The program is told the chat's once: as what it is asked
 /// once it may be, or, where she stopped it, before what she says next.
 #[tokio::test]
 async fn a_program_is_told_once_what_waited_while_others_were_answered() {
@@ -559,11 +559,11 @@ async fn a_program_is_told_once_what_waited_while_others_were_answered() {
         let bot = prima::EntryId::mint(1, [1; 10]);
         let chat = testing::stands(&home.sanctum, me(), bot, made).await;
         let thread = home.say("k1", "Hi").await;
-        home.carry().await;
-        testing::pauses_from_outside(&home.sanctum, me()).await;
         let asks = json!({ "body": "Water the plants" });
         let chat = testing::channel(chat, me());
         home.send(&chat, "chat", asks).await.unwrap();
+        testing::pauses_from_outside(&home.sanctum, me()).await;
+        home.carry().await;
         assert!(home.begun().is_none());
         home.say("k2", "And tidy up").await;
         home.carry().await;
