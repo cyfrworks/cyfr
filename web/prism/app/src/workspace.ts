@@ -95,8 +95,11 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = entry === undefined ? was : { page: "entries", entry: unversioned(entry) };
-      // What its person signed for was answered: the page they are on is read anew, unless they began to fill something in there. A thread hears of what is new by itself.
-      if (signed && people.me && at && at.page !== "thread" && !isTyped) go(at);
+      // What its person signed for was answered: the page they are on is read anew, and where they typed something, only what can be without losing it. A thread hears of what is new by itself.
+      if (signed && people.me && at && at.page !== "thread") {
+        if (!isTyped) go(at);
+        else if (!shown?.anew?.()) trouble.textContent = "What you signed for is done. This page still shows what was there before: open it again to see what is there now.";
+      }
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;

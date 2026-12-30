@@ -96,5 +96,5 @@ export function settings(ground: Ground, section: Section): View {
     toggle.focus();
   });
   const end = SHOWS[section](ground, page, viewer);
-  return { element: el("div", { class: "settings" }, navigation, page.element), reach: (live, restarted) => page.reach(live, restarted), handed: () => page.handed(), ...(end ? { end } : {}) };
+  return { element: el("div", { class: "settings" }, navigation, page.element), reach: (live, restarted) => page.reach(live, restarted), handed: () => page.handed(), anew: () => page.anew(), ...(end ? { end } : {}) };
 }

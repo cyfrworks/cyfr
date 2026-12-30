@@ -113,7 +113,7 @@ test("whoever comes back from signing for a publication is on the page of the en
   assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
 });
 
-test("the page a person is on is read anew once what they signed for was answered, unless they began to fill something in there", async () => {
+test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings" });
   await on.press("Credentials");
@@ -122,14 +122,30 @@ test("the page a person is on is read anew once what they signed for was answere
   on.home("live", { signed: true });
   await on.turns();
   assert.deepEqual([on.heading(), on.body.textContent.includes("You stored none."), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
-  // What is typed on a page stays, and a thread is not opened anew.
-  await on.press("Entries");
-  const typed = on.body.classed("page")[0]?.tagged("input")[0] as Page;
-  typed.value = "weather";
-  typed.dispatch("input");
-  on.home("live", { signed: true });
-  await on.turns();
-  assert.deepEqual([typed.isConnected, typed.value], [true, "weather"]);
+  // Where something is typed the page stays, and what it lists is read anew where it stands.
+  const types = async (label: string, field: number) => {
+    await on.press(label);
+    const typed = on.body.classed("page")[0]?.tagged("input")[field] as Page;
+    typed.value = "my-draft";
+    typed.dispatch("input");
+    return typed;
+  };
+  const signs = async () => {
+    on.home("live", { signed: true });
+    await on.turns();
+  };
+  const listed = () => on.asked("webhook.list").length;
+  const draft = await types("Automation", 0);
+  const before = listed();
+  await signs();
+  assert.deepEqual([draft.isConnected, draft.value, listed()], [true, "my-draft", before + 1]);
+  // A page that is no list and holds what was typed says that it is as before.
+  const BEFORE = "What you signed for is done. This page still shows what was there before: open it again to see what is there now.";
+  assert.equal(on.body.textContent.includes(BEFORE), false);
+  await on.press("Settings");
+  const kept = await types("Registries", 0);
+  await signs();
+  assert.deepEqual([kept.isConnected, kept.value, on.body.textContent.includes(BEFORE)], [true, "my-draft", true]);
   await on.press("Threads");
   const thread = on.body.classed("page")[0]?.children[0];
   on.home("live", { signed: true });

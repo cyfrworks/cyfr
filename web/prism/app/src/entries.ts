@@ -161,7 +161,7 @@ export function entries(ground: Ground): View {
       part("Toolchains", toolchains.element),
     ),
   );
-  return { element: page.element, end: () => clearTimeout(waits) };
+  return { element: page.element, anew: () => page.anew(), end: () => clearTimeout(waits) };
 }
 
 /** What to do first on the page of an entry, by its kind and whether a version of it is in use. */
