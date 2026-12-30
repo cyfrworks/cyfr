@@ -88,7 +88,7 @@ type Rows interface {
 // those that had it: internal/places.
 type Book interface {
 	// Takes has it be known here of a home that came, and Passes signs one over that went.
-	Takes(ctx context.Context, home, from string, opening int64) error
+	Takes(ctx context.Context, home, from string, opening int64, handed bool) error
 	Passes(ctx context.Context, home, to string, opening int64) error
 	Handovers(ctx context.Context, home string) ([][]byte, error)
 }
@@ -595,7 +595,7 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 		return fmt.Errorf("how far the home had come is not written down here: %w", err)
 	}
 	// What the home keeps at other nodes is this one's to have deleted from here on.
-	if err := e.Book.Takes(ctx, row.Home, row.From, handed.Generation); err != nil {
+	if err := e.Book.Takes(ctx, row.Home, row.From, handed.Generation, true); err != nil {
 		return err
 	}
 	next := row

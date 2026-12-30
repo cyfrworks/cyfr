@@ -151,6 +151,35 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 	return err
 }
 
+// While has do done if what was heeded of a home's credential is what counts here still, and
+// before anything else is written down: neither does the home come to this node meanwhile, nor
+// is another's word heeded. So what was allowed before the home came does nothing to it
+// after. It is ErrOwn once this node has a row of the home, *Elses where another's word
+// counts by now, and *Behind where something later was heeded.
+//
+// The whole of hostd.db waits for do.
+func (s *Store) While(c Credential, do func() error) error {
+	return s.write(func(tx *sql.Tx) error {
+		own, err := isOwn(tx, c.Home)
+		if err == nil && own {
+			err = ErrOwn
+		}
+		if err != nil {
+			return err
+		}
+		is, _, err := bound(tx, c.Home, c.Node)
+		switch {
+		case err != nil:
+			return err
+		case is.By != c.By:
+			return &Elses{c.Home, is.By}
+		case is.Epoch != c.Epoch || c.Live && !is.Live:
+			return &Behind{is.Epoch}
+		}
+		return do()
+	})
+}
+
 // Forgot takes away what is written down of a home of this node's at another: that one has
 // said that nothing of it is there any more. The other node's own row is not touched by it,
 // and has the epoch that nothing older is heeded by.

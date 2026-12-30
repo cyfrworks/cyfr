@@ -117,6 +117,15 @@ func (s *side) signed() (all []identity.Handover) {
 	return all
 }
 
+// goes has the home go to the other after that opening.
+func (s *side) goes(to *side, last int64) {
+	s.in.Helper()
+	s.has(last, offers(to))
+	must(s.in.T, s.Passes(s.in.Context(), home, to.self(), last))
+	must(s.in.T, to.Takes(s.in.Context(), home, s.self(), last, true))
+	to.has(last+1, nil)
+}
+
 func (s *side) over(to *side, opening int64) identity.Handover {
 	return identity.Handover{From: s.self(), To: to.self(), Home: home, Opening: opening}
 }
@@ -137,7 +146,7 @@ func TestAHomeIsSignedOverWhicheverOfTheTwoWritesFirst(t *testing.T) {
 		if first {
 			signs()
 		}
-		must(t, b.Takes(t.Context(), home, a.self(), 0))
+		must(t, b.Takes(t.Context(), home, a.self(), 4, false))
 		must(t, b.Adds(t.Context(), home, three))
 		if !first {
 			signs()
@@ -145,7 +154,7 @@ func TestAHomeIsSignedOverWhicheverOfTheTwoWritesFirst(t *testing.T) {
 		// Each does so again, as after it was ended in the middle.
 		was := bytes.Clone(in.Get(at))
 		signs()
-		must(t, b.Takes(t.Context(), home, a.self(), 0))
+		must(t, b.Takes(t.Context(), home, a.self(), 4, false))
 		if !bytes.Equal(in.Get(at), was) {
 			t.Errorf("%s first: it is another once it is done again", what)
 		}
@@ -189,7 +198,7 @@ func TestANodeAddsNothingToAHomeThatHasLeftIt(t *testing.T) {
 	in.Breaks(func(r *http.Request) int {
 		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, at) && taken.CompareAndSwap(false, true) {
 			b.has(5, nil)
-			if err := b.Takes(t.Context(), home, a.self(), 0); err != nil {
+			if err := b.Takes(t.Context(), home, a.self(), 4, false); err != nil {
 				t.Error(err)
 			}
 		}
@@ -211,21 +220,14 @@ func TestEachNodeSignsAHomeOverOnce(t *testing.T) {
 	t.Parallel()
 	_, all := nodes(t, 3)
 	a, b, c := all[0], all[1], all[2]
-	goes := func(from, to *side, last int64) {
-		t.Helper()
-		from.has(last, offers(to))
-		must(t, from.Passes(t.Context(), home, to.self(), last))
-		must(t, to.Takes(t.Context(), home, from.self(), last))
-		to.has(last+1, nil)
-	}
 	a.has(1, nil)
 	must(t, a.Adds(t.Context(), home, one))
-	goes(a, b, 1)
-	goes(b, a, 2)
+	a.goes(b, 1)
+	b.goes(a, 2)
 	if got := a.signed(); !slices.Equal(got, []identity.Handover{b.over(a, 2)}) {
 		t.Errorf("once it is back it is signed over by %+v", got)
 	}
-	goes(a, c, 3)
+	a.goes(c, 3)
 	if got := c.signed(); !slices.Equal(got, []identity.Handover{b.over(a, 2), a.over(c, 3)}) {
 		t.Errorf("once it went on it is signed over by %+v", got)
 	}
@@ -253,7 +255,7 @@ func TestOfTooManyHandoversTheFirstGoes(t *testing.T) {
 	}
 	first, err := identity.Says(p.Handovers[identity.MostHandovers-1])
 	must(t, err)
-	must(t, a.signs(p, nil, 0))
+	must(t, a.signs(p, listed{}))
 	text, err := json.Marshal(p)
 	must(t, err)
 	a.in.Put(at, text)
@@ -267,7 +269,7 @@ func TestOfTooManyHandoversTheFirstGoes(t *testing.T) {
 	if text := a.log.String(); !strings.Contains(text, first.From) || !strings.Contains(text, "node rebind") {
 		t.Errorf("nobody is told\n%s", text)
 	}
-	must(t, b.Takes(t.Context(), home, a.self(), last))
+	must(t, b.Takes(t.Context(), home, a.self(), last, true))
 }
 
 // A home is taken from the node that it comes from, and by the last word of that one: not
@@ -278,7 +280,7 @@ func TestAHomeIsTakenByTheLastWordOfTheNodeThatHadIt(t *testing.T) {
 	a, b, c := all[0], all[1], all[2]
 	refused := func(what string, want error) {
 		t.Helper()
-		if err := b.Takes(t.Context(), home, a.self(), 4); err == nil || want != nil && !errors.Is(err, want) {
+		if err := b.Takes(t.Context(), home, a.self(), 4, true); err == nil || want != nil && !errors.Is(err, want) {
 			t.Errorf("%s: %v", what, err)
 		}
 		if got := b.at(); len(got) != 0 {
@@ -299,7 +301,7 @@ func TestAHomeIsTakenByTheLastWordOfTheNodeThatHadIt(t *testing.T) {
 	in.Put(at, before)
 	refused("what was there before was put back", replica.ErrPutBack)
 	for what, change := range map[string]func(*page){
-		"a third's word":       func(p *page) { must(t, c.signs(p, []string{two}, 4)) },
+		"a third's word":       func(p *page) { must(t, c.signs(p, listed{Nodes: []string{two}, Opening: 4})) },
 		"no word":              func(p *page) { p.Listed = []byte("{}") },
 		"another home's":       func(p *page) { p.Home = "ponmlkjihgfedcba" },
 		"too many signed that": func(p *page) { p.Handovers = make([][]byte, identity.MostHandovers+1) },
@@ -316,9 +318,64 @@ func TestAHomeIsTakenByTheLastWordOfTheNodeThatHadIt(t *testing.T) {
 	refused("something else", ErrNoPage)
 	// The one that hands it over writes it whatever is there.
 	must(t, a.Passes(t.Context(), home, b.self(), 4))
-	must(t, b.Takes(t.Context(), home, a.self(), 4))
+	must(t, b.Takes(t.Context(), home, a.self(), 4, true))
 	if got := b.at(); !slices.Equal(got, []string{one}) {
 		t.Errorf("it knows of %v", got)
+	}
+}
+
+// A home comes back to where it was, and what that node wrote itself in an earlier stay of the
+// home is put back: it is nobody's word of what the home keeps by now. What the node wrote as
+// the home came this time is, however often it is asked.
+func TestAPageFromAnEarlierStayOfTheHomeIsNoWordOfThisOne(t *testing.T) {
+	t.Parallel()
+	for what, handed := range map[string]bool{"it is handed over": true, "it is taken over": false} {
+		in, all := nodes(t, 2)
+		a, b := all[0], all[1]
+		page := func() []byte { return bytes.Clone(in.Get(at)) }
+		a.has(1, nil)
+		must(t, a.Adds(t.Context(), home, one))
+		made := page()
+		a.goes(b, 1)
+		b.goes(a, 2)
+		came := page()
+		must(t, a.Adds(t.Context(), home, two))
+		added := page()
+		a.goes(b, 3)
+		must(t, b.Adds(t.Context(), home, three))
+		if handed {
+			b.has(4, offers(a))
+			must(t, b.Passes(t.Context(), home, a.self(), 4))
+		} else {
+			a.has(5, nil)
+		}
+		last, was := page(), a.at()
+		for when, old := range map[string][]byte{"as the home was made there": made, "as it came the first time": came, "after that": added} {
+			in.Put(at, old)
+			if err := a.Takes(t.Context(), home, b.self(), 4, handed); !errors.Is(err, replica.ErrPutBack) || !bytes.Equal(in.Get(at), old) {
+				t.Errorf("%s, by what was written %s: %v", what, when, err)
+			}
+			if got := a.at(); !slices.Equal(got, was) || slices.Contains(got, three) {
+				t.Errorf("%s, by what was written %s: it knows of %v", what, when, got)
+			}
+		}
+		in.Put(at, last)
+		must(t, a.Takes(t.Context(), home, b.self(), 4, handed))
+		taken := page()
+		if got := a.at(); !slices.Equal(got, []string{one, two, three}) {
+			t.Errorf("%s: it knows of %v", what, got)
+		}
+		// Whoever took it was ended before that was written down here: it is done by then, also
+		// where something was added since.
+		for range 2 {
+			must(t, a.Takes(t.Context(), home, b.self(), 4, handed))
+			if !bytes.Equal(in.Get(at), taken) {
+				t.Errorf("%s: it is another once it is done again", what)
+			}
+			a.has(5, nil)
+			must(t, a.Adds(t.Context(), home, one, strings.Repeat("4", 32)))
+			taken = page()
+		}
 	}
 }
 
@@ -330,7 +387,7 @@ func TestNothingIsSignedOfAHomeThatIsNoMore(t *testing.T) {
 	a.has(4, nil)
 	must(t, a.Adds(t.Context(), home, one))
 	b.has(5, nil)
-	must(t, b.Takes(t.Context(), home, a.self(), 0))
+	must(t, b.Takes(t.Context(), home, a.self(), 4, false))
 	must(t, b.Group.Forget(t.Context(), home))
 	must(t, a.Passes(t.Context(), home, b.self(), 4))
 	if keys := in.Keys(); len(keys) != 0 {
