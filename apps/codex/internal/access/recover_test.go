@@ -351,7 +351,7 @@ func TestRecoveryKeepsAnIncoherentEdit(t *testing.T) {
 			h.fake.startStack(t, h.head())
 			r := h.request(id(1), domainTarget, "")
 			h.killAt(point, func(e *Engine) { e.Switch(bg, r) })
-			edit := h.env() + "CYFR_BIND_ADDRESS=not-an-address\n"
+			edit := h.env() + "CYFR_LINK=yes\n"
 			writeFile(t, h.e.envPath(), []byte(edit))
 			receipts, err := h.e.Resume(bg)
 			if err != nil || len(receipts) != 1 {

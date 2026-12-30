@@ -40,18 +40,17 @@ import (
 // its version.
 type nonces struct {
 	mu   sync.Mutex
-	live map[lb.Owner]map[string]*nonceRec // each version's live nonces
+	live map[lb.Owner]map[string]struct{} // each version's live nonces
 	ends nonceEnds
-	n    int   // live nonces, of every version
 	at   int64 // the highest instant a request came at: a clock that steps back judges none before it
 }
 
 // nonceRec is one nonce claimed: kept through until, unless withdrawn.
 type nonceRec struct {
-	owner     lb.Owner
-	nonce     string
-	until     int64
-	withdrawn bool
+	owner lb.Owner
+	nonce string
+	until int64
+	index int // position in the expiry heap, or -1 after removal
 }
 
 // nonceEnds is a heap of the nonces claimed, by the instant each is kept
@@ -60,16 +59,25 @@ type nonceEnds []*nonceRec
 
 func (h nonceEnds) Len() int           { return len(h) }
 func (h nonceEnds) Less(i, j int) bool { return h[i].until < h[j].until }
-func (h nonceEnds) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *nonceEnds) Push(x any)        { *h = append(*h, x.(*nonceRec)) }
+func (h nonceEnds) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].index, h[j].index = i, j
+}
+func (h *nonceEnds) Push(x any) {
+	rec := x.(*nonceRec)
+	rec.index = len(*h)
+	*h = append(*h, rec)
+}
 func (h *nonceEnds) Pop() any {
-	old := *h
-	x := old[len(old)-1]
-	*h = old[:len(old)-1]
-	return x
+	last := len(*h) - 1
+	rec := (*h)[last]
+	rec.index = -1
+	(*h)[last] = nil
+	*h = (*h)[:last]
+	return rec
 }
 
-func newNonces() *nonces { return &nonces{live: map[lb.Owner]map[string]*nonceRec{}} }
+func newNonces() *nonces { return &nonces{live: map[lb.Owner]map[string]struct{}{}} }
 
 // admit judges a request that came at now at one instant, never before one
 // judged already: judge answers the header's invoke and its refusal at that
@@ -90,17 +98,16 @@ func (n *nonces) admit(now int64, judge func(now int64) (lb.Invoke, string)) (lb
 	if _, seen := held[inv.Nonce]; seen {
 		return inv, nil, "replay"
 	}
-	if len(held) >= lb.MaxNonces || n.n >= maxHomeNonces {
+	if len(held) >= lb.MaxNonces || n.ends.Len() >= maxHomeNonces {
 		return inv, nil, "nonce_cache_full"
 	}
 	if held == nil {
-		held = map[string]*nonceRec{}
+		held = map[string]struct{}{}
 		n.live[inv.Owner] = held
 	}
 	rec := &nonceRec{owner: inv.Owner, nonce: inv.Nonce, until: int64(inv.Ts) + lb.NonceWindowMs}
-	held[inv.Nonce] = rec
+	held[inv.Nonce] = struct{}{}
 	heap.Push(&n.ends, rec)
-	n.n++
 	return inv, rec, ""
 }
 
@@ -112,24 +119,21 @@ func (n *nonces) withdraw(rec *nonceRec) {
 }
 
 func (n *nonces) forgetLocked(rec *nonceRec) {
-	if rec.withdrawn {
+	if rec.index < 0 {
 		return
 	}
-	rec.withdrawn = true
-	n.n--
+	heap.Remove(&n.ends, rec.index)
 	held := n.live[rec.owner]
-	if held[rec.nonce] == rec {
-		delete(held, rec.nonce)
-		if len(held) == 0 {
-			delete(n.live, rec.owner)
-		}
+	delete(held, rec.nonce)
+	if len(held) == 0 {
+		delete(n.live, rec.owner)
 	}
 }
 
 // sweepLocked lets go of every nonce kept through an instant before now.
 func (n *nonces) sweepLocked(now int64) {
 	for len(n.ends) > 0 && n.ends[0].until < now {
-		n.forgetLocked(heap.Pop(&n.ends).(*nonceRec))
+		n.forgetLocked(n.ends[0])
 	}
 }
 
@@ -137,5 +141,5 @@ func (n *nonces) sweepLocked(now int64) {
 func (n *nonces) size() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.n
+	return n.ends.Len()
 }

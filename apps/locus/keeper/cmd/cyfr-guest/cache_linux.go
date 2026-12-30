@@ -89,7 +89,7 @@ func droppable(raw []byte) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	// A mapped tmpfs page (a session's /dev/shm, a browser's) is in Shmem and
+	// A mapped tmpfs page (a session's /dev/shm) is in Shmem and
 	// in Mapped both, so up to that much clean cache more stays: it never
 	// drops for nothing.
 	cache, held := of["Cached"]+of["Buffers"], of["Shmem"]+of["Mapped"]

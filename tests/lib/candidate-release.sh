@@ -29,6 +29,10 @@
 #   store_digest REF
 #       The digest the containerd image store names REF by, its
 #       repository's repository digest.
+#   image_digest IMAGE
+#       The digest that store has the image itself by, whatever names it. A
+#       release that ends well in a proof is of the image it was given, by this
+#       digest: one that is made on it is another image, and proves nothing of it.
 #   pinned_digest NAME COMPOSE
 #       The digest the managed image line of NAME (cyfr, caddy,
 #       tailscale/tailscale) pins in COMPOSE.
@@ -93,6 +97,10 @@ store_digest() {
     sed -n "s|^$repository@\(sha256:[0-9a-f]\{64\}\)\$|\1|p" | head -n 1)"
   [ -n "$digest" ] || fail "the image store names $1 by no digest; a candidate release needs the containerd image store (scripts/ci/containerd-image-store.sh --check)"
   printf '%s\n' "$digest"
+}
+
+image_digest() {
+  docker image inspect --format '{{.Id}}' "$1" || fail "the image store holds no $1"
 }
 
 pinned_digest() {
