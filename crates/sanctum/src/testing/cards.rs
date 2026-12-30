@@ -456,6 +456,37 @@ pub async fn gives_more(sanctum: &Sanctum, id: &str, more: usize) {
     given.await;
 }
 
+/// Has `many` tool servers have `entry`, by turns sent with their requests and
+/// shown to them, as it stands.
+pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize) {
+    let given = kept(sanctum, move |rows, _| {
+        let row = rows.entry(entry)?.expect("the credential is stored");
+        let bound = crate::deck::bound(&row).ok();
+        for nth in 0..many {
+            let kind = if nth % 2 == 0 { "credential" } else { "secret" };
+            rows.put_answer(&crate::rows::AnswerRow {
+                id: format!("ans_{nth:044x}"),
+                athanor: row.athanor,
+                caller: Some(Digest::of(format!("s{nth}").as_bytes())),
+                line: format!("{kind}:{entry}:{nth}"),
+                kind: kind.to_owned(),
+                allow: true,
+                entry: Some(entry),
+                share: None,
+                thread: None,
+                audience_rev: None,
+                bound,
+                named: format!("Tool server s{nth}"),
+                about: "Use it".to_owned(),
+                until: None,
+                definition: Some(format!("toolserver:s{nth}")),
+            })?;
+        }
+        Ok(())
+    });
+    given.await;
+}
+
 /// How many standing answers the rows of `person`'s athanor hold, whether or
 /// not they still do.
 pub async fn answers_kept(sanctum: &Sanctum, person: PersonId) -> usize {

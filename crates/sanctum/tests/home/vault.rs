@@ -629,8 +629,10 @@ async fn a_bundle_is_not_kept_from_code() {
 #[tokio::test]
 async fn a_replacement_is_of_what_its_person_was_shown() {
     let named = json!({ "entry": KEY, "name": "Work" });
+    // Written as it was by whatever shows it.
+    let unseen = json!({ "entry": KEY, "name": "Open\u{200b}AI" });
     let first = json!({ "entry": KEY, "default": true });
-    for change in [named, first] {
+    for change in [named, unseen, first] {
         let home = home();
         let me = home.alice().await;
         home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;

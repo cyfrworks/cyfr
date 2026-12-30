@@ -395,8 +395,9 @@ pub(crate) struct AskedGrant {
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
-    /// What their card said of what stands there now (`instead::digest`).
-    pub(crate) instead: Digest,
+    /// What their card said of what stands there now, if anything did
+    /// (`instead::Taken`).
+    pub(crate) instead: Option<Digest>,
 }
 
 /// What is known of a credential. Its secret is in its envelopes.

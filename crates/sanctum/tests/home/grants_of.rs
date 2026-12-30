@@ -15,7 +15,7 @@ use sanctum::cards::{
 };
 use sanctum::ops::{DoorAllow, DoorHandlers};
 use sanctum::testing::{
-    Shown, departs, disclosed, enters_anew, lets, lets_in, makes, neighbour, renews,
+    Shown, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour, renews,
 };
 use sanctum::{Addresses, Reader, VaultEntry};
 
@@ -1012,7 +1012,10 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let on = "Goes on with the new one";
     let at = "Goes on only where the new one may be sent";
     let stops = "Stops until you set it up again";
-    let (server, coder_) = ("Tool server docs", "Program coder");
+    let (server, coder_) = (
+        "Tool server docs: Use OpenAI at api.example.com",
+        "Program coder: Show api_key of OpenAI",
+    );
     for (put, says, stands) in [
         // The program that has it for its environment is shown it anywhere.
         (wider, vec![(on, vec![coder_, server])], [true, true]),
@@ -1062,6 +1065,66 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let stale = (Class::Stale, "revision_not_next".to_owned(), Stage::Handler);
     assert_eq!(why(two.home.put(&two.bob, with(card, put())).await), stale);
     assert_eq!(two.stands(&given).await, Ok(()));
+}
+
+/// A program that uses a credential in two ways is told of each, and the
+/// commit gives it the new one for just what the card said goes on: one that
+/// is shown to code no more, and may still be sent, is for its provider alone.
+#[tokio::test]
+async fn a_program_goes_on_in_each_way_its_card_said() {
+    let two = Two::new().await;
+    let program = Program {
+        keys: vec![key(KEY, PROVIDER)],
+        ..coder()
+    };
+    let definition = Definition::Program(program.clone());
+    assert_eq!(two.defines(&definition).await, Ok(()));
+    assert_eq!(two.stands(&definition).await, Ok(()));
+    let put = || a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(two.home.put(&two.bob, raw(put())).await);
+    let facts = two.home.card(&two.bob, card).await.facts;
+    let says = |label: &str| {
+        let said = facts.iter().find(|fact| fact.label == label);
+        said.map(|fact| fact.value.as_str())
+    };
+    let sent = "Program coder: Use OpenAI at api.example.com";
+    assert_eq!(says("Goes on with the new one"), Some(sent));
+    let shown = "Program coder: Show api_key of OpenAI";
+    assert_eq!(says("Stops until you set it up again"), Some(shown));
+    answer(two.home.signs(&two.bob, &bob(), card).await);
+    two.home.seals();
+    answer(two.home.put(&two.bob, with(card, put())).await);
+    let to = (Method::Post, "https://api.example.com/llm/v1/messages");
+    let sent = two.asks(two.him(), (&program, &program.keys[0]), to).await;
+    assert_eq!(sent, Ok(Some(id(KEY))));
+    let session = two.session_of(&program).await;
+    let shown = two.shows(two.him(), &program, &session).await;
+    assert_eq!(shown, Err(not_confirmed()));
+}
+
+/// What has a credential is counted together, tool servers and programs alike,
+/// whatever comes of each.
+#[tokio::test]
+async fn a_card_names_no_more_than_64_that_have_a_credential() {
+    let two = Two::new().await;
+    let put = || a_key("OpenAI", "api_key", KEY, 2);
+    // Half of them stop, and half go on.
+    gives_to(&two.home.sanctum, id(KEY), 64).await;
+    let card = asked(two.home.put(&two.bob, raw(put())).await);
+    let facts = two.home.card(&two.bob, card).await.facts;
+    let named = |label: &str| {
+        let said = facts.iter().filter(|fact| fact.label == label);
+        said.map(|fact| fact.value.split(", ").count())
+            .sum::<usize>()
+    };
+    assert_eq!(named("Goes on with the new one"), 32);
+    assert_eq!(named("Stops until you set it up again"), 32);
+    gives_to(&two.home.sanctum, id(KEY), 65).await;
+    let mut another = put();
+    another["name"] = json!("Another call");
+    let refused = why(two.home.put(&two.bob, raw(another)).await);
+    let too_many = (Class::Conflict, "too_many_have_it".to_owned(), Stage::Fresh);
+    assert_eq!(refused, too_many);
 }
 
 /// Every way what was given ends ends it for a tool server and for a program,

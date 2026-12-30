@@ -4,7 +4,8 @@
 // Where entries are looked for: the registries a person uses, and the ones this CYFR begins with.
 
 import { el } from "../dom.ts";
-import { type Ground, type Page, empty, part, pill, row, several } from "../parts.ts";
+import { type Ground, type Page, empty, part, pill, row } from "../parts.ts";
+import { words } from "../../../shared/src/lists.ts";
 
 export function registries(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
@@ -38,7 +39,7 @@ export function registries(ground: Ground, page: Page): void {
     const defaultsForm = people.me?.administrator ? page.form(
       "registry.defaults",
       [{ name: "registries", kind: "long", value: defaults.registries.join("\n") }],
-      ({ registries }) => ({ registries: several(registries) }),
+      ({ registries }) => ({ registries: words.read(registries) }),
       read,
     ) : undefined;
     shown.replaceChildren(
