@@ -37,6 +37,9 @@ const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const WHERE = "Or a note in this thread of yours";
 const SHARED = THREAD.replace("thr_", "sth_");
 
+/** This page's person as their home says who they are. */
+const athanor = (administrator: boolean): Json => ({ athanor: { ...(reads("athanor.get", {}) as Json).athanor, administrator } });
+
 /** What a page stands on, over the stub's roster and `answers`. */
 async function ground(with_: Record<string, unknown> = {}) {
   page();
@@ -358,10 +361,85 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   // Each is called what every other page calls them, with the account that is let in or removed beside it.
   const rows = people.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("account")[0]?.textContent]);
   assert.deepEqual(rows.slice(0, 2), [["You", "alice"], ["@bob", "bob"]]);
-  (on.people.me as Json).administrator = false;
-  const made = await shown(settings(on, "home"));
+  assert.equal(((await shown(settings(on, "home"))).button("People") as Page).hidden, false);
+  const { ground: member } = await ground({ "athanor.get": athanor(false) });
+  const made = await shown(settings(member, "home"));
   assert.throws(() => made.button("Change settings"));
-  assert.throws(() => made.button("People"));
+  assert.equal(made.button("People").hidden, true);
+});
+
+test("nobody is told that there is nothing here on a page that has something, whoever they were as the page was opened", async () => {
+  let administrator = true;
+  // What a home says to whoever does not administer it, of what only an administrator reads.
+  const { ground: on, kernel } = await ground({
+    "athanor.get": () => athanor(administrator),
+    "settings.get": () => (administrator ? reads("settings.get", {}) : refusal("not_offered_here", "There is nothing here.", "not_found")),
+  });
+  const shows = async () => {
+    kernel.calls.length = 0;
+    const made = await shown(settings(on, "home"));
+    return [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean), kernel.calls.some(([op]) => op === "settings.get")];
+  };
+  const [administers, stands] = [[["Your standing", "Limits", "Decisions"], false, [], true], [["Your standing", "Decisions"], true, [], false]];
+  assert.deepEqual(await shows(), administers);
+  // Another session of theirs, or another administrator, changed what they may do: the same Prism goes on.
+  administrator = false;
+  assert.deepEqual(await shows(), stands);
+  administrator = true;
+  assert.deepEqual(await shows(), administers);
+});
+
+test("what is an administrator's is shown on the home's own word alone, and goes where it does not say or refuses", async () => {
+  type Says = "administers" | "stands" | "nothing" | "refuses";
+  let says: Says = "administers";
+  const nowhere = refusal("not_found", "There is nothing here.", "not_found");
+  const { ground: on, kernel } = await ground({
+    "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says !== "stands")),
+    "settings.get": () => (says === "administers" ? reads("settings.get", {}) : nowhere),
+  });
+  const parts = (made: Page) => [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)];
+  const again = async (made: Page) => {
+    made.button("Try again").click();
+    for (let turn = 0; turn < 4; turn++) await settle();
+    return parts(made);
+  };
+  const [administers, stands] = [[["Your standing", "Limits", "Decisions"], false, []], [["Your standing", "Decisions"], true, []]];
+  // Its person administered this CYFR as Prism opened. The home does not say now.
+  says = "nothing";
+  const made = await shown(settings(on, "home"));
+  assert.deepEqual(parts(made), [["Decisions"], true, ["Try again in a moment."]]);
+  assert.equal(kernel.calls.some(([op]) => op === "settings.get"), false);
+  says = "administers";
+  // The way to People is there again with the limits, on the settings that were open.
+  assert.deepEqual(await again(made), administers);
+  says = "nothing";
+  const later = await shown(settings(on, "home"));
+  says = "stands";
+  assert.deepEqual(await again(later), stands);
+  // It says that they do, and refuses all the same: it is asked once more, and then only as they ask.
+  says = "refuses";
+  kernel.calls.length = 0;
+  const refused = await shown(settings(on, "home"));
+  assert.deepEqual(parts(refused), [["Decisions"], true, ["Your CYFR did not say what you may see here."]]);
+  assert.deepEqual(kernel.calls.filter(([op]) => op !== "decision.list").map(([op]) => op), ["athanor.get", "settings.get", "athanor.get", "settings.get"]);
+  says = "administers";
+  assert.deepEqual(await again(refused), administers);
+});
+
+test("the registries everybody uses are changed by whoever the home says administers it, and by nobody it does not say that of", async () => {
+  let says: (() => unknown) = () => athanor(true);
+  const { ground: on } = await ground({ "athanor.get": () => says() });
+  const offers = async () => (await shown(settings(on, "registries"))).tagged("summary").some(({ textContent }) => textContent === words("registry.offer").title);
+  assert.equal(await offers(), true);
+  says = () => refusal("busy", "Try again in a moment.");
+  assert.equal(await offers(), false);
+});
+
+test("limits that cannot be read say so where they stand, and not over the page", async () => {
+  const { ground: on } = await ground({ "settings.get": refusal("busy", "Try again in a moment.") });
+  const made = await shown(settings(on, "home"));
+  const limits = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Limits") as Page;
+  assert.deepEqual([limits, made].map((held) => held.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)), [["Try again in a moment."], ["Try again in a moment."]]);
 });
 
 test("where there is a limit on what a person keeps, the page says what goes once they are over it", async () => {

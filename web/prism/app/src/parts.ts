@@ -230,6 +230,8 @@ export class Page implements View {
   #lost = false;
   readonly element: HTMLElement;
   readonly ground: Ground;
+  /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
+  refused?: (why: Refused) => boolean;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
   readonly #body = el("div", { class: "body" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -277,7 +279,7 @@ export class Page implements View {
     try {
       return await run();
     } catch (error) {
-      say(failure(error, otherwise));
+      if (!(error instanceof Refused && this.refused?.(error))) say(failure(error, otherwise));
       return undefined;
     }
   }
@@ -560,6 +562,7 @@ export class Page implements View {
         more.hidden = from === undefined;
       } catch (error) {
         if (mine !== reading) return;
+        if (error instanceof Refused && this.refused?.(error)) return;
         failed = next;
         if (asked) asks = undefined;
         retry.hidden = false;

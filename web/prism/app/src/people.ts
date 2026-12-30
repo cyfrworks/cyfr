@@ -55,8 +55,8 @@ export class People {
   }
 
   /** Reads who this page's person is. It fails where the home does not say, for whoever draws to say so and ask again. */
-  async know(): Promise<void> {
-    this.me = (await this.#kernel.call("athanor.get", {})).athanor;
+  async know(): Promise<Me> {
+    return (this.me = (await this.#kernel.call("athanor.get", {})).athanor);
   }
 
   /**
