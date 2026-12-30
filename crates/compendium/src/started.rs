@@ -67,11 +67,15 @@ pub fn takes_delivery(function: &Value) -> bool {
 /// and what it runs. One that was removed and made again under that name is
 /// another, unless it is the very same.
 pub fn content(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Digest, Refusal> {
-    let held = rows::held(rows, entry)?;
+    Ok(content_of(rows, &rows::held(rows, entry)?))
+}
+
+/// The same of the version `held`.
+pub(crate) fn content_of(rows: &impl ScopedRead, held: &rows::Held) -> Digest {
     let artifact = held.blob(rows).digest;
-    let manifest = held.manifest;
+    let manifest = &held.manifest;
     let all = format!("{}\n{}\n{artifact}", manifest.entry, manifest.digest);
-    Ok(Digest::of(all.as_bytes()))
+    Digest::of(all.as_bytes())
 }
 
 /// Whether `rows` hold `entry`, at the version it names, and use it: some
@@ -101,21 +105,26 @@ pub fn start(rows: &impl ScopedRead, entry: &EntryRef, function: &str) -> Result
     })
 }
 
-/// The names of the functions of `entry` a webhook may start, `most` of
-/// them at most. None of one that is not used.
+/// The names of the functions of `entry` a webhook may start, `from` that one
+/// of them on and `most` at most, and whether there are more. None of one that
+/// is not used.
 pub(crate) fn receiving(
     rows: &impl ScopedRead,
     entry: &EntryRef,
+    from: usize,
     most: usize,
-) -> Result<Vec<String>, Refusal> {
+) -> Result<(Vec<String>, bool), Refusal> {
     let Some((_, functions)) = startable(rows, entry)? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let functions = functions.as_list().unwrap_or_default().iter();
     let names = functions.filter(|it| takes_delivery(it));
     let names = names.filter_map(|it| text(it, "name"));
-    let names = names.filter(|name| name.chars().count() <= NAME_CHARS);
-    Ok(names.take(most).map(str::to_owned).collect())
+    let mut names = names
+        .filter(|name| name.chars().count() <= NAME_CHARS)
+        .skip(from);
+    let listed = names.by_ref().take(most).map(str::to_owned).collect();
+    Ok((listed, names.next().is_some()))
 }
 
 /// The functions document of `entry` and its version, while it is used.

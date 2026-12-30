@@ -44,7 +44,7 @@ use arca::{
     AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead, Export, Head,
     Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row,
     ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
-    StoreError, Table, TableScope, Tx as _, Value, WriteTx,
+    StoreError, Table, TableScope, Tx as _, Value, Watch, WriteTx,
 };
 use prima::{AthanorId, PersonId, Refusal, Revision, ScopeId, SharedThreadId};
 
@@ -434,6 +434,32 @@ async fn a_signal_rises_once_its_transaction_commits() {
     assert_eq!(*heard.borrow(), 0);
     assert_eq!(write(true).await, Ok(()));
     assert_eq!(*heard.borrow(), 1);
+}
+
+/// What is of one scope wakes whoever watches that scope, and nobody else.
+#[tokio::test]
+async fn a_signal_of_one_scope_rises_for_whoever_watches_that_one() {
+    const HEAD: Head = Head::new("note.changed");
+    let (athanor, thread, _) = ids();
+    let [own, shared] = [ScopeId::Athanor(athanor), ScopeId::Shared(thread)];
+    let store = testkit::store();
+    let everywhere = store.signal(HEAD);
+    let mut heard = [own, shared].map(|scope| {
+        let mut watch = store.watch();
+        watch.of([HEAD.within(scope)]);
+        watch
+    });
+    let writes = async |scope| {
+        let written = store.write(Lane::Normal, move |tx| {
+            tx.athanor(&testkit::athanor(tx, athanor))
+                .signal(HEAD.within(scope));
+            Ok::<_, StoreError>(())
+        });
+        written.await.unwrap();
+    };
+    writes(own).await;
+    assert_eq!(heard.each_mut().map(Watch::has_risen), [true, false]);
+    assert_eq!(*everywhere.borrow(), 0);
 }
 
 #[tokio::test]

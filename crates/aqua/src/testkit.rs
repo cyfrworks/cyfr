@@ -12,6 +12,7 @@ use arca::{
     WriteTx,
 };
 use prima::canvas::Pointing;
+use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
     CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, StandingId, ThreadCardId,
@@ -23,11 +24,12 @@ use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 use canvas::Canvas;
 
 use crate::Aqua;
-use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
+use crate::ops::thread::{Author, Lists, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
     MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
-    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
-    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadSeen, ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread,
+    ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{
     ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN,
@@ -53,6 +55,7 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
 /// What makes the file of a closed home one that was left before a message and
 /// a turn said by which right they were asked for.
 pub const BEFORE_RIGHTS: &str = "
+    DROP TABLE aqua_seen;
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN began_after;
@@ -242,6 +245,9 @@ const ADDED_SINCE: [&str; 8] = [
     "began_after",
 ];
 
+/// A table that a later migration makes.
+const MADE_SINCE: &str = "aqua_seen";
+
 /// Whether `statement` is of the tables as those migrations leave them.
 fn is_of_older(statement: &arca::Statement) -> bool {
     let says: Vec<&str> = match statement.shape {
@@ -249,11 +255,15 @@ fn is_of_older(statement: &arca::Statement) -> bool {
         arca::Shape::Search { condition, .. } | arca::Shape::Delete { condition, .. } => {
             vec![condition]
         }
-        arca::Shape::Insert { columns, .. } => columns.to_vec(),
-        arca::Shape::Update { set, condition, .. } => vec![set, condition],
+        arca::Shape::Insert { table, columns } => [&[table][..], columns].concat(),
+        arca::Shape::Update {
+            table,
+            set,
+            condition,
+        } => vec![table, set, condition],
     };
     let names = |column: &str| says.iter().any(|it| it.contains(column));
-    !ADDED_SINCE.into_iter().any(names)
+    !ADDED_SINCE.into_iter().chain([MADE_SINCE]).any(names)
 }
 
 /// This crate's domain as those migrations leave it.
@@ -261,8 +271,11 @@ pub fn older() -> arca::DomainSpec {
     let now = crate::DOMAIN;
     let statements = now.statements.iter().copied().filter(is_of_older);
     let its_own = <Older as arca::Statements>::ALL.iter().copied();
+    let tables = now.tables.iter().copied();
+    let tables = tables.filter(|table| table.name != MADE_SINCE);
     arca::DomainSpec {
         migrations: &now.migrations[..4],
+        tables: tables.collect::<Vec<_>>().leak(),
         blobs: [now.blobs, <Older as arca::Domain>::BLOBS].concat().leak(),
         statements: statements.chain(its_own).collect::<Vec<_>>().leak(),
         ..now
@@ -644,6 +657,45 @@ impl ThreadHandlers for ScriptedThreads {
             Ok(ThreadStopAnswer::Idle {})
         };
         Box::pin(self.store.write(Lane::Normal, stopped))
+    }
+
+    /// Nothing that is scripted is news.
+    fn unread(
+        &self,
+        call: Admitted<ThreadUnread>,
+    ) -> BoxFuture<'_, Result<ThreadUnreadAnswer, Refusal>> {
+        let read = move |tx: &ReadTx<'_>| {
+            drop(call.enter(tx)?);
+            Ok(ThreadUnreadAnswer::Unread {
+                more: false,
+                threads: Vec::new(),
+            })
+        };
+        Box::pin(self.store.read(read))
+    }
+
+    fn seen(&self, call: Admitted<ThreadSeen>) -> BoxFuture<'_, Result<ThreadSeenAnswer, Refusal>> {
+        let read = move |tx: &ReadTx<'_>| {
+            match call.args().thread {
+                ThreadRef::Shared(thread) => drop(call.seat(tx, thread)?),
+                ThreadRef::Own(_) => drop(call.enter(tx)?),
+            }
+            Ok(ThreadSeenAnswer::Seen {})
+        };
+        Box::pin(self.store.read(read))
+    }
+
+    /// Whoever scripts what is said hears of no list.
+    fn changes(
+        &self,
+        grant: Grant<ThreadChanges>,
+        _after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Lists>>>, Refusal>> {
+        let read = move |tx: &ReadTx<'_>| {
+            grant.read(tx)?;
+            Ok(Source::new(Listed(VecDeque::new())))
+        };
+        Box::pin(self.store.read(read))
     }
 
     fn events(

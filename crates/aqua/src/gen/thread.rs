@@ -163,6 +163,81 @@ pub mod thread {
             args.before.map(::prima::ThreadRef::Own)
         }
     }
+    /// Say how far you have seen a thread.
+    pub struct ThreadSeen;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ThreadSeenArgs {
+        pub seq: u64,
+        pub thread: ::prima::ThreadRef,
+    }
+    ::prima::object_only!(ThreadSeenArgs);
+    impl ::std::fmt::Debug for ThreadSeenArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ThreadSeenArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ThreadSeenArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "seq",
+                i128::from(self.seq),
+                1,
+                9007199254740991,
+            )?;
+            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ThreadSeenAnswer {
+        #[serde(rename = "seen")]
+        Seen {},
+    }
+    ::prima::object_only!(ThreadSeenAnswer);
+    impl ::std::fmt::Debug for ThreadSeenAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ThreadSeenAnswer")
+        }
+    }
+    impl ::prima::Operation for ThreadSeen {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("thread.seen");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "aqua",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Thread,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "thread",
+                kind: "thread",
+            }),
+            labels: &[("seq", "Up to"), ("thread", "Thread")],
+            as_written: &[],
+            summary: "Say how far you have seen a thread.",
+            args_schema: None,
+            title: "Mark as seen",
+            sentence: None,
+        };
+        type Args = ThreadSeenArgs;
+        type Answer = ThreadSeenAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(args.thread)
+        }
+    }
     /// Stop what your Aqua is doing in a thread of yours.
     pub struct ThreadStop;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -236,6 +311,74 @@ pub mod thread {
         }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Own(args.thread))
+        }
+    }
+    /// In which of your threads there is something you have not seen.
+    pub struct ThreadUnread;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ThreadUnreadArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<String>,
+    }
+    ::prima::object_only!(ThreadUnreadArgs);
+    impl ::std::fmt::Debug for ThreadUnreadArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ThreadUnreadArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ThreadUnreadArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_text("after", value, 1, 64)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ThreadUnreadAnswer {
+        #[serde(rename = "unread")]
+        Unread { more: bool, threads: Vec<Unread> },
+    }
+    ::prima::object_only!(ThreadUnreadAnswer);
+    impl ::std::fmt::Debug for ThreadUnreadAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ThreadUnreadAnswer")
+        }
+    }
+    impl ::prima::Operation for ThreadUnread {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("thread.unread");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "aqua",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[("after", "After")],
+            as_written: &[],
+            summary: "In which of your threads there is something you have not seen.",
+            args_schema: None,
+            title: "Unread threads",
+            sentence: None,
+        };
+        type Args = ThreadUnreadArgs;
+        type Answer = ThreadUnreadAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Rename a thread of yours, or put it away.
@@ -323,6 +466,43 @@ pub mod thread {
         }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Own(args.thread))
+        }
+    }
+    /// That your threads, those you share, or what is unread there may not be as they were.
+    pub struct ThreadChanges;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ThreadChangesSubject {}
+    ::prima::object_only!(ThreadChangesSubject);
+    impl ::std::fmt::Debug for ThreadChangesSubject {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ThreadChangesSubject")
+        }
+    }
+    impl ::prima::op::Bounded for ThreadChangesSubject {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    impl ::prima::Stream for ThreadChanges {
+        const NAME: ::prima::StreamName = ::prima::StreamName::declared(
+            "thread.changes",
+        );
+        const DECL: &'static ::prima::StreamDecl = &::prima::StreamDecl {
+            name: Self::NAME,
+            owner: "aqua",
+            lane: ::prima::op::Lane::Interactive,
+            kind: ::prima::op::StreamKind::Projection,
+            replay_items: 0,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+        };
+        type Subject = ThreadChangesSubject;
+        type Item = ::prima::op::Projected<Lists>;
+        fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// What is said and done in a thread, in order.
@@ -413,6 +593,28 @@ pub mod thread {
                     ::prima::op::check_written("home", held, 40, 40)?;
                 }
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Lists {
+        pub change: u64,
+    }
+    ::prima::object_only!(Lists);
+    impl ::std::fmt::Debug for Lists {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Lists")
+        }
+    }
+    impl ::prima::op::Bounded for Lists {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "change",
+                i128::from(self.change),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -709,6 +911,31 @@ pub mod thread {
         Fault,
     }
     ::prima::name_only!(Unanswered);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Unread {
+        pub archived: bool,
+        pub seq: u64,
+        pub thread: ::prima::ThreadRef,
+    }
+    ::prima::object_only!(Unread);
+    impl ::std::fmt::Debug for Unread {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Unread")
+        }
+    }
+    impl ::prima::op::Bounded for Unread {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "seq",
+                i128::from(self.seq),
+                1,
+                9007199254740991,
+            )?;
+            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
+            Ok(())
+        }
+    }
     /// What answers for `thread`. `cyfrd` binds each method to its name.
     pub trait ThreadHandlers: Send + Sync + 'static {
         /// Begin a thread of your own, for some work or with one of your crew.
@@ -726,16 +953,38 @@ pub mod thread {
             &self,
             call: ::sanctum::Admitted<ThreadList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadListAnswer, ::prima::Refusal>>;
+        /// Say how far you have seen a thread.
+        fn seen(
+            &self,
+            call: ::sanctum::Admitted<ThreadSeen>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ThreadSeenAnswer, ::prima::Refusal>>;
         /// Stop what your Aqua is doing in a thread of yours.
         fn stop(
             &self,
             call: ::sanctum::Admitted<ThreadStop>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadStopAnswer, ::prima::Refusal>>;
+        /// In which of your threads there is something you have not seen.
+        fn unread(
+            &self,
+            call: ::sanctum::Admitted<ThreadUnread>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ThreadUnreadAnswer, ::prima::Refusal>>;
         /// Rename a thread of yours, or put it away.
         fn update(
             &self,
             call: ::sanctum::Admitted<ThreadUpdate>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadUpdateAnswer, ::prima::Refusal>>;
+        /// That your threads, those you share, or what is unread there may not be as they were.
+        fn changes(
+            &self,
+            grant: ::sanctum::Grant<ThreadChanges>,
+            after: Option<::prima::Seq>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<
+                ::sanctum::Source<::sanctum::Event<::prima::op::Projected<Lists>>>,
+                ::prima::Refusal,
+            >,
+        >;
         /// What is said and done in a thread, in order.
         fn events(
             &self,
@@ -751,14 +1000,18 @@ pub mod thread {
         catalog
             .with::<ThreadCreate>()
             .with::<ThreadList>()
+            .with::<ThreadSeen>()
             .with::<ThreadStop>()
+            .with::<ThreadUnread>()
             .with::<ThreadUpdate>()
+            .with_stream::<ThreadChanges>()
             .with_stream::<ThreadEvents>()
     }
 }
 pub use thread::{
-    ThreadCreate, ThreadCreateAnswer, ThreadCreateArgs, ThreadEvents,
-    ThreadEventsSubject, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadListArgs,
-    ThreadStop, ThreadStopAnswer, ThreadStopArgs, ThreadUpdate, ThreadUpdateAnswer,
-    ThreadUpdateArgs,
+    ThreadChanges, ThreadChangesSubject, ThreadCreate, ThreadCreateAnswer,
+    ThreadCreateArgs, ThreadEvents, ThreadEventsSubject, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadListArgs, ThreadSeen, ThreadSeenAnswer, ThreadSeenArgs,
+    ThreadStop, ThreadStopAnswer, ThreadStopArgs, ThreadUnread, ThreadUnreadAnswer,
+    ThreadUnreadArgs, ThreadUpdate, ThreadUpdateAnswer, ThreadUpdateArgs,
 };

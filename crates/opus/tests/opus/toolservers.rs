@@ -300,6 +300,30 @@ impl Home {
         self.answers(json!({ "tools": tools }));
     }
 
+    /// The next who greets it finds that it speaks the older revision, and is
+    /// known by `session` from then on. That it was greeted is told it next.
+    fn opens(&self, session: &str) {
+        let content = ("content-type", "application/json");
+        let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let no = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32_601, "message": "" } });
+        self.responds(200, &[content], no.to_string().as_bytes());
+        let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let yes =
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "capabilities": { "tools": {} } } });
+        let named = [content, ("mcp-session-id", session)];
+        self.responds(200, &named, yes.to_string().as_bytes());
+    }
+
+    /// By which session the last request was sent.
+    fn known_by(&self) -> Option<String> {
+        let Some((Job::Send { head, .. }, _)) = self.custody.asked().pop() else {
+            panic!("the teller is asked to send and for nothing else");
+        };
+        let mut headers = head.headers.into_iter();
+        let session = headers.find(|(name, _)| name == "mcp-session-id");
+        session.map(|(_, session)| session)
+    }
+
     /// The next request has no answer the client reads.
     fn fails(&self) {
         self.asked.fetch_add(1, Ordering::Relaxed);
@@ -1903,6 +1927,108 @@ async fn an_asking_is_answered_by_a_later_one_that_ends_first() {
     assert_eq!((&first, &later), (&connected, &connected));
     // The first request was never answered, and is let go of.
     stalled.cancelled().await;
+}
+
+/// A use of a tool began to greet the server, and is done with that after a look
+/// that began later: the session of the look is the one that whoever is next is
+/// known by.
+#[tokio::test]
+async fn a_late_greeting_of_a_use_takes_no_place_of_a_later_look_s() {
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    let goes = |times: usize| (0..times).for_each(|_| home.hosts.release(HOST));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    home.opens("session-a");
+    home.responds(202, &[], b"");
+    home.answers(json!({ "tools": [tool("get")] }));
+    goes(4);
+    home.round().await;
+    // That one is over: the next use greets the server.
+    let who = person(home.me);
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    home.responds(404, &[], b"");
+    goes(1);
+    let over = home.call(&who, uses(None, "get", json!({}))).await;
+    assert_eq!(home.known_by().as_deref(), Some("session-a"));
+    over.unwrap_err();
+
+    home.opens("session-b");
+    goes(2);
+    let so_far = home.hosts.looked_up().len();
+    let mut late = std::pin::pin!(home.call(&who, uses(None, "get", json!({}))));
+    tokio::select! {
+        biased;
+        _ = &mut late => panic!("it is still greeting the server"),
+        () = looked_up(&home, so_far + 3) => {}
+    }
+    // The first to go on is that use, which nobody lets do so yet.
+    home.opens("session-c");
+    home.responds(202, &[], b"");
+    home.answers(json!({ "tools": [tool("get")] }));
+    goes(1 + 4);
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(home.checks("github").await, connected);
+    home.responds(202, &[], b"");
+    home.answers(json!({ "content": [] }));
+    goes(1);
+    late.await.unwrap();
+    assert_eq!(home.known_by().as_deref(), Some("session-b"));
+
+    home.answers(json!({ "content": [] }));
+    goes(1);
+    home.call(&who, uses(None, "get", json!({}))).await.unwrap();
+    assert_eq!(home.known_by().as_deref(), Some("session-c"));
+}
+
+/// Whoever began to look at a server, and goes on once a later look was heard,
+/// has nobody greet it again, wherever they were held up.
+#[tokio::test]
+async fn a_late_look_ends_no_greeting_of_a_later_one() {
+    let mut were_late = 0;
+    for waits in 0.. {
+        let folder = Folder::new();
+        let home = Home::within(&folder, hosts().holding(HOST));
+        home.connects(json!({ "server": "github", "at": home.at(URL) }))
+            .await
+            .unwrap();
+        let mut late = std::pin::pin!(home.checking("github"));
+        let is_over = crate::support::stops(&mut late, waits).await;
+        assert!(is_over.is_none(), "nothing answers yet");
+        if !home.hosts.looked_up().is_empty() {
+            break;
+        }
+        home.opens("session-c");
+        home.responds(202, &[], b"");
+        home.answers(json!({ "tools": [tool("get")] }));
+        (0..4).for_each(|_| home.hosts.release(HOST));
+        let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+        if home.checks("github").await != connected {
+            // The first had asked it something by then, whose number is taken: it
+            // was past all that this is about, and is held no further.
+            break;
+        }
+        // One whose own look is the later is not answered by the other's.
+        let within = std::time::Duration::from_secs(3);
+        let Ok(told) = tokio::time::timeout(within, &mut late).await else {
+            continue;
+        };
+        assert_eq!(told.unwrap(), connected);
+        were_late += 1;
+        let before = home.sent().len();
+        // What it was about to ask took a number, and never left.
+        home.asked.fetch_add(1, Ordering::Relaxed);
+        home.answers(json!({ "content": [] }));
+        home.hosts.release(HOST);
+        let who = person(home.me);
+        home.call(&who, uses(None, "get", json!({}))).await.unwrap();
+        assert_eq!(home.sent().len(), before + 1, "held at {waits}");
+        assert_eq!(home.known_by().as_deref(), Some("session-c"));
+    }
+    assert!(
+        were_late > 0,
+        "none began before the other and went on after it"
+    );
 }
 
 /// `github` is asked by somebody who is gone once `so_far` is over, before

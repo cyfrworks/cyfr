@@ -6,8 +6,15 @@
 /** End a feed for good. */
 export interface FeedDeleteArgs {
   name: Name;
+  seen: Revision;
 }
 export type FeedDeleteAnswer = { asked: { card: CardId } } | { deleted: { name: Name } };
+
+/** What a feed of yours runs, what that is given, and what its result has to be. */
+export interface FeedInspectArgs {
+  name: Name;
+}
+export type FeedInspectAnswer = { feed: { entry: Entry; every_minutes: Minutes; exact: Exact; feed: StandingId; function: Function; input: Input; label: Label; name: Name; revision: Revision; shape: Shape; state: FeedState } };
 
 /** What is kept fresh for your pages. */
 export interface FeedListArgs {
@@ -15,17 +22,33 @@ export interface FeedListArgs {
 }
 export type FeedListAnswer = { feeds: { feeds: Array<Feed>; next?: Name } };
 
+/** Have a feed run no more until it is resumed. */
+export interface FeedPauseArgs {
+  name: Name;
+  seen: Revision;
+}
+export type FeedPauseAnswer = { asked: { card: CardId } } | { paused: { name: Name } };
+
+/** Have a feed that is paused go on. */
+export interface FeedResumeArgs {
+  name: Name;
+  seen: Revision;
+}
+export type FeedResumeAnswer = { asked: { card: CardId } } | { resumed: { name: Name } };
+
 /** Keep what a reagent's function returns fresh, for a page to read by name. */
 export interface FeedSetArgs {
-  entry: string;
-  every_minutes: number;
-  function: string;
-  input: Record<string, unknown>;
-  label: string;
+  entry: Entry;
+  every_minutes: Minutes;
+  function: Function;
+  input: Input;
+  label: Label;
   name: Name;
-  shape: Record<string, unknown>;
+  seen?: Revision;
+  seen_paused?: boolean;
+  shape: Shape;
 }
-export type FeedSetAnswer = { asked: { card: CardId } } | { set: { feed: StandingId; name: Name } };
+export type FeedSetAnswer = { asked: { card: CardId } } | { set: { feed: StandingId; name: Name; revision: Revision } };
 
 /** What your feeds last returned, and each new result. */
 export interface FeedValuesSubject {
@@ -34,33 +57,52 @@ export interface FeedValuesSubject {
 
 export type CardId = string;
 
+export type Entry = string;
+
+export type Exact = boolean;
+
 export interface Feed {
-  entry: string;
-  every_minutes: number;
+  entry: Entry;
+  every_minutes: Minutes;
   feed: StandingId;
-  function: string;
-  label: string;
+  function: Function;
+  label: Label;
   last?: Last;
   name: Name;
   next?: number;
-  state: "active" | "paused";
+  revision: Revision;
+  state: FeedState;
 }
+
+export type FeedState = "active" | "paused";
+
+export type Function = string;
+
+export type Input = Record<string, unknown>;
+
+export type Label = string;
 
 export interface Last {
   at: number;
   run?: RunId;
 }
 
+export type Minutes = number;
+
 export type Name = string;
 
+export type Revision = number;
+
 export type RunId = string;
+
+export type Shape = Record<string, unknown>;
 
 export type StandingId = string;
 
 export interface Value {
   at: number;
   feed: StandingId;
-  label: string;
+  label: Label;
   name: Name;
   result: Record<string, unknown>;
   revision: number;
@@ -68,7 +110,10 @@ export interface Value {
 
 export interface Operations {
   "feed.delete": { args: FeedDeleteArgs; answer: FeedDeleteAnswer };
+  "feed.inspect": { args: FeedInspectArgs; answer: FeedInspectAnswer };
   "feed.list": { args: FeedListArgs; answer: FeedListAnswer };
+  "feed.pause": { args: FeedPauseArgs; answer: FeedPauseAnswer };
+  "feed.resume": { args: FeedResumeArgs; answer: FeedResumeAnswer };
   "feed.set": { args: FeedSetArgs; answer: FeedSetAnswer };
 }
 
@@ -81,10 +126,20 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
-        "name": "Feed"
+        "name": "Feed",
+        "seen": "The revision it is at"
       },
       "sentence": "It runs no more, and its pages have nothing of it to read.",
       "title": "End this feed"
+    }
+  },
+  "feed.inspect": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "name": "Feed"
+      },
+      "title": "How this feed is set up"
     }
   },
   "feed.list": {
@@ -94,6 +149,28 @@ export const operations = {
         "after": "After"
       },
       "title": "Feeds"
+    }
+  },
+  "feed.pause": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "name": "Feed",
+        "seen": "The revision it is at"
+      },
+      "sentence": "It runs no more until you resume it. What it last returned stays.",
+      "title": "Pause this feed"
+    }
+  },
+  "feed.resume": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "name": "Feed",
+        "seen": "The revision it is at"
+      },
+      "sentence": "It runs now, and goes on under your name until you pause or end it, whether you are here or not.",
+      "title": "Resume this feed"
     }
   },
   "feed.set": {
@@ -106,6 +183,8 @@ export const operations = {
         "input": "With",
         "label": "Shown as",
         "name": "Called",
+        "seen": "The revision it is changed from",
+        "seen_paused": "Seen paused",
         "shape": "Holds to"
       },
       "sentence": "It runs under your name until you end it, whether you are here or not.",
@@ -134,6 +213,18 @@ export const turns = {
     "effect": "read",
     "summary": "What is kept fresh for your pages.",
     "title": "Feeds"
+  },
+  "feed.pause": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Have a feed run no more until it is resumed.",
+    "title": "Pause this feed"
+  },
+  "feed.resume": {
+    "approval": "scoped",
+    "effect": "execute",
+    "summary": "Have a feed that is paused go on.",
+    "title": "Resume this feed"
   },
   "feed.set": {
     "approval": "scoped",

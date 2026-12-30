@@ -461,7 +461,9 @@ fn args(name: &str, of: &Things) -> Value {
         "channel.revoke" => json!({ "channel": of.channel }),
         "channel.update" => json!({ "channel": of.channel, "allow_once": true }),
         "decision.list" => json!({ "limit": 1 }),
-        "door.allow" | "door.deny" | "door.demote" | "door.promote" => {
+        // As they were let in: nothing was changed of them since.
+        "door.allow" => json!({ "account": of.other.1, "seen": 1 }),
+        "door.deny" | "door.demote" | "door.promote" => {
             json!({ "account": of.other.1 })
         }
         "door.list" => json!({ "show": "people" }),
@@ -2839,7 +2841,10 @@ async fn whoever_is_removed_leaves_nothing_behind_that_acts() {
     }
 
     // Let in again, nothing they had acts.
-    answer(home.asks(&me, "door.allow", named()).await);
+    let seen = testing::revision(sanctum, &account).await;
+    let allows = raw(json!({ "account": account, "seen": seen }));
+    let let_in = answer(home.asks(&me, "door.allow", allows).await);
+    assert!(let_in.get("allowed").is_some(), "{let_in}");
     let settle = args("system.settle", &things);
     for chat in [things.channel, things.connected] {
         let caller = testing::channel(chat, person);

@@ -86,6 +86,7 @@ const AGAIN_MS = 5 * 60_000;
 const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
 const PAGE = "cyfr.page";
+const TITLE = "CYFR";
 /** How often the kernel looks whether the application has the keyboard while its person is asked something. */
 const KEYS_MS = 50;
 /** What a home refuses for want of a place, before it reads what is posted. */
@@ -140,7 +141,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const on = el("button", { type: "button", class: "approve" });
   const stage = el("main", {}, outside);
 
-  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; spoke(): boolean; unmount(): void } | undefined;
+  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; focus(): void; spoke(): boolean; unmount(): void } | undefined;
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
   /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
@@ -445,12 +446,22 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     (was && dialog.contains(was) && !was.disabled ? was : dialog)?.focus();
   }
 
+  /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. */
+  function gives(): void {
+    if (!asked() && (document.activeElement ?? document.body) === document.body) shown?.focus();
+  }
+
   /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
   function keep(said: Page): void {
     place = said;
     try {
       browser.store.setItem(PAGE, said);
     } catch {}
+  }
+
+  /** The tab's title stands where anyone sees it who looks at the browser: it says that something is unread, and nothing of it. */
+  function titled(unread: boolean): void {
+    document.title = unread ? `• ${TITLE}` : TITLE;
   }
 
   /** Says no longer, in either dialog, that the application was closed for taking the keyboard. */
@@ -470,10 +481,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep, app: wanted });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep, unread: titled, app: wanted });
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
+      if (!spoke) gives();
       [spoke, silent] = [true, SILENT_MS];
       // It is there to have heard what it was handed.
       if (handed?.to === bridge) handed = undefined;
@@ -506,6 +518,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown?.assets.connected(false);
     shown?.unmount();
     shown = undefined;
+    titled(false);
   }
 
   /** Posts to a door of the home's, and again while it is too busy to read what is posted: nothing was done, and nothing is spent. Whatever else it refuses it may have read, and what is good once is spent by it. */
@@ -566,11 +579,15 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   for (const dialog of [layer.dialog, forms.dialog]) {
     dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
     // What had the focus in a dialog is kept while the dialog is open, and no longer.
-    dialog.addEventListener("close", () => void (dialog.open || held.delete(dialog)));
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) held.delete(dialog);
+      gives();
+    });
   }
   // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
   globalThis.addEventListener?.("blur", (event) => {
-    if (event.target !== globalThis) return;
+    // What takes the focus while nothing is asked may have it: a browser gives it back to the application as a dialog closes, and so does the kernel. That is not looked at again under the dialog that opens next.
+    if (event.target !== globalThis || !asked()) return;
     // Not every browser says in the event that its window kept the focus: where it says no, it is asked once more a moment later.
     const seen = taking(true);
     browser.clock.after(0, () => void ((seen || taking(true)) && back()));

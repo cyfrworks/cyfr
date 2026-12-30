@@ -252,6 +252,12 @@ pub(crate) struct DeviceRow {
     /// Whether a declared restore put it out, and its person has not let it
     /// back in since: they do that with their passkey alone.
     pub(crate) put_out: bool,
+    /// Whether it waits for its person since then: until they let it back in
+    /// or remove it.
+    pub(crate) suspended: bool,
+    /// Whether its person's account was not read since then: what the snapshot
+    /// knew of it lets nobody back in.
+    pub(crate) unread: bool,
     pub(crate) at: u64,
 }
 
@@ -282,11 +288,8 @@ pub(crate) struct LinkPeerRow {
     /// The device that said hello through it. None for one a browser alone
     /// came through.
     pub(crate) device: Option<Digest>,
-    /// Whether a declared restore suspended it.
+    /// Whether a declared restore suspended it, with its device.
     pub(crate) suspended: bool,
-    /// Whether its person's account was not read since: what the snapshot
-    /// knew of it lets nobody back in.
-    pub(crate) unread: bool,
     pub(crate) at: u64,
 }
 
@@ -661,8 +664,12 @@ pub(crate) struct AnswerRow {
 /// so it is not one to print.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DecisionRow {
+    /// Its number among the home's, which is told to nobody.
     pub(crate) id: u64,
     pub(crate) person: PersonId,
+    /// Its number among its person's own, by which they are told of it: it
+    /// says nothing of what others do.
+    pub(crate) place: u64,
     /// Who acted, as JSON.
     pub(crate) actor: Option<String>,
     pub(crate) named: String,

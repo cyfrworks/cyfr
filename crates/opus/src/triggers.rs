@@ -39,10 +39,10 @@ use crate::standing::Changes;
 use crate::tables::{
     ADD_ARMED, ADD_DUE, ADD_FIRES, ADD_NOTE, ADD_SLUG, AHEAD, ARMED, DROP_ARMED, DROP_DELIVERIES,
     DROP_DUE, DROP_FEED, DROP_FIRES, DROP_NOTE, DROP_NOTES_BEFORE, DROP_OCCURRENCES, DROP_SCHEDULE,
-    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, EVERY_DUE, FIRES_ABOUT, FIRES_BEFORE,
-    FIRES_GO_ON, NOTE, OPEN_OF, OpusTables, SET_ARMED, TRIGGERS,
+    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, EVERY_DUE, FEED_DEFINED, FIRES_ABOUT,
+    FIRES_BEFORE, FIRES_GO_ON, NOTE, OPEN_OF, OpusTables, SCHEDULE_DEFINED, SET_ARMED, TRIGGERS,
 };
-use crate::{Opus, feeds, schedules, webhooks};
+use crate::{Opus, feeds, revisions, schedules, webhooks};
 
 /// Rises when something is due at another time than it was.
 pub(crate) const DUE_CHANGED: Head = Head::new("opus.due.changed");
@@ -433,6 +433,21 @@ pub(crate) fn acting<'x>(
     }
 }
 
+/// Has the schedule or the feed `id` be at a revision of its own, now that it
+/// is set otherwise: whoever looked at it before changes nothing by what they
+/// saw. Says which.
+pub(crate) fn defined(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<u64> {
+    let (id, revision) = (id.to_string(), revisions::next(rows)?);
+    for one in [SCHEDULE_DEFINED, FEED_DEFINED] {
+        let at = [
+            ("defined", stored(revision)),
+            ("standing_id", Value::Text(&id)),
+        ];
+        ScopedTx::run(rows, one, at)?;
+    }
+    Ok(revision)
+}
+
 /// Pauses `id`, as its person does. One that does not act stays as it is,
 /// for the reason it has. Whether its person waits for their account is not
 /// asked: this only takes away.
@@ -581,6 +596,22 @@ pub(crate) fn ending(
     let mut facts = Fact::whole("Called", called);
     facts.extend(Fact::whole("Starts", starts));
     about(on, None, (id, set), facts)
+}
+
+/// What a turn's person is asked before `id` starts nothing, or goes on, as it
+/// is set at `revision`: once that is another, or its right was turned either
+/// way since, what they said is not of it. An answer for good is for `on`, which
+/// names this one and no other.
+pub(crate) fn turning(
+    opus: &Opus,
+    tx: &WriteTx<'_>,
+    (id, on): (StandingId, String),
+    revision: u64,
+    facts: Vec<Fact>,
+) -> Result<About, Refusal> {
+    let turned = opus.sanctum.standings().revision(tx, id)?;
+    let turned = turned.map(|by| by.0);
+    Ok(about(on, None, (id, revision, turned), facts)?)
 }
 
 /// What `starts` names, as a card shows it: a thread by what it is called too.

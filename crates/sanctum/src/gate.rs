@@ -2219,6 +2219,20 @@ impl<S: Stream> Grant<S> {
         }
         self.core.read(tx, &self.basis, self.reach)
     }
+
+    /// Every shared thread its person has a seat in, where `read` would open
+    /// their own athanor: a stream that is of one thread learns nothing of the
+    /// others.
+    pub fn seats(&self, tx: &ReadTx<'_>) -> Result<Vec<SharedThreadId>, Refusal> {
+        if self.ends.revoked.is_cancelled() {
+            return Err(ENDED);
+        }
+        if self.reach != Reach::Own {
+            return Err(NO_ROWS);
+        }
+        drop(self.core.enter(tx, &self.basis)?);
+        self.core.judge.seats_of(&self.core.rows(tx), self.person())
+    }
 }
 
 /// A stream opened by name.

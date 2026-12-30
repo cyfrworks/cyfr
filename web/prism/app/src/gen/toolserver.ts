@@ -74,7 +74,7 @@ export type Digest = string;
 
 export type EntryId = string;
 
-export type FailingFor = "unreachable" | "troubled" | "credential" | "address" | "moved" | "unreadable" | "too_many" | "program";
+export type FailingFor = "unreachable" | "troubled" | "credential" | "address" | "moved" | "unreadable" | "too_many" | "too_long" | "program";
 
 export interface Kept {
   revision: Revision;

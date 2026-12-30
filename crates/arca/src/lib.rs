@@ -49,6 +49,7 @@ pub use domain::{
     BlobColumn, Change, Domain, DomainSpec, End, Export, Migration, Query, RowBytes, SearchIndex,
     Shape, SourceColumn, Sourceless, Statement, Statements, Table, TableScope,
 };
+pub use engine::Watch;
 pub use error::StoreError;
 pub use event::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, RECORDS_KEPT,

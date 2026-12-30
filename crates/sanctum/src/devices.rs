@@ -383,7 +383,7 @@ pub(crate) fn stands(rows: &Rows<'_, '_>, kid: Digest, person: PersonId) -> Kept
 /// it had begun to unlock.
 fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), Refusal> {
     let (rows, kid) = (core.rows_mut(tx), device.kid);
-    (device.certificate, device.signer) = (None, None);
+    (device.certificate, device.signer, device.suspended) = (None, None, false);
     (device.state, device.at) = (DeviceState::Removed, tx.now().0);
     rows.set_device(&device)?;
     end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
@@ -407,7 +407,7 @@ pub(crate) fn end_where(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     for device in rows.devices_of(person)? {
-        let is_out = device.state == DeviceState::Removed && !is_suspended(&rows, &device)?;
+        let is_out = device.state == DeviceState::Removed && !device.suspended;
         if !is_out && ends(&device) {
             end(core, tx, device)?;
         }
@@ -427,7 +427,7 @@ fn admit(
 ) -> Result<Certificate, Refusal> {
     device.signer = Some(signer);
     (device.state, device.at) = (DeviceState::Admitted, now);
-    device.put_out = false;
+    (device.put_out, device.suspended) = (false, false);
     rows.signal(DEVICES);
     certify(core, rows, person, device, home, now)
 }
@@ -536,20 +536,14 @@ fn named(
     (device.state == state).then_some(device).ok_or(NO_DEVICE)
 }
 
-/// Whether a declared restore put `device` out and its person has not answered
-/// for it since: the installation it said hello through is kept for it, and
-/// there it waits (`Devices::answer`) until they let it back in or remove it.
-pub(crate) fn is_suspended(rows: &Rows<'_, '_>, device: &DeviceRow) -> Kept<bool> {
-    Ok(device.state == DeviceState::Removed && !rows.ways_back(&device.kid)?.is_empty())
-}
-
 /// `person`'s device that they name `named`, where removing it takes
 /// anything away: it is let in, or is suspended.
 fn removable(rows: &Rows<'_, '_>, person: PersonId, named: &str) -> Result<DeviceRow, Refusal> {
     let device = theirs(rows, person, named)?;
     let is_in = device.state == DeviceState::Admitted;
-    let is_removable = is_in || is_suspended(rows, &device)?;
-    is_removable.then_some(device).ok_or(NO_DEVICE)
+    (is_in || device.suspended)
+        .then_some(device)
+        .ok_or(NO_DEVICE)
 }
 
 /// The same for one that is to be let in, whose account still lists its key.
@@ -564,7 +558,7 @@ fn listed(
     let device = named(rows, person, device, state)?;
     let person = rows.person(person)?.ok_or(NO_DEVICE)?;
     key_of(&held_of(&person)?, &device.kid).ok_or(NO_DEVICE)?;
-    if rows.ways_back(&device.kid)?.iter().any(|row| row.unread) {
+    if device.unread {
         return Err(UNREAD_SINCE);
     }
     Ok((person, device))
@@ -617,7 +611,7 @@ pub(crate) fn is_removed(
     device: &str,
 ) -> Result<bool, Refusal> {
     match theirs(rows, person, device) {
-        Ok(device) => Ok(device.state == DeviceState::Removed && !is_suspended(rows, &device)?),
+        Ok(device) => Ok(device.state == DeviceState::Removed && !device.suspended),
         Err(why) if why == NO_DEVICE => Ok(false),
         Err(why) => Err(why),
     }
@@ -992,13 +986,13 @@ impl Devices {
     /// someone the home knows waits for them, unless it is let in already:
     /// then it has another certificate.
     ///
-    /// A key a declared restore suspended is kept for the device that said
-    /// hello through it before (`is_suspended`): that device waits there for
-    /// its person, whatever it brings, and the installation is theirs as it
-    /// was once they let it back in. Until the account was read since the
-    /// restore it does not even wait. Nobody else, and no other device of
-    /// theirs, is let in through that key by anything: what somebody new
-    /// brought, as an invitation, is good at another.
+    /// A device a declared restore suspended waits for its person, whichever way
+    /// it comes and whatever it brings. Until the account was read since the
+    /// restore it does not even wait. The installation it said hello through
+    /// before is kept for it, and is theirs as it was once they let it back in.
+    /// Nobody else, and no other device of theirs, is let in through that key by
+    /// anything: what somebody new brought, as an invitation, is good at
+    /// another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -1035,20 +1029,20 @@ impl Devices {
             let person = rows.person(id)?.ok_or(NOT_LET_IN)?;
             let at = (&asking.home, asking.ingress);
             // Whom the installation is kept for, if a restore suspended it.
-            let suspended = match &asking.peer {
+            let kept = match &asking.peer {
                 Some(peer) => rows.link_peer(peer)?.filter(|row| row.suspended),
                 None => None,
             };
-            let returns = suspended
-                .as_ref()
-                .is_some_and(|row| row.person == id && row.device == Some(asking.kid));
-            if suspended.is_some() && !returns {
+            if kept.is_some_and(|row| row.person != id || row.device != Some(asking.kid)) {
                 return Err(if begins { link::ANOTHERS } else { NOT_LET_IN });
             }
-            if suspended.is_some_and(|row| row.unread) {
+            let known = rows.device(&asking.kid)?;
+            let its = known.as_ref().filter(|row| row.person == id);
+            let returning = its.filter(|row| row.suspended);
+            if returning.is_some_and(|row| row.unread) {
                 return Err(UNREAD_SINCE);
             }
-            let known = rows.device(&asking.kid)?;
+            let returns = returning.is_some();
             let is_new = known.is_none();
             let mut device = known.unwrap_or(DeviceRow {
                 kid: asking.kid,
@@ -1059,6 +1053,8 @@ impl Devices {
                 signer: None,
                 state: DeviceState::Waiting,
                 put_out: false,
+                suspended: false,
+                unread: false,
                 at: now.0,
             });
             if device.person != id || (device.state == DeviceState::Removed && !returns) {
@@ -1112,7 +1108,7 @@ impl Devices {
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
             if let Some(row) = rows.device(&kid)?.filter(|row| row.person == of)
-                && (row.state == DeviceState::Waiting || is_suspended(&rows, &row)?)
+                && (row.state == DeviceState::Waiting || row.suspended)
             {
                 return Ok(None);
             }

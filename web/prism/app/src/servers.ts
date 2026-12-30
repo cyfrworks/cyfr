@@ -6,19 +6,27 @@
 
 import { button, el } from "./dom.ts";
 import type { At, FailingFor, Patterns, ServerState } from "./gen/toolserver.ts";
-import { type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
+import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
+import { credentialChoices } from "./settings/credentials.ts";
 
 const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
 
+/** What a person has that a server may be reached by. */
+interface Has {
+  programs: Choices;
+  credentials: Choices;
+}
+
 /** What a server is asked about, filled in as it `is`, or as a new one is. */
-function fieldsOf(is?: { at: At; tools?: Patterns }): Field[] {
+function fieldsOf({ programs, credentials }: Has, is?: { at: At; tools?: Patterns }): Field[] {
   const address = is && "url" in is.at ? is.at.url : undefined;
   const attached = address?.attached;
   return [
     { name: "url", label: "Its address", optional: true, value: address?.url ?? "", like: "https://mcp.example/mcp" },
-    { name: "program", label: "Or a program of yours", optional: true, value: is && "program" in is.at ? is.at.program : "" },
-    { name: "entry", label: "A credential it takes", optional: true, value: attached?.entry ?? "", like: "ent_…" },
+    { name: "program", label: "Or a program of yours", optional: true, kind: "pick", choices: programs, value: is && "program" in is.at ? is.at.program : "" },
+    { name: "entry", label: "A credential it takes", optional: true, kind: "pick", choices: credentials, value: attached?.entry ?? "" },
     { name: "header", label: "The header that credential goes in", optional: true, value: attached?.header ?? "authorization" },
     { name: "template", label: "How it stands there, or nothing for the credential alone", optional: true, exact: true, value: attached ? (attached.template ?? "") : "Bearer {}" },
     named("tools", "Tools", TOOLS, is && (is.tools ?? "all")),
@@ -41,8 +49,9 @@ const FAILING: Record<FailingFor, string> = {
   credential: "It does not take its credential, or that cannot be used any more. Look at it under Credentials, then press Change to name one that works.",
   address: "It is at an address this CYFR sends nothing to. Press Change to give its https address, or have whoever runs this CYFR let it be reached.",
   moved: "It sends whoever asks to another address. If you trust that one, press Change to name it.",
-  unreadable: "It answers something that is not MCP. See that its address is the one its maker gives for MCP.",
+  unreadable: "It answers what your CYFR cannot read: something that is not MCP, or more at once than is read. See that its address, or the command of its program, is the one its maker gives for MCP.",
   too_many: "It has more tools than are kept of one server. Press Change to name those it may offer.",
+  too_long: "Its list of tools is longer than your CYFR reads, whichever of them you name. Ask its maker for an address, or a command, that offers fewer.",
   program: "Its program did not start, or ended. Look under Automation, at Programs, how it ended and what it wrote.",
 };
 
@@ -61,8 +70,10 @@ const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools
 
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
-  const shown = el("div", { class: "setting-detail" });
-  const turn = turns();
+  const has: Has = { programs: new Choices("You added no program that is a server of tools"), credentials: new Choices("You stored no credential one could take") };
+  void has.programs.offer(() => programChoices(ground, "mcp"));
+  void has.credentials.offer(() => credentialChoices(ground, "api_key", "oauth"));
+  const detail = page.detail();
   /** The server whose tools are shown, as it stood when they were read. */
   let offers: { server: string; stands?: Stands; list: Listing } | undefined;
   /** What says of each server in the list how it stands. */
@@ -74,14 +85,9 @@ export function servers(ground: Ground, page: Page): void {
     checks.set(server, going);
     return going;
   };
-  /** Something is chosen to be shown here. What still comes for what was chosen before is neither shown nor said. */
   const chooses = () => {
-    const isMine = turn();
     offers = undefined;
-    return {
-      shows: (...what: Node[]) => void (isMine() && shown.replaceChildren(...what)),
-      says: (sentence: string) => void (isMine() && page.say(sentence)),
-    };
+    return detail.chooses();
   };
   const list = page.list(
     async () => {
@@ -95,7 +101,7 @@ export function servers(ground: Ground, page: Page): void {
         const inspected = await page.does(() => kernel.call("toolserver.inspect", { server }), undefined, says);
         if (!inspected) return;
         const is = inspected.server;
-        const form = page.form("toolserver.update", fieldsOf(is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
+        const form = page.form("toolserver.update", fieldsOf(has, is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -174,11 +180,11 @@ export function servers(ground: Ground, page: Page): void {
   }
   const connect = page.form(
     "toolserver.create",
-    [{ name: "server", like: "search" }, ...fieldsOf()],
+    [{ name: "server", like: "search" }, ...fieldsOf(has)],
     (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
     () => list.again(),
   );
-  page.add(part("Your servers", list.element, connect), shown);
+  page.add(part("Your servers", list.element, connect), detail.element);
   page.returns(() => {
     void list.again();
     void offers?.list.again();

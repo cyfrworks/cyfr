@@ -33,6 +33,8 @@ pub(crate) const MAX_COUNTERS: usize = 256;
 /// long as one is, is under it.
 const MAX_ANSWER_BYTES: usize = 256 * 1024;
 const MAX_ANSWER_VALUES: usize = MAX_ANSWER_BYTES / 4;
+/// The status by which a role refuses the header of a request.
+const UNAUTHORIZED: u16 = 401;
 /// How long one answer is waited for.
 const ASK_WITHIN: Duration = Duration::from_secs(5);
 
@@ -267,7 +269,11 @@ impl By<'_> {
                 let body = body.as_bytes();
                 let (connects, to) = (there.way.reaches(there.role, there.at), (there.at, ROUTE));
                 let posted = http::post(connects, to, &headers, body, most, within);
-                (*home, posted.await.ok()?)
+                let (status, answer) = posted.await.ok()?;
+                if status == UNAUTHORIZED {
+                    there.way.doubt.arises();
+                }
+                (*home, (status, answer))
             }
         };
         let report = read(status, &answer)?;

@@ -122,7 +122,7 @@ When the provider gives you a new key, press **Replace** beside the old one ther
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model** and fill **both** **For a model: the reagent that asks it** (`r:local.openrouter`) **and** **Which model** (leaving either blank is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). For a crew member, open it under **With your crew** in the left strip to talk to it.
+For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). For a crew member, open it under **With your crew** in the left strip to talk to it.
 
 ## In Prism
 
@@ -134,6 +134,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Your threads** are for one piece of work each. **Begin a thread** makes one.
 - **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own.
 - **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can add or remove people, rename it and draw on its canvas. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
+- A dot beside a thread, and before CYFR in the browser tab's title, says that there is something you have not seen.
 
 **Pages**
 

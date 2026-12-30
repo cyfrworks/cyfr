@@ -20,7 +20,6 @@ use crate::authority::StandingKind;
 use crate::called::quoted;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
-use crate::devices::is_suspended;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::rows::{
     AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, DeviceRow,
@@ -64,7 +63,7 @@ pub(crate) async fn restore(base: &Foundation, id: RestoreId) -> Result<Restored
 /// Takes it all away, and says how many people were given a checklist.
 fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
     rows.reduces()?;
-    rows.take_away()?;
+    rows.take_away(tx.now().0)?;
     // No chat acts any more: whoever carries one lets go of it now.
     rows.signal(CHANNELS);
     rows.spend_setup(tx.now().0)?;
@@ -157,7 +156,7 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
 
     let mut devices = Vec::new();
     for device in rows.devices_of(person.id)? {
-        if is_suspended(rows, &device)? {
+        if device.suspended {
             devices.push(called(device));
         }
     }

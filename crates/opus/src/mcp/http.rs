@@ -20,7 +20,9 @@ use sanctum::{ANSWER_TOO_LARGE, Attached};
 use tokio::time::{Instant, timeout_at};
 
 use super::events::Events;
-use super::message::{self, Fault, Message, NO_ANSWER, Revision, SESSION_HEADER, TOO_LONG, unread};
+use super::message::{
+    self, Fault, Message, NO_ANSWER, Revision, SESSION_HEADER, TOO_LARGE, unread,
+};
 use super::{Greeting, Heard, Sent, Transport, Unanswered};
 
 /// The most bytes that are read of why a request was turned away, and how
@@ -115,8 +117,8 @@ impl Body {
         };
         // What carried it may have counted it as well.
         let is_long = |why: &Refusal| *why == ANSWER_TOO_LARGE;
-        let piece = piece.map_err(|why| if is_long(&why) { TOO_LONG } else { BROKEN_OFF })?;
-        self.left = self.left.checked_sub(piece.len()).ok_or(TOO_LONG)?;
+        let piece = piece.map_err(|why| if is_long(&why) { TOO_LARGE } else { BROKEN_OFF })?;
+        self.left = self.left.checked_sub(piece.len()).ok_or(TOO_LARGE)?;
         Ok(Some(piece))
     }
 

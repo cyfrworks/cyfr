@@ -45,7 +45,9 @@ use crate::core::session::Over;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Undone;
 use crate::mcp::client;
-use crate::mcp::message::{self, Fault, METHOD_NOT_FOUND, Message, NO_ANSWER, TOO_LONG, unread};
+use crate::mcp::message::{
+    self, Fault, METHOD_NOT_FOUND, Message, NO_ANSWER, TOO_LARGE, TOO_MUCH, unread,
+};
 use crate::mcp::{Greeting, Heard, Sent, Transport, Unanswered};
 use crate::ops::program::Way;
 
@@ -89,7 +91,7 @@ type Answer = Result<Value, Fault>;
 /// Why a process that ended as `over` says did not answer what it was asked.
 fn unanswered(over: &Over) -> Refusal {
     if *over == Over::TOO_LARGE {
-        TOO_LONG
+        TOO_LARGE
     } else {
         STOPPED
     }
@@ -277,7 +279,7 @@ impl Talk {
         drop(
             waiter
                 .answer
-                .send(if is_long { Err(TOO_LONG) } else { answer }),
+                .send(if is_long { Err(TOO_LARGE) } else { answer }),
         );
         None
     }
@@ -516,7 +518,9 @@ impl Opus {
         };
         let ended = match &why {
             Unstarted::Fault(_) => Over::UNREADY,
-            Unstarted::Refused(why) if [TOO_LONG, NO_ANSWER].contains(why) => Over::UNREADY,
+            Unstarted::Refused(why) if [TOO_LARGE, TOO_MUCH, NO_ANSWER].contains(why) => {
+                Over::UNREADY
+            }
             Unstarted::Refused(why) if *why == SILENT => Over::SILENT,
             _ => Over::UNREACHED,
         };

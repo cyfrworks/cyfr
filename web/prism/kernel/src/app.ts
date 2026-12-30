@@ -34,6 +34,8 @@ export interface Between {
   draft(draft: string): void;
   /** Holds which page of the application its person is on. */
   page(page: Page): void;
+  /** Whether something is there that its person has not seen. */
+  unread(unread: boolean): void;
   /** Which application this is, by the name its home gives it: a call of its that is signed for is its own to hear of afterwards. */
   app: string;
 }
@@ -110,6 +112,8 @@ export class Bridge {
         return void this.#on.draft(message.draft);
       case "page":
         return void this.#on.page(message.page);
+      case "unread":
+        return void this.#on.unread(message.unread);
       case "unsub":
       case "credit":
       case "cancel":
@@ -325,7 +329,7 @@ export class Bridge {
 }
 
 /** The application's frame: sandboxed, with no permission and one port. `came` says that it has loaded all it was going to, whether or not that is an application. */
-export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void, came = () => {}): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } {
+export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void, came = () => {}): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; focus(): void; unmount(): void } {
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
@@ -336,6 +340,7 @@ export function mount(stage: HTMLElement, app: string, heard: (data: unknown) =>
     tell: (message, bytes = []) => port.postMessage(message, bytes),
     // Whether what is typed goes to the application: its frame has the focus of this page.
     focused: () => document.activeElement === frame,
+    focus: () => frame.focus(),
     // Its port first, then its page.
     unmount() {
       port.close();

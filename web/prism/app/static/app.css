@@ -715,6 +715,9 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .code .icon { position: absolute; top: var(--space-1); right: var(--space-1); width: 32px; min-height: 32px; }
 figure { margin: var(--space-2) 0 0; }
 .file { display: block; }
+.news { flex: none; width: 10px; height: 10px; margin-inline-start: auto; border-radius: 50%; background: var(--accent); }
+.rail .news { display: none; }
+:is(.thread-link, .thread-history):has(.news) { font-weight: 700; }
 .turn { display: flex; align-items: center; gap: var(--space-2); margin: 0 var(--space-3); background: var(--surface-subtle); color: var(--ink-secondary); font-size: 13px; }
 .brew { width: 22px; height: 22px; flex: none; overflow: visible; }
 @media (prefers-reduced-motion: no-preference) {
@@ -885,6 +888,8 @@ summary::-webkit-details-marker { display: none; }
 .filling { display: contents; }
 .form-panel fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .form-panel legend { margin-block-end: var(--space-1); padding: 0; color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.form-panel .filling label > .quiet, .form-panel fieldset > .quiet { font-weight: var(--weight-normal); }
+.timed, .target, .given { display: grid; gap: var(--space-2); }
 .filled, .filled-rows { display: grid; gap: var(--space-2); justify-items: start; }
 select + .filled { margin-block-start: var(--space-2); }
 .filled-rows { width: 100%; }
@@ -896,7 +901,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
-.picker .unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }
 .new-thread { margin-block: var(--space-2) 0; }
 .new-thread > summary { width: 100%; background: var(--surface-raised); }
@@ -1212,6 +1217,8 @@ select + .filled { margin-block-start: var(--space-2); }
   .threads, .thread-groups { scrollbar-width: none; }
   :is(.rail button, .thread-link, .thread-history, .new-thread > summary) { flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 46px; padding: var(--space-1) 2px; border-radius: var(--radius-md); font-size: 11px; line-height: 1.2; text-align: center; }
   :is(.rail, .threads) .glyph { width: 20px; height: 20px; }
+  .thread-link { position: relative; }
+  .thread-link .news { position: absolute; inset: 4px calc(50% - 18px) auto auto; }
   .thread-link > span { max-width: 100%; }
   .thread-link .thread-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: normal; text-overflow: ellipsis; }
   /* A title takes one line where a line stands under it. A pair nobody titled is called by who it is with, and that wraps whole as its line does. */
@@ -1244,6 +1251,11 @@ select + .filled { margin-block-start: var(--space-2); }
   .rail { grid-area: rail; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 2px var(--space-1) max(2px, env(safe-area-inset-bottom)); background: var(--surface-shell); }
   .rail button { flex-direction: column; justify-content: center; gap: 2px; min-height: 48px; padding-inline: 2px; font-size: 11px; line-height: 1.15; }
   .rail .glyph { width: 20px; height: 20px; }
+  /* The list is out of sight: the ways to it say that something is unread there. */
+  .rail button { position: relative; }
+  :root body:not([data-page="thread"]) .rail .news { display: block; }
+  .drawer .news { position: absolute; inset: -3px -3px auto auto; }
+  .rail .news { position: absolute; inset: 4px calc(50% - 18px) auto auto; }
   .threads { grid-area: page; z-index: 6; display: none; width: min(18rem, 100% - 44px); padding: var(--space-3) var(--space-3) var(--space-4); border-inline-end: 1px solid var(--border-default); background: var(--surface-shell); box-shadow: var(--overlay-shadow); }
   .threads.open { display: flex; }
   .drawer-shade { grid-area: page; z-index: 5; display: block; background: var(--surface-scrim); }
