@@ -310,8 +310,12 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const filled = first.app.form("share_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
-  what.value = fixtureId("ent", 1);
+  const [what, , who] = form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
+  // The key that was stored before is there by its name, and so is whoever else is here.
+  const [, key] = what.elements;
+  assert.deepEqual([key?.textContent, who.elements[1]?.textContent], ["OpenAI, sent to api.openai.com", "@bob"]);
+  const subject = key?.getAttribute("value") ?? "";
+  what.value = subject;
   who.value = OTHER_PERSON;
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
@@ -322,7 +326,7 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const second = rings(first.store);
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
-  assert.deepEqual(asked?.args, { subject: fixtureId("ent", 1), audience: { person: OTHER_PERSON } });
+  assert.deepEqual(asked?.args, { subject, audience: { person: OTHER_PERSON } });
   assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
   second.forms.done(asked, outcome);
   assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");

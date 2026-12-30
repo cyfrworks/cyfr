@@ -12,7 +12,8 @@ import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, LENT, LENT_IN, fakeDocument, opensShare, settle, until, wired } from "./fakes.ts";
+import { ME, OTHER_PERSON } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
 const HOME = "abcdefghijklmnop";
@@ -519,11 +520,11 @@ test("what a credential holds is replaced in a form that says all else of it, an
   assert.deepEqual([form.dialog.querySelectorAll("h2")[0]?.textContent, form.dialog.querySelectorAll("input").length], ["That cannot be replaced", 0]);
   // Another form was opened while it was read: it is not opened over that one.
   const late = form.forms.secret(undefined, ENTRY);
-  void form.forms.share();
+  void form.forms.invite();
   const asked = form.home.sent.findLast(({ op }) => op === "vault.list") as Json;
   form.home.say({ t: "ret", id: asked.id, ok: { entry: { entry: { ...its, kind: "api_key" } } } });
   assert.deepEqual(await late, { state: "closed" });
-  assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Share");
+  assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Invite someone");
 });
 
 test("what its person leaves alone of a credential is asked for again exactly as it is kept", async () => {
@@ -697,44 +698,72 @@ test("an account is connected at a provider this CYFR has a client at: signed fo
   assert.equal(said(), "");
 });
 
-test("the share form asks what and with whom, in the kernel alone, and its call waits for the signature", async () => {
-  const { forms, dialog, home, store, submit } = forms_();
-  const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+test("the share form offers what can be shared and with whom by what each is called, and its call waits for the signature", async () => {
+  const { forms, dialog, home, store, submit, field, said } = forms_();
   const shared = () => home.sent.filter(({ op }) => op === "share.create").map(({ args }) => args);
+  const words = (label: string) => field(label).elements.map((option) => [option.getAttribute("value"), option.textContent]);
 
   const filled = forms.share();
-  const [what, who] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
-  const [audience] = dialog.querySelectorAll("select") as [FakeElement];
-  assert.deepEqual(audience.elements.map((option) => option.getAttribute("value")), ["person", "thread", "everyone"]);
-  what.value = ENTRY;
-  who.value = ` ${fixtureId("usr", 1)} `;
+  assert.equal(dialog.open, false);
+  await opensShare(home);
+  // Only a key that no code sees can be shared, and two of one name are told apart. Nobody shares with themself.
+  assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "OpenAI, sent to api.openai.com (1 of 2)"], [fixtureId("ent", 2), "OpenAI, sent to api.openai.com (2 of 2)"]]);
+  assert.deepEqual(words("With"), [["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
+  assert.deepEqual(words("Who"), [["", "Choose one"], [OTHER_PERSON, "@bob"]]);
+  assert.doesNotMatch(dialog.textContent, /usr_|sth_|ent_/);
+  // Nothing is chosen for its person, and nothing is sent until they chose.
   submit();
-  assert.deepEqual(shared(), [{ subject: ENTRY, audience: { person: fixtureId("usr", 1) } }]);
+  await settle();
+  assert.deepEqual([said(), shared()], ["Choose what to share first.", []]);
+  field("What").value = LENT;
+  submit();
+  await settle();
+  assert.deepEqual([said(), shared()], ["Choose who to share it with first.", []]);
+  field("Who").value = OTHER_PERSON;
+  submit();
+  assert.deepEqual(shared(), [{ subject: LENT, audience: { person: OTHER_PERSON } }]);
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: confirm });
   assert.deepEqual(await filled, { state: "signing" });
-  assert.deepEqual([dialog.open, dialog.all, what.value, who.value], [false, [], "", ""]);
+  assert.deepEqual([dialog.open, dialog.all], [false, []]);
   assert.deepEqual(Object.values(JSON.parse(store.getItem("cyfr.waiting") ?? "{}")).map((asked) => (asked as Json).op), ["share.create"]);
 
-  // A shared thread's members, and everyone: one audience each, and no name where everyone is meant.
-  for (const [kind, named, sent] of [
-    ["thread", "sth_01a09fee-045b-770b-b745-a62792bb8798", { thread: "sth_01a09fee-045b-770b-b745-a62792bb8798" }],
-    ["everyone", "left over", { everyone: {} }],
-  ] as const) {
+  // A shared thread's members, and everyone: one audience each, and nobody to choose where everyone is meant.
+  for (const [kind, sent] of [["thread", { thread: LENT_IN }], ["everyone", { everyone: {} }]] as const) {
     void forms.share();
-    const [subject, name] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
-    const [chosen] = dialog.querySelectorAll("select") as [FakeElement];
-    subject.value = fixtureId("ent", 2);
-    name.value = named;
-    chosen.value = kind;
-    chosen.dispatch("change");
-    assert.equal(name.disabled, kind === "everyone");
+    await opensShare(home);
+    field("What").value = fixtureId("ent", 2);
+    field("With").value = kind;
+    field("With").dispatch("change");
+    if (kind === "thread") {
+      assert.deepEqual(words("Which thread"), [["", "Choose one"], [LENT_IN, "Plans"]]);
+      field("Which thread").value = LENT_IN;
+    } else assert.deepEqual([field("Who"), field("Which thread")], [undefined, undefined]);
     submit();
     assert.deepEqual(shared().at(-1), { subject: fixtureId("ent", 2), audience: sent });
   }
 
   // Signed for and made again, it is said by the kernel.
-  forms.done({ op: "share.create", args: { subject: ENTRY, audience: { person: fixtureId("usr", 1) } }, idem: "k" }, { ok: { shared: {} } });
-  assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["Shared", ENTRY]);
+  forms.done({ op: "share.create", args: { subject: LENT, audience: { person: OTHER_PERSON } }, idem: "k" }, { ok: { shared: {} } });
+  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Shared");
+  assert.doesNotMatch(dialog.textContent, /ent_/);
+});
+
+test("the share form says what is missing where there is nothing to choose, and what could not be read", async () => {
+  const { forms, dialog, home, field, labels } = forms_();
+  const none = { entries: { entries: [], more: false } };
+  for (const [more, says] of [[{ "vault.list": none }, /^ShareYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^ShareWhat you have and who is here could not be read\./]] as const) {
+    void forms.share();
+    await opensShare(home, more);
+    assert.match(dialog.textContent, says);
+    assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
+  }
+  // Somebody alone here shares with nobody yet, and sits in no thread.
+  void forms.share();
+  await opensShare(home, { "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }] } }, "shared_thread.list": { threads: { more: false, threads: [] } } });
+  assert.match(dialog.textContent, /Nobody else is here yet\./);
+  field("With").value = "thread";
+  field("With").dispatch("change");
+  assert.match(dialog.textContent, /You sit in no shared thread\./);
 });
 
 test("a secret form that is cancelled sends no secret, whether its key was being asked for or it was being sealed", async () => {
@@ -770,17 +799,16 @@ test("a secret form that is cancelled sends no secret, whether its key was being
 });
 
 test("a late answer to a form that was cancelled is nothing to the form opened after it", async () => {
-  const { forms, dialog, home, submit, button } = forms_();
+  const { forms, dialog, home, submit, button, field } = forms_();
   const first = forms.share();
-  const [what, who] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
-  what.value = fixtureId("ent", 1);
-  who.value = fixtureId("usr", 1);
+  await opensShare(home);
+  field("What").value = LENT;
+  field("Who").value = OTHER_PERSON;
   submit();
   const pending = home.sent.at(-1) as Json;
   button("Cancel").click();
   assert.deepEqual(await first, { state: "closed" });
-  // What was typed is in no field, though nothing holds the fields any more.
-  assert.deepEqual([what.value, who.value, dialog.all], ["", "", []]);
+  assert.deepEqual(dialog.all, []);
 
   let second: unknown;
   void forms.secret().then((filled) => (second = filled));
