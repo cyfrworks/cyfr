@@ -74,7 +74,7 @@ fn a_catalog_is_hashed_as_the_vector_has_it() {
 fn what_only_tells_a_reader_something_keeps_the_digest() {
     let (vectors, catalog, digest) = vectors();
     let keeps = vectors.cases("keeps");
-    assert_eq!(keeps.len(), 18);
+    assert_eq!(keeps.len(), 19);
     for case in keeps {
         let written = match case.get("catalog") {
             Some(whole) => whole.clone(),

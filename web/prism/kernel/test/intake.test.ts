@@ -175,7 +175,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -237,7 +237,7 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
   const held = [["ent_bot", "Bot", "chat"], ["ent_app", "App token", "chat"], ["ent_sign", "App secret", "signing"], ["ent_key", "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
   held.push({ entry: "ent_old", name: "Old secret", kind: "signing", state: "revoked" });
@@ -286,7 +286,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
@@ -328,7 +328,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -388,7 +388,7 @@ function forms_() {
   const store = new FakeStore();
   /** Where the page was left for. */
   const left: string[] = [];
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url)), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => dialog.querySelectorAll("form")[0]?.dispatch("submit");
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;

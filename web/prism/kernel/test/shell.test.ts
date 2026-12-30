@@ -25,10 +25,12 @@ afterEach(() => {
 });
 
 /** The kernel document opened at `page` over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; unreached?: boolean; pages?: string } = {}) {
+async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number; often?: number } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
-  const clock = new FakeClock();
+  const clock = with_.clock ?? new FakeClock();
+  /** How many more posts the home is too busy to read. */
+  let busy = with_.busy ?? 0;
   const store = with_.store ?? new FakeStore();
   const left: string[] = [];
   const copied: string[] = [];
@@ -60,7 +62,11 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
     post: async (path, body, { headers = {} } = {}) => {
       posts.push([path, body, headers]);
       shown.push([address, [...store.held.values()]]);
-      return with_.unreached ? undefined : { ok: !with_.refuses, json: async () => ({ request: "cmVxdWVzdA" }) };
+      if (with_.unreached) return undefined;
+      const unread = busy-- > 0;
+      const status = unread || with_.often ? 429 : with_.refuses ? 403 : 200;
+      const said = status === 200 ? { request: "cmVxdWVzdA" } : { class: "rate_limited", reason: unread ? "too_many_at_once" : "rate_limited" };
+      return { ok: status === 200, status, headers: { get: (name: string) => (name === "retry-after" && !unread && with_.often ? `${with_.often}` : null) }, json: async () => said };
     },
     room: 1_000_000,
     arrived: () => void arrivals++,
@@ -274,6 +280,53 @@ test("the application stays across reconnects, and its streams end when the acti
   kernel.end();
 });
 
+test("a call answered with another card once its person signed waits for that one, which says that something changed, and is done once", async () => {
+  const NEXT = CARD.replace(/.$/, (last) => (last === "0" ? "1" : "0"));
+  const refusal = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: NEXT };
+  const shown = { card: NEXT, revision: 1, kind: "fresh_confirmation", state: "open", title: "Store this credential", facts: [], verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" };
+  const done: [string, Json, string][] = [
+    ["vault.put", { stored: { entry: "e", revision: 2 } }, "Stored"],
+    ["vault.authorize", { sign_in: { url: "https://id.example/authorize", expires_at: 1 } }, "Sign in at example"],
+  ];
+  for (const [op, ok, title] of done) for (const isShownFirst of [true, false]) {
+    const kept = { op, args: { entry: "e", revision: 2, name: "OpenAI", provider: "example" }, idem: "k1" };
+    const store = new FakeStore();
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
+    /** The page that comes back from signing `card`, with its call on its way again. */
+    const back = async (card: string, revision: number) => {
+      store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card, revision }));
+      const page = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
+      page.home.greet();
+      await settle();
+      const settles = page.home.sent.at(-1) as Json;
+      assert.deepEqual([settles.op, settles.args.card], ["system.settle", card]);
+      page.home.say({ t: "ret", id: settles.id, ok: {} });
+      await settle();
+      const again = page.home.sent.at(-1) as Json;
+      assert.deepEqual([again.op, again.args, again.idem, again.confirmation], [op, kept.args, "k1", card]);
+      const cards = page.home.sent.find(({ t, stream }) => t === "sub" && stream === "system.cards") as Json;
+      const says = async (outcome: Json) => (page.home.say({ t: "ret", id: again.id, ...outcome }), await settle());
+      return { page, says, shows: () => page.home.say({ t: "ev", id: cards.id, seq: "1", data: shown }) };
+    };
+
+    const first = await back(CARD, 2);
+    if (isShownFirst) first.shows();
+    await first.says({ refusal });
+    if (!isShownFirst) first.shows();
+    // The card speaks, and no form says that nothing came of it.
+    assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
+    assert.match(first.page.system.textContent, /Something changed since you signed, so nothing was done\. This shows how it stands now\./);
+    assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true } });
+
+    const second = await back(NEXT, 1);
+    await second.says({ ok });
+    assert.equal(second.page.form.querySelectorAll("h2")[0]?.textContent, title);
+    assert.equal(store.getItem("cyfr.waiting"), "{}");
+    assert.equal(second.page.home.sent.filter((sent) => sent.op === op).length, 1);
+    second.page.end();
+  }
+});
+
 test("back from the account's pages, only the tab that asked settles the card and makes the call", async () => {
   // The originating tab: it holds the call, and left to sign its card.
   const store = new FakeStore();
@@ -484,6 +537,107 @@ test("a word is gone from the tab before its door hears it, and one that is refu
     await settle();
     assert.deepEqual([closed.left, closed.status.textContent], [[], "This link was not accepted."]);
   }
+});
+
+/** Moves `clock` past `times` waits of a page whose home is busy. */
+async function waits(clock: FakeClock, times: number) {
+  for (let nth = 0; nth < times; nth++) {
+    await settle();
+    clock.advance(3_000);
+  }
+  await settle();
+}
+
+test("a home that is busy is handed a link again until it reads it, and one that stays busy leaves the link as good as it was", async () => {
+  for (const { page, door, word, name, says } of links) {
+    const handoff = JSON.stringify({ kind: page.slice(1), [name]: word });
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", handoff);
+    const clock = new FakeClock();
+    const opening = document_({ store, page: "/login", fragment: "c2lnbmVk", clock, busy: 2 });
+    await waits(clock, 2);
+    const kernel = await opening;
+    const handed = [door, JSON.stringify({ signed: "c2lnbmVk", [name]: word }), {}];
+    assert.deepEqual([kernel.posts, kernel.home.sockets.length, kernel.status.textContent], [[handed, handed, handed], 1, ""]);
+    kernel.end();
+
+    store.setItem("cyfr.handoff", handoff);
+    const staying = document_({ store, page: "/login", fragment: "c2lnbmVk", clock, busy: 10 });
+    await waits(clock, 9);
+    const stayed = await staying;
+    assert.deepEqual([stayed.posts.length, stayed.home.sockets.length], [10, 0]);
+    assert.deepEqual([stayed.signIn.textContent, stayed.signIn.hidden, stayed.status.textContent], [says, false, "Your CYFR is busy. Try again in a moment."]);
+    // Pressed, it asks the link's own door, and leaves with the link's word.
+    stayed.signIn.click();
+    await settle();
+    assert.deepEqual([stayed.posts.at(-1), stayed.left.length, store.getItem("cyfr.handoff")], [[door, "{}", {}], 1, handoff]);
+  }
+});
+
+test("a link that was read and refused for coming too often is not handed over again, and is asked for anew once the home takes more", async () => {
+  for (const { page, door, word, name, says } of links) {
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", JSON.stringify({ kind: page.slice(1), [name]: word }));
+    const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", often: 37 });
+    assert.deepEqual([kernel.posts.map(([path]) => path), kernel.home.sockets.length], [[door], 0]);
+    assert.deepEqual([kernel.signIn.textContent, kernel.signIn.hidden, kernel.signIn.disabled], [says, false, true]);
+    assert.equal(kernel.status.textContent, "That was too often. Try again in 37 seconds.");
+    kernel.clock.advance(36_000);
+    await settle();
+    assert.deepEqual([kernel.signIn.disabled, kernel.posts.length], [true, 1]);
+    kernel.clock.advance(1_000);
+    assert.deepEqual([kernel.signIn.disabled, kernel.status.textContent, kernel.posts.length], [false, "", 1]);
+    kernel.signIn.click();
+    await settle();
+    // What was signed is spent: it asks for something new to sign, at the link's own door.
+    assert.deepEqual(kernel.posts.at(-1), [door, "{}", {}]);
+  }
+});
+
+test("signing out is asked once for a press, however busy the home is", async () => {
+  const kernel = await document_({ busy: 1 });
+  kernel.home.greet();
+  kernel.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
+  await waits(kernel.clock, 3);
+  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in: your CYFR could not be reached."]);
+});
+
+test("a sign-in at a busy home is said to wait, and goes on once the home reads it", async () => {
+  const kernel = await document_({ busy: 1 });
+  kernel.home.last.heard.open();
+  kernel.home.say({ t: "revoke", reason: "no_session" });
+  const { textContent: stood } = kernel.status;
+  kernel.signIn.click();
+  await settle();
+  assert.deepEqual([kernel.status.textContent, kernel.left], ["Your CYFR is busy. Trying again…", []]);
+  kernel.clock.advance(3_000);
+  await settle();
+  assert.deepEqual([kernel.status.textContent, kernel.left], [stood, ["https://accounts.example/account/sign#cmVxdWVzdA"]]);
+});
+
+test("an application that loads and says nothing is loaded again, and one that spoke is left alone", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  // The home is there all the while.
+  const passes = (ms: number) => (kernel.clock.advance(ms), kernel.home.say({ t: "ping" }));
+  const [first] = kernel.stage.elements;
+  // While it is still on its way, however long that is, it is waited for.
+  passes(4_000);
+  assert.equal(kernel.stage.elements[0], first);
+  first?.dispatch("load");
+  passes(3_000);
+  assert.notEqual(kernel.stage.elements[0], first);
+  assert.deepEqual([kernel.frames(), kernel.status.textContent], [[["iframe", "/_app/app1/index.html"]], "Your CYFR is busy. Trying again…"]);
+  // The next is given longer.
+  const [second] = kernel.stage.elements;
+  const app = application(kernel);
+  passes(3_000);
+  assert.equal(kernel.stage.elements[0], second);
+  app.send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 1 });
+  await until(() => kernel.status.textContent === "");
+  passes(3_000);
+  assert.equal(kernel.stage.elements[0], second);
+  kernel.end();
 });
 
 test("a link whose word is none opens nothing, and the page is as it ever is", async () => {

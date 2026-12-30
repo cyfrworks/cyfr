@@ -50,7 +50,7 @@ func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, er
 // closeSocket closes the start's tool socket, if one stands.
 func (d *driver) closeSocket() {
 	if d.sock != nil {
-		d.sock.Close()
+		d.sock.Close(d.c.CloseDeadline())
 		d.sock = nil
 	}
 }
