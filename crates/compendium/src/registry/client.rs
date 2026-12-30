@@ -37,7 +37,6 @@ use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
 use crate::ops::{EntryPublish, EntryPull};
 use crate::rows::{self, CORRUPT};
 use crate::scroll::SCROLL_BOUNDS;
-use crate::sources::payer;
 use crate::version::{Content, Provenance, TINCTURE_BOUNDS, Version, wit_files};
 
 const NEVER_LOCAL: Refusal = Refusal::new(
@@ -689,20 +688,24 @@ pub(crate) async fn pull(
         digest,
         signed: place.signer.is_some(),
     };
-    let scope = core.store().read({
-        let op = op.clone();
+    let version = Arc::new(version);
+    let found = core.store().read({
+        let (op, version) = (op.clone(), version.clone());
         move |tx| {
             let grant = op.enter(tx)?;
-            Ok::<_, Refusal>(prima::ScopeId::Athanor(grant.athanor()))
+            let has = rows::holds(&tx.athanor(&grant), &version)?;
+            Ok::<_, Refusal>((grant.athanor(), has))
         }
     });
-    let scope = scope.await?;
-    let staged = core
-        .stage(scope, payer(scope)?, version.artifact.clone())
-        .await?;
+    let (athanor, has) = found.await?;
+    // What they have already takes no room.
+    if has {
+        return Ok(Acted::Done(pulled));
+    }
+    let staged = core.stage_version(athanor, &version, provenance).await?;
     let stored = core.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&op.enter(tx)?);
-        rows::store(&rows, &version, staged, &provenance)
+        rows::store(&rows, &version, staged)
     });
     stored.await?;
     Ok(Acted::Done(pulled))

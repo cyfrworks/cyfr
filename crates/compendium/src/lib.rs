@@ -21,6 +21,7 @@ mod component;
 mod entries;
 mod events;
 mod handlers;
+mod keep;
 mod manifest;
 #[expect(
     clippy::large_enum_variant,
@@ -49,6 +50,9 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
 use sanctum::{OutwardHttp, Sanctum};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+
+use keep::Keep;
+use version::Version;
 
 pub use activation::Follows;
 pub use asking::Acted;
@@ -243,6 +247,19 @@ impl Core {
         Ok(Fits { bytes, charge })
     }
 
+    /// The same of `version`, which is from where `provenance` says, with what
+    /// its row keeps beside its artifact.
+    async fn fits_version(
+        &self,
+        payer: AthanorId,
+        version: &Version,
+        provenance: Provenance,
+    ) -> Result<(Fits, Keep), Refusal> {
+        let (charge, keep) = Keep::of(&self.blobs, payer, version, provenance).await?;
+        let bytes = version.artifact.clone();
+        Ok((Fits { bytes, charge }, keep))
+    }
+
     /// Puts what there is room for where a row of `scope` can take it.
     async fn put(&self, scope: ScopeId, fits: Fits) -> Result<Put, Refusal> {
         let Fits { bytes, charge } = fits;
@@ -259,6 +276,17 @@ impl Core {
         bytes: Vec<u8>,
     ) -> Result<Put, Refusal> {
         self.put(scope, self.fits(payer, bytes).await?).await
+    }
+
+    /// The same of `version`, for its row to be stored.
+    async fn stage_version(
+        &self,
+        athanor: AthanorId,
+        version: &Version,
+        provenance: Provenance,
+    ) -> Result<(Put, Keep), Refusal> {
+        let (fits, keep) = self.fits_version(athanor, version, provenance).await?;
+        Ok((self.put(ScopeId::Athanor(athanor), fits).await?, keep))
     }
 }
 

@@ -98,9 +98,10 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 
 | Table | Holds |
 |---|---|
-| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, its changed defaults and the revision its last activation stood at |
-| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance. Immutable after insert |
+| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, the revision its last activation stood at |
+| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
+| `compendium_changes` | `(athanor_id, entry)` → what its person changed of its defaults, whether a version runs or none does, and how many bytes that is, which they are charged for |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob |
 | `compendium_sources` | An editable source tree: files as blobs, revision, and the version it was forked from |
 | `compendium_source_revisions` | The last revision the athanor gave a source. It gives none twice, so a source that was removed and made again is at none the one before it was |
@@ -234,7 +235,7 @@ A scroll, and a tincture that names no build tool, have the toolchain `static`: 
 
 A version of a tincture holds its pages, not all that a build tool made them from. A fork of one this athanor built has the source it was built from, while that is as it was then. Any other fork's source is the pages, with no build tool named, so it is built as it is.
 
-An order that the home's own trouble left open—a crash, a database that could not be read or written—is run again: by one supervised task, as the home starts and half a minute after a build was left. An order whose person was let in no more ends as `abandoned` as soon as they are let in again. Build execution is replay-safe. An order that ends with no version needs no room, so a full disk does not hold it open; one whose version the disk has no room for ends as `storage_depleted`, also where the disk fills up as it is stored, and is not built again for that.
+An order that the home's own trouble left open—a crash, a database that could not be read or written—is run again: by one supervised task, as the home starts and half a minute after a build was left. An order whose person was let in no more ends as `abandoned` as soon as they are let in again. Build execution is replay-safe. An order that ends with no version needs no room, so a full disk does not hold it open; one whose version the disk or its person's storage has no room for ends as `storage_depleted` or `storage_quota_reached`, also where the room goes as it is stored, and is not built again for that.
 
 ### 4.9 Seed loading
 

@@ -25,6 +25,7 @@ use prima::teller::{Answer, CredentialKind, Job, Placement};
 use prima::{Class, EntryId, Refusal, RunId};
 use sanctum::testing::{Asked, FakeCustody, Outside, athanor_of};
 
+use crate::entries::At;
 use crate::seed::release;
 use crate::support::{Home, done, entry, me};
 
@@ -1078,11 +1079,39 @@ async fn a_version_that_is_stored_is_never_another_ones() {
     let parts = shelf.parts("1.0.0");
     let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
     let custody = shelf.pull(custody, "1.0.0", &parts);
+    let custody = shelf.pull(custody, "1.0.0", &parts);
     let home = Home::with(FakeBuilds::default(), &custody);
     settle(&home, Vec::new()).await;
     pull(&home, "r:alice.weather:1.0.0").await.unwrap();
-    // The same again is the same version.
-    pull(&home, "r:alice.weather:1.0.0").await.unwrap();
+    // The same again is the same version, which takes no more room.
+    let builds = std::sync::Arc::new(FakeBuilds::default());
+    let quota = std::sync::Arc::new(At(1));
+    let full = compendium::Compendium::new(
+        home.sanctum.clone(),
+        builds,
+        std::sync::Arc::new(Outside::default()),
+        quota,
+        Vec::new(),
+    );
+    let pulls = async || {
+        let args = EntryPullArgs {
+            entry: entry("r:alice.weather:1.0.0"),
+            registry: None,
+        };
+        let call = home.admit::<EntryPull>(args).await;
+        EntryHandlers::pull(&full, call).await.map(drop)
+    };
+    assert_eq!(pulls().await, Ok(()));
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryRemove>(args).await;
+    EntryHandlers::remove(&*home.compendium, call)
+        .await
+        .map(drop)
+        .unwrap();
+    let refused = pulls().await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "storage_quota_reached");
 
     // And one built here under that name is not it.
     let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);

@@ -949,12 +949,15 @@ async fn carried(core: &Arc<Core>, build: RunId) -> Result<(), Refusal> {
         Err(why) if passes(&why) || why.class == Class::NotOwner => return Err(why),
         Err(why) => Came::Nothing(why.reason.as_str().to_owned(), why.message.to_string()),
     };
-    let (full, said) = (Refusal::from(StoreError::Depleted).reason, came.log());
+    let no_room =
+        [StoreError::Depleted, StoreError::StorageQuota].map(|it| Refusal::from(it).reason);
+    let said = came.log();
     match end(core, &begun, came).await {
-        // The disk filled up once there was room for it, and nothing of it is
-        // stored. It is not built again for that.
-        Err(why) if why.reason == full => {
-            let nothing = Came::Nothing(full.as_str().to_owned(), said);
+        // The disk, or what its person may store, filled up once there was
+        // room for it, and nothing of it is stored. It is not built again for
+        // that.
+        Err(why) if no_room.contains(&why.reason) => {
+            let nothing = Came::Nothing(why.reason.as_str().to_owned(), said);
             end(core, &begun, nothing).await
         }
         ended => ended,
@@ -1203,9 +1206,15 @@ async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal>
         Came::Nothing(why, log) => (None, log, Some(why)),
     };
     let staged = match &version {
-        Some((version, _)) => {
-            let staged = core.stage(scope, athanor, version.artifact.clone());
-            Some(staged.await)
+        Some((version, toolchain)) => {
+            let provenance = Provenance::Built {
+                build: order.build,
+                source_revision: row.source_revision,
+                toolchain: row.toolchain.clone(),
+                toolchain_digest: *toolchain,
+                libraries: row.libraries.clone(),
+            };
+            Some(core.stage_version(athanor, version, provenance).await)
         }
         None => None,
     };
@@ -1233,20 +1242,16 @@ async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal>
         };
         let rows = tx.athanor(&grant);
         let stored = match (version, staged) {
-            (Some((version, toolchain)), Some(Ok(staged))) => {
-                let provenance = Provenance::Built {
-                    build: order.build,
-                    source_revision: row.source_revision,
-                    toolchain: row.toolchain.clone(),
-                    toolchain_digest: toolchain,
-                    libraries: row.libraries.clone(),
-                };
-                // Refused before anything of it is written.
-                rows::holds(&rows, &version)
-                    .and_then(|_| rows::store(&rows, &version, staged, &provenance))
-                    .map(|()| version.digest)
-            }
-            (_, Some(Err(why))) => Err(why),
+            // One that is there already, as another build of the same source
+            // leaves it, takes no room. Another of its name refuses it before
+            // anything of it is written.
+            (Some((version, _)), Some(staged)) => match rows::holds(&rows, &version) {
+                Ok(true) => Ok(version.digest),
+                Ok(false) => staged
+                    .and_then(|staged| rows::store(&rows, &version, staged))
+                    .map(|()| version.digest),
+                Err(why) => Err(why),
+            },
             _ => Err(NOT_FOUND),
         };
         let (outcome, artifact) = match (stored, why) {

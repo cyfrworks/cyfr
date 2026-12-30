@@ -3,7 +3,7 @@
 
 //! Build orders, from a source to a version or to why there is none.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use arca::testkit::Clock;
@@ -29,6 +29,7 @@ use sanctum::testing::{self, FakeCustody, NoQuota, Outside, Parts, athanor_of, p
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
 use tokio::sync::Notify;
 
+use crate::entries::At;
 use crate::seed::{EMPTY_WIT, component};
 use crate::support::{Home, entry, me};
 
@@ -693,66 +694,167 @@ async fn a_build_ends_on_a_disk_that_filled_up_meanwhile() {
     }
 }
 
-/// Has the disk fill up as so many charges were made: with the last of them
-/// there is room for what came before it, and no more for anything.
-struct FillsAt(AtomicUsize, Clock, Arc<Sanctum>);
-
-impl Quota for FillsAt {
-    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
-        if self.0.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.1.leave_free(0);
-            arca::testkit::look_at_disk(self.2.store());
-        }
-        Box::pin(async { Ok(CapacityCeiling::Unlimited.into()) })
-    }
-}
-
-/// The disk fills up once there was room for what a build made, as its log is
-/// kept. The build ends all the same, and is run once.
-#[tokio::test(start_paused = true)]
-async fn a_build_whose_disk_filled_up_as_it_ended_is_not_run_again() {
-    let of = FakeBuilds::sources(&sources(MANIFEST));
-    let made = FakeBuilds::default().builds(of, Ok(output("built")));
-    let builds = Arc::new(Counts(Arc::new(made), AtomicUsize::new(0)));
+/// Two that were ordered of one source make one version, for which there is room
+/// once. Both are built, and only what is not there yet is refused for want of
+/// room.
+#[tokio::test]
+async fn a_build_whose_version_is_there_by_then_takes_no_room() {
+    let next = MANIFEST.replace("1.0.0", "1.1.0");
+    let large = |mark: &str| {
+        let mut made = output(mark);
+        let wit = made.iter_mut().find(|(path, _)| path.ends_with(".wit"));
+        let more = format!("// {}\n", "x".repeat(100_000));
+        wit.unwrap().1.extend(more.into_bytes());
+        Ok(made)
+    };
+    let builds = FakeBuilds::default()
+        .builds(FakeBuilds::sources(&sources(MANIFEST)), large("built"))
+        .builds(FakeBuilds::sources(&sources(&next)), large("next"));
+    let builds = Arc::new(builds);
     let parts = Home::parts();
     let clock = parts.clock.clone();
     let home = Home::of(builds.clone(), parts);
     let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
     home.write("r:local.made", 0, &files).await.unwrap();
-    // The copy of its sources, what it made, and its log.
-    let quota = FillsAt(AtomicUsize::new(3), clock.clone(), home.sanctum.clone());
-    let fills = Compendium::new(
+    let quota = Arc::new(At(150_000));
+    let held = Compendium::new(
         home.sanctum.clone(),
-        builds.clone(),
+        builds,
         Arc::new(Outside::default()),
-        Arc::new(quota),
+        quota,
         Vec::new(),
     );
-    fills.start();
-    let (_stops, mut work) = goes_on(&home);
-    looked(&mut work).await;
-    let args = BuildCompileArgs {
-        entry: entry("r:local.made"),
-        libraries: None,
+    let orders = async || {
+        clock.advance_ms(1);
+        let args = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let call = home.admit::<BuildCompile>(args).await;
+        BuildHandlers::compile(&held, call).await.map(drop).unwrap();
     };
-    let call = home.admit::<BuildCompile>(args).await;
-    BuildHandlers::compile(&fills, call).await.unwrap();
+    orders().await;
+    orders().await;
     home.tasks.settle().await;
-    assert_eq!(home.sanctum.store().reserve(), arca::ReserveState::Depleted);
-    let depleted = Some("storage_depleted".to_owned());
+    let built = |heard: Vec<(String, serde_json::Value)>| {
+        let said = heard.into_iter().map(|(_, said)| said["built"].clone());
+        said.collect::<Vec<_>>()
+    };
+    assert_eq!(built(home.heard().await), [true, true]);
     let (state, versions) = stands(&home, "r:local.made").await;
-    assert!(state.unwrap() == (BuildState::Refused, depleted));
+    assert!(state.unwrap() == (BuildState::Built, None));
+    assert_eq!(versions, 1);
 
-    clock.leave_free(1 << 40);
-    arca::testkit::look_at_disk(home.sanctum.store());
-    for _ in 0..3 {
-        waits(&mut work).await;
-        assert!(home.tasks.settle().await.is_empty());
+    let files = [("cyfr-manifest.json", next.as_str())];
+    home.write("r:local.made", 2, &files).await.unwrap();
+    orders().await;
+    home.tasks.settle().await;
+    assert_eq!(built(home.heard().await), [false]);
+    let full = Some("storage_quota_reached".to_owned());
+    let (state, versions) = stands(&home, "r:local.made").await;
+    assert!(state.unwrap() == (BuildState::Refused, full));
+    assert_eq!(versions, 1);
+}
+
+/// What is left of the room as a build ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Gone {
+    Disk,
+    Allowance,
+}
+
+/// Has the room go as it was asked for so many times: with the last of them
+/// there is room for what came before it, and no more for anything.
+struct FillsAt {
+    asks: AtomicUsize,
+    what: Gone,
+    spent: Arc<AtomicBool>,
+    clock: Clock,
+    sanctum: Arc<Sanctum>,
+}
+
+impl Quota for FillsAt {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        if self.asks.fetch_sub(1, Ordering::SeqCst) == 1 {
+            match self.what {
+                Gone::Disk => {
+                    self.clock.leave_free(0);
+                    arca::testkit::look_at_disk(self.sanctum.store());
+                }
+                Gone::Allowance => self.spent.store(true, Ordering::SeqCst),
+            }
+        }
+        // What was found before is held to what there is as it is stored.
+        let spent = self.spent.clone();
+        let ceiling = StorageCeiling::in_transaction(move |_| {
+            Ok(match spent.load(Ordering::SeqCst) {
+                true => CapacityCeiling::At(1),
+                false => CapacityCeiling::Unlimited,
+            })
+        });
+        Box::pin(async { Ok(ceiling) })
     }
-    let heard = home.heard().await;
-    assert_eq!((versions, heard.len()), (0, 1));
-    assert_eq!(heard[0].1["built"], false);
-    assert_eq!(builds.1.load(Ordering::SeqCst), 1);
+}
+
+/// The room goes once there was enough for what a build made, as its log is
+/// kept. The build ends all the same, and is run once.
+#[tokio::test(start_paused = true)]
+async fn a_build_whose_room_went_as_it_ended_is_not_run_again() {
+    for (what, why) in [
+        (Gone::Disk, "storage_depleted"),
+        (Gone::Allowance, "storage_quota_reached"),
+    ] {
+        let of = FakeBuilds::sources(&sources(MANIFEST));
+        let made = FakeBuilds::default().builds(of, Ok(output("built")));
+        let builds = Arc::new(Counts(Arc::new(made), AtomicUsize::new(0)));
+        let parts = Home::parts();
+        let clock = parts.clock.clone();
+        let home = Home::of(builds.clone(), parts);
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        home.write("r:local.made", 0, &files).await.unwrap();
+        let quota = Arc::new(FillsAt {
+            // The copy of its sources, what it made and what its row keeps,
+            // and its log.
+            asks: AtomicUsize::new(4),
+            what,
+            spent: Arc::new(AtomicBool::new(false)),
+            clock: clock.clone(),
+            sanctum: home.sanctum.clone(),
+        });
+        let fills = Compendium::new(
+            home.sanctum.clone(),
+            builds.clone(),
+            Arc::new(Outside::default()),
+            quota.clone(),
+            Vec::new(),
+        );
+        fills.start();
+        let (_stops, mut work) = goes_on(&home);
+        looked(&mut work).await;
+        let args = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let call = home.admit::<BuildCompile>(args).await;
+        BuildHandlers::compile(&fills, call).await.unwrap();
+        home.tasks.settle().await;
+        let full = home.sanctum.store().reserve() == arca::ReserveState::Depleted;
+        assert_eq!(full, what == Gone::Disk);
+        assert_eq!(quota.spent.load(Ordering::SeqCst), what == Gone::Allowance);
+        let (state, versions) = stands(&home, "r:local.made").await;
+        assert!(state.unwrap() == (BuildState::Refused, Some(why.to_owned())));
+
+        clock.leave_free(1 << 40);
+        arca::testkit::look_at_disk(home.sanctum.store());
+        for _ in 0..3 {
+            waits(&mut work).await;
+            assert!(home.tasks.settle().await.is_empty());
+        }
+        let heard = home.heard().await;
+        assert_eq!((versions, heard.len()), (0, 1), "{why}");
+        assert_eq!(heard[0].1["built"], false);
+        assert_eq!(builds.1.load(Ordering::SeqCst), 1, "{why}");
+    }
 }
 
 type Work = BoxFuture<'static, Exit>;
