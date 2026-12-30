@@ -144,7 +144,7 @@ impl Home {
     }
 
     /// The home in `folder`, which decides by its own rows.
-    async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
+    pub(crate) async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
         let parts = parts(clock);
         let opening = opening_in(folder, None, &parts.domains(), clock);
         let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));

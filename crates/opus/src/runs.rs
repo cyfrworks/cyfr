@@ -21,7 +21,10 @@ use prima::{
     CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
     ScopeSet, Seq, StandingId,
 };
-use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Execution, Repeat, Sanctum};
+use sanctum::{
+    Admitted, CARD_SETTLED, CardSettled, Entered, Execution, IDEMPOTENCY_RETENTION_MS, Repeat,
+    Sanctum,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -55,6 +58,12 @@ const TEND_EVERY: Duration = Duration::from_secs(1);
 /// How many ends that only the home's own list says are written down in one
 /// commit.
 const WRITTEN_AT_ONCE: usize = 64;
+/// How long a run is kept once the last of its tree has ended: no shorter than
+/// the key it was asked for under is known.
+pub(crate) const RUNS_KEPT_MS: u64 = IDEMPOTENCY_RETENTION_MS;
+/// How many trees that are kept no longer go with each new one. It is more
+/// than one, so that there are fewer of them each time.
+const TREES_AT_ONCE: u64 = 4;
 /// How long a close that is asked again is answered as it was.
 const KEPT_MS: u64 = 10 * 60 * 1_000;
 
@@ -596,6 +605,9 @@ pub(crate) fn settle(
         rows::let_go(rows, of.root, &id.to_string())?;
         any |= is_it && first.is_none();
     }
+    if run == of.root {
+        rows::rests(rows, run)?;
+    }
     Ok(any)
 }
 
@@ -722,6 +734,8 @@ impl Opus {
         // Of someone who was let in no more for a while, some of what ended
         // meanwhile is written down with anything new.
         written_down(rows)?;
+        let until = rows.now().0.saturating_sub(RUNS_KEPT_MS);
+        rows::forget_trees(rows, until, TREES_AT_ONCE)?;
         if new.input.as_object().is_none() {
             return Err(NOT_ARGUMENTS);
         }
@@ -1047,6 +1061,7 @@ mod tests {
     use std::sync::Arc;
 
     use arca::Store;
+    use arca::testkit::{by_hand, read_by_hand};
     use compendium::testkit::FakeBuilds;
     use compendium::{Compendium, Shipped};
     use prima::{Catalog, StandingId, TurnId};
@@ -1064,6 +1079,7 @@ mod tests {
     use crate::testkit::Hosts;
     use crate::testkit::locus::runtime::Runtime;
     use crate::testkit::locus::worker::{SERVICE, root};
+    use crate::triggers::tests::{Folder, Home, fetching};
 
     /// A home whose first person holds the shipped entries, and a step of a
     /// turn of theirs that is under way, by the standing it goes on.
@@ -1175,6 +1191,137 @@ mod tests {
             }
             assert_eq!(told(&step(None), run).await, (None, None));
         }
+    }
+
+    /// What a tree works with goes as its root ends, and not before. The rest
+    /// of it goes with a run that begins 30 days later, and what never ended
+    /// stays.
+    #[tokio::test]
+    async fn a_tree_is_kept_for_thirty_days_and_what_it_worked_with_for_none() {
+        let (folder, clock) = (Folder::new(), arca::testkit::clock());
+        let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+        let starts = async |home: &Home| {
+            let opus = home.opus.clone();
+            let begun = home.among(move |rows| {
+                let new = NewRun {
+                    person: people().seated[0],
+                    standing: None,
+                    origin: Origin::Interactive,
+                    entry: &EntryRef::parse("r:local.http").unwrap(),
+                    function: "api#fetch",
+                    input: &json::read(b"{}").unwrap(),
+                    key: None,
+                };
+                Ok(opus.begin(rows, new)?.id)
+            });
+            begun.await
+        };
+        let goes_on = starts(&home).await;
+        home.places(sanctum::authority::StandingKind::Schedule, fetching())
+            .await;
+        let [root] = home.claims().await[..] else {
+            panic!("one is due")
+        };
+        let below = home.among(move |rows| {
+            let id = RunId::mint(1, [7; 10]);
+            let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
+            let under = rows::Admits {
+                id,
+                entry: &entry,
+                manifest: Digest::of(b"it"),
+                function: "api#fetch",
+                input: &json::read(b"{}").unwrap(),
+                origin: Origin::Schedule,
+                person: people().seated[0],
+                standing: None,
+                under: Some((root, root, 1)),
+                key: None,
+                called: None,
+                read_scopes: &ScopeSet::from_iter([rows.scope()]),
+                opening: "op",
+                claim_until: rows.now().0 + CLAIM_MS,
+            };
+            rows::admit(rows, &under)?;
+            Ok(id)
+        });
+        let (below, athanor) = (below.await, home.athanor());
+        drop(home);
+        lease.release().await.unwrap();
+
+        for run in [root, below] {
+            for row in [
+                format!(
+                    "opus_lines (athanor_id, run_id, ask_no, digest, state)
+                     VALUES ('{athanor}', '{run}', 1, 'of it', 'denied')"
+                ),
+                format!(
+                    "opus_pins (athanor_id, run_id, pin_id, ask_no, origin, address, expires_at)
+                     VALUES ('{athanor}', '{run}', 'pin', 1, 'https://a', '1.1.1.1:443', 1)"
+                ),
+                format!(
+                    "opus_rates (athanor_id, run_id, bucket, began, taken)
+                     VALUES ('{athanor}', '{run}', 'b', 1, 1)"
+                ),
+                format!(
+                    "opus_holds (athanor_id, root_id, kind, held_by, held, spent)
+                     VALUES ('{athanor}', '{root}', 'emits', '{run}', 0, 1)"
+                ),
+                format!(
+                    "opus_uncertain (athanor_id, run_id, op, post_key, state, n)
+                     VALUES ('{athanor}', '{run}', 'fetch', 'k', 'unknown', 1)"
+                ),
+            ] {
+                by_hand(&folder.0, &format!("INSERT INTO {row}"));
+            }
+        }
+        let has = |tables: &[&str]| -> Vec<bool> {
+            let has = |table: &&str| {
+                let id = if *table == "opus_holds" {
+                    "root_id"
+                } else {
+                    "run_id"
+                };
+                let sql = format!("SELECT 1 FROM {table} WHERE {id} IN ('{root}', '{below}')");
+                !read_by_hand(&folder.0, &sql).is_empty()
+            };
+            tables.iter().map(has).collect()
+        };
+        let works_with = ["opus_lines", "opus_pins", "opus_rates", "opus_holds"];
+        let left = [
+            "opus_runs",
+            "opus_attempts",
+            "opus_run_events",
+            "opus_uncertain",
+            "opus_schedule_occurrences",
+        ];
+
+        let (home, _lease) = Home::in_folder(&folder.0, &clock).await;
+        let returned = || RunEnd::Completed(Value::Null);
+        home.ends(below, returned()).await;
+        assert_eq!(has(&works_with), [true; 4]);
+        home.ends(root, returned()).await;
+        assert_eq!(
+            (has(&works_with), has(&left)),
+            (vec![false; 4], vec![true; 5])
+        );
+        let last = async |home: &Home| {
+            let last = home.among(|rows| {
+                let mut all = schedules::standings(rows)?;
+                Ok(all.remove(0).schedule.last.unwrap().run)
+            });
+            last.await
+        };
+        assert_eq!(last(&home).await, Some(root));
+
+        clock.advance_ms(RUNS_KEPT_MS - 1);
+        starts(&home).await;
+        assert_eq!(has(&left), [true; 5]);
+        clock.advance_ms(1);
+        starts(&home).await;
+        assert_eq!(has(&left), [false; 5]);
+        assert_eq!(last(&home).await, None);
+        let open = home.among(move |rows| Ok(rows::run(rows, goes_on)?.is_some()));
+        assert!(open.await);
     }
 
     /// What a test's worker service answers a kill.

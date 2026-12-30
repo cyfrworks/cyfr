@@ -224,6 +224,22 @@ arca::statements! { OpusTables;
         where "root_id = :root_id AND kind = :kind AND held_by = :held_by";
     LET_GO = update opus_holds set "held = 0" where "root_id = :root_id AND held_by = :held_by";
 
+    // What a tree works with, which goes as its root ends.
+    DROP_LINES = delete opus_lines where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
+    DROP_PINS = delete opus_pins where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
+    DROP_RATES = delete opus_rates where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
+    DROP_HOLDS = delete opus_holds where "root_id = :root_id";
+
+    // The trees that ended by a time, the first of them first, and all that
+    // is kept of one. Its runs go last: the others are found by them.
+    TREES_OVER = query "SELECT r.run_id FROM own_opus_runs r
+        WHERE r.parent_id IS NULL AND r.ended_at <= :until ORDER BY r.ended_at LIMIT :most";
+    DROP_EVENTS = delete opus_run_events where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
+    DROP_POSTS = delete opus_uncertain where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
+    DROP_ATTEMPTS = delete opus_attempts where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
+    DROP_ITS_OCCURRENCES = delete opus_schedule_occurrences where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
+    DROP_TREE = delete opus_runs where "root_id = :root_id";
+
     // --- Triggers ---
 
     // What is due by a time, after the last one looked at, and when the
@@ -252,16 +268,21 @@ arca::statements! { OpusTables;
     OPEN_OF = query "SELECT l.run_id FROM opus_live l
         WHERE l.athanor_id = :athanor_id AND l.ended IS NULL ORDER BY l.run_id";
 
-    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
+    // The run a schedule, a feed or a webhook last started is said for as long
+    // as it is kept.
+    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run) AS last_run, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id = :standing_id";
-    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
+    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run) AS last_run, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
     // Every one there is: no person has more of them than they may
     // (`triggers::has_room`).
-    STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run,
+    STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run) AS last_run,
             s.run_count, s.error_count, s.revision, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         ORDER BY s.standing_id";
@@ -305,13 +326,16 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run) AS last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run) AS last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name > :after ORDER BY f.name LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run) AS last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name = :name";
     // The last result of each, or of the one named, in the order they came.
@@ -352,7 +376,8 @@ arca::statements! { OpusTables;
 
     DELIVERED = query "SELECT count(*) AS n FROM own_opus_deliveries d
         WHERE d.standing_id = :standing_id AND d.delivery_id = :delivery_id";
-    LAST_DELIVERY = query "SELECT d.received_at AS last_at, d.run_id AS last_run FROM own_opus_deliveries d
+    LAST_DELIVERY = query "SELECT d.received_at AS last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = d.run_id) AS last_run FROM own_opus_deliveries d
         WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
     ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
 

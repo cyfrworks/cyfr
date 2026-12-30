@@ -184,11 +184,17 @@ impl Opus {
             for event in &events {
                 replies.push(match read_event(event) {
                     Err(why) => why,
-                    // What a run says is of what its whole tree may say.
-                    Ok(_) if !rows::spend(&live.rows, root, Kind::Emits, &holder, 1)? => too_much(),
                     Ok(event) => {
-                        said.push(event);
-                        taken()
+                        // What a run says is of what its whole tree may say.
+                        let bytes = json::write(&event).len() as u64;
+                        let spends =
+                            |kind, count| rows::spend(&live.rows, root, kind, &holder, count);
+                        if spends(Kind::EmittedBytes, bytes)? && spends(Kind::Emits, 1)? {
+                            said.push(event);
+                            taken()
+                        } else {
+                            too_much()
+                        }
                     }
                 });
             }
