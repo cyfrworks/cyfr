@@ -44,7 +44,6 @@ fn secret_page() -> Page {
             CredentialKind::Chat,
             CredentialKind::OauthClient,
         ],
-        providers: vec!["OpenAI".to_owned()],
     }
 }
 
@@ -91,7 +90,7 @@ fn a_secret() {
             ("methods", "/methods", json!(["get"])),
             ("methods", "/methods", texts(17, "GET")),
             ("disclosable", "/disclosable", "no".into()),
-            ("provider", "/provider", "Other".into()),
+            ("provider", "/provider", "p".repeat(81).into()),
             ("fields", "/fields", json!([])),
             ("fields", "/fields", fields(17)),
             ("fields", "/fields", json!([field("key", "x")])),
@@ -135,6 +134,15 @@ fn a_secret_is_of_its_kind() {
     let mut bundle = secret_submit();
     bundle["kind"] = "bundle".into();
     bundle["fields"] = json!([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}]);
+    // It is for code to see, and is sent nowhere.
+    let sent = submit(&secret_page(), &bundle);
+    assert_eq!(sent.err(), Some(Unfit("hosts")));
+    for to in ["hosts", "paths", "methods"] {
+        bundle[to] = json!([]);
+    }
+    let hidden = submit(&secret_page(), &bundle);
+    assert_eq!(hidden.err(), Some(Unfit("disclosable")));
+    bundle["disclosable"] = true.into();
     assert!(
         matches!(submit(&secret_page(), &bundle), Ok(Submit::Secret(it))
         if matches!(&it.typed, Typed::Bundle(fields) if fields.len() == 2))
@@ -393,8 +401,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
 #[test]
 fn a_page_holds_two_hundred_of_a_kind() {
     let page = |count: usize| Page::Secret {
-        kinds: Vec::new(),
-        providers: vec![String::new(); count],
+        kinds: vec![CredentialKind::ApiKey; count],
     };
     assert!(page(MAX_LISTED).is_bounded());
     assert!(!page(MAX_LISTED + 1).is_bounded());

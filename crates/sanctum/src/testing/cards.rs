@@ -74,6 +74,26 @@ impl Asking for Allow {
         })
     }
 
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
     fn define<'x>(
         &self,
         _core: &Core,
@@ -229,6 +249,26 @@ impl Asking for Refuse {
         Err(self.why.clone())
     }
 
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Err(self.why.clone())
+    }
+
     fn define<'x>(
         &self,
         _core: &Core,
@@ -338,6 +378,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             log,
             read_at: 0,
             paused: crate::rows::Paused::No,
+            closed_after: None,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {

@@ -298,6 +298,122 @@ async fn an_act_nobody_can_vouch_for_is_answered_nothing_and_kept() {
     assert_eq!(home.run(run).await.unwrap().uncertain_posts.len(), 1);
 }
 
+/// An outage that comes once what its person allowed is used up is no refusal:
+/// they are asked again before the same is done. One that comes before is.
+#[tokio::test]
+async fn an_outage_after_a_yes_was_used_up_has_failed() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 8], &ALL).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let outage = || {
+        let why = Reason::new("store_unavailable");
+        let why = Refusal::new(Class::Unavailable, why, "Not just now.");
+        home.papers.refuses(why);
+    };
+    let write = brings(1, "write", "data/one.txt", b"x");
+    outage();
+    let busy = runner.call(Callback::Storage, &write).await.refused();
+    assert_eq!(busy, ("unavailable".to_owned(), "{}".to_owned()));
+    runner.call(Callback::Storage, &write).await.ok();
+    for (ask_no, action) in [(2, "read"), (3, "exists")] {
+        outage();
+        let asked = act(ask_no, action, "data/one.txt");
+        let failed = runner.call(Callback::Storage, &asked).await.refused();
+        let why = r#"{"message":"Not just now."}"#.to_owned();
+        assert_eq!(failed, ("failed".to_owned(), why), "{action}");
+    }
+    assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+}
+
+/// A file whose bytes are gone from the disk, or cannot be read from it, is no
+/// store that is busy: what reads it, an append behind it too, was begun and
+/// failed, and is not told as one to make again. What reads no bytes goes on.
+#[tokio::test]
+async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
+    // Does `spoils` to each file below `folder`, and says how many.
+    fn each(folder: &Path, spoils: fn(&Path)) -> usize {
+        let items = std::fs::read_dir(folder).unwrap().map(Result::unwrap);
+        let spoilt = items.map(|item| {
+            if item.file_type().unwrap().is_dir() {
+                return each(&item.path(), spoils);
+            }
+            spoils(&item.path());
+            1
+        });
+        spoilt.sum()
+    }
+    const GONE: fn(&Path) = |file| std::fs::remove_file(file).unwrap();
+    // It is there, and no read of it comes to anything.
+    const UNREADABLE: fn(&Path) = |file| {
+        GONE(file);
+        std::fs::create_dir(file).unwrap();
+    };
+    for (spoils, told) in [
+        (GONE, "What was stored could not be read."),
+        (UNREADABLE, "The home could not save that just now."),
+    ] {
+        let folder = Folder::new();
+        let path = "data/one.txt";
+        let (home, mut worker, browser) = live_keeper(&folder).await;
+        let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+        for (ask_no, action) in [(1, "write"), (2, "read")] {
+            let first = match action {
+                "write" => brings(ask_no, action, path, b"one"),
+                _ => act(ask_no, action, path),
+            };
+            let card = asks(&home, run, &mut runner, &first).await;
+            allows(&home, &browser, card, "allow_always").await;
+            runner.call(Callback::Storage, &first).await.ok();
+        }
+        assert!(each(&folder.join("blobs"), spoils) > 0);
+        for reads in [act(3, "read", path), brings(4, "append", path, b"!")] {
+            let (error, fields) = runner.call(Callback::Storage, &reads).await.refused();
+            let message = json!({ "message": told }).to_string();
+            assert_eq!((error.as_str(), fields), ("failed", message), "{reads}");
+        }
+        // An append that was not made is in no doubt.
+        assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+        let whole = brings(5, "write", path, b"two");
+        runner.call(Callback::Storage, &whole).await.ok();
+        let read = runner
+            .call(Callback::Storage, &act(6, "read", path))
+            .await
+            .ok();
+        assert_eq!(read.get("content").unwrap().as_text(), Some("dHdv"));
+    }
+}
+
+/// What was read is handed over once it is written down where it came from.
+/// Where that cannot be, its person's yes is used up all the same: it has
+/// failed, and nothing of it is told.
+#[tokio::test]
+async fn a_read_whose_sources_cannot_be_written_down_has_failed() {
+    let folder = Folder::new();
+    let mut worker = Worker::serve();
+    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+    let (home, browser) = Home::within(&folder, &worker.runtime, hosts, custody).await;
+    holds_keeper(&home, &ALL).await;
+    let (path, studio) = ("data/one.txt", SharedThreadId::mint(1, [1; 10]));
+    let drew_on = ScopeSet::from_iter([ScopeId::Shared(studio)]);
+    home.papers.has(home.athanor, path, b"theirs", drew_on);
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    by_hand(
+        &folder,
+        "CREATE TRIGGER outage BEFORE UPDATE OF read_scopes ON opus_runs
+         BEGIN INSERT INTO nowhere VALUES (1); END",
+    );
+    let read = act(1, "read", path);
+    let card = asks(&home, run, &mut runner, &read).await;
+    allows(&home, &browser, card, "allow_once").await;
+    let failed = runner.call(Callback::Storage, &read).await.refused();
+    let told = r#"{"message":"Something went wrong."}"#.to_owned();
+    assert_eq!(failed, ("failed".to_owned(), told));
+    // They are asked anew before it is read again.
+    by_hand(&folder, "DROP TRIGGER outage");
+    let again = runner.call(Callback::Storage, &read).await.refused();
+    assert_eq!(again.0, "spent");
+    asks(&home, run, &mut runner, &act(2, "read", path)).await;
+}
+
 /// Whoever wrote a file had read something: whoever reads it has too, before
 /// its bytes are handed over.
 #[tokio::test]

@@ -82,10 +82,17 @@ func (c *Conn) closeKeys() {
 func (c *Conn) commands(in io.Reader, loop chan<- []byte) {
 	lines := make(chan []byte)
 	go readLines(in, MaxLineBytes, lines)
-	defer close(loop)
+	defer func() {
+		c.BeginClose()
+		close(loop)
+	}()
 	for line := range lines {
 		if relay := c.relay.Load(); relay == nil || line == nil || !c.relays(relay, line) {
-			loop <- line
+			select {
+			case loop <- line:
+			case <-c.closing:
+				return
+			}
 		}
 	}
 }

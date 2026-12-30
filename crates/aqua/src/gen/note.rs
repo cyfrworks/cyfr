@@ -62,6 +62,10 @@ pub mod note {
         };
         type Args = NoteAddArgs;
         type Answer = NoteAddAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -205,6 +209,15 @@ pub mod note {
         };
         type Args = NoteRemoveArgs;
         type Answer = NoteRemoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NoteRemoveAnswer::Absent { .. } => ::prima::op::CameTo::Nothing,
+                    NoteRemoveAnswer::Removed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

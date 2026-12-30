@@ -68,10 +68,11 @@ fn object(row: &rusqlite::Row<'_>) -> rusqlite::Result<Object> {
 }
 
 impl Engine {
-    /// Fails if the home takes on nothing more and `lane` is where it would.
+    /// Fails if the home takes on nothing more and `lane` is where it would:
+    /// what is left is for what takes authority away.
     pub(crate) fn takes(&self, lane: Lane) -> Result<(), StoreError> {
         let depleted = self.reserve.state() == ReserveState::Depleted;
-        if depleted && lane == Lane::Normal {
+        if depleted && lane != Lane::Control {
             Err(StoreError::Depleted)
         } else {
             Ok(())

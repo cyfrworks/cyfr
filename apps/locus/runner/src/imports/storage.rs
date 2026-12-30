@@ -18,11 +18,14 @@
 //! (`super::guarded`): each act is its own number, so CYFR asks the person
 //! for each one no standing answer covers.
 //!
-//! CYFR's own refusal is answered as it is (`refused`), and the person's
-//! no as `line_denied`; the attempt no longer holding its row, or CYFR's
-//! store unable to answer, is `storage_error`; a call whose answer was
-//! lost is `uncertain`, since a write may be at the path. Each call is a
-//! `storage.call` event.
+//! Which of `cyfr:host/types.error` a call that came to nothing is goes by
+//! the shape of CYFR's answer (`unsuccessful`, `guest_error.json`'s
+//! `cases`). Refused by CYFR, by the person or because the attempt is over,
+//! and ended while the person was waited for, it is `refused`: nothing was
+//! done. One that CYFR began and could not finish, such as a read of bytes
+//! that are gone, is `failed`, and so is one whose answer does not read. A
+//! call whose answer was lost is `uncertain`, since a write may be at the
+//! path. Each call is a `storage.call` event.
 
 use std::time::Instant;
 
@@ -47,8 +50,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         accessor: &Accessor<U, Self>,
         path: String,
     ) -> wasmtime::Result<Result<Vec<u8>, Error>> {
-        let run = run_of(accessor);
-        operate(&run, "read", path, None, Stored::content).await
+        read(&run_of(accessor), path).await
     }
 
     async fn write(
@@ -104,6 +106,12 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         })
         .await
     }
+}
+
+/// The contents of the run's file at `path`, or the guest's refusal. An
+/// `Err` of the outer result ends the run.
+pub async fn read(run: &Run, path: String) -> wasmtime::Result<Result<Vec<u8>, Error>> {
+    operate(run, "read", path, None, Stored::content).await
 }
 
 /// CYFR's answer to a storage call, read under the run's opening, which it
@@ -186,9 +194,14 @@ async fn operate<T>(
 ) -> wasmtime::Result<Result<T, Error>> {
     let started = Instant::now();
     let ask_no = run.ask_no();
-    let answer = match first_poll(run, action, ask_no, path, contents) {
-        Err(refusal) => Ok(Err(refusal)),
-        Ok((call, ticket)) => asked(run, action, call, ask_no, ticket).await,
+    // The ticket goes last: what is answered is counted until the guest has
+    // it, however long the event waits for the channel.
+    let (answer, _ticket) = match first_poll(run, action, ask_no, path, contents) {
+        Err(refusal) => (Ok(Err(refusal)), None),
+        Ok((call, ticket)) => {
+            let answer = asked(run, action, call, ask_no, &ticket).await;
+            (answer, Some(ticket))
+        }
     };
     // The event's status is the guest's answer's, its typed value made.
     let answer = answer.map(|stored| stored.and_then(|stored| typed(&stored)));
@@ -254,12 +267,12 @@ async fn asked(
     action: &'static str,
     call: serde_json::Map<String, Value>,
     ask_no: u64,
-    ticket: Ticket,
+    ticket: &Ticket,
 ) -> wasmtime::Result<Result<Stored, Error>> {
     if let Err(refusal) = ticket.admit(answer_room(action)).await {
         return Ok(Err(refusal));
     }
-    let (outcome, opening) = guarded(&run.host, Callback::Storage, &call, ask_no, &ticket).await?;
+    let (outcome, opening) = guarded(&run.host, Callback::Storage, &call, ask_no, ticket).await?;
     Ok(match outcome {
         Outcome::Answered(Reading::Raw { text, at }) => {
             match crate::wire::members(&text[at.clone()]) {
@@ -274,22 +287,34 @@ async fn asked(
                 None => Err(not_current()),
             }
         }
+        outcome => Err(unsuccessful(outcome)),
+    })
+}
+
+/// What the guest is told of a storage call that came to nothing.
+fn unsuccessful(outcome: Outcome) -> Error {
+    match outcome {
         Outcome::Answered(Reading::GuestError {
             kind,
             message,
             remediation,
-        }) => Err(super::invoke::cyfr_refusal(&kind, &message, remediation)),
+        }) => super::invoke::cyfr_refusal(&kind, &message, remediation),
         Outcome::Answered(Reading::Line {
             refusal: "line_denied",
             ..
-        }) => Err(refused(words::LINE_DENIED_KIND, words::LINE_DENIED)),
-        Outcome::Answered(Reading::Refused("unavailable")) => Err(super::failed(
-            words::STORAGE_KIND,
-            words::STORAGE_UNAVAILABLE,
-        )),
-        Outcome::Uncertain => Err(super::uncertain(Callback::Storage)),
-        _ => Err(not_current()),
-    })
+        }) => refused(words::LINE_DENIED_KIND, words::LINE_DENIED),
+        Outcome::Answered(Reading::Refused("unavailable")) => {
+            refused(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE)
+        }
+        Outcome::Answered(Reading::Refused(_) | Reading::Line { .. }) => {
+            refused(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT)
+        }
+        Outcome::Answered(Reading::Failed(message)) => {
+            super::failed(words::STORAGE_KIND, message.as_str())
+        }
+        Outcome::Uncertain => super::uncertain(Callback::Storage),
+        _ => not_current(),
+    }
 }
 
 fn not_current() -> Error {

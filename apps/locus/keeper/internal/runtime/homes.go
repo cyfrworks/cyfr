@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"net"
 	goruntime "runtime"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/homekeys"
@@ -19,11 +21,12 @@ import (
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 const (
 	// maxStrangers is how many connections may be open at once whose hello
-	// was not taken yet: one more is closed as it comes.
+	// was not taken yet: one more takes the place of a silent one (enters).
 	maxStrangers = 64
 	// maxOfOneHost is how many of them may be of one address, so that no
 	// neighbour keeps every home out.
@@ -63,12 +66,38 @@ type Homes struct {
 
 	mu        sync.Mutex
 	homes     map[string]*home
-	strangers map[string]int // by address
-	stranger  int
+	strangers []*stranger // in the order they came
+	// chosen, a test's, is told of each stranger chosen to give its place up,
+	// before it does.
+	chosen func(*stranger)
 	// untaken are the refusals the log was told of, by when each was last
 	// met, and unnamed that it was told there are more than it names.
 	untaken map[refusal]time.Duration
 	unnamed bool
+}
+
+// stranger is a connection from an address whose hello was not taken yet.
+type stranger struct {
+	net.Conn
+	from string
+	is   atomic.Int32
+}
+
+// What a stranger is: silent until anything of its handshake has come, and from
+// then on heard; or put out while it was silent. Each is so for good, whichever of
+// the two came first.
+const (
+	silent int32 = iota
+	heard
+	putOut
+)
+
+func (it *stranger) Read(b []byte) (int, error) {
+	n, err := it.Conn.Read(b)
+	if n > 0 && !it.is.CompareAndSwap(silent, heard) && it.is.Load() == putOut {
+		return 0, net.ErrClosed
+	}
+	return n, err
 }
 
 // refusal is why hellos of home, as they say, are not taken.
@@ -79,10 +108,11 @@ type home struct {
 	// turn is whose turn it is to decide what of it is here: one hello, or
 	// one end of its opening, at a time.
 	turn chan struct{}
-	// last is the last opening whose hello was taken, which no earlier one
-	// comes back after: nil for none, and again once the home is known here
-	// no more.
+	// last is the last opening whose hello was taken, welcomed since or not, and
+	// by the key it was held to: no earlier one by that key comes back after it.
+	// It is nil for none, and again once the home's file is gone.
 	last *locusstream.Opening
+	by   macenvelope.Key
 	// opening is what of it is here, or was last, and ended closes once
 	// nothing of one that has ended is left.
 	opening *Opening
@@ -116,7 +146,7 @@ func NewHomes(ctx context.Context, service *Service, keeper Keeper, log Logger) 
 		return nil, fmt.Errorf("runtime: %w", err)
 	}
 	h := &Homes{service: service, keeper: keeper, tls: config, locus: locus, log: log, keys: homekeys.New(keeper, service.o.ServiceID), serve: service.Serve, ctx: ctx,
-		homes: map[string]*home{}, strangers: map[string]int{}, untaken: map[refusal]time.Duration{}}
+		homes: map[string]*home{}, untaken: map[refusal]time.Duration{}}
 	if service.o.homes != nil {
 		service.o.homes(h)
 	}
@@ -140,12 +170,11 @@ func (h *Homes) Serve(ln net.Listener) error {
 			return err
 		}
 		wait = 5 * time.Millisecond
-		from := hostOf(raw)
-		if !h.enters(from) {
+		if it := h.enters(raw); it != nil {
+			go h.take(it)
+		} else {
 			_ = raw.Close()
-			continue
 		}
-		go h.take(raw, from)
 	}
 }
 
@@ -157,24 +186,66 @@ func hostOf(c net.Conn) string {
 	return host
 }
 
-func (h *Homes) enters(from string) bool {
+// enters is conn as a stranger, or nil where there is no place for it. Homes may
+// share one address, so where all of its places are taken, or all there are, a
+// silent one gives its own up: of the same address, or of the one that has most
+// silent ones, and there the one that came first. Whoever holds places and says
+// nothing so keeps no home out, however slowly that one says who it is. One that is
+// heard as it is chosen keeps its place, and another is chosen.
+func (h *Homes) enters(conn net.Conn) *stranger {
+	it := &stranger{Conn: conn, from: hostOf(conn)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.stranger >= maxStrangers || h.strangers[from] >= maxOfOneHost {
-		return false
+	here := 0
+	for _, other := range h.strangers {
+		if other.from == it.from {
+			here++
+		}
 	}
-	h.stranger++
-	h.strangers[from]++
-	return true
+	if full := here >= maxOfOneHost; full || len(h.strangers) >= maxStrangers {
+		gives := h.silentest(full, it.from)
+		for gives != nil && !gives.is.CompareAndSwap(silent, putOut) {
+			gives = h.silentest(full, it.from)
+		}
+		if gives == nil {
+			return nil
+		}
+		_ = gives.Close()
+		h.strangers = slices.DeleteFunc(h.strangers, func(other *stranger) bool { return other == gives })
+	}
+	h.strangers = append(h.strangers, it)
+	return it
 }
 
-func (h *Homes) entered(from string) {
+// silentest is who gives its place up, with h.mu held: of from's silent strangers
+// where of says so and else of all of them, the first of the address that has the
+// most; nil where none is silent.
+func (h *Homes) silentest(of bool, from string) *stranger {
+	var are []*stranger
+	each := map[string]int{}
+	for _, it := range h.strangers {
+		if it.is.Load() == silent && (!of || it.from == from) {
+			are = append(are, it)
+			each[it.from]++
+		}
+	}
+	var gives *stranger
+	for _, it := range are {
+		if gives == nil || each[it.from] > each[gives.from] {
+			gives = it
+		}
+	}
+	if gives != nil && h.chosen != nil {
+		h.chosen(gives)
+	}
+	return gives
+}
+
+// entered is that it is a stranger no more.
+func (h *Homes) entered(it *stranger) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.stranger--
-	if h.strangers[from]--; h.strangers[from] == 0 {
-		delete(h.strangers, from)
-	}
+	h.strangers = slices.DeleteFunc(h.strangers, func(other *stranger) bool { return other == it })
 }
 
 // news is whether the log is to be told that a hello of home is not taken for
@@ -220,14 +291,13 @@ func (h *Homes) taken(home string) {
 // and its home's stream until it is over. Anybody who reaches the port can
 // make one, so what is wrong with a stranger's is not logged but where it
 // names a home and does not prove it (news).
-func (h *Homes) take(raw net.Conn, from string) {
-	defer raw.Close()
-	greeted := sync.OnceFunc(func() { h.entered(from) })
-	defer greeted()
+func (h *Homes) take(it *stranger) {
+	defer it.Close()
+	defer h.entered(it)
 	ctx, cancel := context.WithTimeout(h.ctx, stream.GreetedWithin)
 	defer cancel()
-	_ = raw.SetDeadline(time.Now().Add(stream.GreetedWithin))
-	conn := tls.Server(raw, h.tls)
+	_ = it.SetDeadline(time.Now().Add(stream.GreetedWithin))
+	conn := tls.Server(it, h.tls)
 	if conn.HandshakeContext(ctx) != nil || conn.ConnectionState().NegotiatedProtocol != locusstream.ALPN {
 		return
 	}
@@ -250,23 +320,29 @@ func (h *Homes) take(raw net.Conn, from string) {
 		refuse(locusstream.UnknownVersion)
 		return
 	}
+	unjudged := func(err error) {
+		if h.news(hello.Home, "not judged") {
+			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
+		}
+	}
 	known, err := h.keys.Of(ctx, hello.Home)
 	switch {
 	case errors.Is(err, homekeys.ErrUnknown):
 		refuse(locusstream.UnknownHome)
 		return
 	case err != nil:
-		if h.news(hello.Home, "not judged") {
-			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
-		}
+		unjudged(err)
 		return
 	case !hello.IsOf(known.Key, exporter):
 		refuse(locusstream.BadMAC)
 		return
 	}
-	greeted()
+	h.entered(it)
 	o, why, err := h.welcomed(ctx, hello, known)
 	switch {
+	case err != nil && ctx.Err() == nil:
+		unjudged(err)
+		return
 	case err != nil:
 		if h.news(hello.Home, "not in time") {
 			h.log.Warn("%s, opening %d, was not welcomed in time: what its opening before runs is still ending", hello.Home, hello.Generation)
@@ -281,9 +357,9 @@ func (h *Homes) take(raw net.Conn, from string) {
 }
 
 // welcomed is the opening a hello that verified is of, or why the hello is
-// not taken, or ctx's error where what was before it had not ended by then.
-// Everything of an earlier opening ends first. known is what the hello was held
-// to.
+// not taken, or an error where that cannot be said: ctx's where what was
+// before it had not ended by then. Everything of an earlier opening ends first.
+// known is what the hello was held to.
 func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known homekeys.Known) (*Opening, locusstream.Unwelcome, error) {
 	h.mu.Lock()
 	it := h.homes[hello.Home]
@@ -298,18 +374,27 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
+	if it.last != nil && !it.by.Equal(known.Key) {
+		// The home is not who had its id before: no opening of theirs, here or
+		// over, says anything of this one's.
+		if _, why, err := h.still(ctx, it, hello.Home, known); why != "" || err != nil {
+			return nil, why, err
+		}
+		if o := it.opening; o != nil && !o.Ended() {
+			h.endOpening(it, homekeys.Another)
+		}
+		it.last = nil
+	}
 	next := locusstream.Opening{Generation: hello.Generation, Activation: hello.Activation}
 	fenced := locusstream.Fence(it.last, next)
 	if fenced.Refused != "" {
 		return nil, fenced.Refused, nil
 	}
-	it.last = &next
+	it.last, it.by = &next, known.Key
 	if o := it.opening; o != nil && !o.Ended() {
 		switch {
 		case fenced.TakesOver:
 			h.endOpening(it, "a later one is here")
-		case !o.worker.Equal(known.Key):
-			h.endOpening(it, homekeys.Another)
 		case o.hears():
 			return o, "", nil
 		default:
@@ -322,6 +407,12 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 		case <-ctx.Done():
 			return nil, "", ctx.Err()
 		}
+		// The home may have been given another key meanwhile.
+		now, why, err := h.still(ctx, it, hello.Home, known)
+		if why != "" || err != nil {
+			return nil, why, err
+		}
+		known = now
 	}
 	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
 	o.reports, o.signs = it.reports, h.locus.Sign
@@ -331,6 +422,26 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	go h.knows(it, o, known)
 	h.log.Info("%s is here, opening %d", o.Home, o.Of.Generation)
 	return o, "", nil
+}
+
+// still is what the home of that id is known by now, where that is the key known
+// says, or why a hello that was held to it is not taken: the key the keeper said
+// last is the one a home has. One whose file is gone begins anew, once nothing of
+// it is here; it's turn is its caller's.
+func (h *Homes) still(ctx context.Context, it *home, id string, known homekeys.Known) (homekeys.Known, locusstream.Unwelcome, error) {
+	now, err := h.keys.Of(ctx, id)
+	switch {
+	case errors.Is(err, homekeys.ErrUnknown):
+		if homekeys.WhyUnknown(err) == homekeys.Gone && (it.opening == nil || it.opening.Ended()) {
+			it.last = nil
+		}
+		return homekeys.Known{}, locusstream.UnknownHome, nil
+	case err != nil:
+		return homekeys.Known{}, "", err
+	case !now.Key.Equal(known.Key):
+		return homekeys.Known{}, locusstream.BadMAC, nil
+	}
+	return now, "", nil
 }
 
 // answers has the service answer one question of o's home. A handler holds
@@ -362,8 +473,7 @@ func (h *Homes) endOpening(it *home, why string) {
 }
 
 // ends ends o where it is it's opening still, in its turn; forgets is that
-// the home is known here no more, so that whoever has its id next begins
-// anew.
+// the home's file is gone, so that whoever has its id next begins anew.
 func (h *Homes) ends(it *home, o *Opening, why string, forgets bool) {
 	it.turn <- struct{}{}
 	defer func() { <-it.turn }()
@@ -422,6 +532,6 @@ func (h *Homes) listens(it *home, o *Opening) {
 // (homekeys.Keys.Until), and itself with o.
 func (h *Homes) knows(it *home, o *Opening, known homekeys.Known) {
 	if why := h.keys.Until(o.ctx, o.Home, known); why != "" {
-		h.ends(it, o, why, true)
+		h.ends(it, o, why, why == homekeys.Gone)
 	}
 }

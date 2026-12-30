@@ -6,7 +6,7 @@
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ScopedRead, SeatCheck, Value, WriteTx};
-use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, ThreadId, TurnId};
+use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
 use crate::messages;
@@ -74,6 +74,17 @@ impl Fences {
         fence: Generation,
     ) -> Result<bool, Refusal> {
         Ok(Self::open(rows, turn, fence)?.is_some())
+    }
+
+    /// The place among the home's records of what last asked for `turn`, while
+    /// `fence` is of whoever carries it.
+    pub fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<Option<Seq>, Refusal> {
+        Ok(Self::open(rows, turn, fence)?.map(|row| row.record))
     }
 
     /// Everything `turn` has drawn on so far, while `fence` is of whoever

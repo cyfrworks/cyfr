@@ -4,6 +4,7 @@
 //! Sessions and devices in a home: how a device is let in, what it unlocks
 //! and locks, and what ends with it.
 
+use prima::SessionId;
 use prima::device::Id;
 use prima::device::cert::Certificate;
 use prima::device::proof::{Binding, Challenge, Proof};
@@ -1136,6 +1137,81 @@ async fn a_lock_ends_the_one_session_it_was_signed_for() {
     assert!(!home.acts(&two.caller).await);
 }
 
+/// Nothing in the home's file says what waits to be unlocked. A lock that ends
+/// it has a decision of its own all the same, however many calls its device
+/// made before. Where that cannot be written what waits is not ended, by a lock
+/// or with its device.
+#[tokio::test]
+async fn what_waits_to_be_unlocked_ends_with_a_decision_or_not_at_all() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let alice = alice();
+    let device = device_of(&home.lets_device_in(&me, &alice).await);
+    let locked = json!({ "locked": {} });
+    let (ticket, lock) = home.ticket(&device, &alice).await;
+    let never = alice.device_locks(lock.challenge().binding(), "ses_1");
+    for _ in 0..=100 {
+        assert_eq!(answer(home.lock(&device, &never).await), locked);
+    }
+    home.writes_decisions(false);
+    assert!(home.lock(&device, &lock).await.is_err());
+    home.writes_decisions(true);
+    assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_ok());
+
+    let before = home.last().await;
+    let (ticket, lock) = home.ticket(&device, &alice).await;
+    assert_eq!(answer(home.lock(&device, &lock).await), locked);
+    assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_err());
+    let challenge = home.begins(&device).await;
+    let session = challenge.session().unwrap().to_string();
+    let lock = alice.device_locks(challenge.binding(), &session);
+    assert_eq!(answer(home.lock(&device, &lock).await), locked);
+    // It is gone, and nothing is taken by asking again.
+    assert_eq!(answer(home.lock(&device, &lock).await), locked);
+    let locks = testing::decisions(&home.sanctum, before).await;
+    let locks = locks.iter().filter(|it| it.named == "session.lock");
+    let said: Vec<_> = locks.map(|it| (it.admitted, it.ended, it.more)).collect();
+    assert_eq!(said, [(true, true, 0); 2]);
+
+    let (ticket, _) = home.ticket(&device, &alice).await;
+    let args = json!({ "device": alice.device_kid() });
+    let card = asked(home.asks_removal(&me, raw(args.clone())).await);
+    answer(home.signs(&me, &alice, card).await);
+    home.writes_decisions(false);
+    let refused = home.asks_removal(&me, with(card, args.clone())).await;
+    assert!(refused.is_err());
+    home.writes_decisions(true);
+    assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_ok());
+    let (ticket, _) = home.ticket(&device, &alice).await;
+    let removed = answer(home.asks_removal(&me, with(card, args.clone())).await);
+    assert_eq!(removed, json!({ "removed": args }));
+    assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_err());
+}
+
+/// A change that was signed for and done is told the same under its key with
+/// no room as with some: nothing is written to say so.
+#[tokio::test]
+async fn a_signed_call_that_is_made_again_is_answered_with_no_room() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    drop(home.lets_device_in(&me, &alice).await);
+    home.removes_device(&me, &alice).await;
+    let args = json!({ "device": alice.device_kid() });
+    let card = asked(home.asks_return(&me, raw(args.clone())).await);
+    answer(home.signs(&me, &alice, card).await);
+    let returns = |key: &str| RawCall {
+        idem: Some(key.to_owned()),
+        ..with(card, args.clone())
+    };
+    let first = answer(home.asks_return(&me, returns("k")).await);
+    home.has_room(false);
+    assert_eq!(answer(home.asks_return(&me, returns("k")).await), first);
+    // Under another key it is another call, and the home takes on no more.
+    let other = why(home.asks_return(&me, returns("other")).await);
+    assert_eq!(other.1, "storage_depleted");
+}
+
 #[tokio::test]
 async fn a_device_that_proves_its_key_again_on_its_channel_goes_on_as_it_was() {
     let home = home();
@@ -1255,20 +1331,33 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     assert!(here.clone().count() == 3 && here.clone().all(|it| it["here"] == false));
 
     // Signing out ends that session, and no other.
-    let ends = async |caller: &Caller| {
-        let args = raw(json!({}));
+    let own = |caller: &Caller| caller.session().unwrap().id();
+    let ends = async |caller: &Caller, session: SessionId| {
+        let args = raw(json!({ "session": session }));
         call!(home, caller, SessionEnd, SessionHandlers::end, args)
     };
-    assert_eq!(answer(ends(&me).await), json!({ "ended": {} }));
+    // It is named, and nobody ends one of somebody else's.
+    let none = at(Class::Conflict, "no_session", Stage::Handler);
+    assert_eq!(why(ends(&bob_here, own(&me)).await), none);
+    assert!(home.acts(&me).await);
+    assert_eq!(answer(ends(&me, own(&me)).await), json!({ "ended": {} }));
     assert!(me.session().unwrap().revoked().is_cancelled());
     assert!(home.finds(&token).await.is_err() && !home.acts(&me).await);
-    assert_eq!(why(ends(&me).await).0, Class::Unauthenticated);
+    assert_eq!(why(ends(&me, own(&me)).await).0, Class::Unauthenticated);
     assert!(home.acts(&other).await && home.acts(&unlocked.caller).await);
     let left = home.listed(&other).await;
     assert_eq!(left["sessions"].as_array().unwrap().len(), 2);
     // A device is in no session to end.
-    let none = at(Class::Conflict, "no_session", Stage::Handler);
-    assert_eq!(why(ends(&device_of(&let_in)).await), none);
+    let device = device_of(&let_in);
+    assert_eq!(why(ends(&device, own(&other)).await), none);
+    // Whoever is in one ends another of theirs, and goes on.
+    let another = home.alice().await;
+    assert_eq!(
+        answer(ends(&another, own(&other)).await),
+        json!({ "ended": {} })
+    );
+    assert!(home.acts(&another).await && !home.acts(&other).await);
+    let other = another;
     // One whose time has come is not listed.
     home.clock.advance_ms(SESSION_LIFETIME_MS);
     let left = home.listed(&other).await;
@@ -1287,7 +1376,7 @@ async fn a_listing_holds_the_last_sessions_and_the_one_that_asks() {
     home.clock.advance_ms(1);
     for _ in 0..63 {
         // However many it opens, none of them is the minute's too many.
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         drop(home.unlocks(&device, &alice).await);
     }
     let sessions = async |caller: &Caller| {
@@ -1400,7 +1489,7 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     assert!(!home.acts(&unlocked.caller).await);
     home.removes_device(&me, &alice).await;
     assert!(!home.acts(&device).await);
-    let args = raw(json!({}));
+    let args = raw(json!({ "session": me.session().unwrap().id() }));
     answer(call!(home, &me, SessionEnd, SessionHandlers::end, args));
     assert!(!home.acts(&me).await);
 }
@@ -1431,12 +1520,15 @@ async fn a_device_refused_for_want_of_room_is_let_in_by_the_same_call_once_there
     assert_eq!(why(admits().await), no_room);
     let devices = home.sanctum.devices();
     assert!(matches!(devices.settled(&waits).await, Ok(None)));
-    // It was never let through, and nothing of its key is kept.
+    // It was never let through. Nothing is written of it until there is room,
+    // and nothing of its key is kept then.
+    assert_eq!(testing::decided(&home.sanctum).await.len(), since);
+    home.has_room(true);
+    assert_eq!(testing::tallied(&home.sanctum).await, 1);
     let written = testing::decided(&home.sanctum).await.split_off(since);
     let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
     assert_eq!(written, [(None, Some(Err(Class::Unavailable)))]);
 
-    home.has_room(true);
     let admitted = json!({ "admitted": { "device": bob.device_kid() } });
     assert_eq!(answer(admits().await), admitted);
     assert!(devices.settled(&waits).await.unwrap().is_some());
@@ -1466,12 +1558,12 @@ async fn nothing_a_home_keeps_of_a_device_opens_a_session() {
     // searched for would be found.
     assert!(home.keeps(&session) && home.keeps(LAPTOP));
     let signed = |proof: &Proof| plain(&proof.to_json())["sig"].as_str().unwrap().to_owned();
-    for secret in [
-        ticket,
-        opened.token.expose_secret().clone(),
-        signed(&proof),
-        signed(&lock),
+    for (what, secret) in [
+        ("the ticket", ticket),
+        ("the session's token", opened.token.expose_secret().clone()),
+        ("what opened it", signed(&proof)),
+        ("what locked it", signed(&lock)),
     ] {
-        assert!(!home.keeps(&secret), "{secret}");
+        assert!(!home.keeps(&secret), "{what}");
     }
 }

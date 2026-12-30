@@ -317,11 +317,22 @@ impl Opus {
     /// as one that is whole or was `cut` short.
     pub(super) async fn masks(
         &self,
-        (run, attempt): (RunId, Generation),
+        of: (RunId, Generation),
         text: &str,
         cut: bool,
     ) -> Result<String, Refusal> {
-        let mut raw = vec![Raw::Data(text.as_bytes().to_vec())];
+        let masked = self.masked(of, text.as_bytes(), cut).await?;
+        String::from_utf8(masked).map_err(|_| NO_MASK)
+    }
+
+    /// The same of bytes that need be no text.
+    pub(super) async fn masked(
+        &self,
+        (run, attempt): (RunId, Generation),
+        bytes: &[u8],
+        cut: bool,
+    ) -> Result<Vec<u8>, Refusal> {
+        let mut raw = vec![Raw::Data(bytes.to_vec())];
         if cut {
             // The last goes first.
             raw.insert(0, Raw::Cut);
@@ -329,11 +340,11 @@ impl Opus {
         let place = self.place_of(run, Use::Look).await?;
         let of = Reader::Attempt { run, attempt };
         let mut masked = place.masks(of, Source::new(Text(raw))).await?;
-        let mut out = Vec::with_capacity(text.len());
+        let mut out = Vec::with_capacity(bytes.len());
         while let Some(piece) = masked.masked.next().await {
             out.extend(piece?);
         }
-        String::from_utf8(out).map_err(|_| NO_MASK)
+        Ok(out)
     }
 }
 

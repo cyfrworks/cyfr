@@ -18,9 +18,9 @@
 
 use prima::confirm::{Record, Reference};
 use prima::identity::sign_in::Purpose;
-use prima::op::{Lane as StreamLane, StreamDecl, StreamKind};
+use prima::op::{Lane as StreamLane, StreamDecl, StreamKind, TurnApproval};
 use prima::teller::CredentialKind;
-use prima::{RestoreId, ShareId, SharedThreadId, StreamName};
+use prima::{RestoreId, SessionId, ShareId, SharedThreadId, StreamName, ThreadId};
 use sanctum::Greeted;
 use sanctum::authority::{self, StandingKind};
 use sanctum::cards::Withdrawal;
@@ -33,7 +33,8 @@ use sanctum::ops::{
     ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
     SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
+    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
+    VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -122,7 +123,10 @@ struct Declared {
     scope: String,
     effect: String,
     fresh: bool,
-    recorded: bool,
+    /// Whether its being let in is written down: not of a read that is not
+    /// recorded, nor of what only takes authority away, whose decision is
+    /// made as something is taken.
+    let_in: bool,
 }
 
 impl Declared {
@@ -135,7 +139,11 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: word_of(decl.effect),
             fresh: decl.fresh.is_some(),
-            recorded: decl.recorded,
+            // Of those whose arguments or whose card decide, `args` has a
+            // device refused and a card denied, which take away.
+            let_in: decl.recorded
+                && decl.reduces_authority != Reduces::Yes
+                && !["pairing.settle", "system.settle"].contains(&decl.name.as_str()),
         }
     }
 
@@ -148,7 +156,7 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: "read".to_owned(),
             fresh: false,
-            recorded: true,
+            let_in: true,
         }
     }
 }
@@ -372,6 +380,7 @@ fn answered() -> Vec<Bound> {
         VaultAuthorize: VaultHandlers::authorize;
         VaultIntake: VaultHandlers::intake;
         VaultList: VaultHandlers::list;
+        VaultProviders: VaultHandlers::providers;
         VaultPut: VaultHandlers::put / put_repeat;
         VaultRevoke: VaultHandlers::revoke;
         VaultUpdate: VaultHandlers::update;
@@ -431,9 +440,11 @@ fn args(name: &str, of: &Things) -> Value {
     let entry = |id: EntryId, name: String| a_key(&name, "api_key", &id.to_string(), 1);
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
-        "athanor.get" | "channel.list" | "pairing.waiting" | "session.end" | "session.list"
-        | "session.unlock" | "settings.get" | "share.list" | "shared_thread.list"
-        | "system.answers" | "vault.intake" | "vault.list" => json!({}),
+        // Nobody's: whoever ends one says which it is (`asker`).
+        "session.end" => json!({ "session": SessionId::mint(1, [9; 10]) }),
+        "athanor.get" | "channel.list" | "pairing.waiting" | "session.list" | "session.unlock"
+        | "settings.get" | "share.list" | "shared_thread.list" | "system.answers"
+        | "vault.intake" | "vault.list" | "vault.providers" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
@@ -475,6 +486,7 @@ fn args(name: &str, of: &Things) -> Value {
                 members.remove(left_out);
             }
             members.insert("provider".to_owned(), json!("example"));
+            members.insert("returns".to_owned(), json!("browser"));
             asked
         }
         "vault.put" => entry(EntryId::mint(5, numbered(number)), format!("New {number}")),
@@ -487,57 +499,94 @@ fn args(name: &str, of: &Things) -> Value {
     }
 }
 
-/// An operation or a stream of another crate's, declared as its catalog file
-/// says: what a ceiling names and a plane offers that Sanctum owns none of.
+/// An operation of another crate's, declared as its catalog file says: what a
+/// ceiling names and a plane offers that Sanctum owns none of. Each says what
+/// it is that `declared` is not.
 macro_rules! elsewhere {
-    ($($op:ident = $name:literal, $effect:ident, $scope:ident, $class:ident,
-        [$($plane:ident),+], $resource:expr;)+) => {$(
+    ($($op:ident = $name:literal, $args:ident, $effect:ident, $scope:ident, $class:ident,
+        [$($plane:ident),+] $(, $member:ident: $is:expr)*;)+) => {$(
         struct $op;
 
         impl Operation for $op {
             const NAME: OpName = OpName::declared($name);
             const DECL: &'static OpDecl = &{
                 let planes = &[$(Plane::$plane),+];
-                let mut decl = declared(Self::NAME, Effect::$effect, planes, $resource);
+                let mut decl = declared(Self::NAME, Effect::$effect, planes, None);
                 decl.scope = ScopeClass::$scope;
                 decl.caller = CallerClass::$class;
+                $(decl.$member = $is;)*
                 decl
             };
-            type Args = Somewhere;
+            type Args = $args;
             type Answer = ();
 
-            fn thread(args: &Somewhere) -> Option<ThreadRef> {
-                args.thread
+            fn thread(args: &$args) -> Option<ThreadRef> {
+                args.reaches()
             }
         }
     )+};
 }
 elsewhere! {
-    Send = "message.send", Write, Thread, Any, [External], None;
-    Stop = "thread.stop", Write, Athanor, Any, [External], None;
-    Run = "run.start", Execute, Athanor, Person, [External, Turn], ENTRY;
-    Act = "canvas.act", Write, Thread, Person, [External], None;
+    Send = "message.send", Says, Write, Thread, Any, [External];
+    Stop = "thread.stop", OfOwn, Write, Athanor, Any, [External],
+        replay: Replay::Safe, reduces_authority: Reduces::Yes, resource: of("thread");
+    Run = "run.start", Runs, Execute, Athanor, Person, [External, Turn],
+        turn_approval: Some(TurnApproval::None), resource: of("entry");
+    Act = "canvas.act", Acts, Write, Thread, Person, [External], resource: of("node");
 }
 
-const ENTRY: Option<Resource> = Some(Resource {
-    arg: "entry",
-    kind: "entry",
-});
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Somewhere {
-    #[serde(default)]
-    thread: Option<ThreadRef>,
-    #[serde(default)]
-    #[allow(dead_code, reason = "the Gate reads it from the call as it came")]
-    entry: Option<String>,
+/// What a call names by the argument `kind`, as each of these does.
+const fn of(kind: &'static str) -> Option<Resource> {
+    Some(Resource { arg: kind, kind })
 }
 
-impl Bounded for Somewhere {
-    fn check(&self) -> Result<(), OutOfBounds> {
-        Ok(())
-    }
+/// The arguments of each, as far as a call is let in by them: which there are
+/// and which it cannot leave out. A walk calls with what the catalog's own
+/// examples say (`example`).
+macro_rules! arguments {
+    ($($args:ident { $($member:ident: $is:ty),+ } reaches $reaches:expr;)+) => {$(
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code, reason = "the Gate reads them from the call as it came")]
+        struct $args {
+            $($member: $is,)+
+        }
+
+        impl $args {
+            fn reaches(&self) -> Option<ThreadRef> {
+                let reaches: fn(&Self) -> Option<ThreadRef> = $reaches;
+                reaches(self)
+            }
+        }
+
+        impl Bounded for $args {
+            fn check(&self) -> Result<(), OutOfBounds> {
+                Ok(())
+            }
+        }
+    )+};
+}
+arguments! {
+    Says { body: String, thread: Option<ThreadRef> } reaches |it| it.thread;
+    OfOwn { thread: ThreadId } reaches |it| Some(ThreadRef::Own(it.thread));
+    Runs { entry: String, function: String, input: Value } reaches |_| None;
+    Acts { thread: ThreadRef, node: String, seen: String, did: Value } reaches |it| Some(it.thread);
+    Somewhere { thread: Option<ThreadRef> } reaches |it| it.thread;
+}
+
+/// The arguments of a call of `name` that the catalog has for well formed. An
+/// operation of a test's own takes none.
+fn example(name: &str) -> Value {
+    let (family, _) = name.split_once('.').unwrap();
+    let file = format!("../../contracts/generated/conformance/{family}.json");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+    let Ok(file) = std::fs::read_to_string(file) else {
+        return json!({});
+    };
+    let file: Value = serde_json::from_str(&file).unwrap();
+    let mut calls = file["operations"][name]["calls"].as_array().unwrap().iter();
+    let well = calls.find(|call| call["why"] == "well formed").unwrap();
+    well["args"].clone()
 }
 
 /// What is said in a thread, as its owner streams it.
@@ -560,7 +609,7 @@ impl Stream for Told {
     type Item = ();
 
     fn thread(subject: &Somewhere) -> Option<ThreadRef> {
-        subject.thread
+        subject.reaches()
     }
 }
 
@@ -629,6 +678,22 @@ fn filed(file: &'static str, name: &str) -> BTreeMap<&'static str, &'static str>
     members.filter(|(name, _)| !name.starts_with(' ')).collect()
 }
 
+/// A stop is of a thread of its person's own, and of one they name.
+#[tokio::test]
+async fn a_stop_without_a_thread_of_its_own_is_no_call() {
+    let home = a_home();
+    let me = home.alice().await;
+    let stop = async |args: Value| {
+        let stopped = home.sanctum.gate().admit::<Stop>(&me, raw(args)).await;
+        stopped.err().map(|why| (why.class(), why.stage()))
+    };
+    let malformed = Some((Class::InvalidArgument, Stage::Shaped));
+    assert_eq!(stop(example("thread.stop")).await, None);
+    assert_eq!(stop(json!({})).await, malformed);
+    let shared = SharedThreadId::mint(1, numbered(9_000));
+    assert_eq!(stop(json!({ "thread": shared })).await, malformed);
+}
+
 /// What stands here for another crate's is what its catalog file declares.
 #[test]
 fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
@@ -637,25 +702,40 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
     let run = include_str!("../../../../contracts/catalog/run.yaml");
     let canvas = include_str!("../../../../contracts/catalog/canvas.yaml");
     let operation = |file, decl: &OpDecl| {
-        let filed = filed(file, decl.name.as_str());
-        let decl = Declared::operation(decl);
-        let planes = format!("[{}]", decl.planes.join(", "));
-        for (member, said) in [
-            ("effect", &decl.effect),
-            ("planes", &planes),
-            ("caller", &decl.class),
-            ("scope", &decl.scope),
-            ("replay", &"keyed".to_owned()),
-        ] {
-            // A stop may be asked for again as often as anyone likes.
-            let stop = decl.name == "thread.stop" && member == "replay";
-            let said = if stop { "safe" } else { said };
-            assert_eq!(filed.get(member), Some(&said), "{} {member}", decl.name);
-        }
-        let of = filed.get("resource") == Some(&"{ arg: entry, kind: entry }");
-        assert_eq!(of, decl.name == "run.start");
-        assert_eq!(filed.get("fresh"), None, "{}", decl.name);
-        assert_eq!(filed.get("recorded"), Some(&"true"), "{}", decl.name);
+        let mut filed = filed(file, decl.name.as_str());
+        filed.remove("summary");
+        // It is of the answers, and what stands here has none of theirs.
+        filed.remove("comes_to");
+        let of = |it: Resource| format!("{{ arg: {}, kind: {} }}", it.arg, it.kind);
+        let planes: Vec<_> = decl.planes.iter().map(word_of).collect();
+        let said = [
+            ("effect", Some(word_of(decl.effect))),
+            ("planes", Some(format!("[{}]", planes.join(", ")))),
+            ("turn_approval", decl.turn_approval.map(word_of)),
+            ("caller", Some(word_of(decl.caller))),
+            ("scope", Some(word_of(decl.scope))),
+            ("kernel_only", Some(decl.kernel_only.to_string())),
+            (
+                "door",
+                (decl.door != Door::Sync).then(|| word_of(decl.door)),
+            ),
+            ("fresh", decl.fresh.map(word_of)),
+            ("replay", Some(word_of(decl.replay))),
+            (
+                "reduces_authority",
+                Some(match decl.reduces_authority {
+                    Reduces::Yes => "true".to_owned(),
+                    Reduces::No => "false".to_owned(),
+                    by => word_of(by),
+                }),
+            ),
+            ("recorded", Some(decl.recorded.to_string())),
+            ("resource", decl.resource.map(of)),
+        ];
+        let said = said.into_iter().filter_map(|(name, is)| Some((name, is?)));
+        let filed = filed.into_iter().map(|(name, is)| (name, is.to_owned()));
+        let (said, filed) = (BTreeMap::from_iter(said), BTreeMap::from_iter(filed));
+        assert_eq!(said, filed, "{}", decl.name);
     };
     operation(message, Send::DECL);
     operation(thread, Stop::DECL);
@@ -702,7 +782,7 @@ impl Home {
         let bound = all.iter().find(|it| it.name.as_str() == name);
         let bound = bound.unwrap_or_else(|| panic!("{name} has no line in `answered`"));
         // No walk here is about how often: each call is the minute's first.
-        testing::unhurried(&self.sanctum).await;
+        testing::unhurried(&self.sanctum);
         (bound.call)(self.sanctum.clone(), caller.clone(), raw, between).await
     }
 
@@ -818,7 +898,7 @@ impl Home {
         };
         let person = person_of(caller);
         let device = if person == person_of(me) {
-            testing::unhurried(&self.sanctum).await;
+            testing::unhurried(&self.sanctum);
             let device = self.adds_device(alice(), "alice-recovery");
             match stands {
                 "admitted" => drop(self.lets_device_in(caller, &device).await),
@@ -850,9 +930,13 @@ impl Home {
     async fn asker(&self, me: &Caller, name: &str, things: &Things) -> (Caller, Value) {
         let args = args(name, things);
         match name {
-            "session.end" => (self.signs_in(&alice()).await.unwrap().0, args),
+            "session.end" => {
+                let hers = self.signs_in(&alice()).await.unwrap().0;
+                let args = json!({ "session": hers.session().unwrap().id() });
+                (hers, args)
+            }
             "session.lock" | "session.unlock" => {
-                testing::unhurried(&self.sanctum).await;
+                testing::unhurried(&self.sanctum);
                 let hers = self.adds_device(alice(), "alice-recovery");
                 let device = device_of(&self.lets_device_in(me, &hers).await);
                 if name == "session.unlock" {
@@ -1270,14 +1354,11 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 }
                 let person = who.caller.person().filter(|it| own.contains_key(it));
                 let things = &own[&person.unwrap_or(of_the_member)];
-                let asked_of = match (&asks, &*decl.name) {
-                    (_, "run.start") => json!({ "entry": REAGENT }),
-                    (Asks::Call(_), name)
-                        if !beside().iter().any(|it| it.name.as_str() == name) =>
-                    {
-                        args(name, things)
-                    }
-                    _ => json!({}),
+                let is_beside = |name: &str| beside().iter().any(|it| it.name.as_str() == name);
+                let asked_of = match &asks {
+                    Asks::Call(_) if is_beside(&decl.name) => example(&decl.name),
+                    Asks::Call(_) => args(&decl.name, things),
+                    Asks::Open(_) => json!({}),
                 };
                 let on = match of {
                     Of::None => None,
@@ -1293,6 +1374,8 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 let text = serde_json::value::to_raw_value(&asked_of).unwrap();
                 let (bytes, read) = (text.get().len(), prima::json::read(text.get().as_bytes()));
                 let caller = who.caller.clone();
+                // No cell is about how often: each call is the hour's first.
+                testing::unhurried(sanctum);
                 let outcome = match &asks {
                     Asks::Call(bound) => (bound.admit)(sanctum.clone(), caller, raw(asked_of)),
                     Asks::Open(open) => open(sanctum.clone(), caller, RawSubject(text.into())),
@@ -1320,7 +1403,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 }
                 // Nobody's call is written down nowhere.
                 let somebody = who.caller.person();
-                if let Some(person) = somebody.filter(|_| refusal.is_some() || decl.recorded) {
+                if let Some(person) = somebody.filter(|_| refusal.is_some() || decl.let_in) {
                     let early = [Stage::Known, Stage::Shaped];
                     let met = refusal
                         .as_ref()
@@ -1338,7 +1421,9 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                         // A call that was let in is its owner's to end, and
                         // nobody answered it here.
                         ended: refusal.is_some() || decl.stream,
+                        came_to: None,
                         refusal,
+                        more: 0,
                     });
                 }
             }
@@ -1643,9 +1728,10 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
         let came = home.asks(&caller, name, under(name, card, &args)).await;
         assert_eq!(why_not(&came), (!takes).then(|| full.clone()), "{name}");
         // Whatever takes some away is counted once, with the record of it, in
-        // the commit that does, and nothing else is.
+        // the commit that does, and nothing else is: whoever is demoted here
+        // administers nothing.
         let now = home.counts().await;
-        let reduces = takes && decl.effect != Effect::Read;
+        let reduces = takes && decl.effect != Effect::Read && name != "door.demote";
         assert_eq!(now, counted.map(|it| it + u64::from(reduces)), "{name}");
         counted = now;
         *done.entry(takes).or_insert(0) += 1;
@@ -1848,14 +1934,16 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
                 let done = home.asks(&me, name, with(card, args)).await;
                 assert!(done.is_ok(), "{name}: {done:?}");
             }
-            if decl.recorded {
-                // It was let in, and is written down as what it ended in.
-                let written = decisions(sanctum, since).await;
-                let it = written.iter().find(|it| it.idem.is_some()).unwrap();
-                let refusal = it.refusal.as_ref().map(|why| why.class);
-                let is = (it.admitted, it.ended, refusal);
-                assert_eq!(is, (true, true, Some(should.0)), "{name}, {way:?}");
-            }
+            // It was let in, and is written down as what it ended in, whether
+            // or not a row said before that it was let in.
+            let written = decisions(sanctum, since).await;
+            let of_this = |it: &&Decision| it.named == name && it.refusal.is_some();
+            let it = written.iter().find(of_this);
+            let it = it.unwrap_or_else(|| panic!("{name}, {way:?}: {written:?}"));
+            let refusal = it.refusal.as_ref().map(|why| why.class);
+            let is = (it.admitted, it.ended, refusal);
+            let let_in = Declared::operation(decl).let_in;
+            assert_eq!(is, (let_in, true, Some(should.0)), "{name}, {way:?}");
             *cells.entry(way).or_insert(0) += 1;
         }
     }
@@ -1864,7 +1952,7 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
         .ends_by(&me, Way::Unseated, Send::NAME.as_str(), 1_000)
         .await;
     let gate = sanctum.gate();
-    let named = json!({ "thread": things.thread });
+    let named = naming(&example(Send::NAME.as_str()), Some(things.thread));
     let call = gate.admit::<Send>(&caller, raw(named)).await.unwrap();
     let call = Arc::new(call);
     let seats = async || {
@@ -1965,7 +2053,7 @@ impl Bobs {
     /// session they are in where they are in one.
     async fn asks_by(&self, caller: &Caller) -> Vec<LetOn> {
         let home = &self.home;
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         let signed = |(args, card): &(Value, CardId)| with(*card, args.clone());
         let (removed, admitted) = (signed(&self.removed), signed(&self.admitted));
         let [admit, refuse] = self.waiting.clone().map(raw);
@@ -1987,13 +2075,13 @@ impl Bobs {
             let_on!(home, caller, PairingSettle, PairingHandlers::settle, admit),
             let_on!(home, caller, PairingSettle, PairingHandlers::settle, refuse),
         ];
-        if caller.session().is_some() {
+        if let Some(session) = caller.session() {
             all.push(let_on!(
                 home,
                 caller,
                 SessionEnd,
                 SessionHandlers::end,
-                raw(json!({}))
+                raw(json!({ "session": session.id() }))
             ));
         }
         all
@@ -2003,7 +2091,7 @@ impl Bobs {
     /// an unlock, begins another and locks the session this answers too.
     async fn unlocks_by(&self, (account, device): &(Account, Caller)) -> (Vec<LetOn>, Caller) {
         let home = &self.home;
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         let unlocked = home.unlocks(device, account).await;
         let challenge = home.begins(device).await;
         let proves = raw(proof_args(&account.device_proves(&challenge)));
@@ -2834,10 +2922,10 @@ async fn a_session_that_is_over_is_told_so_before_anything_else() {
 
 /// sanctum.md §5: nobody is told why something of another's is not theirs. A
 /// credential that is stored under the id of somebody else's is refused as
-/// anything of theirs is.
+/// anything of theirs is, before anyone is asked to sign for it.
 #[tokio::test]
 async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
-    let (home, signer) = (a_home(), Signer(alice()));
+    let home = a_home();
     let me = home.alice().await;
     let (owner, _) = lodger(&home.sanctum, 1_000, false).await;
     let owner = home.session_of(owner).await;
@@ -2846,11 +2934,10 @@ async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
     let mut came = Vec::new();
     for entry in [theirs.entry, EntryId::mint(9, numbered(9))] {
         let args = a_key("Mine", "api_key", &entry.to_string(), 2);
-        let card = home.signed_for(&signer, &me, "vault.put", &args).await;
-        let call = with(card.unwrap(), args);
-        came.push(why_not(&home.asks(&me, "vault.put", call).await));
+        came.push(why_not(&home.asks(&me, "vault.put", raw(args)).await));
     }
-    assert_eq!(came[0], came[1]);
+    let not_next = at(Class::Stale, "revision_not_next", Stage::Fresh);
+    assert_eq!(came, [Some(not_next.clone()), Some(not_next)]);
 }
 
 /// `replay: keyed`: whoever makes a call again under its key is answered

@@ -396,7 +396,7 @@ func TestTakerRetriesALockADeadHolderStillHolds(t *testing.T) {
 	}
 
 	writeFile(t, recordPath, stale)
-	first, busy, err := lockedApart(lockPath)
+	first, busy, err := LockFile(lockPath)
 	if err != nil || busy {
 		t.Fatalf("holding the lock from another handle answered busy=%v, %v", busy, err)
 	}
@@ -415,7 +415,7 @@ func TestTakerRetriesALockADeadHolderStillHolds(t *testing.T) {
 	unlock()
 
 	writeFile(t, recordPath, stale)
-	second, busy, err := lockedApart(lockPath)
+	second, busy, err := LockFile(lockPath)
 	if err != nil || busy {
 		t.Fatalf("holding the lock again answered busy=%v, %v", busy, err)
 	}
@@ -426,21 +426,4 @@ func TestTakerRetriesALockADeadHolderStillHolds(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Holder != "a process that wrote no holder record" || time.Since(started) < recordWait {
 		t.Fatalf("the next taker answered %v after %v with the lock still held", err, time.Since(started))
 	}
-}
-
-// lockedApart takes the lock at path on a handle of its own, as the holder
-// of another process has it, and answers what lets it go.
-func lockedApart(path string) (release func(), busy bool, err error) {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return nil, false, err
-	}
-	if busy, err = lockExclusive(f); err != nil || busy {
-		f.Close()
-		return nil, busy, err
-	}
-	return func() {
-		unlockExclusive(f)
-		f.Close()
-	}, false, nil
 }

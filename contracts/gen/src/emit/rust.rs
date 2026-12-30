@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Family, Field, Object, Operation, Stream, Type, halves, pascal};
+use crate::model::{ComesTo, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::refuse::thread_type;
 
 /// Words Rust keeps for itself that a catalog may use as a name. The four it
@@ -371,13 +371,18 @@ impl Writer<'_> {
                 "::prima::op::check_document({field:?}, {by_ref}, {max_bytes})?;"
             )),
             Type::Object(_) | Type::OneOf(_) => {
-                Some(format!("::prima::op::Bounded::check({by_ref})?;"))
+                Some(format!("::prima::op::check_within({field:?}, {by_ref})?;"))
             }
             Type::List { items, min, max } => {
                 let own = format!("::prima::op::check_len({field:?}, {at}.len(), {min}, {max})?;");
                 Some(match self.check(field, Place::Reference("item"), items) {
                     None => own,
-                    Some(each) => format!("{own}\nfor item in {by_ref} {{ {each} }}"),
+                    Some(each) => format!(
+                        "{own}\n::prima::op::check_each({field:?}, {by_ref}, |item| {{\n\
+                             {each}\n\
+                             Ok(())\n\
+                         }})?;"
+                    ),
                 })
             }
             Type::Ref(_) => unreachable!("a resolved type is no reference"),
@@ -450,6 +455,7 @@ impl Writer<'_> {
                  }};\n\
                  type Args = {name}Args;\n\
                  type Answer = {name}Answer;\n\
+                 {comes_to}\n\
                  {thread}\n\
              }}",
             name_text = op.name,
@@ -469,6 +475,7 @@ impl Writer<'_> {
                 Some(sentence) => format!("Some({sentence:?})"),
             },
             thread = self.thread("args", "Args", &op.args),
+            comes_to = comes_to(&name, op),
         ));
         if op.is_keyed() {
             self.items
@@ -641,6 +648,62 @@ fn planes(planes: &[String]) -> String {
     format!("&[{}]", named.join(", "))
 }
 
+/// What says what came of a call of `op`, for one that is recorded: of each
+/// answer, and of a transaction that changed something before there is one. The
+/// second is said only where every answer that says so says the same.
+fn comes_to(name: &str, op: &Operation) -> String {
+    let word = |word: &str| format!("::prima::op::CameTo::{}", pascal(word));
+    let Some((_, first)) = op.comes_to.first() else {
+        return String::new();
+    };
+    let mut changed = op
+        .comes_to
+        .iter()
+        .filter_map(|(_, comes_to)| match comes_to {
+            ComesTo::Word(it) if ["asked", "nothing"].contains(&&**it) => None,
+            ComesTo::Word(it) => Some(Some(it)),
+            ComesTo::DoneUnless(_) => Some(None),
+        });
+    let one = changed.next().flatten();
+    let if_changed = one.filter(|one| changed.all(|other| other == Some(one)));
+    let if_changed = if_changed.map(|it| {
+        format!(
+            "const IF_CHANGED: Option<::prima::op::CameTo> = Some({});\n",
+            word(it)
+        )
+    });
+    let (takes, body) = match first {
+        ComesTo::Word(one) if op.comes_to.iter().all(|(_, it)| it == first) => {
+            ("_answer", word(one))
+        }
+        ComesTo::Word(_) | ComesTo::DoneUnless(_) => {
+            let arms = op.comes_to.iter().map(|(answer, comes_to)| {
+                let kind = op.answers.iter().find(|(name, _)| name == answer);
+                let has_fields = kind.is_some_and(
+                    |(_, kind)| matches!(kind, Type::Object(object) if object.rust.is_none()),
+                );
+                let at = format!("{name}Answer::{}", pascal(answer));
+                match comes_to {
+                    ComesTo::Word(it) if has_fields => format!("{at} {{ .. }} => {},", word(it)),
+                    ComesTo::Word(it) => format!("{at}(..) => {},", word(it)),
+                    ComesTo::DoneUnless(failed) => format!(
+                        "{at} {{ {failed}, .. }} if *{failed} => {},\n{at} {{ .. }} => {},",
+                        word("failed"),
+                        word("done"),
+                        failed = ident(failed),
+                    ),
+                }
+            });
+            let arms: Vec<_> = arms.collect();
+            ("answer", format!("match answer {{ {} }}", arms.join("\n")))
+        }
+    };
+    format!(
+        "{}fn comes_to({takes}: &Self::Answer) -> Option<::prima::op::CameTo> {{ Some({body}) }}",
+        if_changed.unwrap_or_default()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -674,7 +737,7 @@ mod tests {
         for check in [
             r#"check_written("entry",&self.entry,5,50)?;"#,
             r#"ifletSome(value)=&self.last{::prima::op::check_written("last",value,5,50)?;}"#,
-            r#"foritemin&self.each{::prima::op::check_written("each",item,5,50)?;}"#,
+            r#"check_each("each",&self.each,|item|{::prima::op::check_written("each",item,5,50)?;Ok(())}"#,
         ] {
             assert!(whole.contains(check), "{check}\n{whole}");
         }
