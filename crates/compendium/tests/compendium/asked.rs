@@ -1284,6 +1284,81 @@ async fn a_card_says_where_a_version_that_is_named_would_send() {
     assert_eq!(goes_to("2.0.0").await.unwrap(), [b]);
 }
 
+/// What a version that cannot run takes for an address is on no card, so one
+/// that comes later and can is not run until it was on one.
+#[tokio::test]
+async fn a_place_that_was_on_no_card_is_not_sent_to_by_a_later_version() {
+    let home = Turned::new().await;
+    let (a, b) = ("https://gw.example/a", "https://gw.example/b");
+    let says = |hosts: &[&str]| {
+        let mut says = sending(hosts, "base", a);
+        says["defaults"]["at"] = json!(a);
+        says
+    };
+    home.ships_sending("1.0.0", &says(&["{base}"])).await;
+    home.ships_sending("1.1.0", &says(&["{base}"])).await;
+    home.ships_sending("2.0.0", &says(&["{at}"])).await;
+    let moved = "https://gw.example/moved";
+    let first = json!({ "base": moved });
+    home.does("entry.activate", sends("1.0.0", Some(first)))
+        .await;
+    let card = home.asked("entry.activate", &sends("1.1.0", None)).await;
+    home.says(card, "allow_always").await.unwrap();
+    home.goes("entry.activate", &sends("1.1.0", None)).await;
+
+    // 2.0.0 sends to no address its person moved, and is not run. So nobody
+    // is asked, whatever is made of what it alone sends to.
+    let change = sends("1.0.0", Some(json!({ "base": moved, "at": b })));
+    home.goes("entry.activate", &change).await;
+    let runs = async |version: &str| {
+        let named = entry(&format!("r:local.sends:{version}"));
+        let read = home.home.read(athanor_of(me()), move |compendium, rows| {
+            Ok(compendium.entries().runnable(rows, &named)?.addresses)
+        });
+        read.await.map_err(|why| why.reason.as_str().to_owned())
+    };
+    assert_eq!(runs("2.0.0").await.unwrap_err(), "changes_do_not_fit");
+    home.ships_sending("3.0.0", &says(&["{base}", "{at}"]))
+        .await;
+    assert_eq!(runs("3.0.0").await.unwrap_err(), "changes_do_not_fit");
+    assert_eq!(runs("1.0.0").await.unwrap(), [moved]);
+
+    let card = home.asked("entry.activate", &change).await;
+    let (_, _, facts) = home.shown(card).await;
+    let others = facts.iter().filter(|(it, _)| it.starts_with("Another"));
+    assert!(others.into_iter().any(|(_, places)| places.contains(b)));
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("entry.activate", &change).await;
+    assert_eq!(runs("3.0.0").await.unwrap(), [b, moved]);
+}
+
+/// The version that is chosen is no other one, and each of its places is on the
+/// card once: as many as there is room for so.
+#[tokio::test]
+async fn a_card_of_an_entry_with_one_version_speaks_of_no_other() {
+    let home = Turned::new().await;
+    let at = |n: usize, path: &str| format!("https://gw{n}.example/{path}");
+    let names: Vec<_> = (0..11).map(|n| format!("{{at{n}}}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let mut says = sending(&names, "at0", &at(0, "v1"));
+    let mut all = json!({});
+    for n in 0..11 {
+        says["defaults"][format!("at{n}")] = json!(at(n, "v1"));
+        all[format!("at{n}")] = json!(at(n, &"p".repeat(300)));
+    }
+    home.ships_sending("1.0.0", &says).await;
+    for changes in [json!({ "at0": at(0, "v2") }), all] {
+        let change = sends("1.0.0", Some(changes.clone()));
+        let card = home.asked("entry.activate", &change).await;
+        let (_, _, facts) = home.shown(card).await;
+        assert!(facts.iter().all(|(label, _)| !label.starts_with("Another")));
+        let places = facts.iter().filter(|(it, _)| it == "Sends requests to?");
+        let changed = changes.as_object().unwrap().len();
+        assert_eq!(places.count(), changed);
+        home.says(card, "deny").await.unwrap();
+    }
+}
+
 /// Every place is on the card, each of them whole, and a card that has no room
 /// for one is not put.
 #[tokio::test]

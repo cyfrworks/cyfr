@@ -323,7 +323,8 @@ impl Entries {
                 }
                 None => Sends::default(),
             };
-            let others = Others::of(&versions, last.changes.as_ref(), next.changes.as_ref())?;
+            let (stood, now) = (last.changes.as_ref(), next.changes.as_ref());
+            let others = Others::of(&held.manifest, &versions, stood, now)?;
             let elsewhere = sends.beyond(&was).beside(others);
             let mut asks = activating(&held, before.as_ref(), &next, said, &elsewhere)?;
             if !unused.is_empty() {
@@ -339,7 +340,6 @@ impl Entries {
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
-            let (stood, now) = (last.changes.as_ref(), next.changes.as_ref());
             rows::change(&rows, entry, stood, now, RowQuota::Within(&allowance))?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
             Ok(chosen(next.active.revision))
