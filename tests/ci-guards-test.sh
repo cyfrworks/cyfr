@@ -9,8 +9,8 @@
 # scripts/ci/main-run.py and scripts/ci/reds.py (each against a stand-in gh),
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
-# scripts/release.sh's use of the seed guard and its proof that HEAD is
-# green and scripts/ci/release-commit.sh, which a release's own run asks
+# scripts/release.sh's proof that every check of HEAD is green and
+# scripts/ci/release-commit.sh, which it and a release's own run ask
 # (each against a stand-in gh, through jq), for what several machines share,
 # each part of which one of them runs: the cases of a person's machine, the
 # workspace's crates and the runner's checks (it reads the workflows through
@@ -1768,45 +1768,16 @@ else
   fail "$label (the command line did not build)"
 fi
 
-# --- scripts/release.sh runs the seed guard against the last tag ---
-
-# A seed repository whose base is tagged as a release, holding release.sh
-# and the seed guard as the repository does, so release.sh runs the guard
-# at its own path.
-release_repo() {
-  seed_repo
-  mkdir -p scripts/ci
-  cp "$root/scripts/release.sh" scripts/release.sh
-  cp "$seed_guard" scripts/ci/seed-guard.sh
-  commit "release scripts"
-  git tag 0.1.0
-  printf 'A release note.\n' > "$scratch/notes.md"
-}
-
-label="release.sh refuses a file replaced by a symlink in a version the last tag shipped"
-release_repo
-rm "$v1/a.txt"
-ln -s b.txt "$v1/a.txt"
-commit typechange
-run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
-if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && grep -qF "shipped by 0.1.0" "$scratch/out" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null; then pass "$label"; else fail "$label"; fi
-
-label="release.sh refuses a modified file in a version the last tag shipped"
-release_repo
-printf 'changed\n' > "$v1/a.txt"
-commit modify
-run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
-if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null; then pass "$label"; else fail "$label"; fi
-
 # --- scripts/release.sh's proof that HEAD is green on GitHub ---
+
+release_commit="$root/scripts/ci/release-commit.sh"
 
 # A stand-in gh answers HEAD's check runs and workflow runs from
 # $GH_PROOF/check-runs (id, suite, completed, status, conclusion, name) and
 # $GH_PROOF/runs (created, id, suite, status, conclusion, event, file), one
 # line per run, through the script's own -q expression, as gh applies it to
-# each page. A stand-in cargo stops the script at the first step after the
-# proof, so a passing proof makes nothing. The seed repository's main is
-# pushed to an origin of its own, so HEAD is main's head there.
+# each page, and full.yml's own run of it as green. A stand-in cargo stops the
+# script at the first step after the proof, so a passing proof makes nothing.
 mkdir -p "$scratch/proof-bin"
 cat > "$scratch/proof-bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -1821,6 +1792,8 @@ done
 head=$(git rev-parse HEAD)
 null='if . == "-" then null else . end'
 case "$url" in
+  "repos/{owner}/{repo}/actions/workflows/full.yml/runs?head_sha=$head&per_page=100")
+    echo '{"workflow_runs": [{"run_number": 1, "event": "push", "status": "completed", "conclusion": "success", "html_url": "-"}]}' ;;
   "repos/{owner}/{repo}/commits/$head/check-runs?per_page=100")
     jq -Rn "{check_runs: [inputs | split(\" \") | {id: (.[0] | tonumber), check_suite: {id: (.[1] | tonumber)},
       completed_at: (.[2] | $null), status: .[3], conclusion: (.[4] | $null), name: (.[5:] | join(\" \"))}]}" "$GH_PROOF/check-runs" ;;
@@ -1836,7 +1809,14 @@ chmod +x "$scratch/proof-bin/gh" "$scratch/proof-bin/cargo"
 # Every case's HEAD holds a green run of full.yml (suite 1); $1 and $2 are the
 # case's further check runs and workflow runs.
 proof_case() {
-  release_repo
+  seed_repo
+  mkdir -p scripts/ci scripts/release
+  cp "$root/scripts/release.sh" scripts/
+  cp "$root/scripts/release/version.sh" scripts/release/
+  cp "$release_commit" "$seed_guard" scripts/ci/
+  printf '[workspace.package]\nversion = "0.1.1"\n' > Cargo.toml
+  commit "release scripts"
+  printf 'A release note.\n' > "$scratch/notes.md"
   git init -q --bare "$repo.origin"
   git remote add origin "$repo.origin"
   git push -q origin main
@@ -1914,7 +1894,6 @@ check not_proved "completed failure Fuzz"
 
 # --- scripts/ci/release-commit.sh ---
 
-release_commit="$root/scripts/ci/release-commit.sh"
 # A stand-in gh answers the runs of full.yml at one commit from $GH_RUNS
 # (number, status, conclusion, event), through the script's own -q
 # expression, and fails where there is no such file.

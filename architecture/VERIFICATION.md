@@ -253,7 +253,7 @@ Every merge to `main` runs `full.yml`, whatever changed: every suite of `suites.
 
 ### 6.5 Merging
 
-A PR merges once its required CI lanes are green and code review passes on that exact commit. Changes touching identity, tenancy, authority, credentials, or isolation require two review rounds; all others require one. Reviews run concurrently with CI.
+A PR merges once its required CI lanes are green and code review passes on that exact commit, even if `main` has moved since: the branch need not be brought up to date first. What two changes break together, `full.yml` finds after the merge (§6.4). Changes touching identity, tenancy, authority, credentials, or isolation require two review rounds; all others require one. Reviews run concurrently with CI.
 
 ## 7. On this machine
 
@@ -274,7 +274,7 @@ Because this host is shared, never run the full suite locally:
 
 Every CYFR release requires all six gates:
 
-1. Full post-merge run is green on the exact release commit. `release.yml` asks this first (`scripts/ci/release-commit.sh`) and makes nothing of a commit that is not on `main`, that `full.yml` has not passed, or that changes a seed version the release before it shipped.
+1. Full post-merge run is green on the exact release commit. `release.yml` asks this first (`scripts/ci/release-commit.sh`), as `scripts/release.sh` does before it tags, and makes nothing of a commit that is not on `main`, that `full.yml` has not passed, or that changes a seed version the release before it shipped.
 2. Every real-stack proof passes against the exact candidate images (seeded by `cyfr-fixture`, served by the release images). `release.yml` builds each image once for each architecture and pushes it by digest alone, runs the suites of `suites.yml` on those digests, and publishes those same digests. The version and `:latest` name them last, once `release.json` is signed and published. Started by hand it makes a candidate the same way and publishes nothing.
 3. The native platform gate (§8.1) holds for every platform the release ships the native client on.
 4. A stranger walk sized to user-visible changes completes with all discovered defects fixed (`.claude/skills/stranger-walk/SKILL.md`).
