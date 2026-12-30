@@ -613,7 +613,7 @@ test("the application is told once that what its person signed for is done, and 
     back.home.say({ t: "ret", id: back.calls()[0]?.id, ok: {} });
     await settle();
     // The call is held: the application has read its page by now, and nothing is said yet.
-    assert.deepEqual([told("signed"), back.form.open, back.status.textContent], [0, false, "Doing what you signed for…"]);
+    assert.deepEqual([told("signed"), back.form.open, back.status.textContent], [0, false, "Working…"]);
     back.home.say({ t: "ret", id: back.calls()[1]?.id, ...outcome });
     for (let turn = 0; turn < 6; turn++) await settle();
     const what = JSON.stringify([from, outcome]);
@@ -635,7 +635,7 @@ test("while what was signed for is at work the kernel says so, over the page onc
     back.clock.advance(299);
     assert.equal(back.form.open, false, "what is done at once is said once");
     back.clock.advance(1);
-    assert.deepEqual([back.said(), back.form.getAttribute("aria-busy"), back.status.textContent], [WORKS, "true", "Doing what you signed for…"]);
+    assert.deepEqual([back.said(), back.form.getAttribute("aria-busy"), back.status.textContent], [WORKS, "true", "Working…"]);
     return { ...back, ends: async (outcome: Json) => (back.home.say({ t: "ret", id: back.calls()[1]?.id, ...outcome }), await settle(), await settle()) };
   };
   const done = await begins();
@@ -646,7 +646,7 @@ test("while what was signed for is at work the kernel says so, over the page onc
   const closed = await begins();
   closed.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
   await settle();
-  assert.deepEqual([closed.form.open, closed.status.textContent], [false, "Doing what you signed for…"]);
+  assert.deepEqual([closed.form.open, closed.status.textContent], [false, "Working…"]);
   await closed.ends({ ok: { removed: {} } });
   assert.deepEqual([closed.said(), closed.status.textContent], [["Remove this device", "It was removed."], ""]);
   closed.end();

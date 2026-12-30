@@ -59,8 +59,8 @@ const DEAD = {
   setup: ["setup_closed", "This setup link opens nothing. Ask for a new one."],
   invite: ["not_admitted", "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one."],
 } as const;
-/** What the bar says while what was signed for is at work, and how long that takes before a dialog says it too. */
-const WORKS = "Doing what you signed for…";
+/** What the bar says while what was signed for is at work, in one word so that nothing under it moves on a narrow page, and how long that takes before a dialog says it too. */
+const WORKS = "Working…";
 const WORKS_MS = 300;
 /** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
 const AGAIN = "That did not sign you in. Try again.";
