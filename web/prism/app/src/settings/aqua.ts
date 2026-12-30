@@ -5,22 +5,43 @@
 
 import { button, el } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
-import { type Field, type Ground, type Page, part, pill, row, several, when } from "../parts.ts";
+import { type Field, type Ground, Missing, type Page, part, pill, row, several, when } from "../parts.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
 
-/** What someone thinks with, field by field. */
+/** What stands in the place of what nobody chose for one who is added. */
+const NOBODYS = "As CYFR comes with it";
+/** What becomes of the rest once someone is made to think with something else. */
+const LETS_GO = "They think with the one you choose here, and with the other no more. Another program begins with its own effort and access.";
+
+/** What someone thinks with, field by field: a model or a program, and never both. */
 const thinking = (brain?: Brain): Field[] => [
-  { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3", ...(brain && "model" in brain ? { value: brain.model.reagent } : {}) },
-  { name: "model", label: "Which model", optional: true, ...(brain && "model" in brain ? { value: brain.model.model } : {}) },
-  { name: "program", label: "Or with a program of yours", optional: true, ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
+  { name: "thinks", kind: "choice", label: "Thinks with", options: [...(brain ? [] : [["", NOBODYS] as [string, string]]), ["model", "A model"], ["program", "A program of yours"]], value: brain ? ("model" in brain ? "model" : "program") : "", optional: true },
+  { name: "reagent", label: "For a model: the reagent that asks it", optional: true, like: "r:local.openai:2.0.3", ...(brain && "model" in brain ? { value: brain.model.reagent } : {}) },
+  { name: "model", label: "Which model", optional: true, ...(brain ? { value: ("model" in brain ? brain.model.model : brain.program.model) ?? "" } : {}) },
+  { name: "program", label: "For a program: its name", optional: true, like: "claude", ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
 ];
-/** What was filled in of that, unless it is what is there: nobody chooses it by changing something else. */
-function chosen({ reagent, model, program }: Record<string, any>, is?: Brain): { brain?: Brain } {
-  if (program) return is && "program" in is && is.program.name === program ? {} : { brain: { program: { name: program } } };
-  if (!(reagent && model)) return {};
-  return is && "model" in is && is.model.reagent === reagent && is.model.model === model ? {} : { brain: { model: { reagent, model } } };
+/** What was filled in of that, unless it is what is there: nobody chooses it by changing something else. What was filled in for the one that is not chosen is asked about, and never dropped. */
+function chosen({ thinks, reagent, model, program }: Record<string, any>, is?: Brain): { brain?: Brain } {
+  if (!thinks) {
+    if (reagent || model || program) throw new Missing("Say whether they think with a model or with a program of yours.");
+    return {};
+  }
+  const [wasModel, wasProgram] = [is && "model" in is ? is.model : undefined, is && "program" in is ? is.program : undefined];
+  if (thinks === "model") {
+    if (!(reagent && model)) throw new Missing("Say which model it is, and which reagent asks it.");
+    if (program && program !== wasProgram?.name) throw new Missing("You named a program, and chose a model. Choose the program, or take its name out.");
+    return wasModel?.reagent === reagent && wasModel?.model === model ? {} : { brain: { model: { reagent, model } } };
+  }
+  if (!program) throw new Missing("Say which program of yours it is.");
+  if (reagent && reagent !== wasModel?.reagent) throw new Missing("You named a reagent, and chose a program. Choose the model, or take the reagent out.");
+  // How hard a program thinks and what it may do go with that program, and no form asks for them.
+  const same = wasProgram?.name === program ? wasProgram : undefined;
+  const { effort, access } = same ?? { effort: undefined, access: undefined };
+  // The model that is written there still is the other one's where a program is chosen in its place.
+  const its = wasModel?.model === model ? undefined : model;
+  return same && same.model === its ? {} : { brain: { program: { name: program, ...(its ? { model: its } : {}), ...(effort ? { effort } : {}), ...(access ? { access } : {}) } } };
 }
 
 export function aqua(ground: Ground, page: Page): void {
@@ -43,6 +64,7 @@ export function aqua(ground: Ground, page: Page): void {
           (filled) => ({ name, seen: revision, text: filled.text, ...changed(several(filled.tools ?? "")), ...chosen(filled, brain), retired: filled.retired }),
           (answer) => (page.say("changed" in answer ? "It was changed elsewhere since. Look again." : ""), changing.replaceChildren(), again()),
           `Change ${name}`,
+          LETS_GO,
         );
         form.setAttribute("open", "");
         changing.replaceChildren(form);

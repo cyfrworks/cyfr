@@ -30,7 +30,7 @@ export const UNANSWERED: Record<Unanswered, Told> = {
   nothing_said: { says: "Its model gave no answer that could be read. Ask again, or choose another model.", way: THE_CREW },
   reagent_missing: { says: "The reagent that asks its model is not here, or is switched off. Switch it on, or choose another.", way: ["Open Entries", { page: "entries" }] },
   program_missing: { says: "There is no program here that it can think with under the name chosen. Add that program, or choose another.", way: PROGRAMS },
-  program_not_ready: { says: "The program it thinks with is not installed, or is too old to be used here. Have it think with another program or a model until that is mended.", way: THE_CREW },
+  program_not_ready: { says: "The program it thinks with is not installed, does not start, or is too old to be used here. Install it or bring it up to date, or have it think with something else until then.", way: THE_CREW },
   program_signed_out: { says: "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have your Aqua think with something else.", way: PROGRAMS },
   program_denied: { says: "The program it thinks with asked for leave that nobody can give while it answers, and went no further. Ask for it another way, or have your Aqua think with something else.", way: THE_CREW },
   folder_full: { says: "The folder of the program it thinks with is full. Give it more room under Programs, then ask again.", way: PROGRAMS },

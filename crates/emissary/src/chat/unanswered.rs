@@ -42,7 +42,7 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
             "There is no program here that it can think with under the name chosen. Add that program, or choose another."
         }
         "program_not_ready" => {
-            "The program it thinks with is not installed, or is too old to be used here. Have it think with another program or a model until that is mended."
+            "The program it thinks with is not installed, does not start, or is too old to be used here. Install it or bring it up to date, or have it think with something else until then."
         }
         "program_signed_out" => {
             "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have your Aqua think with something else."

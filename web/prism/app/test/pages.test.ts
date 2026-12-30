@@ -471,17 +471,35 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   view.end?.();
 });
 
-test("where an Aqua's model is unknown, another is chosen for it and sent for that one alone", async () => {
-  const brain = { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } };
-  const member = { name: "aqua", brain, retired: false, revision: 2, shipped: true, text: "You are Aqua.", tools: [] };
-  const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member] } }, "crew.set": { set: { member } } });
-  const made = await shown(settings(on, "aqua"));
-  const as = { name: "aqua", seen: 2, text: "You are Aqua.", retired: false };
-  for (const [values, sent] of [[{}, as], [{ "Which model": "gpt-5.2" }, { ...as, brain: { model: { ...brain.model, model: "gpt-5.2" } } }], [{ "Or with a program of yours": "claude" }, { ...as, brain: { program: { name: "claude" } } }]] as const) {
+test("whoever changes what an Aqua thinks with is sent as they chose, and nothing of the other is kept or dropped unsaid", async () => {
+  const model = { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } };
+  const program = { program: { name: "claude", model: "opus", effort: "high", access: "full" } };
+  const [Thinks, Reagent, Model, Program] = ["Thinks with", "For a model: the reagent that asks it", "Which model", "For a program: its name"] as const;
+  /** What is sent of what an Aqua thinks with, or why nothing is and the form stays. */
+  const changes = async (brain: Json, values: Record<string, string>) => {
+    const member = { name: "aqua", brain, retired: false, revision: 2, shipped: true, text: "You are Aqua.", tools: [] };
+    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member] } }, "crew.set": { set: { member } } });
+    const made = await shown(settings(on, "aqua"));
     made.button("Change").click();
+    assert.match(form(made, "Change aqua").textContent, /with the one you choose here, and with the other no more/);
     await fill(made, "Change aqua", values);
-    assert.deepEqual(kernel.asked("crew.set").at(-1), sent);
-  }
+    const [sent] = kernel.asked("crew.set");
+    if (!sent) return form(made, "Change aqua").classed("trouble")[0]?.textContent;
+    const { brain: chosen, ...rest } = sent;
+    assert.deepEqual(rest, { name: "aqua", seen: 2, text: "You are Aqua.", retired: false });
+    return chosen;
+  };
+  for (const brain of [model, program]) assert.equal(await changes(brain, {}), undefined);
+  assert.deepEqual(await changes(model, { [Model]: "gpt-5.2" }), { model: { ...model.model, model: "gpt-5.2" } });
+  assert.deepEqual(await changes(model, { [Thinks]: "program", [Program]: "claude" }), { program: { name: "claude" } });
+  assert.deepEqual(await changes(program, { [Model]: "sonnet" }), { program: { ...program.program, model: "sonnet" } });
+  assert.deepEqual(await changes(program, { [Program]: "codex", [Model]: "" }), { program: { name: "codex" } });
+  assert.deepEqual(await changes(program, { [Thinks]: "model", [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), model);
+  // What was filled in for the one that is not chosen is asked about.
+  assert.equal(await changes(program, { [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), "You named a reagent, and chose a program. Choose the model, or take the reagent out.");
+  assert.equal(await changes(model, { [Program]: "claude" }), "You named a program, and chose a model. Choose the program, or take its name out.");
+  assert.equal(await changes(program, { [Thinks]: "model" }), "Say which model it is, and which reagent asks it.");
+  assert.equal(await changes(model, { [Thinks]: "program" }), "Say which program of yours it is.");
 });
 
 test("a crew member's tools are sent only where they were changed, and one who is added is given none unless some are named", async () => {

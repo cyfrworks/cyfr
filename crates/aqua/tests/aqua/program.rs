@@ -495,20 +495,22 @@ async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_sign
     }
 }
 
-/// A driver looks at its program before it asks it anything. One that is too
-/// old ends there, and is no program that broke down. One whose folder is full
+/// A driver looks at its program before it asks it anything. One that is not
+/// there or too old ends there, and is no program that broke down. One whose folder is full
 /// is not opened at all.
 #[tokio::test]
 async fn a_program_that_does_not_start_says_what_would_have_it_start() {
-    let outdated = |told: &Value| {
-        (told["t"] == "start").then(|| vec![json!({ "t": "ending", "why": "outdated" })])
-    };
-    let (home, program, _service) = thinking(outdated).await;
-    let thread = home.say("k1", "Hello.").await;
-    home.carry().await;
-    let why = unanswered(&home, thread).await;
-    assert_eq!(why, Some(Unanswered::ProgramNotReady));
-    assert!(program.heard("post").is_empty());
+    for ends in ["outdated", "unrunnable"] {
+        let ending = move |told: &Value| {
+            (told["t"] == "start").then(|| vec![json!({ "t": "ending", "why": ends })])
+        };
+        let (home, program, _service) = thinking(ending).await;
+        let thread = home.say("k1", "Hello.").await;
+        home.carry().await;
+        let why = unanswered(&home, thread).await;
+        assert_eq!(why, Some(Unanswered::ProgramNotReady), "{ends}");
+        assert!(program.heard("post").is_empty());
+    }
 
     let (home, _, service) = thinking(|_| None).await;
     service.refuses(Operation::Open, Code::HomeOverCap);

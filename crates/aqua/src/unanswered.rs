@@ -43,7 +43,9 @@ fn of(why: &Refusal) -> Unanswered {
         "entry_not_found" | "entry_not_active" => Unanswered::ReagentMissing,
         "program_not_found" | "program_no_brain" => Unanswered::ProgramMissing,
         "program_signed_out" => Unanswered::ProgramSignedOut,
-        "program_not_ready" | "program_outdated" => Unanswered::ProgramNotReady,
+        "program_not_ready" | "program_outdated" | "program_unrunnable" => {
+            Unanswered::ProgramNotReady
+        }
         "program_permission_denied" => Unanswered::ProgramDenied,
         "program_folder_full" => Unanswered::FolderFull,
         "program_post_uncertain" | "program_uncertain" => Unanswered::ProgramUnsure,

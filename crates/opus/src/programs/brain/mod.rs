@@ -52,6 +52,13 @@ const OUTDATED: Refusal = Refusal::new(
     Reason::new("program_outdated"),
     "The program is older than what can be used here. Update it.",
 );
+/// Its file is not there, for the most part. What else keeps it from being
+/// made is no more its person's to wait for.
+const UNRUNNABLE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_unrunnable"),
+    "The program is not installed, or cannot be started here. Install it.",
+);
 const NOT_BEGUN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("brain_not_begun"),
@@ -242,9 +249,11 @@ impl Opus {
     /// or on a new one where the program says that that is gone.
     async fn begins(&self, mind: &mut Mind, enter: &Enter) -> Result<BrainBegan, Refusal> {
         // Its driver looks at the program before anything is asked of it.
-        let outdated = Over::driver(Ending::Outdated.word());
+        let [outdated, unrunnable] =
+            [Ending::Outdated, Ending::Unrunnable].map(|it| Over::driver(it.word()));
         let gone = |mind: &Mind| match mind.live.over() {
             Some(ended) if *ended == outdated => OUTDATED,
+            Some(ended) if *ended == unrunnable => UNRUNNABLE,
             ended => over(ended),
         };
         while !mind.is_greeted() {
