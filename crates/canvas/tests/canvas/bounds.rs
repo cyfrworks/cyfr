@@ -264,8 +264,12 @@ async fn all_of_a_canvas_is_removed_and_comes_back_in_time() {
         let shape = json!({ "add": { "node": format!("v{nth}"), "is": { "voxels": is } } });
         within("yard", shape)
     };
-    // Each is as much as one batch fills.
+    // Each is as much as one batch fills, and one person draws so often a
+    // minute.
     for nth in 0..shapes {
+        if nth % 50 == 0 {
+            home.clock.pass_ms(60_000);
+        }
         home.draws(caller, home.other, json!([shape(nth)])).await;
     }
     let bytes = done_and_undone(&home, home.other, json!([{ "remove": "yard" }])).await;
