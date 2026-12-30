@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::card::Was;
 use crate::core::Url;
+use crate::core::egress::EgressPolicy;
 use crate::locus::backends::LITERAL_ENV_NAMES;
 use crate::locus::backends::message::{self, Unread, Why};
 use crate::locus::brain::relay;
@@ -57,6 +58,10 @@ const KEY_TWICE: Refusal = refused("program_key_twice", "Give one key for each p
 const KEY_ADDRESS: Refusal = refused(
     "program_key_address",
     "Name a provider's base address as https://host or https://host/path, with nothing after it, not even a slash.",
+);
+const KEY_NOWHERE: Refusal = refused(
+    "program_key_address_refused",
+    "That provider's base address is one CYFR does not send to.",
 );
 const KEY_VARIABLE: Refusal = refused(
     "program_key_variable",
@@ -127,14 +132,12 @@ impl Provider {
     }
 }
 
-/// Whether `text` is a provider's base address, spelled as it is sent: what is
-/// asked there is that and a path after it.
-fn is_base(text: &str) -> bool {
-    Url::parse(text).is_some_and(|url| {
-        let spelled = url.form();
-        let spelled = spelled.strip_suffix('/').unwrap_or(&spelled);
-        url.scheme == "https" && url.query().is_none() && spelled == text && !text.ends_with('/')
-    })
+/// Whether `url`, written as `text`, is a provider's base address, spelled as it
+/// is sent: what is asked there is that and a path after it.
+fn is_base(url: &Url, text: &str) -> bool {
+    let spelled = url.form();
+    let spelled = spelled.strip_suffix('/').unwrap_or(&spelled);
+    url.scheme == "https" && url.query().is_none() && spelled == text && !text.ends_with('/')
 }
 
 /// Whether `name` is one a program may have.
@@ -147,9 +150,10 @@ pub(crate) fn check_name(name: &str) -> Result<(), Refusal> {
 }
 
 impl Definition {
-    /// Whether it may be run, used as `way`. What the backends service would
-    /// refuse is refused here, by the very rule it has.
-    pub(crate) fn check(&self, way: Way) -> Result<(), Refusal> {
+    /// Whether it may be run, used as `way`, where `egress` is what its keys
+    /// are sent by. What the backends service would refuse is refused here, by
+    /// the very rule it has.
+    pub(crate) fn check(&self, way: Way, egress: &EgressPolicy) -> Result<(), Refusal> {
         self.wire(Some(way)).check().map_err(why)?;
         for Variable { name, is } in &self.environment {
             if let VariableIs::Text(text) = is
@@ -158,10 +162,10 @@ impl Definition {
                 return Err(TEXT);
             }
         }
-        self.check_keys(way)
+        self.check_keys(way, egress)
     }
 
-    fn check_keys(&self, way: Way) -> Result<(), Refusal> {
+    fn check_keys(&self, way: Way, egress: &EgressPolicy) -> Result<(), Refusal> {
         if self.keys.is_empty() {
             return Ok(());
         }
@@ -174,8 +178,9 @@ impl Definition {
             if self.keys[..at].iter().any(|it| it.provider == key.provider) {
                 return Err(KEY_TWICE);
             }
-            if !is_base(&key.url) {
-                return Err(KEY_ADDRESS);
+            let url = Url::parse(&key.url).filter(|url| is_base(url, &key.url));
+            if egress.is_nowhere(url.ok_or(KEY_ADDRESS)?.name()) {
+                return Err(KEY_NOWHERE);
             }
         }
         let is_its = |it: &Variable| driver.sets.contains(&it.name.as_str());
@@ -550,7 +555,8 @@ mod tests {
     #[test]
     fn a_program_that_could_not_be_run_is_refused_by_what_is_wrong() {
         let whole = said("npx server", json!([shown("API_TOKEN"), text("TZ", "UTC")]));
-        assert_eq!(whole.check(Way::Mcp), Ok(()));
+        let checked = |it: &Definition, way| it.check(way, &EgressPolicy::default());
+        assert_eq!(checked(&whole, Way::Mcp), Ok(()));
         for (command, environment, expected) in [
             (" \t\n", json!([]), NO_COMMAND),
             ("a\0b", json!([]), NO_COMMAND),
@@ -564,13 +570,15 @@ mod tests {
             ("run", json!([text("TERM", "dumb")]), TEXT),
             ("run", json!([text("DEBUG", "a\0")]), TEXT),
         ] {
-            assert_eq!(said(command, environment).check(Way::Mcp), Err(expected));
+            let said = said(command, environment);
+            assert_eq!(checked(&said, Way::Mcp), Err(expected));
         }
         let hosts = |hosts: &[&str]| Definition {
             hosts: Some(hosts.iter().map(|&host| host.to_owned()).collect()),
             ..whole.clone()
         };
-        assert_eq!(hosts(&["api.example.com", "b"]).check(Way::Brain), Ok(()));
+        let named = hosts(&["api.example.com", "b"]);
+        assert_eq!(checked(&named, Way::Brain), Ok(()));
         for wrong in [
             &[][..],
             &["a", "a"],
@@ -581,7 +589,7 @@ mod tests {
             &["A.example"],
             &["a."],
         ] {
-            assert_eq!(hosts(wrong).check(Way::Brain), Err(HOSTS), "{wrong:?}");
+            assert_eq!(checked(&hosts(wrong), Way::Brain), Err(HOSTS), "{wrong:?}");
         }
     }
 

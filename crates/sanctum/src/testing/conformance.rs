@@ -84,20 +84,27 @@ pub async fn decisions(sanctum: &Sanctum, after: u64) -> Vec<Decision> {
 
 /// The state of `card`, by the word `contracts/authority.json` has for it.
 pub async fn card_state(sanctum: &Sanctum, card: CardId) -> &'static str {
+    card_stands(sanctum, card).await.0
+}
+
+/// The same, with how often `card` was changed since it was raised.
+pub async fn card_stands(sanctum: &Sanctum, card: CardId) -> (&'static str, u64) {
     let core = sanctum.core.clone();
     let read = sanctum
         .core
         .store
         .read(move |tx| core.rows(tx).card(card).map_err(Refusal::from));
     let row = read.await.expect("the card's row is read");
-    match row.expect("the card is kept").state {
+    let row = row.expect("the card is kept");
+    let state = match row.state {
         CardState::Open => "open",
         CardState::Left => "left",
         CardState::Settled => "settled",
         CardState::Spent => "spent",
         CardState::Expired => "expired",
         CardState::Withdrawn => "withdrawn",
-    }
+    };
+    (state, row.revision)
 }
 
 /// What a home has read of an account, for a row nobody signs in by: a log

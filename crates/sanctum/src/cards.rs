@@ -680,6 +680,7 @@ pub(crate) enum Says {
 
 /// Something a card shows of a change that no argument of the call spells:
 /// what its owner makes of them.
+#[derive(Clone)]
 pub struct Also {
     pub name: &'static str,
     pub label: &'static str,
@@ -990,7 +991,11 @@ impl Cards {
         };
         let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
-            deck::settle(&core, tx, call.admission(), &settlement)
+            let settled = deck::settle(&core, tx, call.admission(), &settlement)?;
+            if let Err(why) = &settled {
+                call.is_refused(why);
+            }
+            Ok::<_, Refusal>(settled)
         });
         Ok(SystemSettleAnswer::Settled {
             card,
@@ -1235,9 +1240,9 @@ impl Cards {
         defined: Defined<'_>,
         name: &str,
     ) -> Result<(), Refusal> {
-        let rows = self.core.rows_mut(tx);
-        deck::undefines(&self.core, &rows, owner.athanor(), defined, name)?;
+        deck::undefines(&self.core, tx, owner.athanor(), defined, name)?;
         if let Defined::ToolServer(server) = defined {
+            let rows = self.core.rows_mut(tx);
             deck::forgets_server(&rows, owner.athanor(), server)?;
         }
         self.undefine(tx, owner, defined)
