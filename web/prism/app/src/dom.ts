@@ -40,23 +40,31 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
-/** A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. `first` is told of the first press, for whoever holds on to what was shown then. */
-export function sure(label: string, run: () => unknown, first: () => void = () => {}): HTMLButtonElement {
+/** A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. `first` readies what the first press is to show, and the button asks once that is there: with false it does not ask. */
+export function sure(label: string, run: () => unknown, first?: () => Promise<boolean>): HTMLButtonElement {
   let asks = false;
+  /** The first press, until the button is as it was. */
+  let press: object | undefined;
   const settle = () => {
     asks = false;
+    press = undefined;
     made.textContent = label;
     made.classList.remove("sure");
   };
-  const made = button(label, () => {
-    if (asks) return settle(), run();
+  const ask = () => {
     asks = true;
-    first();
     made.textContent = `${label}: press again`;
     made.classList.add("sure");
+  };
+  const made = button(label, () => {
+    if (asks) return settle(), run();
+    if (press) return undefined;
+    const mine = (press = {});
     // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.
     made.focus();
-    return undefined;
+    if (!first) return ask();
+    // A press that was let go meanwhile asks nothing.
+    return first().then((shown) => (press !== mine ? undefined : shown ? ask() : settle()));
   });
   made.addEventListener("blur", settle);
   return made;

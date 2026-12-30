@@ -250,12 +250,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const journalOf = (of: string) => journals.get(of) ?? (journals.set(of, []), journals.get(of)!);
 
+  /** What a card's `holds` names: every card inside it, however deep, each at its revision. */
+  const within = (outer: string): Json[] => [...threadCards.values()].filter(({ card }) => card.inside === outer).flatMap(({ card }) => [card, ...within(card.card)]);
+  const holds = (outer: string) => createHash("sha256").update(JSON.stringify(within(outer).map(({ card, revision }) => [card, revision]))).digest("hex").slice(0, 16);
+
   /** Puts a card in a thread, and answers what the thread says of it: the rest is read with `card.list`. */
   function put(of: string, { card_kind, title, ...more }: Json): Json {
     const [card, at] = [id("tcd"), Date.now()];
     const asks = more.asks ?? "none";
     const question = asks === "none" ? {} : { question: createHash("sha256").update(JSON.stringify([title, more.text ?? "", asks, more.choices ?? []])).digest("hex").slice(0, 16) };
-    threadCards.set(card, { thread: of, card: { card, by: ME, holds: "0".repeat(16), key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
+    threadCards.set(card, { thread: of, card: { card, by: ME, key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
     cardsChanged(of);
     return { id: card, at, author: { aqua: ME }, card_kind, title };
   }
@@ -410,9 +414,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "card.list": {
         const held = [...threadCards.values()].filter((held) => held.thread === (args.thread ?? thread)).map(({ card }) => card);
-        const asked = held.filter((card) => (args.card ? card.card === args.card : (card.stands !== "open") === (args.closed ?? false)));
-        if (args.card && asked.length === 0) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
-        return { ok: { cards: { cards: asked.slice(0, 15) } } };
+        const inside = args.inside && within(args.inside);
+        const asked = held.filter((card) => (args.card ? card.card === args.card : inside ? inside.includes(card) && card.stands !== "dropped" : (card.stands !== "open") === (args.closed ?? false)));
+        if ((args.card && asked.length === 0) || (args.inside && !held.some(({ card }) => card === args.inside))) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
+        return { ok: { cards: { cards: asked.slice(0, 15).map((card) => ({ ...card, holds: holds(card.card) })) } } };
       }
       case "card.act": {
         const acted: Json[] = [];
@@ -421,10 +426,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
           const { card } = held;
           if (card.stands !== "open") return { refusal: refusal("conflict", "thread_card_closed", "This card is closed.", "handler") };
-          if (act.answer ? act.answer.question !== card.question : (act.change?.base ?? act.dismiss.seen) !== card.revision || (act.dismiss && act.dismiss.holds !== card.holds)) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
+          if (act.answer ? act.answer.question !== card.question : (act.change?.base ?? act.dismiss.seen) !== card.revision || (act.dismiss && act.dismiss.holds !== holds(card.card))) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
           if (act.answer && card.answer) return { refusal: refusal("conflict", "thread_card_answered", "This was answered already.", "handler") };
           if (act.answer) Object.assign(card, { waits: false, answer: { picked: (act.answer.picked ?? []).map((nth: number) => card.choices[nth]), words: act.answer.words ?? "", at: Date.now() } });
-          if (act.dismiss) Object.assign(card, { waits: false, stands: "dropped" });
+          if (act.dismiss) for (const dropped of [card, ...within(card.card)]) Object.assign(dropped, { waits: false, stands: "dropped" });
           if (act.change) Object.assign(card, act.change.set);
           acted.push({ card: card.card, revision: ++card.revision });
         }

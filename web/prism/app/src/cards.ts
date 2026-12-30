@@ -24,6 +24,9 @@ export type Held = { state: "reading" } | { state: "read"; card: Card; unread?: 
 /** How many cards are read at once: each answer waits its turn on the page's one connection. */
 const AT_ONCE = 4;
 
+/** What is said where the home did nothing, since the card, or what it asks, is another by now. */
+const CHANGED = "This card changed while you looked at it. Read it as it is now.";
+
 export class Cards {
   readonly thread: string;
   readonly #kernel: Pick<Kernel, "call" | "follow">;
@@ -146,6 +149,25 @@ export class Cards {
     return this.#act(of, { answer: { card, question, ...(picked.length > 0 ? { picked } : {}), ...(words === "" ? {} : { words }) } }, {});
   }
 
+  /**
+   * All that a dismissal of a card drops with it, or why that could not be
+   * read. It may be read as newer than the card was: the home then refuses
+   * the dismissal of the card as it was shown.
+   */
+  async within({ card }: Card): Promise<{ cards: Card[] } | { trouble: string }> {
+    const within: Card[] = [];
+    try {
+      for (let after: string | undefined; ; ) {
+        const { cards } = await this.#kernel.call("card.list", { thread: this.thread, inside: card, ...(after === undefined ? {} : { after }) });
+        within.push(...cards.cards);
+        after = cards.next;
+        if (after === undefined) return { cards: within };
+      }
+    } catch (error) {
+      return { trouble: why(error, "What is inside this card could not be read.") };
+    }
+  }
+
   /** Dismisses a card as it was shown, and what is inside it. Resolves to why that was not done, or to nothing where it was. */
   dismiss(of: Card): Promise<string | undefined> {
     return this.#act(of, { dismiss: { card: of.card, seen: of.revision, holds: of.holds } }, { stands: "dropped" });
@@ -171,7 +193,7 @@ export class Cards {
     let trouble: string | undefined;
     try {
       const answer = await this.#kernel.call("card.act", { thread: this.thread, acts: [act] });
-      if ("refused" in answer) trouble = "This card changed while you looked at it. Read it as it is now.";
+      if ("refused" in answer) trouble = CHANGED;
       else if (this.#drawn.has(card)) {
         const revision = answer.acted.cards[0]?.revision ?? of.revision;
         this.#acted.set(card, Math.max(revision, this.#acted.get(card) ?? 0));
@@ -255,42 +277,80 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
   const said = el("p", { class: "tc-said quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   const acts = el("div", { class: "acts", hidden: "" });
-  const element = el("div", { class: "thread-card", "data-card": id }, head, form, said, trouble, acts);
+  /** What a dismissal drops with the card, from its first press on. */
+  const goes = el("div", { class: "tc-goes", role: "status" });
+  const element = el("div", { class: "thread-card", "data-card": id }, head, form, said, trouble, acts, goes);
   /** What is drawn, as it was written: what is read as the same is not drawn anew. */
   let was = "";
   /** The question the form is of. */
   let asked: string | undefined;
-  /** The card that stands open, and the one a first press of Dismiss was of: the second press sends that one, and no newer. */
-  let open: Card | undefined;
-  let pressed: Card | undefined;
+  /** The card as it is drawn. */
+  let shown: Card | undefined;
+  /** What is said under the card, and the question it is said of. What is said of the card itself is of none. */
+  let word: { at: HTMLElement; of: string | undefined } | undefined;
+  /** The first press of Dismiss, and the card it was of: the second press sends that one, and no newer. */
+  let pressed: { of: Card } | undefined;
   const dismiss: HTMLButtonElement = sure(
     "Dismiss",
     () => {
-      const first = pressed;
-      pressed = undefined;
-      return first && does(() => cards.dismiss(first), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss);
+      const of = pressed?.of;
+      release();
+      return of && does(() => cards.dismiss(of), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss);
     },
-    () => void (pressed = open),
+    async () => {
+      if (shown === undefined) return false;
+      const mine = (pressed = { of: shown });
+      hush();
+      goes.replaceChildren("Reading what is inside this card…");
+      const within = await cards.within(mine.of);
+      if (pressed !== mine) return false;
+      if ("trouble" in within) {
+        release();
+        tell(trouble, within.trouble);
+        return false;
+      }
+      shows(goes, ...(within.cards.length > 0 ? ["Dismissed with it:", el("ul", {}, ...within.cards.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))] : []));
+      return true;
+    },
   );
   dismiss.setAttribute("title", "Drops this card, and what is inside it");
-  /** Takes a first press back: whatever became another since is not what was pressed for. The button asks anew, as when its person turns away from it. */
-  function unpress(): void {
+  /** Lets go of what a first press was of, and of what it showed. */
+  function release(): void {
     pressed = undefined;
-    dismiss.dispatchEvent(new Event("blur"));
+    goes.replaceChildren();
   }
+  dismiss.addEventListener("blur", release);
+  /** Takes a first press back: whatever became another since is not what was pressed for. The button asks anew, as when its person turns away from it. */
+  const unpress = () => void dismiss.dispatchEvent(new Event("blur"));
   if (!brief) acts.append(dismiss);
 
-  /** Does something with the card, and says beside it what came of that. */
-  async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement): Promise<void> {
+  function hush(): void {
+    word = undefined;
     said.textContent = trouble.textContent = "";
-    const of = asked;
+  }
+
+  /** What is said of a question stands beside that question alone, and that it was answered beside none that waits. */
+  function keep(): void {
+    if (word?.of !== undefined && (shown?.question !== word.of || (word.at === said && shown.waits))) hush();
+  }
+
+  /** Says something under the card, in place of what was said there. */
+  function tell(at: HTMLElement, words: string, of?: string): void {
+    hush();
+    word = { at, of };
+    at.textContent = words;
+    keep();
+  }
+
+  /** Does something with the card, or with the question `of` that it asks, and says beside it what came of that. */
+  async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement, of?: string): Promise<void> {
+    hush();
     busy.disabled = true;
     const refused = await run();
     busy.disabled = false;
-    // What was done is said of the question it was done to, and never beside another that is asked by now.
-    if (asked !== undefined && asked !== of) return;
-    if (refused === undefined) said.textContent = done;
-    else trouble.textContent = refused;
+    if (refused === undefined) tell(said, done, of);
+    // That the card is another now is said beside what it is now.
+    else tell(trouble, refused, refused === CHANGED ? undefined : of);
   }
 
   /** The form of what a card asks: its choices, and words beside or in place of them. */
@@ -305,8 +365,8 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
     const send: HTMLButtonElement = button("Answer", () => {
       const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
       const written = words.value.trim();
-      if (picked.length === 0 && written === "") return void (trouble.textContent = picks ? "Pick an answer, or write one." : "Write an answer first.");
-      return does(() => cards.answer(card, picked, written), shared ? "Answered here for everyone. Nobody’s Aqua was started." : "Told your Aqua.", send);
+      if (picked.length === 0 && written === "") return tell(trouble, picks ? "Pick an answer, or write one." : "Write an answer first.", card.question);
+      return does(() => cards.answer(card, picked, written), shared ? "Answered here for everyone. Nobody’s Aqua was started." : "Told your Aqua.", send, card.question);
     }, { class: "send" });
     shows(
       form,
@@ -325,17 +385,16 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
     // Where it may be cut off, it is opened before anything is done with it.
     const asking = !brief && waits ? card : undefined;
     if (asking?.question !== asked) {
-      // What was said of the question before is not said of this one.
-      if (asking) said.textContent = trouble.textContent = "";
       asked = asking?.question;
       form.hidden = asking === undefined;
       if (asking) question(asking);
       else form.replaceChildren();
     }
-    // The card is another than the one a first press was of.
+    // The card is another than the one a first press was of, and may ask another question than what is said under it is of.
     unpress();
-    open = card?.stands === "open" ? card : undefined;
-    acts.hidden = brief === true || open === undefined;
+    shown = card;
+    keep();
+    acts.hidden = brief === true || card?.stands !== "open";
     if (card === undefined) {
       const by = placed && el("span", { class: "by" }, placed.by);
       const title = placed && el("h3", {}, placed.title);

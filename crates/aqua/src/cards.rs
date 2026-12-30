@@ -245,14 +245,16 @@ impl Reach {
         std::iter::successors(first, |it| it.inside.and_then(|it| self.get(it)))
     }
 
+    /// Whether `card` is inside `outer`, however deep.
+    pub(crate) fn is_inside(&self, card: &StandsRow, outer: ThreadCardId) -> bool {
+        self.around(card).any(|it| it.id == outer)
+    }
+
     /// Which cards stand inside `card`, however deep, each at its revision,
     /// in 16 hexadecimal digits: another once any of them is another, comes
     /// or goes. A dismissal drops them all, so it names them.
     pub(crate) fn holds(&self, card: ThreadCardId) -> String {
-        let inside = self
-            .cards
-            .iter()
-            .filter(|it| self.around(it).any(|outer| outer.id == card));
+        let inside = self.cards.iter().filter(|it| self.is_inside(it, card));
         let said: String = inside
             .map(|it| format!("{}:{}\n", it.id, it.revision))
             .collect();

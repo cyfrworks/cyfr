@@ -177,6 +177,30 @@ test("what asks for a second press waits for it however long that takes, and no 
   assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
 });
 
+test("what a first press is to show is there before the second is asked for, and a press that was let go meanwhile asks nothing", async () => {
+  page();
+  let done = 0;
+  const ready: ((shown: boolean) => void)[] = [];
+  const made = sure("Dismiss", () => void done++, () => new Promise((resolve) => ready.push(resolve))) as unknown as Page;
+  made.click();
+  made.click();
+  assert.deepEqual([made.textContent, ready.length, done], ["Dismiss", 1, 0]);
+  made.dispatch("blur");
+  made.click();
+  ready[0]?.(true);
+  await settle();
+  assert.equal(made.textContent, "Dismiss");
+  ready[1]?.(false);
+  await settle();
+  assert.equal(made.textContent, "Dismiss");
+  made.click();
+  ready[2]?.(true);
+  await settle();
+  assert.equal(made.textContent, "Dismiss: press again");
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Dismiss", 1]);
+});
+
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
   const { ground: on } = await ground();
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));

@@ -15,6 +15,7 @@ export interface CardListArgs {
   after?: ThreadCardId;
   card?: ThreadCardId;
   closed?: boolean;
+  inside?: ThreadCardId;
   thread?: ThreadRef;
 }
 export type CardListAnswer = { cards: { cards: Array<Card>; next?: ThreadCardId } };
@@ -139,6 +140,7 @@ export const operations = {
         "after": "After",
         "card": "Card",
         "closed": "Closed ones",
+        "inside": "Inside",
         "thread": "Thread"
       },
       "title": "Cards"

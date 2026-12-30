@@ -742,6 +742,38 @@ async fn a_dismissal_drops_nothing_that_came_into_the_card_after_it_was_shown() 
     assert!(list(&home, thread, json!({})).await.is_empty());
 }
 
+/// Whoever is to dismiss a card reads first what goes with it: all inside it,
+/// however deep, that is open or done, and nothing that is dropped already or
+/// is beside it.
+#[tokio::test]
+async fn what_a_dismissal_drops_with_a_card_is_listed_before_it() {
+    let home = home(Scripted::default());
+    let thread = home.say("k1", "Hi").await;
+    let cards = json!([
+        { "as": "move", "card_kind": "group", "title": "Move" },
+        { "as": "pack", "card_kind": "group", "title": "Pack", "inside": "move" },
+        { "card_kind": "task", "title": "Books", "inside": "pack", "mark": "done" },
+        { "card_kind": "task", "title": "Lamps", "inside": "pack", "mark": "dropped" },
+        { "card_kind": "task", "title": "Tea" },
+    ]);
+    let put = puts(&home, thread, cards).await.unwrap();
+    let (group, tea) = (put[0].0, put[4].0);
+    let inside = async |of: ThreadCardId| {
+        let listed = list(&home, thread, json!({ "inside": of })).await;
+        listed.into_iter().map(|it| it.title).collect::<Vec<_>>()
+    };
+    assert_eq!(inside(group).await, ["Pack", "Books"]);
+    assert!(inside(tea).await.is_empty());
+    let gone = json!([dismissal(&home, thread, group).await]);
+    revisions(acts(&home, me(), thread, gone).await);
+    assert!(inside(group).await.is_empty());
+    // A card that is not in the thread has nothing inside it to read.
+    let args = json!({ "thread": thread, "inside": ThreadCardId::mint(1, [9; 10]) });
+    let call = admitted::<CardList>(&home, me(), "l", &args).await;
+    let refused = CardHandlers::list(&*home.aqua, call).await.unwrap_err();
+    assert_eq!(refused.class, Class::NotFound);
+}
+
 /// What an entry leaves out of a card stays, and an empty `inside` takes it
 /// out of the one it was in.
 #[tokio::test]

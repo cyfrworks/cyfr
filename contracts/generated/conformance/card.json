@@ -2074,6 +2074,7 @@
             "after": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "closed": true,
+            "inside": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
@@ -2091,6 +2092,7 @@
             "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             true,
+            "tcd_01a09fee-045b-770b-b745-a62792bb8798",
             "thr_01a09fee-045b-770b-b745-a62792bb8798"
           ],
           "expect": "refused",
@@ -2208,6 +2210,53 @@
           },
           "expect": "refused",
           "why": "closed a text"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "inside left out"
+        },
+        {
+          "args": {
+            "inside": null
+          },
+          "expect": "refused",
+          "why": "inside null"
+        },
+        {
+          "args": {
+            "inside": ""
+          },
+          "expect": "refused",
+          "why": "inside empty"
+        },
+        {
+          "args": {
+            "inside": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "inside one character past its most"
+        },
+        {
+          "args": {
+            "inside": "tcd_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "inside its example drawn out past its most"
+        },
+        {
+          "args": {
+            "inside": "x"
+          },
+          "expect": "refused",
+          "why": "inside of another kind"
+        },
+        {
+          "args": {
+            "inside": 1
+          },
+          "expect": "refused",
+          "why": "inside a number"
         },
         {
           "args": {},

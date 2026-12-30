@@ -583,9 +583,13 @@ fn list_cards(
 ) -> Result<(CardListAnswer, ScopeSet), Refusal> {
     let reach = Reach::of(rows, thread)?;
     let is_closed = args.closed.unwrap_or(false);
-    let is_asked = |card: &&StandsRow| match args.card {
-        Some(one) => card.id == one,
-        None => (reach.stands(card) != Mark::Open) == is_closed,
+    if args.inside.is_some_and(|outer| reach.get(outer).is_none()) {
+        return Err(NO_CARD);
+    }
+    let is_asked = |card: &&StandsRow| match (args.card, args.inside) {
+        (Some(one), _) => card.id == one,
+        (None, Some(outer)) => reach.is_inside(card, outer) && reach.stands(card) != Mark::Dropped,
+        (None, None) => (reach.stands(card) != Mark::Open) == is_closed,
     };
     let past = match args.after {
         Some(after) => {

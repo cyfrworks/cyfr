@@ -114,6 +114,12 @@ pub mod card {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub inside: Option<::prima::ThreadCardId>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub thread: Option<::prima::ThreadRef>,
     }
     ::prima::object_only!(CardListArgs);
@@ -129,6 +135,9 @@ pub mod card {
             }
             if let Some(value) = &self.card {
                 ::prima::op::check_written("card", value, 40, 40)?;
+            }
+            if let Some(value) = &self.inside {
+                ::prima::op::check_written("inside", value, 40, 40)?;
             }
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;
@@ -177,11 +186,12 @@ pub mod card {
                 ("after", "After"),
                 ("card", "Card"),
                 ("closed", "Closed ones"),
+                ("inside", "Inside"),
                 ("thread", "Thread"),
             ],
             summary: "The cards of a thread, in the order they were put there.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"card\":{\"description\":\"Card\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"closed\":{\"description\":\"Closed ones\",\"type\":\"boolean\"},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"card\":{\"description\":\"Card\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"closed\":{\"description\":\"Closed ones\",\"type\":\"boolean\"},\"inside\":{\"description\":\"Inside\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
             ),
             title: "Cards",
             sentence: None,

@@ -664,6 +664,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .tc-choice { display: flex; align-items: baseline; gap: var(--space-2); }
 .tc-form textarea { width: 100%; }
 .thread-card > .acts { justify-content: end; font-size: 13px; }
+.tc-goes { font-size: 13px; overflow-wrap: anywhere; }
+.tc-goes:empty { display: none; }
 .said > li[data-by]::before, .by {
   display: block;
   margin-bottom: var(--space-1);

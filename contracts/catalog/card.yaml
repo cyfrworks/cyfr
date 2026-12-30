@@ -76,6 +76,9 @@ operations:
         thread: { $ref: "#/$defs/ThreadRef" }
         # This one alone, however it stands.
         card: { $ref: "#/$defs/ThreadCardId" }
+        # What a dismissal of this one drops with it: all that stands inside
+        # it, however deep, open or done.
+        inside: { $ref: "#/$defs/ThreadCardId" }
         # Those that are done, dropped or dismissed, in place of the open
         # ones.
         closed: { type: boolean }
@@ -95,7 +98,7 @@ operations:
           next: { $ref: "#/$defs/ThreadCardId" }
     words:
       title: Cards
-      labels: { thread: Thread, card: Card, closed: Closed ones, after: After }
+      labels: { thread: Thread, card: Card, inside: Inside, closed: Closed ones, after: After }
 
   card.open_link:
     summary: Whether a card holds a link, before you are sent to it.

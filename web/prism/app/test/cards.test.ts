@@ -30,8 +30,10 @@ const where = (more: Partial<Card> = {}): Card => card("tcd_1", { card_kind: "qu
 function home(cards: Card[], acts: unknown = (args: Json) => ({ acted: { cards: args.acts.map(() => ({ card: "tcd_1", revision: 2 })) } })) {
   page();
   const held = new Map(cards.map((one) => [one.card, one]));
+  /** All inside a card, however deep, that is not dropped. */
+  const within = (outer: string): Card[] => [...held.values()].filter((one) => one.inside === outer && one.stands !== "dropped").flatMap((one) => [one, ...within(one.card)]);
   const kernel = new FakeKernel({
-    "card.list": ({ card: id }: Json) => (held.has(id) ? { cards: { cards: [held.get(id)] } } : refusal("thread_card_not_found", "There is no such card.", "not_found")),
+    "card.list": ({ card: id, inside }: Json) => (inside ? { cards: { cards: within(inside) } } : held.has(id) ? { cards: { cards: [held.get(id)] } } : refusal("thread_card_not_found", "There is no such card.", "not_found")),
     "card.act": acts,
   });
   return { kernel, held };
@@ -42,6 +44,14 @@ const drawn = async (cards: Cards, id: string, placed?: { title: string; card_ki
   return view.element as unknown as Page;
 };
 const choices = (on: Page) => on.classed("tc-choice").map((choice) => [choice.textContent, (choice.tagged("input")[0] as Page).checked]);
+/** Presses Dismiss once, and waits for what that shows. */
+const press = async (on: Page) => {
+  on.button("Dismiss").click();
+  await settle();
+};
+const armed = (on: Page) => on.tagged("button").some((made) => made.textContent === "Dismiss: press again");
+/** What is said to go with a card once it is dismissed. */
+const goes = (on: Page) => on.classed("tc-goes")[0]?.tagged("li").map((one) => one.textContent);
 const said = (on: Page) => [on.classed("tc-said")[0]?.textContent, on.classed("trouble").map((trouble) => trouble.textContent).join("")];
 
 test("a card is read of the home by whoever draws it, and shows what it says, what it asks and how it stands", async () => {
@@ -160,8 +170,8 @@ test("a card that cannot be read says so with the way to try again, and one that
 test("a dismissal is asked for twice, and drops the card for good", async () => {
   const { kernel, held } = home([where()]);
   const made = await drawn(new Cards(kernel.as, OWN), "tcd_1");
-  made.button("Dismiss").click();
-  assert.deepEqual(kernel.asked("card.act"), []);
+  await press(made);
+  assert.deepEqual([kernel.asked("card.act"), made.classed("tc-goes")[0]?.textContent], [[], ""]);
   held.set("tcd_1", where({ revision: 2, waits: false, stands: "dropped" }));
   made.button("Dismiss: press again").click();
   for (let turn = 0; turn < 3; turn++) await settle();
@@ -269,7 +279,7 @@ test("a card drawn where it may be cut off is read there and offers nothing to p
 
   // The home has another card by the second press, and this page has not heard so: the press sends what it was of, and the home refuses it.
   const whole = await drawn(cards, "tcd_1");
-  whole.button("Dismiss").click();
+  await press(whole);
   held.set("tcd_1", where({ by: "usr_other", revision: 2, title: "Where should all of it run?" }));
   whole.button("Dismiss: press again").click();
   for (let turn = 0; turn < 3; turn++) await settle();
@@ -277,18 +287,19 @@ test("a card drawn where it may be cut off is read there and offers nothing to p
   assert.equal(whole.tagged("h3")[0]?.textContent, "Where should all of it run?");
 
   // A card that became another between the presses takes the first press back: the button asks anew, and nothing is sent by one press.
-  whole.button("Dismiss").click();
+  await press(whole);
   held.set("tcd_1", where({ by: "usr_other", revision: 3, title: "Where?" }));
   changed(kernel, SHARED);
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([whole.tagged("h3")[0]?.textContent, whole.tagged("button").map((made) => made.textContent).includes("Dismiss: press again")], ["Where?", false]);
-  whole.button("Dismiss").click();
+  assert.deepEqual([whole.tagged("h3")[0]?.textContent, armed(whole)], ["Where?", false]);
+  await press(whole);
   // So does something placed inside it, which changes nothing the card itself says: the home says only that the cards changed.
+  assert.equal(armed(whole), true);
   changed(kernel, SHARED);
-  assert.equal(whole.tagged("button").map((made) => made.textContent).includes("Dismiss: press again"), false);
+  assert.equal(armed(whole), false);
   assert.equal(kernel.asked("card.act").length, 1);
   kernel.answers["card.act"] = { acted: { cards: [{ card: "tcd_1", revision: 4 }] } };
-  whole.button("Dismiss").click();
+  await press(whole);
   whole.button("Dismiss: press again").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual(kernel.asked("card.act").at(-1), { thread: SHARED, acts: [{ dismiss: { card: "tcd_1", seen: 3, holds: NOTHING } }] });
@@ -348,11 +359,93 @@ test("a card's words ask the kernel for nothing: a link is its words with its ad
 test("a first press of Dismiss is let go when its person turns to something else, and what it held on to with it", async () => {
   const { kernel } = home([where()]);
   const made = await drawn(new Cards(kernel.as, OWN), "tcd_1");
-  made.button("Dismiss").click();
+  await press(made);
   made.button("Dismiss: press again").dispatch("blur");
-  assert.equal(made.tagged("button").map((button) => button.textContent).includes("Dismiss: press again"), false);
+  assert.equal(armed(made), false);
   // However long it is left, the next press is a first press again.
-  made.button("Dismiss").click();
+  await press(made);
+  assert.deepEqual([kernel.asked("card.act"), armed(made)], [[], true]);
+});
+
+test("a dismissal names every card that goes with the one it is of before it asks for the second press", async () => {
+  const inside = [card("tcd_2", { key: "C2", title: "Pack", inside: "tcd_1" }), card("tcd_3", { key: "C3", title: "Books", inside: "tcd_2", mark: "done", stands: "done" })];
+  const { kernel } = home([card("tcd_1", { title: "Move", holds: "3f9a0c1d2e4b5a69" })]);
+  const alone = kernel.answers["card.list"] as (args: Json) => unknown;
+  // The home says what is inside in two pages, and the second is a while in coming.
+  let second = () => {};
+  const pages = ({ inside: outer, after }: Json) => (after === undefined ? { cards: { cards: [inside[0]], next: "tcd_2" } } : new Promise((resolve) => (second = () => resolve({ cards: { cards: outer === "tcd_1" && after === "tcd_2" ? [inside[1]] : [] } }))));
+  kernel.answers["card.list"] = (args: Json) => (args.inside ? pages(args) : alone(args));
+  const made = await drawn(new Cards(kernel.as, SHARED), "tcd_1");
+  await press(made);
+  // Not all of it is known yet: a second press is asked for by nothing, and does nothing.
+  await press(made);
+  assert.deepEqual([armed(made), made.classed("tc-goes")[0]?.textContent, kernel.asked("card.act")], [false, "Reading what is inside this card…", []]);
+  second();
   await settle();
-  assert.deepEqual([kernel.asked("card.act"), made.tagged("button").map((button) => button.textContent).includes("Dismiss: press again")], [[], true]);
+  assert.deepEqual([armed(made), goes(made)], [true, ["C2 · Pack", "C3 · Books"]]);
+  // It is said for as long as the press stands.
+  made.button("Dismiss: press again").dispatch("blur");
+  assert.deepEqual([armed(made), made.classed("tc-goes")[0]?.textContent], [false, ""]);
+  // A press that was let go while its cards were read asks nothing once they are.
+  await press(made);
+  made.button("Dismiss").dispatch("blur");
+  second();
+  await settle();
+  assert.deepEqual([armed(made), made.classed("tc-goes")[0]?.textContent], [false, ""]);
+
+  // Where it cannot be read what goes too, that is said, and nothing is asked.
+  kernel.answers["card.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+  await press(made);
+  assert.deepEqual([armed(made), made.classed("tc-goes")[0]?.textContent, said(made)], [false, "", ["", "Your CYFR is busy. Try again."]]);
+
+  kernel.answers["card.list"] = (args: Json) => (args.inside ? { cards: { cards: inside } } : alone(args));
+  await press(made);
+  assert.deepEqual([goes(made), said(made)], [["C2 · Pack", "C3 · Books"], ["", ""]]);
+  made.button("Dismiss: press again").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(kernel.asked("card.act"), [{ thread: SHARED, acts: [{ dismiss: { card: "tcd_1", seen: 1, holds: "3f9a0c1d2e4b5a69" } }] }]);
+  assert.deepEqual([made.classed("tc-goes")[0]?.textContent, said(made)], ["", ["Dismissed here for everyone.", ""]]);
+});
+
+test("that a question was answered here is said beside that question, and never beside a newer one that a peer answered or that waits", async () => {
+  const newer = { title: "And where should it sleep?", question: "ffffffffffffffff" };
+  const answer = { picked: ["Netlify"], words: "", at: 1_800_000_000_000 };
+  const cases: [string, Partial<Card>][] = [
+    ["a peer answered another question", { revision: 4, waits: false, answer, ...newer }],
+    ["the same words are asked anew", { revision: 4 }],
+  ];
+  for (const late of [true, false]) {
+    for (const [what, now] of cases) {
+      let acknowledge = (_: unknown) => {};
+      const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));
+      const made = await drawn(new Cards(kernel.as, SHARED), "tcd_1");
+      const acked = async () => {
+        acknowledge({ acted: { cards: [{ card: "tcd_1", revision: 2 }] } });
+        for (let turn = 0; turn < 3; turn++) await settle();
+      };
+      (made.tagged("input")[1] as Page).checked = true;
+      made.button("Answer").click();
+      await settle();
+      if (!late) {
+        held.set("tcd_1", where({ revision: 2, waits: false, answer: { ...answer, picked: ["Fly"] } }));
+        await acked();
+        assert.deepEqual(said(made), ["Answered here for everyone. Nobody’s Aqua was started.", ""], what);
+      }
+      held.set("tcd_1", where(now));
+      changed(kernel, SHARED);
+      for (let turn = 0; turn < 3; turn++) await settle();
+      if (late) await acked();
+      assert.deepEqual([made.tagged("h3")[0]?.textContent, said(made)], [now.title ?? "Where should it run?", ["", ""]], `${what}, ${late ? "before" : "after"} the home's word of the answer came`);
+    }
+  }
+});
+
+test("an answer to a question that is another by now says that the card changed, beside what it asks now", async () => {
+  const { kernel, held } = home([where()], { refused: { reason: "stale", at: 0, revision: 2 } });
+  const made = await drawn(new Cards(kernel.as, OWN), "tcd_1");
+  (made.tagged("textarea")[0] as Page).value = "Our own box";
+  held.set("tcd_1", where({ revision: 2, title: "Where should all of it run?", question: "ffffffffffffffff" }));
+  made.button("Answer").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([made.tagged("h3")[0]?.textContent, said(made)], ["Where should all of it run?", ["", "This card changed while you looked at it. Read it as it is now."]]);
 });
