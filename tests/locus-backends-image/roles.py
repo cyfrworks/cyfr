@@ -403,7 +403,8 @@ printf '%s\\n' "$answer"
                    "the keeper to restart builds and finish its second Rust probe", timeout_s=65)
         expect("the Rust toolchain probe did not complete: context deadline exceeded" in stack.logs(),
                "the first builds role failed startup at its probe deadline")
-        url = stack.port("builds") + builder.ROUTES["health"]
+        at = stack.compose("port", GUARD, str(ROLES["builds"]["port"])).stdout.strip().splitlines()[0]
+        url = "https://" + at + builder.ROUTES["health"]
         for _ in range(2):
             status, answer, _ = post(url, {"Content-Type": "application/json"},
                                      wire_json({"version": builder.VERSION}), timeout=5)
