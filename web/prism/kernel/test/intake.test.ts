@@ -566,7 +566,7 @@ test("an account is connected at a provider this CYFR has a client at: signed fo
   const { entry, ...rest } = args;
   assert.match(entry, /^ent_/);
   const destination = { hosts: ["mail.example"], scheme: "https", port: 443, methods: ["GET", "POST"], paths: [] };
-  assert.deepEqual([op, rest], ["vault.authorize", { revision: 1, name: "Mail", provider: "example", destination, scopes: ["mail.read", "mail.send"] }]);
+  assert.deepEqual([op, rest], ["vault.authorize", { revision: 1, name: "Mail", provider: "example", destination, returns: "browser", scopes: ["mail.read", "mail.send"] }]);
   await answer({ refusal: confirm });
   assert.deepEqual(await filled, { state: "signing" });
   const asked = { op, args, idem: "k" };
