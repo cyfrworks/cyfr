@@ -286,7 +286,7 @@ fn webhook(
 ) -> Result<EntryInspectAnswer, Refusal> {
     let entries = Entries::new(core.clone());
     use entry::EntryInspectWebhookIs as Is;
-    let (is, version) = match entries.start(rows, entry, function)? {
+    let (is, at) = match entries.start(rows, entry, function)? {
         Start::Unused => (Is::Unused, None),
         Start::Unknown(at) => (Is::Unknown, Some(at)),
         Start::Function(at, function) if takes_delivery(&function) => (Is::Takes, Some(at)),
@@ -295,7 +295,10 @@ fn webhook(
     Ok(EntryInspectAnswer::Webhook {
         fills: DELIVERY_ARGUMENT.to_owned(),
         is,
-        version: version.and_then(|at| at.version().map(str::to_owned)),
+        digest: at
+            .map(|at| entries.content(rows, &at))
+            .transpose()?
+            .map(|it| it.to_string()),
         others: entries.receiving(rows, entry, OTHERS)?,
     })
 }

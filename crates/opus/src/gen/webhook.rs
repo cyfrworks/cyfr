@@ -9,16 +9,16 @@ pub mod webhook {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct WebhookCreateArgs {
-        pub sent: Sent,
-        pub signed_with: ::prima::EntryId,
-        pub starts: Starts,
-        pub title: String,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub version: Option<String>,
+        pub digest: Option<String>,
+        pub sent: Sent,
+        pub signed_with: ::prima::EntryId,
+        pub starts: Starts,
+        pub title: String,
     }
     ::prima::object_only!(WebhookCreateArgs);
     impl ::std::fmt::Debug for WebhookCreateArgs {
@@ -28,13 +28,13 @@ pub mod webhook {
     }
     impl ::prima::op::Bounded for WebhookCreateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.digest {
+                ::prima::op::check_text("digest", value, 71, 71)?;
+            }
             ::prima::op::check_within("sent", &self.sent)?;
             ::prima::op::check_written("signed_with", &self.signed_with, 40, 40)?;
             ::prima::op::check_within("starts", &self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
-            if let Some(value) = &self.version {
-                ::prima::op::check_text("version", value, 5, 64)?;
-            }
             Ok(())
         }
     }
@@ -68,11 +68,11 @@ pub mod webhook {
             recorded: true,
             resource: None,
             labels: &[
+                ("digest", "As it was looked at"),
                 ("sent", "Sent"),
                 ("signed_with", "Signed with"),
                 ("starts", "Starts"),
                 ("title", "Called"),
-                ("version", "At version"),
             ],
             summary: "Let another service start something by sending to an address of its own.",
             args_schema: None,

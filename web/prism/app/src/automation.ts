@@ -18,17 +18,17 @@ import { ownChoices } from "./threads.ts";
 /** What a feed's result has to be, for whoever writes that down. */
 const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nullable": true} takes anything. {"type": "object", "fields": {"n": {"type": "integer"}}} takes {"n": 1} and no other field. There are string, number, integer, boolean, time, enum, list, object and json.';
 
-/** The version of `entry` that was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
-async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ version?: string }> {
+/** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ digest?: string }> {
   const answer = await kernel.call("entry.inspect", { entry, webhook: called });
   if (!("webhook" in answer)) return {};
-  const { is, version, fills, others } = answer.webhook;
+  const { is, digest, fills, others } = answer.webhook;
   const instead = others.length > 0 ? `Choose one that does: ${others.slice(0, 8).join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
   if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
   if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
   if (Object.hasOwn(input, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
-  return version === undefined ? {} : { version };
+  return digest === undefined ? {} : { digest };
 }
 
 export function automation(ground: Ground): View {
