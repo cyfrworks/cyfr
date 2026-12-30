@@ -399,11 +399,15 @@ fn an_environment_past_its_frame_is_refused_before_a_buffer_is_made_for_it() {
 }
 
 async fn mask(rig: &Rig, held: &Held) -> Client {
+    mask_all(rig, vec![held.clone()]).await
+}
+
+async fn mask_all(rig: &Rig, disclosed: Vec<Held>) -> Client {
     let mut client = rig.connect();
     client
         .say(Job::Mask {
             generation: opening(1),
-            disclosed: vec![held.clone()],
+            disclosed,
         })
         .await;
     assert_eq!(client.hear_word().await, Control::Answer(Answer::Masking));
@@ -426,12 +430,12 @@ fn a_mask_lets_out_what_the_carried_one_does() {
         let rig = Rig::new(None, &Authority::new());
         let vectors = prima::testkit::vectors("locus_backends");
         let case = vectors.section("masking_stream");
-        let [secret] = case["secrets"].as_array().unwrap().as_slice() else {
-            panic!("one secret");
-        };
         let key = binding_of(CredentialKind::ApiKey, "api.example.com", true);
-        let held = rig.hold(&key, &format!("{{\"value\":{secret}}}")).await;
-        let mut client = mask(&rig, &held).await;
+        let mut secrets = Vec::new();
+        for secret in case["secrets"].as_array().unwrap() {
+            secrets.push(rig.hold(&key, &format!("{{\"value\":{secret}}}")).await);
+        }
+        let mut client = mask_all(&rig, secrets).await;
         let texts = |name: &str| {
             let texts = case[name].as_array().unwrap().iter();
             texts.map(|text| text.as_str().unwrap()).collect::<Vec<_>>()
