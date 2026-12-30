@@ -205,7 +205,7 @@ func Prepare(ctx context.Context, req builderprotocol.Request, o Options) (*Plan
 	}
 	ok, err := available(ctx, req.Language)
 	switch {
-	case err != nil:
+	case err == context.Canceled || err == context.DeadlineExceeded:
 		return nil, err
 	case !ok:
 		return nil, unavailable("the " + req.Language + " toolchain is not installed in this image")
