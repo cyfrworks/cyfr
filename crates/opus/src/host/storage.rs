@@ -616,7 +616,9 @@ impl Opus {
         let path = path_of(act, &stored.path);
         let declared = path.and_then(|path| Some((covering(&runnable.storage, &path)?, path)));
         let Some((declared, path)) = declared else {
-            return undeclared("The path is outside what the manifest names.");
+            return undeclared(
+                "The path names no file or folder, or is outside what the manifest names.",
+            );
         };
         let most = runnable.limits.max_request_size;
         let contents = stored.contents.as_deref().unwrap_or_default();

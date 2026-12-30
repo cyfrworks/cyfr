@@ -288,7 +288,7 @@ $defs:
       # Who asks: a reagent by its reference, your Aqua, or any reagent.
       caller: { type: string, minLength: 1, maxLength: 200 }
       # What it is an answer about, in one line.
-      about: { type: string, minLength: 1, maxLength: 255 }
+      about: { type: string, minLength: 1, maxLength: 3600 }
       # Whether its person may have it be for any reagent (`system.broaden`).
       may_be_for_any: { type: boolean }
       # When it ends by itself. One without is good until it is forgotten.

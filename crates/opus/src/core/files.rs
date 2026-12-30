@@ -11,14 +11,14 @@
 //! ```
 
 use prima::OfferId;
+use prima::identity::grammar::is_shown;
+use sanctum::cards::MAX_PATH_BYTES;
 
 /// Where every file of a person's is.
 const ROOT: &str = "data/";
-/// The most bytes one name of a path has, how many names a path has, and the
-/// most bytes it comes to.
+/// The most bytes one name of a path has, and how many names a path has.
 const MAX_NAME_BYTES: usize = 240;
 const MAX_NAMES: usize = 32;
-const MAX_PATH_BYTES: usize = 1_024;
 
 /// The most bytes one file has.
 pub(crate) const MAX_FILE_BYTES: u64 = 20_000_000;
@@ -27,27 +27,15 @@ pub(crate) const MAX_FILE_BYTES: u64 = 20_000_000;
 pub(crate) const MAX_FILES: u64 = 100_000;
 
 /// Whether `name` says what it is to whoever reads it: it is no step to
-/// another folder, separates nothing, and holds nothing that is not shown as
-/// it is written. Another person is offered files by their names.
+/// another folder, separates nothing, and has nothing in it that is read in
+/// another order than it is written. Another person is offered files by their
+/// names.
 fn is_name(name: &str) -> bool {
-    let hides = |c: char| {
-        // Unicode's bidirectional controls (UAX #9 §2) have what is around
-        // them read in another order.
-        c.is_control()
-            || matches!(
-                c,
-                '\u{61c}'
-                    | '\u{200e}'
-                    | '\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2066}'..='\u{2069}'
-            )
-    };
     (1..=MAX_NAME_BYTES).contains(&name.len())
         && name != "."
         && name != ".."
         && !name.contains('\\')
-        && !name.contains(hides)
+        && is_shown(name)
 }
 
 /// Whether `path` names something under `data/`. It has no `/` at its end.

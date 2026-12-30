@@ -8,7 +8,7 @@ use prima::confirm::Reference;
 use prima::teller::CredentialKind;
 use sanctum::Reader;
 use sanctum::authority::StandingKind;
-use sanctum::cards::{StorageAction, Withdrawal};
+use sanctum::cards::{MAX_PATH_BYTES, StorageAction, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{
@@ -1010,7 +1010,7 @@ async fn an_answer_for_a_folder_covers_what_is_below_it() {
 #[tokio::test]
 async fn a_path_is_one_its_manifest_names_and_is_shown_as_it_is() {
     let (home, me) = home_that_asks().await;
-    let long = format!("data/{}", "x".repeat(512));
+    let long = format!("data/{}", "x".repeat(MAX_PATH_BYTES - 4));
     let cases = [
         ("other/a", "data/", "path_undeclared"),
         ("data", "data/", "path_undeclared"),
@@ -1415,6 +1415,78 @@ async fn an_answer_ends_at_its_time() {
     assert_eq!(kept, 0);
 }
 
+/// What nobody would see in a file's name, a tool's or what a reagent says is
+/// spelled out on the card, and nothing of it is left out: the longest path is
+/// there whole, and so is what allowing it for good would allow.
+#[tokio::test]
+async fn whatever_a_file_or_a_tool_may_be_called_is_shown_whole() {
+    let (home, me) = home_that_asks().await;
+    let whole = |card: &sanctum::ops::system::Card, label: &str| {
+        let facts = card.facts.iter().filter(|it| it.label == label);
+        facts.map(|it| &*it.value).collect::<String>()
+    };
+    let folder = |end: &str| format!("data/{}{end}/", "f".repeat(1_000));
+    let mut always = Vec::new();
+    for (number, (folder, name, shown)) in (1..).zip([
+        // Two folders whose names are one but for their ends.
+        (folder("east"), "a.md", "a.md"),
+        (folder("west"), "a.md", "a.md"),
+        // Nothing takes more room to spell out than what stands here.
+        (format!("data/{}/", "\u{34f}".repeat(508)), "aa", "aa"),
+        (
+            "data/a/".to_owned(),
+            "👩\u{200d}🚀 ❤\u{fe0f}.png",
+            "👩\\u{200d}🚀 ❤\\u{fe0f}.png",
+        ),
+        (
+            "data/b/".to_owned(),
+            "a\u{3164}\u{2800}b",
+            "a\\u{3164}\\u{2800}b",
+        ),
+        // A mark is seen on its letter. Where the two make one letter it would
+        // read as that.
+        ("data/c/".to_owned(), "ที่ cafe\u{301}", "ที่ cafe\\u{301}"),
+    ]) {
+        let path = format!("{folder}{name}");
+        let kind = storage(StorageAction::Write, &path, &folder);
+        let card = asked_card(home.checks(asks(&me, number, "code", kind)).await);
+        let shows = home.card(&me, card).await;
+        let folder = folder.replace('\u{34f}', "\\u{34f}");
+        assert_eq!(whole(&shows, "Path"), format!("{folder}{shown}"));
+        assert_eq!(prima::op::Bounded::check(&shows), Ok(()));
+        let allows = whole(&shows, "Always allows");
+        assert_eq!(allows, format!("Write anything under {folder}"));
+        always.push(allows);
+        answer(home.says(&me, card, "allow_always").await);
+    }
+    // It stands by the whole of it too.
+    let stands = home.stands(&me).await;
+    let about = stands.iter().map(|it| it["about"].as_str().unwrap());
+    let mut about: Vec<_> = about.collect();
+    about.sort_unstable();
+    always.sort_unstable();
+    assert_eq!(about, always);
+
+    let name = "t".repeat(200);
+    home.served.declares("Mail", &name, "does it");
+    let kind = LineKind::Tool {
+        server: "Mail".to_owned(),
+        tool: name.clone(),
+    };
+    let card = asked_card(home.checks(asks(&me, 20, "code", kind)).await);
+    let card = home.card(&me, card).await;
+    assert_eq!(said(&card, "Tool"), Some(&*name));
+    let allows = format!("Use {name} of Mail");
+    assert_eq!(whole(&card, "Always allows"), allows);
+
+    let kind = ask("tick", "Tick ✔\u{fe0f}", "a\u{200b}b\n\t✔\u{fe0f}\r\nc");
+    let card = asked_card(home.checks(asks(&me, 21, "code", kind)).await);
+    let card = home.card(&me, card).await;
+    assert_eq!(said(&card, "It will"), Some("Tick ✔\\u{fe0f}"));
+    let payload = "a\\u{200b}b\n\t✔\\u{fe0f}\r\nc";
+    assert_eq!(card.payload.as_deref(), Some(payload));
+}
+
 /// Exactly what a reagent would do is shown whole, as it wrote it, for as
 /// long as it is asked; and what cannot be is not asked.
 #[tokio::test]
@@ -1458,12 +1530,10 @@ async fn an_ask_shows_what_would_be_done_whole_or_is_refused() {
         ("drop_table", "drop it", "a\u{0}b"),
         ("drop_table", "drop it", "a\u{1b}[2Jb"),
         ("drop_table", "drop it", "a\u{202e}b"),
-        ("drop_table", "drop it", "a\u{200b}b"),
         ("drop_table", "", "DROP"),
         ("drop_table", "  ", "DROP"),
         ("drop_table", &*long_summary, "DROP"),
         ("drop_table", "drop it\nand more", "DROP"),
-        ("drop_table", "drop it\u{2029}and more", "DROP"),
         ("drop_table", "drop\u{2066} it", "DROP"),
         ("", "drop it", "DROP"),
         ("drop\ttable", "drop it", "DROP"),
@@ -1549,10 +1619,10 @@ async fn a_person_reads_and_takes_back_their_own_answers() {
     let first = asks(&me, 1, "code", ask("act_", "do it", "it"));
     home.asked_and(&me, first, "allow_always").await;
     let given = home.stands(&me).await;
-    gives_more(&home.sanctum, id_of(&given[0]), 100).await;
+    gives_more(&home.sanctum, id_of(&given[0]), 50).await;
     let first = answer(home.answers(&me, json!({})).await)["answers"].clone();
     let page = first["answers"].as_array().unwrap();
-    assert_eq!((page.len(), &first["more"]), (100, &json!(true)));
+    assert_eq!((page.len(), &first["more"]), (50, &json!(true)));
     let about: Vec<_> = page
         .iter()
         .map(|it| it["about"].as_str().unwrap())
@@ -1561,7 +1631,7 @@ async fn a_person_reads_and_takes_back_their_own_answers() {
     let last = id_of(page.last().unwrap());
     let next = answer(home.answers(&me, json!({ "after": last })).await)["answers"].clone();
     assert_eq!(next["more"], false);
-    assert_eq!(next["answers"][0]["about"], "act_100");
+    assert_eq!(next["answers"][0]["about"], "act_050");
     assert_eq!(next["answers"].as_array().unwrap().len(), 1);
 
     // Another person of the home sees none of them, and is told of one what
@@ -1592,8 +1662,8 @@ async fn a_person_reads_and_takes_back_their_own_answers() {
     home.clock.leave_free(4 * arca::testkit::MARK);
     arca::testkit::look_at_disk(home.sanctum.store());
     let again = |number, action: &str| asks(&me, number, "code", ask(action, "do it", "it"));
-    asked_card(home.checks(again(200, "act_099")).await);
-    assert!(is_allowed(&home.checks(again(201, "act_098")).await));
+    asked_card(home.checks(again(200, "act_049")).await);
+    assert!(is_allowed(&home.checks(again(201, "act_048")).await));
 }
 
 /// An answer to an ask holds for whoever asks the same once its person

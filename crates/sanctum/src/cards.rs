@@ -14,6 +14,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use icu_normalizer::properties::{
+    CanonicalCombiningClassMapBorrowed, CanonicalCompositionBorrowed,
+};
 use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
@@ -23,6 +26,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
+use prima::words::is_unseen;
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
@@ -193,6 +197,9 @@ prima::lengths_only! {
     Fact { label, value }
 }
 
+/// The most bytes of the path of a file or a folder of a person's. A card shows
+/// any of them whole.
+pub const MAX_PATH_BYTES: usize = 1_024;
 /// The most characters of one fact.
 const PIECE_CHARS: usize = 512;
 /// The most facts a list of names is shown in, beside how many they are.
@@ -221,18 +228,23 @@ impl Fact {
     /// what its person answers for, which no card shows a part of. One that has
     /// no room for them all is not raised.
     pub fn whole(label: &str, text: &str) -> Vec<Self> {
-        let text = spelled(text);
-        let mut left = text.chars();
-        let pieces = std::iter::from_fn(|| {
-            let piece: String = left.by_ref().take(PIECE_CHARS).collect();
-            // It is spelled out already.
-            (!piece.is_empty()).then(|| Self {
-                untrusted: true,
-                ..Self::said(label, piece)
-            })
-        });
-        pieces.collect()
+        // It is spelled out already.
+        let written = |value| Self {
+            untrusted: true,
+            ..Self::said(label, value)
+        };
+        pieces(&spelled(text)).into_iter().map(written).collect()
     }
+}
+
+/// `text` in as many pieces as facts it takes.
+pub(crate) fn pieces(text: &str) -> Vec<String> {
+    let mut left = text.chars();
+    let pieces = std::iter::from_fn(|| {
+        let piece: String = left.by_ref().take(PIECE_CHARS).collect();
+        (!piece.is_empty()).then_some(piece)
+    });
+    pieces.collect()
 }
 
 impl Fact {
@@ -293,27 +305,41 @@ impl Fact {
     }
 }
 
+/// Whether `c` is seen for what it is behind `before`: neither unseen, nor a
+/// space of another kind, nor what no letter is given. A mark is, on a letter
+/// that it does not make another one of: that would read as the one it makes.
+fn is_seen(c: char, before: char) -> bool {
+    let is_mark = || CanonicalCombiningClassMapBorrowed::new().get_u8(c) != 0;
+    let composes = || {
+        let composition = CanonicalCompositionBorrowed::new();
+        composition.compose(before, c).is_some()
+    };
+    let is_plain = c.is_alphanumeric()
+        || matches!(c, '"' | '\'' | '\\')
+        || c.escape_debug().count() == 1
+        || is_mark() && before.is_alphanumeric() && !composes();
+    is_plain && !is_unseen(c)
+}
+
 /// `text` with what nobody would see in it spelled out, as `\u{a}` for the end
 /// of a line. Of two texts that differ, no two are spelled alike: each `\` that
 /// stands right before something that is spelled out, or that reads as if it
 /// were, is there twice.
-fn spelled(text: &str) -> String {
-    let is_seen = |c: char| {
-        c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1
-    };
+pub(crate) fn spelled(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut slashes = 0;
+    let (mut slashes, mut before) = (0, '\0');
     for (at, c) in text.char_indices() {
+        let is_seen = is_seen(c, std::mem::replace(&mut before, c));
         if c == '\\' {
             slashes += 1;
             out.push(c);
             continue;
         }
-        if !is_seen(c) || text[at..].starts_with("u{") {
+        if !is_seen || text[at..].starts_with("u{") {
             out.extend(std::iter::repeat_n('\\', slashes));
         }
         slashes = 0;
-        if is_seen(c) {
+        if is_seen {
             out.push(c);
         } else {
             out.extend(c.escape_unicode());

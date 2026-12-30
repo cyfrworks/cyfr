@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
+use prima::words::is_unseen;
 use prima::{Class, Reason, Refusal};
 
 use crate::card::MAX_LINE_CHARS;
@@ -124,24 +125,6 @@ pub(crate) fn shortened(patterns: &[String]) -> String {
         line.push_str(pattern);
     }
     line
-}
-
-/// A character nobody sees where it stands: it controls something, turns
-/// what is around it about, or hides in it.
-fn is_unseen(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{ad}'
-                | '\u{61c}'
-                | '\u{180e}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}'
-                | '\u{e0000}'..='\u{e007f}'
-        )
 }
 
 /// Whether a part of an address of this `name` holds what whoever sees the

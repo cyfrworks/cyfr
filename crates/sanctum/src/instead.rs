@@ -15,7 +15,7 @@ use prima::{Class, Reason, Refusal};
 
 use crate::called::quoted;
 use crate::cards::Also;
-use crate::deck::{self, Goes, Stands, inert};
+use crate::deck::{self, Goes, MAX_VALUE_CHARS, Stands, inert, shortened};
 use crate::grants;
 use crate::handlers::kind_word;
 use crate::rows::{EntryRow, EntryState};
@@ -159,6 +159,7 @@ fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Wa
         let ways = given.iter().filter(|(_, it)| *it == goes);
         let ways: BTreeSet<_> = ways
             .map(|(answer, _)| format!("{}: {}", answer.named, answer.about))
+            .map(|said| shortened(&said, MAX_VALUE_CHARS))
             .collect();
         if each.len() > MAX_ITEMS || ways.len() > MAX_ITEMS {
             return Err(TOO_MANY);

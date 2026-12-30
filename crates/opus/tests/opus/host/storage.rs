@@ -1117,6 +1117,31 @@ async fn an_append_is_charged_once_however_often_its_file_grows() {
     assert_eq!(cards()[1][0].1, "spent");
 }
 
+/// Whatever a person may call a file of theirs, a run can ask about, and does
+/// once they allow it: the longest path, and names with something in them that
+/// nobody sees.
+#[tokio::test]
+async fn a_run_is_let_at_whatever_its_person_may_call_a_file() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let long = format!("data/notes{}", format!("/{}", "n".repeat(168)).repeat(6));
+    assert_eq!(long.len(), 1_024);
+    let paths = [
+        &*long,
+        "data/notes/👩\u{200d}🚀.md",
+        "data/notes/❤\u{fe0f}\u{3164}.md",
+    ];
+    for (ask_no, path) in (1..).zip(paths) {
+        puts(&home, &browser, path, "theirs").await;
+        let writes = brings(ask_no, "write", path, b"its");
+        let card = asks(&home, run, &mut runner, &writes).await;
+        allows(&home, &browser, card, "allow_once").await;
+        let wrote = runner.call(Callback::Storage, &writes).await.ok();
+        assert_eq!(wrote.get("path").unwrap().as_text(), Some(path));
+    }
+}
+
 /// What could not be written wherever anyone allowed it is told as that, and
 /// nobody is asked.
 #[tokio::test]
@@ -1130,7 +1155,7 @@ async fn what_cannot_be_written_is_asked_of_nobody() {
     for (path, kind) in [
         ("data/one.txt", "storage_conflict"),
         ("data/notes/a.md/b.md", "storage_conflict"),
-        (long.as_str(), "invalid_request"),
+        (long.as_str(), "storage_denied"),
     ] {
         for act in ["write", "append"] {
             let refused = runner

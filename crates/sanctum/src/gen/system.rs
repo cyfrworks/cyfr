@@ -523,7 +523,7 @@ pub mod system {
     }
     impl ::prima::op::Bounded for Answer {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("about", &self.about, 1, 255)?;
+            ::prima::op::check_text("about", &self.about, 1, 3600)?;
             ::prima::op::check_text("answer", &self.answer, 1, 64)?;
             ::prima::op::check_text("caller", &self.caller, 1, 200)?;
             if let Some(value) = &self.until {

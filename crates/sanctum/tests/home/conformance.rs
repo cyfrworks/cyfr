@@ -867,9 +867,16 @@ impl Home {
         let ask = asked_card(self.checks(Line { kind, ..line }).await);
         let always = json!({ "card": ask, "revision": 0, "verdict": "allow_always" });
         answer(self.settle(caller, raw(always)).await);
-        let given = answer(self.asks(caller, "system.answers", raw(json!({}))).await);
-        let mut given = given["answers"]["answers"].as_array().unwrap().iter();
-        let given = given.find(|it| it["about"] == action).unwrap();
+        // They have more by now than one page holds.
+        let mut after = json!({});
+        let given = loop {
+            let page = answer(self.asks(caller, "system.answers", raw(after)).await);
+            let page = page["answers"]["answers"].as_array().unwrap().clone();
+            after = json!({ "after": page.last().unwrap()["answer"] });
+            if let Some(given) = page.into_iter().find(|it| it["about"] == action) {
+                break given;
+            }
+        };
         Things {
             number,
             entry,

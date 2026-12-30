@@ -331,7 +331,7 @@ async fn what_no_card_can_show_is_asked_of_nobody() {
         ("Drop t", ""),
         // A line that reads as another, and one that is not to be read.
         ("Drop \u{202e}t", "DROP TABLE t;"),
-        ("Drop t", "DROP TABLE \u{200b}t;"),
+        ("Drop t", "DROP TABLE \u{202e}t;"),
         ("Drop t\nand nothing else", "DROP TABLE t;"),
         ("Drop t", long.as_str()),
     ];
