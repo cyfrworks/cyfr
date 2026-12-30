@@ -27,6 +27,9 @@ const ENDED: Partial<Record<Build["state"], string>> = { queued: "The build is w
 const STATES: Record<Build["state"], string> = { queued: "Waiting for the builder", running: "Building", built: "Built", refused: BUILT_NOTHING.other };
 const stands = ({ state, reason }: Build) => (state === "refused" && reason ? BUILT_NOTHING[reason] : STATES[state]);
 
+/** What became of what was typed where a file is another by now. */
+const KEPT = "Nothing was written, and what you wrote is still here.";
+
 /** A file of the source of `entry`, as whatever writes it is told from what writes another. */
 export const fileOf = (entry: string, path: string) => `${entry} ${path}`;
 
@@ -184,7 +187,12 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
       {
         of: () => fileOf(own, path),
         send: "Save",
-        over: { there: () => stoodAt(path, () => `${path} was changed elsewhere since you opened it. Nothing was written, and what you wrote is still here.`) },
+        over: {
+          async there() {
+            const now = await stoodAt(path, () => `${path} was changed elsewhere since you opened it. ${KEPT}`);
+            return now.now ? now : { ...now, now: { says: `${path} was removed elsewhere since you opened it. ${KEPT}`, shown: [], send: "Write it again" } };
+          },
+        },
       },
     );
     const area = form.querySelector("textarea") as HTMLTextAreaElement;

@@ -466,6 +466,56 @@ test("a source file that begins with a byte order mark has it still once it was 
   assert.equal(held.files["a.html"], text);
 });
 
+test("a file that is edited keeps the end of each line outside the edit, and what is typed ends as the file's first line does", async () => {
+  const cases: [text: string, typed: (held: string) => string, saved: string][] = [
+    ["one\r\ntwo\r\nthree\r\n", (held) => held.replace("two", "2\nand a half"), "one\r\n2\r\nand a half\r\nthree\r\n"],
+    ["one\r\ntwo\r\nthree\r\n", (held) => `zero\n${held}four\n`, "zero\r\none\r\ntwo\r\nthree\r\nfour\r\n"],
+    ["one\r\ntwo\r\n", (held) => held.replace("two\n", ""), "one\r\n"],
+    // Lines that end in several ways stay so.
+    ["one\r\ntwo\nthree\rfour", (held) => held.replace("two", "2"), "one\r\n2\nthree\rfour"],
+    ["one\ntwo\r\nthree", (held) => held.replace("three", "3\n4"), "one\ntwo\r\n3\n4"],
+    // Two ends that would read as one lose no line.
+    ["one\rtwo\nthree", (held) => held.replace("two", ""), "one\n\nthree"],
+    ["one\ntwo", (held) => `${held}\r\nthree`, "one\ntwo\nthree"],
+  ];
+  for (const [text, typed, saved] of cases) {
+    const { held, view } = await sourced({ "a.txt": text });
+    view.button("Edit").click();
+    await rest();
+    const open = form(view, "Edit a.txt");
+    const area = open.tagged("textarea")[0] as Page;
+    area.value = typed(area.value);
+    open.button("Save").click();
+    await rest();
+    assert.equal(held.files["a.txt"], saved, JSON.stringify(text));
+  }
+});
+
+test("a file that was removed elsewhere while it is edited is said to be, and is written again only as its person says so", async () => {
+  const { held, elsewhere, kernel, view } = await sourced({ "a.txt": "a" });
+  view.button("Edit").click();
+  await rest();
+  const open = form(view, "Edit a.txt");
+  (open.tagged("textarea")[0] as Page).value = "mine";
+  delete held.files["a.txt"];
+  held.revision++;
+  open.button("Save").click();
+  await rest();
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["a.txt was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.", "Write it again", "mine"]);
+  // Another is there by then: it is shown, and not written over unseen.
+  elsewhere("a.txt", "theirs");
+  open.button("Write it again").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], open.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
+  delete held.files["a.txt"];
+  held.revision++;
+  open.button("Write it all the same").click();
+  await rest();
+  open.button("Write it again").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], kernel.asked("source.write").at(-1)?.at, open.isConnected], ["mine", 7, false]);
+});
+
 test("how a file of one's own was written is said of that file, and not of another name", async () => {
   const written = later();
   const { ground } = setup({ "file.list": { files: { files: [] } }, "file.write": () => written.promise });
