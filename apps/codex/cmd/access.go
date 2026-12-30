@@ -1035,14 +1035,16 @@ func browserClose(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 				dropNginxSite(out, p.Old)
 			}
 		}
-		// .env holds the new head now, CYFR started as it says or on
-		// this machine only: a CYFR no one is set up on is set up at the
-		// new address. One someone is set up on needs nothing more said:
-		// the preview listed what changes.
+		// .env holds the new head now: a CYFR no one is set up on is set up
+		// at the new address, or here where it started on this machine
+		// only. One someone is set up on needs nothing more said: the
+		// preview listed what changes.
 		if len(p.AddressChanges) > 0 {
 			switch {
 			case c.fresh:
 				fmt.Fprintln(out, "Next: cyfr up, which prints the link that sets up its first person.")
+			case setupMinted != "" && !done:
+				fmt.Fprintln(out, setupHereAlone(out, p.NewWords))
 			case setupMinted != "":
 				fmt.Fprintln(out, setupNext(out, p.New, p.NewWords))
 			}

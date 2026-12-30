@@ -91,7 +91,7 @@ A CYFR that runs is stopped for some seconds for it, so it asks first; `--yes` d
 ssh -L 4000:127.0.0.1:4000 you@your-server
 ```
 
-Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr up` asks whether you want one, and prints the setup link at it.
+Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr up` asks whether you want one, and prints the setup link at it too.
 
 ### 4. Give Aqua a model
 

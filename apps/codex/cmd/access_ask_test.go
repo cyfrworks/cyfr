@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -121,6 +122,42 @@ func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
 			}
 			if err != nil || !strings.Contains(out, "CYFR is running.\n") || !strings.Contains(out, c.said) {
 				t.Errorf("cyfr up exits %v, want 0, and it to say:\n%s\nit printed:\n%s", err, c.said, out)
+			}
+		})
+	}
+}
+
+// A tailnet chosen at the question that cannot serve CYFR yet leaves it on this
+// machine alone, where the setup link opens: the last one said is that one,
+// over SSH with what brings it to the person's own computer, with what makes
+// one for the tailnet once it serves CYFR, and then why it does not. No setup
+// link is given where nothing answers.
+func TestATailnetThatIsNotReadyLeavesTheSetupLinkHere(t *testing.T) {
+	overSSH(t)
+	for _, remote := range []bool{false, true} {
+		t.Run(fmt.Sprintf("over SSH %v", remote), func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			saved := machine.remote
+			t.Cleanup(func() { machine.remote = saved })
+			machine.remote = func() bool { return remote }
+			s.engine.addressChanges = []string{"Every browser signs in again."}
+			local := startedLocalReceipt("switch")
+			s.engine.switchReceipt = &local
+			out, err := firstUp(t, true, "2", "yes", "yes")
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			_, after, _ := strings.Cut(out, "Do you want another way in?")
+			want := setHere(projectPrivate(t), setupTokenOf(t))
+			if remote {
+				want = tunnelledTo(projectPrivate(t), setupTokenOf(t))
+			}
+			want = strings.TrimPrefix(want, "\n") + hereAlone + access.Refuse("tailnet_node_mismatch", mismatch()).Message() + "\n"
+			if !strings.Contains(after, want) {
+				t.Errorf("cyfr up ended\n%s\nwant it to say\n%s", after, want)
+			}
+			if strings.Contains(out, "ts.net/setup#") {
+				t.Errorf("cyfr up gives a setup link where nothing answers:\n%s", out)
 			}
 		})
 	}
