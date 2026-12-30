@@ -77,7 +77,7 @@ pub mod settings {
     }
     impl ::prima::op::Bounded for SettingsUpdateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.caps)?;
+            ::prima::op::check_within("caps", &self.caps)?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),
