@@ -93,6 +93,33 @@ test("every page shows what the home holds, and none of what an outsider wrote i
   }
 });
 
+test("Runs shows the next step for each refused call", async () => {
+  const cases = [
+    ["call_missing_argument", "Supply all required inputs"],
+    ["call_unknown_function", "Choose one it exports"],
+  ] as const;
+  const refused = cases.map(([call_refusal], index) => ({
+    run: `exec_${index}`, entry: "r:local.http", function: "api#read",
+    state: "failed", origin: "interactive", started_at: 1, call_refusal,
+  }));
+  const { ground: on } = await ground({
+    "run.list": { runs: { runs: refused } },
+    "run.get": ({ run: id }: Json) => ({ run: { run: refused.find((one) => one.run === id), uncertain: [] } }),
+  });
+  const list = automation(on);
+  const listed = await shown(list);
+  for (const [index, [, next]] of cases.entries()) {
+    assert.ok(listed.textContent.includes(next), next);
+    const view = run(on, refused[index]!.run);
+    const details = await shown(view);
+    assert.ok(details.textContent.includes(next), next);
+    const output = details.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Output");
+    assert.equal(output?.hidden, true);
+    view.end?.();
+  }
+  list.end?.();
+});
+
 test("a page whose home answers nothing says so in a sentence, and is there all the same", async () => {
   const { ground: on, kernel } = await ground();
   kernel.answers = {};
