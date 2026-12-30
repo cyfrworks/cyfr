@@ -277,8 +277,7 @@ func (s *Spawn) pushLocked(e Event) {
 }
 
 // Taken is the owner's word that it took one data event: the next frame
-// is handed then, and the connection read again once every whole frame of
-// the last read was. A take restarts the drain's clock on what the owner
+// is handed then, and the one behind it read. A take restarts the drain's clock on what the owner
 // still owes, and one that leaves nothing owed stops it: the next frame
 // handed starts it anew.
 func (s *Spawn) Taken() {
@@ -860,13 +859,12 @@ func (w *writer) refuse() {
 	}
 }
 
-// readLoop reads the connection one read at a time and hands its owner
-// what it carried a frame at a time, in the connection's order: the next
-// only once the owner took the last, or, from the keeper's `released` or a
-// cut, without its word until the connection ends, within DrainBound; and
-// it reads again only once every whole frame of the last read was handed.
-// Its end, a fault among the ways, is the connection's, after what came
-// before it.
+// readLoop reads the connection a frame at a time and hands its owner what it carried, in
+// the connection's order: the next only once the owner took the last, or, from the
+// keeper's `released` or a cut, without its word until the connection ends, within
+// DrainBound. It waits for that word with the next frame read, and not before it reads it:
+// that a piece was taken is a write's to hear, which the owner may be waiting for as it
+// owes. Its end, a fault among the ways, is the connection's, after what came before it.
 func (s *Spawn) readLoop(conn net.Conn) {
 	// The frame that comes: its header, and its payload once that is in, of which came
 	// is there. The payload is made as long as it is and handed as it is, so a connection
@@ -876,41 +874,34 @@ func (s *Spawn) readLoop(conn net.Conn) {
 	var payload []byte
 	begun, came := 0, 0
 	for {
-		s.mu.Lock()
-		for s.owed > 0 && !s.draining && !s.done && !s.broken {
-			s.mu.Unlock()
-			<-s.reader
-			s.mu.Lock()
-		}
-		done := s.done
-		s.mu.Unlock()
-		if done {
-			s.connGone(conn, false)
-			return
-		}
 		into := header[begun:]
 		if begun == len(header) {
 			into = payload[came:]
 		}
 		n, end := conn.Read(into)
+		fault := false
 		if begun < len(header) {
 			if begun += n; begun == len(header) {
 				var length int
 				var err error
-				if stream, length, err = frame.Begins(header); err != nil {
-					s.connGone(conn, true)
-					return
+				stream, length, err = frame.Begins(header)
+				if fault = err != nil; !fault {
+					payload, came = make([]byte, length), 0
 				}
-				payload, came = make([]byte, length), 0
 			}
 		} else {
 			came += n
 		}
-		if begun == len(header) && came == len(payload) {
-			if !s.take(stream, payload) {
-				s.connGone(conn, true)
-				return
-			}
+		whole := !fault && begun == len(header) && came == len(payload)
+		if (whole && stream != frame.StreamTaken || fault || end != nil) && s.waitsForOwner() {
+			s.connGone(conn, false)
+			return
+		}
+		if fault || whole && !s.take(stream, payload) {
+			s.connGone(conn, true)
+			return
+		}
+		if whole {
 			begun, payload = 0, nil
 		}
 		if end != nil {
@@ -924,6 +915,19 @@ func (s *Spawn) readLoop(conn net.Conn) {
 			return
 		}
 	}
+}
+
+// waitsForOwner waits until the owner owes nothing, or its word is not waited for any
+// more, and answers whether the spawn is done.
+func (s *Spawn) waitsForOwner() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.owed > 0 && !s.draining && !s.done && !s.broken {
+		s.mu.Unlock()
+		<-s.reader
+		s.mu.Lock()
+	}
+	return s.done
 }
 
 // stdinTimeout leaves the relay open while the owner retires the spawn.
