@@ -46,6 +46,11 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 			if _, status := d.ask("home.example"); status != http.StatusOK {
 				t.Fatalf("it answers %d", status)
 			}
+			// By this it is seen on the disk that the home was open here: cyfrd leaves it, and
+			// the stand-in does not.
+			if err := os.WriteFile(filepath.Join(root, "homes", kept, "home", "home.db"), []byte("a database"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			own := programsKept(t, root, kept)
 			others := programsKept(t, root, "ponmlkjihgfedcba")
 			d.ends(d.terminate)

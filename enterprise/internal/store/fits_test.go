@@ -752,7 +752,7 @@ func TestOfManyThatOpenANewFileEachHasItOrIsToldThatAnotherDoes(t *testing.T) {
 		t.Error("none had it")
 	}
 	must(t, open(t, path).Add(home(1)))
-	if there := slices.Sorted(maps.Keys(folder(t, path))); !slices.Equal(there, []string{"hostd.db", "hostd.db-wal"}) {
+	if there := slices.Sorted(maps.Keys(folder(t, path))); !slices.Equal(there, []string{"hostd.db", "hostd.db-wal", "hostd.run"}) {
 		t.Errorf("there is %v", there)
 	}
 }

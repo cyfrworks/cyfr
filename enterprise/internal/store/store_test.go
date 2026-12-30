@@ -252,7 +252,7 @@ func TestTheRowOfAHomeThatWasRemovedGoes(t *testing.T) {
 }
 
 // Whoever copies the file once it is closed has all that was written, and
-// needs nothing of what was beside it.
+// needs nothing of what was beside it. Elsewhere it is one that was put back.
 func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
 	folder := t.TempDir()
 	path := filepath.Join(folder, "hostd.db")
@@ -268,7 +268,7 @@ func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
 	must(t, err)
 	copied := filepath.Join(t.TempDir(), "hostd.db")
 	must(t, os.WriteFile(copied, text, 0o600))
-	one.State, one.NextWake, one.Leased = Barred, due, 9
+	one.State, one.NextWake, one.Leased, one.Held = Barred, due, 9, true
 	if got := rows(t, open(t, copied)); !reflect.DeepEqual(got, []Home{one}) {
 		t.Errorf("a copy holds %+v", got)
 	}
