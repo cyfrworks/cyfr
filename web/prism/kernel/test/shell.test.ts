@@ -279,7 +279,7 @@ test("back from the account's pages, only the tab that asked settles the card an
   const store = new FakeStore();
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1" } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
-  const origin = await document_({ store, fragment: "c2lnbmVk" });
+  const origin = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   origin.home.greet();
   await settle();
   const settled = origin.home.sent.at(-1) as Json;
@@ -295,7 +295,7 @@ test("back from the account's pages, only the tab that asked settles the card an
   // A tab handed the same return without the call: nothing is settled, and it says why.
   const other = new FakeStore();
   other.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
-  const stranger = await document_({ store: other, fragment: "c2lnbmVk" });
+  const stranger = await document_({ store: other, page: "/login", fragment: "c2lnbmVk" });
   stranger.home.greet();
   await settle();
   assert.equal(stranger.home.sent.some(({ t }) => t === "call"), false);
@@ -312,7 +312,7 @@ test("back from the account's pages, only the tab that asked settles the card an
 test("a sign-in's return is exchanged at the door before the socket opens", async () => {
   const store = new FakeStore();
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
-  const kernel = await document_({ store, fragment: "c2lnbmVk" });
+  const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   assert.deepEqual(kernel.doors(), [{ signed: "c2lnbmVk" }]);
   assert.equal(store.getItem("cyfr.handoff"), null);
   assert.equal(kernel.home.sockets.length, 1);
@@ -323,11 +323,17 @@ test("a sign-in's return is exchanged at the door before the socket opens", asyn
   assert.equal(kernel.arrivals(), 0);
   kernel.signIn.click();
   await settle();
-  const signedIn = await document_({ store, fragment: "c2lnbmVk" });
+  const signedIn = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   signedIn.home.greet();
   assert.equal(signedIn.arrivals(), 1);
   signedIn.end();
 });
+
+/** The home answers that nobody is signed in. */
+function nobody(kernel: Awaited<ReturnType<typeof document_>>): void {
+  kernel.home.last.heard.open();
+  kernel.home.say({ t: "revoke", reason: "no_session" });
+}
 
 /** What a home's own links hold: the token it is set up by, and an invitation's code. */
 const links = [
@@ -346,6 +352,7 @@ test("a link that sets up a home or invites to it is signed for, and its word go
     const kept = [["cyfr.handoff", JSON.stringify({ kind: page.slice(1), [name]: word })]];
     assert.deepEqual([kernel.address(), kernel.posts, [...store.held]], [page, [], kept]);
     const again = await document_({ store, page });
+    nobody(again);
     assert.deepEqual([again.signIn.textContent, again.posts, [...store.held]], [says, [], kept]);
     assert.deepEqual([kernel.signIn.textContent, kernel.signIn.hidden, kernel.status.textContent, kernel.home.sockets.length], [says, false, "", 0]);
 
@@ -374,6 +381,9 @@ test("back with nothing signed, as when getting a name outlasts the request, the
     // However often the page is loaded, at the link's own address or where the account's pages lead back to.
     for (const at of [page, page, "/login", "/login"]) {
       const loaded = await document_({ store, page: at });
+      // Whether somebody is signed in is asked first, and the word outlasts a load in between.
+      assert.deepEqual([loaded.signIn.hidden, loaded.home.sockets.length, [...store.held]], [true, 1, [["cyfr.handoff", handoff]]], at);
+      nobody(loaded);
       assert.deepEqual([loaded.signIn.textContent, loaded.signIn.hidden, loaded.status.textContent, loaded.posts], [says, false, "", []], at);
     }
     // Of another link's page it opens nothing.
@@ -384,9 +394,8 @@ test("back with nothing signed, as when getting a name outlasts the request, the
 
     store.setItem("cyfr.handoff", handoff);
     const back = await document_({ store, page: "/login" });
-    assert.deepEqual([back.signIn.textContent, back.signIn.hidden, back.status.textContent], [says, false, ""]);
-    // Nothing is asked of the home before it is pressed, and no older session is opened.
-    assert.deepEqual([back.posts, back.home.sockets.length], [[], 0]);
+    nobody(back);
+    assert.deepEqual([back.signIn.textContent, back.signIn.hidden, back.status.textContent, back.posts], [says, false, "", []]);
     back.signIn.click();
     await settle();
     // The door is asked for a new request, and the account's pages get that alone.
@@ -401,6 +410,38 @@ test("back with nothing signed, as when getting a name outlasts the request, the
     const own = await document_({ store });
     assert.deepEqual([own.home.sockets.length, own.signIn.textContent, [...store.held]], [1, "Sign in", []]);
     own.end();
+  }
+});
+
+test("a word the tab kept is offered to nobody who is signed in: a browser may bring back one that was used", async () => {
+  for (const { page, word, name } of links) {
+    for (const at of [page, "/login"]) {
+      const store = new FakeStore();
+      store.setItem("cyfr.handoff", JSON.stringify({ kind: page.slice(1), [name]: word }));
+      const kernel = await document_({ store, page: at });
+      kernel.home.greet();
+      assert.deepEqual([kernel.signIn.hidden, kernel.status.textContent, kernel.frames().length, kernel.arrivals()], [true, "", 1, 1], at);
+      assert.deepEqual([kernel.posts, [...store.held]], [[], []], at);
+      // Signed out of later, the page is at sign-in, and the word is no more.
+      kernel.home.say({ t: "revoke", reason: "signed_out" });
+      assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent], ["Sign in", "Sign in to open your CYFR."], at);
+    }
+  }
+});
+
+test("a card's address opened in a tab where a link waits, or that left to sign, opens the home: only where the account's pages lead back to is an answer read", async () => {
+  const waits = [...links.map(({ page, word, name }) => ({ kind: page.slice(1), [name]: word })), { kind: "sign_in" }, { kind: "confirm", card: CARD, revision: 2 }];
+  for (const left of waits) {
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", JSON.stringify(left));
+    const kernel = await document_({ store, fragment: CARD });
+    kernel.home.greet();
+    await settle();
+    assert.deepEqual([kernel.posts, kernel.home.sent.some(({ t }) => t === "call"), [...store.held]], [[], false, []], left.kind);
+    assert.deepEqual([kernel.status.textContent, kernel.frames().length], ["", 1], left.kind);
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+    assert.equal(kernel.system.open, true, left.kind);
+    kernel.end();
   }
 });
 
@@ -555,7 +596,7 @@ test("the application opens no form over a card, and what the kernel says over o
   const store = new FakeStore();
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1" } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
-  const kernel = await document_({ store, fragment: "c2lnbmVk" });
+  const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   kernel.home.greet("app1");
   const app = application(kernel);
   const approve = () => kernel.system.querySelectorAll("button").find((made) => made.textContent === "Allow once")?.click();
@@ -611,7 +652,7 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   const store = new FakeStore();
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "channel.pair", args: { platform: "telegram", bot: "e" }, idem: "k1" } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
-  const kernel = await document_({ store, fragment: "c2lnbmVk" });
+  const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   kernel.home.greet();
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
   await settle();

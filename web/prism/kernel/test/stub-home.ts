@@ -30,6 +30,8 @@ export interface Options {
   signedIn?: boolean;
   port?: number;
   accountPort?: number;
+  /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
+  accounts?: string;
 }
 
 /** A secret the stub's teller opened, and the binding it opened under. */
@@ -41,6 +43,8 @@ export interface Opened {
 export interface StubHome {
   origin: string;
   accounts: string;
+  /** What `/account/sign` serves there. */
+  signPage: string;
   /** Every secret stored, opened as a teller opens it. */
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
@@ -685,11 +689,12 @@ document.getElementById("sign").onclick = () => {
     response.writeHead(found ? 200 : 404, { "content-type": TYPES.html! }).end(found ? signPage : "");
   });
   origin = `http://127.0.0.1:${await listen(home, options.port ?? 0)}`;
-  accounts = `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
+  accounts = options.accounts ?? `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
 
   return {
     origin,
     accounts,
+    signPage,
     opened,
     heard,
     probes,

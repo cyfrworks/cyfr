@@ -2293,6 +2293,7 @@ describe("ways on", () => {
     const addresses = []
     await createdRun(doc, {...env, passkeys: passkey, readdress: (address) => addresses.push(address)})
     doc.getElementById("name").value = "bob"
+    doc.getElementById("name").handlers.input()
     await doc.getElementById("create").click()
     await doc.getElementById("saved").click()
     assert.deepEqual([doc.getElementById("done").hidden, addresses], [false, ["devices"]], "one who came by themselves is at their passkeys")

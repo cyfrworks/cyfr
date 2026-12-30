@@ -66,6 +66,9 @@ async function slice() {
   assert.deepEqual(await back(), ["reload", ""]);
   step("Back after signing in is the application, though the browser had the page that asked to sign in in its memory");
 
+  // Nobody is in any more: to somebody who is, the page of a link is the home.
+  await page.call(KERNEL, click, "button", "Sign out");
+  await page.waitFor(KERNEL, "sign-in, once signed out", () => [...document.querySelectorAll("header button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.goto(`${home.origin}/invite#${home.invite()}`);
   const joins = () => [...document.querySelectorAll("header button")].some((made) => made.textContent === "Join this CYFR" && !made.hidden);
   const invited = /^http:\/\/127\.0\.0\.1:\d+\/invite$/;
@@ -276,8 +279,10 @@ async function slice() {
 
 // Its home and its browser are ended however it goes: done, failed, out of time or told to stop.
 await proof(async (keep) => {
-  home = keep(await stubHome({ dist: at("../dist") }));
+  // The account's pages are on a site of their own, as they are for everybody: a browser gives each site a process, and each process its own copy of a tab's storage.
+  home = keep(await stubHome({ dist: at("../dist"), accounts: "https://accounts.test" }));
   page = keep(await browser());
+  await page.serve(home.accounts, home.signPage);
   ({ answer, sign, store } = person(page, KERNEL));
   await slice().catch((why) => {
     console.error(`\nFAILED after ${passed.length} steps`);

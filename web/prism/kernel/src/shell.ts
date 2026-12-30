@@ -94,6 +94,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
   let signed = "";
+  /** The card its person signed, once, on the account's pages. */
+  let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
+  /** The link this tab kept the word of, until the home says whether somebody is signed in: a tab's storage may come back from a browser's memory with a word that was used since. */
+  let waiting: Link | undefined;
   /** The door its button asks. */
   let door: Door = { kind: "sign_in" };
   /** What became of what this page was opened with, said once. */
@@ -120,8 +124,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
           browser.store.setItem(reason, CATALOG_DIGEST);
           return browser.leave("/");
         }
-        stand(reason === "mismatch" ? older(release) : notice || unsigned || undefined);
+        if (waiting && reason === "no_session") invited(waiting);
+        else stand(reason === "mismatch" ? older(release) : notice || unsigned || undefined);
         notice = unsigned = "";
+        waiting = undefined;
         signIn.focus();
       },
       connected(is) {
@@ -158,6 +164,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     guard,
   });
 
+  /** Keeps the word of `link` until it is known whether somebody is signed in. */
+  function wait(link: Link): void {
+    waiting = link;
+    confirmations.keep(link);
+  }
+
   /** The door a link opened stands alone, where there is an account to sign in with, until its person presses it. */
   function invited(link: Link): SystemLayer {
     door = link;
@@ -176,6 +188,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function ready(told: Ready): void {
     signIn.hidden = true;
     signedIn.hidden = false;
+    // Whoever is in needs no link.
+    if (waiting) confirmations.returned();
+    waiting = undefined;
     browser.arrived();
     // Another activation is another run of the home, whose streams have ended by now.
     activation = told.activation;
@@ -183,7 +198,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     watch();
     if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
     load();
-    if (handoff?.kind === "confirm") {
+    if (handoff) {
       const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
@@ -263,16 +278,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // What waited for a form to close is loaded once it has.
   forms.dialog.addEventListener("close", load);
   document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element), stage, forms.dialog, layer.dialog);
-  // Back from the account's pages: what they signed is in the fragment, and
-  // only this page reads it, and only when it left for them.
-  let handoff: Handoff | undefined = confirmations.returned();
+  const left = confirmations.returned();
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {
     // Each is opened by a link with one word in it, used once. Whatever this tab had left for is dropped, so the
     // word goes to no other door, and one that is refused opens no older session. Nor is what the tab kept of
     // whoever was here before kept for whoever the word lets in.
-    const left = handoff;
-    handoff = undefined;
     const word = browser.fragment();
     const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
     if (isOne) {
@@ -280,30 +291,31 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       return invited(page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word });
     }
     if (word !== "") notice = "This link opens nothing.";
-    // Loaded again, or come back to: its word is in the tab while no door has been handed it.
-    else if (isLink(left) && `/${left.kind}` === page) return invited(left);
+    else if (isLink(left) && `/${left.kind}` === page) wait(left);
     else unsigned = "This link opens nothing.";
   } else if (page === "/auth/oauth/callback") {
     // Back from another service, which its person let this CYFR into. What it answers is the home's alone to read.
     const query = browser.query();
     const [state, code] = [query.get("state"), query.get("code")];
     if (!state || !code || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
-  }
-  signed = handoff ? browser.fragment() : "";
-  if (signed === "") {
-    // Back with nothing signed, as when getting a name took longer than a request lasts: the link's word went to no door yet.
-    if (page === "/login" && isLink(handoff)) return invited(handoff);
-    handoff = undefined;
-  }
-  if (handoff && handoff.kind !== "confirm") {
-    const { kind, ...word } = handoff;
-    const answer = await post(DOORS[kind], { signed, ...word });
-    if (!answer && isLink(handoff)) {
-      invited(handoff);
-      return stand(UNREACHED);
+  } else if (page === "/login" && left) {
+    // Back from the account's pages, which lead here and nowhere else: what they signed is in the fragment, and
+    // only this page reads it, and only when it left for them.
+    signed = browser.fragment();
+    if (signed === "") {
+      // Nothing is signed, as when getting a name took longer than a request lasts.
+      if (isLink(left)) wait(left);
+    } else if (left.kind === "confirm") handoff = left;
+    else {
+      const { kind, ...word } = left;
+      const answer = await post(DOORS[kind], { signed, ...word });
+      if (!answer && isLink(left)) {
+        invited(left);
+        return stand(UNREACHED);
+      }
+      // A link that is refused opens no older session.
+      if (!answer?.ok && kind !== "sign_in") return stand(REFUSED);
     }
-    // A link that is refused opens no older session.
-    if (!answer?.ok && kind !== "sign_in") return stand(REFUSED);
   }
   sync.start();
   return layer;
