@@ -127,6 +127,12 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 		}
 	case restored.Unclear:
 		if !word {
+			e.mu.Lock()
+			shut := t.shut
+			e.mu.Unlock()
+			if is.Node == e.self && shut != "" {
+				return fmt.Errorf("this node took the home over before hostd.db was put back, and it did not open as that was typed again: %s. `cyfr-hostd standby takeover %s` tries once more, and `cyfr-hostd standby clear %s` has this node stand by for it no more", shut, row.Home, row.Home)
+			}
 			more := ""
 			if is.Node == e.self {
 				more = fmt.Sprintf("`cyfr-hostd standby takeover %s` has it open here, if this node took it over. Else ", row.Home)
@@ -170,5 +176,5 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 	if err := e.is(t, row); err != nil {
 		return err
 	}
-	return e.opens(ctx, t, row, "")
+	return e.tries(ctx, t, row, "")
 }

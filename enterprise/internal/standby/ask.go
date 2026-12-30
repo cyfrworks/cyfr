@@ -412,14 +412,17 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 		return err
 	}
 	e.Log.Warn("a home is taken over from the node that has it", "standby", row.ID, "home", row.Home, "primary", row.Primary)
+	return e.tries(ctx, t, row, version)
+}
+
+// tries has a home open here that is taken over, and has it be known why where it does not.
+func (e *Standbys) tries(ctx context.Context, t *under, row store.Stand, version string) error {
 	e.shuts(t, "")
-	if err := e.opens(ctx, t, row, version); err != nil {
-		if e.ctx.Err() == nil {
-			e.shuts(t, letters.Printed(err.Error()))
-		}
-		return err
+	err := e.opens(ctx, t, row, version)
+	if err != nil && e.ctx.Err() == nil {
+		e.shuts(t, letters.Printed(err.Error()))
 	}
-	return nil
+	return err
 }
 
 // Listed is a standby as its operator is told of it.

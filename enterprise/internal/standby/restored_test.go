@@ -6,6 +6,7 @@ package standby
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -304,6 +306,16 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 				b.wraps = func(is Homes) Homes { return claims{is, func() { as = b.stand(home).State }} }
 				b.again()
 				b.says(home, "standby takeover "+home)
+				// One that does not open is listed with why, as after any other takeover.
+				free := holds(bucket, func(method, key string, _ []byte) bool {
+					return method == http.MethodPut && strings.HasSuffix(key, "/claim")
+				})
+				err := b.Standbys.TakeOver(t.Context(), home)
+				if err == nil {
+					t.Fatal("it is open with nothing written")
+				}
+				b.says(home, "it did not open as that was typed again: "+letters.Printed(err.Error()), "standby takeover "+home)
+				free()
 				if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 					t.Fatal(err)
 				}
