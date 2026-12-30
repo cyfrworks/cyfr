@@ -468,6 +468,7 @@ impl Round {
     /// owed of each. None once the round is over.
     async fn shown(&self) -> Option<BTreeMap<CardId, Option<Owed>>> {
         let (sanctum, channel) = (&self.voice.home.sanctum, self.voice.channel);
+        let cards = sanctum.cards();
         loop {
             let read = async {
                 let owed = tables::owed(sanctum.store(), channel).await.ok()?;
@@ -480,7 +481,7 @@ impl Round {
                     .collect();
                 // Those that were answered while nobody read are listed no
                 // more.
-                let over = sanctum.cards().over(shown.keys().copied().collect());
+                let over = cards.over(shown.keys().copied().collect());
                 let over = over.await.ok()?;
                 shown.retain(|card, _| !over.contains(card));
                 let forgets = tables::forget_cards(sanctum.store(), channel, over);
@@ -652,7 +653,7 @@ impl Reading {
     /// Opens the stream from after the last item that was read, trying again
     /// while the home cannot say. None once the chat is over, or may not
     /// read it.
-    async fn opens(&self) -> Option<Opened> {
+    async fn opens(&mut self) -> Option<Opened> {
         let gate = self.home.sanctum.gate();
         let (after, mut backoff) = (self.after, Backoff::new());
         loop {
