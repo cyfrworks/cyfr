@@ -203,68 +203,92 @@ export function aqua(ground: Ground, page: Page): void {
     beside.replaceChildren(...ships(one));
     changing.replaceChildren(editor);
   };
-  /** The reagent that `brain` names one version of: its name without that, the latest version that is here, and the one in use. None where it names no version. */
-  const versioned = async (brain: Brain | undefined) => {
+  /** What `brain` names one version of a reagent by, where a later one is here: the latest, and as what it `goes` by the one in use, where that is a later one too. */
+  const newer = async (brain: Brain | undefined) => {
     const [kind, named, version] = brain && "model" in brain ? brain.model.reagent.split(":") : [];
     if (!brain || !("model" in brain) || version === undefined) return undefined;
     const reagent = `${kind}:${named}`;
     const answer = await kernel.call("entry.inspect", { entry: reagent });
     if (!("entry" in answer)) return undefined;
+    // The latest is first. One that is here no more is told of when it is asked.
     const { active, versions } = answer.entry;
-    // The latest is first, and one that is here no more is told of when it is asked.
-    const latest = versions.findIndex((it) => it.version === version) > 0 ? versions[0]?.version : undefined;
-    return { reagent, version, latest, active, as: { model: { ...brain.model, reagent } } };
+    const at = (which: string | undefined) => versions.findIndex((it) => it.version === which);
+    const [own, used] = [at(version), at(active)];
+    if (own < 1) return undefined;
+    return { reagent, version, latest: versions[0]?.version, active, goes: used >= 0 && used < own ? { model: { ...brain.model, reagent } } : undefined };
   };
   /** Says of a member who names one version of a reagent that a later one is here, and has them go by the one in use, whichever that comes to be, once their person was shown what changes. */
   const later = ({ name, brain }: Member, again: () => unknown): Node => {
     const at = el("div", { class: "row-below", hidden: "" });
+    /** Whether they are as their row says. If not, all of it is read again. */
+    const isSame = (one: Whole) => one.brain !== undefined && thinksWhole(one.brain) === thinksWhole(brain);
     const draws = async () => {
-      const of = await versioned(brain);
-      at.hidden = of?.latest === undefined;
-      if (of?.latest === undefined) return at.replaceChildren();
-      const { reagent, version, latest, active } = of;
-      // Where none is in use, or that very one is, there is nothing to go over to.
-      const isOther = active !== undefined && active !== version;
-      const how = isOther ? "" : " Choose it under Entries first to have them go by it.";
-      return at.replaceChildren(
-        el("p", { class: "quiet" }, `${name} thinks by version ${version} of ${reagent}, and by no other. Version ${latest} is here.${how}`),
-        ...(isOther ? [el("div", { class: "acts" }, button("Use the version in use", shows))] : []),
+      const of = await newer(brain);
+      at.hidden = of === undefined;
+      if (!of) return void at.replaceChildren();
+      const use: HTMLButtonElement | undefined = of.goes && button("Use the version in use", () => use && shows(use));
+      at.replaceChildren(
+        el("p", { class: "quiet" }, `${name} thinks by version ${of.version} of ${of.reagent}, and by no other. Version ${of.latest} is here.${use ? "" : " Choose it under Entries first to have them go by it."}`),
+        ...(use ? [el("div", { class: "acts" }, use)] : []),
       );
+      return use;
     };
-    /** Shows what would change of them as they are now, and does it once that is pressed. */
-    const shows = async () => {
-      at.inert = true;
+    /** Which look is the last: an older one shows nothing. */
+    let looks = 0;
+    /** Shows what would change of them, as they and the reagent are now. */
+    const shows = async (pressed: HTMLButtonElement) => {
+      const mine = ++looks;
+      // Some browsers give a button that is pressed no focus, and so could not tell that its person went elsewhere.
+      pressed.focus();
       const found = await page.does(async () => {
         const one = await look(name);
-        return { one, of: await versioned(one.brain) };
+        return { one, of: isSame(one) ? await newer(one.brain) : undefined };
       }, "What would change could not be read, and nothing was done.");
-      at.inert = false;
-      if (!found) return;
+      if (!found || mine !== looks) return;
       const { one, of } = found;
-      if (!of || of.active === undefined || of.active === of.version) {
-        page.say(`${name} or ${brain && "model" in brain ? brain.model.reagent : "that"} was changed since this was shown, and nothing was done.`);
+      if (!of?.goes) {
+        page.say(`${name} or what they think by was changed since this was shown, and nothing was done.`);
         return again();
       }
+      const isThere = document.activeElement === pressed;
+      const { goes, active } = of;
       const { revision, release, text, tools, retired } = one;
+      /** What is shown is sent once, and never after it was left. */
+      let isOpen = true;
       const does = async () => {
-        at.inert = true;
+        if (!isOpen) return;
+        isOpen = false;
         // The rest is as its person chose it, and what nobody chose is left out.
         const answer = await page.does(() =>
-          kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), brain: of.as }),
+          kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), brain: goes }),
         );
-        at.inert = false;
-        if (!answer) return;
+        if (!answer) return void (isOpen = true);
         if ("changed" in answer) page.say(`${name} was changed elsewhere since this was shown, and nothing was done.`);
         else page.feedback(`${name} goes by the version in use from your next message on.`);
         again();
       };
-      const goes = button("Go by the version in use", does);
+      const leaves = async () => {
+        if (!isOpen) return;
+        isOpen = false;
+        at.replaceChildren(el("p", { class: "quiet", role: "status" }, "Nothing was changed."));
+        const now = await page.does(() => look(name), "What they think by now could not be read.");
+        if (!now) return;
+        if (!isSame(now)) return again();
+        const use = await draws().catch(() => undefined);
+        // What was pressed is gone. Whoever went elsewhere since stays there.
+        if (document.activeElement === document.body) use?.focus();
+      };
+      const [now, then] = [thinksWith(brain), `${thinksWith(goes)}, at the version in use: ${active} now, and whichever you choose later`];
+      // The one that changes nothing is first at hand: a key that is held presses again.
+      const leave = button("Leave it", leaves);
       at.replaceChildren(
-        facts({ "Thinks with now": one.brain && thinksWith(one.brain), "Then": `${thinksWith(of.as)}, at the version in use: ${of.active} now, and whichever you choose later` }),
-        el("p", { class: "quiet" }, "All else of them stays as it is."),
-        el("div", { class: "acts" }, goes, button("Leave it", () => draws().catch(() => at.replaceChildren()))),
+        el("div", { role: "group", "aria-label": `What changes for ${name}. Thinks with now: ${now}. Then: ${then}.` },
+          facts({ "Thinks with now": now, "Then": then }),
+          el("p", { class: "quiet" }, "All else of them stays as it is."),
+          el("div", { class: "acts" }, button("Go by the version in use", does), leave),
+        ),
       );
-      goes.focus();
+      if (isThere) leave.focus();
     };
     void draws().catch(() => {});
     return at;

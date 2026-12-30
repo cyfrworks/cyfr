@@ -786,7 +786,8 @@ figure { margin: var(--space-2) 0 0; }
 .row .acts { margin-inline-start: auto; font-size: 13px; }
 .row button { min-height: 32px; }
 /* What goes with a row and has more to say than fits beside it. */
-.row-below { display: grid; flex: 1 0 100%; gap: var(--space-2); font-size: 13px; }
+.row-below, .row-below > [role="group"] { display: grid; gap: var(--space-2); }
+.row-below { flex: 1 0 100%; font-size: 13px; }
 .row-below .acts { margin-inline-start: 0; }
 .metadata, .setting-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .metadata-detail { flex-basis: 100%; }

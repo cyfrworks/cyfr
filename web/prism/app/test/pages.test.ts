@@ -1906,20 +1906,33 @@ const PINNED = "r:local.openai:2.0.3";
 const thinksBy = (reagent: string) => ({ model: { reagent, model: "gpt-5.2" } });
 /** The crew's page with `one` in it, and `held` the versions of its reagent, the latest first. What `there` has may be changed while it is open. */
 async function crewOf(one: Json, held: string[] = ["2.1.0", "2.0.3"], active: string | undefined = "2.1.0") {
-  const there = { one, active, answer: { set: { revision: 9 } } as Json };
+  const there = { one, active, held: undefined as Promise<void> | undefined, answer: { set: { revision: 9 } } as Json };
   const versions = held.map((version) => ({ version, digest: "sha256:0", origin: "seed", stored_at: 1 }));
   const { ground: on, kernel } = await ground({
     "crew.list": () => ({ crew: { members: [{ ...CAME, text: "", ...there.one, shipped: false }] } }),
     "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === one.name ? there.one : whole(name, 1, {}, { text: "Be kind." }) } }),
     "crew.set": () => there.answer,
-    "entry.inspect": () => ({ entry: { entry: "r:local.openai", ...(there.active && { active: there.active }), versions } }),
+    "entry.inspect": async () => {
+      await there.held;
+      return { entry: { entry: "r:local.openai", ...(there.active && { active: there.active }), versions } };
+    },
   });
   const made = await shown(settings(on, "aqua"));
+  /** Has every reading of the reagent wait until what this returns is called. */
+  const holds = () => {
+    let goes = () => {};
+    there.held = new Promise((resolve) => void (goes = resolve));
+    return async () => {
+      goes();
+      there.held = undefined;
+      for (let turn = 0; turn < 5; turn++) await settle();
+    };
+  };
   const press = async (label: string) => {
     made.button(label).click();
     for (let turn = 0; turn < 5; turn++) await settle();
   };
-  return { there, made, kernel, press };
+  return { there, made, kernel, press, holds };
 }
 const [USE, GO] = ["Use the version in use", "Go by the version in use"];
 
@@ -1950,13 +1963,18 @@ test("going by the version in use can be left, and is not done to what was chang
   await press("Leave it");
   assert.match(made.textContent, /Version 2\.1\.0 is here\./);
   assert.throws(() => made.button(GO));
-  // It is what they are now that is shown and sent, and not what the page was read with.
+  // Someone whose row is not as they are by now is read again, and is offered nothing before that.
   there.one = { ...ada, revision: 4, text: "You count twice.", brain: { model: { reagent: PINNED, model: "gpt-5.2-mini" } } };
   await press(USE);
+  assert.throws(() => made.button(GO));
+  assert.match(made.textContent, /ada or what they think by was changed since this was shown, and nothing was done\./);
+  // What else was changed is sent as it is now.
+  there.one = { ...there.one, revision: 5, text: "You count thrice." };
+  await press(USE);
   assert.match(made.textContent, /Thinks with nowgpt-5\.2-mini, by/);
-  there.answer = { changed: { revision: 5 } };
+  there.answer = { changed: { revision: 6 } };
   await press(GO);
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 4, text: "You count twice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } } }]);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 5, text: "You count thrice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } } }]);
   assert.match(made.textContent, /ada was changed elsewhere since this was shown, and nothing was done\./);
   // Someone who names no version by now has nothing to go over to, and neither has one whose reagent was switched off.
   for (const now of [{ one: { ...ada, brain: thinksBy("r:local.openai") } }, { active: undefined }]) {
@@ -1970,7 +1988,54 @@ test("going by the version in use can be left, and is not done to what was chang
   }
 });
 
-test("a later version is told of only where one is, and is gone over to only where another one is in use", async () => {
+test("the preview takes the focus only of whoever is still where they pressed, and never puts it on what saves", async () => {
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) });
+  for (const isElsewhere of [false, true]) {
+    const { made, press, holds } = await crewOf(ada);
+    const [change, lets] = [made.button("Change"), holds()];
+    await press(USE);
+    if (isElsewhere) change.focus();
+    await lets();
+    assert.equal(document.activeElement, isElsewhere ? change : made.button("Leave it"));
+    assert.ok(made.button(GO));
+    const says = made.tagged("div").find((one) => one.getAttribute("role") === "group" && one.getAttribute("aria-label")?.startsWith("What changes for ada"));
+    assert.match(says?.getAttribute("aria-label") ?? "", /Thinks with now: gpt-5\.2, by r:local\.openai:2\.0\.3\. Then: gpt-5\.2, by r:local\.openai, at the version in use: 2\.1\.0 now/);
+  }
+});
+
+test("nothing is sent of a preview once it was left, nor twice, and whoever changed meanwhile is shown as they are", async () => {
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) });
+  const { there, made, kernel, press, holds } = await crewOf(ada);
+  await press(USE);
+  const [go, leave, lets] = [made.button(GO), made.button("Leave it"), holds()];
+  leave.click();
+  // At once, and while the page reads anew.
+  assert.throws(() => made.button(GO));
+  go.click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  go.click();
+  await lets();
+  go.click();
+  await settle();
+  assert.deepEqual(kernel.asked("crew.set"), []);
+  assert.ok(made.button(USE));
+
+  await press(USE);
+  there.one = { ...ada, revision: 4, brain: { model: { reagent: "r:local.openrouter:2.1.0", model: "m-1" } } };
+  await press("Leave it");
+  assert.match(made.textContent, /m-1, by r:local\.openrouter:2\.1\.0/);
+  assert.doesNotMatch(made.textContent, /r:local\.openai:2\.0\.3/);
+
+  const twice = await crewOf(ada);
+  await twice.press(USE);
+  const once = twice.made.button(GO);
+  once.click();
+  once.click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(twice.kernel.asked("crew.set").length, 1);
+});
+
+test("a later version is told of only where one is, and is gone over to only where a later one is in use", async () => {
   const ada = (reagent: string) => whole("ada", 3, { text: "You count.", brain: thinksBy(reagent) });
   for (const active of [undefined, "2.0.3"]) {
     const { there, made } = await crewOf(ada(PINNED), ["2.1.0", "2.0.3"], "2.1.0");
@@ -1980,6 +2045,14 @@ test("a later version is told of only where one is, and is gone over to only whe
     assert.match(made.textContent, /Version 2\.1\.0 is here\. Choose it under Entries first to have them go by it\./);
     assert.throws(() => made.button(USE));
   }
+  // An earlier one that is in use is none to go over to, as the page is read or by the time it is pressed.
+  const back = await crewOf(ada("r:local.openai:2.0.3"), ["2.1.0", "2.0.3", "2.0.2"], "2.0.2");
+  assert.match(back.made.textContent, /Choose it under Entries first/);
+  assert.throws(() => back.made.button(USE));
+  const moved = await crewOf(ada("r:local.openai:2.0.3"), ["2.1.0", "2.0.3", "2.0.2"], "2.1.0");
+  Object.assign(moved.there, { active: "2.0.2" });
+  await moved.press(USE);
+  assert.throws(() => moved.made.button(GO));
   for (const [reagent, held] of [["r:local.openai:2.1.0", ["2.1.0", "2.0.3"]], ["r:local.openai", ["2.1.0", "2.0.3"]], [PINNED, ["2.1.0"]]] as [string, string[]][]) {
     const { made } = await crewOf(ada(reagent), held);
     assert.doesNotMatch(made.textContent, /is here/);
