@@ -118,7 +118,7 @@ export class Guard {
   #pressing: HTMLElement | undefined;
   /** Whether the kernel's line says who is signed in. */
   #sure = false;
-  /** Where Enter is down for a way of writing, as it takes a word of it: what a browser makes of that key there is no press. */
+  /** Where Enter is down for something of the field's own, as it takes a word of a way of writing or opens a list to choose from: what a browser makes of that key there is no press. */
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
   #away = false;
@@ -162,21 +162,27 @@ export class Guard {
       for (let at = target as Node | null; at; at = at.parentNode) if (this.#pressed.has(at)) return this.#pressed.get(at);
       return undefined;
     };
+    /** Whether what is kept of Enter is kept for a list to choose from. */
+    const listed = () => (this.#writing as Element | null | undefined)?.tagName?.toLowerCase() === "select";
     /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. */
     const begins = (by: string, on: EventTarget | null, { control, waits }: Pressed, button?: number) => {
       this.#up = undefined;
       this.#press = this.#press ? undefined : { by, on, presses: control, armed: waits === "nothing" || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
     };
     page.addEventListener("keydown", (event) => {
-      const { key, code, repeat, target, isComposing, keyCode } = event as KeyboardEvent;
+      const { key, code, repeat, target, isComposing, keyCode, metaKey } = event as KeyboardEvent;
       // A key that belongs to a way of writing, as Enter that takes a word of it, is that way's own, and no press. Some browsers send the form it is in all the same: that is held back until the key is up.
       if (isComposing || keyCode === 229) return void ((code || key).endsWith("Enter") && (this.#writing = target));
-      this.#writing = undefined;
+      // Enter on a list to choose from is that list's, to open it or to choose in it. A browser that sends the form with it presses nothing.
+      this.#writing = key === "Enter" ? target : undefined;
+      if (!listed()) this.#writing = undefined;
       const by = code || key;
       const pressed = keyed(key, target);
       // The key is the guard's to press with: its browser clicks nothing for it.
       if (pressed) event.preventDefault();
-      if (repeat) {
+      // A key that goes down with the command key held may never be told to come up: it is a second thing, and no press.
+      if (metaKey) this.#press = this.#up = undefined;
+      else if (repeat) {
         // A key that is held presses nothing, and one that was down before anything here could be pressed never began.
         if (this.#press?.by === by) this.#press.whole = false;
       } else if (pressed) begins(by, target, pressed);
@@ -186,7 +192,8 @@ export class Guard {
     page.addEventListener("keyup", (event) => {
       const { key, code, target } = event as KeyboardEvent;
       const press = this.#press;
-      if ((code || key).endsWith("Enter")) this.#writing = undefined;
+      // Enter that opened a list comes up in that list, and not here: whatever key comes up next says that the list is done with.
+      if ((code || key).endsWith("Enter") || listed()) this.#writing = undefined;
       if (keyed(key, target)) event.preventDefault();
       // What comes up is let go wherever it comes up, and presses only where it went down.
       if (press?.by !== (code || key)) return;
@@ -198,6 +205,7 @@ export class Guard {
     }, true);
     page.addEventListener("pointerdown", (event) => {
       const { pointerId, button, target } = event as PointerEvent;
+      if (listed()) this.#writing = undefined;
       begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, waits: "all" }, button);
     }, true);
     // A mouse tells of its second button by no pointer of its own: it ends the press as any second thing does.
@@ -264,7 +272,7 @@ export class Guard {
     if (waits === "all" && !this.#sure) return false;
     const free = waits === "nothing";
     if (this.#pressing === control) return true;
-    // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole: but for the one a browser makes of Enter as it takes a word in a field, which is that field's.
+    // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole: but for the one a browser makes of Enter that is a field's own, as it takes a word there or opens a list.
     if (!((event as MouseEvent).detail > 0)) return !(this.#writing && within.contains(this.#writing as Node)) && (free || !this.holds);
     // A pointer's click is the press of the pointer that went down on this control and came up on it, by the button that clicks. Not every browser says which pointer clicked, so the one that came up last is it.
     const press = this.#up;
@@ -278,7 +286,7 @@ const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" ||
 const said = (value: unknown) => typeof value === "string" && value !== "";
 
 /** What is said of a card that is asked in the place of one that was signed. */
-const CHANGED = "Something changed since you signed, so nothing was done. This shows how it stands now.";
+const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
 
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
@@ -292,7 +300,7 @@ export function readCard(value: unknown): Card | undefined {
     Number.isSafeInteger(revision) &&
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
-    (asked_at === undefined || Number.isSafeInteger(asked_at)) &&
+    (asked_at === undefined || (Number.isSafeInteger(asked_at) && (asked_at as number) >= 0)) &&
     [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
     (deadline === undefined || Number.isSafeInteger(deadline)) &&
     Array.isArray(offered) &&
@@ -411,7 +419,8 @@ export class SystemLayer {
     this.dialog.replaceChildren(...this.#made);
     this.#answers.shown();
     this.#answers.guard.arm();
-    (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
+    // A card with no safe answer has none of its approving ones under the focus: the dialog has it.
+    ([...this.dialog.querySelectorAll("button")].find((made) => made.getAttribute("class") === "safe") ?? this.dialog).focus({ preventScroll: true });
     const put = () => void (this.dialog.scrollTop = this.#at);
     this.#at = at;
     this.#settling++;
