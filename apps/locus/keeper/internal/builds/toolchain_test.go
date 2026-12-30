@@ -59,9 +59,8 @@ func TestAProbeThatOutlivesTheDeadlineIsEndedAndAnsweredAsTheDeadline(t *testing
 	}
 }
 
-// A probe whose client leaves is ended, and Prepare answers the cancel,
-// which its owner answers no one with; a health answer's probe under an
-// ended context reports its toolchain not available.
+// A build's probe whose client leaves is ended, and Prepare answers the
+// cancel, which its owner answers no one with.
 func TestAProbeWhoseClientLeavesIsEndedAndAnsweredAsTheCancel(t *testing.T) {
 	stubs(t, "exec /bin/sleep 30\n", "cargo", "rustc")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -70,9 +69,6 @@ func TestAProbeWhoseClientLeavesIsEndedAndAnsweredAsTheCancel(t *testing.T) {
 	_, err := Prepare(ctx, request("rust", "reagent", false, "src/lib.rs", "x"), Options{})
 	if took := time.Since(start); !errors.Is(err, context.Canceled) || took > 5*time.Second {
 		t.Fatalf("Prepare answered %v after %v", err, took)
-	}
-	if Toolchains(ctx)["rust"].Available {
-		t.Error("a probe under an ended context reported rust available")
 	}
 }
 
@@ -194,7 +190,10 @@ func TestJavaScriptNeedsNodeAndNpmAndOtherLanguagesHaveNone(t *testing.T) {
 // its command and description, and the health line takes them.
 func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	stubs(t, "exit 0\n", "node", "npm")
-	got := Toolchains(context.Background())
+	got, err := probeToolchains(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Equal(slices.Sorted(maps.Keys(got)), []string{"javascript", "rust"}) {
 		t.Fatalf("languages %v", slices.Sorted(maps.Keys(got)))
 	}
@@ -207,6 +206,27 @@ func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	}
 	if _, err := builderprotocol.EncodeHealth(got); err != nil {
 		t.Fatalf("the health line refuses them: %s", err.Sentence())
+	}
+}
+
+func TestStartupProbeTimeoutDoesNotReportRustMissing(t *testing.T) {
+	stubs(t, "exec /bin/sleep 30\n", "rustc", "cargo")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	service, err := NewService(ctx, ServiceOptions{})
+	if service != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("startup returned service %v, error %v, want a failed start", service != nil, err)
+	}
+}
+
+func TestStartupReportsJavaScriptWhenRustExitsNonzero(t *testing.T) {
+	stubs(t, "exit 1\n", "cargo", "rustc", "node", "npm")
+	svc, err := NewService(t.Context(), ServiceOptions{})
+	if err != nil {
+		t.Fatalf("JavaScript cannot serve: %v", err)
+	}
+	if svc.toolchains["rust"].Available || !svc.toolchains["javascript"].Available {
+		t.Fatalf("%+v, want Rust unavailable and JavaScript available", svc.toolchains)
 	}
 }
 
