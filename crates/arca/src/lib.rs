@@ -51,7 +51,7 @@ pub use domain::{
 pub use error::StoreError;
 pub use event::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Parked,
-    RECORDS_KEPT, Reaction, RecordKind, unheard,
+    RECORDS_KEPT, Reaction, RecordKind, Told, unheard,
 };
 pub use replica::{Replica, Upkeep};
 pub use storage::{RowQuota, StorageAllowance, StorageCeiling};

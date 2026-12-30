@@ -48,6 +48,15 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
     crate::consumers::deliver(&aqua.engine, aqua.shipped.clone(), name).await
 }
 
+/// What makes the file of a closed home one that was left before a message and
+/// a turn said by which right they were asked for.
+pub const BEFORE_RIGHTS: &str = "
+    ALTER TABLE aqua_messages DROP COLUMN standing_rev;
+    ALTER TABLE aqua_turns DROP COLUMN standing_rev;
+    ALTER TABLE aqua_turns DROP COLUMN began_after;
+    DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 7;
+";
+
 /// Takes over every turn of `aqua`'s home that goes on and that nobody
 /// carries, as a home that opens does.
 pub async fn recovers(aqua: &Aqua) {

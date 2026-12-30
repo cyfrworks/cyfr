@@ -174,7 +174,8 @@ pub(crate) fn add(
     let (thread_id, message_id) = (thread.to_string(), id.to_string());
     let (person, sources) = (person.to_string(), json(sources)?);
     let standing = via.map(|(id, _)| id.to_string());
-    let standing_rev = via.map_or(Value::Null, |(_, by)| integer(by.0));
+    let standing_rev = via.and_then(|(_, by)| by);
+    let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
     let (turn, beside) = (
         turn.map(|id| id.to_string()),
         beside.map(|id| id.to_string()),
@@ -263,7 +264,7 @@ pub(crate) fn say(
     {
         return Ok((said.id, false));
     }
-    let by = By::Caller(op, beside, op.via(tx)?);
+    let by = By::Caller(op, beside, op.via(tx)?.map(|(id, by)| (id, Some(by))));
     let id = add(rows, thread, &by, message)?;
     Ok((id, true))
 }

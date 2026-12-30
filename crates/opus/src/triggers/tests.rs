@@ -4,6 +4,7 @@
 //! What becomes of a time that is due, whoever looks for it and whatever
 //! happens meanwhile, and of what a right that changed had started.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -31,7 +32,7 @@ use crate::ops::{
 };
 use crate::rows;
 use crate::runs::{RunState, RunView};
-use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SLUG};
+use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SET_SCHEDULE, SLUG};
 use crate::testkit::Hosts;
 use crate::testkit::locus::runtime::Runtime;
 use crate::testkit::locus::worker::{SERVICE, root};
@@ -235,6 +236,15 @@ impl Home {
             Ok(HomeRows::one::<Waits>(rows, DUE_OF, id)?)
         });
         found.await.map(|waits| waits.due_at)
+    }
+
+    /// Claims what is due now, each once.
+    async fn claims_once(&self) -> Vec<RunId> {
+        let mut begun = Vec::new();
+        for waits in self.due().await {
+            begun.extend(self.claim(waits).await.map(|begun| begun.id));
+        }
+        begun
     }
 
     /// Claims what is due, until nothing is, and gives none of it out.
@@ -1059,31 +1069,139 @@ async fn a_feed_that_is_set_as_it_was_goes_on_after_a_pause_nobody_heard_of() {
     assert!(home.next(id).await > Some(home.clock.now().0));
 }
 
-/// What is due with no word of the right it is due by is due by none: it
-/// starts nothing, whichever way it is come upon, and is due again once its
-/// person sets it.
+/// What is due with no word of the right it is due by is not claimed. It is
+/// armed first, by its standing as that is once all of it was heard of: at the
+/// time it had, and not where that was paused in between.
 #[tokio::test]
-async fn what_is_due_by_no_right_that_is_known_starts_nothing() {
-    for brought_forward in [true, false] {
+async fn what_is_due_by_no_right_that_is_known_is_armed_before_it_is_claimed() {
+    for (is_lost, set_back) in [(false, false), (false, true), (true, false), (true, true)] {
         let home = Home::open().await;
-        let mut set = fetches(every_minute());
-        let (id, _) = home.sets(set.clone()).await.unwrap();
+        let at = home.clock.now().0 + 2 * MINUTE;
+        let (id, _) = home.sets(fetches(json!({ "at": at }))).await.unwrap();
         let forgets = home.among(move |rows| {
             let id = id.to_string();
             Ok(ScopedTx::run(rows, DROP_ARMED, [("standing_id", Value::Text(&id))]).map(drop)?)
         });
         forgets.await;
-        if brought_forward {
-            home.clock.set_back_ms(MINUTE);
-            home.opus.set_right().await.unwrap();
-        } else {
-            home.clock.advance_ms(MINUTE);
-            assert!(home.claims().await.is_empty());
+        home.clock.advance_ms(3 * MINUTE);
+        if is_lost {
+            home.turns(id, StandingChange::Suspended).await;
+            home.turns(id, StandingChange::Reenabled).await;
         }
-        assert_eq!(home.next(id).await, None, "{brought_forward}");
+        let case = (is_lost, set_back);
+        assert!(home.claims_once().await.is_empty(), "{case:?}");
+        assert_eq!(home.next(id).await, Some(at), "{case:?}");
+        if set_back {
+            home.clock.set_back_ms(2 * MINUTE);
+        }
+        assert_eq!(home.opus.set_right().await, Ok(!is_lost), "{case:?}");
+        assert_eq!(home.next(id).await, Some(at), "{case:?}");
+        if set_back {
+            home.clock.advance_ms(2 * MINUTE);
+        }
+        assert_eq!(
+            home.claims_once().await.len(),
+            usize::from(!is_lost),
+            "{case:?}"
+        );
+        home.hears_all().await;
+        assert_eq!(home.next(id).await, None, "{case:?}");
+        assert_eq!(home.opus.set_right().await, Ok(true), "{case:?}");
+        assert!(home.claims().await.is_empty(), "{case:?}");
+    }
+}
+
+/// A home that is updated goes on with what it had: what repeats, a feed, and
+/// a single time, also one that came while it was closed. What was paused stays
+/// so, and a time that passed in a pause is not made up for, though nobody had
+/// heard of that pause by then.
+#[tokio::test]
+async fn what_an_older_home_had_due_goes_on_when_it_is_updated() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    let now = clock.now().0;
+    let repeats = home.places(StandingKind::Schedule, fetching()).await;
+    let feed = home.places(StandingKind::Feed, fetching()).await;
+    let mut once = Vec::new();
+    for at in [5, 60, 60, 5].map(|n| now + n * MINUTE) {
+        let id = home.places(StandingKind::Schedule, fetching()).await;
+        let sanctum = home.sanctum.clone();
+        let athanor = home.athanor();
+        let set = home.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            let (named, starts) = (id.to_string(), fetching().to_string());
+            let when = json!({ "at": at }).to_string();
+            let row = [
+                ("title", Value::Text("Once")),
+                ("due", Value::Text(&when)),
+                ("starts", Value::Text(&starts)),
+                ("entry", Value::Text(HTTP)),
+                ("standing_id", Value::Text(&named)),
+            ];
+            ScopedTx::run(&rows, SET_SCHEDULE, row)?;
+            let by = sanctum.standings().acting(tx, id)?.unwrap();
+            Ok::<_, Refusal>(due_at(&rows, (id, by), Kind::Schedule, Some(at))?)
+        });
+        set.await.unwrap();
+        once.push(id);
+    }
+    let [closed, ahead, paused, returned] = once[..] else {
+        unreachable!("there are four")
+    };
+    home.turns(paused, StandingChange::Suspended).await;
+    home.hears_all().await;
+    home.turns(returned, StandingChange::Suspended).await;
+    clock.advance_ms(10 * MINUTE);
+    home.turns(returned, StandingChange::Reenabled).await;
+    drop(home);
+    lease.release().await.unwrap();
+    by_hand(&folder.0, crate::testkit::BEFORE_RIGHTS);
+
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    // Something of one's right is still unheard, and that one waits for it.
+    assert_eq!(home.opus.set_right().await, Ok(false));
+    home.claims_once().await;
+    let of = async |home: &Home| -> BTreeSet<StandingId> {
+        let runs = home.runs().await.into_iter();
+        runs.filter_map(|run| run.standing).collect()
+    };
+    assert_eq!(of(&home).await, BTreeSet::from([repeats, feed, closed]));
+    home.hears_all().await;
+    assert_eq!(home.opus.set_right().await, Ok(true));
+    assert!(home.claims().await.is_empty());
+    assert_eq!(home.next(ahead).await, Some(now + 60 * MINUTE));
+    assert!(home.next(repeats).await.is_some() && home.next(feed).await.is_some());
+    for over in [closed, paused, returned] {
+        assert_eq!(home.next(over).await, None);
+    }
+    clock.advance_ms(51 * MINUTE);
+    home.claims().await;
+    assert!(of(&home).await.contains(&ahead));
+    drop(home);
+    lease.release().await.unwrap();
+}
+
+/// Whoever says again what a schedule is so already changes nothing of when it
+/// starts, whether or not its return was heard of by then.
+#[tokio::test]
+async fn what_is_said_again_before_a_return_is_heard_of_loses_no_time() {
+    for heard_first in [true, false] {
+        let home = Home::open().await;
+        let at = home.clock.now().0 + 10 * MINUTE;
+        let mut set = fetches(json!({ "at": at }));
+        let (id, _) = home.sets(set.clone()).await.unwrap();
+        home.turns(id, StandingChange::Suspended).await;
+        home.hears_all().await;
+        home.turns(id, StandingChange::Reenabled).await;
+        home.clock.advance_ms(11 * MINUTE);
+        if heard_first {
+            home.hears_all().await;
+        }
         set["schedule"] = json!(id);
-        let (_, next) = home.sets(set).await.unwrap();
-        assert!(next.is_some() && home.next(id).await == next);
+        assert_eq!(home.sets(set).await, Ok((id, Some(at))), "{heard_first}");
+        home.hears_all().await;
+        assert_eq!(home.claims().await.len(), 1, "{heard_first}");
+        assert_eq!(home.next(id).await, None, "{heard_first}");
     }
 }
 

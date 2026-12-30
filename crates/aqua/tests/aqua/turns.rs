@@ -562,6 +562,7 @@ impl Home {
     pub(crate) fn tool_says(&self, answer: &serde_json::Value, read: ScopeSet) {
         self.owners.says.lock().unwrap().push_back(Answered {
             place: None,
+            is_repeat: false,
             answer: to_raw_value(answer).unwrap(),
             read,
         });
