@@ -60,15 +60,15 @@ type Filled = Record<string, any>;
 /** One of the things to choose from: the value that is sent for it, and what it is called. */
 export type Choice = [value: string, words: string];
 
-/** What a person of this page can choose from, for every picker that is given it. The page hands it over as it reads it, as often as it does. */
+/** What a person of this page can choose from, for every picker that is given it. The page hands it over as it reads it. A choice is of the list it was made from: another list, and none is made yet. */
 export class Choices {
   now: readonly Choice[] = [];
   /** What stands in the place of a list: that it is being read, was not, or is empty. */
   says = "Loading…";
-  /** Whether `now` is what there is. */
+  /** Whether `now` is what there is, and not a list that is still to come or was not read. */
   known = false;
   readonly #none: string;
-  readonly #shown: (() => void)[] = [];
+  readonly #shown: ((isAnother: boolean) => void)[] = [];
   #last: unknown;
 
   /** `none` is said where there is nothing to choose. */
@@ -78,7 +78,7 @@ export class Choices {
 
   async offer(coming: Promise<readonly Choice[]>): Promise<void> {
     this.#last = coming;
-    this.#tell([], "Loading…", false);
+    this.#tell([], "Loading…", false, true);
     const [now, says, known] = await coming.then(
       (now): [readonly Choice[], string, boolean] => [now, now.length === 0 ? this.#none : "", true],
       (): [readonly Choice[], string, boolean] => [[], "This list could not be read.", false],
@@ -86,21 +86,22 @@ export class Choices {
     if (this.#last === coming) this.#tell(now, says, known);
   }
 
-  watch(show: () => void): void {
+  /** `show` is told of each change, and whether it is another list than the one there was. */
+  watch(show: (isAnother: boolean) => void): void {
     this.#shown.push(show);
   }
 
-  #tell(now: readonly Choice[], says: string, known: boolean): void {
+  #tell(now: readonly Choice[], says: string, known: boolean, isAnother = false): void {
     Object.assign(this, { now, says, known });
-    for (const show of this.#shown) show();
+    for (const show of this.#shown) show(isAnother);
   }
 }
 
 /** What is there where a form writes, and the revision it is of. */
 export interface There {
   revision: number;
-  /** What its person is shown before it is written over: a sentence, the thing itself, and what writing over it is called. None where nothing is there. */
-  now?: { says: string; shown: Node[]; send: string };
+  /** What its person is shown before it is written over: a sentence, the thing itself, and what writing over it is called. None where nothing is there. With no `send` it is not written over from here. */
+  now?: { says: string; shown: Node[]; send?: string };
 }
 /** How a form looks at what is there. */
 export interface Over {
@@ -192,8 +193,10 @@ export class Page implements View {
    * what was filled in, and `sentence` is said before it is sent.
    *
    * It is one attempt at a time. While it waits it is neither filled in nor
-   * sent again. However it is closed, the attempt is over, and what comes of
-   * it later changes nothing here. Where the home answers that the thing was
+   * sent again. However it is closed, the attempt is over: nothing may be
+   * written over any more, and an answer that comes later touches neither
+   * what is filled in nor the page. Until it comes nothing more is sent, and
+   * the form says how it ended. Where the home answers that the thing was
    * changed elsewhere, that is said at once, and what was filled in stays.
    * `over` then finds what is there: only once its person was shown that is
    * it written over, and `args` is given the very revision they were shown.
@@ -206,21 +209,27 @@ export class Page implements View {
     });
     const trouble = el("p", { class: "trouble", role: "alert" });
     const current = el("div", { hidden: "" });
+    /** How what was sent before the form was closed stands. */
+    const late = el("p", { class: "feedback", role: "status" });
     let attempt = 0;
+    /** A call of this form is not answered yet. */
+    let isSent = false;
     let shown: number | undefined;
     /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
     const stands = (says = "", there?: There) => {
-      shown = there?.now && there.revision;
+      shown = there?.now?.send === undefined ? undefined : there.revision;
       trouble.textContent = says;
       send.textContent = there?.now?.send ?? title;
       current.replaceChildren(...(there?.now?.shown ?? []));
-      current.hidden = shown === undefined;
+      current.hidden = current.children.length === 0;
     };
-    const waits = (on: boolean) => void (send.disabled = filling.inert = on);
     const run = async () => {
       const mine = ++attempt;
-      const isOver = () => attempt !== mine || !folded.isConnected;
-      waits(true);
+      const isOver = () => attempt !== mine || !folded.open || !folded.isConnected;
+      send.disabled = filling.inert = true;
+      late.textContent = "";
+      let wasSent = false;
+      let ended: string | undefined;
       const filled: Filled = {};
       const done = await this.does(async () => {
         for (const { field, label, read } of made) {
@@ -235,17 +244,29 @@ export class Page implements View {
           if (there.now) return stands(there.now.says, there);
           seen = there.revision;
         }
-        const answer = await this.ground.kernel.call(op, args(filled, seen));
-        if (isOver() || !changed(answer)) return answer as Done<Name>;
+        const asked = args(filled, seen);
+        isSent = wasSent = true;
+        const answer = await this.ground.kernel.call(op, asked).finally(() => (isSent = false));
+        if (isOver()) {
+          ended = changed(answer) ? "It was changed elsewhere first, and nothing was done." : "It is done.";
+          return undefined;
+        }
+        if (!changed(answer)) return answer as Done<Name>;
         stands(CHANGED);
         const there = await over?.there(filled).catch(() => undefined);
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);
         else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
         return undefined;
-      }, undefined, (sentence) => void (isOver() || (trouble.textContent = sentence)));
-      if (isOver()) return;
-      waits(false);
+      }, undefined, (sentence) => void (isOver() ? (ended = wasSent ? sentence : undefined) : (trouble.textContent = sentence)));
+      send.disabled = false;
+      if (isOver()) {
+        // Where another form took the place of this one, the page says it.
+        if (ended && folded.isConnected) late.textContent = `What you sent before you closed this: ${ended}`;
+        else if (ended) this.feedback(`${title}: ${ended}`);
+        return;
+      }
+      filling.inert = false;
       if (done === undefined) return;
       close();
       for (const { clear } of made) clear();
@@ -255,8 +276,9 @@ export class Page implements View {
     const summary = el("summary", {}, title);
     const ends = () => {
       attempt++;
-      waits(false);
+      filling.inert = false;
       stands();
+      if (isSent) late.textContent = "What you sent before you closed this is not answered yet. It can be sent again once it is.";
     };
     const close = () => {
       ends();
@@ -274,11 +296,14 @@ export class Page implements View {
         filling,
         trouble,
         current,
+        late,
         el("div", { class: "form-actions" }, button("Cancel", close), send),
       ),
     );
     // What was shown is of the thing that was named: another name is another thing.
     for (const { field, element } of made) if (field.names) element.addEventListener("input", () => shown !== undefined && stands());
+    // A browser says that it closed only later, and says nothing where it was opened again by then: the press that closes it ends the attempt.
+    summary.addEventListener("click", () => folded.open && ends());
     folded.addEventListener("toggle", () => folded.open || ends());
     folded.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || !folded.open) return;
@@ -416,8 +441,6 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   const show = () => {
     const { now, says, known } = choices;
     const isListed = now.some(([of]) => of === value);
-    // What was chosen from another list is chosen no more. What the page itself began with stays until its person chooses.
-    if (known && !isListed && value !== first) value = "";
     const asked = now.length > MANY ? find.value.trim().toLowerCase() : "";
     const found = now.filter(([of, words]) => of === value || words.toLowerCase().includes(asked));
     const nothing = says || (found.length === 0 ? "None is called that" : optional ? "None" : "Choose one");
@@ -436,7 +459,11 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     value = select.value;
     chose();
   });
-  choices.watch(show);
+  choices.watch((isAnother) => {
+    // What was chosen from another list is chosen no more. What the page itself began with stays until its person chooses.
+    if (isAnother) value = first;
+    show();
+  });
   show();
   return {
     element,

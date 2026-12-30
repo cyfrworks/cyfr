@@ -170,7 +170,10 @@ export class Page {
     for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
-    if (!this.disabled) this.dispatch("click");
+    if (this.disabled) return;
+    this.dispatch("click");
+    // A browser opens and closes what is folded once its summary was heard.
+    if (this.tagName === "summary" && this.parentElement) this.parentElement.open = !this.parentElement.open;
   }
   focus(): void {
     Object.assign(document, { activeElement: this });

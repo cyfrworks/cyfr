@@ -32,10 +32,10 @@ export function joined(pieces: Uint8Array[]): Uint8Array<ArrayBuffer> {
   return whole;
 }
 
-/** The text `bytes` spell in UTF-8, or nothing where they spell none. Where more is to come, the last letter may be a part of one: it is left out. */
-export function textOf(bytes: Uint8Array, isCut = false): string | undefined {
+/** The text `bytes` spell in UTF-8, or nothing where they spell none. */
+export function textOf(bytes: Uint8Array): string | undefined {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: isCut });
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     return undefined;
   }
