@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The chats that reach a person's Aqua as them.
+
+import { el } from "../dom.ts";
+import { type Ground, type Page, asks, part, pill, row, when } from "../parts.ts";
+
+/** What each chat app is called. */
+const CHATS = { telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp", external: "Another chat app" };
+
+export function chats(ground: Ground, page: Page): void {
+  const { kernel } = ground;
+  const list = page.list(
+    async (after) => {
+      const { channels } = await kernel.call("channel.list", after ? { after } : {});
+      return { items: channels.channels, next: channels.more ? channels.channels.at(-1)?.channel : undefined };
+    },
+    ({ channel, platform, label, chat, state, reason, allow_once, made_at }, again) => {
+      const details = [chat, reason, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · ");
+      const status = pill(state, state === "suspended" ? "warn" : undefined);
+      return row(label ?? CHATS[platform], el("span", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
+    },
+    "No chat reaches your Aqua.",
+  );
+  page.actions(asks(ground, page, "Pair a chat", "pair_form", list)).add(part("Paired chats", list.element));
+}
