@@ -10,7 +10,8 @@ use arca::{Table, TableScope};
 use super::*;
 
 /// Sanctum's domain as its first `many` migrations leave a home, with the
-/// tables that are `gone` since.
+/// tables that are `gone` since. It is written to by hand alone, and has no
+/// statement of now's: those are of tables as they are now.
 fn before(many: usize, gone: &[&'static str]) -> DomainSpec {
     let now = sanctum::DOMAIN;
     let gone = gone.iter().map(|&name| Table {

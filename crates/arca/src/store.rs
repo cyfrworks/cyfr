@@ -576,7 +576,8 @@ impl Store {
                 handling,
                 ..
             } => vec![
-                ("keeps", writer.waits(Slot::Keeps)),
+                ("lease", writer.waits(Slot::Lease)),
+                ("ships", writer.waits(Slot::Ships)),
                 ("control", writer.waits(Lane::Control)),
                 ("normal", writer.waits(Lane::Normal)),
                 ("audit", writer.waits(Lane::Audit)),
@@ -688,7 +689,7 @@ impl LeaseKeeper {
             // write it is time already spent.
             let asked = self.in_time()?;
             let renew = move |engine: &Engine| engine.renew(asked);
-            let mut renewing = pin!(self.store.ask(Slot::Keeps, false, renew));
+            let mut renewing = pin!(self.store.ask(Slot::Lease, false, renew));
             let renewed = loop {
                 // An alarm does not count while the machine sleeps, so the
                 // clock is read again and again.

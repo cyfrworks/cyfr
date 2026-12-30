@@ -16,7 +16,7 @@ use std::time::Duration;
 use arca::{Consumer, ConsumerSpec, Delivered, Lane, OutboxRecord, Reaction, StoreError, WriteTx};
 use prima::task::{Exit, Token};
 use prima::{Reason, Refusal, Revision, ScopeId};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{sleep, timeout};
 
 use crate::Core;
 use crate::events::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
@@ -38,8 +38,8 @@ const BATCH: u64 = 500;
 /// counted is written down.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
-/// How long a home that closes tries to write down what was only counted, and
-/// how long it waits between two tries. Whatever else ends with the home has
+/// How long a home that closes has to write down what was only counted, and how
+/// long it waits between two tries. Whatever else ends with the home has
 /// the rest of its time.
 const CLOSES_WITHIN: Duration = Duration::from_secs(5);
 const AGAIN_IN: Duration = Duration::from_millis(100);
@@ -189,16 +189,22 @@ pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
 
 /// Writes down the last of what was only counted, which is lost with this
 /// opening otherwise: though there be no room, since it is little, and again
-/// for as long as a home that closes has for it.
+/// for as long as a home that closes has for it. What is on its way is waited
+/// for as long: a refusal that waits for the writer may come to be counted.
 async fn closes(core: &Arc<Core>) -> Exit {
-    let until = Instant::now() + CLOSES_WITHIN;
-    while let Err(why) = tally::write(core, Lane::Control).await {
-        if why == Refusal::from(StoreError::NotOwner) || Instant::now() >= until {
-            return Exit::Fault(COUNT_LOST);
+    let writes = async {
+        loop {
+            let is_all = !core.tallies.waits();
+            match tally::write(core, Lane::Control).await {
+                Ok(_) if is_all => return Exit::Done,
+                Err(why) if why == Refusal::from(StoreError::NotOwner) => break,
+                Ok(_) | Err(_) => sleep(AGAIN_IN).await,
+            }
         }
-        sleep(AGAIN_IN).await;
-    }
-    Exit::Done
+        Exit::Fault(COUNT_LOST)
+    };
+    let written = timeout(CLOSES_WITHIN, writes).await;
+    written.unwrap_or(Exit::Fault(COUNT_LOST))
 }
 
 /// Sanctum's own consumer of the records that say a scope is being erased.

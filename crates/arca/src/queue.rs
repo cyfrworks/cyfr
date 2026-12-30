@@ -12,15 +12,18 @@ use crate::store::{Lane, Waits};
 /// How much may wait to be audited before what would add to it is refused.
 const AUDIT_WAITING: usize = 1_024;
 
-/// Where a job waits.
+/// Where a job waits. The first two are before every lane, for what a home is
+/// lost without within seconds. Whoever renews and whoever sends each ask for
+/// one thing at a time, so one waits in each at most, however much waits in
+/// the lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
-    /// Before every lane, for what the home is lost without within seconds:
-    /// the lease's renewal, and what is sent to object storage of a home that
-    /// is kept there as well. Whoever renews and whoever sends each ask for
-    /// one thing at a time, so two wait here at most, however much waits in
-    /// the lanes.
-    Keeps,
+    /// The lease's renewal, before all else: it waits for the job that is
+    /// being done and for no other.
+    Lease,
+    /// What is sent to object storage, of a home that is kept there as well.
+    /// One such job may wait for the storage itself.
+    Ships,
     Lane(Lane),
 }
 
@@ -43,7 +46,8 @@ pub(crate) enum Refused {
 type Waiting<J> = VecDeque<(Instant, J)>;
 
 struct Lanes<J> {
-    keeps: Waiting<J>,
+    lease: Waiting<J>,
+    ships: Waiting<J>,
     control: Waiting<J>,
     normal: Waiting<J>,
     audit: Waiting<J>,
@@ -58,7 +62,8 @@ pub(crate) struct Queue<J> {
 impl<J> Default for Queue<J> {
     fn default() -> Self {
         let lanes = Lanes {
-            keeps: VecDeque::new(),
+            lease: VecDeque::new(),
+            ships: VecDeque::new(),
             control: VecDeque::new(),
             normal: VecDeque::new(),
             audit: VecDeque::new(),
@@ -84,7 +89,8 @@ impl<J> Queue<J> {
         }
         let is_full = lanes.audit.len() >= AUDIT_WAITING;
         let waiting = match slot.into() {
-            Slot::Keeps => &mut lanes.keeps,
+            Slot::Lease => &mut lanes.lease,
+            Slot::Ships => &mut lanes.ships,
             Slot::Lane(Lane::Control) => &mut lanes.control,
             Slot::Lane(Lane::Normal) => &mut lanes.normal,
             Slot::Lane(Lane::Audit) if is_full => return Err(Refused::Full),
@@ -96,12 +102,14 @@ impl<J> Queue<J> {
         Ok(())
     }
 
-    /// The next job: what keeps the home, and then the earliest lane's first.
+    /// The next job: the lease's, what is sent, and then the earliest lane's
+    /// first.
     /// It waits for one, and answers none once the queue is closed and empty.
     pub(crate) fn pop(&self) -> Option<J> {
         let mut lanes = self.lanes();
         loop {
-            let next = lanes.keeps.pop_front();
+            let next = lanes.lease.pop_front();
+            let next = next.or_else(|| lanes.ships.pop_front());
             let next = next.or_else(|| lanes.control.pop_front());
             let next = next.or_else(|| lanes.normal.pop_front());
             let next = next.or_else(|| lanes.audit.pop_front());
@@ -117,7 +125,8 @@ impl<J> Queue<J> {
     pub(crate) fn waits(&self, slot: impl Into<Slot>) -> Waits {
         let lanes = self.lanes();
         let waiting = match slot.into() {
-            Slot::Keeps => &lanes.keeps,
+            Slot::Lease => &lanes.lease,
+            Slot::Ships => &lanes.ships,
             Slot::Lane(Lane::Control) => &lanes.control,
             Slot::Lane(Lane::Normal) => &lanes.normal,
             Slot::Lane(Lane::Audit) => &lanes.audit,
@@ -154,15 +163,18 @@ mod tests {
             queue.push(lane, job).unwrap();
         }
         // What the home is lost without waits for no lane, however late it
-        // is asked for.
-        queue.push(Slot::Keeps, "keeps").unwrap();
-        assert_eq!(queue.waits(Slot::Keeps).jobs, 1);
+        // is asked for, and the lease for nothing that is sent.
+        queue.push(Slot::Ships, "ships").unwrap();
+        queue.push(Slot::Lease, "lease").unwrap();
+        let waits = [Slot::Lease, Slot::Ships].map(|slot| queue.waits(slot).jobs);
+        assert_eq!(waits, [1, 1]);
         let waits = [Lane::Control, Lane::Normal, Lane::Audit].map(|lane| queue.waits(lane).jobs);
         assert_eq!(waits, [1, 2, 1]);
         queue.close();
         assert_eq!(queue.push(Lane::Control, "late"), Err(Refused::Closed));
         let done: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
-        assert_eq!(done, ["keeps", "control", "first", "second", "audit"]);
+        let expected = ["lease", "ships", "control", "first", "second", "audit"];
+        assert_eq!(done, expected);
         assert_eq!(queue.waits(Lane::Normal), Waits::default());
     }
 

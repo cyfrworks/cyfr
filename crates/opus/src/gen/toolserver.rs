@@ -237,6 +237,79 @@ pub mod toolserver {
             None
         }
     }
+    /// How a tool server of yours is reached, and what it may offer.
+    pub struct ToolserverInspect;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ToolserverInspectArgs {
+        pub server: String,
+    }
+    ::prima::object_only!(ToolserverInspectArgs);
+    impl ::std::fmt::Debug for ToolserverInspectArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ToolserverInspectArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ToolserverInspectArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("server", &self.server, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ToolserverInspectAnswer {
+        #[serde(rename = "server")]
+        Server {
+            at: At,
+            revision: u64,
+            server: String,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            tools: Option<Vec<String>>,
+        },
+    }
+    ::prima::object_only!(ToolserverInspectAnswer);
+    impl ::std::fmt::Debug for ToolserverInspectAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ToolserverInspectAnswer")
+        }
+    }
+    impl ::prima::Operation for ToolserverInspect {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("toolserver.inspect");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "server",
+                kind: "toolserver",
+            }),
+            labels: &[("server", "Server")],
+            summary: "How a tool server of yours is reached, and what it may offer.",
+            args_schema: None,
+            title: "How this server is set up",
+            sentence: None,
+        };
+        type Args = ToolserverInspectArgs;
+        type Answer = ToolserverInspectAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// The tool servers you connected, what one of them offers, or one of its tools.
     pub struct ToolserverList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -418,12 +491,7 @@ pub mod toolserver {
                 arg: "server",
                 kind: "toolserver",
             }),
-            labels: &[
-                ("at", "At"),
-                ("seen", "Changed from"),
-                ("server", "Called"),
-                ("tools", "Tools"),
-            ],
+            labels: &[("at", "At"), ("server", "Called"), ("tools", "Tools")],
             summary: "Change how a tool server of yours is reached, or what it may offer.",
             args_schema: None,
             title: "Change this server",
@@ -695,6 +763,14 @@ pub mod toolserver {
             '_,
             Result<ToolserverDeleteAnswer, ::prima::Refusal>,
         >;
+        /// How a tool server of yours is reached, and what it may offer.
+        fn inspect(
+            &self,
+            call: ::sanctum::Admitted<ToolserverInspect>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ToolserverInspectAnswer, ::prima::Refusal>,
+        >;
         /// The tool servers you connected, what one of them offers, or one of its tools.
         fn list(
             &self,
@@ -726,6 +802,7 @@ pub mod toolserver {
             .with::<ToolserverCall>()
             .with::<ToolserverCreate>()
             .with::<ToolserverDelete>()
+            .with::<ToolserverInspect>()
             .with::<ToolserverList>()
             .with::<ToolserverUpdate>()
     }
@@ -733,7 +810,7 @@ pub mod toolserver {
 pub use toolserver::{
     ToolserverCall, ToolserverCallAnswer, ToolserverCallArgs, ToolserverCreate,
     ToolserverCreateAnswer, ToolserverCreateArgs, ToolserverDelete,
-    ToolserverDeleteAnswer, ToolserverDeleteArgs, ToolserverHandlers, ToolserverList,
-    ToolserverListAnswer, ToolserverListArgs, ToolserverUpdate, ToolserverUpdateAnswer,
-    ToolserverUpdateArgs,
+    ToolserverDeleteAnswer, ToolserverDeleteArgs, ToolserverHandlers, ToolserverInspect,
+    ToolserverInspectAnswer, ToolserverInspectArgs, ToolserverList, ToolserverListAnswer,
+    ToolserverListArgs, ToolserverUpdate, ToolserverUpdateAnswer, ToolserverUpdateArgs,
 };
