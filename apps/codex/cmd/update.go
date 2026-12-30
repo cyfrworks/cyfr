@@ -2947,7 +2947,8 @@ func (u *updater) putCaddyfileBack() error {
 			return err
 		}
 	}
-	return u.caddy.put()
+	_, err = u.caddy.put()
+	return err
 }
 
 // switchCompose writes the release's docker-compose.yml, its images pinned

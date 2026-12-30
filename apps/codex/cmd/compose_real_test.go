@@ -233,11 +233,10 @@ services:
 				}
 			}
 			snap := &snapshotFiles{dir: at, at: at, parts: parts, modes: map[string]os.FileMode{composePart: 0o644, locusEnvFile: 0o600, override: 0o600}}
-			files, err := snap.folderFiles()
-			if err != nil {
+			r := &restorer{updater: updater{head: access.Head{Profiles: []string{"locus"}}, engine: &fakeEngine{dir: "."}}, snap: snap}
+			if err := r.holdFolder(); err != nil {
 				t.Fatal(err)
 			}
-			r := &restorer{updater: updater{head: access.Head{Profiles: []string{"locus"}}, engine: &fakeEngine{dir: "."}}, snap: snap, files: files}
 			if err := r.putFolderFiles(false); err != nil {
 				t.Fatal(err)
 			}
