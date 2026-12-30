@@ -179,7 +179,7 @@ impl RunHandlers for Opus {
             let rows = tx.athanor(&call.enter(tx)?);
             let args = call.args();
             let view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
-            opus.lately.reads(args.run, tx.now().0);
+            opus.lately.notes(&rows, args.run, tx.now().0)?;
             drew_on!(call, view);
             let input = input(&call, &rows, args.run)?;
             let uncertain = view.uncertain_posts.iter().take(POSTS);
@@ -284,7 +284,7 @@ impl RunHandlers for Opus {
                     let told = rows::told_of(&rows, run, after, AT_ONCE)?;
                     let more = told.len() as u64 == AT_ONCE;
                     if !told.is_empty() {
-                        lately.reads(run, tx.now().0);
+                        lately.notes(&rows, run, tx.now().0)?;
                     }
                     let events = told.into_iter().map(|rows::ToldOf(seq, told)| {
                         let data = match told {
