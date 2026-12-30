@@ -28,16 +28,15 @@ use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
+use crate::kept;
 use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
-    ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS,
-    DROP_ITS_OCCURRENCES, DROP_LINES, DROP_PINS, DROP_POSTS, DROP_RATES, DROP_TREE, END_LIVE,
-    END_RUN, EVENTS, FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT,
-    LAST_GIVEN, LAST_LINE, LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED,
-    OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD,
-    SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, TREES_OVER, UNSURE,
-    UNWRITTEN, WAITING_AT, WRITTEN,
+    ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END,
+    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE,
+    LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST,
+    POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE,
+    SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -886,6 +885,9 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("answered", Value::Null),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
+    if new.under.is_none() {
+        kept::begins(rows, new.id)?;
+    }
     let attempt = [
         ("run_id", Value::Text(&run)),
         ("generation", first),
@@ -1274,52 +1276,6 @@ pub(crate) fn let_go(rows: &impl ScopedTx, root: RunId, holder: &str) -> Result<
         ("held_by", Value::Text(holder)),
     ];
     rows.run(LET_GO, of).map(drop)
-}
-
-/// Lets go of all the tree under `root` works with. None of it is read again
-/// once `root` has ended.
-pub(crate) fn rests(rows: &impl ScopedTx, root: RunId) -> Result<(), StoreError> {
-    let root = root.to_string();
-    for change in [DROP_LINES, DROP_PINS, DROP_RATES, DROP_HOLDS] {
-        rows.run(change, [("root_id", Value::Text(&root))])?;
-    }
-    Ok(())
-}
-
-/// A tree whose root has ended, and when that was.
-pub(crate) struct Over {
-    pub(crate) root: RunId,
-    pub(crate) at: u64,
-}
-
-impl Record for Over {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self {
-            root: Named::read(row)?.0,
-            at: natural(row, "ended_at")?,
-        })
-    }
-}
-
-/// The first `most` trees of this athanor that are over, the first to have
-/// ended first.
-pub(crate) fn over(rows: &impl ScopedRead, most: u64) -> Result<Vec<Over>, StoreError> {
-    rows.many(TREES_OVER, [("most", stored(most))])
-}
-
-/// Forgets the tree under `root`: its runs, and all that is kept of each.
-pub(crate) fn forget_tree(rows: &impl ScopedTx, root: RunId) -> Result<(), StoreError> {
-    let root = root.to_string();
-    for change in [
-        DROP_EVENTS,
-        DROP_POSTS,
-        DROP_ATTEMPTS,
-        DROP_ITS_OCCURRENCES,
-        DROP_TREE,
-    ] {
-        rows.run(change, [("root_id", Value::Text(&root))])?;
-    }
-    Ok(())
 }
 
 struct LineRow {

@@ -314,6 +314,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let me = people().seated[0];
         Self {

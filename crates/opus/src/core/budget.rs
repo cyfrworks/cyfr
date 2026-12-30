@@ -21,9 +21,8 @@ pub(crate) enum Kind {
     Children,
     /// The tools it is calling at once, and has called in all.
     ToolCalls,
-    /// What it has said, and how many bytes of it.
+    /// What it has said.
     Emits,
-    EmittedBytes,
 }
 
 impl Kind {
@@ -32,7 +31,6 @@ impl Kind {
             Self::Children => "children",
             Self::ToolCalls => "tool_calls",
             Self::Emits => "emits",
-            Self::EmittedBytes => "emitted_bytes",
         }
     }
 
@@ -47,10 +45,6 @@ impl Kind {
             Self::Emits => Taken {
                 held: 0,
                 spent: 4_096,
-            },
-            Self::EmittedBytes => Taken {
-                held: 0,
-                spent: 16 * 1024 * 1024,
             },
         }
     }
@@ -107,15 +101,19 @@ mod tests {
 
     #[test]
     fn what_is_said_is_counted_and_never_held() {
-        for kind in [Kind::Emits, Kind::EmittedBytes] {
-            let most = kind.most().spent;
-            let all = spend(kind, Taken::default(), most).unwrap();
-            assert_eq!((all.held, all.spent), (0, most));
-            assert_eq!(spend(kind, all, 1), None);
-            assert_eq!(spend(kind, all, 0), Some(all));
-            assert_eq!(spend(kind, all, u64::MAX), None);
-            assert_eq!(hold(kind, Taken::default()), None);
-        }
+        let most = Kind::Emits.most().spent;
+        let all = spend(Kind::Emits, Taken::default(), most).unwrap();
+        assert_eq!(
+            all,
+            Taken {
+                held: 0,
+                spent: most
+            }
+        );
+        assert_eq!(spend(Kind::Emits, all, 1), None);
+        assert_eq!(spend(Kind::Emits, all, 0), Some(all));
+        assert_eq!(spend(Kind::Emits, all, u64::MAX), None);
+        assert_eq!(hold(Kind::Emits, Taken::default()), None);
     }
 
     #[test]

@@ -237,6 +237,7 @@ pub(crate) fn home(
         prepared.egress,
         prepared.outward,
         quota.clone(),
+        Arc::new(aqua::ports::Readers),
     ));
     let canvas = Arc::new(Canvas::new(
         sanctum.clone(),

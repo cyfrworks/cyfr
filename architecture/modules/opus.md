@@ -103,9 +103,9 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 |---|---|
 | `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the first 4 KiB of its input, outcome |
 | `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
-| `opus_kept` (`Home`) | The first run tree of each athanor to be deleted, whose it is, and when |
+| `opus_trees` (`Home`) | Every run tree by its root's ID: whose it is, how many bytes of events it has stored, how far the sweep is with it, and when it looks at it next |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
-| `opus_lines`, `opus_pins`, `opus_rates`, `opus_holds` | What a run tree works with: guarded calls by number, address pins, rate windows, and budget holds. All of it is deleted as the tree's root ends |
+| `opus_lines`, `opus_pins`, `opus_rates`, `opus_holds` | What a run tree works with: guarded calls by number, address pins, rate windows, and budget holds. All of it is deleted once the tree's root has ended |
 | `opus_schedules`, `opus_fires` | A schedule and its `standing_id`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
 | `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
@@ -171,7 +171,8 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 - **Uncertain outcomes.** Every host call carries a retry class (`host_api.json`: `idempotent`, `keyed`, `outcome`, or `never`). After a crash, a `never` call's effect is recorded as unknown and is never retried silently.
 - **A returned error.** A run is `completed` when its function returned, whatever it returned. Where a function returns one of two cases, `answered` says which, `ok` or `err`, as it is written down with the end; `run.get`, `run.list`, `run.events`, and `runs.changes` all carry it, so a reagent's own refusal is told apart from work that was done.
 - **What it was called with.** The beginning of a run's input is kept with it and told to its person alone: `run.get` and `run.list` leave it out for a turn.
-- **Retention.** A run tree is kept for 30 days after its root ended (`RUNS_KEPT_MS`), as long as a call's key is known. Opus's own sweep, which looks every 30 seconds, then deletes it with its events, inputs, outputs, uncertain posts, and schedule occurrences, whether or not its person starts anything more. The home's list (`opus_kept`) names the first tree of each athanor to go; the deletion enters that person's rows as an execution open in that transaction alone. A person the home lets in no more is tried again each hour, until they are let in or their athanor is erased. A schedule, feed, or webhook names the run it last started only while that run is kept.
+- **Retention.** Opus's own sweep looks every 30 seconds, for up to 2 seconds, after each tree whose root has ended (`kept.rs`). First the tree lets go of what it worked with. It then waits until nobody has its end to read any more: every consumer has passed the `opus.run.ended` records of its runs and none has one parked (`WriteTx::is_owed`), and no turn waits for it (`ports::RunReaders`), however long the home was off. From then on it is kept for 30 days, as long as a call's key is known, whether or not its person starts anything more. Then no read shows it, and its events, inputs, outputs, uncertain posts, and schedule occurrences are deleted in pieces, each a commit of its own that the next goes on from. The sweep enters a person's rows as an execution open in that transaction alone; what is of a person the home lets in no more is tried again each hour. A schedule, feed, or webhook names the run it last started only while that run is kept.
+- **What a tree says.** The events a tree stores come to 16 MiB in all, counted as they are stored, after masking and with the home's own. A tree with more to say ends there: its root is `failed` with `said_too_much`, and the runs under it are stopped, whatever its guest does.
 - **Settling.** `core::close` terminates a run's descendants and releases all holds inside the same transaction that commits the terminal outcome.
 
 ### 4.3 Budgets
@@ -184,7 +185,7 @@ Five distinct budget concepts map to five separate Prima types with no implicit 
 | Platform ceiling: the maximum any manifest may request | The release |
 | Capacity ceiling: concurrent work allowed on this machine | The operator |
 | Depth cap: maximum nesting depth for `invoke` | The release |
-| Invocation budget: children, tool calls, 4,096 emits of 16 MiB in all, four fetches, eight redirects, and one sleep | The root run |
+| Invocation budget: children, tool calls, 4,096 emits, four fetches, eight redirects, and one sleep | The root run |
 
 Holds are accounted against the root run, so child runs spend from their root run's budget.
 

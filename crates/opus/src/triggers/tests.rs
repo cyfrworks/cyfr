@@ -326,7 +326,7 @@ impl Home {
     }
 
     /// Hands `consumer` every record it is owed.
-    async fn delivers<C: Consumer>(&self, consumer: C) -> usize {
+    pub(crate) async fn delivers<C: Consumer>(&self, consumer: C) -> usize {
         let consumer = Arc::new(consumer);
         for many in 0.. {
             match self.store().deliver(&consumer).await.unwrap() {

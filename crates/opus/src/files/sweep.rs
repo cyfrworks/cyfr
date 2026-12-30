@@ -187,8 +187,8 @@ pub(super) fn offers_before(
 }
 
 impl Opus {
-    /// Sees to every transfer whose time has come, and to every tree of runs
-    /// that was kept long enough, now and every so often, until its token is
+    /// Sees to every transfer whose time has come, and to the runs that are
+    /// over, now and every so often, until its token is
     /// cancelled.
     pub(crate) fn sweeps(&self) -> Work {
         let opus = self.clone();
@@ -196,7 +196,7 @@ impl Opus {
             let opus = opus.clone();
             Box::pin(async move {
                 loop {
-                    for swept in [opus.files().sweep().await, opus.forgets_runs().await] {
+                    for swept in [opus.files().sweep().await, opus.looks_after_runs().await] {
                         // Another process has the home, and sees to it.
                         if swept.is_err_and(|why| why.class == Class::NotOwner) {
                             return Exit::Done;

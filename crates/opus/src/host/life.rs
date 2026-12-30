@@ -17,7 +17,8 @@ use prima::locus::worker::{Assignment, Token, TokenRefusal};
 use prima::seal::sealed_len;
 use prima::{Class, Reason, Refusal, b64};
 
-use super::{Gone, LOST, Live, Of, Step, unread};
+use super::events::write;
+use super::{ENDED, Gone, LOST, Live, Of, Step, unread};
 use crate::core::run::Closed;
 use crate::locus::calls::read_report_events;
 use crate::locus::host::{Answer, Call};
@@ -250,8 +251,9 @@ impl Opus {
                 Some((said, end)) => (said, end, false),
                 None => (Vec::new(), end, true),
             };
-            for event in said {
-                rows::tell(&live.rows, of.run, &rows::Told::Said(event))?;
+            // Its tree said more than it may, and has ended with that.
+            if !write(&live, said)? {
+                return Ok(Answer::refused(ENDED));
             }
             let most = live.runnable(&of)?.limits.max_response_size;
             let (ended, answer) = match &end {

@@ -597,7 +597,6 @@ pub(crate) fn settle(
         any |= is_it && first.is_none();
     }
     if run == of.root {
-        rows::rests(rows, run)?;
         kept::ended(rows, run)?;
     }
     Ok(any)

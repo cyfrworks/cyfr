@@ -516,6 +516,35 @@ async fn a_purge_waits_for_every_other_consumer_of_its_record() {
     );
 }
 
+/// What a record names is kept for as long as this says so: until each of its
+/// consumers passed it, and for good where one gave up on it.
+#[tokio::test]
+async fn a_record_is_owed_until_everyone_is_through_with_it() {
+    let opening = testkit::opening_with_domains(&testkit::clock(), THREE);
+    let store = admitted(opening).await.store;
+    let (copier, other, last) = (Arc::new(Copier), Arc::new(Other), Arc::new(Last::default()));
+    let is_owed = async |source: &'static str| {
+        let owed = store.write(Lane::Normal, move |tx| tx.is_owed(CHANGED, source));
+        owed.await.unwrap()
+    };
+    assert!(!is_owed("w").await);
+    owe(&store, "w", serde_json::json!({})).await.unwrap();
+    store.deliver(&copier).await.unwrap();
+    store.deliver(&other).await.unwrap();
+    assert!(is_owed("w").await);
+    store.deliver(&last).await.unwrap();
+    assert!(!is_owed("w").await);
+
+    let failing = serde_json::json!({"do": "fail"});
+    owe(&store, "a", failing).await.unwrap();
+    for _ in 0..MAX_FAILURES {
+        store.deliver(&copier).await.unwrap();
+    }
+    store.deliver(&other).await.unwrap();
+    store.deliver(&last).await.unwrap();
+    assert!(is_owed("a").await && !is_owed("w").await);
+}
+
 /// It is past the record and never through with it, so whoever waits for it
 /// gives up on the record as well, and not on those after it.
 #[tokio::test]

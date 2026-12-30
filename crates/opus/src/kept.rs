@@ -1,53 +1,173 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! How long a tree of runs is kept once its root has ended, and forgetting it
-//! then, with nobody there.
+//! What is kept of a tree of runs once its root has ended, for how long, and
+//! how it goes: with nobody there, a piece at a time.
 //!
-//! The home's own list says of each athanor which tree is the first to go,
-//! and when (`opus_kept`). It is forgotten as an execution of its person's,
-//! which is open in that very transaction and at no other time (`holds`).
+//! The home's own list has every tree (`opus_trees`), and says when each is
+//! looked at next. One that is over lets go of what it worked with and waits
+//! until nobody has its end to read any more, however long the home was off
+//! meanwhile. It is kept from then on for its time. Then nobody is told of it,
+//! and it is deleted in pieces, each a commit of its own: whatever ends one
+//! early, the next goes on from there.
+//!
+//! What an athanor ran before the list was there is taken up in the same way,
+//! once the home knows whose the athanor is.
+//!
+//! Whoever does this has entered nobody's rows. It enters them as an execution
+//! of their person's that is open in that very transaction and at no other
+//! time (`holds`).
 
-use arca::{AthanorRead, AthanorTx, Lane, Record, Row, ScopedRead, StoreError, Value, WriteTx};
-use prima::{AthanorId, Generation, PersonId, Refusal, RunId};
+use std::time::{Duration, Instant};
+
+use arca::{
+    AthanorRead, AthanorTx, Change, HomeTx, Lane, Record, Row, ScopedRead, ScopedTx, StoreError,
+    Tx, Value, WriteTx,
+};
+use prima::json;
+use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
 use sanctum::{Execution, IDEMPOTENCY_RETENTION_MS};
 
 use crate::Opus;
-use crate::rows::{self, CORRUPT, Count, HomeRows, stored};
+use crate::locus::{now_ms, random};
+use crate::rows::{self, CORRUPT, Count, HomeRows, optional, stored};
+use crate::runs::{Ending, RUN_ENDS, RunEnd, settle, undecided};
 use crate::tables::{
-    ADD_TREE, DUE_TREES, GOES, HAS_TREE, NEXT_TREE, NO_TREE, OpusTables, TREE_GOES, TREE_WAITS,
+    ADD_TREE, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS, DROP_ITS_OCCURRENCES, DROP_LINES, DROP_PINS,
+    DROP_POSTS, DROP_RATES, DROP_RUN, DUE_HISTORY, DUE_TREE, FORGOTTEN, HISTORY, HISTORY_STANDS,
+    HISTORY_WAITS, OpusTables, TENDED, TENDS, TREE_ROW, TREE_SAID, TREE_STANDS, TREES_AHEAD,
 };
 
-/// How long a tree is kept: no shorter than the key it was asked for under is
-/// known.
-const RUNS_KEPT_MS: u64 = IDEMPOTENCY_RETENTION_MS;
-/// How many trees go in one commit: nobody else writes while they do.
-const TREES_AT_ONCE: u64 = 8;
-/// How many athanors are looked at in one round.
-const AT_ONCE: u64 = 64;
-/// How long an athanor is left where nothing could be forgotten: its person
-/// may be let in again.
-const AGAIN_MS: u64 = 60 * 60 * 1_000;
+/// How long a tree is kept once nobody has its end to read any more: no
+/// shorter than the key it was asked for under is known.
+pub(crate) const KEPT_MS: u64 = IDEMPOTENCY_RETENTION_MS;
+/// The most bytes of events a tree stores in all.
+pub(crate) const MOST_SAID: u64 = 16 * 1024 * 1024;
 
-/// An athanor whose first tree is due.
-struct Due {
-    athanor: AthanorId,
-    person: PersonId,
-    root: RunId,
+/// How many rows of a kind go in one commit, for those that are small and for
+/// events, one of which is up to 64 KiB. Nobody else writes meanwhile.
+const ROWS: u64 = 256;
+const EVENTS: u64 = 16;
+/// How many runs of an athanor's history are looked at in one commit.
+const LOOKED_AT: u64 = 128;
+/// How long one round works before others have the writer to themselves again.
+const WORKS_FOR: Duration = Duration::from_secs(2);
+/// How soon it is looked again at what somebody has still to read, at what
+/// could not be done just now, and at what is of a person who is let in no
+/// more: they may be again.
+const UNREAD_MS: u64 = 10 * 60 * 1_000;
+const TROUBLE_MS: u64 = 60 * 1_000;
+const NOT_IN_MS: u64 = 60 * 60 * 1_000;
+
+/// Why a tree ends that has more to say than it may.
+const SAID_TOO_MUCH: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("said_too_much"),
+    "This run and those it started said more than the 16 MiB of events they may in all. \
+     Have it say less as it goes, or give it less to do at once.",
+);
+
+/// How far the home is with a tree that is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Somebody may have its end to read.
+    Over,
+    /// Nobody has, and it is kept for its time.
+    Read,
+    /// It is being deleted, and nobody is told of it.
+    Going,
 }
 
-impl Record for Due {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self {
-            athanor: AthanorId::parse(row.text("athanor_id")?).map_err(|_| CORRUPT)?,
-            person: PersonId::parse(row.text("person_id")?).map_err(|_| CORRUPT)?,
-            root: RunId::parse(row.text("run_id")?).map_err(|_| CORRUPT)?,
-        })
+impl Stage {
+    const ALL: [Self; 3] = [Self::Over, Self::Read, Self::Going];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Over => "over",
+            Self::Read => "read",
+            Self::Going => "going",
+        }
     }
 }
 
-/// Whether `run` is the tree of this athanor that is being forgotten in this
-/// very transaction.
+/// What is due to be done.
+enum Due {
+    Tree {
+        root: RunId,
+        stage: Stage,
+    },
+    /// The runs of an athanor after this one.
+    History {
+        after: String,
+    },
+}
+
+/// The same, and whose it is. Nobody's it is while the home does not know yet
+/// whose the athanor is.
+struct Of {
+    athanor: AthanorId,
+    person: Option<PersonId>,
+    due: Due,
+}
+
+fn named(row: &Row<'_>) -> Result<(AthanorId, Option<PersonId>), StoreError> {
+    let athanor = AthanorId::parse(row.text("athanor_id")?).map_err(|_| CORRUPT)?;
+    let person = optional(row, "person_id")?.map(|person| PersonId::parse(&person));
+    Ok((athanor, person.transpose().map_err(|_| CORRUPT)?))
+}
+
+struct DueTree(Of);
+
+impl Record for DueTree {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let (athanor, person) = named(row)?;
+        let root = RunId::parse(row.text("root_id")?).map_err(|_| CORRUPT)?;
+        let state = row.text("state")?;
+        let mut stages = Stage::ALL.into_iter();
+        let stage = stages.find(|stage| stage.name() == state).ok_or(CORRUPT)?;
+        Ok(Self(Of {
+            athanor,
+            person,
+            due: Due::Tree { root, stage },
+        }))
+    }
+}
+
+struct DueHistory(Of);
+
+impl Record for DueHistory {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let (athanor, person) = named(row)?;
+        let after = row.text("history")?.to_owned();
+        Ok(Self(Of {
+            athanor,
+            person,
+            due: Due::History { after },
+        }))
+    }
+}
+
+struct Said(u64);
+
+impl Record for Said {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        rows::natural(row, "said").map(Self)
+    }
+}
+
+/// A run of an athanor's history: whether it is a root that is over.
+struct Past(String, bool);
+
+impl Record for Past {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let is_root = optional(row, "parent_id")?.is_none();
+        let is_over = optional(row, "ended")?.is_some();
+        Ok(Self(row.text("run_id")?.to_owned(), is_root && is_over))
+    }
+}
+
+/// Whether `run` is what looks after the runs of this athanor in this very
+/// transaction.
 pub(crate) fn holds(
     rows: &AthanorRead<'_, '_>,
     run: RunId,
@@ -58,247 +178,269 @@ pub(crate) fn holds(
         ("athanor_id", Value::Text(&athanor)),
         ("run_id", Value::Text(&run)),
     ];
-    let goes: Option<Count> = rows.one(GOES, named)?;
-    Ok(attempt == Generation::FIRST && goes.is_some_and(|goes| goes.0 > 0))
+    let tends: Option<Count> = rows.one(TENDS, named)?;
+    Ok(attempt == Generation::FIRST && tends.is_some_and(|tends| tends.0 > 0))
 }
 
-/// The tree under `root` is over, as its athanor's rows say by now. It goes
-/// after those that were over before it.
-pub(crate) fn ended(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreError> {
-    let athanor = rows.scope().to_string();
-    let athanor = ("athanor_id", Value::Text(&athanor));
-    let has: Option<Count> = HomeRows::one(rows, HAS_TREE, [athanor])?;
-    if has.is_some_and(|has| has.0 > 0) {
-        return Ok(());
-    }
-    let Some(live) = rows::live(rows, root)? else {
-        return Ok(());
-    };
-    let (person, run) = (live.person.to_string(), root.to_string());
-    let first = [
-        athanor,
-        ("person_id", Value::Text(&person)),
-        ("run_id", Value::Text(&run)),
-        ("due_at", stored(rows.now().0 + RUNS_KEPT_MS)),
-        ("going", Value::Integer(0)),
+/// What the tree under `root` has said, if the home's list has it.
+fn has(home: &impl HomeRows, root: &str) -> Result<Option<u64>, StoreError> {
+    let said: Option<Said> = home.one(TREE_ROW, [("root_id", Value::Text(root))])?;
+    Ok(said.map(|said| said.0))
+}
+
+fn add(
+    home: &impl HomeRows,
+    (root, athanor): (&str, ScopeId),
+    (state, due_at): (&str, Value<'_>),
+) -> Result<(), StoreError> {
+    let athanor = athanor.to_string();
+    let tree = [
+        ("root_id", Value::Text(root)),
+        ("athanor_id", Value::Text(&athanor)),
+        ("said", Value::Integer(0)),
+        ("state", Value::Text(state)),
+        ("due_at", due_at),
     ];
-    HomeRows::run(rows, ADD_TREE, first).map(drop)
+    home.run(ADD_TREE, tree).map(drop)
 }
 
-/// Forgets the first trees of the athanor of `due` that were kept long
-/// enough, and has its next one wait for its time.
-fn forget(opus: &Opus, tx: &WriteTx<'_>, due: &Due) -> Result<(), Refusal> {
-    let (home, now) = (tx.home::<OpusTables>(), tx.now().0);
-    let athanor = due.athanor.to_string();
-    let athanor = ("athanor_id", Value::Text(&athanor));
-    let claim = Execution::Run {
-        run: due.root,
-        attempt: Generation::FIRST,
-    };
-    home.run(TREE_GOES, [athanor])?;
-    let grant = opus.sanctum.enter_execution(tx, due.person, claim, None)?;
-    let rows = tx.athanor(&grant);
-    let mut over = rows::over(&rows, TREES_AT_ONCE + 1)?.into_iter().peekable();
-    for _ in 0..TREES_AT_ONCE {
-        let Some(tree) = over.next_if(|tree| tree.at + RUNS_KEPT_MS <= now) else {
-            break;
-        };
-        rows::forget_tree(&rows, tree.root)?;
+fn stands(home: &impl HomeRows, root: RunId, stage: Stage, due_at: u64) -> Result<(), StoreError> {
+    let root = root.to_string();
+    let now = [
+        ("state", Value::Text(stage.name())),
+        ("due_at", stored(due_at)),
+        ("root_id", Value::Text(&root)),
+    ];
+    home.run(TREE_STANDS, now).map(drop)
+}
+
+/// A tree begins with `root`.
+pub(crate) fn begins(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreError> {
+    let root = root.to_string();
+    add(rows, (&root, rows.scope()), ("open", Value::Null))
+}
+
+/// The tree under `root` is over.
+pub(crate) fn ended(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreError> {
+    let (id, now) = (root.to_string(), rows.now().0);
+    if has(rows, &id)?.is_some() {
+        return stands(rows, root, Stage::Over, now);
     }
-    match over.next() {
-        Some(next) => {
-            let run = next.root.to_string();
-            let waits = [
-                ("run_id", Value::Text(&run)),
-                ("due_at", stored(next.at + RUNS_KEPT_MS)),
-                athanor,
-            ];
-            home.run(NEXT_TREE, waits)?;
-        }
-        None => {
-            home.run(NO_TREE, [athanor])?;
+    add(rows, (&id, rows.scope()), (Stage::Over.name(), stored(now)))
+}
+
+/// Stores `event` as something `run` said, for whoever reads it. Where its
+/// tree has said all it may in bytes nothing of it is stored, and the tree
+/// ends there, saying so: false then, and nothing more is asked of any run of
+/// it. Each event a run says goes through here, as it is stored.
+pub(crate) fn says(
+    rows: &AthanorTx<'_, '_>,
+    root: RunId,
+    run: RunId,
+    event: json::Value,
+) -> Result<bool, Refusal> {
+    let id = root.to_string();
+    let bytes = json::write(&event).len() as u64;
+    let said = has(rows, &id)?.ok_or(CORRUPT)?.saturating_add(bytes);
+    if said > MOST_SAID {
+        settle(rows, root, &RunEnd::Failed(SAID_TOO_MUCH), Ending::HERE)?;
+        return Ok(false);
+    }
+    let now = [("said", stored(said)), ("root_id", Value::Text(&id))];
+    HomeRows::run(rows, TREE_SAID, now)?;
+    rows::tell(rows, run, &rows::Told::Said(event))?;
+    Ok(true)
+}
+
+/// Deletes of each run in `tree` what `changes` name, so much of it in all.
+/// True when none is left.
+fn drops(
+    rows: &AthanorTx<'_, '_>,
+    tree: &[String],
+    changes: &[&'static Change<OpusTables>],
+    most: u64,
+) -> Result<bool, StoreError> {
+    let mut left = most;
+    for run in tree {
+        for change in changes.iter().copied() {
+            let some = [("run_id", Value::Text(run)), ("most", stored(left))];
+            left = left.saturating_sub(ScopedTx::run(rows, change, some)?.0);
+            if left == 0 {
+                return Ok(false);
+            }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 impl Opus {
-    /// Forgets every tree that was kept long enough. An athanor where that
-    /// cannot be done, as its person is let in no more, is left for a while
-    /// and keeps no other waiting. It only
-    /// gives back, and is done though the disk is nearly full.
-    pub(crate) async fn forgets_runs(&self) -> Result<(), Refusal> {
-        let store = self.sanctum.store();
-        loop {
-            let due = store.read(|tx| {
-                let which = [("now", stored(tx.now().0)), ("most", stored(AT_ONCE))];
-                Ok::<Vec<Due>, Refusal>(tx.home::<OpusTables>().many(DUE_TREES, which)?)
-            });
-            let due = due.await?;
-            if due.is_empty() {
-                return Ok(());
-            }
-            for due in due {
-                let (opus, athanor) = (self.clone(), due.athanor.to_string());
-                let forgot = store.write(Lane::Control, move |tx| forget(&opus, tx, &due));
-                if forgot.await.is_ok() {
-                    continue;
+    /// Does the next piece of what is due for the tree under `root`.
+    fn tree_goes_on(
+        &self,
+        (tx, home): (&WriteTx<'_>, &HomeTx<'_, '_, OpusTables>),
+        (rows, read): (&AthanorTx<'_, '_>, &AthanorRead<'_, '_>),
+        root: RunId,
+        stage: Stage,
+    ) -> Result<(), Refusal> {
+        let now = tx.now().0;
+        let tree = rows::tree(rows, root)?;
+        // Those that asked are after those they asked for: the root, which
+        // the others are found by, is the last to go.
+        let mut runs: Vec<RunId> = tree.iter().map(|node| node.id).collect();
+        runs.sort_by_key(|run| *run == root);
+        let runs: Vec<String> = runs.iter().map(ToString::to_string).collect();
+        let id = root.to_string();
+        // A turn waits for the run it started, and every end is owed to
+        // whoever hears of ends.
+        let unread = || -> Result<bool, Refusal> {
+            for run in &runs {
+                if tx.is_owed(RUN_ENDS, run)? {
+                    return Ok(true);
                 }
-                let waits = store.write(Lane::Control, move |tx| {
-                    let until = [
-                        ("due_at", stored(tx.now().0 + AGAIN_MS)),
-                        ("athanor_id", Value::Text(&athanor)),
-                    ];
-                    tx.home::<OpusTables>().run(TREE_WAITS, until)?;
-                    Ok::<_, Refusal>(())
-                });
-                waits.await?;
+            }
+            self.readers.waits(read, root)
+        };
+        match stage {
+            Stage::Over => {
+                if !drops(rows, &runs, &[DROP_LINES, DROP_PINS, DROP_RATES], ROWS)? {
+                    return Ok(());
+                }
+                ScopedTx::run(rows, DROP_HOLDS, [("root_id", Value::Text(&id))])?;
+                if unread()? {
+                    return Ok(stands(home, root, Stage::Over, now + UNREAD_MS)?);
+                }
+                Ok(stands(home, root, Stage::Read, now + KEPT_MS)?)
+            }
+            Stage::Read => {
+                if unread()? {
+                    return Ok(stands(home, root, Stage::Read, now + UNREAD_MS)?);
+                }
+                // What a schedule came to at a time goes with the run it
+                // started then.
+                ScopedTx::run(rows, DROP_ITS_OCCURRENCES, [("run_id", Value::Text(&id))])?;
+                Ok(stands(home, root, Stage::Going, now)?)
+            }
+            Stage::Going => {
+                if !drops(rows, &runs, &[DROP_EVENTS], EVENTS)?
+                    || !drops(rows, &runs, &[DROP_POSTS], ROWS)?
+                {
+                    return Ok(());
+                }
+                if let Some(run) = runs.first() {
+                    // What one returned may be large.
+                    let run = [("run_id", Value::Text(run))];
+                    ScopedTx::run(rows, DROP_ATTEMPTS, run)?;
+                    ScopedTx::run(rows, DROP_RUN, run)?;
+                }
+                if runs.len() <= 1 {
+                    home.run(FORGOTTEN, [("root_id", Value::Text(&id))])?;
+                }
+                Ok(())
             }
         }
+    }
+
+    /// Does one piece of what is due, as its person's own.
+    fn tends(&self, tx: &WriteTx<'_>, of: &Of, person: PersonId) -> Result<(), Refusal> {
+        let home = tx.home::<OpusTables>();
+        let run = RunId::mint(now_ms(), random()?);
+        let (athanor, id) = (of.athanor.to_string(), run.to_string());
+        let athanor = ("athanor_id", Value::Text(&athanor));
+        home.run(TENDED, [("tended_as", Value::Text(&id)), athanor])?;
+        let claim = Execution::Run {
+            run,
+            attempt: Generation::FIRST,
+        };
+        let grant = self.sanctum.enter_execution(tx, person, claim, None)?;
+        let (rows, read) = (tx.athanor(&grant), tx.read_athanor(&grant));
+        match &of.due {
+            Due::Tree { root, stage } => {
+                self.tree_goes_on((tx, &home), (&rows, &read), *root, *stage)?;
+            }
+            Due::History { after } => {
+                let which = [("after", Value::Text(after)), ("most", stored(LOOKED_AT))];
+                let past: Vec<Past> = ScopedRead::many(&rows, HISTORY, which)?;
+                for Past(run, _) in past.iter().filter(|past| past.1) {
+                    if has(&home, run)?.is_none() {
+                        let over = (Stage::Over.name(), stored(tx.now().0));
+                        add(&home, (run, rows.scope()), over)?;
+                    }
+                }
+                let last = past.last().filter(|_| past.len() as u64 == LOOKED_AT);
+                let last = last.map_or(Value::Null, |past| Value::Text(&past.0));
+                home.run(HISTORY_STANDS, [("history", last), athanor])?;
+            }
+        }
+        home.run(TENDED, [("tended_as", Value::Null), athanor])?;
+        Ok(())
+    }
+
+    /// Does the piece that is due first, and says whether there was one. What
+    /// cannot be done is left for a while and keeps nothing else waiting.
+    async fn tends_next(&self) -> Result<bool, Refusal> {
+        let store = self.sanctum.store();
+        let due = store.read(|tx| {
+            let (home, now) = (tx.home::<OpusTables>(), [("now", stored(tx.now().0))]);
+            let tree: Option<DueTree> = home.one(DUE_TREE, now)?;
+            let history: Option<DueHistory> = match tree {
+                Some(_) => None,
+                None => home.one(DUE_HISTORY, now)?,
+            };
+            Ok::<_, Refusal>(tree.map(|it| it.0).or(history.map(|it| it.0)))
+        });
+        let Some(of) = due.await? else {
+            return Ok(false);
+        };
+        let (opus, of) = (self.clone(), std::sync::Arc::new(of));
+        let wait = match of.person {
+            None => NOT_IN_MS,
+            Some(person) => {
+                let its = of.clone();
+                let tended = store.write(Lane::Control, move |tx| opus.tends(tx, &its, person));
+                match tended.await {
+                    Ok(()) => return Ok(true),
+                    Err(why) if why.class == Class::NotOwner => return Err(why),
+                    Err(why) if undecided(&why) => TROUBLE_MS,
+                    Err(_) => NOT_IN_MS,
+                }
+            }
+        };
+        let waits = store.write(Lane::Control, move |tx| {
+            let (home, at) = (tx.home::<OpusTables>(), tx.now().0 + wait);
+            match &of.due {
+                Due::Tree { root, stage } => stands(&home, *root, *stage, at)?,
+                Due::History { .. } => {
+                    let athanor = of.athanor.to_string();
+                    let athanor = ("athanor_id", Value::Text(&athanor));
+                    home.run(HISTORY_WAITS, [("history_at", stored(at)), athanor])?;
+                }
+            }
+            Ok::<_, Refusal>(())
+        });
+        waits.await?;
+        Ok(true)
+    }
+
+    /// Looks after the runs that are over, for as long as one round may. It
+    /// only gives back, and is done though the disk is nearly full.
+    pub(crate) async fn looks_after_runs(&self) -> Result<(), Refusal> {
+        // No tree is kept longer from now on than one that was read now.
+        let ahead = self.sanctum.store().write(Lane::Control, |tx| {
+            let most = [("most", stored(tx.now().0 + KEPT_MS))];
+            tx.home::<OpusTables>().run(TREES_AHEAD, most)?;
+            Ok::<_, Refusal>(())
+        });
+        ahead.await?;
+        let until = Instant::now() + WORKS_FOR;
+        while self.tends_next().await? {
+            if Instant::now() >= until {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use arca::testkit::{by_hand, read_by_hand};
-    use prima::digest::Digest;
-    use prima::json::{self, Value};
-    use prima::{EntryRef, ScopeSet};
-    use sanctum::testing::people;
-
-    use super::*;
-    use crate::runs::{CLAIM_MS, NewRun, Origin, RunEnd};
-    use crate::schedules;
-    use crate::triggers::tests::{Folder, Home, fetching};
-
-    /// What a tree works with goes as its root ends, and not before. The rest
-    /// of it goes 30 days later though its person starts nothing more, and what
-    /// never ended stays.
-    #[tokio::test]
-    async fn a_tree_is_kept_for_thirty_days_and_what_it_worked_with_for_none() {
-        let (folder, clock) = (Folder::new(), arca::testkit::clock());
-        let (home, lease) = Home::in_folder(&folder.0, &clock).await;
-        let starts = async |home: &Home| {
-            let opus = home.opus.clone();
-            let begun = home.among(move |rows| {
-                let new = NewRun {
-                    person: people().seated[0],
-                    standing: None,
-                    origin: Origin::Interactive,
-                    entry: &EntryRef::parse("r:local.http").unwrap(),
-                    function: "api#fetch",
-                    input: &json::read(b"{}").unwrap(),
-                    key: None,
-                };
-                Ok(opus.begin(rows, new)?.id)
-            });
-            begun.await
-        };
-        let goes_on = starts(&home).await;
-        home.places(sanctum::authority::StandingKind::Schedule, fetching())
-            .await;
-        let [root] = home.claims().await[..] else {
-            panic!("one is due")
-        };
-        let below = home.among(move |rows| {
-            let id = RunId::mint(1, [7; 10]);
-            let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
-            let under = rows::Admits {
-                id,
-                entry: &entry,
-                manifest: Digest::of(b"it"),
-                function: "api#fetch",
-                input: &json::read(b"{}").unwrap(),
-                origin: Origin::Schedule,
-                person: people().seated[0],
-                standing: None,
-                under: Some((root, root, 1)),
-                key: None,
-                called: None,
-                read_scopes: &ScopeSet::from_iter([rows.scope()]),
-                opening: "op",
-                claim_until: rows.now().0 + CLAIM_MS,
-            };
-            rows::admit(rows, &under)?;
-            Ok(id)
-        });
-        let (below, athanor) = (below.await, home.athanor());
-        drop(home);
-        lease.release().await.unwrap();
-
-        for run in [root, below] {
-            for row in [
-                format!(
-                    "opus_lines (athanor_id, run_id, ask_no, digest, state)
-                     VALUES ('{athanor}', '{run}', 1, 'of it', 'denied')"
-                ),
-                format!(
-                    "opus_pins (athanor_id, run_id, pin_id, ask_no, origin, address, expires_at)
-                     VALUES ('{athanor}', '{run}', 'pin', 1, 'https://a', '1.1.1.1:443', 1)"
-                ),
-                format!(
-                    "opus_rates (athanor_id, run_id, bucket, began, taken)
-                     VALUES ('{athanor}', '{run}', 'b', 1, 1)"
-                ),
-                format!(
-                    "opus_holds (athanor_id, root_id, kind, held_by, held, spent)
-                     VALUES ('{athanor}', '{root}', 'emits', '{run}', 0, 1)"
-                ),
-                format!(
-                    "opus_uncertain (athanor_id, run_id, op, post_key, state, n)
-                     VALUES ('{athanor}', '{run}', 'fetch', 'k', 'unknown', 1)"
-                ),
-            ] {
-                by_hand(&folder.0, &format!("INSERT INTO {row}"));
-            }
-        }
-        let has = |tables: &[&str]| -> Vec<bool> {
-            let has = |table: &&str| {
-                let id = if *table == "opus_holds" {
-                    "root_id"
-                } else {
-                    "run_id"
-                };
-                let sql = format!("SELECT 1 FROM {table} WHERE {id} IN ('{root}', '{below}')");
-                !read_by_hand(&folder.0, &sql).is_empty()
-            };
-            tables.iter().map(has).collect()
-        };
-        let works_with = ["opus_lines", "opus_pins", "opus_rates", "opus_holds"];
-        let left = [
-            "opus_runs",
-            "opus_attempts",
-            "opus_run_events",
-            "opus_uncertain",
-            "opus_schedule_occurrences",
-        ];
-
-        let (home, _lease) = Home::in_folder(&folder.0, &clock).await;
-        let returned = || RunEnd::Completed(Value::Null);
-        home.ends(below, returned()).await;
-        assert_eq!(has(&works_with), [true; 4]);
-        home.ends(root, returned()).await;
-        assert_eq!(
-            (has(&works_with), has(&left)),
-            (vec![false; 4], vec![true; 5])
-        );
-        let last = async |home: &Home| {
-            let last = home.among(|rows| {
-                let mut all = schedules::standings(rows)?;
-                Ok(all.remove(0).schedule.last.unwrap().run)
-            });
-            last.await
-        };
-        assert_eq!(last(&home).await, Some(root));
-
-        clock.advance_ms(RUNS_KEPT_MS - 1);
-        home.opus.forgets_runs().await.unwrap();
-        assert_eq!(has(&left), [true; 5]);
-        clock.advance_ms(1);
-        home.opus.forgets_runs().await.unwrap();
-        assert_eq!(has(&left), [false; 5]);
-        assert_eq!(last(&home).await, None);
-        let open = home.among(move |rows| Ok(rows::run(rows, goes_on)?.is_some()));
-        assert!(open.await);
-    }
-}
+#[path = "kept/tests.rs"]
+mod tests;

@@ -419,6 +419,7 @@ pub(crate) fn home_with_programs(at: String) -> Home {
             egress,
             outward,
             Arc::new(NoQuota),
+            Arc::new(aqua::ports::Readers),
         )
     };
     let parts = Parts {

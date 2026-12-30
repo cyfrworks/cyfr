@@ -214,6 +214,7 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
         EgressPolicy::default(),
         outward,
         quota,
+        Arc::new(crate::testkit::NobodyWaits),
     );
     let [sender, recipient, other] = people().seated;
     Home {

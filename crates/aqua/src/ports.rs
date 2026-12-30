@@ -6,11 +6,13 @@
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ScopedRead, SeatCheck, Value, WriteTx};
-use prima::{Generation, MessageId, Refusal, Revision, ScopeSet, ThreadId, TurnId};
+use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
 use crate::messages;
-use crate::tables::{Author, FenceRow, OPEN_FENCE, TURN, ThreadKind, TurnRow};
+use crate::tables::{
+    Author, FenceRow, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
+};
 
 /// The threads people have of their own, for what is drawn on one.
 pub struct Threads;
@@ -30,6 +32,19 @@ impl canvas::OwnThreads for Threads {
             },
             archived: row.archived,
         }))
+    }
+}
+
+/// Which turns wait for a run, by Aqua's own rows.
+pub struct Readers;
+
+impl opus::ports::RunReaders for Readers {
+    /// A turn that goes on waits for the run that does its step until the
+    /// step is done, whoever carries it by then.
+    fn waits(&self, rows: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal> {
+        let run = run.to_string();
+        let step: Option<StepRow> = rows.one(STEP_OF_RUN, [("run", Value::Text(&run))])?;
+        Ok(step.is_some())
     }
 }
 
