@@ -419,6 +419,7 @@ impl Opus {
                 person: wants.person,
                 server: program.server,
                 epoch: program.epoch,
+                revision: program.revision,
                 way: wants.way,
                 is_shown: !apart && program.definition.shown().next().is_some(),
                 loads_packs: !apart && program.definition.wire(program.way).packs,

@@ -10,6 +10,12 @@ const REFUSED: &str = "raw.githubusercontent.com";
 
 impl Home {
     async fn refusals(&self, name: &str) -> Result<Vec<Value>, GateRejection> {
+        let mut said = self.refusals_of(name).await?;
+        Ok(serde_json::from_value(said["refusals"].take()).unwrap())
+    }
+
+    /// The same, with the revision of the program they are of.
+    async fn refusals_of(&self, name: &str) -> Result<Value, GateRejection> {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ProgramRefusals>(
             &self.who,
@@ -18,7 +24,7 @@ impl Home {
             sanctum::unrepeatable,
         );
         let mut said = read(answered.await?.get());
-        Ok(serde_json::from_value(said["refusals"]["refusals"].take()).unwrap())
+        Ok(said["refusals"].take())
     }
 
     /// The hosts alone.
@@ -58,6 +64,8 @@ async fn a_person_sees_the_hosts_their_program_was_refused() {
     let said = &home.refusals("shell").await.unwrap()[1];
     assert_eq!(said["reason"], "not_named");
     assert!(said["at"].as_u64().unwrap() > 0);
+    let listed = home.lists().await[0]["revision"].clone();
+    assert_eq!(home.refusals_of("shell").await.unwrap()["revision"], listed);
 
     // What it asked for at its end is said of a session that is over.
     home.types("shell", session, "exit").await.unwrap_err();
@@ -80,7 +88,9 @@ async fn a_person_sees_the_hosts_their_program_was_refused() {
     changed["seen"] = json!(1);
     changed["hosts"] = json!([REFUSED]);
     home.update(raw(&changed)).await.unwrap();
-    assert!(home.refusals("shell").await.unwrap().is_empty());
+    let now = home.refusals_of("shell").await.unwrap();
+    assert_eq!(now["refusals"], json!([]));
+    assert_ne!(now["revision"], listed);
 
     home.deletes("shell").await.unwrap();
     let no = home.refusals("shell").await.unwrap_err();

@@ -719,7 +719,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ProgramRefusalsAnswer {
         #[serde(rename = "refusals")]
-        Refusals { refusals: Vec<Refusal> },
+        Refusals { refusals: Vec<Refusal>, revision: u64 },
     }
     ::prima::object_only!(ProgramRefusalsAnswer);
     impl ::std::fmt::Debug for ProgramRefusalsAnswer {

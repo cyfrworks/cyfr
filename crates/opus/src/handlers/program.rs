@@ -125,8 +125,8 @@ impl ProgramHandlers for Opus {
         let opus = self.clone();
         Box::pin(self.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            let refusals = opus.programs().refusals(&rows, &call.args().program)?;
-            Ok(ProgramRefusalsAnswer::Refusals { refusals })
+            let (revision, refusals) = opus.programs().refusals(&rows, &call.args().program)?;
+            Ok(ProgramRefusalsAnswer::Refusals { refusals, revision })
         }))
     }
 
