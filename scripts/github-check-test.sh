@@ -5,14 +5,16 @@
 # scripts/github-check.sh from a repository in a folder of this machine: `gh`
 # is a stand-in for GitHub, which runs here, by one-check.yml's own last step,
 # the command it is asked to start, on the branch that was pushed; `sleep` is
-# over at once; and the places are kept in that folder too. Then what scripts/ci/command-needs.sh finds a command needs.
+# over at once; and the runs and their places are kept in that folder too. Then what scripts/ci/command-needs.sh finds a command needs.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-github-check-test.XXXXXX")
 S=$(cd "$S" && pwd -P)
+# What follows the runs, by what each is told.
+followers() { pgrep -f "^bash $root/scripts/lib/github-run.sh $S/places"; }
 started=()
-trap 'kill -KILL "${started[@]}" 2>/dev/null || :; rm -rf "$S"' EXIT
+trap 'kill -KILL "${started[@]}" $(followers) 2>/dev/null || :; rm -rf "$S"' EXIT
 trap 'exit 1' HUP INT TERM
 case_name=
 begin() { case_name=$1; echo "case $1"; }
@@ -29,7 +31,6 @@ cat >"$S/bin/gh" <<'STUB'
 # Each run is a folder by its number: its branch, how often it was asked for,
 # and its log. One told HOLD goes on until that file is there.
 printf '%s\n' "$*" >>"$GH/calls"
-[ "$1" = repo ] && { echo https://github.invalid/home; exit; }
 for word; do case $word in repos/*) path=${word#*/actions/} ;; esac; done
 case $path in
   workflows/one-check.yml/dispatches)
@@ -49,11 +50,11 @@ case $path in
     [ -z "${NOT_ENDED:-}" ] || sed -i '/^_COMMAND_EXIT=/,$d' "$GH/$run/said"
     { printf '\xef\xbb\xbf'; sed 's/^/2026-12-30T06:00:00.1234567Z /' "$GH/$run/said"; } >"$GH/$run/log"
     [ -z "${LOST:-}" ] || { echo 'gh: the answer was lost' >&2; exit 1; }
-    echo "$run" ;;
+    echo "$run https://github.invalid/runs/$run" ;;
   workflows/one-check.yml/runs\?branch=*)
     branch=${path#*branch=} branch=${branch%%&*}
-    for run in "$GH"/[0-9]*; do [ "$(cat "$run/branch")" != "$branch" ] || echo "${run##*/}"; done ;;
-  runs/*/cancel) echo "$path" >>"$GH/stopped" ;;
+    for run in "$GH"/[0-9]*; do [ "$(cat "$run/branch" 2>/dev/null)" != "$branch" ] || echo "${run##*/} https://github.invalid/runs/${run##*/}"; done ;;
+  runs/*/cancel) path=${path%/cancel}; touch "$GH/${path#runs/}/stopped" ;;
   runs/*/jobs) path=${path%/jobs}; echo "9${path#runs/}" ;;
   jobs/*/logs) path=${path%/logs}; cat "$GH/${path#jobs/9}/log" ;;
   runs/*)
@@ -72,7 +73,7 @@ case $path in
   *) echo "gh: $path is not asked for" >&2; exit 2 ;;
 esac
 STUB
-printf '#!/bin/sh\nexec %s 0.01\n' "$(command -v sleep)" >"$S/bin/sleep"
+printf '#!/bin/sh\nexec %s 0.03\n' "$(command -v sleep)" >"$S/bin/sleep"
 chmod +x "$S"/bin/*
 export PATH=$S/bin:$PATH
 export GIT_CONFIG_GLOBAL=$S/gitconfig GIT_CONFIG_NOSYSTEM=1
@@ -87,12 +88,12 @@ git remote add origin "$S/origin"
 echo before >file
 git add . && git commit --quiet -m before
 mkdir -p .github/workflows
-echo here >.github/workflows/one-check.yml
+echo '      arm64:' >.github/workflows/one-check.yml
 echo committed >file
 git add . && git commit --quiet -m now
 mine=$(git rev-parse HEAD)
 
-check() { bash "$root/scripts/github-check.sh" "$@" >"$S/out" 2>"$S/err"; }
+check() { timeout 60 bash "$root/scripts/github-check.sh" "$@" >"$S/out" 2>"$S/err"; }
 # What it says between its first line and its last, which name one process.
 ends() { # STATUS SAID
   local pid
@@ -156,43 +157,153 @@ grep -qx begun "$S/out" && grep -q 'ended as timed_out' "$S/err" || fail "$(cat 
 
 # Starts one that goes on until the file FILE is there, from the folder it is
 # called in, and leaves its number in $last and what it says in $S/said.<number>.
-held() { # FILE
-  HOLD=$1 bash -c 'exec bash "$0" -- true >"$1.$$" 2>&1' "$root/scripts/github-check.sh" "$S/said" &
+# Its command is `echo N`, N counted up in $n.
+n=0
+held() { # FILE [COMMAND...]
+  local file=$1
+  shift
+  [ "$#" -gt 0 ] || { n=$((n + 1)); set -- echo "$n"; }
+  HOLD=$file bash -c 'said=$1; shift; exec bash "$0" -- "$@" >"$said.$$" 2>&1' "$root/scripts/github-check.sh" "$S/said" "$@" &
   last=$!; started+=("$last")
 }
 runs() { grep -qsx '==> github-check: running' "$S/said.$1"; }
 waits() { grep -qsF "==> github-check: queued here, $2 waiting: $3 of 24 run, $4 of 3 from this worktree" "$S/said.$1"; }
+left_with() { ls "$S"/places.check.*/"$1" >/dev/null 2>&1; }
+gone() { [ -z "$(git ls-remote origin)" ] && [ -z "$(find "$S" -maxdepth 1 -name 'places*')" ]; }
+dispatched() { grep -c dispatches "$GH/calls"; }
 soon() { # COMMAND...
   for _ in $(seq 2000); do ! "$@" || return 0; sleep 1; done
   fail "never: $* ($(cat "$S"/said.* 2>/dev/null | tail -n 5))"
 }
+soon gone
 
-begin 'TERM stops the run and takes the branch away'
-HOLD=$S/never bash "$root/scripts/github-check.sh" -- true >"$S/out" 2>"$S/err" & one=$!
-soon grep -qx '==> github-check: running' "$S/err"
+for signal in TERM HUP KILL; do
+  begin "a run goes on when $signal ends who waits for it, and the same command on the same commit takes it over"
+  rm -f "$S/open"
+  : >"$GH/calls"
+  held "$S/open" bash -c 'echo once; exit 6' && one=$last && soon runs "$one"
+  kill -"$signal" "$one"
+  wait "$one" 2>/dev/null || :
+  [ -n "$(git ls-remote origin)" ] || fail 'the branch is taken away under the run'
+  [ "$signal" = KILL ] || grep -q 'the run goes on' "$S/said.$one" || fail 'it does not say that the run goes on'
+  held "$S/open" bash -c 'echo once; exit 6' && two=$last
+  soon grep -q 'which nobody waits for' "$S/said.$two"
+  touch "$S/open"
+  exits 6 wait "$two"
+  grep -qx once "$S/said.$two" && [ "$(dispatched)" = 1 ] || fail "it was started $(dispatched) times: $(cat "$S/said.$two")"
+  soon gone
+done
+
+begin 'its result is there when nobody waited for the end, once'
+rm -f "$S/open"
+: >"$GH/calls"
+held "$S/open" bash -c 'exit 6' && one=$last && soon runs "$one"
 kill -TERM "$one"
-exits 143 wait "$one"
-ends 143 ''
-[ -s "$GH/stopped" ] || fail 'the run goes on'
+touch "$S/open"
+soon left_with status
+[ -z "$(git ls-remote origin)" ] || fail 'the branch is left until somebody asks'
+exits 6 check -- bash -c 'exit 6'
+[ "$(dispatched)" = 1 ] || fail 'it was started again'
+exits 6 check -- bash -c 'exit 6'
+[ "$(dispatched)" = 2 ] || fail 'a result that was taken is taken again'
+exits 5 check -- bash -c 'exit 5'
+[ "$(dispatched)" = 3 ] || fail 'another command takes it'
+soon gone
 
-begin 'a fourth from one worktree waits and is pushed nowhere, holds back no other, and has the place of one that is killed'
-held "$S/never" && one=$last && soon runs "$one"
-held "$S/open" && two=$last && soon runs "$two"
-held "$S/open" && three=$last && soon runs "$three"
+begin 'the same command twice at once is two runs'
+rm -f "$S/open"
+: >"$GH/calls"
+held "$S/open" echo same && one=$last && soon runs "$one"
+held "$S/open" echo same && two=$last && soon runs "$two"
+[ "$(dispatched)" = 2 ] || fail 'they share one'
+touch "$S/open"
+for each in "$one" "$two"; do exits 0 wait "$each"; done
+soon gone
+
+begin 'a run is followed on after everything of it here was killed'
+rm -f "$S/open"
+: >"$GH/calls"
+held "$S/open" echo again && one=$last && soon runs "$one"
+kill -KILL "$one" $(followers)
+wait "$one" 2>/dev/null || :
+touch "$S/open"
+exits 0 check -- echo again
+grep -qx again "$S/out" && [ "$(dispatched)" = 1 ] || fail 'it is started again'
+# The next one takes the ticket of the killed away.
+exits 0 check true
+soon gone
+
+begin '--stop stops the one it names, or all of this worktree, and no other'
+rm -f "$S/open"
+git worktree add --quiet --detach "$S/tree0"
+held "$S/open" echo a && one=$last && soon runs "$one"
+held "$S/open" echo b && two=$last && soon runs "$two"
+held "$S/open" echo c && three=$last && soon runs "$three"
+cd "$S/tree0" && held "$S/open" echo a && four=$last && soon runs "$four"
+cd "$S/home"
+exits 0 check --stop -- echo a
+exits 125 wait "$one"
+grep -q 'the run is stopped' "$S/said.$one" || fail 'it does not say so'
+[ "$(find "$GH" -name stopped | wc -l)" = 1 ] || fail 'GitHub is not told, or of more than one'
+runs "$two" && kill -0 "$two" "$three" "$four" || fail 'another is stopped'
+git checkout --quiet HEAD^
+exits 0 check --stop
+git checkout --quiet main
+for each in "$two" "$three"; do exits 125 wait "$each"; done
+kill -0 "$four" || fail "another worktree's is stopped"
+touch "$S/open"
+exits 0 wait "$four"
+soon gone
+
+begin 'a fourth from one worktree waits and is pushed nowhere, holds back no other nor one for arm64, and has the place of one that ends'
+: >"$GH/calls"
+rm -f "$S/open"
+held "$S/open" && one=$last && soon runs "$one"
+held "$S/open" && soon runs "$last" && two=$last
+held "$S/open" && soon runs "$last" && three=$last
 held "$S/open" && four=$last && soon waits "$four" '1 of 1' 3 3
 [ "$(git ls-remote origin | wc -l)" = 3 ] || fail 'the fourth is pushed'
-git worktree add --quiet --detach "$S/tree0"
 (cd "$S/tree0" && exits 6 timeout 60 bash "$root/scripts/github-check.sh" -- bash -c 'exit 6' 2>"$S/err" >"$S/out") || fail "one of another worktree does not run: $(tail -n 1 "$S/err")"
 if runs "$four"; then fail 'the fourth runs beside the three'; fi
-kill -KILL "$one"
+kill -TERM "$one"
+exits 143 wait "$one"
+grep -q 'inputs\[arm64\]=true' "$GH/calls" && fail 'an arm64 machine is asked for unasked'
+exits 0 check -a -- true
+grep -q 'inputs\[arm64\]=true' "$GH/calls" || fail 'no arm64 machine is asked for'
+(cd "$S/tree0" && exits 0 check true) || exit 1
+if runs "$four"; then fail 'a run that goes on has lost its place'; fi
+exits 0 check --stop -- echo "$((n - 3))"
 soon runs "$four"
 touch "$S/open"
 for each in "$two" "$three" "$four"; do exits 0 wait "$each"; done
-git push --quiet origin ":$(git ls-remote origin | cut -f2)"
-[ -z "$(git ls-remote origin)" ] || fail 'one that ended left its branch'
+rm -rf "$S"/places.check.*
+soon gone
+
+begin 'one that waits here is over with who asked for it, and one whose follower is killed gives its place on'
+rm -f "$S/open"
+held "$S/open" && one=$last && soon runs "$one"
+follower=$(followers)
+held "$S/open" && two=$last && soon runs "$two"
+held "$S/open" && three=$last && soon runs "$three"
+held "$S/open" && four=$last && soon waits "$four" '1 of 1' 3 3
+held "$S/open" && five=$last && soon waits "$five" '2 of 2' 3 3
+kill -TERM "$four"
+exits 143 wait "$four"
+kill -KILL "$one" "$follower"
+wait "$one" 2>/dev/null || :
+soon runs "$five"
+if runs "$four"; then fail 'the one that is over runs'; fi
+[ "$(git ls-remote origin | wc -l)" = 4 ] || fail 'the one that is over is pushed'
+touch "$S/open"
+for each in "$two" "$three" "$five"; do exits 0 wait "$each"; done
+# The next check, of whatever it is, has the first followed to its end.
+exits 0 check true
+soon left_with status
+rm -rf "$S"/places.check.*
+soon gone
 
 begin 'twenty-four run at once, and the rest in the order they came'
-rm "$S/open"
+rm -f "$S/open"
 all=()
 for tree in 1 2 3 4 5 6 7 8; do
   git worktree add --quiet --detach "$S/tree$tree"
@@ -202,14 +313,13 @@ for each in "${all[@]}"; do soon runs "$each"; done
 cd "$S/home"
 held "$S/open" && one=$last && soon waits "$one" '1 of 1' 24 0
 held "$S/open" && two=$last && soon waits "$two" '2 of 2' 24 0
-kill -TERM "${all[5]}"
-exits 143 wait "${all[5]}"
+(cd "$S/tree2" && exits 0 check --stop -- echo "$((n - 20))") || exit 1
+exits 125 wait "${all[5]}"
 soon runs "$one"
 if runs "$two"; then fail 'both have the one place'; fi
 touch "$S/open"
 for each in "$one" "$two" "${all[@]:0:5}" "${all[@]:6}"; do exits 0 wait "$each"; done
-[ -z "$(git ls-remote origin)" ] || fail 'a branch is left'
-[ -z "$(find "$S" -maxdepth 1 -name 'places*')" ] || fail 'a ticket is left'
+soon gone
 
 begin 'what a command needs is read from it and from the scripts it names'
 cd "$root"

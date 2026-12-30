@@ -108,7 +108,9 @@ A check that need not run here can run on a machine of GitHub's. `scripts/github
 scripts/github-check.sh -- cargo test --locked -p sanctum
 ```
 
-The pull requests' checks need the same machines, so from one computer 24 of these run at once, and 3 from one worktree. The rest wait their turn, and say on stderr which place they have. Put what belongs together into one command, which waits once. `scripts/await-task.sh` waits for one as for any other, and counts no time in either queue.
+The pull requests' checks need the same machines, so from one computer 24 of these run at once, and 3 from one worktree. With `-a` a check takes an arm64 machine, of which GitHub mostly has one free, and does not count among those: use it for what does not depend on the processor. The rest wait their turn, and say on stderr which place they have. Put what belongs together into one command, which waits once. `scripts/await-task.sh` waits for one as for any other, and counts no time in either queue.
+
+A run goes on when the script that waits for it is ended. The same command on the same commit takes it over, or its result. `scripts/github-check.sh --stop` stops the runs of your worktree. Do not stop checks by a pattern of their name: it finds everybody's.
 
 Do not run the whole suite on your machine: GitHub does. Logs and scratch files live in `/var/tmp/cyfr`, on disk.
 
