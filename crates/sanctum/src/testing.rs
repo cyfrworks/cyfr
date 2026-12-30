@@ -523,8 +523,9 @@ struct Row {
     admitted: bool,
     /// When it came: it holds its key for as long as any call does.
     at: WallTime,
-    /// Once it was answered, with what the answer was read from, or refused.
-    ended: Option<Result<ScopeSet, GateRejection>>,
+    /// Once it was answered, with what the answer was read from, or refused,
+    /// with what that was told from.
+    ended: Option<Result<ScopeSet, (Refusal, ScopeSet)>>,
 }
 
 impl Decisions {
@@ -540,7 +541,7 @@ impl Decisions {
                 ended: row
                     .ended
                     .clone()
-                    .map(|ended| ended.map(drop).map_err(|why| why.class())),
+                    .map(|ended| ended.map(drop).map_err(|(why, _)| why.class)),
             })
             .collect()
     }
@@ -575,7 +576,9 @@ impl Decisions {
             return match &it.ended {
                 None if core.at_work.has(record) => Err(STILL_AT_WORK.into()),
                 None => Err(NOT_KNOWN.into()),
-                Some(Err(why)) => Err(why.clone()),
+                Some(Err((why, read))) => {
+                    Err(GateRejection::from(why.clone()).told_from(read.clone()))
+                }
                 Some(Ok(read)) => Ok(Recorded::Again(record, read.clone())),
             };
         }
@@ -591,7 +594,7 @@ impl Decisions {
             ended: Some(
                 ended
                     .map(|()| ScopeSet::new())
-                    .map_err(|why| why.clone().into()),
+                    .map_err(|why| (why.clone(), ScopeSet::new())),
             ),
             ..Self::row(core, met)
         });
@@ -603,9 +606,8 @@ impl Decisions {
             // Refused in the transaction it entered, it holds its key no
             // more.
             row.admitted = !ended.frees_key();
-            let refused = |why| GateRejection::from(why).told_from(ended.read.clone());
             row.ended = Some(match ended.refused {
-                Some(why) => Err(refused(why)),
+                Some(why) => Err((why, ended.read)),
                 None => Ok(ended.read),
             });
         }
