@@ -38,6 +38,8 @@ const MAX_NAMED: usize = 4;
 const MAX_NAMED_CHARS: usize = 64;
 /// The most of them that an entry's page says are used for nothing.
 const MAX_UNUSED: usize = 64;
+/// The most characters that one fact of a card shows.
+const MAX_FACT_CHARS: usize = 512;
 /// The most bytes of an address.
 const MAX_ADDRESS_BYTES: usize = 512;
 
@@ -202,6 +204,25 @@ impl Others {
     }
 }
 
+/// Where an entry sends that it could send to before: as many as one fact
+/// holds, and how many more. They are new to nobody, so no card is held back
+/// for them.
+fn still(places: &[&String]) -> Option<Fact> {
+    let said = |shown: usize| {
+        let mut words: Vec<_> = places[..shown].iter().map(ToString::to_string).collect();
+        if shown < places.len() {
+            let and = if shown == 0 { "" } else { "and " };
+            let more = places.len() - shown;
+            words.push(format!("{and}{more} more that it could send to before"));
+        }
+        Fact::written("Still sends to", words.join(", "))
+    };
+    let fits = |fact: &Fact| fact.value.chars().count() <= MAX_FACT_CHARS;
+    let all = Some(said(places.len())).filter(fits);
+    let some = || (0..places.len()).map(said).take_while(fits).last();
+    all.or_else(some).filter(|_| !places.is_empty())
+}
+
 impl Elsewhere {
     /// The same, with where the others would send.
     pub(crate) fn beside(self, others: Others) -> Self {
@@ -218,7 +239,8 @@ impl Elsewhere {
         self
     }
 
-    /// What its person is told of it: every place, and each of them whole.
+    /// What its person is told of it: every place that is new, and each of them
+    /// whole.
     pub(crate) fn facts(&self) -> Vec<Fact> {
         let said = |label: &str, places: &BTreeSet<String>| {
             if places.iter().eq(["*"]) {
@@ -234,8 +256,8 @@ impl Elsewhere {
         };
         let mut facts = said("Sends requests to", &self.requests);
         facts.extend(said(left, &self.left));
-        let stays = self.stays.difference(&self.requests).cloned().collect();
-        facts.extend(said("Still sends to", &stays));
+        let stays: Vec<_> = self.stays.difference(&self.requests).collect();
+        facts.extend(still(&stays));
         facts.extend(said("Another version sends to", &others.requests));
         if self.reads && !self.requests.is_empty() || others.reads {
             let secret = "May be sent there too: nothing holds it to a host";
@@ -589,8 +611,8 @@ impl Manifest {
         self.does_not_fit(
             names,
             "takes that for an address to send to, which you were not told when you changed it. \
-             Choose that version on its page under Entries, or save the changes there again, and \
-             it can be run.",
+             Choose that version on its page under Entries, and it can be run. If a version is in \
+             use, saving the changes there again does the same.",
         )
     }
 
@@ -793,7 +815,8 @@ mod tests {
             why.message,
             "You changed at of r:local.a, and version 1.0.0 takes that for an address to send to, \
              which you were not told when you changed it. Choose that version on its page under \
-             Entries, or save the changes there again, and it can be run."
+             Entries, and it can be run. If a version is in use, saving the changes there again \
+             does the same."
         );
         assert_eq!(named.follows(&before), Ok(()));
         // And it can, by either.
@@ -804,5 +827,31 @@ mod tests {
         let unfit = changes(r#"{"at":"nowhere"}"#, &named, &[&named]);
         let why = addressed.follows(&unfit).unwrap_err();
         assert!(why.message.contains("cannot be run so"), "{why:?}");
+    }
+
+    #[test]
+    fn what_stays_is_said_as_far_as_one_fact_holds_it() {
+        let says = |places: &[String]| {
+            let stays = places.iter().cloned().collect();
+            let elsewhere = Elsewhere {
+                stays,
+                ..Elsewhere::default()
+            };
+            let facts = elsewhere.facts();
+            assert!(facts.len() <= 1);
+            facts.into_iter().next().map(|it| it.value)
+        };
+        assert_eq!(says(&[]), None);
+        // Two that fill a fact to the last letter, and a letter more.
+        let host = |first: &str, long: usize| format!("{first}{}", "m".repeat(long - 1));
+        let (a, b) = (host("a", 255), host("b", 255));
+        let whole = format!("{a}, {b}");
+        assert_eq!(whole.len(), MAX_FACT_CHARS);
+        assert_eq!(says(&[a.clone(), b]), Some(whole));
+        let one = format!("{a}, and 1 more that it could send to before");
+        assert_eq!(says(&[a, host("b", 256)]), Some(one));
+        // One that leaves no room for how many more there are.
+        let none = "2 more that it could send to before".to_owned();
+        assert_eq!(says(&[host("a", 500), host("b", 20)]), Some(none));
     }
 }

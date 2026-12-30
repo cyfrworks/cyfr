@@ -1305,6 +1305,53 @@ async fn a_card_says_what_stays_of_a_pattern_that_is_narrowed() {
         assert_eq!(places, says, "{first} {next}");
         home.says(card, "deny").await.unwrap();
     }
+
+    // However many stay, their person is asked as they were.
+    let part = "m".repeat(55);
+    let many: Vec<_> = (10..74)
+        .map(|nth| format!("x{nth}.{part}.{part}.{part}.fam.example"))
+        .collect();
+    let says = json!({ "caps": { "egress": { "domains": many } } });
+    home.ships_sending("2.0.0", &says).await;
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    let card = home.asked("entry.activate", &sends("2.0.0", None)).await;
+    let (_, _, facts) = home.shown(card).await;
+    let said: Vec<_> = facts.iter().filter(|(it, _)| it == stays).collect();
+    let more = "and 62 more that it could send to before";
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].1, format!("{}, {}, {more}", many[0], many[1]));
+}
+
+/// A version nobody was told the places of is not run by its name while the
+/// entry is switched off either, and says what helps then: it is chosen.
+#[tokio::test]
+async fn a_version_of_an_entry_that_is_switched_off_is_run_once_it_is_chosen() {
+    let home = Turned::new().await;
+    let (ships, changed) = ("https://gw.example/a", "https://gw.example/b");
+    home.ships_sending("1.0.0", &sending(&["gw.example"], "at", ships))
+        .await;
+    let changes = json!({ "at": changed });
+    home.does("entry.activate", sends("1.0.0", Some(changes)))
+        .await;
+    home.ships_sending("2.0.0", &sending(&["{at}"], "at", ships))
+        .await;
+    home.does("entry.deactivate", json!({ "entry": "r:local.sends" }))
+        .await;
+    let runs = async || {
+        let named = entry("r:local.sends:2.0.0");
+        let read = home.home.read(athanor_of(me()), move |compendium, rows| {
+            Ok(compendium.entries().runnable(rows, &named)?.addresses)
+        });
+        read.await
+    };
+    let why = runs().await.unwrap_err();
+    assert_eq!(why.reason.as_str(), "changes_do_not_fit");
+    // Its page has no form for the changes until a version is in use.
+    let helps = "Choose that version on its page under Entries, and it can be run. If a version \
+                 is in use, saving the changes there again does the same.";
+    assert!(why.message.ends_with(helps), "{}", why.message);
+    home.does("entry.activate", sends("2.0.0", None)).await;
+    assert_eq!(runs().await.unwrap(), [changed]);
 }
 
 /// Having an entry send somewhere else is asked about each time, whatever was
