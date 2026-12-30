@@ -386,7 +386,7 @@ async fn route<C: AsyncConn>(
             Ok(with(echoed, CACHE_CONTROL, "no-store"))
         }
         (AdmissionEntry::ChatSignature, Verb::Post) => {
-            home.sanctum.delivered_from(arrived.client).await?;
+            home.sanctum.delivered_from(arrived.client)?;
             let given = chat.is_signed(&rest, headers)?;
             let body = whole(request, MAX_CALL_BYTES).await?;
             chat.is_posted(&rest, &given, body).await?;
@@ -451,7 +451,7 @@ async fn hook(
     rest: &[&str],
     request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
-    home.sanctum.delivered_from(arrived.client).await?;
+    home.sanctum.delivered_from(arrived.client)?;
     let slug = rest.first().copied().unwrap_or_default().to_owned();
     let read = |(name, value): (&HeaderName, &HeaderValue)| {
         Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))

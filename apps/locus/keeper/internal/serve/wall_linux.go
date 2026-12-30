@@ -6,8 +6,13 @@
 package serve
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -142,6 +147,7 @@ func (s *server) giveWall() {
 	// The one place the report's wall is set: handleReport copies it.
 	wall := class == protocol.WallGiven
 	s.wall, s.wallClass, s.imageDisks, s.wallWhy = wall, class, wall, why
+	s.writeWall(class)
 	if !wall {
 		s.log.Info("each person's work runs in its own space on this machine: %s", why)
 		return
@@ -191,4 +197,75 @@ func (s *server) retireDirectories() {
 	if len(directories) > 0 {
 		s.log.Info("%d of %d disks of the directory form retired: their people sign in to their programs again", retired, len(directories))
 	}
+}
+
+// wallFileName is the file under the keeper's run root holding its startup wall
+// decision (one word: given, no_room or lacking) for `cyfr-locus wall`.
+const wallFileName = "wall"
+
+// ExitWallPending is the exit status `cyfr-locus wall` returns while the
+// running keeper has not yet recorded its startup wall decision.
+const ExitWallPending = 2
+
+// wallDir is the directory `cyfr-locus wall` reads wallFileName from; a
+// variable so unit tests can point it at a temporary run root.
+var wallDir = RunRoot
+
+func wallPath(dir string) string { return filepath.Join(dir, wallFileName) }
+
+// writeWall atomically records the keeper's startup wall class under runRoot
+// so `cyfr-locus wall` answers for the running keeper independent of log
+// rotation or format.
+func (s *server) writeWall(class string) {
+	if s.runRoot == "" {
+		return
+	}
+	path := wallPath(s.runRoot)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(class+"\n"), 0o644); err != nil {
+		s.log.Error("recording the wall in %s: %v", path, err)
+		return
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		s.log.Error("recording the wall in %s: %v", path, err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		s.log.Error("recording the wall in %s: %v", path, err)
+	}
+}
+
+// readWall reads and validates the one-word wall class written under dir.
+func readWall(dir string) (string, error) {
+	data, err := os.ReadFile(wallPath(dir))
+	if err != nil {
+		return "", err
+	}
+	switch wall := strings.TrimSpace(string(data)); wall {
+	case protocol.WallGiven, protocol.WallNoRoom, protocol.WallLacking:
+		return wall, nil
+	default:
+		return "", fmt.Errorf("unexpected wall %q in %s", wall, wallPath(dir))
+	}
+}
+
+// WallMain runs `cyfr-locus wall`, printing the running keeper's wall decision
+// (given, no_room or lacking) in one word to stdout.
+func WallMain(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: cyfr-locus wall")
+		return ExitUsage
+	}
+	wall, err := readWall(wallDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "cyfr-locus wall: %v\n", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return ExitWallPending
+		}
+		return 1
+	}
+	fmt.Fprintln(stdout, wall)
+	return 0
 }

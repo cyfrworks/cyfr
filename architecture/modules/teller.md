@@ -168,7 +168,7 @@ A secret a person types is encrypted directly to Teller using HPKE, by the trust
 | `info` | `cyfr-teller/v1/intake` followed by the `kid` |
 | Associated data | The canonical JSON of the `Binding` as the sealing host built it: `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
 | Plaintext | The canonical JSON of the kind's own document, below |
-| Sent to the home | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+| Sent to the home | `vault.put {entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` |
 
 | `kind` | Document that is sealed | `oauth` in the binding |
 |---|---|---|
@@ -178,10 +178,10 @@ A secret a person types is encrypted directly to Teller using HPKE, by the trust
 
 An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.5).
 
-- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form.
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path.
 - **The home builds the same binding.** `seal` opens the message under the binding the home reconstructed from the call's own arguments ([Sanctum](sanctum.md) §4.9). Any difference returns `binding_mismatch`, and nothing is stored: a message sealed for anything else does not open.
 - **What a document may hold.** A document has its kind's members and no other. For `api_key` and `chat` it is `{"value":"…"}` of `1..=8192` bytes with no extra fields or whitespace: `api_key` allows visible ASCII excluding `"` and `\`, and `chat` restricts characters to RFC 3986 path-segment characters (`A–Z`, `a–z`, `0–9`, `-._~!$&'()*+,=:@`) so tokens embed safely in URL path templates. Teller validates member names and bounds against the credential kind (`kind_refused`) and never returns a value.
-- **Rotation.** The intake key rotates every 30 days. Teller keeps the previous private key for 1 day and opens a message sealed to it during that day, so a page that was open across a rotation still succeeds. After that day a message naming the superseded `kid` is not opened: `seal` refuses it, and the home refuses its `vault.put`. Before it answers, the home takes Teller's current intake key again (`hello` with `probe`) in place of the one it cached from an earlier `hello`, so the host's fresh `vault.intake` answers the key Teller accepts ([Sanctum](sanctum.md) §4.9). The host then seals the same plaintext again under that key, once, while its page is still open. The resealed message is another call: it carries a new idempotency key, never the first one's, and any card the first raised is cancelled. After the page closes the plaintext is gone and the person types it again.
+- **Rotation.** The intake key rotates every 30 days. Teller keeps the previous private key for 1 day and opens a message sealed to it during that day. The host asks for the key as the page is sent and a confirmation waits five minutes for its signature, so a message opens when its person has signed for it, and a host seals once. One can still come too late: a `vault.put` that nobody answered is sent again when the connection is back, and that may be days after. A message that names a `kid` Teller holds no more is not opened: `seal` refuses it as `binding_mismatch`, and the home refuses its `vault.put`. Nothing is stored then and nothing that was stored changes, and the host that made the call says so and asks for the secret again.
 
 ### 4.4 Send
 
@@ -211,7 +211,7 @@ Once connected, request and response bodies stream both ways within the job's li
 | Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
-| Upstream never ends | The job's deadline and byte limit terminate it |
+| Upstream never ends | The job's deadline and byte limit terminate it; the home marks the call `uncertain`, and says of the limit that the answer went past it |
 
 ### 4.5 Exchange
 
