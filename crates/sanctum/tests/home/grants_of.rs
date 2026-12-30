@@ -1645,6 +1645,35 @@ async fn what_a_program_may_be_shown_tells_a_renewed_account_from_another_one() 
     assert_eq!(mailer.written().await, []);
 }
 
+/// A confirmation whose time was up has expired, whoever comes to it first: its
+/// person who answers it, or the removal of the thing it was for.
+#[tokio::test]
+async fn a_confirmation_that_was_late_has_expired_though_its_thing_is_removed() {
+    for is_answered_first in [true, false] {
+        let two = Two::new().await;
+        let gate = two.home.sanctum.gate();
+        let card = asked(done::<Connect>(gate, &two.bob, raw(connects(&docs()))).await);
+        let stands = async || testing::card_stands(&two.home.sanctum, card).await;
+        assert_eq!(stands().await, ("open", 0));
+        two.home.clock.advance_ms(60 * 60 * 1_000);
+        let answers = async |revision: u64| {
+            let args = json!({ "card": card, "revision": revision, "verdict": "cancel" });
+            let refused = two.home.settle(&two.bob, raw(args)).await.unwrap_err();
+            refused.refusal().message.to_string()
+        };
+        if is_answered_first {
+            assert_eq!(answers(0).await, "This card has expired.");
+        }
+        let removed = two.within(two.him(), |tx, cards, me| {
+            cards.removed(tx, me, Defined::ToolServer("docs"), "docs")
+        });
+        assert_eq!(removed.await, Ok(()));
+        assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
+        assert_eq!(answers(1).await, "This card has expired.");
+        assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
+    }
+}
+
 /// A signature that nobody used is over with the thing it was for, and ends
 /// once, however often that is removed.
 #[tokio::test]

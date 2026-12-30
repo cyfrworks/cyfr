@@ -941,10 +941,16 @@ impl Operation for Forget {
     }
 }
 
-/// What a call asked in a transaction that came to nothing was asked of nobody:
-/// what it did after that is what it came to.
+/// What a call asked in a transaction that came to nothing, or in a part of one,
+/// was asked of nobody: what it did beside that is what it came to.
 #[tokio::test]
 async fn an_ask_that_was_not_kept_is_not_what_a_call_came_to() {
+    for in_a_part in [false, true] {
+        asks_for_nothing(in_a_part).await;
+    }
+}
+
+async fn asks_for_nothing(in_a_part: bool) {
     let home = home();
     let me = home.alice().await;
     home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
@@ -956,15 +962,23 @@ async fn an_ask_that_was_not_kept_is_not_what_a_call_came_to() {
         Box::pin(async move {
             let call = Arc::new(call);
             let (cards, asks) = (sanctum.cards(), call.clone());
-            let lost = sanctum.store().write(Lane::Normal, move |tx| {
+            let lost = move |tx: &arca::WriteTx<'_>| {
                 let what = super::approvals::about("r:local.http", "1.0.0");
                 assert!(matches!(cards.turn(tx, &asks, what)?, Leave::Asked(_)));
                 Err::<(), _>(Refusal::from(arca::StoreError::Internal))
-            });
-            assert!(lost.await.is_err());
+            };
             let (vault, takes) = (sanctum.vault(), call.clone());
+            let mut lost = Some(lost);
+            if !in_a_part {
+                let lost = sanctum.store().write(Lane::Normal, lost.take().unwrap());
+                assert!(lost.await.is_err());
+            }
             let taken = sanctum.store().write(Lane::Normal, move |tx| {
-                vault.revoke(tx, &takes.enter(tx)?, EntryId::parse(KEY).unwrap())
+                let mine = takes.enter(tx)?;
+                if let Some(lost) = lost {
+                    assert!(tx.apart(|| lost(tx)).is_err());
+                }
+                vault.revoke(tx, &mine, EntryId::parse(KEY).unwrap())
             });
             taken.await?;
             at_work.send(()).unwrap();
@@ -980,7 +994,8 @@ async fn an_ask_that_was_not_kept_is_not_what_a_call_came_to() {
     }
     let written = home.since(before).await;
     let came_to: Vec<_> = written.iter().map(|it| (&*it.named, it.came_to)).collect();
-    assert_eq!(came_to, [("test.forget", Some(CameTo::Done))]);
+    let done = [("test.forget", Some(CameTo::Done))];
+    assert_eq!(came_to, done, "{in_a_part}");
 }
 
 /// Whoever is refused and goes while that waits to be written down is counted

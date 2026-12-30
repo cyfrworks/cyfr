@@ -1240,9 +1240,9 @@ impl Cards {
         defined: Defined<'_>,
         name: &str,
     ) -> Result<(), Refusal> {
-        let rows = self.core.rows_mut(tx);
-        deck::undefines(&self.core, &rows, owner.athanor(), defined, name)?;
+        deck::undefines(&self.core, tx, owner.athanor(), defined, name)?;
         if let Defined::ToolServer(server) = defined {
+            let rows = self.core.rows_mut(tx);
             deck::forgets_server(&rows, owner.athanor(), server)?;
         }
         self.undefine(tx, owner, defined)

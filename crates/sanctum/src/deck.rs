@@ -1414,15 +1414,16 @@ pub(crate) fn lost(
 }
 
 /// Ends every confirmation of the thing `name` that `defined` is, which is
-/// removed: one that waits is withdrawn, and one that was signed and is not
-/// used yet lets nothing on.
+/// removed in `tx`: one that waits is withdrawn, and one that was signed and is
+/// not used yet lets nothing on.
 pub(crate) fn undefines(
     core: &Core,
-    rows: &RowsMut<'_, '_>,
+    tx: &WriteTx<'_>,
     athanor: AthanorId,
     defined: Defined<'_>,
     name: &str,
 ) -> Result<(), Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let defines = |row: &CardRow| -> Result<bool, Refusal> {
         let Some(decl) = (row.kind == CardKind::Fresh)
             .then(|| OpName::parse(&row.asker))
@@ -1436,15 +1437,14 @@ pub(crate) fn undefines(
                 == Some(defined.family());
         Ok(of_its && signing(row)?.1.preview.resource.as_deref() == Some(name))
     };
-    for mut row in rows.cards_waiting(athanor)? {
+    for row in rows.cards_waiting(athanor)? {
         if defines(&row)? {
-            row.state = CardState::Withdrawn;
-            close(rows, &mut row)?;
+            withdrawn(&rows, row, now)?;
         }
     }
     for mut row in rows.cards_allowed(athanor)? {
         if defines(&row)? {
-            lapse(rows, &mut row)?;
+            lapse(&rows, &mut row)?;
         }
     }
     Ok(())

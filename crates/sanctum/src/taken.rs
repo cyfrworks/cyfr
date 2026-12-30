@@ -15,13 +15,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{WallTime, WriteTx};
 use prima::op::CameTo;
-use prima::{AthanorId, Refusal};
+use prima::{AthanorId, CardId, Refusal};
 
 use crate::Core;
 use crate::gate::{Footing, Reach, RecordId, STILL_AT_WORK};
 use crate::live::{Holder, holder, written};
-use crate::rows::DecisionRow;
-use crate::tables::RowsMut;
+use crate::rows::{DecisionRow, Kept};
+use crate::tables::{Rows, RowsMut};
 use crate::tally::Unsaid;
 
 /// What the last step of a transaction that takes away is asked for under:
@@ -31,8 +31,8 @@ const LAST: &str = "sanctum.taken";
 /// What one transaction of a call says of that, beside what it takes.
 #[derive(Default)]
 struct Says {
-    /// Whether all it changes is that its person is asked first.
-    asks: bool,
+    /// The card its person is asked on first, where that is all it changes.
+    asks: Option<CardId>,
     /// Why the call is refused, as its decision has it.
     refusal: Option<String>,
 }
@@ -81,9 +81,10 @@ impl Taking {
         self.says.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Its person is asked first, by the transaction that is being made.
-    pub(crate) fn asks(&self) {
-        self.says().asks = true;
+    /// Its person is asked first, on `card`, by the transaction that is being
+    /// made.
+    pub(crate) fn asks(&self, card: CardId) {
+        self.says().asks = Some(card);
     }
 
     /// It is refused, though the transaction that is being made is kept.
@@ -97,24 +98,26 @@ impl Taking {
 
     /// Its decision as `now` takes something: it has ended well, unless the
     /// transaction that says so says that it was refused. Whoever makes it
-    /// again under its key is answered from what the rows say then.
-    fn taken(&self, now: WallTime) -> DecisionRow {
+    /// again under its key is answered from what the rows say then. One that
+    /// asked in a part of it that was undone left no card, and asked nobody.
+    fn taken(&self, rows: &Rows<'_, '_>, now: WallTime) -> Kept<DecisionRow> {
         let read = self.footing.read(self.reach, self.athanor);
         let Says { asks, refusal } = std::mem::take(&mut *self.says());
+        let card = asks.map(|card| rows.card(card)).transpose()?.flatten();
         let is_answered = refusal.is_none();
         let read = (self.once && is_answered).then(|| serde_json::to_string(&read).ok());
-        DecisionRow {
+        Ok(DecisionRow {
             keyed: self.once,
             at: now.0,
             ended_at: Some(now.0),
             read_scopes: read.flatten(),
-            came_to: match asks {
-                true => Some(CameTo::Asked),
-                false => self.if_changed.filter(|_| is_answered),
+            came_to: match card {
+                Some(_) => Some(CameTo::Asked),
+                None => self.if_changed.filter(|_| is_answered),
             },
             refusal,
             ..self.row.clone()
-        }
+        })
     }
 }
 
@@ -154,7 +157,7 @@ pub(crate) fn enters(
         if let Some(decision) = over {
             rows.drop_decision(decision)?;
         }
-        let mut row = taking.taken(tx.now());
+        let mut row = taking.taken(&rows, tx.now())?;
         rows.add_decision(&mut row)?;
         let record = RecordId(row.id);
         tx.after_commit(move || {
