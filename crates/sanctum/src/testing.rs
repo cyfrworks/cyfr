@@ -806,8 +806,11 @@ impl Judge for Allow {
         Ok(found.person == self.people.administrator && found.via.is_none())
     }
 
-    fn stands(&self, _rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
+    fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
         let found = &basis.found;
+        if !basis.reduces {
+            crate::people::unpaused(rows, found.person, found.via)?;
+        }
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -983,7 +986,8 @@ impl Judge for Refuse {
 /// whose guarded calls are all allowed until a test scripts them. Each part
 /// is a handle a test keeps to look or to act while the Gate is at work.
 ///
-/// It reads none of Sanctum's rows: what `deny`, `archive` and `stop` end is
+/// It reads none of Sanctum's rows but whether somebody waits until their
+/// account is read again (`pauses`): what `deny`, `archive` and `stop` end is
 /// told to whoever waits for it, and the Gate lets them in all the same.
 /// `Rights::deny` has it refuse them too.
 #[derive(Default)]

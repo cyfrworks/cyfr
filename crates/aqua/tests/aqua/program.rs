@@ -14,7 +14,7 @@ use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
 use opus::testkit::programs::brain::FakeBrain;
 use prima::digest::Digest;
-use prima::task::{BoxFuture, Exit};
+use prima::task::{BoxFuture, Exit, Token, Work};
 use prima::{ScopeId, ScopeSet, SharedThreadId};
 use sanctum::testing::{athanor_of, person};
 use serde_json::{Value, json};
@@ -1217,16 +1217,19 @@ async fn a_turn_whose_program_was_written_to_by_another_session_has_read_what_th
     }
 }
 
-/// A turn in a thread of its own that has read nothing yet, whose program is
-/// told by another session what the studio says: what it says of that is all
-/// it says. The home cannot write down just then what the turn has read by it.
-async fn is_told_and_cannot_write_it() -> (
-    Home,
-    FakeBrain,
-    FakeBackends,
-    prima::ThreadId,
-    BoxFuture<'static, Exit>,
-) {
+/// A turn in a thread of its own that has read nothing yet and waits for what
+/// its program says next, and whoever carries it.
+struct Waits {
+    home: Home,
+    program: FakeBrain,
+    service: FakeBackends,
+    thread: prima::ThreadId,
+    /// What starts it, as often as whoever carried it is gone.
+    work: Work,
+    carried: BoxFuture<'static, Exit>,
+}
+
+async fn waits_for_its_program() -> Waits {
     let answers = is_written_to();
     let (home, program, service) = thinking(move |told| {
         let mut says = answers(told)?;
@@ -1236,13 +1239,15 @@ async fn is_told_and_cannot_write_it() -> (
         Some(says)
     })
     .await;
+    sanctum::testing::resident(&home.sanctum, me()).await;
     let thread = super::assistant::workspace(&home).await;
     hears_of_the_studio(&home, &program, thread).await;
     let other = home.say("k1", "Hello.").await;
     home.carry().await;
     let said = json!({ "body": "Is it green?", "thread": other });
     home.send(&person(me()), "green", said).await.unwrap();
-    let mut carried = home.carried().unwrap();
+    let work = home.begun().unwrap();
+    let mut carried = work(Token::default());
     until_posted(&mut carried, &program, 3).await;
     // Until it asks for nothing but what the program says next.
     let mut asked = home.steps.asked();
@@ -1253,20 +1258,46 @@ async fn is_told_and_cannot_write_it() -> (
         }
         asked = home.steps.asked();
     }
-
-    home.steps.refuses(asked);
-    let running = service.until_running(1).await;
-    let work = program.heard("work").last().unwrap()["work"].clone();
-    let peer = json!({
-        "t": "idle", "answered": [], "stop": "end_turn",
-        "from": { "name": "Docs", "text": "The studio says it is." },
-    });
-    let work = work.as_str().unwrap();
-    FakeBrain::says(&service, &running[0].0, work, vec![peer]);
-    while home.steps.asked() == asked {
-        goes_on_for(&mut carried, 1).await;
+    Waits {
+        home,
+        program,
+        service,
+        thread: other,
+        work,
+        carried,
     }
-    (home, program, service, other, carried)
+}
+
+impl Waits {
+    /// The program is told by another session what the studio says, and says
+    /// no more than that. The home cannot write down just then what the turn
+    /// has read by it.
+    async fn is_told(&mut self) {
+        let asked = self.home.steps.asked();
+        self.home.steps.refuses(asked);
+        let running = self.service.until_running(1).await;
+        let work = self.program.heard("work").last().unwrap()["work"].clone();
+        let peer = json!({
+            "t": "idle", "answered": [], "stop": "end_turn",
+            "from": { "name": "Docs", "text": "The studio says it is." },
+        });
+        let work = work.as_str().unwrap();
+        FakeBrain::says(&self.service, &running[0].0, work, vec![peer]);
+        while self.home.steps.asked() == asked {
+            goes_on_for(&mut self.carried, 1).await;
+        }
+    }
+
+    /// The turn has read the studio, and so has the next that goes on with
+    /// its session.
+    async fn has_read_the_studio(&self) {
+        let turn = *turns_of(&self.home, self.thread).await.last().unwrap();
+        has_read(&self.home, turn, &[studio()]).await;
+        let next = asks_in(&self.home, self.thread, "And now?").await;
+        let started = self.program.heard("start");
+        assert_eq!(started.last().unwrap()["session"], "session-1");
+        has_read(&self.home, next, &[studio()]).await;
+    }
 }
 
 /// Has `carried`, which is not done by then, go on for so many milliseconds.
@@ -1276,27 +1307,15 @@ async fn goes_on_for(carried: &mut BoxFuture<'static, Exit>, ms: u64) {
 }
 
 /// What the turn's program was told by another session is not lost with the
-/// turn, where its person stops it before that could be written down: the
-/// turn has read it, and so has the next that goes on with the session.
+/// turn, where its person stops it before that could be written down.
 #[tokio::test]
 async fn a_stop_loses_nothing_of_what_another_session_wrote_to_the_turns_program() {
-    let (home, program, _service, thread, carried) = is_told_and_cannot_write_it().await;
-    home.stop(me(), thread).await.unwrap();
-    assert_eq!(carried.await, Exit::Done);
-    assert_eq!(last(&home, thread).await, "Stopped");
-    has_read(
-        &home,
-        *turns_of(&home, thread).await.last().unwrap(),
-        &[studio()],
-    )
-    .await;
-
-    let next = asks_in(&home, thread, "And now?").await;
-    assert_eq!(
-        program.heard("start").last().unwrap()["session"],
-        "session-1"
-    );
-    has_read(&home, next, &[studio()]).await;
+    let mut turn = waits_for_its_program().await;
+    turn.is_told().await;
+    turn.home.stop(me(), turn.thread).await.unwrap();
+    assert_eq!((&mut turn.carried).await, Exit::Done);
+    assert_eq!(last(&turn.home, turn.thread).await, "Stopped");
+    turn.has_read_the_studio().await;
 }
 
 /// The same where the home is closed then: whoever takes the turn over, or
@@ -1304,24 +1323,64 @@ async fn a_stop_loses_nothing_of_what_another_session_wrote_to_the_turns_program
 #[tokio::test]
 async fn a_home_that_is_closed_loses_nothing_of_what_another_session_wrote_to_a_program() {
     for is_ended in [false, true] {
-        let (home, _program, _service, thread, carried) = is_told_and_cannot_write_it().await;
-        drop(carried);
+        let mut turn = waits_for_its_program().await;
+        turn.is_told().await;
+        turn.carried = Box::pin(std::future::ready(Exit::Done));
+        turn.work = Box::new(|_| Box::pin(std::future::ready(Exit::Done)));
+        let (home, thread) = (&turn.home, turn.thread);
         if is_ended {
             home.stop(me(), thread).await.unwrap();
-            assert_eq!(last(&home, thread).await, "Stopped");
+            assert_eq!(last(home, thread).await, "Stopped");
         } else {
             aqua::testkit::recovers(&home.aqua).await;
             home.carry().await;
-            assert_eq!(last(&home, thread).await, "Failed");
+            assert_eq!(last(home, thread).await, "Failed");
         }
-        has_read(
-            &home,
-            *turns_of(&home, thread).await.last().unwrap(),
-            &[studio()],
-        )
-        .await;
-        let next = asks_in(&home, thread, "And now?").await;
-        has_read(&home, next, &[studio()]).await;
+        turn.has_read_the_studio().await;
+    }
+}
+
+/// Whoever carries a turn may be gone, and be started again for the same: it
+/// goes on, or its person stops it before that. Nor is anything lost by it of
+/// what they had heard, or had not come to hear.
+#[tokio::test]
+async fn whoever_is_started_again_loses_nothing_of_what_another_session_wrote() {
+    for (is_told, is_stopped) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut turn = waits_for_its_program().await;
+        if is_told {
+            turn.is_told().await;
+        }
+        turn.carried = Box::pin(std::future::ready(Exit::Done));
+        if is_stopped {
+            turn.home.stop(me(), turn.thread).await.unwrap();
+        }
+        assert_eq!((turn.work)(Token::default()).await, Exit::Done);
+        let ended = if is_stopped { "Stopped" } else { "Failed" };
+        assert_eq!(last(&turn.home, turn.thread).await, ended);
+        turn.has_read_the_studio().await;
+    }
+}
+
+/// While its person's account cannot be read nobody goes on with the turn. Once
+/// it is, whoever carried it does, or who hears that it is, whichever is first:
+/// what was heard before is written by either.
+#[tokio::test]
+async fn an_account_that_is_read_again_loses_nothing_of_what_another_session_wrote() {
+    use super::assistant::hears;
+    for is_heard_first in [true, false] {
+        let mut turn = waits_for_its_program().await;
+        turn.is_told().await;
+        sanctum::testing::pauses(&turn.home.sanctum, me()).await;
+        goes_on_for(&mut turn.carried, 400).await;
+        sanctum::testing::resumes(&turn.home.sanctum, me()).await;
+        if is_heard_first {
+            hears(&turn.home, "aqua.next").await;
+        }
+        assert_eq!((&mut turn.carried).await, Exit::Done);
+        hears(&turn.home, "aqua.next").await;
+        turn.home.carry().await;
+        assert_eq!(last(&turn.home, turn.thread).await, "Failed");
+        turn.has_read_the_studio().await;
     }
 }
 

@@ -971,17 +971,9 @@ mod tests {
                 };
                 turns.land(turns.turn(turn.id)?, &open, vec![raised])?;
                 assert!(turns::open(&rows, turn.id)?.is_none());
-                Ok::<_, Refusal>(Carrying {
-                    turn: turn.id,
-                    thread,
-                    person: me,
-                    standing: None,
-                    fence: turn.fence,
-                    landed: std::sync::atomic::AtomicU64::new(0),
-                    takes: std::sync::OnceLock::new(),
-                })
+                Ok::<_, Refusal>(Carrying::of(&turns.turn(turn.id)?))
             });
-            let turn = Arc::new(waits.await.unwrap());
+            let turn = waits.await.unwrap();
             let carrying = Doing::Carrying(turn.turn);
             // Whoever carried it there has it still as its person says yes.
             let carries = engine.hand.take(carrying);

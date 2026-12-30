@@ -6,8 +6,8 @@
 //! first end that is committed is its end.
 
 use std::collections::VecDeque;
-use std::sync::OnceLock;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CallId, CardEdit, CardLink, CardOf, CardsSpec,
@@ -71,17 +71,40 @@ pub(crate) struct Carrying {
     /// The kinds of picture the turn's model takes, once its reagent was
     /// asked.
     pub(crate) takes: OnceLock<Vec<String>>,
+    /// Whether the turn's program is listened to: it was told something, and
+    /// what that comes to is still to be heard.
+    pub(crate) listens: AtomicBool,
+    /// Kept while what the turn has read by another session of its program's
+    /// is not written yet. This carrying may be begun again, by whoever
+    /// starts what exited and once an account is read again, and it is kept
+    /// for as long as that goes on.
+    behind: Mutex<Option<Held>>,
 }
 
 /// A turn that has begun, and what keeps it somebody's until it is carried
 /// on. Only what carries it on keeps that: a transaction that is still to
 /// be done, or is being done, may outlive whoever asked for it.
 pub(crate) struct Begun {
-    pub(crate) carrying: Carrying,
+    pub(crate) carrying: Arc<Carrying>,
     pub(crate) held: Held,
 }
 
 impl Carrying {
+    /// One that begins `turn` as it is now.
+    pub(crate) fn of(turn: &TurnRow) -> Arc<Self> {
+        Arc::new(Self {
+            turn: turn.id,
+            thread: turn.thread,
+            person: turn.person,
+            standing: turn.standing,
+            fence: turn.fence,
+            landed: AtomicU64::new(0),
+            takes: OnceLock::new(),
+            listens: AtomicBool::new(false),
+            behind: Mutex::default(),
+        })
+    }
+
     /// This carrying, as Sanctum asks who holds the turn.
     pub(crate) fn execution(&self) -> Execution {
         Execution::Turn {
@@ -92,6 +115,26 @@ impl Carrying {
 
     pub(crate) fn claim(&self) -> TurnClaim {
         TurnClaim::new(self.turn, self.fence, self.person, self.standing)
+    }
+
+    fn behind(&self) -> MutexGuard<'_, Option<Held>> {
+        self.behind.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The turn's program was written to by another session, or may have
+    /// been. Whatever is written of the turn from here on says so too.
+    pub(crate) fn falls_behind(&self, hand: &Hand) {
+        let mut behind = self.behind();
+        behind.get_or_insert_with(|| hand.take(Doing::WrittenTo(self.turn)));
+    }
+
+    pub(crate) fn is_behind(&self) -> bool {
+        self.behind().is_some()
+    }
+
+    /// That is written.
+    pub(crate) fn caught_up(&self) {
+        *self.behind() = None;
     }
 }
 
@@ -525,7 +568,7 @@ impl Turns<'_, '_, '_> {
             return self.begin(thread);
         }
         let held = self.hand.take(Doing::Carrying(turn.id));
-        let carrying = self.carrying(&turn);
+        let carrying = Carrying::of(&turn);
         self.take(turn, None, vec![asked(question)])?;
         Ok(Some(Begun { carrying, held }))
     }
@@ -551,18 +594,6 @@ impl Turns<'_, '_, '_> {
             }
         }
         Ok(said.len() as u64)
-    }
-
-    fn carrying(&self, turn: &TurnRow) -> Carrying {
-        Carrying {
-            turn: turn.id,
-            thread: turn.thread,
-            person: turn.person,
-            standing: turn.standing,
-            fence: turn.fence,
-            landed: AtomicU64::new(0),
-            takes: OnceLock::new(),
-        }
     }
 
     /// Tells `turn` what was last said in the shared thread it was asked
@@ -631,7 +662,7 @@ impl Turns<'_, '_, '_> {
         // Their person has just answered it.
         turn.state.watched = true;
         let held = self.hand.take(Doing::Carrying(turn.id));
-        let carrying = self.carrying(&turn);
+        let carrying = Carrying::of(&turn);
         let settled = TurnEvent::CardSettled {
             call: CallId(call),
             outcome: settlement(allowed),
@@ -908,7 +939,7 @@ impl Turns<'_, '_, '_> {
         }
         let held = self.hand.take_alone(Doing::Carrying(turn.id));
         Ok(held.map(|held| Begun {
-            carrying: self.carrying(turn),
+            carrying: Carrying::of(turn),
             held,
         }))
     }
@@ -984,7 +1015,7 @@ impl Turns<'_, '_, '_> {
             return self.begin(turn.thread);
         }
         Ok(Some(Begun {
-            carrying: self.carrying(&turn),
+            carrying: Carrying::of(&turn),
             held,
         }))
     }
@@ -1090,11 +1121,11 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Writes down that another session of its program's wrote to the one that
-    /// thinks for `of`'s turn. The program calls that one by a word of its
-    /// own, so the turn has read what every turn had that a program thought
-    /// for.
-    pub(crate) fn note_written_to(&self, of: &Open) -> Result<(), Refusal> {
-        self.note_read(of, &self.read_by_programs()?)
+    /// thinks for the turn `id`, or may have. The program calls that one by a
+    /// word of its own, so the turn has read what every turn had that a program
+    /// thought for.
+    pub(crate) fn note_written_to(&self, id: TurnId) -> Result<(), Refusal> {
+        self.has_read(id, &self.read_by_programs()?)
     }
 
     /// Adds to what `turn` has read what another session of its program's may
@@ -1130,7 +1161,11 @@ impl Turns<'_, '_, '_> {
     /// Writes down that the turn of `of` has read `read`, before anything is
     /// done with it.
     pub(crate) fn note_read(&self, of: &Open, read: &ScopeSet) -> Result<(), Refusal> {
-        let mut turn = self.turn(of.turn)?;
+        self.has_read(of.turn, read)
+    }
+
+    fn has_read(&self, id: TurnId, read: &ScopeSet) -> Result<(), Refusal> {
+        let mut turn = self.turn(id)?;
         let had = turn.state.read_scopes.clone();
         turn.state.read_scopes.absorb(read);
         if turn.state.read_scopes == had {
