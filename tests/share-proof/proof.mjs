@@ -164,6 +164,22 @@ try {
   assert.deepEqual([(await ana.ends(waits.run)).why, called()], [NONE, []]);
   step("revoked: ended by its owner while somebody is being asked, it is not sent though they say yes");
 
+  // owner
+  await admin.call("shared_thread.add", { thread, person: anaId });
+  const { share: lent } = (await admin.confirmed("share.create", { subject: second, audience: { thread } })).shared;
+  await ana.runs("allow_always");
+  assert.deepEqual([await offers(ana), called()], [[lent], ["other"]]);
+  await ana.session.call("shared_thread.remove", { thread, person: adminId });
+  await ana.session.call("shared_thread.add", { thread, person: beaId });
+  const ends = async () => {
+    for (const runner of [ana, bea]) assert.deepEqual([await offers(runner), (await runner.runs()).why, called()], [[], NONE, []]);
+    assert.equal((await shares(admin)).yours.find((one) => one.share === lent).state, "revoked");
+  };
+  await ends();
+  await ana.session.call("shared_thread.add", { thread, person: adminId });
+  await ends();
+  step("owner: whoever is taken out of a thread shares nothing with those who sit there, then or once they are back");
+
   // denied
   const { share: last } = (await admin.confirmed("share.create", { subject: second, audience: everyone })).shared;
   const waiting = await bea.begins();

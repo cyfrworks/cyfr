@@ -820,6 +820,7 @@ fn allow(core: &Core, line: Line) -> Allowed {
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     match line.kind {
@@ -1753,6 +1754,7 @@ pub mod custody {
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
+            lent: None,
             disclosure: None,
         }
     }
@@ -1789,6 +1791,7 @@ pub mod custody {
         Allowed {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(leave)),
         }
     }

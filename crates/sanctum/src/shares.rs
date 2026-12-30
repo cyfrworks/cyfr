@@ -168,6 +168,22 @@ pub(crate) fn revoke_all(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> R
     core.judge.end_all(&core.rows_mut(tx), athanor)
 }
 
+/// Whether `person` may use `share` in this transaction still: that very one,
+/// whatever else they could use in its place.
+pub(crate) fn stands(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    share: ShareId,
+) -> Result<bool, Refusal> {
+    match core.judge.shared(rows, person, share) {
+        Ok(_) => Ok(true),
+        Err(why) if why.class == Class::NotFound => Ok(false),
+        // Trouble of the home's own says nothing of it.
+        Err(why) => Err(why),
+    }
+}
+
 /// What is decided of shares.
 pub(crate) trait Sharing: Send + Sync {
     /// The owner of `share`, as found now, if `person` is of its audience
@@ -288,12 +304,18 @@ fn sits(rows: &Rows<'_, '_>, person: PersonId, thread: SharedThreadId) -> Result
     Ok(open && rows.seat(thread, person)?.is_some())
 }
 
-/// Whether `audience` has `person` in it now: someone the home lets in, and
-/// that very person or one with a seat in that thread where it names one.
-fn has(rows: &Rows<'_, '_>, audience: Audience, person: PersonId) -> Result<bool, Refusal> {
+/// Whether `audience`, as `owner` names it, has `person` in it now: someone
+/// the home lets in, and that very person where it names one, or one who sits
+/// in that thread with `owner`.
+fn has(
+    rows: &Rows<'_, '_>,
+    owner: PersonId,
+    audience: Audience,
+    person: PersonId,
+) -> Result<bool, Refusal> {
     let named = match audience {
         Audience::Person(one) => one == person,
-        Audience::Thread(thread) => sits(rows, person, thread)?,
+        Audience::Thread(thread) => sits(rows, owner, thread)? && sits(rows, person, thread)?,
         Audience::Everyone => true,
     };
     Ok(named && standing(rows, person)?.is_some())
@@ -310,7 +332,7 @@ fn opened(
     let Some(owner) = rows.athanor(share.athanor)?.map(|row| row.person) else {
         return Ok(None);
     };
-    if !share.live || person == owner || !has(rows, share.audience, person)? {
+    if !share.live || person == owner || !has(rows, owner, share.audience, person)? {
         return Ok(None);
     }
     if let Subject::Entry(entry) = share.subject {
@@ -409,7 +431,7 @@ pub(crate) fn may_share_with(
     audience: Audience,
 ) -> Result<(), Refusal> {
     match audience {
-        Audience::Person(person) if person == owner || !has(rows, audience, person)? => {
+        Audience::Person(person) if person == owner || !has(rows, owner, audience, person)? => {
             Err(NOBODY_ELSE)
         }
         Audience::Thread(thread) if !sits(rows, owner, thread)? => Err(NOWHERE),
@@ -443,9 +465,22 @@ fn end_where(
     athanor: AthanorId,
     ends: impl Fn(&ShareRow) -> bool,
 ) -> Result<(), Refusal> {
-    let made = rows.shares_of(athanor)?.into_iter();
-    made.filter(|share| share.live && ends(share))
-        .try_for_each(|share| end(rows, share))
+    let live = rows.live_shares_of(athanor)?.into_iter();
+    live.filter(ends).try_for_each(|share| end(rows, share))
+}
+
+/// Ends every share `person` made with `thread`, in the commit that takes
+/// their seat there away: they share with those they sit with.
+pub(crate) fn unseated(
+    rows: &RowsMut<'_, '_>,
+    thread: SharedThreadId,
+    person: PersonId,
+) -> Result<(), Refusal> {
+    let Some(owner) = rows.athanor_of(person)? else {
+        return Ok(());
+    };
+    let live = rows.live_shares_with(owner.id, thread)?;
+    live.into_iter().try_for_each(|share| end(rows, share))
 }
 
 /// Ends what is shared of a credential that was stored again as `now`, if
