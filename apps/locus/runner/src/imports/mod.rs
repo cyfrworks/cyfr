@@ -5,7 +5,9 @@
 //! (`wit/host.wit`), its fourteen async imports bound by one `bindgen!`,
 //! the store's data a run's imports answer from, and each import. Beside
 //! them a reagent gets WASI 0.2 with no standard input or output,
-//! arguments, environment, preopened directory, socket or name lookup.
+//! arguments, preopened directory, socket or name lookup. Its environment
+//! holds one variable, `CYFR_DEFAULTS`, where its call came with any, and nothing
+//! otherwise.
 //!
 //! **Async.** Every import is the Component Model's own async: a reagent
 //! awaits several at once, and Wasmtime polls each import's future in the
@@ -20,7 +22,7 @@
 //! **Answers.** An import answers its guest in the world's shape: `error`
 //! is CYFR's alone, refused before anything was done, failed when done or
 //! begun, or uncertain when CYFR's answer was lost. One that cannot answer
-//! (CYFR's answer to one of its calls nested past `crate::wire::MAX_DEPTH`)
+//! (CYFR's answer to one of its calls nested past `prima::json::MAX_DEPTH`)
 //! ends the run with an `Ended`, which the attempt closes with its
 //! sentence.
 //!
@@ -90,6 +92,18 @@ pub const MAX_TABLES: usize = 10;
 pub const MAX_TABLE_ELEMENTS: usize = 20_000;
 pub const MAX_INSTANCES: usize = 10;
 
+/// The variable a guest reads its defaults by, one JSON object: what its
+/// manifest leaves its person to change, as they had it when the run was
+/// admitted.
+pub const DEFAULTS: &str = "CYFR_DEFAULTS";
+
+/// The defaults a call document has, as the JSON text it gives them in.
+pub fn defaults(call: &[u8]) -> Option<String> {
+    let members = crate::wire::members(call)?;
+    let (_, at) = members.into_iter().find(|(name, _)| name == "defaults")?;
+    Some(std::str::from_utf8(call.get(at)?).ok()?.to_owned())
+}
+
 /// The most handles a run's store holds (its component-handle cap), and
 /// the most entries of its concurrent table (calls, streams and futures
 /// pending): counts, not bytes. At Wasmtime's defaults one run held
@@ -133,6 +147,8 @@ pub struct Run {
     pub entry_ref: String,
     /// The limits of the node the run stands on.
     pub limits: Limits,
+    /// The defaults its call came with, as JSON, where it has any.
+    pub defaults: Option<String>,
     /// How many libraries its assignment says are composed into the
     /// reagent: the run holds one memory more than it.
     pub libraries: usize,
@@ -260,13 +276,17 @@ impl Guest {
             .instances(MAX_INSTANCES)
             .build();
         let total = usize::try_from(run.limits.max_memory_bytes).unwrap_or(usize::MAX);
-        // No standard input or output, arguments, environment or
-        // preopened directory is given; sockets and name lookup are off.
-        let wasi = WasiCtxBuilder::new()
-            .allow_tcp(false)
+        // No standard input or output, arguments or preopened directory is
+        // given, and of an environment its defaults alone; sockets and name
+        // lookup are off.
+        let mut wasi = WasiCtxBuilder::new();
+        wasi.allow_tcp(false)
             .allow_udp(false)
-            .allow_ip_name_lookup(false)
-            .build();
+            .allow_ip_name_lookup(false);
+        if let Some(defaults) = &run.defaults {
+            wasi.env(DEFAULTS, defaults);
+        }
+        let wasi = wasi.build();
         Guest {
             wasi,
             table: ResourceTable::new(),

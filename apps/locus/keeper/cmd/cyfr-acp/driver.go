@@ -7,6 +7,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -46,8 +47,7 @@ const (
 	// own models and modes, and tells of them after, as ACP's
 	// `config_option_update` (OpenCode, on a slow start).
 	offerWait = 10 * time.Second
-	// leaveWait bounds each step of the way out of a session at a close: the
-	// turn's cancelling, then the session's own close.
+	// leaveWait bounds leaving a session while the driver stays open.
 	leaveWait = 2 * time.Second
 	// doneWait is how long a prompt whose answer reads as whole is given to go
 	// on, where the program answers it only once what the prompt left running
@@ -140,13 +140,13 @@ type driver struct {
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
 	// server the name it takes in this start's session (serverName).
 	socketName, stub, server string
-	// answerWait, listWait, offerWait, leaveWait and doneWait are the driver's
+	// answerWait, listWait, offerWait and doneWait are the driver's
 	// bounds (the constants).
-	answerWait, listWait, offerWait, leaveWait, doneWait time.Duration
+	answerWait, listWait, offerWait, doneWait time.Duration
 
 	inbox chan func() error
 	// stopApart ends the command that runs beside the loop, nil for none.
-	stopApart func()
+	stopApart func() <-chan struct{}
 	sock      *toolsock.Server
 
 	h         *brainwire.Process
@@ -202,7 +202,7 @@ type driver struct {
 func newDriver(p *profile, command []string, c *brainwire.Conn) *driver {
 	c.Env = p.env
 	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: defaultStub,
-		answerWait: answerWait, listWait: listWait, offerWait: offerWait, leaveWait: leaveWait, doneWait: doneWait,
+		answerWait: answerWait, listWait: listWait, offerWait: offerWait, doneWait: doneWait,
 		inbox: make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
 }
 
@@ -722,7 +722,7 @@ func (d *driver) lookedFor(s *starting, m rpc) error {
 
 func (d *driver) gone() error {
 	d.starting = nil
-	d.Close()
+	d.close(d.c.CloseDeadline())
 	return d.c.Emit(brainwire.NewEvent("gone"))
 }
 
@@ -1189,25 +1189,30 @@ func (d *driver) Ended() error {
 // input closes, and Stop asks it to end and kills it at the bound. The tool
 // socket closes after the program has ended.
 func (d *driver) Close() {
-	// Side by side, so that the two ways out take the longer of them.
-	ended := make(chan struct{})
-	go func(stop func()) {
-		defer close(ended)
-		if stop != nil {
-			stop()
-		}
-	}(d.stopApart)
-	d.stopApart = nil
+	d.close(d.c.BeginClose())
+}
+
+func (d *driver) close(deadline time.Time) {
+	var ended <-chan struct{}
+	if d.stopApart != nil {
+		ended = d.stopApart()
+		d.stopApart = nil
+	}
 	if d.turn != nil {
 		// Shown before the program is stopped, whatever it writes after.
 		_, _ = d.flushOwn()
 	}
 	if d.h != nil {
-		d.leave()
+		d.leave(deadline)
 		d.h.Stop()
 		d.h = nil
 	}
-	<-ended
+	if ended != nil {
+		select {
+		case <-ended:
+		case <-d.c.CloseDue():
+		}
+	}
 	d.closeSocket()
 	d.server = ""
 	d.starting = nil
@@ -1233,22 +1238,27 @@ func (d *driver) Close() {
 
 // leave ends the native turn under way and lets go of the session: the turn
 // is cancelled, with the questions it asked, and its prompts' answers
-// awaited, then the session is closed where the program closes one, each
-// within leaveWait. One writer writes every line in its order, however
+// awaited, then the session is closed where the program closes one, within
+// the time remaining. One writer writes every line in its order, however
 // many, so no question's answer is overtaken by the close, nor lost to the
 // program's end: a program that reads nothing holds the writer, never the
 // bounds.
-func (d *driver) leave() {
+func (d *driver) leave(deadline time.Time) {
 	if d.session == "" || d.signedOut {
 		return
 	}
+	if deadline.IsZero() {
+		deadline = time.Now().Add(leaveWait)
+	}
+	wait, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
 	lines, written := &outbox{ready: make(chan struct{}, 1)}, make(chan struct{})
 	go lines.write(d.h, written)
 	defer func() {
 		lines.close()
 		select {
 		case <-written:
-		case <-time.After(d.leaveWait):
+		case <-wait.Done():
 		}
 	}()
 	if len(d.prompts) > 0 {
@@ -1263,7 +1273,7 @@ func (d *driver) leave() {
 			lines.put(cancelledLine(rpc{ID: q.id, Method: q.method}))
 		}
 		d.questions = nil
-		if !d.awaited(lines, func(key string) bool {
+		if !d.awaited(wait.Done(), lines, func(key string) bool {
 			delete(d.prompts, key)
 			return len(d.prompts) == 0
 		}) {
@@ -1274,16 +1284,15 @@ func (d *driver) leave() {
 		d.requests++
 		last := strconv.Itoa(d.requests)
 		lines.put(request(d.requests, "session/close", map[string]any{"sessionId": d.session}))
-		d.awaited(lines, func(key string) bool { return key == last })
+		d.awaited(wait.Done(), lines, func(key string) bool { return key == last })
 	}
 }
 
 // awaited reads what the program writes until `done` takes an answer of its
 // as the last awaited, and says so; it says no once the program ends or
-// leaveWait passes. A question it asks meanwhile is cancelled as the turn
-// is.
-func (d *driver) awaited(lines *outbox, done func(key string) bool) bool {
-	deadline := time.After(d.leaveWait)
+// the close's deadline passes. A question it asks meanwhile is cancelled
+// with the turn.
+func (d *driver) awaited(over <-chan struct{}, lines *outbox, done func(key string) bool) bool {
 	for {
 		select {
 		case line := <-d.h.Lines:
@@ -1299,7 +1308,7 @@ func (d *driver) awaited(lines *outbox, done func(key string) bool) bool {
 			}
 		case <-d.h.Done:
 			return false
-		case <-deadline:
+		case <-over:
 			return false
 		}
 	}

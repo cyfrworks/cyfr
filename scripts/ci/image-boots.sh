@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Proves that an image a release build loaded starts on this runner's
-# architecture and answers, before release.yml hands its digest to the merge:
-# the arm64 build runs on an arm64 runner, so an arm64 image nothing could
-# start never reaches a version tag.
+# Proves that an image Docker has here starts on this runner's architecture and
+# answers. release.yml asks it of each image it pushed, as that image is pulled,
+# before its digest is handed to the merge: arm64's on an arm64 runner, so that
+# one nothing could start never reaches a version tag.
 #
-# Usage: scripts/ci/image-boots.sh cyfr|cyfr-enterprise|cyfr-locus LOADED
+# Usage: scripts/ci/image-boots.sh cyfr|cyfr-enterprise|cyfr-locus IMAGE
 #
 #   cyfr        the home's image, its two programs each in a container of its
 #               own and under its own user, confined as docker-compose.yml
@@ -42,7 +42,7 @@
 # answered, 1 it did not within the bound, 64 usage.
 set -euo pipefail
 
-usage() { echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus LOADED" >&2; exit 64; }
+usage() { echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus IMAGE" >&2; exit 64; }
 [ "$#" -eq 2 ] && [ -n "$2" ] || usage
 kind=$1
 image=$2
@@ -98,6 +98,8 @@ case "$kind" in
     # A new volume takes its folder's owner and mode from the image.
     docker create --name "$name" --network host "${confined[@]}" --stop-timeout 40 \
       --volume "$name-home:/srv/cyfr/home" "$image" >/dev/null
+    kinds=$(docker cp "$name:/usr/share/cyfr/seed/entries/local" - | tar -t | sed -n 's|^local/\([^/]*\)/$|\1|p' | sort | tr '\n' ' ')
+    [ "$kinds" = 'r s ' ] || failed "holds other kinds of entry than a home begins with: $kinds"
     python3 -I - "$port" <<'PY' | docker cp --archive - "$name:/srv/cyfr/home" >/dev/null || failed "takes no description"
 import base64, io, json, os, sys, tarfile
 

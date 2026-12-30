@@ -7,26 +7,28 @@
 use std::sync::Arc;
 
 use arca::Lane;
-use prima::confirm::{Detail, Unconfirmable};
+use prima::confirm::Unconfirmable;
 use prima::dest::Destination;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
+use serde::de::DeserializeOwned;
 
 use crate::cards::{Also, Arguments, Called};
 use crate::custody::refusal;
-use crate::deck::inert;
+use crate::deck::{Stands, gives_instead, inert, is_read, is_sent};
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
-use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed};
+use crate::instead::{GONE, instead};
+use crate::ops::vault::{Client, Entry, EntryKind, EntryState as State, Listed, ProviderHere};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
-    VaultListAnswer, VaultPut, VaultPutAnswer, VaultPutArgs, VaultRevoke, VaultRevokeAnswer,
-    VaultUpdate, VaultUpdateAnswer,
+    VaultListAnswer, VaultProviders, VaultProvidersAnswer, VaultPut, VaultPutAnswer, VaultPutArgs,
+    VaultRevoke, VaultRevokeAnswer, VaultUpdate, VaultUpdateAnswer,
 };
 use crate::rows::{EntryRow, EntryState, Kept};
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{self, NO_ENTRY, VAULT};
+use crate::vault::{self, NO_ENTRY, NOT_NEXT, VAULT};
 use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
 
 /// How many credentials one page holds.
@@ -36,6 +38,23 @@ const NOT_AN_ADMINISTRATORS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("client_needs_administrator"),
     "A client serves everyone here. Only an administrator adds one.",
+);
+
+const SHOWN_OR_NOT: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("disclosure_unfit"),
+    "Code is always shown a bundle, it may be shown an API key, and it is shown nothing else.",
+);
+const SENT_OR_NOT: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("destination_unfit"),
+    "A bundle and a signing secret are sent nowhere. Everything else says where it may be sent.",
+);
+
+const AN_ACCOUNT: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("account_connected"),
+    "This is an account at a provider. Connect it again instead.",
 );
 
 const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
@@ -58,6 +77,19 @@ const fn kind_said(kind: CredentialKind) -> EntryKind {
         CredentialKind::Registry => EntryKind::Registry,
         CredentialKind::Chat => EntryKind::Chat,
         CredentialKind::Signing => EntryKind::Signing,
+    }
+}
+
+/// What a kind of credential is called where a call names it.
+pub(crate) const fn kind_word(kind: CredentialKind) -> &'static str {
+    match kind {
+        CredentialKind::ApiKey => "api_key",
+        CredentialKind::Bundle => "bundle",
+        CredentialKind::Oauth => "oauth",
+        CredentialKind::OauthClient => "oauth_client",
+        CredentialKind::Registry => "registry",
+        CredentialKind::Chat => "chat",
+        CredentialKind::Signing => "signing",
     }
 }
 
@@ -104,17 +136,44 @@ fn page(held: Vec<EntryRow>, after: Option<EntryId>) -> VaultListAnswer {
 /// All that is known of a credential.
 fn whole(row: EntryRow) -> Option<Entry> {
     let state = state_said(row.state)?;
+    let client = row
+        .oauth
+        .zip(row.sign_in_url)
+        .map(|(oauth, sign_in_url)| Client {
+            id: oauth.client_id,
+            sign_in_url,
+            exchange_url: oauth.token_endpoint,
+        });
+    let is_asked = row.kind == CredentialKind::Oauth && grants::are_scopes(&row.scopes);
+    let scopes = is_asked.then_some(row.scopes);
     Some(Entry {
         entry: row.id,
         revision: row.revision,
         name: row.name,
         kind: kind_said(row.kind),
         provider: row.provider,
-        destination: row.destination,
+        client,
+        scopes,
+        destination: Some(row.destination).filter(|it| !it.hosts.is_empty()),
         disclosable: row.disclosable,
         default: row.preferred,
         state,
     })
+}
+
+/// Fails where code may see what it never sees of a credential of `kind`, or
+/// may not see what is for nothing else.
+fn is_seen_as_its_kind(kind: CredentialKind, disclosable: bool) -> Result<(), Refusal> {
+    let is_fit = match kind {
+        CredentialKind::ApiKey => true,
+        CredentialKind::Bundle => disclosable,
+        CredentialKind::Oauth
+        | CredentialKind::OauthClient
+        | CredentialKind::Registry
+        | CredentialKind::Chat
+        | CredentialKind::Signing => !disclosable,
+    };
+    is_fit.then_some(()).ok_or(SHOWN_OR_NOT)
 }
 
 /// What a secret of these arguments is bound to. The binding is what the
@@ -122,11 +181,18 @@ fn whole(row: EntryRow) -> Option<Entry> {
 /// exactly that, and its person signs for its digest.
 fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Binding, Refusal> {
     let kind = kind_of(args.kind);
+    is_seen_as_its_kind(kind, args.disclosable)?;
+    let is_kept = matches!(kind, CredentialKind::Bundle | CredentialKind::Signing);
+    let destination = match &args.destination {
+        None if is_kept => Destination::nowhere(),
+        Some(destination) if !is_kept => destination.clone(),
+        Some(_) | None => return Err(SENT_OR_NOT),
+    };
     let is_client = kind == CredentialKind::OauthClient;
     let oauth = match &args.client {
         Some(client) if is_client && args.provider.is_some() => {
             grants::is_a_page(&client.sign_in_url)?;
-            grants::trades_at(&args.destination, &client.exchange_url)?;
+            grants::trades_at(&destination, &client.exchange_url)?;
             Some(OauthBinding {
                 token_endpoint: client.exchange_url.clone(),
                 client_id: client.id.clone(),
@@ -141,16 +207,24 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
         entry: args.entry,
         revision: args.revision,
         kind,
-        destination: args.destination.clone(),
+        destination,
         disclosable: args.disclosable,
         oauth,
     })
 }
 
-/// Whether both are of one provider, or neither says whose it is.
+/// Whether one of the two can stand in for the other: whatever asks for one
+/// could be given either. One request can go with both, or code may be
+/// shown both, or both are this CYFR's client; and both say the same of whose
+/// they are, or neither says it.
 fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
+    let both = |is: fn(&EntryRow) -> bool| is(one) && is(other);
+    let are_sent = both(is_sent) && one.destination.meets(&other.destination);
+    // Code asks for what it is shown by whose it is, or by its own name.
+    let are_read = both(|row| is_read(row) && row.provider.is_some());
+    let are_clients = both(|row| row.kind == CredentialKind::OauthClient);
     let provider = |row: &EntryRow| row.provider.as_ref().map(|it| it.to_ascii_lowercase());
-    provider(one) == provider(other)
+    provider(one) == provider(other) && (are_sent || are_read || are_clients)
 }
 
 /// The credential `entry`, if it is one of `athanor`'s that it has.
@@ -161,55 +235,88 @@ fn own(rows: &Rows<'_, '_>, athanor: AthanorId, entry: EntryId) -> Result<EntryR
     rows.entry(entry)?.filter(there).ok_or(NO_ENTRY)
 }
 
-/// Whether `to` is narrower than where `entry` may be sent now, a credential
-/// `athanor` has. Anyone else's is narrowed no more than one that never was
-/// or has ended.
+/// What a secret may be used for, of what it is bound to: where it is sent,
+/// and whether code may see it.
+struct Bounds {
+    destination: Destination,
+    disclosable: bool,
+}
+
+/// What `row` is bound to once it is narrowed to `destination` and to
+/// `disclosable`, each where it is said, or none where that is what it is
+/// bound to already. Anything it may not do now is refused: that is entering
+/// it again.
+fn narrower(
+    row: &EntryRow,
+    destination: Option<&Destination>,
+    disclosable: Option<bool>,
+) -> Result<Option<Bounds>, Refusal> {
+    let disclosable = disclosable.unwrap_or(row.disclosable);
+    let is_less = destination.is_none_or(|to| to.is_within(&row.destination));
+    if !is_less || disclosable && !row.disclosable {
+        return Err(refusal(TellerRefusal::BindingWidened, false));
+    }
+    if disclosable != row.disclosable {
+        is_seen_as_its_kind(row.kind, disclosable)?;
+    }
+    let destination = destination.filter(|to| !row.destination.is_within(to));
+    let changes = destination.is_some() || disclosable != row.disclosable;
+    Ok(changes.then(|| Bounds {
+        destination: destination.unwrap_or(&row.destination).clone(),
+        disclosable,
+    }))
+}
+
+/// Whether a call narrows `entry`, a credential `athanor` has, by what it says
+/// of `destination` and `disclosable`. Anyone else's is narrowed no more than
+/// one that never was or has ended.
 pub(crate) fn narrows(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     entry: EntryId,
-    to: &Destination,
+    destination: Option<&Destination>,
+    disclosable: Option<bool>,
 ) -> Result<bool, Refusal> {
     match own(rows, athanor, entry) {
-        Ok(row) => Ok(to.is_within(&row.destination) && !row.destination.is_within(to)),
+        Ok(row) => Ok(matches!(
+            narrower(&row, destination, disclosable),
+            Ok(Some(_))
+        )),
         Err(why) if why == NO_ENTRY => Ok(false),
         Err(why) => Err(why),
     }
 }
 
-/// The secret of `call`'s entry sealed again for `to` alone, as its next
-/// revision, or none where that is what it is bound to already. Anywhere it
-/// may not be sent now is refused: that is entering it again.
+/// The secret of `call`'s entry sealed again for no more than the call says,
+/// as its next revision, or none where that is what it is bound to already.
 async fn narrowed(
     core: &Arc<Core>,
     call: &Arc<Admitted<VaultUpdate>>,
-    to: Destination,
 ) -> Result<Option<Held>, Refusal> {
     let looked = core.store.read({
-        let (core, call, to) = (core.clone(), call.clone(), to.clone());
+        let (core, call) = (core.clone(), call.clone());
         move |tx| {
             let athanor = call.enter(tx)?.athanor();
-            let rows = core.rows(tx);
-            let row = own(&rows, athanor, call.args().entry)?;
-            if !to.is_within(&row.destination) {
-                return Err(refusal(TellerRefusal::BindingWidened, false));
-            }
-            if row.destination.is_within(&to) {
-                return Ok(None);
-            }
+            let (rows, args) = (core.rows(tx), call.args());
+            let row = own(&rows, athanor, args.entry)?;
+            let less = narrower(&row, args.destination.as_ref(), args.disclosable)?;
+            let Some(less) = less else {
+                return Ok::<_, Refusal>(None);
+            };
             // A client that may no longer be sent where it is of use is none.
             if let (CredentialKind::OauthClient, Some(oauth)) = (row.kind, &row.oauth) {
-                grants::trades_at(&to, &oauth.token_endpoint)?;
+                grants::trades_at(&less.destination, &oauth.token_endpoint)?;
             }
             let held = rows.envelope(row.id, row.revision)?;
-            held.map(Some).ok_or(NO_ENTRY)
+            Ok(Some((held.ok_or(NO_ENTRY)?, less)))
         }
     });
-    let Some(held) = looked.await? else {
+    let Some((held, less)) = looked.await? else {
         return Ok(None);
     };
     let mut binding = held.binding.clone();
-    (binding.revision, binding.destination) = (binding.revision + 1, to);
+    binding.revision += 1;
+    (binding.destination, binding.disclosable) = (less.destination, less.disclosable);
     let rewrapped = core
         .custody
         .rewrap(core.store.generation(), held, (*binding).clone());
@@ -217,11 +324,23 @@ async fn narrowed(
     Ok(Some(Held { binding, envelope }))
 }
 
+/// Fails for what is stored in the place of an account: its tokens are the
+/// teller's to seal, and its person connects it again. One whose person has
+/// not come back from its provider is no account yet.
+fn is_no_account(held: Option<&EntryRow>) -> Result<(), Refusal> {
+    let made = held.filter(|row| row.state != EntryState::Authorizing);
+    let is_one = made.is_some_and(|row| row.kind == CredentialKind::Oauth);
+    (!is_one).then_some(()).ok_or(AN_ACCOUNT)
+}
+
 /// The arguments that are a credential's id, of each operation that shows its
 /// person one before they answer. Whatever else reads like an id is what it
 /// says, and no credential.
-const CREDENTIALS: [(&str, &[&str]); 6] = [
+const CREDENTIALS: [(&str, &[&str]); 9] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
+    ("registry.add", &["entry"]),
+    ("share.create", &["subject"]),
+    ("system.reenable", &["item"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),
     ("vault.revoke", &["entry"]),
@@ -264,9 +383,33 @@ pub(crate) fn called(
 /// What a confirmation calls the digest of what a secret is bound to.
 pub(crate) const BINDING: &str = "binding";
 
-/// What a confirmation of `decl` shows beside the arguments it labels: for
-/// a credential, the digest of what its secret is bound to, so that what
-/// its person signs, what they saw and what is kept are one.
+/// A call's arguments as its operation has them.
+pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args, Refusal> {
+    let written = json::write(&json::Value::Object(asked.0.clone()));
+    serde_json::from_str(&written)
+        .map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))
+}
+
+/// Who can read what is stored under `bound`, and what they can do with it.
+const fn read_by(bound: &Binding) -> &'static str {
+    match (bound.kind, bound.disclosable) {
+        (CredentialKind::Bundle, _) => {
+            "Code that you allow on a card, which can send it anywhere it may reach. CYFR sends it nowhere itself."
+        }
+        (_, true) => {
+            "Code that you allow on a card, which can send it anywhere it may reach. The addresses here hold for CYFR alone."
+        }
+        (CredentialKind::Signing, false) => {
+            "Nobody. CYFR compares signatures with it, and sends it nowhere."
+        }
+        (_, false) => "Nobody. CYFR sends it to the addresses here and nowhere else.",
+    }
+}
+
+/// What a confirmation of `decl` shows beside the arguments it labels: for a
+/// credential, who can read it and whom it serves, and the digest of what its
+/// secret is bound to, so that what its person signs, what they saw and what
+/// is kept are one.
 pub(crate) fn shown_too(
     core: &Core,
     found: &Found,
@@ -276,18 +419,104 @@ pub(crate) fn shown_too(
     if decl.name != VaultPut::NAME {
         return Ok(Vec::new());
     }
-    let unread = || crate::cards::unshowable(&Unconfirmable::PreviewMismatch);
-    let written = json::write(&json::Value::Object(asked.0.clone()));
-    let args: VaultPutArgs = serde_json::from_str(&written).map_err(|_| unread())?;
+    let args: VaultPutArgs = read(asked)?;
     // Nobody is asked to sign for what is refused however it is signed.
     let bound = binding(core.store.home(), found.athanor, &args);
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
-    let digest = bound.digest().map_err(|_| unread())?;
-    Ok(vec![Also {
-        name: BINDING,
-        label: "Bound as",
-        value: Detail::Text(digest.to_string()),
-    }])
+    let digest = bound.digest();
+    let digest = digest.map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))?;
+    let mut shown = vec![Also::says("read_by", "Who can read it", read_by(&bound))];
+    if bound.kind == CredentialKind::OauthClient {
+        let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
+        shown.push(Also::says("serves", "Whom it serves", everyone));
+    }
+    shown.push(Also::says(BINDING, "Bound as", digest.to_string()));
+    Ok(shown)
+}
+
+/// What a confirmation of `decl` shows of the credential whose place is taken
+/// by the one that is stored, if it takes any. Any other operation shows
+/// nothing of this.
+pub(crate) fn replacing(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Stands, Refusal> {
+    if decl.name != VaultPut::NAME {
+        return Ok(Stands::default());
+    }
+    let args: VaultPutArgs = read(asked)?;
+    let bound = binding(core.store.home(), found.athanor, &args);
+    let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
+    let (held, now) = stored(rows, &args, &bound)?;
+    let taken = instead(rows, held.as_ref(), &now, GONE);
+    taken.map_err(|why| why.at(Stage::Fresh))
+}
+
+/// What stands under the entry of `args` now, if anything does, and what will
+/// once its secret is stored as `bound`.
+fn stored(
+    rows: &Rows<'_, '_>,
+    args: &VaultPutArgs,
+    bound: &Binding,
+) -> Result<(Option<EntryRow>, EntryRow), Refusal> {
+    let held = rows.entry(args.entry)?;
+    let mut row = EntryRow {
+        id: bound.entry,
+        athanor: bound.athanor,
+        name: args.name.clone(),
+        kind: bound.kind,
+        provider: args.provider.clone(),
+        destination: bound.destination.clone(),
+        disclosable: bound.disclosable,
+        preferred: false,
+        state: EntryState::Live,
+        revision: bound.revision,
+        entered: bound.revision,
+        oauth: bound.oauth.clone(),
+        sign_in_url: args.client.as_ref().map(|it| it.sign_in_url.clone()),
+        scopes: Vec::new(),
+        expires_at: None,
+        grant: None,
+    };
+    if let Some(held) = &held {
+        // One used first is so still where it takes no other's place.
+        row.preferred =
+            held.preferred && is_beside(held, &row) && preferred_beside(rows, &row)?.is_empty();
+    }
+    Ok((held, row))
+}
+
+/// Fails where `athanor` may not store what `args` say as the rows stand.
+fn may_store(rows: &Rows<'_, '_>, athanor: AthanorId, args: &VaultPutArgs) -> Result<(), Refusal> {
+    let held = rows.entry(args.entry)?;
+    vault::next(held.as_ref(), athanor, args.revision)?;
+    is_no_account(held.as_ref())?;
+    vault::free(rows, athanor, args.entry, &args.name)?;
+    // A client serves everyone.
+    let is_client = kind_of(args.kind) == CredentialKind::OauthClient;
+    if is_client && !grants::administers(rows, athanor)? {
+        return Err(NOT_AN_ADMINISTRATORS);
+    }
+    Ok(())
+}
+
+/// Fails for a call of `decl` that the vault refuses as it stands: nobody is
+/// asked to sign for it. Any other operation is none of this.
+pub(crate) fn may_be_entered(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<(), Refusal> {
+    let may = if decl.name == VaultPut::NAME {
+        may_store(rows, athanor, &read(asked)?)
+    } else {
+        Ok(())
+    };
+    may.map_err(|why| why.at(Stage::Fresh))
 }
 
 impl VaultHandlers for Sanctum {
@@ -309,6 +538,28 @@ impl VaultHandlers for Sanctum {
                 return Ok(VaultListAnswer::Entry { entry });
             }
             Ok(page(rows.entries(athanor)?, args.after))
+        }))
+    }
+
+    fn providers(
+        &self,
+        call: Admitted<VaultProviders>,
+    ) -> BoxFuture<'_, Result<VaultProvidersAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            drop(call.enter(tx)?);
+            let after = call.args().after.as_ref();
+            let after = after.map(|it| it.to_ascii_lowercase());
+            let mut held = grants::providers(&core.rows(tx))?;
+            held.retain(|name, _| Some(name) > after.as_ref());
+            let more = held.len() > PAGE;
+            let providers = held.into_values().take(PAGE);
+            Ok(VaultProvidersAnswer::Providers {
+                providers: providers
+                    .map(|provider| ProviderHere { provider })
+                    .collect(),
+                more,
+            })
         }))
     }
 
@@ -334,13 +585,12 @@ impl VaultHandlers for Sanctum {
             let (args, lane) = (call.args(), call.lane());
             // An account is not renewed while its secret is sealed again.
             let turn = core.renewals.of(args.entry);
-            let _turn = match &args.destination {
-                Some(_) => Some(turn.lock().await),
-                None => None,
-            };
-            let sealed = match &args.destination {
-                Some(to) => narrowed(&core, &call, to.clone()).await?,
-                None => None,
+            let is_bound = args.destination.is_some() || args.disclosable.is_some();
+            let (_turn, sealed) = if is_bound {
+                let turn = turn.lock().await;
+                (Some(turn), narrowed(&core, &call).await?)
+            } else {
+                (None, None)
             };
             let updated = core.store.write(lane, {
                 let (core, call) = (core.clone(), call.clone());
@@ -357,17 +607,25 @@ impl VaultHandlers for Sanctum {
                     if let Some(preferred) = args.default {
                         row.preferred = preferred;
                     }
-                    if row.preferred && !was.preferred {
-                        prefer(&rows, &row)?;
-                    }
                     if let Some(sealed) = &sealed {
                         vault::next(Some(&was), athanor, sealed.binding.revision)?;
                         row.revision = sealed.binding.revision;
                         row.entered = row.revision;
                         row.destination.clone_from(&sealed.binding.destination);
+                        row.disclosable = sealed.binding.disclosable;
                         // Whoever is at its provider's page asked for what it
                         // was bound to before.
                         row.grant = None;
+                    } else {
+                        // It was that already, and has to be so still.
+                        let less = narrower(&was, args.destination.as_ref(), args.disclosable);
+                        if !matches!(less, Ok(None)) {
+                            return Err(NOT_NEXT);
+                        }
+                    }
+                    // Beside where it goes from here on, and nowhere it went.
+                    if row.preferred && !was.preferred {
+                        prefer(&rows, &row)?;
                     }
                     if row != was {
                         rows.set_entry(&row)?;
@@ -417,12 +675,7 @@ impl VaultHandlers for Sanctum {
                 let (core, call) = (core.clone(), call.clone());
                 move |tx| {
                     let athanor = call.enter(tx)?.athanor();
-                    let (rows, args) = (core.rows(tx), call.args());
-                    vault::next(rows.entry(args.entry)?.as_ref(), athanor, args.revision)?;
-                    let is_client = kind_of(args.kind) == CredentialKind::OauthClient;
-                    if is_client && !grants::administers(&rows, athanor)? {
-                        return Err(NOT_AN_ADMINISTRATORS);
-                    }
+                    may_store(&core.rows(tx), athanor, call.args())?;
                     Ok::<_, Refusal>(athanor)
                 }
             });
@@ -442,41 +695,19 @@ impl VaultHandlers for Sanctum {
                 let grant = call.enter(tx)?;
                 let rows = core.rows_mut(tx);
                 let args = call.args();
-                let held = rows.entry(args.entry)?;
-                vault::next(held.as_ref(), grant.athanor(), args.revision)?;
-                vault::free(&rows, grant.athanor(), args.entry, &args.name)?;
-                let is_client = binding.kind == CredentialKind::OauthClient;
-                if is_client && !grants::administers(&rows, grant.athanor())? {
-                    return Err(NOT_AN_ADMINISTRATORS);
-                }
+                may_store(&rows, grant.athanor(), args)?;
                 // Everything that could refuse the change has. The signature
                 // is used up in the commit that makes it.
-                drop(call.consume_confirmation(tx)?);
+                let signed = call.consume_confirmation(tx)?;
+                let (held, row) = stored(&rows, args, &binding)?;
+                // It takes the place of what its person was shown it does.
+                signed.holds_for(&instead(&rows, held.as_ref(), &row, GONE)?)?;
                 let now = tx.now().0;
                 vault::make_room(&rows, grant.athanor(), args.entry, &args.name, now)?;
-                let mut row = EntryRow {
-                    id: args.entry,
-                    athanor: grant.athanor(),
-                    name: args.name.clone(),
-                    kind: binding.kind,
-                    provider: args.provider.clone(),
-                    destination: binding.destination.clone(),
-                    disclosable: binding.disclosable,
-                    preferred: false,
-                    state: EntryState::Live,
-                    revision: args.revision,
-                    entered: args.revision,
-                    oauth: binding.oauth.clone(),
-                    sign_in_url: args.client.as_ref().map(|it| it.sign_in_url.clone()),
-                    scopes: Vec::new(),
-                    expires_at: None,
-                    grant: None,
-                };
                 if let Some(held) = &held {
-                    // The default of one provider is not another's.
-                    row.preferred = held.preferred && is_beside(held, &row);
                     rows.set_entry(&row)?;
                     shares::replaced(&rows, held, &row)?;
+                    gives_instead(&rows, held, &row)?;
                 } else {
                     rows.add_entry(&row)?;
                 }
@@ -512,11 +743,16 @@ impl VaultHandlers for Sanctum {
     }
 }
 
-/// Has `row` be the one credential of its provider that is offered first.
-fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
+/// The other credentials beside `row` that are offered first.
+fn preferred_beside(rows: &Rows<'_, '_>, row: &EntryRow) -> Result<Vec<EntryRow>, Refusal> {
     let mut others = rows.entries(row.athanor)?;
     others.retain(|it| it.id != row.id && it.preferred && is_beside(it, row));
-    for mut other in others {
+    Ok(others)
+}
+
+/// Has `row` be the one credential offered first of those beside it.
+fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
+    for mut other in preferred_beside(rows, row)? {
         other.preferred = false;
         rows.set_entry(&other)?;
     }
@@ -606,6 +842,8 @@ mod tests {
             }
         }
         typed.retain(|(name, _)| name != VaultList::NAME.as_str());
+        // One of several things, a credential among them, by an id of its own.
+        typed.insert(("system.reenable".to_owned(), "item".to_owned()));
         let named = CREDENTIALS.iter().flat_map(|(name, args)| {
             let args = args.iter();
             args.map(|arg| ((*name).to_owned(), (*arg).to_owned()))

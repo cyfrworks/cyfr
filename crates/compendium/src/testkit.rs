@@ -12,13 +12,16 @@ use arca::{AthanorRead, Lane};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal};
+use prima::{AthanorId, EntryRef, Refusal, Revision, ScopeSet};
 use sanctum::testing::NoQuota;
 use sanctum::{EntryFacts, Sanctum};
 
+use crate::activation::Active;
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
-use crate::rows::Held;
+use crate::ops::registry::Registry;
+use crate::registry;
+use crate::rows::{self, Activated, Changes, Held};
 use crate::scroll::{self, SCROLL_BOUNDS};
 use crate::seed::FETCHED;
 use crate::version::{Content, Provenance, Version, page_files};
@@ -186,7 +189,13 @@ impl Shelf {
     /// A Compendium whose every athanor holds these.
     pub fn compendium(self, sanctum: Arc<Sanctum>) -> Compendium {
         let builds = Arc::new(FakeBuilds::default());
-        let core = Core::new(sanctum, builds, Arc::new(NoQuota), Vec::new());
+        let core = Core::new(
+            sanctum,
+            builds,
+            Arc::new(sanctum::testing::Outside::default()),
+            Arc::new(NoQuota),
+            Vec::new(),
+        );
         Compendium::of(Core {
             listed: Some(self),
             ..core
@@ -232,6 +241,21 @@ pub async fn fill(
     filled.await
 }
 
+/// Has `athanor` use registries, each with the credential it is given, as its
+/// person having signed for each would.
+pub async fn chooses(compendium: &Arc<Compendium>, athanor: AthanorId, registries: Vec<Registry>) {
+    let used = compendium.core.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+        let (before, at) = registry::own(&rows)?;
+        let next = registry::Settings {
+            registries,
+            ..before
+        };
+        registry::keeps(&rows, &next, at).map(drop)
+    });
+    used.await.expect("the settings are written");
+}
+
 /// A scroll of `files` at the version `entry` names, as a release ships one.
 pub fn scroll(entry: &EntryRef, files: &[(&str, &[u8])]) -> Shipped {
     let manifest = format!(
@@ -264,6 +288,56 @@ pub async fn uses(
     });
     removed.await?;
     fill(compendium, athanor, shipped).await.map(drop)
+}
+
+/// Removes the entry of `made`, as its person does, and has `made` run by its
+/// name, as one they built again does.
+pub async fn made_anew(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    made: Shipped,
+) -> Result<(), Refusal> {
+    let seeded = Provenance::Seed {};
+    let put = compendium.core.stage_version(athanor, &made.0, seeded);
+    let put = put.await?;
+    let made = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let (rows, version) = (tx.athanor(&grant), &made.0.manifest);
+        entries::removes(tx, &rows, &version.entry.unversioned())?;
+        rows::store(&rows, &made.0, put)?;
+        let number = version.entry.version().unwrap_or_default();
+        let next = Activated {
+            active: Active::shipped(number, Revision(0)),
+            changes: None,
+        };
+        rows::activate(&rows, version, None, &next)
+    });
+    made.await
+}
+
+/// Has `changes` stand of the defaults of `entry`, which runs, as a turn that
+/// had read `sources` writes them.
+pub async fn changed(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    entry: &EntryRef,
+    changes: &str,
+    sources: ScopeSet,
+) -> Result<(), Refusal> {
+    let (entry, text) = (entry.unversioned(), changes.to_owned());
+    let allowance = compendium.core.blobs.allowance(athanor).await?;
+    let changed = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let rows = tx.athanor(&grant);
+        let before = rows::activated(&rows, &entry)?
+            .ok_or(rows::NOT_FOUND)?
+            .changes;
+        let active = rows::find(&rows, &entry)?.ok_or(rows::NOT_FOUND)?.manifest;
+        let versions = rows::manifests(&rows, &entry)?;
+        let changes = Changes::of(text, sources, &active, &versions)?;
+        rows::change(&rows, &entry, before.as_ref(), Some(&changes), &allowance)
+    });
+    changed.await
 }
 
 /// Builds that end at once: each source tree has the output or the refusal a

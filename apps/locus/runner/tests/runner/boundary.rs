@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 use cyfr_runner::boundary::{
     self, COUNT_BYTES, Export, Fault, FaultKind, STRING_BYTES, VAL_BYTES, held,
 };
+use prima::json::MAX_DEPTH;
 use serde_json::Value as Json;
 use wasmtime::component::{Component, Val};
 use wasmtime::{Config, Engine};
@@ -535,7 +536,7 @@ fn a_result_passes_at_its_room_and_is_refused_one_byte_short() {
 }
 
 #[test]
-fn the_call_document_is_two_members_each_once() {
+fn the_call_document_is_its_members_each_once() {
     let bool_ = export("t0");
     let refused = [
         r#"{"args":{"v":true}}"#,
@@ -543,6 +544,9 @@ fn the_call_document_is_two_members_each_once() {
         r#"{"function":"t0","args":{"v":true},"x":1}"#,
         r#"{"function":"t0","function":"t0","args":{"v":true}}"#,
         r#"{"function":"t0","args":{"v":true},"args":{"v":true}}"#,
+        r#"{"function":"t0","args":{"v":true},"defaults":{},"defaults":{}}"#,
+        r#"{"function":"t0","args":{"v":true},"defaults":[]}"#,
+        r#"{"function":"t0","args":{"v":true},"defaults":null}"#,
         r#"{"function":1,"args":{"v":true}}"#,
         r#"{"function":null,"args":{"v":true}}"#,
         r#"{"function":"t0","args":[]}"#,
@@ -570,6 +574,20 @@ fn the_call_document_is_two_members_each_once() {
         .expect("builds")
         .values;
     assert!(matches!(vals[..], [Val::Bool(false)]));
+    // The arrays of the defaults are none of an argument's, whichever comes
+    // first.
+    let (args, defaults) = (
+        r#""args":{"v":["a","b","c"]}"#,
+        r#""defaults":{"n":[[1],[2,3]]}"#,
+    );
+    for [first, last] in [[args, defaults], [defaults, args]] {
+        let doc = format!(r#"{{{first},"function":"t14",{last}}}"#);
+        let built = boundary::arguments(&export("t14"), doc.as_bytes(), u64::MAX).expect(&doc);
+        let Val::List(items) = &built.values[0] else {
+            panic!("a list: {built:?}")
+        };
+        assert_eq!((items.len(), items.capacity()), (3, 3), "{doc}");
+    }
     // A member named as the parser names a number is a member like any
     // other: the call's function reads, and the member is no parameter.
     let doc = r#"{"function":"t0","args":{"$serde_json::private::Number":"1"}}"#;
@@ -592,7 +610,7 @@ fn a_call_nested_past_the_depth_is_refused_before_it_is_read() {
             &format!(r#"{{"v":{}{}}}"#, "[".repeat(levels), "]".repeat(levels)),
         )
     };
-    let within = nested(boundary::MAX_DEPTH - 2);
+    let within = nested(MAX_DEPTH - 2);
     assert_eq!(
         boundary::function_name(within.as_bytes()).as_deref(),
         Ok("t14")
@@ -603,7 +621,7 @@ fn a_call_nested_past_the_depth_is_refused_before_it_is_read() {
         (fault.kind, fault.path.as_str()),
         (FaultKind::Invalid, "/v/0")
     );
-    let past = nested(boundary::MAX_DEPTH - 1);
+    let past = nested(MAX_DEPTH - 1);
     for fault in [
         boundary::function_name(past.as_bytes()).expect_err("too deep"),
         boundary::arguments(&names, past.as_bytes(), u64::MAX).expect_err("too deep"),
@@ -613,7 +631,7 @@ fn a_call_nested_past_the_depth_is_refused_before_it_is_read() {
             (FaultKind::Invalid, ""),
             "{fault:?}"
         );
-        assert!(fault.sentence.contains("4096"), "{fault:?}");
+        assert!(fault.sentence.contains(&MAX_DEPTH.to_string()), "{fault:?}");
     }
 }
 

@@ -105,25 +105,12 @@ jobs:
 
       - &rust
         name: Set up the Rust release rust-toolchain.toml names
-        run: |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+        uses: ./.github/actions/rust
 
       # What the workspace depends on, as main built it (fast-product.yml).
       - &cargo-cache
         name: Set out Cargo's cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
-          restore-keys: |
-            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-
+        uses: ./.github/actions/cargo-cache
 
       - name: Check the generated files and what the workspace is held to
         run: |
@@ -669,11 +656,6 @@ jobs:
 
       - name: Test what CI is guarded by
         run: bash tests/ci-guards-test.sh
-
-      # The test loads each image with its attestations, as the release's build
-      # does, and only that store keeps them. It restarts the daemon.
-      - name: Set Docker's image store
-        run: sudo scripts/ci/containerd-image-store.sh
 
       - name: Test how a release's images are published
         run: bash tests/ci-publish-test.sh
@@ -1540,12 +1522,20 @@ jobs:
       - *home-image-here
       - *home-candidate
 
-      - &hosting-go
-        name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # Made on the home's image as a release makes it. The builder of
+      # .github/actions/image-build has no image of Docker's to make it on.
+      - &hosting-image-here
+        name: Compile the hosting machine's image
+        if: ${{ !inputs.candidate }}
+        run: scripts/release/hosting-image.sh cyfr:ci cyfr-enterprise:ci
+
+      - &hosting-candidate
+        name: Set out the release's hosting image
+        if: inputs.candidate
+        uses: ./.github/actions/candidate-image
         with:
-          go-version-file: enterprise/go.mod
-          cache-dependency-path: enterprise/go.sum
+          image: cyfr-enterprise
+          tag: cyfr-enterprise:ci
 
       - &hosting-node
         name: Set up Node
@@ -1557,22 +1547,13 @@ jobs:
       - name: Test that a home is made, set up, sleeps, wakes, is kept apart and is removed
         run: tests/release-boot/enterprise.sh
         env:
-          RELEASE_BOOT_IMAGE: cyfr:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
 
-      - name: Set out the release's hosting image
-        if: inputs.candidate
-        uses: ./.github/actions/candidate-image
-        with:
-          image: cyfr-enterprise
-          tag: cyfr-enterprise:ci
-
-      # Given none, the proof makes the hosting machine's image on the home's
-      # itself, as a release does (scripts/release/rehearse.sh).
       - name: Test that the hosting machine's image is a home's and what hosting adds
-        run: tests/release-boot/enterprise-image.sh ${{ inputs.candidate && 'cyfr-enterprise:ci cyfr:ci' || '' }}
+        run: tests/release-boot/enterprise-image.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
-          RELEASE_BOOT_HOSTING_IMAGE: cyfr-enterprise:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
 
       - name: Test that it starts as a release holds it to
         run: scripts/ci/image-boots.sh cyfr-enterprise cyfr-enterprise:ci
@@ -1605,7 +1586,11 @@ jobs:
       - *home-image-here
       - *home-candidate
 
-      - *hosting-go
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: enterprise/go.mod
+          cache-dependency-path: enterprise/go.sum
 
       - name: Set the image's two programs out
         run: |
@@ -1629,16 +1614,17 @@ jobs:
     steps:
       - *checkout
 
+      # A release's home is in its hosting image already.
       - *home-image-here
-      - *home-candidate
+      - *hosting-image-here
+      - *hosting-candidate
 
-      - *hosting-go
       - *hosting-node
 
       - name: Test that each home is its own to every browser
         run: tests/multi-home-smoke/run.sh
         env:
-          RELEASE_BOOT_IMAGE: cyfr:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
           PROOF_OUT: ${{ runner.temp }}/proofs/multi-home-smoke
 
   # Which commit an older home is of, and its two images, each built from that
@@ -1830,13 +1816,27 @@ jobs:
           bash tests/update-proof/choose-test.sh
           bash tests/update-proof/lib-test.sh
 
+      - name: Test that the archive of a release's schema is made, and read by what comes after
+        run: tests/update-proof/archived-test.sh cyfr:ci
+
       - name: Test that a home of the older side has what its person had after cyfr update
         run: |
           set -euo pipefail
           old=(--old-image "cyfr:old-$OLD")
           [ "$SAME_LOCUS" = true ] || old+=(--old-locus "cyfr-locus:old-$OLD")
-          tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci "${old[@]}"
+          tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci "${old[@]}" --record "$RUNNER_TEMP/proved-against"
         env:
           OLD: ${{ needs.update-plan.outputs.old }}
           SAME_LOCUS: ${{ needs.update-plan.outputs.same_locus }}
           GH_TOKEN: ${{ github.token }}
+
+      # A release compares it with the last one there is when it signs
+      # (scripts/ci/proved-against.sh). Run again, the proof has another answer.
+      - name: Set out which release that was proved against
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: proved-against
+          path: ${{ runner.temp }}/proved-against
+          if-no-files-found: error
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
+          overwrite: true

@@ -76,6 +76,9 @@ const (
 	// placeMargin is how long past the keeper's own wait for room a place
 	// is waited for.
 	placeMargin = 5 * time.Second
+	// runnerLine is the longest line the service waits for of a runner: an exit's, with
+	// runnerwire.MaxOpen ids as CYFR gives them. Of a longer one nothing more is kept.
+	runnerLine = 64 << 10
 )
 
 // longestSubtree is the longest a subtree runs: no run's timeout passes the
@@ -112,8 +115,8 @@ type HandleOptions struct {
 	Owner func(HandleEvent)
 	// Events takes each operator event it forwards; it must not block.
 	Events func(*Opening, runnerwire.Event)
-	// Relay is what its relay posts with.
-	Relay RelayOptions
+	// Shared is what its relay has a part in with its service's others.
+	Shared *Shared
 	// WatchdogGrace is how far past an assignment's deadline it may hold
 	// the subtree before it is released (LOCUS_RUNTIME_WATCHDOG_GRACE_MS).
 	WatchdogGrace time.Duration
@@ -665,7 +668,10 @@ func (s *handleState) assigned(w Work) error {
 		s.hold(w)
 		return nil
 	}
-	if err := s.relay.bind(b); err != nil {
+	if err := s.relay.bind(b, min(keeperclient.WriteBound, time.Until(w.Deadline))); err != nil {
+		if errors.Is(err, errUntaken) {
+			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("its next work: %w", err)})
+		}
 		return &Unsent{Reason: "relay: " + err.Error()}
 	}
 	if err := s.write(line); err != nil {
@@ -717,7 +723,9 @@ func unwritten(err error) bool {
 		errors.Is(err, keeperclient.ErrSpawnDone) || errors.Is(err, keeperclient.ErrChannelLost)
 }
 
-// write writes a control line to the runner, within the client's own bound.
+// write writes a control line to the runner, within the client's own bound
+// (keeperclient.WriteBound): it waits behind nothing that the runner's relay hands
+// it.
 func (s *handleState) write(line []byte) error {
 	return s.spawn.Write(context.Background(), frame.StreamControl, line)
 }
@@ -865,9 +873,9 @@ func (s *handleState) onSpawnEvent(ev spawnEvent) bool {
 // attach, and writes what was held for the channel.
 func (s *handleState) onAttached() {
 	s.attached = true
-	s.relay = startRelay(RelayParams{Options: s.o.Relay, Runner: s.o.ID, Spawn: relayWords{s.spawn, &s.relayGiven}, Log: s.o.Log})
+	s.relay = startRelay(RelayParams{Shared: s.o.Shared, Runner: s.o.ID, Spawn: relayWords{s.spawn, &s.relayGiven}, Log: s.o.Log})
 	if s.binding != nil {
-		if err := s.relay.bind(s.binding); err != nil {
+		if err := s.relay.bind(s.binding, keeperclient.WriteBound); err != nil {
 			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("the relay refused the held assignment: %w", err)})
 		}
 		s.binding = nil
@@ -920,10 +928,12 @@ func (s *handleState) lines() {
 	rest := s.buffer
 	for {
 		i := bytes.IndexByte(rest, '\n')
-		if i < 0 {
+		if i < 0 || i > runnerLine {
 			break
 		}
-		m, err := runnerwire.Decode(rest[:i])
+		var m runnerwire.Message
+		var err error
+		s.o.Shared.reading(func() { m, err = runnerwire.Decode(rest[:i]) })
 		rest = rest[i+1:]
 		switch {
 		case err != nil:
@@ -935,11 +945,13 @@ func (s *handleState) lines() {
 		}
 	}
 	switch {
-	case len(rest) > runnerwire.MaxLineBytes:
+	case len(rest) > runnerLine:
 		s.buffer = nil
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("protocol: oversize_line")})
 	case len(rest) == 0:
 		s.buffer = nil
+	case len(rest) == len(s.buffer):
+		// No line ended: it is kept as it is.
 	default:
 		s.buffer = append([]byte(nil), rest...)
 	}
@@ -1155,6 +1167,10 @@ func (s *handleState) failed(r any) {
 	s.o.Log.Error("runner %s's handle failed (%s); the runner is released", s.o.ID, why)
 	s.saidDropped()
 	s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the runner's handle failed")})
+	if s.spawn != nil && !s.releasing {
+		s.releasing = true
+		s.spawn.Release(0)
+	}
 	if s.relay != nil {
 		s.relay.stop()
 		<-s.relay.done
@@ -1177,9 +1193,6 @@ func (s *handleState) failed(r any) {
 		if s.owed {
 			s.owed = false
 			s.spawn.Taken()
-		}
-		if !s.releasing {
-			s.spawn.Release(0)
 		}
 		s.heir()
 	}

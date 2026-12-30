@@ -7,9 +7,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fixtureDigest } from "../../test/fixture-names.ts";
 
+import { DESK, preflightCanvas } from "../src/canvas/preflight.ts";
 import { CanvasStore, type Notice, type Told, whyNot } from "../src/canvas/store.ts";
-import type { FormField, NodeView } from "../src/canvas/types.ts";
+import type { Asset, FormField, NodeView } from "../src/canvas/types.ts";
 import { FakeHome, THREAD, batch, later, page, settle, view } from "./canvas.ts";
 
 const note = (node: string, text: string, changed = 1, more: Partial<NodeView> = {}) => view(node, { note: { text } }, { changed, rect: { x: 0, y: 0, w: 200, h: 200 }, ...more });
@@ -67,10 +69,10 @@ test("a removal leaves its revision behind until the last page is in, so a page 
 });
 
 test("a reused name is another node: it is told as remade, and nothing typed for the first carries over", async () => {
-  const { home, store, told } = opened({ "canvas.read": page(4, [form("face-1", FIELDS, { made: 2, changed: 4 })]) });
+  const { home, store, told } = opened({ "canvas.read": page(4, [form(fixtureDigest(1), FIELDS, { made: 2, changed: 4 })]) });
   await settle();
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
-  home.says("canvas.changes", batch(6, [form("face-1", FIELDS, { made: 6, changed: 6 })], [{ node: "signup", at: 5 }]));
+  home.says("canvas.changes", batch(6, [form(fixtureDigest(1), FIELDS, { made: 6, changed: 6 })], [{ node: "signup", at: 5 }]));
   assert.deepEqual([[...(told.at(-1) as Told).remade], store.draft("signup")], [["signup"], undefined]);
 });
 
@@ -162,60 +164,92 @@ test("out of reach nothing is written: the edit is refused here and nothing is k
   assert.deepEqual([home.asked("canvas.apply"), store.view("a")?.rect, notices.length], [[], { x: 0, y: 0, w: 200, h: 200 }, 1]);
 });
 
+test("a writing says how it ended once its own batch is answered, or as soon as any of it will not be written", async () => {
+  const answers = [later<unknown>(), later<unknown>(), later<unknown>()];
+  let applies = 0;
+  const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4), note("b", "b", 4)]), "canvas.apply": () => answers[applies++]?.promise });
+  await settle();
+  const ends = new Map<string, string | undefined>();
+  const writes = (what: string, node: string, made?: number) => void store.write([{ set: { node, name: what } }], made === undefined ? undefined : new Map([[node, made]])).then((unkept) => ends.set(what, unkept));
+  writes("first", "a");
+  writes("second", "a");
+  writes("of b", "b");
+  writes("of another b", "b", 9);
+  await settle();
+  assert.deepEqual([...ends], [["of another b", "Your change was not kept: it became something else."]]);
+  // The node it waited to change is removed: it will not be written, and the one beside it still will.
+  home.says("canvas.changes", batch(5, [], [{ node: "b", at: 5 }]));
+  await settle();
+  assert.deepEqual([...ends].slice(1), [["of b", "Your change was not kept: it was removed."]]);
+  answers[0]?.resolve({ applied: { revision: 6, replaced: [], more: 0 } });
+  await settle();
+  assert.deepEqual([[...ends].slice(2), home.asked("canvas.apply").length], [[["first", undefined]], 2]);
+  answers[1]?.resolve({ changed: { revision: 6, newer: [], more: 0 } });
+  await settle();
+  assert.deepEqual([...ends].slice(3), [["second", "This canvas changed meanwhile, and your change was not made. Make it again."]]);
+  // A reading that ends leaves nobody waiting: neither for what is on its way, nor for what never went.
+  writes("on its way", "a");
+  writes("waiting", "a");
+  store.open();
+  await settle();
+  const unknown = "Your CYFR did not say whether your change was made. Look whether it is there.";
+  assert.deepEqual([[...ends].slice(4), home.asked("canvas.apply").length], [[["on its way", unknown], ["waiting", unknown]], 3]);
+});
+
 test("a form is private until it is sent: typing calls nothing, and sending is one act with every field and the face that was on the screen", async () => {
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1")]), "canvas.act": { acted: { revision: 5, told: true } } });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1))]), "canvas.act": { acted: { revision: 5, told: true } } });
   await settle();
   const before = home.calls.length;
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   store.fill("signup", seen(store, "signup"), "size", { picked: [1] });
   store.fill("signup", seen(store, "signup"), "news", { yes: false });
   assert.equal(home.calls.length, before);
-  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: "face-1" }), "acted");
-  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "signup", seen: "face-1", did: { sent: [{ key: "name", value: { words: "Ana" } }, { key: "size", value: { picked: [1] } }, { key: "news", value: { yes: false } }] } }]);
+  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: fixtureDigest(1) }), "acted");
+  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "signup", seen: fixtureDigest(1), did: { sent: [{ key: "name", value: { words: "Ana" } }, { key: "size", value: { picked: [1] } }, { key: "news", value: { yes: false } }] } }]);
   assert.equal(store.draft("signup"), undefined);
   // What is needed and missing is said here, and nothing is sent.
-  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: "face-1" }), "refused");
+  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: fixtureDigest(1) }), "refused");
   assert.deepEqual([store.draft("signup")?.trouble, home.asked("canvas.act").length], ["Still needed: Your name.", 1]);
 });
 
 test("a form that changes under a draft keeps what was typed, lays it against the new fields, and lists what has no field as not sent", async () => {
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1")]), "canvas.act": { acted: { revision: 9, told: true } } });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1))]), "canvas.act": { acted: { revision: 9, told: true } } });
   await settle();
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   store.fill("signup", seen(store, "signup"), "size", { picked: [1] });
   store.fill("signup", seen(store, "signup"), "news", { yes: true });
   // The name stays, "Large" is no choice any more, and the last question is gone.
   const changed: FormField[] = [{ key: "name", label: "Full name", asks: "words", needed: true }, { key: "size", label: "Size", asks: "one", choices: ["Small"] }, { key: "age", label: "Age", asks: "figure" }];
-  home.says("canvas.changes", batch(6, [form("face-2", changed, { changed: 6 })]));
+  home.says("canvas.changes", batch(6, [form(fixtureDigest(2), changed, { changed: 6 })]));
   const draft = store.draft("signup");
   assert.deepEqual([draft?.earlier, Object.fromEntries(draft?.values ?? []), draft?.unsent], [true, { name: { words: "Ana" } }, [{ label: "Size", says: "Large" }, { label: "Send me news", says: "Yes" }]]);
   // A press that was aimed at the form as it was sends nothing. A fresh one, on the form as it is, does.
-  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: "face-1" }), "changed");
+  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: fixtureDigest(1) }), "changed");
   assert.equal(home.asked("canvas.act").length, 0);
-  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: "face-2" }), "acted");
+  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: fixtureDigest(2) }), "acted");
   assert.deepEqual(home.asked("canvas.act")[0]?.did, { sent: [{ key: "name", value: { words: "Ana" } }] });
 });
 
 test("an act the home answers as changed publishes nothing, reads the control again, and keeps the draft", async () => {
   const { home, store } = opened({
-    "canvas.read": ({ of }: { of?: object }) => (of ? page(8, [form("face-2", FIELDS, { changed: 8 })]) : page(4, [form("face-1")])),
+    "canvas.read": ({ of }: { of?: object }) => (of ? page(8, [form(fixtureDigest(2), FIELDS, { changed: 8 })]) : page(4, [form(fixtureDigest(1))])),
     "canvas.act": { changed: { revision: 8 } },
   });
   await settle();
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
-  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: "face-1" }), "changed");
+  assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: fixtureDigest(1) }), "changed");
   assert.deepEqual(home.asked("canvas.read").at(-1), { thread: THREAD, of: { nodes: ["signup"] } });
-  assert.deepEqual([store.view("signup")?.face, Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.earlier], ["face-2", { name: { words: "Ana" } }, true]);
+  assert.deepEqual([store.view("signup")?.face, Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.earlier], [fixtureDigest(2), { name: { words: "Ana" } }, true]);
 });
 
 test("a control says what was done with the face of the view that was drawn, and never with one it did not show", async () => {
-  const button = view("go", { button: { label: "Go" } }, { face: "f-1" });
+  const button = view("go", { button: { label: "Go" } }, { face: fixtureDigest(16) });
   const { home, store } = opened({ "canvas.read": page(4, [button]), "canvas.act": { acted: { revision: 5, told: true } } });
   await settle();
-  assert.equal(await store.act("go", { made: 1, face: "f-1" }, { pressed: {} }), "acted");
-  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: "f-1", did: { pressed: {} } }]);
-  home.says("canvas.changes", batch(6, [{ ...button, face: "f-2", changed: 6 }]));
-  assert.equal(await store.act("go", { made: 1, face: "f-1" }, { pressed: {} }), "changed");
+  assert.equal(await store.act("go", { made: 1, face: fixtureDigest(16) }, { pressed: {} }), "acted");
+  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: fixtureDigest(16), did: { pressed: {} } }]);
+  home.says("canvas.changes", batch(6, [{ ...button, face: fixtureDigest(17), changed: 6 }]));
+  assert.equal(await store.act("go", { made: 1, face: fixtureDigest(16) }, { pressed: {} }), "changed");
   assert.equal(home.asked("canvas.act").length, 1);
 });
 
@@ -267,23 +301,23 @@ test("an edit that waited is not sent once the home is out of reach: it is taken
 });
 
 test("what is typed into a form goes to the form it was typed into: never to another node of its name, and to a changed form only as written for an earlier one", async () => {
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", FIELDS, { made: 2, changed: 4 })]) });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1), FIELDS, { made: 2, changed: 4 })]) });
   await settle();
   const old = seen(store, "signup");
   // The form is removed and another of its name is made while an input method still composes in the first.
-  home.says("canvas.changes", batch(6, [form("face-9", FIELDS, { made: 6, changed: 6 })], [{ node: "signup", at: 5 }]));
+  home.says("canvas.changes", batch(6, [form(fixtureDigest(9), FIELDS, { made: 6, changed: 6 })], [{ node: "signup", at: 5 }]));
   store.fill("signup", old, "name", { words: "composed on the one before" });
   assert.equal(store.draft("signup"), undefined);
 
   // The same node with another face: what is typed is kept where the form still asks it, and marked.
   const before = seen(store, "signup");
-  home.says("canvas.changes", batch(7, [form("face-10", [{ key: "name", label: "Full name", asks: "words" }, { key: "size", label: "Size", asks: "one", choices: ["Large", "Huge"] }], { made: 6, changed: 7 })]));
+  home.says("canvas.changes", batch(7, [form(fixtureDigest(10), [{ key: "name", label: "Full name", asks: "words" }, { key: "size", label: "Size", asks: "one", choices: ["Large", "Huge"] }], { made: 6, changed: 7 })]));
   store.fill("signup", before, "name", { words: "Ana" });
   store.fill("signup", before, "news", { yes: true });
   // What was picked was the second of the choices on the screen. The form lists it first.
   store.fill("signup", before, "size", { picked: [1] }, ["Small", "Large"]);
   const draft = store.draft("signup");
-  assert.deepEqual([draft?.earlier, Object.fromEntries(draft?.values ?? []), draft?.unsent, draft?.face], [true, { name: { words: "Ana" }, size: { picked: [0] } }, [{ label: "news", says: "Yes" }], "face-10"]);
+  assert.deepEqual([draft?.earlier, Object.fromEntries(draft?.values ?? []), draft?.unsent, draft?.face], [true, { name: { words: "Ana" }, size: { picked: [0] } }, [{ label: "news", says: "Yes" }], fixtureDigest(10)]);
 });
 
 test("a read that was on its way when a node was removed cannot bring it back, however late its answer is merged", async () => {
@@ -320,7 +354,7 @@ test("a reading that is over stays over, whatever of it comes late, until it is 
 test("a reading that starts over keeps no draft, and an edit of the one before neither lands in it nor holds up its own", async () => {
   const old = later<unknown>();
   let applies = 0;
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1"), note("a", "a", 4)]), "canvas.apply": () => (++applies === 1 ? old.promise : { applied: { revision: 9, replaced: [], more: 0 } }) });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1)), note("a", "a", 4)]), "canvas.apply": () => (++applies === 1 ? old.promise : { applied: { revision: 9, replaced: [], more: 0 } }) });
   await settle();
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   store.write([{ set: { node: "a", name: "before" } }]);
@@ -339,7 +373,7 @@ test("a reading that starts over keeps no draft, and an edit of the one before n
 
 test("an answer to an earlier sending leaves what was typed since, and never the draft of another node of the name", async () => {
   const sent = later<unknown>();
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", FIELDS, { made: 2, changed: 4 })]), "canvas.act": () => sent.promise });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1), FIELDS, { made: 2, changed: 4 })]), "canvas.act": () => sent.promise });
   await settle();
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   const sending = store.send("signup", seen(store, "signup"));
@@ -354,7 +388,7 @@ test("an answer to an earlier sending leaves what was typed since, and never the
   home.answers["canvas.act"] = () => again.promise;
   const second = store.send("signup", seen(store, "signup"));
   await settle();
-  home.says("canvas.changes", batch(7, [form("face-7", FIELDS, { made: 7, changed: 7 })], [{ node: "signup", at: 6 }]));
+  home.says("canvas.changes", batch(7, [form(fixtureDigest(7), FIELDS, { made: 7, changed: 7 })], [{ node: "signup", at: 6 }]));
   store.fill("signup", seen(store, "signup"), "name", { words: "for the new form" });
   again.resolve({ acted: { revision: 8, told: true } });
   await second;
@@ -363,15 +397,15 @@ test("an answer to an earlier sending leaves what was typed since, and never the
 
 test("a question that takes one answer where it took several keeps none of them, and nothing a form no longer shows is sent", async () => {
   const days: FormField[] = [{ key: "days", label: "Days", asks: "many", choices: ["Monday", "Tuesday", "Wednesday"] }, { key: "name", label: "Name", asks: "words" }];
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", days)]), "canvas.act": { acted: { revision: 9, told: true } } });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1), days)]), "canvas.act": { acted: { revision: 9, told: true } } });
   await settle();
   store.fill("signup", seen(store, "signup"), "days", { picked: [0, 1, 2] });
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   // Still several, but the first choice is gone: the others stay, each at the place it has among those that are left.
-  home.says("canvas.changes", batch(5, [form("face-2", [{ ...(days[0] as FormField), choices: ["Tuesday", "Wednesday"] }, days[1] as FormField], { changed: 5 })]));
+  home.says("canvas.changes", batch(5, [form(fixtureDigest(2), [{ ...(days[0] as FormField), choices: ["Tuesday", "Wednesday"] }, days[1] as FormField], { changed: 5 })]));
   assert.deepEqual([store.draft("signup")?.values.get("days"), store.draft("signup")?.unsent], [{ picked: [0, 1] }, [{ label: "Days", says: "Monday" }]]);
   // Now it takes one alone: neither of the two is the one, so neither stays.
-  home.says("canvas.changes", batch(6, [form("face-3", [{ ...(days[0] as FormField), asks: "one" }, days[1] as FormField], { changed: 6 })]));
+  home.says("canvas.changes", batch(6, [form(fixtureDigest(3), [{ ...(days[0] as FormField), asks: "one" }, days[1] as FormField], { changed: 6 })]));
   assert.deepEqual([Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.unsent.at(-1)], [{ name: { words: "Ana" } }, { label: "Days", says: "Tuesday, Wednesday" }]);
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[0]?.did, { sent: [{ key: "name", value: { words: "Ana" } }] });
@@ -434,8 +468,8 @@ test("an answer to something said in a reading that is over says nothing of the 
   const sent = later<unknown>();
   const pressed = later<unknown>();
   let acts = 0;
-  const go = view("go", { button: { label: "Go" } }, { face: "f-1" });
-  const { home, store, notices } = opened({ "canvas.read": page(4, [form("face-1"), go]), "canvas.act": () => (++acts === 1 ? sent.promise : pressed.promise) });
+  const go = view("go", { button: { label: "Go" } }, { face: fixtureDigest(16) });
+  const { home, store, notices } = opened({ "canvas.read": page(4, [form(fixtureDigest(1)), go]), "canvas.act": () => (++acts === 1 ? sent.promise : pressed.promise) });
   await settle();
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   const sending = store.send("signup", seen(store, "signup"));
@@ -453,12 +487,12 @@ test("an answer to something said in a reading that is over says nothing of the 
 
 test("what a question no longer takes in its form is never sent: a day is a day, and a figure a figure", async () => {
   const fields: FormField[] = [{ key: "who", label: "Who", asks: "words" }, { key: "much", label: "How much", asks: "words" }];
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", fields)]), "canvas.act": { acted: { revision: 9, told: true } } });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1), fields)]), "canvas.act": { acted: { revision: 9, told: true } } });
   await settle();
   store.fill("signup", seen(store, "signup"), "who", { words: "Ana" });
   store.fill("signup", seen(store, "signup"), "much", { words: "12.50" });
   // The first question now asks for a day, which no date field could show "Ana" as. The second asks for a figure, which "12.50" is.
-  home.says("canvas.changes", batch(5, [form("face-2", [{ key: "who", label: "When", asks: "date" }, { key: "much", label: "How much", asks: "figure" }], { changed: 5 })]));
+  home.says("canvas.changes", batch(5, [form(fixtureDigest(2), [{ key: "who", label: "When", asks: "date" }, { key: "much", label: "How much", asks: "figure" }], { changed: 5 })]));
   assert.deepEqual([Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.unsent], [{ much: { words: "12.50" } }, [{ label: "Who", says: "Ana" }]]);
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[0]?.did, { sent: [{ key: "much", value: { words: "12.50" } }] });
@@ -477,12 +511,12 @@ test("what a question no longer takes in its form is never sent: a day is a day,
 });
 
 test("a day there is none of is no day, and a draft that holds one does not stop the document from being merged", async () => {
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", [{ key: "when", label: "When", asks: "words" }]), note("a", "a", 4)]) });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1), [{ key: "when", label: "When", asks: "words" }]), note("a", "a", 4)]) });
   await settle();
   store.fill("signup", seen(store, "signup"), "when", { words: "2026-13-01" });
-  home.says("canvas.changes", batch(5, [form("face-2", [{ key: "when", label: "When", asks: "date" }], { changed: 5 }), note("a", "after", 5)]));
+  home.says("canvas.changes", batch(5, [form(fixtureDigest(2), [{ key: "when", label: "When", asks: "date" }], { changed: 5 }), note("a", "after", 5)]));
   // The whole batch is taken: the form, the node after it, and the revision.
-  assert.deepEqual([store.revision, store.view("signup")?.face, textOf(store, "a"), Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.unsent], [5, "face-2", "after", {}, [{ label: "When", says: "2026-13-01" }]]);
+  assert.deepEqual([store.revision, store.view("signup")?.face, textOf(store, "a"), Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.unsent], [5, fixtureDigest(2), "after", {}, [{ label: "When", says: "2026-13-01" }]]);
 });
 
 test("a reading that ends in the moment a page of it is merged asks for no further page", async () => {
@@ -494,7 +528,7 @@ test("a reading that ends in the moment a page of it is merged asks for no furth
 });
 
 test("a sending whose reading ends before it is done with its answer is not said to be sent, and keeps what was typed", async () => {
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1")]), "canvas.act": { acted: { revision: 5, told: true } } });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1))]), "canvas.act": { acted: { revision: 5, told: true } } });
   await settle();
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   // The seat is lost after the home's answer was read, and before the sending has done anything with it.
@@ -531,15 +565,87 @@ test("a change is taken only with assets that are assets: one that is empty, or 
   for (const asset of [good, { ...good, media: "glb", model: facts }, ...wrong]) {
     const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4)]) });
     await settle();
-    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [note("a", "changed", 5)], gone: [], assets: [asset] } });
+    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [{ ...note("a", "changed", 5), is: { image: { asset: "plate" } } }], gone: [], assets: [asset] } });
     const taken = !wrong.includes(asset);
     assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
   }
 });
 
+test("a canvas at its most files that names another in place of one counts what it names now, as a fresh reading does", async () => {
+  const file = (nth: number): Asset => ({ asset: `pic_${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}`, media: "png", size: 33, texture_bytes: 64, width: 4, height: 4 });
+  const shows = (nth: number, asset: string, more: Partial<NodeView> = {}) => view(`n${nth}`, nth === 0 ? { solid: { form: "cuboid", material: { texture: asset } } } : { image: { asset } }, more);
+  const first = Array.from({ length: DESK.assets }, (_, nth) => shows(nth, file(nth).asset));
+  const { home, store } = opened({ "canvas.read": page(4, first, { assets: first.map((_, nth) => file(nth)) }) });
+  await settle();
+  // A material's picture is a file of the canvas as an image is.
+  assert.deepEqual([store.assets().length, store.assets()[0]?.asset, preflightCanvas(store.assets(), [], DESK).assets.size], [64, "pic_00", 0]);
+  // Two nodes come to name files the canvas did not have, in place of two it had.
+  home.says("canvas.changes", batch(5, [shows(0, "pic_64", { changed: 5 }), shows(63, "pic_65", { changed: 5 })], [], [file(64), file(65)]));
+  const after = store.assets().map(({ asset }) => asset);
+  assert.deepEqual([after.length, after.includes("pic_00"), after.includes("pic_63"), after.slice(-2), preflightCanvas(store.assets(), [], DESK).assets.size], [64, false, false, ["pic_64", "pic_65"], 0]);
+  // A reading begun anew holds the same.
+  const fresh = opened({ "canvas.read": page(5, [shows(0, "pic_64"), ...first.slice(1, 63), shows(63, "pic_65")], { assets: [...first.slice(1, 63).map((_, nth) => file(nth + 1)), file(64), file(65)] }) });
+  await settle();
+  assert.deepEqual(fresh.store.assets(), store.assets());
+});
+
+const photo = (asset: string, digit: string, size: number): Asset => ({ asset, blob: `sha256:${digit.repeat(64)}`, media: "png", size, texture_bytes: size * 2, width: 4, height: 4 });
+const image = (node: string, asset: string, changed: number) => view(node, { image: { asset } }, { changed });
+
+test("a page that comes late brings no facts of a file its node names no more: a name used again stands for its new file, as a fresh reading has it", async () => {
+  const late = later<unknown>();
+  const { home, store } = opened({ "canvas.read": ({ after }: { after?: string }) => (after === undefined ? page(4, [note("a", "a")], { next: "a" }) : late.promise) });
+  await settle();
+  home.says("canvas.changes", batch(5, [image("pic", "y", 5)], [], [photo("y", "2", 20)]));
+  home.says("canvas.changes", batch(6, [image("pic", "x", 6)], [], [photo("x", "3", 30)]));
+  late.resolve(page(4, [image("pic", "x", 4)], { assets: [photo("x", "1", 10)] }));
+  await settle();
+  const fresh = opened({ "canvas.read": page(6, [note("a", "a"), image("pic", "x", 6)], { assets: [photo("x", "3", 30)] }) });
+  await settle();
+  assert.deepEqual([store.standing, store.asset("x"), store.assets()], ["live", photo("x", "3", 30), fresh.store.assets()]);
+});
+
+test("of two nodes that name one file, the one that changed last says what the name stands for, whichever is told first", async () => {
+  const late = later<unknown>();
+  const { home, store } = opened({ "canvas.read": ({ after }: { after?: string }) => (after === undefined ? page(4, [image("a", "y", 1)], { assets: [photo("y", "2", 20)], next: "a" }) : late.promise) });
+  await settle();
+  // An item tells a node as it is now: this one has the new file already, and the other node's leaving the old one is told next.
+  home.says("canvas.changes", batch(5, [image("a", "x", 7)], [], [photo("x", "3", 30)]));
+  late.resolve(page(4, [image("b", "x", 4)], { assets: [photo("x", "1", 10)] }));
+  await settle();
+  assert.deepEqual(store.assets(), [photo("x", "3", 30)]);
+  home.says("canvas.changes", batch(6, [], [{ node: "b", at: 6 }]));
+  assert.deepEqual(store.assets(), [photo("x", "3", 30)]);
+});
+
+test("a file is known for as long as a node names it, as its own or as a material's picture, and no longer", async () => {
+  const box = (texture: string | undefined, changed: number) => view("box", { solid: { form: "cuboid", material: texture === undefined ? {} : { texture } } }, { changed });
+  const { home, store } = opened({ "canvas.read": page(4, [image("pic", "f0", 1), box("f0", 1)], { assets: [photo("f0", "1", 10)] }) });
+  await settle();
+  const known = (names: string[]) => names.filter((name) => store.asset(name) !== undefined);
+  // One of the two that name it comes to name another, over and over: the first file stays for the other.
+  const names = Array.from({ length: 200 }, (_, nth) => `f${nth}`);
+  for (const [nth, name] of names.entries()) if (nth > 0) home.says("canvas.changes", batch(4 + nth, [image("pic", name, 4 + nth)], [], [photo(name, "2", 20)]));
+  assert.deepEqual([known(names), store.assets().map(({ asset }) => asset)], [["f0", "f199"], ["f0", "f199"]]);
+  home.says("canvas.changes", batch(300, [box(undefined, 300)]));
+  assert.deepEqual([known(names), store.assets().length], [["f199"], 1]);
+  home.says("canvas.changes", batch(301, [], [{ node: "pic", at: 301 }]));
+  assert.deepEqual([known(names), store.assets()], [[], []]);
+});
+
+test("two choices that say the same stay apart by their place when another question of the form changes", async () => {
+  const fields = (label: string): FormField[] => [{ key: "seat", label: "Seat", asks: "many", choices: ["Window", "Window", "Aisle"] }, { key: "note", label, asks: "words" }];
+  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", fields("Note"))]) });
+  await settle();
+  store.fill("signup", seen(store, "signup"), "seat", { picked: [1, 2] });
+  // Another question is worded anew: the second window is still the second window, and nothing that was picked is lost.
+  home.says("canvas.changes", batch(5, [form("face-2", fields("Anything else"), { changed: 5 })]));
+  assert.deepEqual([store.draft("signup")?.values.get("seat"), store.draft("signup")?.unsent], [{ picked: [1, 2] }, []]);
+});
+
 test("a question keyed by a name every object has is a question like any other: blank it is still needed, and what was cleared is not sent", async () => {
   const fields: FormField[] = [{ key: "constructor", label: "Builder", asks: "words", needed: true }, { key: "__proto__", label: "Kind", asks: "words" }, { key: "words", label: "Notes", asks: "words" }];
-  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", fields)]), "canvas.act": { acted: { revision: 5, told: true } } });
+  const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1), fields)]), "canvas.act": { acted: { revision: 5, told: true } } });
   await settle();
   assert.equal(await store.send("signup", seen(store, "signup")), "refused");
   assert.deepEqual([store.draft("signup")?.trouble, home.asked("canvas.act")], ["Still needed: Builder.", []]);

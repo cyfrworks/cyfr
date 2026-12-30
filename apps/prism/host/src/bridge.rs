@@ -20,7 +20,7 @@ use prima::Activation;
 use prima::digest::Digest;
 use prima::json::{self, Value};
 use prima::op::{IdempotencyKey, Lane};
-use prima::{GateRejection, MessageId, ThreadRef};
+use prima::{EntryId, GateRejection, MessageId, ThreadRef};
 use serde::Serialize;
 use serde_json::json;
 
@@ -30,7 +30,7 @@ use crate::links::Page;
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{Call, REFUSED, Reading, SESSION, State};
-use crate::wire::{Fields, Raw, Text, Unfit, depth, text, written};
+use crate::wire::{Fields, Raw, Text, Unfit, text, written};
 
 /// The most bytes of one message as JSON, and how deep it goes.
 pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
@@ -67,7 +67,8 @@ pub const MAX_OPEN_BYTES: usize = 8 * 1024 * 1024;
 /// A page of the host's own that the application may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    Secret,
+    /// For a new credential, or for what the one it names holds instead.
+    Secret(Option<EntryId>),
     Pair,
     Share,
     Security,
@@ -516,7 +517,7 @@ fn envelope_of(message: &str) -> Result<(u64, Value), Fault> {
         return Err(Fault::TooLarge);
     }
     let value = match json::read(message.as_bytes()) {
-        Ok(value) if depth(&value) <= MAX_MESSAGE_DEPTH => value,
+        Ok(value) if value.depth() <= MAX_MESSAGE_DEPTH => value,
         Ok(_) | Err(json::Unreadable::TooDeep) => return Err(Fault::Unsendable),
         Err(_) => return Err(Fault::Malformed),
     };
@@ -673,7 +674,11 @@ impl HostAct {
     fn read(act: &str, arg: Option<&Value>) -> Result<Self, Unfit> {
         let unfit = Unfit("arg");
         let form = match act {
-            "secret_form" => Some(Form::Secret),
+            "secret_form" => {
+                let entry = arg.map(|it| it.as_text().and_then(|it| EntryId::parse(it).ok()));
+                let entry = entry.map(|it| it.ok_or(unfit)).transpose()?;
+                return Ok(Self::Form(Form::Secret(entry)));
+            }
             "pair_form" => Some(Form::Pair),
             "share_form" => Some(Form::Share),
             "security" => Some(Form::Security),

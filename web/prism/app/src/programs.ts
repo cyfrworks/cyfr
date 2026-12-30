@@ -5,9 +5,10 @@
 
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el } from "./dom.ts";
-import type { Program, ProgramCreateArgs } from "./gen/program.ts";
-import { type Ground, type Listing, type Page, metadata, part, row, several } from "./parts.ts";
+import type { Made, Program, ProgramCreateArgs } from "./gen/program.ts";
+import { type Ground, type Listing, type Page, metadata, part, row } from "./parts.ts";
 import { reading } from "./reading.ts";
+import { byWords } from "../../shared/src/lists.ts";
 
 /** Where each provider is asked, unless its key is one of another address. */
 const PROVIDERS: Record<string, string> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com/v1", xai: "https://api.x.ai/v1" };
@@ -55,7 +56,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     command,
     ...(keys.trim() ? { keys: keysOf(keys) as NonNullable<ProgramCreateArgs["keys"]> } : {}),
     folder: kept > 0 ? { kept: { megabytes: kept } } : { scratch: {} },
-    hosts: several(hosts),
+    hosts: byWords.read(hosts),
     environment: (environment as string)
       .split("\n")
       .filter((line) => line.includes("="))
@@ -64,13 +65,15 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         return { name, is: /^ent_[0-9a-f-]{36}$/.test(value) ? { credential: { entry: value } } : { text: value } };
       }),
   });
+  /** How a program that was made or changed is spoken of later: with what its home warns of. */
+  const made = ({ warnings = [] }: Made) => ["It is done.", ...warnings].join(" ");
   const changing = el("div", {});
   const change = (program: Program) => {
-    const form = page.form("program.update", fields(program), (filled) => ({ ...given(filled), program: program.program, seen: program.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program.program}`);
+    const form = page.form("program.update", fields(program), (filled) => ({ ...given(filled), program: program.program, seen: program.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program.program}`, undefined, { of: () => program.program, ended: ({ updated }) => made(updated) });
     form.setAttribute("open", "");
     return form;
   };
-  const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
+  const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), undefined, undefined, { ended: ({ created }) => made(created) });
 
   async function open(program: string): Promise<void> {
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { columns, rows } } }));

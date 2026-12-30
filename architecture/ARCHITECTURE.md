@@ -197,7 +197,7 @@ Every upward dependency is inverted through an explicit trait port:
 | Live run/turn execution-fence verification, with a turn's `read_scopes` and the place it may act in (`place`) | `sanctum::ExecutionFences` | `cyfrd::OwnersFences` over `opus::ports::Fences` and `aqua::ports::Fences` | Stateless (uses caller's `AthanorRead` inside the transaction) |
 | Dispatching an admitted call or stream by name | `sanctum::Handlers` (and stream subscription) | `cyfrd` dispatch mailbox | Bounded channel |
 | Fetching account-directory log bytes | `sanctum::DirectoryTransport` | `cyfrd` | Pinned HTTP client |
-| Sending unattached outbound HTTP requests for external tool servers | `opus::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
+| Sending an outbound HTTP request that carries no credential, to a registry or an external tool server | `sanctum::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
 | What kind of own thread a canvas belongs to, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
 | Reading one person's file at one revision when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
 | Executing a build order on Locus | `compendium::BuildRunner` | `opus::ports::BuildClient` | Locus client |
@@ -336,11 +336,11 @@ These four kinds are the whole set. Every card is persisted as a database row, s
 
 ### 5.4 Shares
 
-A share is a single owner's explicit grant of one resource—a vault entry or a reagent—to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. A shared reagent executes as its owner inside the owner's athanor under the owner's approvals. Revoking the owner's standing ends all of their shares, and taking their seat in a thread away ends those with that thread. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
+A share is a single owner's explicit grant of one credential of their vault to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. Revoking the owner's standing ends all of their shares, and taking their seat in a thread away ends those with that thread. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
 
 ### 5.5 Speaking where others can read
 
-Every run and turn accumulates `read_scopes`: the scope it started in and every scope it has read since. A run, and a turn in a person's own thread, start with that person's athanor; a turn started in the context of a shared thread starts with that thread alone. Before writing into a shared thread, a pure function checks whether all currently seated members could have read every scope in `read_scopes`. If not, an `aloud` line prompts the acting person with the exact proposed text and source names. A turn's canvas batch follows the same rule through `canvas.apply`: its card shows everything the batch would put in front of others, and a batch too long to show whole is refused as `disclosure_too_long`, never summarized ([canvas.md](modules/canvas.md) §4.6). Persisted content carries its `source_scopes` forward—a note created from one thread still tags that source when loaded into a later turn.
+Every run and turn accumulates `read_scopes`: the scope it started in and every scope it has read since. A run, and a turn in a person's own thread, start with that person's athanor, and a run that a turn or another run asks for starts with all that one has read as well; a turn started in the context of a shared thread starts with that thread alone. Before writing into a shared thread, a pure function checks whether all currently seated members could have read every scope in `read_scopes`. If not, an `aloud` line prompts the acting person with the exact proposed text and source names. A turn's canvas batch follows the same rule through `canvas.apply`: its card shows everything the batch would put in front of others, and a batch too long to show whole is refused as `disclosure_too_long`, never summarized ([canvas.md](modules/canvas.md) §4.6). Persisted content carries its `source_scopes` forward—a note created from one thread still tags that source when loaded into a later turn.
 
 ### 5.6 Credentials
 
@@ -371,7 +371,7 @@ Accordingly, every athanor belongs to one person, every person has one Aqua, and
 | Goal | Mechanism |
 |---|---|
 | Shared workspace | Shared thread with its canvas |
-| Shared tool or dashboard | Controls, tables, charts, and scenes on the thread's canvas, or a member's shared reagent |
+| Shared tool or dashboard | Controls, tables, charts, and scenes on the thread's canvas |
 | Shared API credential | Attach-only vault share to the thread's members, with caps and no disclosure |
 | Recurring team automation | One member's schedule whose Aqua posts to the thread under that member's seat |
 | Membership, limits, and billing | Home-level door, invitations, administrators, caps, and content-free usage totals |
@@ -399,7 +399,7 @@ A stale process cannot admit work, dispense credentials, emit results, or overwr
 
 ### 6.2 One writer
 
-Each home uses one SQLite database file served by one dedicated writer thread with three priority lanes: **control** (lease renewal, revocation, shutdown) always first, then **normal**, then **audit**. Every write closure runs to completion under a bounded deadline so lease renewal waits at most one bounded write. There is no secondary database engine and no client-server SQL database.
+Each home uses one SQLite database file served by one dedicated writer thread. Lease renewal comes before everything that waits. Three priority lanes follow: **control** (revocation, shutdown), **normal**, and **audit**. Every write closure runs to completion under a bounded deadline, so lease renewal waits for what is running and for no queue. There is no secondary database engine and no client-server SQL database.
 
 ### 6.3 Publication
 
@@ -423,7 +423,8 @@ Each domain ships ordered SQL migrations. Arca executes pending migrations under
 
 ### 6.8 Backup and restore
 
-- **Full home snapshots.** Update, backup, and restore run through `cyfr` CLI commands. Snapshots include the entire home directory: SQLite database, blobs, Teller's keyring, and kept program folders from Locus's volume. Snapshots carry full home sensitivity.
+- **Full home snapshots.** Update, backup, and restore run through `cyfr` CLI commands. Snapshots include the entire home directory: SQLite database, blobs, Teller's keyring, and kept program folders from Locus's volume, and the stack's own configuration files with their permissions. Snapshots carry full home sensitivity, and their folder is private to the operator.
+- **What is put back is what was checked.** A restore works from a private copy of the snapshot, made and checked whole before anything stops. The stack's folder ends with exactly the snapshot's configuration; a refused restore leaves every file there as it was.
 - **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing approvals; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
 - **Membership stays at snapshot state.** Restores preserve the snapshot's people, shared threads, and seats. Anyone removed after the snapshot was taken can sign in again until re-removed by an administrator, since nothing outside the snapshot records removals ([sanctum.md](modules/sanctum.md) §4.13).
 - **Undeclared rollback detection.** Teller tracks the highest lease generation it has served, rejecting any database older than the previous opening. The home's rollback witness—Teller, or `cyfr-hostd` over `witness.sock` for a home it hosts—records every opening and every acknowledged authority-reducing commit, and a file behind either is refused; its coverage and acknowledgment boundary are tabulated in [arca.md](modules/arca.md) §4.8–§4.9.

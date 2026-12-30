@@ -64,13 +64,21 @@ func FloorKind(kind string) bool {
 func Allowance(c Class) uint64 {
 	switch c {
 	case Runner:
-		return FloorBytes
+		return 40 << 20
 	case Build:
 		return 800 << 20
 	default:
-		return 384 << 20
+		return sessionBytes
 	}
 }
+
+const sessionBytes uint64 = 384 << 20
+
+// RelayBytes is what the pool is charged for a place's relay (package relay)
+// beside what the place holds, from its admission until the relay has ended
+// (Entry.Relay): a process of its own among the services, which reads 4.4 to
+// 5.5 MB. The services' share is then for what runs whatever the pool does.
+const RelayBytes uint64 = 6 << 20
 
 // BuildCapBytes is a build's memory bound. A runner's and a session's is
 // half of W, never under its least: a runner's a base of its own, the most

@@ -31,7 +31,7 @@ fn home(script: Scripted) -> Home {
     home_with(script, parts, None)
 }
 
-fn controls() -> Value {
+pub(super) fn controls() -> Value {
     json!([
         { "add": { "node": "go", "is": { "button": { "label": "Go \"now\"" } } } },
         { "add": { "node": "trip", "is": { "form": { "title": "Trip", "send": "Send", "fields": [
@@ -45,7 +45,7 @@ fn controls() -> Value {
 }
 
 /// `me` draws `ops` on `thread` as it is now.
-async fn draws(home: &Home, thread: ThreadRef, base: u64, ops: Value) {
+pub(super) async fn draws(home: &Home, thread: ThreadRef, base: u64, ops: Value) {
     let args = json!({ "thread": thread, "base": base, "ops": ops });
     let call = admitted::<CanvasApply>(home, me(), &format!("draw-{base}"), &args).await;
     let drawn = home.canvas.apply(call).await.unwrap();
@@ -56,7 +56,12 @@ async fn draws(home: &Home, thread: ThreadRef, base: u64, ops: Value) {
 }
 
 /// `me` does `did` with `node` under `key`, as it stands before them.
-async fn acts(home: &Home, key: &str, (thread, node): (ThreadRef, &str), did: Value) -> bool {
+pub(super) async fn acts(
+    home: &Home,
+    key: &str,
+    (thread, node): (ThreadRef, &str),
+    did: Value,
+) -> bool {
     let all = json!({ "thread": thread });
     let read = home
         .canvas

@@ -72,8 +72,8 @@ export interface Told {
   home?: Bridged["home"];
 }
 
-/** What a stream may still be sent before the application grants more. */
-export const CREDIT = 64;
+/** What a stream may still be sent before the application grants more: no more than its home holds of the largest there are (`emissary.md` §4.11). */
+export const CREDIT = 32;
 
 type Unnumbered<Message> = Message extends { id: number } ? Omit<Message, "id"> : never;
 type Request = Unnumbered<Extract<ToHost, { t: "op" | "asset" | "host" }>>;
@@ -158,6 +158,11 @@ export class Kernel {
     return this.#ask({ t: "host", act }) as Promise<Filled>;
   }
 
+  /** Asks the kernel for its form for what the credential `entry` holds instead. */
+  replace(entry: string): Promise<Filled> {
+    return this.#ask({ t: "host", act: "secret_form", arg: entry }) as Promise<Filled>;
+  }
+
   /** Asks to open a web page in a tab of its own, which its person allows in the kernel's bar. Resolves to whether they did. */
   async openLink(url: string): Promise<boolean> {
     return "opened" in ((await this.#ask({ t: "host", act: "open_link", arg: url })) as object);
@@ -168,9 +173,9 @@ export class Kernel {
     return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
   }
 
-  /** Asks the host to pick local files. A cancelled picker gives no files. */
-  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
-    const answer = (await this.#ask({ t: "host", act: "pick", arg })) as { picked?: PickedFile[] };
+  /** Asks the host to pick local files, until `called` calls it off. A cancelled picker gives no files. */
+  async pick(arg: { accept: string[]; many: boolean }, called?: AbortSignal): Promise<PickedFile[]> {
+    const answer = (await this.#ask({ t: "host", act: "pick", arg }, called)) as { picked?: PickedFile[] };
     return answer.picked ?? [];
   }
 

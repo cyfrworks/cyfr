@@ -13,14 +13,13 @@ import (
 	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
-	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 )
 
-func post(o *Opening, room Room) Posted {
+func post(o *Opening) Posted {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return o.Post(ctx, "renew", "the-header", []byte("the-body"), room)
+	return o.Post(ctx, "renew", "the-header", []byte("the-body"))
 }
 
 func reachedBy(t *testing.T, answer func(*stream.Asked)) *Opening {
@@ -31,30 +30,25 @@ func reachedBy(t *testing.T, answer func(*stream.Asked)) *Opening {
 }
 
 // A call is asked as its callback with its header and its body unchanged,
-// and answered with the home's status and bytes; the room is asked once, for
-// the length the answer declares.
+// and answered with the home's status and bytes.
 func TestACallIsAskedOnceAndAnsweredWithTheHomesBytes(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	o := reachedBy(t, func(a *stream.Asked) {
-		body, _, _ := a.Question(context.Background(), 100)
+		body, _ := a.Question(context.Background(), func() {})
 		mu.Lock()
 		seen = append(seen, a.Op+" "+a.Header+" "+string(body))
 		mu.Unlock()
 		_ = a.Answer(context.Background(), 200, []byte("sealed answer"))
 	})
-	var asked []int64
 	for range 3 {
-		got := post(o, func(n int64) bool { asked = append(asked, n); return true })
+		got := post(o)
 		if got.Status != 200 || string(got.Body) != "sealed answer" || got.Unsent {
 			t.Fatalf("a call answered %+v", got)
 		}
 	}
 	equal(t, "what the home was asked", seen, []string{"renew the-header the-body", "renew the-header the-body", "renew the-header the-body"})
-	if len(asked) != 3 || asked[0] != int64(len("sealed answer")) {
-		t.Fatalf("the room was asked %v", asked)
-	}
-	if got := o.Post(context.Background(), "no_such_callback", "h", nil, nil); !got.Unsent || len(seen) != 3 {
+	if got := o.Post(context.Background(), "no_such_callback", "h", nil); !got.Unsent || len(seen) != 3 {
 		t.Fatalf("a callback there is not was asked: %+v", got)
 	}
 }
@@ -65,11 +59,11 @@ func TestACallWaitsForAStreamAndIsUnsentWithoutOne(t *testing.T) {
 	o := unreached(t, runtimetest.Start(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if got := o.Post(ctx, "renew", "h", nil, nil); !got.Unsent || got.Status != 0 {
+	if got := o.Post(ctx, "renew", "h", nil); !got.Unsent || got.Status != 0 {
 		t.Fatalf("a call without a stream answered %+v", got)
 	}
 	came := make(chan Posted, 1)
-	go func() { came <- post(o, nil) }()
+	go func() { came <- post(o) }()
 	ok := answers(func(a *stream.Asked) { _ = a.Answer(context.Background(), 200, nil) })
 	time.Sleep(20 * time.Millisecond) // sleep-ok: the call is made to wait first
 	reach(t, o, ok)
@@ -81,14 +75,14 @@ func TestACallWaitsForAStreamAndIsUnsentWithoutOne(t *testing.T) {
 	s := o.live
 	o.mu.Unlock()
 	s.Close()
-	go func() { came <- post(o, nil) }()
+	go func() { came <- post(o) }()
 	time.Sleep(20 * time.Millisecond) // sleep-ok: the call is made to wait first
 	reach(t, o, ok)
 	if got := <-came; got.Status != 200 {
 		t.Fatalf("a call after its stream was over answered %+v", got)
 	}
 	ended := unreached(t, runtimetest.Start(t))
-	go func() { came <- post(ended, nil) }()
+	go func() { came <- post(ended) }()
 	ended.close()
 	if got := <-came; !got.Unsent {
 		t.Fatalf("a call whose opening ended answered %+v", got)
@@ -107,34 +101,39 @@ func TestACallSentAndUnansweredIsLostNotUnsent(t *testing.T) {
 		o := unreached(t, runtimetest.Start(t))
 		reach(t, o, answers(answer(o)))
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		if got := o.Post(ctx, "tool_call", "h", []byte("b"), nil); got.Unsent || got.Status != 0 {
+		if got := o.Post(ctx, "tool_call", "h", []byte("b")); got.Unsent || got.Status != 0 {
 			t.Errorf("%s: a call sent and unanswered answered %+v", why, got)
 		}
 		cancel()
 	}
 }
 
-// An answer past the bound, or one the count has no room for, is one that
-// did not arrive when it is a 200; a refusal keeps its status and none of
-// its body.
-func TestAnAnswerPastTheBoundOrWithoutRoomDidNotArriveButARefusalKeepsItsStatus(t *testing.T) {
-	big := bytes.Repeat([]byte("a"), hostapi.MaxAnswerBytes+1)
+// An answer longer than the service reads for itself is one that did not arrive when
+// it is a 200; a refusal past the bound keeps its status and none of its body.
+func TestAnAnswerPastTheBoundDidNotArriveButARefusalKeepsItsStatus(t *testing.T) {
+	big := bytes.Repeat([]byte("a"), smallAnswer+1)
 	for _, c := range []struct {
 		status int
 		body   []byte
-		room   bool
 		want   Posted
 	}{
-		{200, big, true, Posted{}},
-		{413, big, true, Posted{Status: 413}},
-		{200, []byte("fits"), false, Posted{}},
-		{503, []byte("refusal"), false, Posted{Status: 503}},
-		{200, big[1:], true, Posted{Status: 200, Body: big[1:]}},
+		{200, big, Posted{}},
+		{413, big, Posted{Status: 413}},
+		{200, big[1:], Posted{Status: 200, Body: big[1:]}},
+		{200, nil, Posted{Status: 200}},
 	} {
-		o := reachedBy(t, func(a *stream.Asked) { _ = a.Answer(context.Background(), c.status, c.body) })
-		got := post(o, func(int64) bool { return c.room })
-		if got.Status != c.want.Status || !bytes.Equal(got.Body, c.want.Body) || got.Unsent {
-			t.Errorf("a %d of %d bytes, room %v: %d, %d bytes", c.status, len(c.body), c.room, got.Status, len(got.Body))
+		for _, declared := range []bool{true, false} {
+			o := reachedBy(t, func(a *stream.Asked) {
+				if declared {
+					_ = a.Answer(context.Background(), c.status, c.body)
+				} else if a.Begin(c.status, nil) == nil && a.Write(context.Background(), c.body) == nil {
+					_ = a.End()
+				}
+			})
+			got := post(o)
+			if got.Status != c.want.Status || !bytes.Equal(got.Body, c.want.Body) || got.Unsent {
+				t.Errorf("a %d of %d bytes: %d, %d bytes", c.status, len(c.body), got.Status, len(got.Body))
+			}
 		}
 	}
 }
@@ -150,7 +149,7 @@ func TestARefusalWhoseBodyIsCutShortOrNotReadByItsDeadlineIsLost(t *testing.T) {
 					_ = a.Write(context.Background(), []byte(body))
 				}
 			})
-			if got := post(o, func(int64) bool { return true }); got.Status != 0 || got.Unsent || len(got.Body) != 0 {
+			if got := post(o); got.Status != 0 || got.Unsent || len(got.Body) != 0 {
 				t.Errorf("a %d cut short at %d bytes answered %+v", status, len(body), got)
 			}
 		}
@@ -162,28 +161,8 @@ func TestARefusalWhoseBodyIsCutShortOrNotReadByItsDeadlineIsLost(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if got := o.Post(ctx, "renew", "h", []byte("b"), nil); got.Status != 0 || got.Unsent {
+	if got := o.Post(ctx, "renew", "h", []byte("b")); got.Status != 0 || got.Unsent {
 		t.Errorf("a 413 still read at its deadline answered %+v", got)
-	}
-}
-
-// An answer with no body asks the count for nothing; one that declares no
-// length asks for the answer bound.
-func TestAnAnswerAsksTheCountForWhatItDeclaresOrTheBound(t *testing.T) {
-	asked := 0
-	empty := reachedBy(t, func(a *stream.Asked) { _ = a.Answer(context.Background(), 200, nil) })
-	if got := post(empty, func(int64) bool { asked++; return true }); got.Status != 200 || asked != 0 {
-		t.Fatalf("an empty answer: %+v, the room asked %d times", got, asked)
-	}
-	open := reachedBy(t, func(a *stream.Asked) {
-		_ = a.Begin(200, nil)
-		_ = a.Write(context.Background(), []byte("part"))
-		_ = a.Write(context.Background(), []byte("s"))
-		_ = a.End()
-	})
-	var room int64
-	if got := post(open, func(n int64) bool { room = n; return true }); string(got.Body) != "parts" || room != hostapi.MaxAnswerBytes {
-		t.Fatalf("an answer of no declared length asked %d: %+v", room, got)
 	}
 }
 

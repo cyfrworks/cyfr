@@ -193,13 +193,16 @@ fn said(response: Response) -> Vec<TurnEvent> {
     calls
 }
 
+/// Why a model did not answer that no key of its person's fits.
+pub const NO_KEY: &str = "model_key_missing";
+
 /// Why there is no answer, for the person. What the provider itself wrote
 /// may name anything, and is not repeated.
 fn declined_as(kind: DeclineKind) -> Refusal {
     let (class, reason, message) = match kind {
         DeclineKind::SecretDenied => (
             Class::SetupRequired,
-            "model_key_missing",
+            NO_KEY,
             "Connect a key for the model first.",
         ),
         DeclineKind::Authentication => (

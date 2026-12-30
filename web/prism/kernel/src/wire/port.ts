@@ -40,7 +40,8 @@ export type ToHost =
   | { t: "cancel"; id: number }
   /** What its person has not sent yet, for the host to hold. */
   | { t: "draft"; draft: string }
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "secret_form"; arg?: string }
+  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   /** An address, or plain text. */
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
@@ -98,6 +99,7 @@ const only = (held: Held, ...names: string[]) => Object.keys(held).every((name) 
 const is = (kind: RegExp) => (value: unknown): value is string => typeof value === "string" && kind.test(value);
 
 const isThread = is(new RegExp(`^(?:thr|sth)_${uuidv7}$`));
+const isEntry = is(new RegExp(`^ent_${uuidv7}$`));
 const isMessage = is(new RegExp(`^msg_${uuidv7}$`));
 const isBlob = is(/^sha256:[0-9a-f]{64}$/);
 /** A call's key as the home takes one: visible ASCII with no space, no longer than a key is. */
@@ -186,10 +188,11 @@ function isToHost(m: Held): boolean {
   }
 }
 
-/** Whether `arg` is what `act` takes: nothing, for one of the host's own pages. */
+/** Whether `arg` is what `act` takes: nothing, for one of the host's own pages, but for the credential a secret is typed for. */
 function isAct(act: unknown, arg: unknown): boolean {
   switch (act) {
     case "secret_form":
+      return arg === undefined || isEntry(arg);
     case "pair_form":
     case "share_form":
     case "security":

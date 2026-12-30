@@ -240,8 +240,10 @@ export class Bridge {
         return this.#pick(message.arg, called);
       case "security":
         return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
+      case "secret_form":
+        return { ok: await forms.secret(called, message.arg) };
       default:
-        return { ok: await forms[({ secret_form: "secret", pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
+        return { ok: await forms[({ pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
     }
   }
 
@@ -316,13 +318,13 @@ export class Bridge {
   }
 }
 
-/** The application's frame: sandboxed, with no permission and one port. */
-export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } {
+/** The application's frame: sandboxed, with no permission and one port. `came` says that it has loaded all it was going to, whether or not that is an application. */
+export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void, came = () => {}): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } {
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
   // An opaque origin has no name to post to. The port goes to the first page the frame loads.
-  frame.addEventListener("load", () => frame.contentWindow?.postMessage({ cyfr: "port" }, "*", [theirs]), { once: true });
+  frame.addEventListener("load", () => (frame.contentWindow?.postMessage({ cyfr: "port" }, "*", [theirs]), came()), { once: true });
   stage.prepend(frame);
   return {
     tell: (message, bytes = []) => port.postMessage(message, bytes),

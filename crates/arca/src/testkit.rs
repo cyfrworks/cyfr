@@ -28,7 +28,7 @@ use crate::replica::{Pace, Replica};
 use crate::reserve::Marks;
 use crate::store::{OpenError, Opening, Store, WallTime, Workers};
 use crate::tx::{Tx, WriteTx};
-use crate::witness::{Access, AthanorGrant, SeatCheck, SecurityCap, StandingRev};
+use crate::witness::{AthanorGrant, SeatCheck, SecurityCap, StandingRev};
 
 pub use crate::points::Point;
 pub use storage::{Asked, Fault, Storage};
@@ -276,6 +276,20 @@ pub fn is_shipped(store: &Store, wait: Duration) -> bool {
     replica.ships(wait)
 }
 
+/// How many transactions `store` committed, of a home that is kept in object
+/// storage as well.
+pub fn committed(store: &Store) -> u64 {
+    let replica = store.0.replica.as_ref().expect("the home is kept there");
+    replica.standing.made()
+}
+
+/// Whether the first `committed` of them are acknowledged there. It only
+/// looks: nothing is sent for it.
+pub fn is_there(store: &Store, committed: u64) -> bool {
+    let replica = store.0.replica.as_ref().expect("the home is kept there");
+    replica.standing.has(committed)
+}
+
 /// Answers once every file of the home is closed, which it is some time after
 /// nobody has `store` or any other handle to it.
 pub fn closed(store: &Store) -> impl Future<Output = ()> + use<> {
@@ -387,13 +401,7 @@ const REV: StandingRev = StandingRev(Revision(1));
 
 /// A grant of `athanor` in `tx`.
 pub fn athanor<'x>(tx: &impl Tx<'x>, athanor: AthanorId) -> AthanorGrant<'x> {
-    AthanorGrant::mint(
-        &SecurityCap::of(tx.opening()),
-        tx,
-        athanor,
-        Access::Own,
-        REV,
-    )
+    AthanorGrant::mint(&SecurityCap::of(tx.opening()), tx, athanor, REV)
 }
 
 /// `person`'s seat in `thread`, in `tx`.

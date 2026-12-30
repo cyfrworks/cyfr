@@ -33,6 +33,12 @@ use crate::{Opus, rows};
 /// The most bytes of a function's canonical name.
 const MAX_FUNCTION_BYTES: usize = 512;
 
+const NO_SHARE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("runs_full"),
+    "CYFR has as many runs just now as it can hear.",
+);
+
 const GIVEN_BACK: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("child_given_back"),
@@ -132,7 +138,7 @@ impl Opus {
         }
         let run = rows::run(&live.rows, known.run)?.ok_or(rows::CORRUPT)?;
         let entries = of.compendium.entries();
-        let runnable = entries.runnable(&live.rows, &run.entry)?;
+        let runnable = run.runnable(&entries, &live.rows)?;
         let deadline = rows::live(&live.home, known.run)?.and_then(|it| it.deadline);
         let deadline = deadline.ok_or(rows::CORRUPT)?;
         self.handed_over(of, live, &run, &runnable, child, deadline)
@@ -195,12 +201,16 @@ impl Opus {
         // called with.
         let mut read_scopes = run.read_scopes.clone();
         read_scopes.insert(live.rows.scope());
+        read_scopes.absorb(&runnable.sources);
         rows::admit(
             &live.rows,
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                artifact: runnable.artifact.digest,
+                most_output: runnable.limits.max_response_size,
+                changes: runnable.changes.as_deref(),
                 function,
                 input: &child.args,
                 origin: run.origin,
@@ -230,10 +240,11 @@ impl Opus {
         self.handed_over(of, live, &run, &runnable, child, deadline)
     }
 
-    /// The child `run`, as its runner is handed it: its assignment, its keys
-    /// sealed for the attempt that asked, and what its function is called
-    /// with. All of it is made before the child is so: where any of it cannot
-    /// be, none was admitted.
+    /// The child `run`, as its runner is handed it: what admits it, its
+    /// assignment and its keys sealed for the attempt that asked; and beside
+    /// that its attempt again, and what its function is called with. All of it
+    /// is made before the child is so: where any of it cannot be, none was
+    /// admitted.
     fn handed_over(
         &self,
         of: &Of,
@@ -243,7 +254,7 @@ impl Opus {
         child: &Child,
         deadline: u64,
     ) -> Step<Answer> {
-        let input = call_document(&child.function, &child.args);
+        let input = call_document(runnable, &child.function, &child.args);
         let endpoint = of.locus.endpoint()?;
         let assigned = self.assign(&Given {
             endpoint,
@@ -258,16 +269,25 @@ impl Opus {
             chain: &chain(&live.rows, run)?,
             deadline,
         })?;
+        // It is claimed as it is admitted, as `Attach` is of any other.
+        if !self.nonces.sets_aside((run.id, Generation::FIRST)) {
+            return Err(Halt::Failed(NO_SHARE));
+        }
         let unsealed = |_| Halt::Failed(UNASSIGNABLE);
         let root = &endpoint.root;
         let own = root.attempt_keys(&of.call.attempt).map_err(unsealed)?;
         let iv = random()?;
         let sealed = seal_attempt_keys(&own.seal, &assigned.attempt, &assigned.keys, &iv);
-        Ok(Answer::Ok(object([
-            ("assignment", assigned.token.as_str().into()),
-            ("attempt_keys", sealed.map_err(unsealed)?.as_str().into()),
-            ("input", input.as_str().into()),
-        ])))
+        Ok(Answer::Admitted {
+            admits: object([
+                ("assignment", assigned.token.as_str().into()),
+                ("attempt_keys", sealed.map_err(unsealed)?.as_str().into()),
+            ]),
+            answer: object([
+                ("attempt", assigned.attempt.attempt.as_str().into()),
+                ("input", input.as_str().into()),
+            ]),
+        })
     }
 
     /// Takes back a child its runner was handed and did not start. One that

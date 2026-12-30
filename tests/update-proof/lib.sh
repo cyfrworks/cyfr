@@ -345,7 +345,7 @@ snapshot_parts() {
 # The parts of a snapshot of a home whose link is off and whose .env names a
 # file of certificates, as snapshot.json names them: one whose link runs has its
 # relay region beside them.
-SNAPSHOT_PARTS='home teller certificate-roots homes scaffold .env compose'
+SNAPSHOT_PARTS='home teller certificate-roots homes scaffold .env compose Caddyfile'
 
 # The snapshot folder `$1` is whole: complete, taken by the update of a home
 # of release `$2`, with each part, and each file without which the home would

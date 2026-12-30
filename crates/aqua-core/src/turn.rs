@@ -444,6 +444,8 @@ pub enum TurnEvent {
     },
     ScheduleFired(ScheduleNote),
     Stop(StopReason),
+    /// It cannot be carried on, for this, and nobody stopped it.
+    Failed(Refusal),
     Timeout(TimerId),
     /// The home opened again: every step that was committed, in order.
     Recovered(Vec<StepRecord>),
@@ -633,6 +635,7 @@ impl TurnState {
         let (idle, asked) = (self.phase == Phase::Idle, self.phase == Phase::AwaitBrain);
         match event {
             TurnEvent::Stop(_) => self.end(EndReason::Stopped),
+            TurnEvent::Failed(why) => self.end(EndReason::Failed(why)),
             TurnEvent::Timeout(TimerId::Turn) => self.end(EndReason::Timeout),
             TurnEvent::Timeout(TimerId::Brain) if asked => self.end(EndReason::Timeout),
             TurnEvent::UserMessage(message) if idle => {

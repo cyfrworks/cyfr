@@ -17,13 +17,13 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
@@ -92,6 +92,11 @@ type Answer struct {
 	after  time.Duration
 	// midway, when set, holds a sealed answer after half its body.
 	midway <-chan struct{}
+	// parts, when set, has a sealed answer written in so many, every apart.
+	parts int
+	every time.Duration
+	// admits is what admits a child, sealed apart before the answer beside it.
+	admits any
 }
 
 type answerKind int
@@ -150,6 +155,13 @@ func After(d time.Duration, a Answer) Answer { a.after = d; return a }
 // Midway answers a, sealed, its length declared, writing half its body and
 // the rest once until closes: an answer whose reading has begun.
 func Midway(until <-chan struct{}, a Answer) Answer { a.midway = until; return a }
+
+// Paced answers a, sealed, its length declared, in so many parts, every apart: an
+// answer that comes steadily.
+func Paced(parts int, every time.Duration, a Answer) Answer {
+	a.parts, a.every = parts, every
+	return a
+}
 
 // Call is a call a script answers: its header's fields.
 type Call struct {
@@ -342,11 +354,12 @@ func (h *Host) serve(a *stream.Asked) {
 		h.refuse(a, "not_found", http.StatusNotFound)
 		return
 	}
-	body, fits, err := a.Question(ctx, hostapi.MaxBodyBytes)
-	switch {
-	case !fits:
+	if a.Bytes > hostapi.MaxBodyBytes {
 		h.refuse(a, "too_large", http.StatusRequestEntityTooLarge)
 		return
+	}
+	body, err := a.Question(ctx, func() {})
+	switch {
 	case err != nil:
 		return
 	case isReport(op):
@@ -379,9 +392,7 @@ func (h *Host) serve(a *stream.Asked) {
 		h.refuse(a, "unsealable", http.StatusBadRequest)
 		return
 	}
-	// CYFR reads a body of any depth; the stand-in reads what a service
-	// passes.
-	decoded, err := wirejson.ReadTo(plain, runnerwire.MaxCallDepth)
+	decoded, err := wirejson.ReadWithin(plain, hostapi.MaxBodyValues)
 	var args map[string]any
 	if err == nil {
 		var named string
@@ -404,8 +415,8 @@ func (h *Host) serve(a *stream.Asked) {
 	} else {
 		answer = h.Default(op, args)
 	}
-	h.write(a, func(plain []byte) ([]byte, error) {
-		sealed, err := workerauth.SealCall(keys.Seal, workerauth.Answer, v.Fields, plain)
+	h.write(a, func(half workerauth.Direction, plain []byte) ([]byte, error) {
+		sealed, err := workerauth.SealCall(keys.Seal, half, v.Fields, plain)
 		return []byte(sealed), err
 	}, answer)
 }
@@ -433,7 +444,7 @@ func (h *Host) serveReport(a *stream.Asked, body []byte) {
 	if script != nil {
 		answer = script(args, Call{})
 	}
-	h.write(a, func(plain []byte) ([]byte, error) { return plain, nil }, answer)
+	h.write(a, func(_ workerauth.Direction, plain []byte) ([]byte, error) { return plain, nil }, answer)
 }
 
 func (h *Host) refuse(a *stream.Asked, why string, status int) {
@@ -441,8 +452,11 @@ func (h *Host) refuse(a *stream.Asked, why string, status int) {
 	_ = a.Answer(context.Background(), status, []byte(`{"v":5,"error":"`+why+`"}`))
 }
 
+// sealer seals one half of an answer.
+type sealer func(half workerauth.Direction, plain []byte) ([]byte, error)
+
 // write writes answer, sealed by seal.
-func (h *Host) write(a *stream.Asked, seal func([]byte) ([]byte, error), answer Answer) {
+func (h *Host) write(a *stream.Asked, seal sealer, answer Answer) {
 	ctx := context.Background()
 	if answer.after > 0 {
 		select {
@@ -482,9 +496,27 @@ func (h *Host) write(a *stream.Asked, seal func([]byte) ([]byte, error), answer 
 	default:
 		plain, _ = wirejson.Write(workerwire.Ok(answer.value))
 	}
-	sealed, err := seal(plain)
+	sealed, err := seal(workerauth.Answer, plain)
+	if err == nil && answer.admits != nil {
+		plain, _ = wirejson.Write(workerwire.Ok(answer.admits))
+		var admits []byte
+		admits, err = seal(workerauth.Admits, plain)
+		sealed = slices.Concat(admits, []byte{workerauth.AdmissionDot}, sealed)
+	}
 	if err != nil {
 		h.t.Errorf("an answer to %s does not seal: %v", a.Op, err)
+		return
+	}
+	if answer.parts > 0 {
+		if a.Begin(http.StatusOK, locusstream.Counted(len(sealed))) != nil {
+			return
+		}
+		for part := range slices.Chunk(sealed, (len(sealed)+answer.parts-1)/answer.parts) {
+			time.Sleep(answer.every) // sleep-ok: the pace the test's answer comes at
+			if a.Write(ctx, part) != nil {
+				return
+			}
+		}
 		return
 	}
 	if answer.midway == nil {
@@ -694,9 +726,9 @@ func authorityOf(o AttemptOptions) map[string]any {
 	return a
 }
 
-// Admitted is the answer to the parent's admit_child that admits child: its
-// assignment, its keys sealed under its parent's seal key, as CYFR seals
-// them, its input and no vault fields.
+// Admitted is the answer to the parent's admit_child that admits child: what admits
+// it, its assignment and its keys sealed under its parent's seal key, as CYFR seals
+// them, and beside that its attempt and its input.
 func Admitted(t testing.TB, parent, child Attempt) Answer {
 	t.Helper()
 	named, err := wirejson.Write(map[string]any(child.Keys.Attempt))
@@ -713,8 +745,15 @@ func Admitted(t testing.TB, parent, child Attempt) Answer {
 	if keys, err := workerauth.OpenAttemptKeys(parent.Keys.Seal, sealed); err != nil || !keys.Call.Equal(child.Keys.Call) {
 		t.Fatalf("the child's keys do not open under its parent's: %v", err)
 	}
-	return Ok(map[string]any{"assignment": child.Assignment.Token, "attempt_keys": sealed,
-		"input": string(child.Input)})
+	a := Ok(map[string]any{"attempt": child.Assignment.Attempt, "input": string(child.Input)})
+	a.admits = map[string]any{"assignment": child.Assignment.Token, "attempt_keys": sealed}
+	return a
+}
+
+// Admission is an Admitted answer's two parts: what admits the child, and what is
+// beside that.
+func (a Answer) Admission() (admits, answer map[string]any) {
+	return a.admits.(map[string]any), a.value.(map[string]any)
 }
 
 // Token is payload's assignment token: its JSON and a MAC of 32 bytes,

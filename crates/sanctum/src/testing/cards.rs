@@ -35,6 +35,7 @@ impl Asking for Allow {
             call: (admission.named.clone(), admission.digest),
             resource: None,
             details: BTreeMap::new(),
+            stood: None,
             used_in: PhantomData,
         })
     }
@@ -53,6 +54,16 @@ impl Asking for Allow {
         })
     }
 
+    /// What a test's script allowed stands.
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
         Ok(())
     }
@@ -62,7 +73,7 @@ impl Asking for Allow {
         core: &Core,
         _rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        (entry, _): (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal> {
         let kind = CredentialKind::Registry;
         let credential = attachable(core, athanor, entry, kind, None);
@@ -72,6 +83,26 @@ impl Asking for Allow {
             lent: None,
             disclosure: None,
         })
+    }
+
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Ok(true)
     }
 
     fn define<'x>(
@@ -215,6 +246,15 @@ impl Asking for Refuse {
         Ok(Checked::Refused(self.why.clone()))
     }
 
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
@@ -224,8 +264,28 @@ impl Asking for Refuse {
         _core: &Core,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
-        _entry: EntryId,
+        _entry: (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
         Err(self.why.clone())
     }
 
@@ -338,6 +398,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             log,
             read_at: 0,
             paused: crate::rows::Paused::No,
+            closed_after: None,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {
@@ -401,6 +462,39 @@ async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
     renewed.await;
 }
 
+/// Has an account be renewed as one that may do `scopes`.
+pub async fn may_do(sanctum: &Sanctum, entry: EntryId, scopes: &[&str]) {
+    renews(sanctum, entry).await;
+    let scopes = scopes.iter().map(ToString::to_string).collect();
+    let made = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.scopes = scopes;
+        rows.set_entry(&row)
+    });
+    made.await;
+}
+
+/// Has a stored credential be called `name`.
+pub async fn renames(sanctum: &Sanctum, entry: EntryId, name: &str) {
+    let name = name.to_owned();
+    let renamed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.name = name;
+        rows.set_entry(&row)
+    });
+    renamed.await;
+}
+
+/// Has a restore of the home hold a stored credential back.
+pub async fn holds_back(sanctum: &Sanctum, entry: EntryId) {
+    let held = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.state = crate::rows::EntryState::Suspended;
+        rows.set_entry(&row)
+    });
+    held.await;
+}
+
 /// Ends a stored credential.
 pub async fn revokes(sanctum: &Sanctum, entry: EntryId) {
     let revoked = kept(sanctum, move |rows, _| {
@@ -449,6 +543,37 @@ pub async fn gives_more(sanctum: &Sanctum, id: &str, more: usize) {
                 line: format!("{}{nth:03}", answer.line),
                 about: format!("{}{nth:03}", answer.about),
                 ..answer.clone()
+            })?;
+        }
+        Ok(())
+    });
+    given.await;
+}
+
+/// Has `many` tool servers have `entry`, by turns sent with their requests and
+/// shown to them, as it stands.
+pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize) {
+    let given = kept(sanctum, move |rows, _| {
+        let row = rows.entry(entry)?.expect("the credential is stored");
+        let bound = crate::deck::bound(&row).ok();
+        for nth in 0..many {
+            let kind = if nth % 2 == 0 { "credential" } else { "secret" };
+            rows.put_answer(&crate::rows::AnswerRow {
+                id: format!("ans_{nth:044x}"),
+                athanor: row.athanor,
+                caller: Some(Digest::of(format!("s{nth}").as_bytes())),
+                line: format!("{kind}:{entry}:{nth}"),
+                kind: kind.to_owned(),
+                allow: true,
+                entry: Some(entry),
+                share: None,
+                thread: None,
+                audience_rev: None,
+                bound,
+                named: format!("Tool server s{nth}"),
+                about: "Use it".to_owned(),
+                until: None,
+                definition: Some(format!("toolserver:s{nth}")),
             })?;
         }
         Ok(())

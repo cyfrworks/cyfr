@@ -4,15 +4,14 @@
 //! What Opus answers for the crates below it, and what it asks of the home it
 //! is in.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 use arca::AthanorRead;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
-use prima::teller::{RequestHead, SendLimits};
 use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet};
 use sanctum::cards::{Defining, Definition};
-use sanctum::{Attached, BegunBy, Definitions, ToolFacts, ToolProxy};
+use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
@@ -35,36 +34,6 @@ impl Names for SystemNames {
             found.map_or_else(|_| Vec::new(), |found| found.map(|at| at.ip()).collect())
         })
     }
-}
-
-/// One request that carries no credential, as Opus decided that it goes.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Unattached {
-    /// Its URL is an http or https one, whose host is the name the other end
-    /// is to be known by.
-    pub head: RequestHead,
-    /// The one address it goes to, of those its host is at.
-    pub address: SocketAddr,
-    pub limits: SendLimits,
-    pub body: Vec<u8>,
-}
-
-/// What is sent, and never what it says.
-impl std::fmt::Debug for Unattached {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?} and a body of {} bytes", self.head, self.body.len())
-    }
-}
-
-/// What sends a request out of the home that carries no credential: one that
-/// does goes by the teller. Opus speaks TLS to nobody, and `cyfrd`
-/// implements it.
-pub trait OutwardHttp: Send + Sync {
-    /// Sends `request` once, to its address and nowhere else, and answers
-    /// what came back as it came: a redirect is an answer like any other. A
-    /// refusal of class `uncertain` says that it may have left, and any other
-    /// that it did not.
-    fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
 }
 
 /// A connection to a home's Locus, whose other end proved to be it.
@@ -146,7 +115,8 @@ pub trait LocusPlaces: Send + Sync {
 }
 
 /// Which attempt of each run is open, and what else goes on for a person by
-/// itself, as the rows it is asked in say: a transfer of theirs, and asking a
+/// itself, as the rows it is asked in say: looking after their runs that
+/// are over, a transfer of theirs, and asking a
 /// tool server of theirs what it offers while that server is as it was.
 pub struct Fences;
 
@@ -154,7 +124,8 @@ impl Fences {
     /// Whether `run` is one of `rows` and `attempt` is the one it has open
     /// at the time of the transaction `rows` are read in: not one that
     /// ended, was taken over, or never was, and not one nobody holds any
-    /// more, whether or not anything has ended it yet. What a person's
+    /// more, whether or not anything has ended it yet. What looks after
+    /// their runs is open in the transaction that does. What a person's
     /// transfers go on as is open while there is one of theirs to see to, and
     /// a session of a program until it ended or another holds it.
     pub fn holds(
@@ -164,6 +135,7 @@ impl Fences {
         attempt: Generation,
     ) -> Result<bool, Refusal> {
         Ok(crate::rows::holds(rows, run, attempt)?
+            || crate::kept::holds(rows, run, attempt)?
             || crate::files::holds(rows, run, attempt)?
             || crate::programs::holds(rows, run, attempt)?
             || crate::toolservers::holds(rows, run, attempt)?)
@@ -199,6 +171,13 @@ impl Fences {
         let run = crate::rows::run(rows, run)?;
         Ok(run.map(|run| run.standing.into()))
     }
+}
+
+/// Who waits for how a run ended, beside whoever hears of ends from the outbox:
+/// what it returned is kept until they have it. `aqua` implements it.
+pub trait RunReaders: Send + Sync {
+    /// Whether anything of this athanor still waits for `run`.
+    fn waits(&self, rows: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal>;
 }
 
 /// The tools outside servers offer, as each last declared them.

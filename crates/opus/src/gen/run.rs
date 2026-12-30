@@ -47,6 +47,12 @@ pub mod run {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
+            changes: Option<::prima::json::Document>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
             input: Option<String>,
             #[serde(
                 default,
@@ -265,6 +271,10 @@ pub mod run {
         };
         type Args = RunStartArgs;
         type Answer = RunStartAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -342,6 +352,15 @@ pub mod run {
         };
         type Args = RunStopArgs;
         type Answer = RunStopAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    RunStopAnswer::Ended { .. } => ::prima::op::CameTo::Nothing,
+                    RunStopAnswer::Stopped { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -578,7 +597,7 @@ pub mod run {
                     ::prima::op::check_document("said", held, 65536)?;
                 }
                 Self::State(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("state", held)?;
                 }
             }
             Ok(())

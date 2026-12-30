@@ -21,7 +21,7 @@
     {"standing": "webhook", "operations": [], "streams": [], "effects": [], "home": false},
     {"standing": "feed", "operations": [], "streams": [], "effects": [], "home": false}
   ],
-  "administered": ["athanor.erase", "door", "invitation", "registry.defaults", "settings"],
+  "administered": ["athanor.erase", "door", "invitation", "registry.defaults", "registry.offer", "settings"],
   "refusals": {
     "known": "not_found",
     "shaped": "invalid_argument",
@@ -37,8 +37,8 @@
     {"line": "ask", "card": "ask", "once_only": [], "standing_answer": ["action", "caller"], "any_caller": "question_always_any"},
     {"line": "credential", "card": "line", "once_only": [], "standing_answer": ["entry_or_share", "destination", "caller"], "any_caller": null},
     {"line": "http", "card": "line", "once_only": [], "standing_answer": ["host", "caller", "manifest"], "any_caller": null},
-    {"line": "operation", "card": "line", "once_only": {"declared": "turn_approval", "entries": [{"operation": "entry.activate", "kind": "s"}]}, "standing_answer": ["operation", "resource", "registry", "caller"], "any_caller": null},
-    {"line": "secret", "card": "line_secret", "once_only": [], "standing_answer": ["entry", "field", "caller"], "any_caller": null},
+    {"line": "operation", "card": "line", "once_only": {"declared": "turn_approval", "entries": [{"operation": "entry.activate", "kind": "s"}, {"operation": "entry.activate", "elsewhere": "sends"}]}, "standing_answer": ["operation", "resource", "registry", "caller"], "any_caller": null},
+    {"line": "secret", "card": "line_secret", "once_only": [], "standing_answer": ["entry", "field", "addresses", "caller"], "any_caller": null},
     {"line": "storage", "card": "line", "once_only": ["delete"], "standing_answer": ["path_prefix", "action", "caller"], "any_caller": null},
     {"line": "tool", "card": "line", "once_only": [], "standing_answer": ["tool", "caller"], "any_caller": null}
   ],
@@ -110,6 +110,10 @@
     ]},
     {"row": "question_always_any", "guards": "Granting a standing approval covering any caller.", "operations": [
       {"name": "system.broaden", "kernel_only": true}
+    ]},
+    {"row": "registry_choice", "guards": "Choosing a registry that was not there before.", "operations": [
+      {"name": "registry.add", "kernel_only": false},
+      {"name": "registry.offer", "kernel_only": false}
     ]},
     {"row": "restore_reenable", "guards": "Re-enabling any authority suspended by a declared restore.", "operations": [
       {"name": "system.reenable", "kernel_only": true}

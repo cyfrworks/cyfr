@@ -12,8 +12,8 @@ use prima::entry::EntryKind;
 use prima::op::{CallerClass, Door, Effect, Fresh, Reduces, Replay, ScopeClass, TurnApproval};
 use prima::{Catalog, Class, OpDecl, OpName, Plane, StreamDecl};
 use sanctum::authority::{
-    self, CallerKind, Card, Circumstances, LineName, Machine, Settlement, StandingKind, Surface,
-    tables,
+    self, CallerKind, Card, Circumstances, Done, LineName, Machine, Settlement, StandingKind,
+    Surface, tables,
 };
 use sanctum::ops::system::{CardKind, Verdict};
 use serde_json::Value;
@@ -331,6 +331,7 @@ fn a_scope_is_reached_by_what_its_row_needs() {
             "door",
             "invitation",
             "registry.defaults",
+            "registry.offer",
             "settings"
         ]
     );
@@ -451,7 +452,7 @@ fn a_line_is_asked_on_its_card() {
             LineName::Http => (Card::Line, &["host", "caller", "manifest"]),
             LineName::Credential => (Card::Line, &["entry_or_share", "destination", "caller"]),
             LineName::Storage => (Card::Line, &["path_prefix", "action", "caller"]),
-            LineName::Secret => (Card::LineSecret, &["entry", "field", "caller"]),
+            LineName::Secret => (Card::LineSecret, &["entry", "field", "addresses", "caller"]),
             LineName::Ask => (Card::Ask, &["action", "caller"]),
             LineName::Tool => (Card::Line, &["tool", "caller"]),
             LineName::Aloud => (
@@ -461,7 +462,13 @@ fn a_line_is_asked_on_its_card() {
         };
         let scoped = Some(TurnApproval::Scoped);
         assert_eq!(
-            tables().card_of(line, "", scoped, None),
+            tables().card_of(
+                line,
+                Done {
+                    approval: scoped,
+                    ..Done::default()
+                }
+            ),
             Some(card),
             "{line:?}"
         );
@@ -477,7 +484,15 @@ fn a_line_is_asked_on_its_card() {
     // What is allowed once at a time: a delete of storage, whoever asks, and
     // each operation that says so of itself. One that says nothing is asked
     // about no less.
-    let storage = |act| tables().card_of(LineName::Storage, act, None, None);
+    let storage = |act| {
+        tables().card_of(
+            LineName::Storage,
+            Done {
+                what: act,
+                ..Done::default()
+            },
+        )
+    };
     assert_eq!(storage("delete"), Some(Card::LineOnce));
     for act in ["read", "write", "list"] {
         assert_eq!(storage(act), Some(Card::Line), "{act}");
@@ -488,20 +503,37 @@ fn a_line_is_asked_on_its_card() {
         (Some(TurnApproval::None), Card::LineOnce),
         (None, Card::LineOnce),
     ] {
-        let asked = tables().card_of(LineName::Operation, "entry.remove", approval, None);
+        let asked = tables().card_of(
+            LineName::Operation,
+            Done {
+                what: "entry.remove",
+                approval,
+                ..Done::default()
+            },
+        );
         assert_eq!(asked, Some(card), "{approval:?}");
     }
     // Having a version of a scroll used is, whatever its declaration says of
     // any other entry. One of which nobody says what it is may be a scroll.
-    let activates = |kind| {
+    let activates = |kind, elsewhere| {
         let scoped = Some(TurnApproval::Scoped);
-        let asked = tables().card_of(LineName::Operation, "entry.activate", scoped, kind);
+        let asked = tables().card_of(
+            LineName::Operation,
+            Done {
+                what: "entry.activate",
+                approval: scoped,
+                entry: kind,
+                elsewhere,
+            },
+        );
         asked.unwrap()
     };
-    assert_eq!(activates(Some(EntryKind::Scroll)), Card::LineOnce);
-    assert_eq!(activates(None), Card::LineOnce);
+    assert_eq!(activates(Some(EntryKind::Scroll), false), Card::LineOnce);
+    assert_eq!(activates(None, false), Card::LineOnce);
     for kind in [EntryKind::Reagent, EntryKind::Tincture] {
-        assert_eq!(activates(Some(kind)), Card::Line, "{kind:?}");
+        assert_eq!(activates(Some(kind), false), Card::Line, "{kind:?}");
+        // Nor is any that would send where it does not now.
+        assert_eq!(activates(Some(kind), true), Card::LineOnce, "{kind:?}");
     }
     // Whatever else is done to a scroll is allowed as it says itself.
     for named in [
@@ -512,7 +544,15 @@ fn a_line_is_asked_on_its_card() {
     ] {
         let scoped = Some(TurnApproval::Scoped);
         let kind = Some(EntryKind::Scroll);
-        let asked = tables().card_of(LineName::Operation, named, scoped, kind);
+        let asked = tables().card_of(
+            LineName::Operation,
+            Done {
+                what: named,
+                approval: scoped,
+                entry: kind,
+                elsewhere: true,
+            },
+        );
         assert_eq!(asked, Some(Card::Line), "{named}");
     }
     assert_eq!(rows("cards").len(), Card::ALL.len());
@@ -582,7 +622,7 @@ fn reads_alone(name: &str) -> bool {
 /// whether the kernel alone sends it.
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
-    let table: [(Fresh, &[(&str, bool)]); 11] = [
+    let table: [(Fresh, &[(&str, bool)]); 12] = [
         (
             Fresh::ChannelPairing,
             &[("channel.create", true), ("channel.pair", true)],
@@ -610,6 +650,10 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
             ],
         ),
         (Fresh::QuestionAlwaysAny, &[("system.broaden", true)]),
+        (
+            Fresh::RegistryChoice,
+            &[("registry.add", false), ("registry.offer", false)],
+        ),
         (Fresh::RestoreReenable, &[("system.reenable", true)]),
     ];
     assert_eq!(table.map(|(row, _)| row), Fresh::ALL);
@@ -803,7 +847,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 48] = [
+    let roster: [(&str, &str); 49] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -894,6 +938,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ),
         ("vault.intake", "person athanor read external kernel"),
         ("vault.list", "person athanor read external"),
+        ("vault.providers", "person athanor read external"),
         ("vault.put", "person athanor write external kernel fresh"),
         (
             "vault.revoke",

@@ -65,6 +65,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/ThreadId" }
+    comes_to: { created: done }
     words:
       title: New thread
       labels: { title: Title, member: With }
@@ -95,6 +96,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/Thread" }
+    comes_to: { updated: done }
     words:
       title: Change this thread
       labels: { thread: Thread, title: Title, archived: Put away }
@@ -107,7 +109,7 @@ operations:
     scope: athanor
     kernel_only: false
     replay: safe
-    reduces_authority: false
+    reduces_authority: true
     recorded: true
     resource: { arg: thread, kind: thread }
     args:
@@ -123,8 +125,10 @@ operations:
         required: [turn]
         properties:
           turn: { $ref: "#/$defs/TurnId" }
-      # Nothing was going on, or the answer had already landed.
+      # Nothing was going on, or the answer had already landed. What was said
+      # there by now is held back all the same.
       idle: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { stopped: done, idle: nothing }
     words:
       title: Stop
       labels: { thread: Thread }
@@ -321,6 +325,64 @@ $defs:
     properties:
       id: { $ref: "#/$defs/TurnId" }
       state: { type: string, enum: [working, waiting, answered, stopped, failed] }
+      # Of one that failed, and of no other.
+      why: { $ref: "#/$defs/Unanswered" }
+  # Why somebody's Aqua gave no answer. It thinks with a model, asked through
+  # a reagent that sends a provider its key, or with a program.
+  Unanswered:
+    type: string
+    enum:
+      # There is no key here for the model.
+      - key_missing
+      # A key is here, and none for where the reagent was changed to ask.
+      - key_elsewhere
+      # The provider did not take the key.
+      - key_refused
+      # The provider, or the program, has no such model.
+      - model_unknown
+      # The provider, or the program, did not take what it was asked.
+      - not_taken
+      # What was asked, with all that was looked at, is more than fits.
+      - too_much
+      # Nobody knows whether the model was asked.
+      - model_unsure
+      # Too much was asked of the provider for now.
+      - told_to_wait
+      # The provider did not answer.
+      - provider_silent
+      # The answer was empty, or could not be read.
+      - nothing_said
+      # The reagent that asks the model is not here.
+      - reagent_missing
+      # It is here, and its person switched it off.
+      - reagent_off
+      # There is no such program, or it is none to think with.
+      - program_missing
+      # The program is not installed, or not in a version that works.
+      - program_not_ready
+      - program_signed_out
+      # The program asked for leave that no turn can give it.
+      - program_denied
+      # The folder the program keeps has no room left.
+      - folder_full
+      # The program could not go on.
+      - program_failed
+      # Nobody knows whether the program was asked.
+      - program_unsure
+      # Something needed leave, and nobody was there to give it.
+      - nobody_allowed
+      # The run that asked the model was stopped.
+      - run_stopped
+      # The home's disk is nearly full.
+      - no_room
+      # The home can run nothing just now.
+      - nothing_runs
+      # It asked its brain, or called tools, as often as one answer may.
+      - spent
+      # It took longer than one answer may.
+      - too_long
+      # It is the home's fault.
+      - fault
   PlacedCard:
     type: object
     additionalProperties: false
