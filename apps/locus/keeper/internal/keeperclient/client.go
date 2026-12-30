@@ -62,13 +62,11 @@
 // of it has nothing after its refusal. One refused once made is released
 // by the keeper, whose `released` follows.
 //
-// A relay's connection is read one read at a time, of at most one frame's
-// bytes beside a frame left partial by the last, and what it carried
-// reaches the owner a frame at a time, in the order the connection carried
+// A relay's connection is read a frame at a time, into one as long as it is,
+// and what it carried reaches the owner so, in the order the connection carried
 // it: each frame of a stream's bytes as one data event, the next handed
 // only once the owner has said with Taken that it took the last, and the
-// ends of streams where they came; the connection is read again only once
-// every whole frame of the last read was handed. What the relay writes past
+// ends of streams where they came; the next frame is read only then. What the relay writes past
 // that waits in the socket, then in the relay, and the spawn's own writes
 // behind it, so nothing a spawn writes waits in this role's memory
 // uncounted. What the connection carried before

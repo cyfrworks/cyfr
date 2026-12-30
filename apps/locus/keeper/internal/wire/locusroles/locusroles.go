@@ -106,7 +106,7 @@ var Runtime = Role{
 		BodiesShare:    figure(4718592),
 		FetchReadBytes: figure(4096),
 		FetchHeadBytes: figure(32768),
-		GoBytes:        figure(314572800),
+		GoBytes:        figure(315621376),
 	},
 }
 

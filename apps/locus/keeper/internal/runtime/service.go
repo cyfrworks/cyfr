@@ -126,6 +126,7 @@ type Service struct {
 
 type serviceMsg struct {
 	start    *start
+	gives    *start
 	kill     *killAsk
 	attempts *attemptsAsk
 	ends     *endAsk
@@ -192,11 +193,15 @@ type start struct {
 	reply  chan startAnswer
 	resend bool
 	label  int
+	// given says that it was given a runner, or, false, that it waits for another; and done
+	// closes once it is answered.
+	given chan bool
+	done  chan struct{}
 }
 
 func (s *start) answer(a startAnswer) {
 	s.reply <- a
-	s.work.room.gone()
+	close(s.done)
 	<-s.work.Opening.starts
 }
 
@@ -301,6 +306,8 @@ func (st *serviceState) handle(m serviceMsg) {
 	switch {
 	case m.start != nil:
 		st.onStart(m.start)
+	case m.gives != nil:
+		st.onGives(m.gives)
 	case m.kill != nil:
 		m.kill.reply <- st.onKill(m.kill.opening, m.kill.id)
 		<-m.kill.opening.orders
@@ -378,21 +385,23 @@ func deadline(a assignment.Assignment, now time.Time) time.Time {
 // answered. ctx is whoever waits for it, and no more: a start that was begun
 // goes on without them. One past as many as an opening may have under way
 // waits for one of them to be answered first.
-func (s *Service) Start(ctx context.Context, w Work) startAnswer {
+func (s *Service) Start(ctx context.Context, w Work, room *request) startAnswer {
 	unavailable := startAnswer{outcome: startUnavailable}
 	timer := time.NewTimer(claimWindow + startAnswerRoom)
 	defer timer.Stop()
 	select {
 	case w.Opening.starts <- struct{}{}:
 	case <-timer.C:
-		w.room.gone()
+		room.gone()
 		return unavailable
 	case <-ctx.Done():
-		w.room.gone()
+		room.gone()
 		return unavailable
 	}
 	reply := make(chan startAnswer, 1)
-	s.box.Put(serviceMsg{start: &start{work: w, reply: reply, resend: true}})
+	it := &start{work: w, reply: reply, resend: true, given: make(chan bool, 4), done: make(chan struct{})}
+	go s.houses(it, room)
+	s.box.Put(serviceMsg{start: it})
 	select {
 	case a := <-reply:
 		return a
@@ -535,6 +544,7 @@ func (st *serviceState) taken(s *start, e PoolEvent) {
 		st.answer(s, startAnswer{outcome: startUnavailable})
 	case e.Err == nil:
 		st.assigning[e.Runner] = &assigning{start: s}
+		s.given <- true
 		runner, w := e.Runner, s.work
 		go func() {
 			err := runner.Assign(w)
@@ -546,6 +556,47 @@ func (st *serviceState) taken(s *start, e PoolEvent) {
 	default:
 		st.s.o.Log.Error("no runner for %s: %v", execution, e.Err)
 		st.answer(s, startAnswer{outcome: startUnavailable})
+	}
+}
+
+// houses has what it holds charged until it is answered, whoever still waits for that: in
+// the room it came in, for as long as a runner is commonly waited for; then, while it waits
+// for one, among the starts that do, and it gives way as those do; and once it has one, of
+// what that runner may hold, which has no call and no fetch open before its work.
+func (s *Service) houses(it *start, room *request) {
+	var place *place
+	defer func() { room.gone(); place.gone() }()
+	settles := time.NewTimer(startSettles)
+	defer settles.Stop()
+	gives := func() { s.box.Put(serviceMsg{gives: it}) }
+	for {
+		select {
+		case <-it.done:
+			return
+		case <-s.ctx.Done():
+			return
+		case given := <-it.given:
+			room.gone()
+			place.gone()
+			if settles.Stop(); !given {
+				settles.Reset(0)
+			}
+		case <-settles.C:
+			holds := int64(len(it.work.Assignment.Token)+len(it.work.Input)) + startHolds
+			if place = s.shared.starts.take(it.work.Opening.Home, holds, gives); place == nil {
+				gives()
+			}
+			room.gone()
+		}
+	}
+}
+
+// onGives has a start that waits for a runner still give its place up: it is answered
+// unavailable, and nothing of it ran.
+func (st *serviceState) onGives(s *start) {
+	if what := s.what(); st.starting[what] == s && st.assignedRunner(s) == nil {
+		st.s.pool.Withdraw(what.id)
+		st.killed[what] = true
 	}
 }
 
@@ -580,6 +631,7 @@ func (st *serviceState) onAssigned(d assignDone) {
 		st.s.o.Log.Warn("the assign of %s reached nothing of runner %s (%s) and is sent to another", execution, d.runner.ID(), unsent.Reason)
 		st.s.pool.Taint(d.runner.ID(), 0, execution)
 		s.resend = false
+		s.given <- false
 		st.take(s)
 	default:
 		st.s.o.Log.Error("the assign of %s was not sent: %v", execution, d.err)

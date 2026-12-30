@@ -441,7 +441,6 @@ type poolState struct {
 	p   *Pool
 	o   PoolOptions
 	ctx context.Context
-	// shared is what its runners' relays share.
 
 	uids     int
 	runners  []*pooled // in the order they were spawned

@@ -42,15 +42,18 @@ type RelayParams struct {
 // asked, the places of the fetches that may have much on its way (far), and those of the
 // documents that are being read.
 type Shared struct {
-	asks  *asks
-	far   chan struct{}
-	reads chan struct{}
+	asks *asks
+	// starts, kills and waits are the places of homes' questions: the starts that wait for
+	// a runner, the kills, and what waits for its part of asks.
+	starts, kills, waits *places
+	far                  chan struct{}
+	reads                chan struct{}
 }
 
 const (
 	// readsAtOnce is how many documents the service reads at once: what one holds as it
 	// is read is many times its length.
-	readsAtOnce = 4
+	readsAtOnce = 2
 	// callValues is the most values a call's envelope has, a guest's document among them
 	// as one: v, op, args and the callback's few. deltaValues is that of one of a
 	// push_deltas' items.
@@ -59,7 +62,7 @@ const (
 
 // NewShared is what a service and its relays share.
 func NewShared() *Shared {
-	return &Shared{asks: newAsks(), far: make(chan struct{}, farAtOnce), reads: make(chan struct{}, readsAtOnce)}
+	return &Shared{asks: newAsks(), starts: newPlaces(startsRoom), kills: newPlaces(killsRoom), waits: newPlaces(waitsRoom), far: make(chan struct{}, farAtOnce), reads: make(chan struct{}, readsAtOnce)}
 }
 
 // reading reads documents, in one of the places there are for that: do waits for

@@ -18,17 +18,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// total is how much of the room for what is asked the service has given.
-func (a *asks) total() int64 {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	n := int64(0)
-	for r := range a.held {
-		n += r.bytes
-	}
-	return n
-}
-
 // quiet is a home that asks and sends nothing of what it asks.
 type quiet struct {
 	t      *testing.T
@@ -123,52 +112,158 @@ func body(t *testing.T, callback string, args map[string]any) []byte {
 	return b
 }
 
-// A home whose questions never come has its share of the room for what is asked and no
-// more. Its own kill and another home's longest start are answered meanwhile, and what
-// stood still is told that it was not taken.
+// A home whose questions never come has its places and its share of the room, and no more:
+// one more is refused at once. Its own kill and another home's longest start are answered
+// meanwhile, and what stood still is told that it was not taken.
 func TestAHomeWhoseQuestionsNeverComeKeepsNobodyWaiting(t *testing.T) {
 	r := startService(t)
 	other := r.joins(runtimetest.Start(t))
 	q := r.quietHome()
-	room := r.svc.shared.asks
-	first := q.asks("start", workerwire.MaxBodyBytes, nil)
-	r.waitUntil("the first start's room", func() bool { return room.total() > 0 })
-	for range 100 {
-		q.asks("start", workerwire.MaxBodyBytes, nil)
+	shared := r.svc.shared
+	first := q.asks("start", 200_000, nil)
+	r.waitUntil("the first start's room", func() bool { return shared.asks.count.Held() > 0 })
+	var last uint32
+	for range 400 {
+		last = q.asks("start", 200_000, nil)
 	}
-	kill := body(t, "kill", map[string]any{"execution_id": q.host.ID("exec_nobody_holds")})
-	if status := q.answered(q.asks("kill", len(kill), kill), standsStill/2); status != 200 {
-		t.Fatalf("its kill was answered %d", status)
+	if status := q.answered(last, standsStill/2); status != 503 {
+		t.Fatalf("a start past its home's places was answered %d", status)
 	}
+	q.killed(standsStill / 2)
 	long := map[string]any{"assignment": strings.Repeat("a", 1_000_000), "input": "{}", "sealed_keys": "k"}
 	began := time.Now()
 	if status, answer := other.ask("start", long); status != 200 || answer != malformedAnswer || time.Since(began) > standsStill/2 {
 		t.Fatalf("another home's start was answered %d %s after %v", status, answer, time.Since(began))
 	}
-	if held := room.total(); held > room.share {
-		t.Fatalf("what the home asks holds %d, past its share of %d", held, room.share)
+	r.waitUntil("the other home's room given back", func() bool { return shared.asks.count.Held() <= shared.asks.share })
+	for what, has := range map[string][2]int64{
+		"the room": {shared.asks.count.Held(), shared.asks.share}, "the starts": {shared.starts.all(), shared.starts.share},
+		"what waits": {shared.waits.all(), shared.waits.share},
+	} {
+		if has[0] > has[1] {
+			t.Errorf("of %s one home has %d, and its share is %d", what, has[0], has[1])
+		}
 	}
-	if status := q.answered(first, 3*standsStill); status != 503 {
+	if status := q.answered(first, 7*standsStill); status != 503 {
 		t.Fatalf("a start that never came was answered %d", status)
 	}
 }
 
-// A start keeps its room for as long as it waits for a runner, and gives it back with its
-// answer; an input that is all small values is taken, and is held as what it is long.
-func TestAStartHasItsRoomUntilItIsAnswered(t *testing.T) {
+// killed has the home ask for a kill, which is to be answered in time.
+func (q *quiet) killed(within time.Duration) {
+	q.t.Helper()
+	kill := body(q.t, "kill", map[string]any{"execution_id": q.host.ID("exec_nobody_holds")})
+	if status := q.answered(q.asks("kill", len(kill), kill), within); status != 200 {
+		q.t.Fatalf("a kill was answered %d", status)
+	}
+}
+
+// Four homes whose starts wait for a runner while the keeper has no room for one, as many
+// and as long as they may, leave a fifth
+// its own: it has a place at once, of the home that has most, whose start is told so; and
+// the runs of all of them go on as if none waited. Nor do kills wait, while every place for
+// reading is taken and the home has all else open that it may.
+func TestFourHomesWhoseStartsWaitBlockNoFifth(t *testing.T) {
+	gate := make(chan struct{})
+	defer close(gate)
+	r := startService(t, func(o *ServiceOptions) {
+		k := o.Keeper.(*poolKeeper)
+		k.uids, k.refuseSpawn = 40, &spawnRefusal{code: "memory_unavailable"}
+	})
+	shared := r.svc.shared
+	if status, answer := r.start(r.attempt(reagent(t, "echo.wasm"))); status != 503 {
+		t.Fatalf("a start that the keeper has no room for was answered %d %s", status, answer)
+	}
+	r.keeper.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: "memory_unavailable", gate: gate} })
+	input := []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", 500_000) + `"}}`)
+	starts := func(g *guest) chan int {
+		a := g.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: reagent(t, "echo.wasm"), Input: input})
+		args := map[string]any{"assignment": a.Assignment.Token, "input": string(input), "sealed_keys": runtimetest.SealedKeys(t, g.key, a)}
+		question, answered := body(t, "start", args), make(chan int, 1)
+		go func() {
+			// It is lost with the test, where it still waits then.
+			if reply, err := g.stream.Ask(context.Background(), "start", "", question); err == nil {
+				answered <- reply.Status
+			}
+		}()
+		return answered
+	}
+	var all []chan int
+	var homes []*guest
+	for range 4 {
+		g := r.joins(runtimetest.Start(t))
+		homes = append(homes, g)
+		for range 2 {
+			all = append(all, starts(g))
+		}
+	}
+	r.waitUntil("their places", func() bool {
+		return shared.starts.all() > 8*500_000 && shared.asks.count.Held() == 0
+	})
+	fifth := r.joins(runtimetest.Start(t))
+	began := time.Now()
+	own := starts(fifth)
+	gave := 0
+	for gave == 0 {
+		for _, answered := range all {
+			select {
+			case status := <-answered:
+				if status != 503 {
+					t.Fatalf("a start that waits was answered %d", status)
+				}
+				gave++
+			default:
+			}
+		}
+		if time.Since(began) > standsStill/2 {
+			t.Fatal("none of theirs gave way")
+		}
+		time.Sleep(time.Millisecond) // sleep-ok: polled
+	}
+	select {
+	case status := <-own:
+		t.Fatalf("the fifth home's start was answered %d", status)
+	case <-time.After(100 * time.Millisecond): // sleep-ok: it waits for its runner, as they did
+	}
+	if gave != 1 {
+		t.Errorf("%d starts gave way to one", gave)
+	}
+	// What is on its way has all of its room.
+	room, ok := shared.asks.take(t.Context(), homes[0].host.Home, shared.asks.share, nil)
+	if !ok {
+		t.Fatal("a home's runs have no room beside its starts")
+	}
+	room.gone()
+	// A kill is answered with every place for reading taken, and all else open.
+	q := r.quietHome()
+	for range readsAtOnce {
+		shared.reads <- struct{}{}
+	}
+	for range locusstream.MaxExchanges - 1 {
+		q.asks("status", 2048, nil)
+	}
+	q.killed(standsStill / 2)
+	for range readsAtOnce {
+		<-shared.reads
+	}
+}
+
+// A start that was given a runner, and waits for the keeper to place that, has nothing of
+// the room its home's runs ask with, nor a place among those that wait for one; an input
+// that is all small values is taken.
+func TestAStartThatHasARunnerHoldsNothingOfItsRuns(t *testing.T) {
 	r := startService(t)
 	input := `{"function":"compute","args":{"input":"a"},"list":[` + strings.Repeat("0,", 300_000) + `0]}`
 	second := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Input = []byte(input) })
 	answered, place := r.waitingForRoom(second)
-	if held := r.svc.shared.asks.total(); held < 3*int64(len(input)) || held > 4*int64(len(input)) {
-		t.Fatalf("a start of %d bytes that waits for its runner holds %d", len(input), held)
-	}
+	shared := r.svc.shared
+	r.waitUntil("nothing held", func() bool { return shared.asks.count.Held() == 0 && shared.starts.all() == 0 })
 	r.keeper.answerPlace(place, nil)
 	if a := <-answered; a != [2]string{"200", okAnswer} {
 		t.Fatalf("the start was answered %v", a)
 	}
 	r.waitUntil("the work written, and its room given back", func() bool {
-		return len(r.given(second)) == 1 && r.svc.shared.asks.total() == 0
+		return len(r.given(second)) == 1 && shared.asks.count.Held() == 0 && shared.starts.all() == 0
 	})
 }
 
@@ -196,5 +291,12 @@ func TestARefusedQuestionKeepsNothing(t *testing.T) {
 			t.Errorf("%s was answered ok", what)
 		}
 	}
-	r.waitUntil("their room given back", func() bool { return r.svc.shared.asks.total() == 0 })
+	stream := r.stream
+	if reply, err := stream.Ask(t.Context(), "kill", "a header", body(t, "kill", map[string]any{"execution_id": r.host.ID("exec_x")})); err != nil || reply.Status != 400 {
+		t.Errorf("a home's question with a header was answered %v, %v", reply, err)
+	}
+	r.waitUntil("their room given back", func() bool {
+		shared := r.svc.shared
+		return shared.asks.count.Held() == 0 && shared.starts.all() == 0 && shared.waits.all() == 0 && shared.kills.all() == 0
+	})
 }

@@ -208,9 +208,6 @@ type Work struct {
 	Keys       workerauth.AttemptKeys
 	Opening    *Opening
 	Deadline   time.Time
-	// room is what it holds of what is asked, until its start is answered, or the line
-	// that carries it is written where that waits for its runner.
-	room *request
 }
 
 // String is the work's attempt and the size of its input: no key, token or
@@ -368,7 +365,6 @@ type handleState struct {
 	relay     *relay
 	binding   *binding // an assign's, held until the relay starts
 	pending   [][]byte // lines held until the channel attaches
-	pends     *request // the room of the assign among them
 	waiting   []*assignCmd
 	athanor   string
 	opening   *Opening // the last work's, which its events are of
@@ -437,7 +433,6 @@ type handleTimers struct {
 func (s *handleState) run() {
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	defer close(s.h.done)
-	defer func() { s.pends.gone() }()
 	defer func() {
 		if r := recover(); r != nil {
 			s.failed(r)
@@ -670,7 +665,6 @@ func (s *handleState) assigned(w Work) error {
 		// Held until the runner attaches, its relay bound first.
 		s.binding = b
 		s.pending = append(s.pending, line)
-		s.pends = w.room.passes()
 		s.hold(w)
 		return nil
 	}
@@ -888,7 +882,6 @@ func (s *handleState) onAttached() {
 	}
 	pending := s.pending
 	s.pending = nil
-	defer s.pends.gone()
 	for _, line := range pending {
 		if err := s.write(line); err != nil {
 			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("a held control write failed: %w", err)})
@@ -935,7 +928,7 @@ func (s *handleState) lines() {
 	rest := s.buffer
 	for {
 		i := bytes.IndexByte(rest, '\n')
-		if i < 0 {
+		if i < 0 || i > runnerLine {
 			break
 		}
 		var m runnerwire.Message
@@ -957,6 +950,8 @@ func (s *handleState) lines() {
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("protocol: oversize_line")})
 	case len(rest) == 0:
 		s.buffer = nil
+	case len(rest) == len(s.buffer):
+		// No line ended: it is kept as it is.
 	default:
 		s.buffer = append([]byte(nil), rest...)
 	}
