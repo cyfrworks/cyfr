@@ -97,9 +97,7 @@ func TestTwoHomesPeopleOfOneIDHaveADiskEach(t *testing.T) {
 		spawnID, rc := k.spawnKept(t, id, script+"; echo done", seen, uids[athanor])
 		rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "done\n") })
 		out := string(rc.got[frame.StreamStdout])
-		k.release(t, spawnID)
-		for m := k.reply(t); m["type"] != "released"; m = k.reply(t) {
-		}
+		k.releasedPair(t, spawnID)
 		return strings.TrimSuffix(out, "done\n")
 	}
 	for i, athanor := range []string{one, other} {
