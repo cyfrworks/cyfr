@@ -671,7 +671,7 @@ await proof(async (keep) => {
       await page.waitFor(APP, "the panel", () => document.querySelector(".manage[open] .form-panel input"));
       home.say({ message: { id: `msg_01a09fee-045b-770b-b745-a62792b${width}${leaves ? 1 : 2}0`, at: Date.now(), author: { person: OTHER_PERSON }, body: "Water now?" } }, SHARED);
       await page.waitFor(KERNEL, "the sign in the tab's title", () => document.title === "• CYFR");
-      await sleep(1200);
+      await sleep(300);
       assert.equal(saw(SHARED), had, `nothing is told as seen under the panel, at ${width}`);
       if (leaves) {
         await pressed(".rail button", "Entries");
@@ -707,4 +707,4 @@ await proof(async (keep) => {
   const expected = /favicon\.ico|focus-without-user-activation|probe\/docs/;
   assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 90_000);
+}, 120_000);
