@@ -15,13 +15,14 @@ use arca::{HomeTx, Lane, Record, Row, StoreError, Value};
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, OfferId, PersonId, Reason, Refusal, Revision, RunId, ScopeId};
 
-use super::offers::ends;
+use super::offers::is_over;
 use super::receipts::{CLAIM_MS, NOT_YOURS};
 use super::{CORRUPT, Files, Transfers, id, natural, stored};
 use crate::Opus;
-use crate::core::files::OfferState;
 use crate::rows::optional;
-use crate::tables::{ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, OFFERS_BEFORE, OpusTables, PUT_OFF};
+use crate::tables::{
+    ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, END_OFFER, OFFERS_BEFORE, OpusTables, PUT_OFF,
+};
 
 /// How often the list is looked at.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -251,10 +252,13 @@ impl Files<'_> {
         let (sender, offer) = (due.person, due.offer);
         let sanctum = self.opus.sanctum.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
-            let left = sanctum.shared_threads().left(tx, thread, sender)?;
-            let left = left.ok_or(NOT_ITS_PLACE)?;
-            // It is open: whatever ends one takes it off the list.
-            ends(tx, &tx.ending(&left), offer, OfferState::Ended)
+            let whose = (thread, sender);
+            let threads = sanctum.shared_threads();
+            // It is open and due by its own rows too: whatever ends one takes
+            // it off the list.
+            let due = threads.due(tx, END_OFFER, whose, &offer.to_string())?;
+            tx.end(due.ok_or(NOT_ITS_PLACE)?)?;
+            is_over(tx, offer)
         });
         ended.await
     }

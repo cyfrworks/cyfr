@@ -9,12 +9,12 @@ use prima::json;
 
 use super::*;
 use crate::handlers::audience_of;
-use crate::ops::ShareCreateArgs;
+use crate::ops::{ShareAudienceArgs, ShareCreateArgs};
 use crate::people::{Belief, Curves};
 use crate::rows::{
     AthanorRow, EntryRow, PersonRow, SeatRow, ShareRow, SharedThreadRow, ThreadKind, ThreadState,
 };
-use crate::shares::{NOT_SHARED, Sharing};
+use crate::shares::{self, NOT_SHARED, Sharing};
 use crate::tables::RowsMut;
 
 /// A test's lines are answered by its script, which is offered nothing:
@@ -202,10 +202,23 @@ pub async fn lend(sanctum: &Sanctum, owner: PersonId, asked: ShareCreateArgs) ->
             cap_all: caps.and_then(|caps| caps.everyone),
             live: true,
             made_at: tx.now().0,
+            revision: 1,
         })?;
         Ok::<_, Refusal>(share)
     });
     made.await.expect("the share's row is written")
+}
+
+/// Has a home's own rows share what `asked` names with whom it says from here
+/// on, without anyone's signature.
+pub async fn lends_to(sanctum: &Sanctum, asked: ShareAudienceArgs) {
+    let core = sanctum.core.clone();
+    let changed = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let rows = core.rows_mut(tx);
+        let row = rows.share(asked.share)?.expect("the share is there");
+        shares::share_with(&rows, row, audience_of(&asked.audience))
+    });
+    changed.await.expect("the share's row is written");
 }
 
 /// Seats `person` in `thread` of a home's own rows, which they open where

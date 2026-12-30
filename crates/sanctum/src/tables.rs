@@ -188,13 +188,13 @@ arca::statements! { SanctumTables;
     DROP_ENVELOPES = delete sanctum_vault_envelopes where "entry_id = :entry_id";
     ADD_ENVELOPE = insert sanctum_vault_envelopes (entry_id, revision, athanor_id, binding, sealed);
 
-    SHARE = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE share_id = :share_id";
-    SHARES_OF = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id ORDER BY share_id";
-    LIVE_SHARES_OF = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live'";
-    LIVE_SHARES_WITH = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live' AND audience_kind = 'thread' AND audience = :shared_thread_id";
-    SHARES_TO = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE state = 'live' AND (audience_kind = 'everyone' OR audience = :person_id OR audience IN (SELECT shared_thread_id FROM sanctum_seats WHERE person_id = :person_id)) ORDER BY share_id";
-    ADD_SHARE = insert sanctum_shares (share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at);
-    SET_SHARE = update sanctum_shares set "audience_kind = :audience_kind, audience = :audience, cap_each = :cap_each, cap_all = :cap_all, state = :state" where "share_id = :share_id";
+    SHARE = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE share_id = :share_id";
+    SHARES_OF = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE athanor_id = :athanor_id ORDER BY share_id";
+    LIVE_SHARES_OF = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live'";
+    LIVE_SHARES_WITH = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live' AND audience_kind = 'thread' AND audience = :shared_thread_id";
+    SHARES_TO = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE state = 'live' AND (audience_kind = 'everyone' OR audience = :person_id OR audience IN (SELECT shared_thread_id FROM sanctum_seats WHERE person_id = :person_id)) ORDER BY share_id";
+    ADD_SHARE = insert sanctum_shares (share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision);
+    SET_SHARE = update sanctum_shares set "audience_kind = :audience_kind, audience = :audience, cap_each = :cap_each, cap_all = :cap_all, state = :state, revision = revision + 1" where "share_id = :share_id";
 
     SHARE_USE = query "SELECT share_id, person_id, day, athanor_id, uses FROM sanctum_share_uses WHERE share_id = :share_id AND person_id = :person_id AND day = :day";
     SHARE_USES = query "SELECT share_id, person_id, day, athanor_id, uses FROM sanctum_share_uses WHERE share_id = :share_id AND day = :day ORDER BY person_id";
@@ -241,7 +241,7 @@ arca::statements! { SanctumTables;
     RAISE_STANDINGS = update sanctum_standings set "security_rev = security_rev + 1" where "1";
     SUSPEND_STANDINGS = update sanctum_standings set "state = 'suspended', reason = 'restore'" where "state <> 'revoked'";
     SUSPEND_ENTRIES = update sanctum_vault_entries set "state = 'suspended', grant_hash = NULL, grant_attempt = NULL, grant_asked = NULL, grant_expires_at = NULL" where "state <> 'revoked'";
-    REVOKE_SHARES = update sanctum_shares set "state = 'revoked'" where "state = 'live'";
+    REVOKE_SHARES = update sanctum_shares set "state = 'revoked', revision = revision + 1" where "state = 'live'";
     DROP_ALLOWING_ANSWERS = delete sanctum_answers where "verdict = 'allow'";
     DROP_CODES = update sanctum_channels set "code_hash = NULL, code_expires_at = NULL, code_tries = 0" where "code_hash IS NOT NULL";
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
@@ -1277,6 +1277,7 @@ impl Record for ShareRow {
             cap_all: read.maybe_number("cap_all")?,
             live: read.text("state")? == "live",
             made_at: read.number("made_at")?,
+            revision: read.number("revision")?,
         })
     }
 }
@@ -1297,6 +1298,7 @@ fn share(row: &ShareRow) -> Binds {
         ("cap_all", maybe(row.cap_all, number)),
         ("state", text(if row.live { "live" } else { "revoked" })),
         ("made_at", number(row.made_at)),
+        ("revision", number(row.revision)),
     ])
 }
 
@@ -2130,6 +2132,7 @@ impl RowsMut<'_, '_> {
         self.run(ADD_SHARE, share(row))
     }
 
+    /// Keeps a change to a share, which is at its next revision by it.
     pub(crate) fn set_share(&self, row: &ShareRow) -> Kept<()> {
         self.replaces(self.share(row.id)?, row)?;
         let names = [

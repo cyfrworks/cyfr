@@ -96,21 +96,24 @@ pub struct AthanorGrant<'x> { athanor: AthanorId, standing: StandingRev, /* bran
 /// "In this transaction, this person sits in this open shared thread."
 pub struct SeatCheck<'x>    { thread: SharedThreadId, person: PersonId, standing: StandingRev, /* brand 'x */ }
 
-/// "In this transaction, what this person had begun in this shared thread may be ended." It is no seat.
-pub struct EndingCap<'x>    { thread: SharedThreadId, person: PersonId, /* brand 'x */ }
+/// "In this transaction, this one thing this person had begun in this shared thread may be ended." It is no seat.
+pub struct EndingCap<'x, D> { end: &'static End<D>, thread: SharedThreadId, person: PersonId, thing: String, /* brand 'x */ }
 
 /// "In this transaction, what is left of this one scope may be deleted." It opens nothing.
 pub struct PurgeCap<'x>     { scope: ScopeId, /* brand 'x */ }
 
 impl<'x> AthanorGrant<'x> { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
 impl<'x> SeatCheck<'x>    { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
-impl<'x> EndingCap<'x>    { pub fn mint(_: &SecurityCap, tx: &WriteTx<'x>, thread: SharedThreadId, person: PersonId) -> Self; }
+impl<'x, D: Domain> EndingCap<'x, D> {   // None unless `tx` finds the thing there, open and theirs
+    pub fn due(_: &SecurityCap, tx: &WriteTx<'x>, end: &'static End<D>, whose: (SharedThreadId, PersonId), thing: &str) -> Result<Option<Self>, StoreError>;
+    pub fn begun(/* the same, and the revision of the thread it must be older than */) -> Result<Option<Self>, StoreError>;
+}
 impl<'x> PurgeCap<'x>     { pub fn mint(_: &SecurityCap, tx: &WriteTx<'x>, scope: ScopeId) -> Self; }
 
 impl<'x> WriteTx<'x> {
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorTx<'_, 'x>;
     pub fn shared(&self, seat: &SeatCheck<'x>) -> SharedTx<'_, 'x>;
-    pub fn ending(&self, cap: &EndingCap<'x>) -> EndingTx<'_, 'x>;   // changes or deletes rows as that person; reads and inserts nothing
+    pub fn end<D: Domain>(&self, cap: EndingCap<'x, D>) -> Result<(), StoreError>;   // that thing, as its `end` statement says, and nothing else
     pub fn home<D: Domain>(&self) -> HomeTx<'_, 'x, D>;              // domain-owned `Home` tables (cursors, bridge offsets)
     pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x>;
     pub fn purge(&self, cap: &PurgeCap<'x>) -> PurgeTx<'_, 'x>;      // §4.4: deletes, and nothing else
@@ -156,7 +159,7 @@ The lifetime brand and private constructors catch witness misuse before code com
 | Using a `SeatCheck` or `AthanorGrant` from one open transaction inside a concurrent transaction | Compile error |
 | Returning a `SeatCheck` or `AthanorGrant` from its closure or caching it for a later transaction | Compile error |
 | Constructing either witness without `SecurityCap` | Compile error |
-| Reading through an `EndingCap` | Compile error (`EndingTx` exposes only `run` and `release_blob`); an insert is refused |
+| Reading or writing through an `EndingCap` | Compile error (it opens no transaction view; `WriteTx::end` takes it, once) |
 | Reading or executing normal writes through a `PurgeCap` | Compile error (`PurgeTx` exposes only `rows`) |
 | Minting a witness without reading seat or standing state first | Sanctum's own tests: Sanctum owns both minting paths, and each reads before minting ([sanctum.md](sanctum.md) §4.2) |
 
@@ -194,6 +197,14 @@ arca::statements! { AquaTables;
     DROP_NOTE     = delete aqua_notes where "note_id = :note";
 }
 
+arca::statements! { OpusTables;
+    // How something in a shared thread ends: whose it is, the first of them who began it, the state it leaves and
+    // the one it ends in by itself, since which revision of the thread it is there and until when, and the blob it keeps.
+    END_OFFER = end opus_file_offers by offer_id of (sender, recipient)
+        from state "offered" to "ended" since thread_rev until expires_at
+        letting go of snapshot held by holder;
+}
+
 // In crates/aqua-memory. Its own crate-private marker keeps Memory's tables and FTS index isolated from crates/aqua.
 pub(crate) enum AquaMemoryTables {}
 
@@ -220,6 +231,8 @@ arca::statements! { AquaMemoryTables;
 Valid table scopes are `Athanor`, `Shared`, `Either`, `Home`, and `Security`; enforcement details follow in §4.3.
 
 **`Shared` tables and `:seat` binding.** `Shared` holds rows that exist specifically between participants—such as Opus's `opus_file_offers` keyed by `(shared_thread_id, offer)`, reached by either party through their own seat. Because not every row in a shared thread is visible to every participant, `SharedTx` and `SharedRead` automatically bind `:seat` to the `PersonId` from their `SeatCheck`. A query such as `:seat IN (sender, recipient)` restricts access to the active caller, and no caller can rebind `:seat`.
+
+**How something ends is declared.** An `end` statement is the one way a row is ended for somebody who may not sit in its thread any more. Arca writes the lookup and the change from it, so an `EndingCap` is given only for a row the same transaction finds open: one that its beginner's time is up for (`due`), or one that either of its people had there before they left (`begun`). Ending it moves that one thing out of its open state, lets go of the blob it kept, and touches nothing else. Someone who does sit there ends their own by the same statement through `SharedTx::end`, and says as what.
 
 ### 3.3 Tables
 

@@ -7,9 +7,10 @@
 
 use arca::Lane;
 use prima::teller::{CredentialKind, Envelope};
-use prima::{EntryId, PersonId, SharedThreadId};
+use prima::{EntryId, PersonId, ShareId, SharedThreadId};
 use sanctum::ops::{
-    ShareCreateArgs, ShareHandlers, ShareList, VaultHandlers, VaultRevoke, VaultUpdate,
+    ShareAudienceArgs, ShareCreateArgs, ShareHandlers, ShareList, VaultHandlers, VaultRevoke,
+    VaultUpdate,
 };
 use sanctum::testing::{self, by_device};
 use sanctum::{Caller, RawCall, VaultEntry};
@@ -41,11 +42,23 @@ fn key(number: u8, name: &str) -> VaultEntry {
 }
 
 /// Has `owner` keep `key` and share it with `audience`.
-async fn lends(home: &Home, owner: PersonId, key: VaultEntry, audience: serde_json::Value) {
+async fn lends(
+    home: &Home,
+    owner: PersonId,
+    key: VaultEntry,
+    audience: serde_json::Value,
+) -> ShareId {
     let args = json!({ "subject": key.entry, "audience": audience });
     let args: ShareCreateArgs = serde_json::from_value(args).unwrap();
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, key).await;
-    testing::lend(&home.sanctum, owner, args).await;
+    testing::lend(&home.sanctum, owner, args).await
+}
+
+/// Has the owner of `share` share it with `audience` from here on.
+async fn lends_to(home: &Home, share: ShareId, audience: serde_json::Value) {
+    let args = json!({ "share": share, "audience": audience });
+    let args: ShareAudienceArgs = serde_json::from_value(args).unwrap();
+    testing::lends_to(&home.sanctum, args).await;
 }
 
 /// How often what `owner` shares was used today, each share's in turn.
@@ -182,17 +195,31 @@ enum Meanwhile {
     OwnerWaits,
     /// It was read too long ago by now, and the home has not asked since.
     OwnerIsBelievedNoMore,
+    /// It is shared with others than before, whoever uses it among them.
+    OthersToo,
+    /// The same, and it is with whom it was again by the time it is sent.
+    OthersForAWhile,
     SomebodyElseLeaves,
 }
 
 impl Meanwhile {
-    async fn comes(self, home: &Home, owner: PersonId, other: PersonId) {
+    async fn comes(
+        self,
+        home: &Home,
+        [owner, other]: [PersonId; 2],
+        (share, thread): (ShareId, SharedThreadId),
+    ) {
         let sanctum = home.sanctum.clone();
         match self {
             Self::OwnerLeaves => testing::unseated(&sanctum, owner).await,
             Self::SomebodyElseLeaves => testing::unseated(&sanctum, other).await,
             Self::OwnerWaits => testing::pauses(&sanctum, owner).await,
             Self::OwnerIsBelievedNoMore => home.clock.advance_ms(1),
+            Self::OthersToo => lends_to(home, share, json!({ "everyone": {} })).await,
+            Self::OthersForAWhile => {
+                lends_to(home, share, json!({ "everyone": {} })).await;
+                lends_to(home, share, json!({ "thread": thread })).await;
+            }
             Self::OwnerCloses => {
                 let account = testing::account(&sanctum, owner).await;
                 let store = home.sanctum.store();
@@ -206,10 +233,11 @@ impl Meanwhile {
 }
 
 /// A request that was allowed waits while its host is looked up. It is sent by
-/// the very share it was allowed by, where its owner sits with whoever uses it
-/// still and their account is believed, and is not sent where either is not so,
-/// though another shares a key that would do as well. Whoever else leaves the
-/// thread changes nothing of it. It was used once, as it was allowed.
+/// the very share it was allowed by, as that was then, where its owner sits with
+/// whoever uses it still and their account is believed. It is not sent where any
+/// of that is not so, though another shares a key that would do as well. Whoever
+/// else leaves the thread changes nothing of it. It was used once, as it was
+/// allowed.
 #[tokio::test]
 async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
     for meanwhile in [
@@ -217,6 +245,8 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
         Meanwhile::OwnerCloses,
         Meanwhile::OwnerWaits,
         Meanwhile::OwnerIsBelievedNoMore,
+        Meanwhile::OthersToo,
+        Meanwhile::OthersForAWhile,
         Meanwhile::SomebodyElseLeaves,
     ] {
         let head = Answer::Head {
@@ -240,7 +270,8 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
         for person in [owner, other, home.me] {
             testing::seat(&home.sanctum, thread, person).await;
         }
-        lends(&home, owner, key(1, "A key"), json!({ "thread": thread })).await;
+        let with_them = json!({ "thread": thread });
+        let share = lends(&home, owner, key(1, "A key"), with_them).await;
         lends(&home, other, key(2, "Beside"), json!({ "person": home.me })).await;
 
         if meanwhile == Meanwhile::OwnerIsBelievedNoMore {
@@ -255,7 +286,8 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
                 tokio::task::yield_now().await;
             }
             assert_eq!(used(&home, owner).await, [json!(1)]);
-            meanwhile.comes(&home, owner, other).await;
+            let of = (share, thread);
+            meanwhile.comes(&home, [owner, other], of).await;
             home.hosts.release("api.openai.com");
         };
         let sends = models(1, CALL_TWO, "");

@@ -298,12 +298,19 @@ pub struct Allowed {
     /// The credential to attach and the opening that asks, for a line that
     /// names one.
     pub(crate) credential: Option<Box<Attachable>>,
-    /// The share it is attached by and who uses that, for a credential of
-    /// somebody else's.
-    pub(crate) lent: Option<(ShareId, PersonId)>,
+    /// What it is attached by, for a credential of somebody else's.
+    pub(crate) lent: Option<Lent>,
     /// The field to disclose, for a secret's line. It is attached to
     /// nothing, and what is attached is disclosed to nobody.
     pub(crate) disclosure: Option<Box<Disclosure>>,
+}
+
+/// A share as it was when a call by it was allowed, and who uses it.
+#[derive(Clone, Copy)]
+pub(crate) struct Lent {
+    pub(crate) share: ShareId,
+    pub(crate) revision: u64,
+    pub(crate) by: PersonId,
 }
 
 impl Allowed {

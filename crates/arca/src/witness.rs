@@ -175,9 +175,11 @@ use std::marker::PhantomData;
 
 use prima::{AthanorId, PersonId, Revision, ScopeId, SharedThreadId};
 
+use crate::domain::{Domain, End};
+use crate::error::StoreError;
 use crate::store::OpeningId;
 use crate::tx::sealed::Opened as _;
-use crate::tx::{Tx, WriteTx};
+use crate::tx::{Tx, Value, WriteTx};
 
 /// Ties a value to one transaction. The lifetime is invariant, so no other
 /// transaction's will do.
@@ -284,41 +286,78 @@ impl<'x> SeatCheck<'x> {
     }
 }
 
-/// In this transaction, what this person had begun in this shared thread may
-/// be ended, whether or not they sit there by now. It is no seat, and stands
-/// for nobody's right to be there: what it opens reads nothing and puts nothing
-/// there.
+/// In this transaction, this one thing that this person had begun in this
+/// shared thread may be ended, whether or not they sit there by now. It was
+/// found there, open and theirs, as this was given. It is no seat: nothing is
+/// read by it, and nothing is done but that ending.
 ///
-/// ```compile_fail,E0277
-/// fn reads(rows: &impl arca::ScopedRead) {
-///     let _ = rows.scope();
-/// }
-/// fn looks<'x>(tx: &arca::WriteTx<'x>, left: arca::EndingCap<'x>) {
-///     reads(&tx.ending(&left));
+/// ```compile_fail,E0308
+/// fn looks<'x, D: arca::Domain>(tx: &arca::WriteTx<'x>, theirs: &arca::EndingCap<'x, D>) {
+///     let _ = tx.shared(theirs);
 /// }
 /// ```
 #[must_use]
-pub struct EndingCap<'x> {
+pub struct EndingCap<'x, D: Domain> {
+    end: &'static End<D>,
     thread: SharedThreadId,
     person: PersonId,
+    thing: String,
     _brand: Brand<'x>,
 }
 
-impl<'x> EndingCap<'x> {
-    /// Says so. The caller read in `tx` that the thread is there and is not
-    /// being erased.
-    pub fn mint(
+impl<'x, D: Domain> EndingCap<'x, D> {
+    /// For `thing`, which `person` began in `thread`, once its time has come.
+    /// None where `tx` finds none of theirs that is open and over by then. The
+    /// caller read in `tx` that the thread is there and is not being erased.
+    pub fn due(
         cap: &SecurityCap,
         tx: &WriteTx<'x>,
-        thread: SharedThreadId,
-        person: PersonId,
-    ) -> Self {
+        end: &'static End<D>,
+        (thread, person): (SharedThreadId, PersonId),
+        thing: &str,
+    ) -> Result<Option<Self>, StoreError> {
         cap.holds(tx.opening());
+        let by = [("thing", Value::Text(thing)), ("now", integer(tx.now().0)?)];
+        let is_due = tx.finds(end.due(), (thread, person), &by)?;
+        Ok(is_due.then(|| Self::of(end, (thread, person), thing)))
+    }
+
+    /// For `thing`, which is `person`'s in `thread` too, whoever began it, and
+    /// is there since before the thread was `before`. None where `tx` finds none
+    /// that is open. The caller read in `tx` that they lost their seat there at
+    /// that revision, and that the thread is there and is not being erased.
+    pub fn begun(
+        cap: &SecurityCap,
+        tx: &WriteTx<'x>,
+        end: &'static End<D>,
+        (thread, person): (SharedThreadId, PersonId),
+        (thing, before): (&str, Revision),
+    ) -> Result<Option<Self>, StoreError> {
+        cap.holds(tx.opening());
+        let by = [
+            ("thing", Value::Text(thing)),
+            ("before", integer(before.0)?),
+        ];
+        let is_begun = tx.finds(end.begun(), (thread, person), &by)?;
+        Ok(is_begun.then(|| Self::of(end, (thread, person), thing)))
+    }
+
+    fn of(end: &'static End<D>, (thread, person): (SharedThreadId, PersonId), thing: &str) -> Self {
         Self {
+            end,
             thread,
             person,
+            thing: thing.to_owned(),
             _brand: PhantomData,
         }
+    }
+
+    pub(crate) fn end(&self) -> &'static End<D> {
+        self.end
+    }
+
+    pub(crate) fn thing(&self) -> &str {
+        &self.thing
     }
 
     pub fn thread(&self) -> SharedThreadId {
@@ -328,6 +367,11 @@ impl<'x> EndingCap<'x> {
     pub fn person(&self) -> PersonId {
         self.person
     }
+}
+
+fn integer(number: u64) -> Result<Value<'static>, StoreError> {
+    let number = i64::try_from(number).map_err(|_| StoreError::Internal)?;
+    Ok(Value::Integer(number))
 }
 
 /// In this transaction, what is left of this scope may be deleted. It opens

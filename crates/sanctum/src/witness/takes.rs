@@ -398,6 +398,7 @@ mod tests {
             cap_all: Some(5),
             live: true,
             made_at: 1,
+            revision: 1,
         };
         held(
             &share,

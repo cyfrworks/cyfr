@@ -195,7 +195,7 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_channels` | Standing, platform, bot account, external user ID, allow-once flag, and any pending pairing code stored as a hash |
 | `sanctum_vault_entries` | *athanor*. Name, kind, provider, destination, disclosable flag, state, revision |
 | `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
-| `sanctum_shares` | *athanor* (the owner's). Entry (a credential of the owner's vault), audience (a person, a shared thread's seated members, or everyone in the home), caps, state |
+| `sanctum_shares` | *athanor* (the owner's). Entry (a credential of the owner's vault), audience (a person, a shared thread's seated members, or everyone in the home), caps, state, revision |
 | `sanctum_share_uses` | *athanor* (the owner's). Share, person, day, usage count |
 | `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, audience revision for an `aloud` line, revision, state, verdict, deadline |
 | `sanctum_answers` | *athanor*. Standing answers only: caller, line digest, allow or deny verdict, entry or share, expiry (`until`) |
@@ -254,7 +254,7 @@ Seat membership is never cached across transactions. `Admitted::seat` reads the 
 | `Sanctum::enter_execution` / `seat_execution` | Continue an already-started asynchronous run or turn independent of an ephemeral browser cookie session | Person, athanor (`Live`), originating `Option<StandingId>` (`Live` if present), live `ExecutionFences::holds` for the `RunClaim`/`TurnClaim`, and (for `seat_execution`) live seat in an `open` shared thread |
 | `Standings::hold` | Scheduled or background execution with no person present (Opus calls this in the transaction that claims a due schedule, delivery, or feed to obtain the person, ceiling, and grant together) | Standing, owning person, athanor |
 | `Reactions::enter` | Outbox consumer processing a record | Named athanor, or every current seat for a shared thread (returns nothing when no one is seated) |
-| `Reactions::left` / `SharedThreads::left` | End what a person had begun in a shared thread, once a record says they lost their seat or its owner's own row is due | The thread is there and is not being erased, and the home knows the person. Whether they still sit there is not asked, so it mints no seat: an `EndingCap` changes or deletes that owner's rows as that person, and reads and inserts nothing |
+| `Reactions::left` / `SharedThreads::due` | End what a person had begun in a shared thread, once a record says they lost their seat (`left`, which gives `Left::ending`) or its time is up (`due`) | The thread is there and is not being erased, the home knows the person, and the thing's own row says, in this transaction, that it is open, theirs, and older than the record or due. Whether they still sit there is not asked, so it mints no seat: an `EndingCap` ends that one thing as its owner declared it ([Arca](arca.md) §3.2), and opens nothing else |
 | `Reactions::purge` | Purge consumer handling a `…purging` record | Confirms the scope's current state is `purging` |
 
 Domain crates never join against Sanctum's tables; they call one of these eight entry points.
@@ -292,7 +292,7 @@ Shared threads come in two kinds—multi-person groups and two-person pairs—an
 - **Closing is an effect, never an action:** Nothing one person does closes a shared thread for everyone else. Archiving only marks that person's own seat.
 - **Automatic purge:** A closed thread with no remaining readers is erased after the retention period via `sanctum.shared_thread.purging`. A closed pair stays while either member still stands in the home, because it reopens if both become admitted again.
 - **No thread principal:** A shared thread holds no vault entries, standings, schedules, or runs, and no assistant speaks on its behalf. Everything that happens in a shared thread is performed by a seated person or by their own Aqua.
-- **Strict seat enforcement:** `Shared`-scoped rows in every domain are reached exclusively through a `SeatCheck`. There is no administrator bypass and no listed exception.
+- **Strict seat enforcement:** `Shared`-scoped rows in every domain are read, added, and changed exclusively through a `SeatCheck`, and there is no administrator bypass. Two things are done without a seat, and neither reads a row to anyone: something a person had begun is ended once they left or its time is up (`EndingCap`, §4.2), and a purged thread's rows are deleted (`PurgeCap`).
 - **Capacity caps:** Limits on threads a person may create, seats per thread, and pairs per person are enforced inside the writing transaction against the thread row.
 - **Assistant participation switch:** Each seat carries a boolean switch controlling whether messages posted in the thread are forwarded to that person's Aqua.
 
@@ -319,7 +319,8 @@ A share is one owner's explicit grant to use a single credential of their vault,
 
 - **Audience:** One person, the members currently seated in one shared thread, or everyone admitted to the home. Thread membership is evaluated live on every use.
 - **A thread share needs its owner's seat:** Only someone seated in a thread shares with it, and the share is used only while they sit there. The commit that takes their seat away, by whoever's hand, ends it for good: a thread that closes has no shares left, and neither a new seat nor a pair that reopens brings one back.
-- **Checked again as it is sent:** An allowed request that attaches a shared credential remembers its share. As the request is sent (§4.9), that very share, its audience, and both seats are read again, and it is refused where any of them is gone. No other share takes its place, and the use, counted as it was allowed, is not counted twice.
+- **Shared as it was shown:** The confirmation of `share.create` and of `share.audience` names the credential and shows where it goes and with which methods and paths. It is bound to how the credential stands, to the share's revision where there is one, and to the seat its owner has in the thread it is shared with. The commit compares all of that: where the credential was renamed, entered anew, or narrowed since, the share changed, or its owner left that thread and is back, the signature is good for nothing (`share_changed`) and they are asked anew. A call that asks again while such a card waits withdraws it and raises another.
+- **Checked again as it is sent:** An allowed request that attaches a shared credential remembers its share and the revision it was at. As the request is sent (§4.9), that very share, its audience, and both seats are read again, and it is refused where any of them is gone or the share changed in between, even back to what it was. No other share takes its place, and the use, counted as it was allowed, is not counted twice.
 - **Single owner:** A share never outlives its owner's standing, and only its owner can modify or revoke it. Shared threads cannot own shares.
 - **Vault sharing restrictions:** A credential can be shared only when runs attach it to their requests as it is (an API key), it is not disclosable, and its destination names both allowed HTTP methods and paths. An OAuth account, a bundle, and everything a run never sends are refused. Sharing a reagent, to run as its owner, is *(Not built yet)*. A share never discloses secrets.
 - **Usage caps:** Daily caps apply per person and across all users combined. An omitted cap means unlimited; zero disables use.
@@ -370,7 +371,7 @@ Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegati
 - Replacing a secret creates a new revision of the same entry under the same binding, unless the person also changed what it is bound to. An `oauth` account is replaced by no `vault.put`, which is refused before its person is asked to sign and again in the commit: it is connected again.
 - **A rotated intake key.** `vault.intake` asks Teller each time and keeps no answer. Sanctum decides nothing by `kid` itself: it hands every `vault.put` to `seal`, and [Teller](teller.md) §4.3 says how long a message opens and what becomes of one that comes too late.
 - **An `oauth` entry is never sealed by a host.** Teller seals what it redeemed.
-- **Asked again as it goes out.** A run's request waits between its approval and its sending, for a renewal and for its host to be looked up. The transaction that records it as sent asks `Cards::stands` whether what was allowed may still be attached, a person's own credential and a shared one alike: it is live, nobody entered it anew, authorized it again, or narrowed it since, and a share it was allowed by stands (§4.6). Renewing an account's tokens changes nothing of that. What a program or a tool server sends has its leave given anew in the transaction after the lookup, and a registry's is given for each request.
+- **Asked again as it goes out.** A run's request waits between its approval and its sending, for a renewal and for its host to be looked up. The transaction that records it as sent asks `Cards::stands` whether what was allowed may still be attached, a person's own credential and a shared one alike: it is live, nobody entered it anew, authorized it again, or narrowed it since, and a share it was allowed by stands as it was (§4.6). Renewing an account's tokens changes nothing of that. What a program or a tool server sends has its leave given anew in the transaction after the lookup, and a registry's is given for each request.
 - **What each kind is for** decides what is stored of it. Anything else is refused before its person is asked to sign:
 
   | `kind` | Where it is sent | Whether code may see it |
@@ -536,8 +537,9 @@ Sanctum handles concurrent revocations, races, and outages according to the foll
 |---|---|
 | Person is denied while their run is open | Next host call is refused; the run settles as `cancelled` |
 | Two members remove each other concurrently | One write commits first; the second sees its seat gone and is refused |
-| A credential ends, or the share it was allowed by, while an allowed request is not yet sent | The transaction that records it as sent refuses it; the run is told no credential fits |
+| A credential ends, or the share it was allowed by ends or changes, while an allowed request is not yet sent | The transaction that records it as sent refuses it; the run is told no credential fits |
 | A credential is entered anew, authorized again, or narrowed in that time | Refused there too; the run is told that it changed, and its next request is decided anew |
+| What is shared changes, or its owner loses their seat and has one again, before a signed share is made | The commit refuses it (`share_changed`), and a fresh card is raised |
 | Share ends while a card that names it waits | Answering allows nothing: whoever asked is told no credential fits, and *always allow* leaves no standing answer |
 | Member is removed while their Aqua is writing to the thread | The write checks the seat inside its own transaction and is refused |
 | Last two members leave simultaneously | The first commit leaves one member; the second commit closes the thread |

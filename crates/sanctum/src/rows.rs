@@ -463,6 +463,8 @@ pub(crate) struct ShareRow {
     pub(crate) cap_all: Option<u64>,
     pub(crate) live: bool,
     pub(crate) made_at: u64,
+    /// Raised by every change to it.
+    pub(crate) revision: u64,
 }
 
 /// How often one person used one share on one day.

@@ -78,18 +78,18 @@ pub(crate) fn revoke_all(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> R
     core.judge.end_all(&core.rows_mut(tx), athanor)
 }
 
-/// Whether `person` may use `share` in this transaction still: that very one,
-/// whatever else they could use in its place.
+/// The revision `share` is at, if `person` may use it in this transaction
+/// still: that very one, whatever else they could use in its place.
 pub(crate) fn stands(
     core: &Core,
     tx: &WriteTx<'_>,
     person: PersonId,
     share: ShareId,
-) -> Result<bool, Refusal> {
-    let belief = Belief::of(core, tx);
-    match core.judge.shared(&core.rows(tx), belief, person, share) {
-        Ok(_) => Ok(true),
-        Err(why) if why.class == Class::NotFound => Ok(false),
+) -> Result<Option<u64>, Refusal> {
+    let (rows, belief) = (core.rows(tx), Belief::of(core, tx));
+    match core.judge.shared(&rows, belief, person, share) {
+        Ok(_) => Ok(rows.share(share)?.map(|row| row.revision)),
+        Err(why) if why.class == Class::NotFound => Ok(None),
         // Trouble of the home's own says nothing of it.
         Err(why) => Err(why),
     }
@@ -316,15 +316,16 @@ fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     }
 }
 
-/// Whether `owner` may share their credential `entry`. One that is not theirs
+/// `owner`'s credential `entry`, if they may share it. One that is not theirs
 /// is refused as one that is not there.
 pub(crate) fn may_share(
     rows: &Rows<'_, '_>,
     owner: AthanorId,
     entry: EntryId,
-) -> Result<(), Refusal> {
+) -> Result<EntryRow, Refusal> {
     let theirs = |row: &EntryRow| row.live() && row.athanor == owner;
-    may_be_shared(&rows.entry(entry)?.filter(theirs).ok_or(NOTHING)?)
+    let row = rows.entry(entry)?.filter(theirs).ok_or(NOTHING)?;
+    may_be_shared(&row).map(|()| row)
 }
 
 /// Whether `owner` may share with `audience`: someone else the home lets
@@ -452,6 +453,7 @@ mod tests {
             cap_all: None,
             live: true,
             made_at: 1,
+            revision: 1,
         }
     }
 

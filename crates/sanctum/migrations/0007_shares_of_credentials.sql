@@ -21,3 +21,6 @@ DELETE FROM sanctum_answers WHERE share IN
 
 ALTER TABLE sanctum_shares DROP COLUMN subject_kind;
 ALTER TABLE sanctum_shares RENAME COLUMN subject TO entry_id;
+-- Raised by every change to it: a request that was allowed by a share goes out
+-- by it as it was.
+ALTER TABLE sanctum_shares ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;

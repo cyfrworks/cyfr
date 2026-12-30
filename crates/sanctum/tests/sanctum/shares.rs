@@ -3,8 +3,9 @@
 
 //! What may be shared and with whom, asked of the operations themselves over
 //! a home's own rows, and what a test's gates say of shares and of the vault.
-//! The gate here has everyone's changes confirmed; that a share is signed
-//! for, and what it opens, is a home's own to prove (`tests/home/shares.rs`).
+//! The gate here has everyone's changes confirmed and shows nobody what they
+//! are of. That a share is made as it was signed for, and what it opens, is a
+//! home's own to prove (`tests/home/shares.rs`).
 
 use std::sync::Arc;
 
@@ -291,7 +292,6 @@ async fn only_what_its_owner_has_is_shared() {
             "{subject}"
         );
     }
-    answer(rows.share(rows.owner, everyone(KEY)).await);
     let bundle = VaultEntry {
         entry: EntryId::mint(1, [2; 10]),
         name: "Cloud".to_owned(),
@@ -323,28 +323,18 @@ async fn an_audience_is_someone_else_here_a_thread_its_owner_sits_in_or_everyone
 
     let asks = async |audience: Value| {
         let args = json!({ "subject": KEY, "audience": audience });
-        let made = rows.share(owner, args).await;
+        let why = refusal(rows.share(owner, args).await);
         let changed = rows.audience(owner, share, audience).await;
-        match (made, changed) {
-            (Ok(_), Ok(_)) => None,
-            (made, changed) => {
-                let why = refusal(made);
-                assert_eq!(refusal(changed), why);
-                Some(why)
-            }
-        }
+        assert_eq!(refusal(changed), why);
+        why
     };
     let nobody = asks(json!({ "person": PersonId::mint(1, [8; 10]) })).await;
-    let of = nobody.as_ref().map(|why| why.reason.as_str());
-    assert_eq!(of, Some("person_not_found"));
+    assert_eq!(nobody.reason.as_str(), "person_not_found");
     for person in [owner, gone] {
         assert_eq!(asks(json!({ "person": person })).await, nobody);
     }
     let unseated = asks(json!({ "thread": nowhere })).await;
-    assert_eq!(
-        unseated.as_ref().map(|why| why.class),
-        Some(Class::NotFound)
-    );
+    assert_eq!(unseated.class, Class::NotFound);
     for thread in [theirs, closed] {
         assert_eq!(asks(json!({ "thread": thread })).await, unseated);
     }
@@ -353,7 +343,8 @@ async fn an_audience_is_someone_else_here_a_thread_its_owner_sits_in_or_everyone
         json!({ "thread": own }),
         json!({ "everyone": {} }),
     ] {
-        assert_eq!(asks(audience).await, None);
+        // It may be shared so, and nobody was shown what it is of.
+        assert_eq!(asks(audience).await.reason.as_str(), "share_changed");
     }
 }
 

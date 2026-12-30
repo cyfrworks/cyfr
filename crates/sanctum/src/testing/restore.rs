@@ -406,6 +406,7 @@ fn things(
             cap_all: None,
             live,
             made_at: 2,
+            revision: 1,
         };
         rows.add_share(&share)?;
         let used = ShareUse {

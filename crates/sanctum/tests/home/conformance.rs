@@ -2515,16 +2515,14 @@ async fn a_share_moves_as_its_machine_says_and_no_other_way() {
         assert_eq!(is(&me, share).await, ends, "{way}");
         made.push((share, things));
     }
-    // Neither its end again nor another audience brings one back.
-    let over = at(Class::Conflict, "share_ended", Stage::Handler);
+    // Neither its end again nor another audience brings one back, and nobody
+    // is asked to sign for that.
+    let over = at(Class::Conflict, "share_ended", Stage::Fresh);
     for (share, things) in made {
         let args = raw(json!({ "share": share }));
         answer(home.asks(&me, "share.revoke", args).await);
         let audience = self::args("share.audience", &Things { share, ..things });
-        let card = home
-            .signed_for(&signer, &me, "share.audience", &audience)
-            .await;
-        let call = with(card.unwrap(), audience);
+        let call = raw(audience);
         assert_eq!(why(home.asks(&me, "share.audience", call).await), over);
         assert_eq!(is(&me, share).await, ends);
     }

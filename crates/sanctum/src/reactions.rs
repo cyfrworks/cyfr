@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Delivered, EndingCap, PurgeCap, SeatCheck, WriteTx};
+use arca::{AthanorGrant, Delivered, Domain, End, EndingCap, PurgeCap, SeatCheck, WriteTx};
 use prima::{Class, PersonId, Reason, Refusal, ScopeId, SharedThreadId};
 
 use crate::Core;
@@ -23,18 +23,33 @@ pub enum Entered<'x> {
     Nothing,
 }
 
-/// `person`, as whom what they had begun in `thread` is ended, whether or not
-/// they sit there by now, and whoever else does. None of a thread that is not
-/// there or is being erased, which has everything of it deleted, and none of
-/// somebody the home never knew.
-pub(crate) fn ending<'x>(
-    core: &Core,
-    tx: &WriteTx<'x>,
+/// Whoever lost their seat by the record a consumer was handed. What they had
+/// begun there by then is theirs to have ended, whoever sits there since and
+/// whether or not they are back.
+pub struct Left<'r, 'x> {
+    core: Arc<Core>,
+    record: &'r Delivered<'x>,
     thread: SharedThreadId,
     person: PersonId,
-) -> Result<Option<EndingCap<'x>>, Refusal> {
-    let known = core.judge.ends(&core.rows(tx), thread, person)?;
-    Ok(known.then(|| EndingCap::mint(&core.cap, tx, thread, person)))
+}
+
+impl<'x> Left<'_, 'x> {
+    pub fn person(&self) -> PersonId {
+        self.person
+    }
+
+    /// Leave to end `thing`, which is theirs there and was before they left, by
+    /// its own rows as `tx` has them. None where those say otherwise.
+    pub fn ending<D: Domain>(
+        &self,
+        tx: &WriteTx<'x>,
+        end: &'static End<D>,
+        thing: &str,
+    ) -> Result<Option<EndingCap<'x, D>>, Refusal> {
+        let whose = (self.thread, self.person);
+        let of = (thing, self.record.source_revision());
+        Ok(EndingCap::begun(&self.core.cap, tx, end, whose, of)?)
+    }
 }
 
 pub struct Reactions {
@@ -87,13 +102,14 @@ impl Reactions {
     /// Whoever lost their seat by `record`, for a consumer of `SEAT_CHANGED`:
     /// what they had begun there by then is what they began at an older
     /// revision of the thread than the record's. They may sit there again,
-    /// and what they began since is not. None where nobody lost a seat, and
-    /// once the thread is being erased.
-    pub fn left<'x>(
+    /// and what they began since is not. None where nobody lost a seat, of
+    /// somebody the home never knew, and once the thread is being erased, which
+    /// has everything of it deleted.
+    pub fn left<'r, 'x>(
         &self,
         tx: &WriteTx<'x>,
-        record: &Delivered<'x>,
-    ) -> Result<Option<EndingCap<'x>>, Refusal> {
+        record: &'r Delivered<'x>,
+    ) -> Result<Option<Left<'r, 'x>>, Refusal> {
         let Some(ScopeId::Shared(thread)) = record.scope() else {
             return Ok(None);
         };
@@ -108,7 +124,14 @@ impl Reactions {
         if seated || of != thread {
             return Ok(None);
         }
-        ending(&self.core, tx, thread, person)
+        let core = self.core.clone();
+        let ends = core.judge.ends(&core.rows(tx), thread, person)?;
+        Ok(ends.then_some(Left {
+            core,
+            record,
+            thread,
+            person,
+        }))
     }
 
     /// For a consumer of a `…purging` record, once `tx` shows the scope is

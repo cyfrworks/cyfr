@@ -28,8 +28,8 @@ use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Defined, Definition, Disclosure,
-    EntryField, Fact, Line, LineKind, Program, ProgramKey, StorageAction, ToolServer, Withdrawal,
-    preview, unshowable,
+    EntryField, Fact, Lent, Line, LineKind, Program, ProgramKey, StorageAction, ToolServer,
+    Withdrawal, preview, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -861,9 +861,18 @@ impl Signing<'_> {
     }
 }
 
+/// Whether what the confirmation `row` has its person sign for is bound to the
+/// very thing that `also` says, where either says so of any.
+fn is_bound_as(row: &CardRow, also: &[Also]) -> Result<bool, Refusal> {
+    let (_, record) = signing(row)?;
+    let now = also.iter().find(|it| it.name == BINDING);
+    Ok(record.preview.details.get(BINDING) == now.map(|it| &it.value))
+}
+
 /// Step 8. The card its person signed for this very call lets it on,
 /// whether or not the signature was used since. Any other call is answered
-/// with the card that waits for it, raised here when none does.
+/// with the card that waits for it, raised here when none does, or when the
+/// one that does is bound to what is something else by now.
 pub(crate) fn fresh(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -899,12 +908,25 @@ pub(crate) fn fresh(
     let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
     let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
+    let lending = crate::handlers::lending(&rows, found, decl, asked)?;
+    let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
+    also.extend(replacing);
+    also.extend(broadening);
+    also.extend(naming);
+    also.extend(through);
+    also.extend(lending);
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
-        let row = current(&rows, row, now).map_err(read)?;
-        if waits(&row) {
+        let mut row = current(&rows, row, now).map_err(read)?;
+        if !waits(&row) {
+            continue;
+        }
+        if is_bound_as(&row, &also)? {
             return Err(GateRejection::confirm(row.id));
         }
+        // What it would have its person sign for is not so any more.
+        row.state = CardState::Withdrawn;
+        close(&rows, &mut row).map_err(read)?;
     }
     // A change is signed at the address its caller reached the home at: a
     // session's, or the one a device connected to.
@@ -918,11 +940,6 @@ pub(crate) fn fresh(
     };
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
-    let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
-    also.extend(replacing);
-    also.extend(broadening);
-    also.extend(naming);
-    also.extend(through);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let preview = preview(home.clone(), athanor.name, decl, asked, &called, also)
         .map_err(|why| unshowable(&why))?;
@@ -1065,7 +1082,8 @@ impl From<StoreError> for Stop {
 /// with them.
 struct Offer {
     entry: EntryRow,
-    share: Option<ShareId>,
+    /// The share it is theirs to use by, and which revision that is at.
+    share: Option<(ShareId, u64)>,
 }
 
 impl Offer {
@@ -1093,7 +1111,7 @@ impl Offer {
     /// How a standing answer names it.
     fn named(&self) -> String {
         match self.share {
-            Some(share) => share.to_string(),
+            Some((share, _)) => share.to_string(),
             None => self.entry.id.to_string(),
         }
     }
@@ -1102,7 +1120,7 @@ impl Offer {
 /// How a credential stands now: what its person said of it, and which secret
 /// they entered or which account they authorized. An account's tokens are
 /// renewed with nobody there, and it is the same one after that.
-fn bound(entry: &EntryRow) -> Result<Digest, Refusal> {
+pub(crate) fn bound(entry: &EntryRow) -> Result<Digest, Refusal> {
     let stands = (
         entry.kind,
         &entry.destination,
@@ -1262,7 +1280,7 @@ fn named(
         let shared = core.judge.offered(rows, belief, found.person)?;
         offers.extend(shared.into_iter().map(|(share, entry)| Offer {
             entry,
-            share: Some(share.id),
+            share: Some((share.id, share.revision)),
         }));
         Ok(offers)
     };
@@ -1753,10 +1771,16 @@ pub(crate) fn stands(core: &Core, tx: &WriteTx<'_>, allowed: &Allowed) -> Result
     let of = &held.binding;
     let same = grants::same(&core.rows(tx), of.entry, of.revision);
     same.map_err(|why| if why == NO_ENTRY { NO_CREDENTIAL } else { why })?;
-    match allowed.lent {
-        Some((share, person)) if !shares::stands(core, tx, person, share)? => Err(NO_CREDENTIAL),
-        Some(_) | None => Ok(()),
-    }
+    let Some(Lent {
+        share,
+        revision,
+        by,
+    }) = allowed.lent
+    else {
+        return Ok(());
+    };
+    let is_same = shares::stands(core, tx, by, share)? == Some(revision);
+    is_same.then_some(()).ok_or(NO_CREDENTIAL)
 }
 
 /// Permission for the one call `line`, answered in `way`. A secret's is
@@ -1783,8 +1807,13 @@ fn allow(
             // What another shares is used as often as its owner lets it be,
             // and each use is counted in the commit that allows it.
             let lent = offer.share.zip(line.by.person());
-            if let Some((share, person)) = lent {
-                core.judge.count(rows, share, person, shares::day(now))?;
+            let lent = lent.map(|((share, revision), by)| Lent {
+                share,
+                revision,
+                by,
+            });
+            if let Some(Lent { share, by, .. }) = lent {
+                core.judge.count(rows, share, by, shares::day(now))?;
             }
             let attached = attaching(core, rows, line.digest, &offer.entry)?;
             return Ok(Allowed { lent, ..attached });
@@ -1983,7 +2012,11 @@ fn shown(
         about: about
             .map(|it| shortened(&inert(it), MAX_ABOUT_CHARS))
             .collect(),
-        share: best.offer.as_ref().and_then(|offer| offer.share),
+        share: best
+            .offer
+            .as_ref()
+            .and_then(|offer| offer.share)
+            .map(|(share, _)| share),
         bound,
     };
     let for_good = asked_on(catalog, &best.line) != authority::Card::LineOnce;
@@ -2259,8 +2292,11 @@ pub(crate) fn settle(
             // What is shared with its person no more leaves none. Whoever
             // asked is told that there is no such credential as it asks again.
             let share = answers.iter().find_map(|answer| answer.share);
-            let stands = |share| shares::stands(core, tx, found.person, share);
-            if share.map_or(Ok(true), stands)? {
+            let stands = match share {
+                Some(share) => shares::stands(core, tx, found.person, share)?.is_some(),
+                None => true,
+            };
+            if stands {
                 for answer in &answers {
                     rows.put_answer(answer)?;
                 }
@@ -2900,7 +2936,7 @@ mod tests {
             expires_at: None,
             grant: None,
         };
-        let share = shared.then(|| ShareId::mint(1, [1; 10]));
+        let share = shared.then(|| (ShareId::mint(1, [1; 10]), 1));
         Offer { entry, share }
     }
 
@@ -2949,7 +2985,10 @@ mod tests {
             offer("a", None, false, true),
         );
         assert_eq!(own.named(), own.entry.id.to_string());
-        assert_eq!(Some(shared.named()), shared.share.map(|it| it.to_string()));
+        assert_eq!(
+            Some(shared.named()),
+            shared.share.map(|(it, _)| it.to_string())
+        );
         assert_ne!(own.named(), shared.named());
     }
 

@@ -44,7 +44,7 @@ mod witness;
 pub use aside::{Holder, schema_fingerprint};
 pub use blob::{BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, Quota, StagedBlob};
 pub use domain::{
-    BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape,
+    BlobColumn, Change, Domain, DomainSpec, End, Export, Migration, Query, SearchIndex, Shape,
     Statement, Statements, Table, TableScope,
 };
 pub use error::StoreError;
@@ -58,8 +58,8 @@ pub use store::{
     WallTime,
 };
 pub use tx::{
-    AthanorRead, AthanorTx, Changed, EitherRead, EndingTx, HomeRead, HomeTx, Params, PurgeTx,
-    Purged, ReadTx, Record, Row, ScopedRead, ScopedTx, SecurityRead, SecurityTx, SharedRead,
-    SharedTx, Tx, Value, WriteTx,
+    AthanorRead, AthanorTx, Changed, EitherRead, HomeRead, HomeTx, Params, PurgeTx, Purged, ReadTx,
+    Record, Row, ScopedRead, ScopedTx, SecurityRead, SecurityTx, SharedRead, SharedTx, Tx, Value,
+    WriteTx,
 };
 pub use witness::{AthanorGrant, EndingCap, PurgeCap, SeatCheck, SecurityCap, StandingRev};

@@ -11,7 +11,9 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, EndingCap, Head, ReadTx, SeatCheck, StandingRev, Tx, WriteTx};
+use arca::{
+    AthanorGrant, Domain, End, EndingCap, Head, ReadTx, SeatCheck, StandingRev, Tx, WriteTx,
+};
 use prima::{
     AthanorId, Class, Operation, PersonId, Reason, Refusal, Revision, SharedThreadId, ThreadRef,
 };
@@ -24,7 +26,7 @@ use crate::ops::shared_thread::{Person, Sitting, SittingKind};
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
-use crate::{Admitted, Core, reactions, shares};
+use crate::{Admitted, Core, shares};
 
 /// Rises whenever a shared thread, or how someone sits in one, changes.
 pub const SHARED_THREADS: Head = Head::new("sanctum.shared_thread.changed");
@@ -275,17 +277,23 @@ impl SharedThreads {
         Ok(sits.title.or(other).unwrap_or_default())
     }
 
-    /// `person`, as whom something they began in `thread` is ended once its
-    /// time has come, whether or not they still sit there. Its owner's own row
-    /// says whose it is and that it is due. None of a thread that is not there
-    /// or is being erased.
-    pub fn left<'x>(
+    /// Leave to end `thing`, which `person` began in `thread`, once its time has
+    /// come, whether or not they still sit there. Its own rows say in `tx` whose
+    /// it is, that it is open and that it is due. None where they say otherwise,
+    /// and of a thread that is not there or is being erased.
+    pub fn due<'x, D: Domain>(
         &self,
         tx: &WriteTx<'x>,
-        thread: SharedThreadId,
-        person: PersonId,
-    ) -> Result<Option<EndingCap<'x>>, Refusal> {
-        reactions::ending(&self.core, tx, thread, person)
+        end: &'static End<D>,
+        (thread, person): (SharedThreadId, PersonId),
+        thing: &str,
+    ) -> Result<Option<EndingCap<'x, D>>, Refusal> {
+        let core = &self.core;
+        if !core.judge.ends(&core.rows(tx), thread, person)? {
+            return Ok(None);
+        }
+        let due = EndingCap::due(&core.cap, tx, end, (thread, person), thing);
+        Ok(due?)
     }
 
     /// The thread that was made by the call of `key`.

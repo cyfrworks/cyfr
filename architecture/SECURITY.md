@@ -108,6 +108,7 @@ Core authority and isolation invariants are encoded as unforgeable Rust witness 
 | `WriteTx<'lease>` | Arca's writer thread | Home lease was valid when the transaction started | That external side effects were fenced |
 | `AthanorGrant<'x>` | `sanctum`, inside transaction `'x` | Valid strictly within transaction `'x` (never usable in a sibling transaction) | That Sanctum picked the right athanor |
 | `SeatCheck<'x>` | `sanctum`, inside transaction or snapshot `'x` | Same single-transaction `'x` binding for a live thread seat | That Sanctum actually queried the seat row (verified by Sanctum's own tests) |
+| `EndingCap<'x, D>` | `sanctum::Reactions::left` and `sanctum::SharedThreads::due`, inside transaction `'x` | One thing that one person had begun in one thread is open there, and is due or older than their leaving; it may be ended once | A seat, or read or write access of any other kind |
 | `PurgeCap<'x>` | `sanctum::Reactions::purge`, inside transaction `'x` | Scope is being erased and remaining rows may be deleted | Read or write access of any other kind |
 | `AthanorTx`, `SharedTx` (and read twins) | Transaction given `AthanorGrant` or `SeatCheck` | Every statement accesses rows of exactly one owner | That the chosen owner matches business intent |
 | `SecurityCap` | `Store::open` (once per open) | Holder may access security tables and mint grants/seat checks | Caller authorization |

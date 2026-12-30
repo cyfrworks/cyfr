@@ -1088,6 +1088,42 @@ async fn leave_for_one_use_ends_with_the_credential_it_was_given_for() {
     assert_eq!(refused(home.checks(line(6)).await), changed);
 }
 
+/// The same of a credential that somebody else shares: its owner enters it anew
+/// or narrows it, and whoever was allowed to use it once is asked about what it
+/// is now, though it is shared with them still.
+#[tokio::test]
+async fn leave_for_one_use_of_what_is_shared_is_for_the_credential_it_was() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let key = |revision| {
+        let mut key = a_key("Key", "api_key", KEY, revision);
+        key["destination"]["paths"] = json!(["/v1"]);
+        key
+    };
+    home.stores(&me, key(1)).await;
+    let everyone = json!({ "everyone": {} });
+    let share = home.lends_key(person_of(&me), KEY, everyone).await;
+    let line = |number| asks(&him, number, "code", credential("openai"));
+
+    home.asked_and(&him, line(1), "allow_once").await;
+    assert!(is_allowed(&home.checks(line(1)).await));
+    home.asked_and(&him, line(2), "allow_once").await;
+    home.stores(&me, key(2)).await;
+    assert_eq!(refused(home.checks(line(2)).await), "revision_not_next");
+    home.asked_and(&him, line(3), "allow_once").await;
+    let mut narrower = key(3)["destination"].take();
+    narrower["paths"] = json!(["/v1/chat"]);
+    home.seals();
+    let narrower = json!({ "entry": KEY, "destination": narrower });
+    answer(home.update(&me, narrower).await);
+    assert_eq!(refused(home.checks(line(3)).await), "revision_not_next");
+    assert!(home.offered(person_of(&him), share).await.is_some());
+    home.asked_and(&him, line(4), "allow_once").await;
+    assert!(is_allowed(&home.checks(line(4)).await));
+}
+
 /// A card that waits for leave to use a credential ends with it, whether it is
 /// open or was left for its person, and one of somebody it is shared with too:
 /// whoever asked is told.

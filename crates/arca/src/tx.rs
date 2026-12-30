@@ -144,10 +144,10 @@
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 
-use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq};
+use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq, SharedThreadId};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
-use crate::domain::{Change, Domain, Query, Shape};
+use crate::domain::{Change, Domain, End, Query};
 use crate::engine::{Engine, Place, unsigned};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
@@ -339,14 +339,43 @@ impl<'x> WriteTx<'x> {
         }
     }
 
-    /// What one person had begun in a shared thread, to be ended and nothing
-    /// else.
-    pub fn ending(&self, cap: &EndingCap<'x>) -> EndingTx<'_, 'x> {
-        EndingTx {
-            tx: self,
-            scope: ScopeId::Shared(cap.thread()),
-            person: cap.person(),
+    /// Ends the one thing `cap` is for, as its domain declares that it ends
+    /// with nobody there, and lets go of what its rows held.
+    pub fn end<D: Domain>(&self, cap: EndingCap<'x, D>) -> Result<(), StoreError> {
+        let whose = Place::Shared(ScopeId::Shared(cap.thread()), cap.person());
+        let end = cap.end();
+        self.ends(end, whose, cap.thing(), end.over()).map(drop)
+    }
+
+    fn ends<D: Domain>(
+        &self,
+        end: &End<D>,
+        whose: Place,
+        thing: &str,
+        state: &str,
+    ) -> Result<Changed, StoreError> {
+        let at = (self.engine, whose);
+        let thing = ("thing", Value::Text(thing));
+        let held: Vec<Held> = many(at, end.holds(), &[thing])?;
+        let ended = run(at, end.ends(), &[thing, ("state", Value::Text(state))])?;
+        if ended.0 > 0 {
+            for Held(holder) in &held {
+                self.let_go(whose.scope().ok_or(StoreError::Internal)?, holder)?;
+            }
         }
+        Ok(ended)
+    }
+
+    /// Whether `query` finds anything in `thread`, asked as `person`.
+    pub(crate) fn finds<D: Domain>(
+        &self,
+        query: &Query<D>,
+        (thread, person): (SharedThreadId, PersonId),
+        params: &dyn Params,
+    ) -> Result<bool, StoreError> {
+        let at = Place::Shared(ScopeId::Shared(thread), person);
+        let found: Vec<Found> = many((self.engine, at), query, params)?;
+        Ok(!found.is_empty())
     }
 
     /// `D`'s own rows of the home: a cursor, a chat platform's offset. They
@@ -689,6 +718,19 @@ impl<'x> SharedTx<'_, 'x> {
         self.tx.security(cap)
     }
 
+    /// Ends `thing`, if whoever has the seat is one of those whose it is and it
+    /// is open, as `state`, which is another than that, and lets go of what its
+    /// rows held. It says of how many rows that was.
+    pub fn end<D: Domain>(
+        &self,
+        end: &'static End<D>,
+        thing: &str,
+        state: &str,
+    ) -> Result<Changed, StoreError> {
+        let whose = Place::Shared(self.scope, self.person);
+        self.tx.ends(end, whose, thing, state)
+    }
+
     fn began(&self) -> WallTime {
         self.tx.now
     }
@@ -710,6 +752,24 @@ impl SharedRead<'_, '_> {
 
     fn place(&self) -> (&Engine, Place) {
         (self.engine, Place::Shared(self.scope, self.person))
+    }
+}
+
+/// That there is a row, whatever it says.
+struct Found;
+
+impl Record for Found {
+    fn read(_: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self)
+    }
+}
+
+/// Who holds what a row refers to.
+struct Held(HolderId);
+
+impl Record for Held {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(HolderId(row.text("holder")?.to_owned())))
     }
 }
 
@@ -997,37 +1057,6 @@ impl<D: Domain> HomeTx<'_, '_, D> {
     /// Tells whoever watches `head` to look again, once this commits.
     pub fn signal(&self, head: Head) {
         self.tx.raise(head);
-    }
-}
-
-/// Ends what somebody had begun in a shared thread. It reads nothing and puts
-/// nothing there. Every statement finds that person as `:seat`, as one of
-/// `SharedTx` does.
-pub struct EndingTx<'t, 'x> {
-    tx: &'t WriteTx<'x>,
-    scope: ScopeId,
-    person: PersonId,
-}
-
-impl EndingTx<'_, '_> {
-    /// Changes or deletes rows of the thread, and says of how many it was.
-    pub fn run<D: Domain>(
-        &self,
-        change: &'static Change<D>,
-        params: impl Params,
-    ) -> Result<Changed, StoreError> {
-        let statement = change.statement();
-        if matches!(statement.shape, Shape::Insert { .. }) {
-            let why = "it puts a row where what was begun is only ended";
-            return Err(crate::db::defect(statement.name, why));
-        }
-        let place = Place::Shared(self.scope, self.person);
-        run((self.tx.engine, place), change, &params)
-    }
-
-    /// Lets go of all `held_by` holds there, and of what it was charged.
-    pub fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError> {
-        self.tx.let_go(self.scope, &held_by)
     }
 }
 
