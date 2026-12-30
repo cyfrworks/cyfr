@@ -557,8 +557,8 @@ async fn an_account_that_was_narrowed_waits_for_nobody() {
     assert_eq!(narrowed["revision"], 2);
 }
 
-/// Words that are no scope are refused before anyone signs for them, and more
-/// of them than an address holds before the change is made.
+/// Words that are no scope, and more of them than a card names, are refused
+/// before anyone signs for them.
 #[tokio::test]
 async fn scopes_that_cannot_be_asked_for_are_refused() {
     let home = home();
@@ -576,8 +576,8 @@ async fn scopes_that_cannot_be_asked_for_are_refused() {
     }
     let long = "s".repeat(255);
     let many = for_(&[long.as_str(); 20]);
-    let refused = why(home.asks_for(&me, &alice(), many).await);
-    let too_long = at(Class::InvalidArgument, "scopes_too_long", Stage::Handler);
+    let refused = why(home.authorize(&me, raw(many)).await);
+    let too_long = at(Class::InvalidArgument, "scopes_too_long", Stage::Fresh);
     assert_eq!(refused, too_long);
 }
 
@@ -969,7 +969,8 @@ async fn a_client_that_is_replaced_says_which_accounts_it_cuts_off() {
     home.tells(tokens("tokens of the second", None, None));
     home.back(&me, &state).await.unwrap();
     let two = Some("2. Each has to be connected again.".to_owned());
-    assert_eq!(through(another("id", "client-2")).await, two);
+    // Another call than before, whose card waits still.
+    assert_eq!(through(another("id", "client-3")).await, two);
 }
 
 /// An account is kept with no more scopes than it could be asked for with, so
