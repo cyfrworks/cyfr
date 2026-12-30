@@ -24,10 +24,10 @@ impl Consumer for Settled {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let Self(engine) = self;
-        let CardSettled { card, allowed } = record.read()?;
+        let CardSettled { card, asks_again } = record.read()?;
         if let Entered::Athanor(grant) = engine.sanctum.reactions().enter(tx, record)? {
             let rows = tx.athanor(&grant);
-            let next = engine.turns(tx, &rows).card_settled(card, allowed)?;
+            let next = engine.turns(tx, &rows).card_settled(card, asks_again)?;
             engine.starts_after(tx, next.into_iter().collect());
         }
         Ok(Reaction::Done)

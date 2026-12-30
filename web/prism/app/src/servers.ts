@@ -6,7 +6,8 @@
 
 import { button, el } from "./dom.ts";
 import type { At } from "./gen/toolserver.ts";
-import { type Ground, Missing, Page, facts, part, pill, row, several } from "./parts.ts";
+import { type Ground, Missing, Page, facts, part, pill, row } from "./parts.ts";
+import { words } from "../../shared/src/lists.ts";
 
 const FIELDS = [
   { name: "url", label: "Its address", optional: true, like: "https://mcp.example/mcp" },
@@ -24,7 +25,7 @@ export function atOf({ url, program, entry, header, template }: Record<string, a
   return { url: { url, ...(entry ? { attached: { entry, header: header ?? "authorization", ...(template ? { template } : {}) } } : {}) } };
 }
 
-const toolsOf = ({ tools }: Record<string, any>) => (tools ? { tools: several(tools) } : {});
+const toolsOf = ({ tools }: Record<string, any>) => (tools ? { tools: words.read(tools) } : {});
 
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
