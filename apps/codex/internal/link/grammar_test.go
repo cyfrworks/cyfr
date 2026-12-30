@@ -62,7 +62,8 @@ func TestControlVectors(t *testing.T) {
 	v := readVectors(t)
 	if v.Control.Path != ControlPath || v.Control.Protocol != ControlProtocol ||
 		http.CanonicalHeaderKey(v.Control.SecretHeader) != SecretHeader ||
-		http.CanonicalHeaderKey(v.Control.PeerHeader) != PeerHeader {
+		http.CanonicalHeaderKey(v.Control.PeerHeader) != PeerHeader ||
+		http.CanonicalHeaderKey(v.Control.ConnectionsHeader) != ConnectionsHeader {
 		t.Errorf("the control names are %+v", v.Control)
 	}
 	for _, row := range v.Messages {
