@@ -89,6 +89,8 @@ pub enum OpenError {
     /// The object storage the home is kept in does not answer, or not whether
     /// the home is this node's.
     Unreached,
+    /// The home cannot write its next claim within the size limit.
+    ClaimTooLarge,
     /// The home is kept in object storage as well, and opens by its claim
     /// there alone, which whoever opens it did not say how to reach.
     Unclaimed,
@@ -659,6 +661,8 @@ pub enum LeaseLost {
     /// Object storage did not have what was committed in time, or this
     /// opening's claim.
     Unshipped,
+    /// The home cannot write its next claim within the size limit.
+    ClaimTooLarge,
 }
 
 /// Renews the home's lease until it is lost or let go.

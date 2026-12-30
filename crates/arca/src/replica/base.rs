@@ -39,7 +39,7 @@ use crate::replica::bucket::{
 use crate::replica::claim::{Base, Record};
 use crate::replica::pull::{self, last_put};
 use crate::replica::{Home, SETTLES_WITHIN, Shared};
-use crate::store::{Lane, OpenError};
+use crate::store::{Lane, OpenError, WallTime};
 
 /// How long a piece of a copy is.
 pub(crate) const PIECE: u64 = 4 * 1024 * 1024;
@@ -166,6 +166,15 @@ impl Copier {
                 // it is, and rests until the next.
                 shared.signals(|signals| signals.tends = true);
                 let copied = if copies { self.copies(&home) } else { Ok(()) };
+                let copy_failed = copied.is_err();
+                if copy_failed && self.goes_on().is_ok() {
+                    eprintln!(
+                        "arca: replication copy failed for home {} ({} runs in its claim). \
+                         Check object storage and local blobs.",
+                        record.home.as_str(),
+                        record.runs.len(),
+                    );
+                }
                 let failed = copied.and_then(|()| self.sweeps(&home)).is_err();
                 fails = if failed { fails.saturating_add(1) } else { 0 };
                 swept = (!failed).then(Instant::now);
@@ -174,6 +183,10 @@ impl Copier {
                     let put_off = signals.put_off.filter(|at| *at > now);
                     let next = now + PUT_OFF.as_millis() as u64;
                     signals.put_off = failed.then(|| put_off.unwrap_or(next));
+                    if copies {
+                        signals.copy_failed_since =
+                            copy_failed.then(|| signals.copy_failed_since.unwrap_or(WallTime(now)));
+                    }
                 });
             }
             shared.signals(|signals| signals.tends = false);

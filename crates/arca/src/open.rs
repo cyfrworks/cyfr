@@ -136,6 +136,7 @@ impl From<LeaseLost> for OpenError {
             LeaseLost::RanOut => Self::Held,
             LeaseLost::Claimed => Self::Elsewhere,
             LeaseLost::Unshipped => Self::Unreached,
+            LeaseLost::ClaimTooLarge => Self::ClaimTooLarge,
         }
     }
 }

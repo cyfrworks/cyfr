@@ -58,8 +58,8 @@ pub struct Opening {            // answered once per process by Store::open
     pub standing: FileStanding, // Fresh | Continued | RestoreDeclared(id)
 }
 pub enum OpenError { Held, RolledBack { row: Option<Mark>, floor: Mark }, UnknownMigration,
-                     Elsewhere, Unreached, Unclaimed, Behind, Unrestorable, /* … */ }   // the last five: §4.10
-pub enum LeaseLost { RanOut, Claimed, Unshipped }                                     // §4.1, §4.10
+                     Elsewhere, Unreached, ClaimTooLarge, Unclaimed, Behind, Unrestorable, /* … */ }
+pub enum LeaseLost { RanOut, Claimed, Unshipped, ClaimTooLarge }                       // §4.1, §4.10
 
 impl Store {
     pub async fn write<T, E, F>(&self, lane: Lane, f: F) -> Result<T, E>
@@ -481,6 +481,7 @@ A home may be kept in its hosting group's object storage as well as on its own d
 It is the only fence. S3 conditions apply to one key, so no claim can keep a stale node from writing other keys; instead, a segment or a copy belongs to the home only once this record names it. What a node that lost the home still writes is named by nothing and is swept.
 
 - **It has one form.** A reader writes what it read again and takes it only if the bytes are the same, so the home and `cyfr-hostd` never read one record as two. Anything else at the key is no claim, and the home does not open by it.
+- **It fits its readers.** The home and `cyfr-hostd` read and write claims of at most 64 KiB. A new opening refuses to write a claim over 32 KiB (`ClaimTooLarge`, exit `78`). The headroom lets the current opening add its run, finish a copy, and shorten the claim.
 - **Every change is one conditional write** in the place of the version its writer read (`If-Match`, or `If-None-Match: *` for the first). `write` is random each time, so no version ever comes back.
 - **A write nobody heard of is never settled by reading alone,** since it may still land later. It is written again in the place of the same version, and only one of them can be there. If an earlier one is found to have landed, the claim counts from when *that* write began.
 
@@ -525,7 +526,7 @@ Writing the claim never gives an unshipped commit more time, and an acknowledgme
 
 - It is made on its own thread from the live file, in 4 MiB pieces named by their digests, so unchanged pieces are not sent again and an interrupted copy resumes.
 - The file may be folded into meanwhile: the copy counts from the last full fold before it began, and the log after that place holds every page that changed since. Shipping, folding, and the claim therefore never wait for a copy.
-- A copy that lacks a blob somebody holds is never named: a blob that is missing or damaged on this disk keeps the copy before, and the home tries again.
+- A copy that lacks a blob somebody holds is never named: a blob that is missing or damaged on this disk keeps the copy before, and the home tries again. Each failed copy is logged with the number of runs in the claim. `cyfrd admin dump` shows when the current opening first failed to make a copy (`copy_failed_since`) until a copy succeeds.
 - After a copy, and daily, whatever is 24 hours old and referred to by nothing is deleted. Erased content leaves the storage within a copy plus 24 hours, however often the home opened and closed in between.
 - **No key is used twice.** A deletion that nobody heard of may still be done long after. So each piece and each blob is put at a key that ends in a mark of its own (the opening's generation and a count), also when the same bytes were there before; the list of a copy names its pieces with their marks, and of a blob's keys the greatest is the last. What is there already is counted on only where it is listed and nobody can have deleted it: pieces of the named copy, anything younger than 24 hours, and blobs of the history the home is in.
 - `Store::upkeep` says whether the home is at a copy or a sweep, and when it is to be next: 7 days after the last copy was made, and, where something was too young to delete, as soon as the oldest of it is old enough, or a day after that copy where that comes first. `cyfrd` does not rest during the one and reports the other as its next wake, so a home that is closed most of the time is opened for it. One that failed is tried again a minute later, and later each time up to an hour; the home is at work during each try and rests between two, and one that closed is due again within the hour.

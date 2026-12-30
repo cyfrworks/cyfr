@@ -140,6 +140,8 @@ pub struct Upkeep {
     /// When it is to be at that next. It stays the same until it was, and is
     /// past where it is to be now.
     pub due: WallTime,
+    /// The first failed copy of this opening since its last successful copy.
+    pub copy_failed_since: Option<WallTime>,
 }
 
 /// What each waits for of the others.
@@ -165,6 +167,8 @@ struct Signals {
     sweeps_at: Option<u64>,
     /// When what failed is to be tried again by a home that closes until then.
     put_off: Option<u64>,
+    /// When the current streak of failed copies began.
+    copy_failed_since: Option<WallTime>,
     /// Who waits for the last of it, where the home is to be let go of.
     closes: Option<oneshot::Sender<Result<(), LeaseLost>>>,
     /// Whether nobody sends any more.
@@ -261,6 +265,7 @@ impl Shared {
         Upkeep {
             goes_on: signals.tends,
             due: WallTime(signals.put_off.unwrap_or(next)),
+            copy_failed_since: signals.copy_failed_since,
         }
     }
 
@@ -565,11 +570,12 @@ fn claims_once(
     );
     let began = settles(terms.pace, || {
         match held.write(next.clone(), terms.machine.boot_ms()) {
-            Ok(began) => Some(Some(began)),
-            Err(Unwritten::Lost) => Some(None),
+            Ok(began) => Some(Ok(Some(began))),
+            Err(Unwritten::Lost) => Some(Ok(None)),
             Err(Unwritten::Unsettled) => None,
+            Err(Unwritten::TooLarge) => Some(Err(OpenError::ClaimTooLarge)),
         }
-    })?;
+    })??;
     let Some(began) = began else {
         return Ok(None);
     };

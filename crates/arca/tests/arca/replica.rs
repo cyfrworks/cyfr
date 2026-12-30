@@ -1547,6 +1547,7 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
     });
     let opening = opened(&folder, &clock, &storage.replica("node-a")).unwrap();
     let goes_on = || opening.store.upkeep().unwrap().goes_on;
+    let copy_failed_since = || opening.store.upkeep().unwrap().copy_failed_since;
     let tried = || {
         let asked = storage.asked().into_iter();
         asked.filter(|it| it.key == "blobs/").count()
@@ -1555,6 +1556,7 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
     let mut waits = Vec::new();
     while waits.len() < 4 {
         eventually("the end of one", || !goes_on());
+        assert_eq!(copy_failed_since(), Some(opening.store.now()));
         let (ended, tries) = (Instant::now(), tried());
         eventually("the next", || tried() > tries);
         waits.push(ended.elapsed());
@@ -1567,6 +1569,7 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
     is_let.store(true, Ordering::SeqCst);
     eventually("the end of it", || !goes_on());
     assert!(has_base(&storage));
+    assert_eq!(copy_failed_since(), None);
 }
 
 /// What a copy took the place of is gone a day after it, however often the home

@@ -228,6 +228,90 @@ fn a_claim_is_what_the_vector_has_for_one() {
     }
 }
 
+#[cfg(feature = "testkit")]
+fn claim_of_size(runs: u64, size: usize) -> Record {
+    use super::claim::Run;
+
+    let vector = Vector::read();
+    let claim = &vector.section("claims")[2];
+    let mut record = Record::read(text(claim, "text").as_bytes()).unwrap();
+    record.base = None;
+    record.standby = None;
+    record.owner = "a".to_owned();
+    record.generation = Generation::new(runs).unwrap();
+    let at = record.at.as_mut().unwrap();
+    (at.seq, at.generation) = (runs, record.generation);
+    record.runs = (1..=runs)
+        .map(|seq| Run {
+            generation: Generation::new(seq).unwrap(),
+            from: seq,
+            to: seq,
+        })
+        .collect();
+    let unpadded = record.write().unwrap().len();
+    record.owner.push_str(&"a".repeat(size - unpadded));
+    record
+}
+
+#[cfg(feature = "testkit")]
+#[test]
+fn a_claim_fits_what_its_readers_can_read() {
+    use crate::testkit::Storage;
+
+    let place = Place::new();
+    let storage = Storage::at(&place.0.join("replica.sock"));
+    let record = claim_of_size(1_632, 64 * 1024);
+    let bucket = Bucket::new(storage.replica(&record.owner).socket, Default::default());
+    let mut held = Held::new(bucket, record.clone(), None);
+    assert!(held.write(record, 0).is_ok());
+    let kept = storage.get(CLAIM).unwrap();
+    assert_eq!(kept.len(), 64 * 1024);
+    assert_eq!(Record::read(&kept), Some(held.record.clone()));
+
+    let mut too_large = held.record.clone();
+    too_large.owner.push('a');
+    let text = too_large.write().unwrap();
+    assert_eq!(held.write(too_large, 1), Err(Unwritten::TooLarge));
+    assert_eq!(storage.get(CLAIM), Some(kept));
+    assert_eq!(Record::read(text.as_bytes()), None);
+}
+
+#[cfg(feature = "testkit")]
+#[test]
+fn a_claim_leaves_room_for_the_opening_to_ship_and_copy() {
+    use super::claim::Base;
+    use crate::testkit::Storage;
+
+    let place = Place::new();
+    let storage = Storage::at(&place.0.join("replica.sock"));
+    let record = claim_of_size(840, 32 * 1024 + 1);
+    let replica = storage.replica(&record.owner);
+    let bucket = Bucket::new(replica.socket.clone(), Default::default());
+    let kept = record.write().unwrap();
+    storage.put(CLAIM, kept.as_bytes());
+    let mut held = Held::new(bucket, record.clone(), storage.version(CLAIM));
+    let reopened = record.opened(&replica, record.generation.next().unwrap());
+    assert_eq!(held.write(reopened, 0), Err(Unwritten::TooLarge));
+    assert_eq!(storage.get(CLAIM).as_deref(), Some(kept.as_bytes()));
+    let at = record.at.unwrap();
+    let base = Base {
+        seq: at.seq,
+        chain: at.chain,
+        bytes: at.bytes,
+        pieces: no_chain(),
+        made_at: 0,
+    };
+    let compacted = record.shipped(None, Some(base));
+    assert_eq!(held.write(compacted.clone(), 1), Ok(1));
+    assert_eq!(
+        held.write(
+            compacted.opened(&replica, record.generation.next().unwrap()),
+            2
+        ),
+        Ok(2)
+    );
+}
+
 #[test]
 fn a_segment_and_a_list_of_pieces_are_the_vectors() {
     let vector = Vector::read();
@@ -610,6 +694,7 @@ fn history(seed: u64, waits: u64) -> (u32, u32, bool) {
                         Ok(began) => standing.written(now, began, true),
                         Err(Unwritten::Unsettled) => {}
                         Err(Unwritten::Lost) => standing.loses(LeaseLost::Claimed),
+                        Err(Unwritten::TooLarge) => panic!("the claim has no runs"),
                     }
                     if standing.holds(now).is_err() {
                         node.has = None;

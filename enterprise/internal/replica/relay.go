@@ -183,7 +183,8 @@ func asks(head []byte, size int64) (a asked, err error) {
 	default:
 		return a, errAsked
 	}
-	if err != nil || len(said) > 0 || size > mostBody || size > 0 && a.op != "put" {
+	if err != nil || len(said) > 0 || size > mostBody || size > 0 && a.op != "put" ||
+		a.key == claimKey && size > mostClaim {
 		return a, errAsked
 	}
 	return a, nil
@@ -324,7 +325,6 @@ func (g *Group) Claim(ctx context.Context, home string) (*Claim, string, error) 
 		return nil, "", failed("reading the home's claim", is)
 	}
 	defer body.Close()
-	const mostClaim = 64 << 10
 	text, err := io.ReadAll(io.LimitReader(body, mostClaim+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrSilent, err)

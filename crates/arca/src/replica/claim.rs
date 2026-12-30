@@ -15,7 +15,9 @@ use crate::replica::Replica;
 use crate::replica::bucket::{Bucket, CLAIM, Got, If, Put};
 
 /// The most bytes a record has.
-const MAX_RECORD: u64 = 64 * 1024;
+const MAX_RECORD: usize = 64 * 1024;
+/// A new opening needs room to add its own run while a copy is still due.
+const MAX_OPENING_RECORD: usize = MAX_RECORD / 2;
 
 /// A place in the home's log. All that was committed up to there is in the
 /// storage once the record has it as `at`.
@@ -235,6 +237,9 @@ impl Record {
     /// The record `bytes` spell, in the one form there is of it. One that says
     /// something it could not have come to is none.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_RECORD {
+            return None;
+        }
         let mut said = Said::of(json::read(bytes).ok()?)?;
         let record = Self {
             home: HomeId::parse(&said.text("home")?).ok()?,
@@ -377,7 +382,7 @@ pub(crate) enum Found {
 }
 
 pub(crate) fn find(bucket: &Bucket) -> Found {
-    match bucket.get(CLAIM, MAX_RECORD) {
+    match bucket.get(CLAIM, MAX_RECORD as u64) {
         Got::Is { bytes, version } => match Record::read(&bytes) {
             Some(record) => Found::There(Box::new(record), version),
             None => Found::Damaged,
@@ -394,6 +399,8 @@ pub(crate) enum Unwritten {
     Lost,
     /// It is not known. Asking again may settle it.
     Unsettled,
+    /// The claim has reached the size limit for this write.
+    TooLarge,
 }
 
 /// The record as this opening wrote it last.
@@ -440,7 +447,14 @@ impl Held {
             write: nonce(),
             ..next
         };
-        let text = next.write().ok_or(Unwritten::Unsettled)?;
+        let text = next
+            .write()
+            .filter(|_| next.is_whole())
+            .ok_or(Unwritten::Unsettled)?;
+        let opening = next.generation != self.record.generation;
+        if text.len() > MAX_RECORD || opening && text.len() > MAX_OPENING_RECORD {
+            return Err(Unwritten::TooLarge);
+        }
         let when = self.version.as_deref().map_or(If::Absent, If::Is);
         match self.bucket.put(CLAIM, text.as_bytes(), when) {
             Put::Done(version) => {

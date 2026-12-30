@@ -109,10 +109,12 @@ impl Shipper {
                 // written, and has no more time by that.
                 came = self.beats().and(came);
             }
-            if came == Err(Unwritten::Lost) {
-                shared.standing.loses(LeaseLost::Claimed);
-                return;
+            match came {
+                Err(Unwritten::Lost) => shared.standing.loses(LeaseLost::Claimed),
+                Err(Unwritten::TooLarge) => shared.standing.loses(LeaseLost::ClaimTooLarge),
+                Ok(()) | Err(Unwritten::Unsettled) => continue,
             }
+            return;
         }
     }
 
@@ -306,6 +308,7 @@ impl Shipper {
                 // That was what was on its way before. The rest is next.
                 Ok(()) => {}
                 Err(Unwritten::Lost) => return Err(LeaseLost::Claimed),
+                Err(Unwritten::TooLarge) => return Err(LeaseLost::ClaimTooLarge),
                 Err(Unwritten::Unsettled) if Instant::now() < until => {
                     self.shared.waits(self.shared.pace.again, |_| false);
                 }
