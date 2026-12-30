@@ -132,6 +132,7 @@ function file(ground: Ground, path: string): View {
     button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
     button("Download", () => page.does(() => kernel.download({ kind: "file", path })), { class: "primary" }),
   );
+  if (path === APPEARANCE_PATH) page.add(el("p", { class: "quiet" }, "This keeps your theme and thread view, as you chose them in Settings. Removed or renamed, it is not found the next time Prism looks, and Prism goes back to CYFR Classic and the Studio view."));
   page.add(shown);
   void read();
   return {

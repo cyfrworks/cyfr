@@ -272,6 +272,12 @@ test("the file that keeps how a person's Prism looks says what it is, and is cha
   assert.match(look.textContent, /Your theme and thread view/);
   look.button("Change in Settings").click();
   assert.deepEqual(gone, [{ page: "settings", section: "appearance" }]);
+
+  // Its own page says what becomes of it, by the names Settings has for them, and no other file's does.
+  const its = await shown(files(on, "data/prism-appearance.json"));
+  const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
+  assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
+  assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
