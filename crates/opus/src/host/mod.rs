@@ -176,6 +176,17 @@ impl Live<'_, '_> {
             .entries()
             .runnable(&self.rows, &self.run.entry)
     }
+
+    /// Which case its function `returned`, as the version that ran declares
+    /// what it returns. None of one that declares no `result`.
+    fn case_of(&self, of: &Of, returned: &Value) -> Result<Option<Answered>, Refusal> {
+        let entries = of.compendium.entries();
+        let functions = entries.inspect(&self.rows, &self.run.entry)?.functions;
+        let function = functions.as_ref();
+        let function = function.and_then(|all| described(all, &self.run.function));
+        let returns = function.and_then(|function| function.get("result"));
+        Ok(returns.and_then(|returns| Answered::of(returned, returns)))
+    }
 }
 
 impl Of {

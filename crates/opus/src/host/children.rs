@@ -20,7 +20,7 @@ use prima::{Class, EntryRef, Generation, Reason, Refusal, RunId};
 
 use super::{Halt, LOST, Live, Of, Step, answered, deliverable, denied, unread};
 use crate::core::budget::{DEPTH, Kind};
-use crate::core::run::{Attempt, Closed};
+use crate::core::run::Attempt;
 use crate::locus::calls::{Child, read_admit_child, read_release_child};
 use crate::locus::host::Answer;
 use crate::locus::{now_ms, random};
@@ -103,6 +103,7 @@ impl Opus {
             // Whatever it names is told the same, unread: nobody learns so
             // what their person has.
             if child.connection.is_some() {
+                denied(&live, "child_connection")?;
                 return answered(Answer::guest("connection_not_granted", NAMED));
             }
             let key = keyed(&of, &child.key);
@@ -205,6 +206,7 @@ impl Opus {
                 origin: run.origin,
                 person: live.attempt.person,
                 standing: live.attempt.standing,
+                thread: run.thread,
                 under: Some((run.id, root, run.depth + 1)),
                 key: Some(key),
                 called: Some(digest(child)),
@@ -280,11 +282,12 @@ impl Opus {
                 return Ok(Answer::refused(LOST));
             };
             if !child.ended {
-                let how = Ending {
-                    closed: Closed::Exited,
-                    kill: false,
-                };
-                settle(&live.rows, child.run, &RunEnd::Failed(GIVEN_BACK), how)?;
+                settle(
+                    &live.rows,
+                    child.run,
+                    &RunEnd::Failed(GIVEN_BACK),
+                    Ending::GONE,
+                )?;
             }
             Ok(Answer::Ok(Value::Bool(true)))
         })
