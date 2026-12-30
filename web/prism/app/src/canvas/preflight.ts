@@ -65,14 +65,19 @@ export const HAND: PreflightBudget = {
   ledger_bytes: 192 * MiB,
 };
 
-export const SCENE_DRAW_REFUSAL = "This scene draws too much geometry for this screen. Reduce its triangles, points or line indices, or use fewer copies.";
-
 export const budgetOf = (posture: "desk" | "hand"): PreflightBudget => (posture === "hand" ? HAND : DESK);
 
 /** The device pixel ratio that is drawn at. */
 export const pixelRatio = (dpr: number): number => Math.min(dpr, 2);
 
 const many = (count: number) => count.toLocaleString("en");
+
+/** The screen's limit for one kind of geometry or for a mix. */
+export function drawLimit(limit: number, scope: "model" | "scene", kind?: "triangles" | "points" | "line indices"): string {
+  const triangles = many(Math.floor(limit / 2));
+  if (kind) return `This screen draws at most ${kind === "triangles" ? triangles : many(limit)} ${kind} per ${scope}.`;
+  return `This screen draws at most ${triangles} triangles or ${many(limit)} points or line indices per ${scope}. Triangles count twice toward the combined limit.`;
+}
 
 /** What an asset's facts say of it on this screen. */
 export interface Fitted {
@@ -117,7 +122,7 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
     if (texture_bytes > budget.asset_texture_bytes) unfit(`Its pictures take more memory than this screen gives one ${model ? "model" : "picture"}.`);
     if (!model) return { shrink, texture_bytes, geometry_bytes: 0, drawn: 0 };
     const over = (is: number, most: number, what: string) => is > most && unfit(`It has ${many(is)} ${what}, and this screen draws ${many(most)}.`);
-    if (model.drawn > budget.asset_drawn) unfit("This model draws too much geometry for this screen. Reduce its triangles, points or line indices.");
+    if (model.drawn > budget.asset_drawn) unfit(drawLimit(budget.asset_drawn, "model"));
     over(model.vertices, budget.asset_vertices, "points");
     over(model.nodes, budget.gltf_nodes, "parts");
     over(model.plays, budget.movements, "movements");
@@ -291,7 +296,7 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
       else fit.textures.set(id, { ...fitted.ok, texture_bytes: times(fitted.ok.texture_bytes, uploads), uploads });
     }
     if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
-    if (drawn > budget.scene_drawn) unfit(SCENE_DRAW_REFUSAL);
+    if (drawn > budget.scene_drawn) unfit(drawLimit(budget.scene_drawn, "scene"));
     const taken = [...fit.blobs.values(), ...fit.textures.values()];
     if (plus(fit.declared_bytes, ...taken.map(({ geometry_bytes }) => geometry_bytes)) > budget.scene_geometry_bytes) unfit("Its shapes take more memory than this screen gives one scene.");
     if (plus(...taken.map(({ texture_bytes }) => texture_bytes)) > budget.scene_texture_bytes) unfit("Its pictures take more memory than this screen gives one scene.");

@@ -89,17 +89,17 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
         });
     let triangles = triangles.saturating_mul(2);
     let draw_cost = total([triangles, points, lines]);
-    if draw_cost > DRAW.most {
-        let source = DRAW.refusal;
-        let message = if triangles >= points.max(lines) {
-            "This model draws too many triangles. Reduce the number of triangles."
-        } else if points >= lines {
-            "This model draws too many points. Reduce the number of points or repeated point indices."
-        } else {
-            "This model draws too many lines. Reduce the number of line indices."
+    DRAW.holds(draw_cost).map_err(|why| {
+        let message = match (triangles, points, lines) {
+            (_, 0, 0) => "A model can draw at most 500,000 triangles.",
+            (0, _, 0) => {
+                "A model can draw at most 1,000,000 points, including repeated point indices."
+            }
+            (0, 0, _) => "A model can draw at most 1,000,000 line indices.",
+            _ => return why,
         };
-        return Err(Refusal::new(source.class, source.reason, message));
-    }
+        Refusal::new(why.class, why.reason, message)
+    })?;
 
     for accessor in &accessors {
         accessor.check()?;

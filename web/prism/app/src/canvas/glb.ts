@@ -9,6 +9,7 @@
 import { type Checked, checked, count, own, plus, times, unfit } from "./checked.ts";
 import { type BlockBytes, type Ktx2, blockFrom, isKtx2, ktx2Bytes, readKtx2 } from "./ktx2.ts";
 import { Corners, NOWHERE, type Placing, type Triple, after, ofMatrix, ofSteps, place, plus as moved, times as scaled } from "./place.ts";
+import { drawLimit } from "./preflight.ts";
 import { type Tags, readTags } from "./sculta.ts";
 import type { PreflightBudget, Vector } from "./types.ts";
 
@@ -883,9 +884,8 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     const [geometry_bytes, upload_bytes] = [geometryBytes(glb), uploadBytes(glb)];
     if (vertices > budget.asset_vertices) unfit(`It has ${vertices.toLocaleString("en")} vertices. Reduce them to ${budget.asset_vertices.toLocaleString("en")} or fewer.`);
     if (drawn > budget.asset_drawn) {
-      if (triangles >= Math.max(dots, lines)) unfit("This model draws too many triangles. Reduce the number of triangles.");
-      if (dots >= lines) unfit("This model draws too many points. Reduce the number of points or repeated point indices.");
-      unfit("This model draws too many lines. Reduce the number of line indices.");
+      const kind = dots === 0 && lines === 0 ? "triangles" : triangles === 0 && lines === 0 ? "points" : triangles === 0 && dots === 0 ? "line indices" : undefined;
+      unfit(drawLimit(budget.asset_drawn, "model", kind));
     }
     if (Math.max(geometry_bytes, upload_bytes) > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
 

@@ -135,7 +135,7 @@ test("a model over this screen's budget is refused from its header, before anyth
   // A file of 38 KiB: 920 triangles, each with points of its own.
   assert.equal(Math.round(bytes.length / 1024), 38);
   assert.deepEqual([inspected(bytes).drawn, inspected(bytes).geometry_bytes], [1840, 2760 * 12 + 2760 * 2]);
-  assert.match(refusedBy(bytes, { ...DESK, asset_drawn: 1839 }), /too many triangles.*Reduce/);
+  assert.match(refusedBy(bytes, { ...DESK, asset_drawn: 1839 }), /at most 919 triangles/);
   assert.match(refusedBy(bytes, { ...DESK, asset_vertices: 2759 }), /2,760 vertices.*Reduce/);
   assert.match(refusedBy(bytes, { ...DESK, asset_geometry_bytes: 38_639 }), /more memory than this screen gives one model/);
   assert.match(refusedBy(bytes, { ...DESK, asset_bytes: bytes.length - 1 }), /larger than a canvas takes/);
@@ -155,7 +155,7 @@ test("points and lines spend the draw budget on every use of their indices or ve
       });
       const cost = 2 * (indexed ? 6 : 4);
       assert.equal(inspected(bytes, { ...DESK, asset_drawn: cost }).drawn, cost);
-      assert.match(refusedBy(bytes, { ...DESK, asset_drawn: cost - 1 }), mode === 0 ? /too many points.*Reduce/ : /too many lines.*Reduce/);
+      assert.match(refusedBy(bytes, { ...DESK, asset_drawn: cost - 1 }), new RegExp(`at most ${cost - 1} ${mode === 0 ? "points" : "line indices"}`));
     }
   }
 });
@@ -309,13 +309,13 @@ test("an asset's facts decide whether it fits, before a byte of it is asked for"
   };
   assert.deepEqual(fits(model({ texture_bytes: 4096 })), { ok: { shrink: 1, texture_bytes: 4096, geometry_bytes: 1024, drawn: 24 } });
   assert.match(refused(model({ size: 20_000_001 })), /20,000,001 bytes, and 20,000,000 is the most/);
-  assert.match(refused(model({}, { drawn: 1_000_001 })), /Reduce its triangles, points or line indices/);
+  assert.match(refused(model({}, { drawn: 1_000_001 })), /at most 500,000 triangles or 1,000,000 points or line indices per model/);
   assert.match(refused(model({}, { vertices: 1_000_001 })), /points/);
   assert.match(refused(model({}, { geometry_bytes: 96 * 1024 * 1024 + 1 })), /shape takes more memory/);
   assert.match(refused(model({}, { nodes: 4097 })), /parts/);
   assert.match(refused(model({}, { morphs: 129 })), /shapes of one mesh/);
   // A hand draws less, of the very same facts.
-  for (const [of, says] of [[{ drawn: 400_001 }, /Reduce its triangles/], [{ vertices: 400_001 }, /points/], [{ plays: 33 }, /movements/], [{ joints: 129 }, /joints/], [{ geometry_bytes: 32 * 1024 * 1024 + 1 }, /shape takes more memory/]] as const) {
+  for (const [of, says] of [[{ drawn: 400_001 }, /at most 200,000 triangles or 400,000 points or line indices per model/], [{ vertices: 400_001 }, /points/], [{ plays: 33 }, /movements/], [{ joints: 129 }, /joints/], [{ geometry_bytes: 32 * 1024 * 1024 + 1 }, /shape takes more memory/]] as const) {
     assert.deepEqual([refused(model({}, of)), says.test(refused(model({}, of), HAND))], ["", true]);
   }
 });
@@ -404,7 +404,7 @@ test("a scene is held to its sum, and what does not fit of it is a placeholder t
   const hand = preflightScene(nodes, assetOf, HAND, 16);
   assert.deepEqual([...hand.placeholders.keys()], ["a", "b", "gone", "grid"]);
   const sum = preflightScene([of("a", { model: { asset: "bracket_r4" } }), of("b", { model: { asset: "bracket_r4" } })], () => model({}, { drawn: 300_000 }), { ...HAND, scene_drawn: 599_999 }, 16);
-  assert.match(sum.refused ?? "", /Reduce its triangles, points or line indices/);
+  assert.match(sum.refused ?? "", /at most 299,999 triangles or 599,999 points or line indices per scene/);
   assert.match(preflightScene(Array.from({ length: 9 }, (_, nth) => of(`l${nth}`, { light: { form: "point" } })), () => undefined, DESK, 16).refused ?? "", /more than 8 lights/);
   assert.match(preflightScene(Array.from({ length: 1001 }, (_, nth) => of(`n${nth}`, { camera: {} })), () => undefined, DESK, 16).refused ?? "", /1,001 things, and 1,000 is the most/);
   assert.match(preflightScene([of("m", { model: { recipe: { made_with: "sculta", source: "box(1)" } } })], () => undefined, DESK, 16).placeholders.get("m") ?? "", /not been made yet/);

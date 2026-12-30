@@ -28,6 +28,16 @@ fn facts(file: &Glb) -> ModelFacts {
     model(&file.done()).facts
 }
 
+#[test]
+fn a_model_refusal_states_the_triangle_limit() {
+    let fault = super::fixtures::FAULTS
+        .iter()
+        .find(|fault| fault.reason == "asset_drawn")
+        .unwrap();
+    let refusal = inspect(&(fault.made)(true)).err().unwrap();
+    assert!(refusal.message.contains("at most 500,000 triangles"));
+}
+
 fn reason(bytes: &[u8]) -> String {
     let refused = inspect(bytes).map(|_| ());
     refused.map_or_else(|why| why.reason.as_str().to_owned(), |()| "none".to_owned())

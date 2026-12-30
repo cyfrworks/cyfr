@@ -509,7 +509,7 @@ test("a model whose facts do not fit this screen is a placeholder that says why,
   const { home, drawing, node } = await canvas(yard(), { assets: [model({}, { drawn: 1_200_000 })], files: { [BLOB]: plate() } });
   await settle(8);
   assert.deepEqual([home.asked("asset"), drawing.did.find(([what]) => what === "set")], [[], ["set", "yard", ["bracket"], ["bracket"]]]);
-  assert.equal(words(node("yard"), "cv-scene-note")[0], "Bracket is not drawn: This model draws too much geometry for this screen. Reduce its triangles, points or line indices.");
+  assert.equal(words(node("yard"), "cv-scene-note")[0], "Bracket is not drawn: This screen draws at most 500,000 triangles or 1,000,000 points or line indices per model. Triangles count twice toward the combined limit.");
 });
 
 test("a model that fits is read from its bytes, held to its own header, and counted in the ledger until its scene leaves the view", async () => {
