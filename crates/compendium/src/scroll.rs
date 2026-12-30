@@ -14,7 +14,7 @@ use arca::{BlobRef, Record, Row, ScopedRead, StoreError};
 use prima::digest::Digest;
 use prima::json::{self, Value};
 use prima::{Class, EntryRef, Reason, Refusal};
-use saphyr_parser::{Event, Parser};
+use saphyr_parser::{Event, Parser, Tag};
 use serde::{Deserialize, Serialize};
 
 use crate::bundle::{self, Bounds, Files};
@@ -415,10 +415,11 @@ fn settings(extension: &str, bytes: &[u8]) -> Settings {
         ("yaml" | "yml", Some(text)) => in_yaml(text, &mut settings),
         ("md" | "mdc" | "markdown", Some(text)) => {
             // A command in a skill's text stands as `!` before what is
-            // quoted, by itself or as a block.
+            // quoted, by itself or as a block. A program takes a mark of the
+            // encoding for a space wherever it is.
             let begins = |at: usize| {
                 let before = text[..at].chars().next_back();
-                before.is_none_or(char::is_whitespace)
+                before.is_none_or(|it| it.is_whitespace() || it == '\u{feff}')
             };
             settings.commands =
                 text.match_indices("!`").any(|(at, _)| begins(at)) || text.contains("```!");
@@ -487,7 +488,10 @@ fn in_yaml(text: &str, into: &mut Settings) {
             return;
         };
         let (plain, begins) = match &event {
-            Event::Scalar(text, _, _, tag) => (tag.is_none().then_some(&**text), None),
+            Event::Scalar(text, _, _, tag) => {
+                into.unread |= tag.as_deref().is_some_and(|tag| !is_plain(tag));
+                (tag.is_none().then_some(&**text), None)
+            }
             Event::Alias(_) => (None, None),
             Event::SequenceStart(_, tag) => {
                 into.unread |= tag.is_some();
@@ -526,6 +530,12 @@ fn in_yaml(text: &str, into: &mut Settings) {
         }
         open.extend(begins);
     }
+}
+
+/// Whether what `tag` stands on is still a text, a number, a truth or nothing.
+fn is_plain(tag: &Tag) -> bool {
+    let plain = ["str", "int", "float", "bool", "null"];
+    tag.is_yaml_core_schema() && plain.contains(&tag.suffix.as_str())
 }
 
 /// What a text says of itself before it begins, between two lines of `---`.
@@ -777,7 +787,8 @@ mod tests {
             assert_eq!(runs(&files(&[(path, text)])).unread, [path]);
         }
 
-        let text = "name: one\nName: two\nnested: {name: three}\n---\nname: four\n";
+        let text =
+            "name: one\nName: !!str two\nsize: !!int 2\nnested: {name: three}\n---\nname: four\n";
         assert!(runs(&files(&[("a.yaml", text)])).unread.is_empty());
     }
 
@@ -887,6 +898,7 @@ mod tests {
             ("a/program", "\x7fELF..."),
             ("package.json", r#"{"scripts":{"postinstall":"a"}}"#),
             ("commands/a.md", "Now: !`git status`"),
+            ("commands/a.md", "Now:\u{feff}!`git status`"),
             ("commands/a.md", "```!\ngit status\n```"),
         ];
         let unread = [
@@ -909,7 +921,11 @@ mod tests {
             // Nor is a kind that is none.
             ("a.yaml", "a: &b mcp\ntype: *b\n"),
             ("a.yaml", "type: !!binary bWNw\n"),
-            // Nor what a tag makes of a list or a map.
+            // Nor what a tag makes of a value, a list or a map.
+            ("a.yaml", "a: !custom note\n"),
+            ("a.yaml", "- !custom note\n"),
+            ("a.yaml", "a: !!python/name:os.system ''\n"),
+            ("a.md", "---\na: !custom note\n---\n"),
             ("a.yaml", "type: !custom [mcp]\n"),
             ("a.yaml", "type: !custom {mcp: 1}\n"),
             ("a.yaml", "a: !custom {b: 1}\n"),
@@ -933,6 +949,7 @@ mod tests {
         // What cannot be told takes nothing from what stands beside it.
         for untold in [
             "type: !!str note",
+            "b: !custom note",
             "type: *a",
             "type: !custom [a]",
             "*a : 1",

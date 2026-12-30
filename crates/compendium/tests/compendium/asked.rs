@@ -895,6 +895,7 @@ async fn a_card_says_no_more_of_a_scroll_than_was_read() {
     let two = "tools:\n  - {type: mcp, value: a}\n  - {type: mcp, value: b}\n";
     let cases = [
         ("a.yaml", "a: &b mcp\ntype: *b\n", untold),
+        ("agents/openai.yaml", "description: !custom note\n", untold),
         ("a.json", "{", untold),
         ("a.json", r#"{"example":{"type":"mcp"}}"#, "1"),
         ("a.toml", "[lsp_servers.a]\n", "1"),
