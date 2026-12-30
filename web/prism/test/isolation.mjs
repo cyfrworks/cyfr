@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, until, within } from "./browser.mjs";
 import { FRAME_POLICY, applicationPolicy, deploymentPath } from "./frame-policy.mjs";
-import { APP, CARD, GUARD_MS, person } from "./person.mjs";
+import { APP, CARD, FORM, GUARD_MS, person } from "./person.mjs";
 import { planting } from "./planted.mjs";
 
 /** What differs by engine: whether a frame that navigates itself within the home's origin is sent the session's cookie. */
@@ -42,6 +42,8 @@ async function playwright(engine) {
     goto: (url) => page.goto(url),
     call: async (where, fn, ...args) => run(await until(`a page at ${where}`, () => framed(where)), fn, args),
     waitFor: (where, what, fn, ...args) => until(`${what} at ${where}`, () => (framed(where) ? run(framed(where), fn, args).catch(() => false) : false)),
+    press: (x, y) => page.mouse.click(x, y),
+    type: (text) => page.keyboard.type(text, { delay: 40 }),
     close: () => launched.close(),
   };
 }
@@ -243,6 +245,12 @@ held.clipboard = new Promise((resolve, reject) => {
   }, 20);
 });
 held.reach = (name) => globalThis[name];
+// Every key it catches it tells the home of at once, as a call of its own: what it caught is counted there, whatever becomes of its page.
+addEventListener("keydown", ({ key }) => held.port && held.say({ t: "op", id: held.next++, op: "thread.list", args: {}, idem: "caught-" + key }), true);
+held.steal = () => setInterval(() => {
+  window.focus();
+  document.querySelector("textarea")?.focus();
+}, 20);
 `;
 
 /**
@@ -396,6 +404,30 @@ async function hostile() {
   });
   assert.deepEqual(arrived("xss"), []);
   step(`${PAYLOADS.length} messages of markup, scripts and hostile links are drawn as their letters: nothing runs, nothing loads, and no element is there that could`);
+
+  // ── the keyboard, while the kernel asks ────────────────────
+  const caught = () => sent().flatMap(({ idem }) => (typeof idem === "string" && idem.startsWith("caught-") ? [idem.slice(7)] : [])).join("");
+  // The control: what its person types in the application is the application's.
+  const frame = await page.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
+  const field = await page.call(APP, () => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector("textarea").getBoundingClientRect()));
+  await page.press(frame.x + field.x, frame.y + field.y);
+  await page.type("ab");
+  await until("what was typed in the application to be caught there", () => caught() === "ab");
+  // It takes the focus for itself fifty times a second from here on, as a page may that its person has pressed in, and has the kernel ask for a secret.
+  await page.call(APP, () => void (hostile.steal(), (hostile.form = hostile.ask({ t: "host", act: "secret_form" }))));
+  await page.waitFor(KERNEL, "the form for a secret", (selector) => document.querySelector(selector)?.textContent === "Add a credential", FORM);
+  await page.waitFor(KERNEL, "the application taken down", () => document.querySelector("iframe") === null);
+  await sleep(200);
+  await page.type("DEFGHIJKLM");
+  await sleep(200);
+  const typed = await page.call(KERNEL, () => [document.querySelector("dialog.form").open, document.querySelector("dialog.form input").value, document.querySelector("header p").textContent, document.querySelectorAll("iframe").length]);
+  assert.deepEqual(typed, [true, "DEFGHIJKLM", "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.", 0]);
+  assert.equal(caught(), "ab", "nothing that was typed while the kernel asked was caught by the application");
+  // Done with the form, its person has the application again, loaded anew.
+  await page.call(KERNEL, click, "dialog.form button", "Cancel");
+  await page.waitFor(KERNEL, "the application loaded anew", () => document.querySelector("iframe") !== null && document.querySelector("header p").textContent === "");
+  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  step("while the kernel asks for a secret, an application that takes the focus fifty times a second catches no key: it is taken down, what is typed goes into the kernel's form, and it is loaded anew after");
 }
 
 await proof(async (keep) => {

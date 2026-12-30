@@ -315,7 +315,7 @@ export class Bridge {
 }
 
 /** The application's frame: sandboxed, with no permission and one port. */
-export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } {
+export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } {
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
@@ -324,6 +324,8 @@ export function mount(stage: HTMLElement, app: string, heard: (data: unknown) =>
   stage.prepend(frame);
   return {
     tell: (message, bytes = []) => port.postMessage(message, bytes),
+    // Whether what is typed goes to the application: its frame has the focus of this page.
+    focused: () => document.activeElement === frame,
     // Its port first, then its page.
     unmount() {
       port.close();

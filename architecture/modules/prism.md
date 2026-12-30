@@ -352,6 +352,7 @@ The system surface is where CYFR itself asks the person something: every system 
 - **Plain text only.** Card copy comes verbatim from the stored record and is written as text. The system document composes no prose, accepts no HTML, and runs under Trusted Types, so any HTML sink throws.
 - **No decision logic.** Cards show one at a time in stream order with only the verdicts their record offers this surface. The application learns `sys_state` and never a card's content.
 - **One thing at a time.** Nothing opens over what is presented. A host request from the application meanwhile is refused (`card_open`, `form_open`, or `question_open`).
+- **The keyboard is the surface's.** While a card or a page is presented, what is typed goes to it alone. No browser engine keeps a frame that its person has pressed in from taking the focus by a script, whatever its parent sets on it. So the browser host looks, at its own `blur` and every 50 ms: an application whose frame has the focus under an open dialog is taken down at once, the focus goes back to where it was in the dialog, and the host's line says so. What was presented stays, and the application is loaded anew when it closes.
 
 **Android** requires API 31. The surface's window hides non-system overlay windows (`setHideOverlayWindows`), so no other app draws over a card. Two backstops remain for anything the system still lets through: a touch delivered while the window is fully obscured is filtered, and one flagged as partially obscured is dropped by the host. A secret page adds `FLAG_SECURE`.
 

@@ -49,6 +49,10 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
+const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
+/** How often the kernel looks whether the application has the keyboard while its person is asked something. */
+const KEYS_MS = 50;
 /** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
 const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
@@ -81,7 +85,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
   const stage = el("main");
 
-  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } | undefined;
+  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } | undefined;
+  /** The application's frame was taken down for having the keyboard while its person was asked something, and what it asked for is still open. */
+  let taken = false;
+  /** What had the focus last in each of the kernel's dialogs. */
+  const held = new Map<HTMLElement, EventTarget | null>();
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation = "";
@@ -205,8 +213,32 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The home of this page, as the application is told it. */
   const home = (): FromHost & { t: "home" } => ({ t: "home", home: { origin: location.origin, name: new URL(location.origin).host, epoch: session, activation, state: live ? "live" : "lost" } });
 
+  /**
+   * What is typed while a card or a form of the kernel's is open is typed
+   * to the kernel alone. No browser keeps a frame that its person has
+   * pressed in from taking the focus by a script, so an application that
+   * has the focus then is taken down at once, with what it could catch
+   * keys by, and the focus goes back to where it was. What its person was
+   * asked stays open, and the application is loaded anew once they are
+   * done.
+   */
+  function keys(): void {
+    const asked = layer.dialog.open ? layer.dialog : forms.dialog.open ? forms.dialog : undefined;
+    if (!asked || taken || !shown?.focused()) return;
+    taken = true;
+    shown.unmount();
+    status.textContent = TAKEN;
+    const was = held.get(asked) as HTMLElement | null | undefined;
+    (was && asked.contains(was) ? was : asked).focus();
+  }
+
   /** Loads the application the home names, unless its person is asked or fills in something over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
+    if (taken && !layer.open && !forms.dialog.open) {
+      // Its person is done with what they were asked: what the application had open is over with it, and it is loaded anew.
+      if (status.textContent === TAKEN) status.textContent = "";
+      unload("epoch_over");
+    }
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
@@ -223,6 +255,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Ends the application there is, and answers what it asked with `why` it is over. */
   function unload(why: Fault): void {
+    taken = false;
     shown?.bridge.shut(why);
     shown?.bridge.over();
     shown?.assets.connected(false);
@@ -250,6 +283,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   // What waited for a form to close is loaded once it has.
   forms.dialog.addEventListener("close", load);
+  for (const dialog of [layer.dialog, forms.dialog]) dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
+  // The page is told when it loses the focus, and where that went is known a moment later in every browser. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
+  globalThis.addEventListener?.("blur", (event) => void (event.target === globalThis && browser.clock.after(0, keys)));
+  const looks = () => {
+    keys();
+    browser.clock.after(KEYS_MS, looks);
+  };
+  looks();
   document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element), stage, forms.dialog, layer.dialog);
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.

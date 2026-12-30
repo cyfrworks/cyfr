@@ -9,7 +9,7 @@ import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { GUARD_MS, Guard } from "../src/cards.ts";
 import { boot } from "../src/shell.ts";
-import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeDocument, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
 import { curve } from "./teller.ts";
 import "./gathered.ts";
 
@@ -520,6 +520,43 @@ test("the application opens no form over a card, and what the kernel says over o
   kernel.clock.advance(1);
   approve();
   assert.equal(verdicts(), 1);
+  kernel.end();
+});
+
+test("what is typed while the kernel asks is typed to the kernel: an application that has the focus then is taken down until its person is done", async () => {
+  const kernel = await document_();
+  kernel.home.greet("app1");
+  application(kernel);
+  const page = globalThis.document as unknown as FakeDocument;
+  const frame = () => kernel.stage.elements[0] as FakeElement;
+  // Its person works in the application: its frame has the focus, and keeps it.
+  page.activeElement = frame();
+  kernel.clock.advance(50);
+  assert.equal(kernel.frames().length, 1);
+
+  // A card comes and takes the focus for its safe answer. A script of the application takes it back.
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  const deny = kernel.system.querySelectorAll("button")[0] as FakeElement;
+  assert.equal(page.activeElement, deny);
+  kernel.system.dispatch("focusin", { target: deny });
+  kernel.clock.advance(50);
+  assert.equal(kernel.frames().length, 1);
+  page.activeElement = frame();
+  kernel.clock.advance(50);
+  assert.deepEqual(
+    [kernel.frames(), kernel.status.textContent, page.activeElement === deny, kernel.system.open],
+    [[], "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.", true, true],
+  );
+
+  // The card is answered as ever, and the application is loaded anew.
+  kernel.clock.advance(GUARD_MS);
+  deny.click();
+  await settle();
+  const settled = kernel.home.sent.at(-1) as Json;
+  assert.deepEqual([settled.op, settled.args.verdict], ["system.settle", "deny"]);
+  kernel.home.say({ t: "ret", id: settled.id, ok: {} });
+  await settle();
+  assert.deepEqual([kernel.frames().length, kernel.status.textContent, kernel.system.open], [1, "", false]);
   kernel.end();
 });
 
