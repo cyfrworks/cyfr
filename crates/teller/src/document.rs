@@ -17,13 +17,10 @@ use std::collections::BTreeMap;
 
 use prima::Secret;
 use prima::mask::{Forms, MIN_SESSION_VALUE_BYTES};
-use prima::teller::{Binding, CredentialKind};
+use prima::teller::{Binding, CredentialKind, MAX_VALUE_BYTES};
 use zeroize::Zeroizing;
 
 use crate::disclose;
-
-/// The longest text of a credential: one a request's head has room for.
-const MAX_VALUE_BYTES: usize = 8 * 1024;
 
 /// The longest credential: one two of which fit in a job.
 const MAX_DOCUMENT_BYTES: usize = 16 * 1024;

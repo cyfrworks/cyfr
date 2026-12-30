@@ -19,8 +19,8 @@ const typed = (between: string, split: (text: string) => string[]): Typed => ({
 });
 
 /** Words between spaces or commas, for what holds neither: a host, a method. */
-export const words = typed(", ", (text) => text.split(/[\s,]+/));
+export const byWords = typed(", ", (text) => text.split(/[\s,]+/));
 /** Words between spaces, for what may hold a comma: a scope. */
-export const spaced = typed(" ", (text) => text.split(/\s+/));
+export const bySpaces = typed(" ", (text) => text.split(/\s+/));
 /** One on each line, whatever else is in it: a comma belongs to a path. */
-export const lines = typed("\n", (text) => text.split("\n").map((line) => line.trim()));
+export const byLines = typed("\n", (text) => text.split("\n").map((line) => line.trim()));

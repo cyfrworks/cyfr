@@ -44,11 +44,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -230,8 +232,11 @@ func names(folder *os.Root) ([]string, error) {
 // Sweep takes away the credential of every home whose id is none of these: what is
 // here is this node's to write, and a home that it does not have, and that no other
 // node has it know, is in the Locus with none. No home may open while it does: what
-// is half written is taken away too.
+// is half written is taken away too, and what is half deleted (Erase).
 func (l *Locus) Sweep(ids ...string) error {
+	if err := l.sweepsKept(); err != nil {
+		return err
+	}
 	homes, err := l.enter(homesPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -256,6 +261,32 @@ func (l *Locus) Sweep(ids ...string) error {
 	}
 	if went {
 		err = errors.Join(err, synced(homes))
+	}
+	return err
+}
+
+// sweepsKept takes away what Erase was ended over.
+func (l *Locus) sweepsKept() error {
+	kept, err := l.enter(privatePart.name, keptPart.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer kept.Close()
+	all, err := names(kept)
+	if err != nil {
+		return err
+	}
+	went := false
+	for _, name := range all {
+		if id, is := strings.CutPrefix(name, gone); is && homes.IsID(id) {
+			err, went = errors.Join(err, kept.RemoveAll(name)), true
+		}
+	}
+	if went {
+		err = errors.Join(err, synced(kept))
 	}
 	return err
 }
@@ -369,6 +400,11 @@ func (l *Locus) over(ctx context.Context, home store.Home) error {
 	if err := l.dismiss(home); err != nil {
 		return fmt.Errorf("its Locus knows it still: %w", err)
 	}
+	return l.ends(ctx, home)
+}
+
+// ends is over of one that is known no more.
+func (l *Locus) ends(ctx context.Context, home store.Home) error {
 	homes, err := l.enter(homesPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // No home was ever known here.
@@ -458,19 +494,7 @@ func (l *Locus) Forget(ctx context.Context, home store.Home) error {
 	if err := l.over(ctx, home); err != nil {
 		return err
 	}
-	return l.erases(home.ID)
-}
-
-// erases takes away whatever is kept at the home's name.
-func (l *Locus) erases(id string) error {
-	kept, err := l.enter(privatePart.name, keptPart.name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		err = errors.Join(kept.RemoveAll(id), synced(kept), kept.Close())
-	}
-	if err != nil {
+	if err := l.Erase(home.ID, func(do func() error) error { return do() }); err != nil {
 		return fmt.Errorf("what the home's programs keep: %w", err)
 	}
 	return nil

@@ -192,6 +192,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
                 a_key("Key", "api_key", BOT, 1)["destination"].take(),
             )
             .unwrap(),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),

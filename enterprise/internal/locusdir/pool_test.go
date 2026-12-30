@@ -195,3 +195,49 @@ func TestTheLocusIsEmptyOnceItHasEndedAllItHad(t *testing.T) {
 		t.Error("a clock that was put back is believed")
 	}
 }
+
+// What a home keeps is at its name no more in one moment, which whoever asks may refuse, and
+// is deleted after that. What was ended in between goes with the next, or as the node starts.
+func TestWhatIsKeptIsAtTheHomesNameNoMoreBeforeItIsDeleted(t *testing.T) {
+	l, _ := of(t)
+	at, half := l.kept(one), filepath.Join(filepath.Dir(l.kept(one)), gone+one.ID)
+	keep := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(path, "vlt_a", "disk"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	does := func(do func() error) error { return do() }
+	keep(at)
+	no := errors.New("it is another's by now")
+	if err := l.Erase(one.ID, func(func() error) error { return no }); !errors.Is(err, no) || !there(at) {
+		t.Errorf("it is refused with %v, and is there: %v", err, there(at))
+	}
+	if err := l.Erase(one.ID, func(do func() error) error {
+		err := do()
+		if there(at) || !there(filepath.Join(half, "vlt_a", "disk")) {
+			t.Error("it is not put aside whole")
+		}
+		return errors.Join(err, no)
+	}); !errors.Is(err, no) || !there(half) {
+		t.Errorf("it was ended in the middle with %v, and is there: %v", err, there(half))
+	}
+	if disks, err := l.Disks(); err != nil || disks != 1 {
+		t.Errorf("there are %d disks, %v", disks, err)
+	}
+	keep(at)
+	if err := l.Erase(one.ID, does); err != nil || there(at) || there(half) {
+		t.Errorf("asked again: %v", err)
+	}
+	keep(half)
+	keep(l.kept(other))
+	if err := l.Sweep(); err != nil || there(half) || !there(l.kept(other)) {
+		t.Errorf("as the node starts: %v", err)
+	}
+	if err := l.Give(other.ID, strings.Repeat("0a", 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Erase(other.ID, does); err == nil || !there(l.kept(other)) {
+		t.Errorf("of a home that is known still: %v", err)
+	}
+}

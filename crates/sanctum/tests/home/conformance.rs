@@ -123,7 +123,10 @@ struct Declared {
     scope: String,
     effect: String,
     fresh: bool,
-    recorded: bool,
+    /// Whether its being let in is written down: not of a read that is not
+    /// recorded, nor of what only takes authority away, whose decision is
+    /// made as something is taken.
+    let_in: bool,
 }
 
 impl Declared {
@@ -136,7 +139,11 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: word_of(decl.effect),
             fresh: decl.fresh.is_some(),
-            recorded: decl.recorded,
+            // Of those whose arguments or whose card decide, `args` has a
+            // device refused and a card denied, which take away.
+            let_in: decl.recorded
+                && decl.reduces_authority != Reduces::Yes
+                && !["pairing.settle", "system.settle"].contains(&decl.name.as_str()),
         }
     }
 
@@ -149,7 +156,7 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: "read".to_owned(),
             fresh: false,
-            recorded: true,
+            let_in: true,
         }
     }
 }
@@ -477,6 +484,7 @@ fn args(name: &str, of: &Things) -> Value {
                 members.remove(left_out);
             }
             members.insert("provider".to_owned(), json!("example"));
+            members.insert("returns".to_owned(), json!("browser"));
             asked
         }
         "vault.put" => entry(EntryId::mint(5, numbered(number)), format!("New {number}")),
@@ -704,7 +712,7 @@ impl Home {
         let bound = all.iter().find(|it| it.name.as_str() == name);
         let bound = bound.unwrap_or_else(|| panic!("{name} has no line in `answered`"));
         // No walk here is about how often: each call is the minute's first.
-        testing::unhurried(&self.sanctum).await;
+        testing::unhurried(&self.sanctum);
         (bound.call)(self.sanctum.clone(), caller.clone(), raw, between).await
     }
 
@@ -820,7 +828,7 @@ impl Home {
         };
         let person = person_of(caller);
         let device = if person == person_of(me) {
-            testing::unhurried(&self.sanctum).await;
+            testing::unhurried(&self.sanctum);
             let device = self.adds_device(alice(), "alice-recovery");
             match stands {
                 "admitted" => drop(self.lets_device_in(caller, &device).await),
@@ -854,7 +862,7 @@ impl Home {
         match name {
             "session.end" => (self.signs_in(&alice()).await.unwrap().0, args),
             "session.lock" | "session.unlock" => {
-                testing::unhurried(&self.sanctum).await;
+                testing::unhurried(&self.sanctum);
                 let hers = self.adds_device(alice(), "alice-recovery");
                 let device = device_of(&self.lets_device_in(me, &hers).await);
                 if name == "session.unlock" {
@@ -1295,6 +1303,8 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 let text = serde_json::value::to_raw_value(&asked_of).unwrap();
                 let (bytes, read) = (text.get().len(), prima::json::read(text.get().as_bytes()));
                 let caller = who.caller.clone();
+                // No cell is about how often: each call is the hour's first.
+                testing::unhurried(sanctum);
                 let outcome = match &asks {
                     Asks::Call(bound) => (bound.admit)(sanctum.clone(), caller, raw(asked_of)),
                     Asks::Open(open) => open(sanctum.clone(), caller, RawSubject(text.into())),
@@ -1322,7 +1332,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 }
                 // Nobody's call is written down nowhere.
                 let somebody = who.caller.person();
-                if let Some(person) = somebody.filter(|_| refusal.is_some() || decl.recorded) {
+                if let Some(person) = somebody.filter(|_| refusal.is_some() || decl.let_in) {
                     let early = [Stage::Known, Stage::Shaped];
                     let met = refusal
                         .as_ref()
@@ -1341,6 +1351,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                         // nobody answered it here.
                         ended: refusal.is_some() || decl.stream,
                         refusal,
+                        more: 0,
                     });
                 }
             }
@@ -1645,9 +1656,10 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
         let came = home.asks(&caller, name, under(name, card, &args)).await;
         assert_eq!(why_not(&came), (!takes).then(|| full.clone()), "{name}");
         // Whatever takes some away is counted once, with the record of it, in
-        // the commit that does, and nothing else is.
+        // the commit that does, and nothing else is: whoever is demoted here
+        // administers nothing.
         let now = home.counts().await;
-        let reduces = takes && decl.effect != Effect::Read;
+        let reduces = takes && decl.effect != Effect::Read && name != "door.demote";
         assert_eq!(now, counted.map(|it| it + u64::from(reduces)), "{name}");
         counted = now;
         *done.entry(takes).or_insert(0) += 1;
@@ -1850,14 +1862,16 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
                 let done = home.asks(&me, name, with(card, args)).await;
                 assert!(done.is_ok(), "{name}: {done:?}");
             }
-            if decl.recorded {
-                // It was let in, and is written down as what it ended in.
-                let written = decisions(sanctum, since).await;
-                let it = written.iter().find(|it| it.idem.is_some()).unwrap();
-                let refusal = it.refusal.as_ref().map(|why| why.class);
-                let is = (it.admitted, it.ended, refusal);
-                assert_eq!(is, (true, true, Some(should.0)), "{name}, {way:?}");
-            }
+            // It was let in, and is written down as what it ended in, whether
+            // or not a row said before that it was let in.
+            let written = decisions(sanctum, since).await;
+            let of_this = |it: &&Decision| it.named == name && it.refusal.is_some();
+            let it = written.iter().find(of_this);
+            let it = it.unwrap_or_else(|| panic!("{name}, {way:?}: {written:?}"));
+            let refusal = it.refusal.as_ref().map(|why| why.class);
+            let is = (it.admitted, it.ended, refusal);
+            let let_in = Declared::operation(decl).let_in;
+            assert_eq!(is, (let_in, true, Some(should.0)), "{name}, {way:?}");
             *cells.entry(way).or_insert(0) += 1;
         }
     }
@@ -1967,7 +1981,7 @@ impl Bobs {
     /// session they are in where they are in one.
     async fn asks_by(&self, caller: &Caller) -> Vec<LetOn> {
         let home = &self.home;
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         let signed = |(args, card): &(Value, CardId)| with(*card, args.clone());
         let (removed, admitted) = (signed(&self.removed), signed(&self.admitted));
         let [admit, refuse] = self.waiting.clone().map(raw);
@@ -2005,7 +2019,7 @@ impl Bobs {
     /// an unlock, begins another and locks the session this answers too.
     async fn unlocks_by(&self, (account, device): &(Account, Caller)) -> (Vec<LetOn>, Caller) {
         let home = &self.home;
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         let unlocked = home.unlocks(device, account).await;
         let challenge = home.begins(device).await;
         let proves = raw(proof_args(&account.device_proves(&challenge)));

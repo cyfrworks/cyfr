@@ -45,6 +45,24 @@ impl EgressPolicy {
     pub fn pick(&self, host: &str, addresses: impl IntoIterator<Item = IpAddr>) -> Option<IpAddr> {
         chosen(&self.judge(host, addresses))
     }
+
+    /// The same for a request to a tool server, which is reached with no TLS
+    /// only at an address that stays private, of a host the operator listed:
+    /// what is asked of it never crosses a public network in the clear, wherever
+    /// its name leads by now.
+    pub fn pick_server(
+        &self,
+        is_over_tls: bool,
+        host: &str,
+        addresses: impl IntoIterator<Item = IpAddr>,
+    ) -> Option<IpAddr> {
+        let mut judged = self.judge(host, addresses);
+        let stays = |(address, verdict): &(IpAddr, Verdict)| {
+            *verdict == Verdict::Private && net::stays_private(*address)
+        };
+        judged.retain(|it| is_over_tls || stays(it));
+        chosen(&judged)
+    }
 }
 
 /// The address a request is pinned to, among those `judged`: one that may

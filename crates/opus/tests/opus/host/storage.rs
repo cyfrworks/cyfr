@@ -8,8 +8,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use arca::Quota;
 use arca::testkit::{by_hand, read_by_hand};
+use arca::{Quota, StorageCeiling};
 use opus::Origin;
 use opus::ops::{FileDelete, FileHandlers, FileWrite};
 use opus::testkit::starts;
@@ -714,7 +714,7 @@ impl Room {
 }
 
 impl Quota for Room {
-    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         let slow = self.slow.lock().unwrap().pop_front();
         Box::pin(async move {
@@ -723,7 +723,7 @@ impl Quota for Room {
                 go.await.unwrap();
             }
             let most = self.has.load(Ordering::Relaxed) + self.more.load(Ordering::Relaxed);
-            Ok(CapacityCeiling::At(most))
+            Ok(CapacityCeiling::At(most).into())
         })
     }
 }

@@ -86,8 +86,9 @@ func TestAFailedSaveIsNamedByItsTool(t *testing.T) {
 func aPlace(t *testing.T, forward string) place {
 	t.Helper()
 	root := t.TempDir()
-	p := place{dir: filepath.Join(root, "run"), proc: filepath.Join(root, "proc")}
+	p := place{dir: filepath.Join(root, "run"), proc: filepath.Join(root, "proc"), resolv: filepath.Join(root, "resolv.conf")}
 	files := map[string]string{
+		"resolv.conf":                      "nameserver 127.0.0.11\n# ExtServers: [host(127.0.0.53)]\n",
 		"run/ready":                        "an earlier guard's digest\n",
 		"run/routes/sp0":                   "-N CYFR_GUARD_R0\n",
 		"proc/sys/net/ipv4/ip_forward":     forward + "\n",
@@ -441,7 +442,7 @@ func TestARouteChangeWaitsForTheLockOnlyWithinItsBound(t *testing.T) {
 		}
 	})
 	admit := func(id string) []byte {
-		return []byte(fmt.Sprintf(`{"v":5,"type":"admit","spawn_id":%q,"reach":"island"}`, id))
+		return []byte(fmt.Sprintf(`{"v":6,"type":"admit","spawn_id":%q,"reach":"island"}`, id))
 	}
 	for _, id := range []string{"00000000000000000000000000000001", "00000000000000000000000000000002"} {
 		began := time.Now()
@@ -686,7 +687,7 @@ func TestAMachinesChangeIsWholeOrTheOldChainsStand(t *testing.T) {
 // rule goes in.
 func TestTheResolverIsDockersUnlessTheGuardIsGivenAnother(t *testing.T) {
 	for _, c := range []struct{ value, want string }{{"", islandResolver}, {"169.254.0.53:53", "169.254.0.53:53"},
-		{azureResolver, azureResolver}, {"192.168.1.1:5353", "192.168.1.1:5353"}} {
+		{"168.63.129.16:53", "168.63.129.16:53"}, {"192.168.1.1:5353", "192.168.1.1:5353"}} {
 		if got, err := resolverOf(c.value); err != nil || got != c.want {
 			t.Errorf("%q: the routes' names are asked of %q (%v), want %s", c.value, got, err, c.want)
 		}

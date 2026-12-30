@@ -56,7 +56,7 @@ async fn handed_over(
         Ok(Ok(response)) => Some(Ok(response)),
         Err(_) => None,
         // It was answered, and that is all that is known of it.
-        Ok(Err(why)) if why.reason.as_str() == sanctum::UNMASKABLE => Some(Err(NotSent {
+        Ok(Err(why)) if why == sanctum::ANSWER_UNMASKABLE => Some(Err(NotSent {
             kind: "http_error",
             message: why.message.into_owned(),
         })),
@@ -129,12 +129,6 @@ fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Opti
     let message = format!("Its connection sets the {what} {name}, and the request may not.");
     Some(Answer::guest(kind, &message))
 }
-
-/// What a run is told that was started to use one credential of its person's,
-/// by name. A line cannot say which it is to be, and no other is used in its
-/// place.
-pub(super) const NAMED: &str =
-    "A credential that is named for a child is not used here. Leave the child's connection out.";
 
 /// What a guest is told of an account whose token could not be renewed.
 pub(super) fn unrenewed(why: &Refusal) -> Answer {
@@ -401,9 +395,6 @@ impl Opus {
                 let message = "No credential is declared under that name.";
                 return answered(Answer::guest("connection_not_granted", message));
             };
-            if live.run.connection.is_some() {
-                return answered(Answer::guest("connection_not_granted", NAMED));
-            }
             if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
                 return answered(refused);
             }
