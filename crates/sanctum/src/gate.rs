@@ -1398,15 +1398,15 @@ impl Gate {
         met.reach = Some(reach);
         // One that has a row says itself that it was let in, and of a read
         // that is not recorded nothing does.
-        let mut unsaid = Unsaid {
-            core: &self.core,
-            met: (working.is_none() && O::DECL.recorded).then_some(&met),
-            taking: taking.as_deref(),
-        };
+        let has_none = working.is_none() && taking.is_none() && O::DECL.recorded;
+        let unsaid = has_none.then(|| Unsaid::of(&self.core, &met));
+        let unsaid = taking.as_ref().map(|it| &it.unsaid).or(unsaid.as_ref());
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
         let read = footing.read(reach, athanor);
-        unsaid.met = None;
+        if let Some(unsaid) = unsaid {
+            unsaid.said();
+        }
         let judge = &self.core.judge;
         let taken = taking.as_ref().and_then(|taking| taking.written());
         let record = working.as_ref().map(|working| working.record).or(taken);
@@ -1538,20 +1538,36 @@ impl Gate {
     }
 }
 
-/// A call that was let in and of which nothing says so yet. Dropped before it
-/// was answered, it is counted: whoever calls and goes is written down too.
-struct Unsaid<'a> {
-    core: &'a Core,
-    /// None once it was answered.
-    met: Option<&'a Met>,
-    taking: Option<&'a Taking>,
+/// A call that was let in and of which nothing says so yet. If nothing did by
+/// the time nobody works at it any more, it is counted: whoever calls and goes
+/// is written down too. A transaction that waits for the writer is still at
+/// work though its caller has gone, and has this with it where it may say so
+/// itself (`Taking`).
+pub(crate) struct Unsaid {
+    core: Arc<Core>,
+    met: Met,
+    is_said: AtomicBool,
 }
 
-impl Drop for Unsaid<'_> {
+impl Unsaid {
+    pub(crate) fn of(core: &Arc<Core>, met: &Met) -> Self {
+        Self {
+            core: core.clone(),
+            met: met.clone(),
+            is_said: AtomicBool::new(false),
+        }
+    }
+
+    /// It was answered, or has a row.
+    pub(crate) fn said(&self) {
+        self.is_said.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Unsaid {
     fn drop(&mut self) {
-        let is_taken = self.taking.is_some_and(|taking| taking.written().is_some());
-        if let Some(met) = self.met.filter(|_| !is_taken) {
-            self.core.judge.dropped(self.core, met);
+        if !*self.is_said.get_mut() {
+            self.core.judge.dropped(&self.core, &self.met);
         }
     }
 }
