@@ -54,7 +54,7 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "docker.down"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := HeldBy(bg, "nobody", compose); err == nil || err.Error() != "Docker could not say whose the stack is (Cannot connect to the Docker daemon. Is it running?)" {
+	if got, err := HeldBy(bg, "nobody", compose); err == nil || err.Error() != "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is it running?)" {
 		t.Errorf("a Docker that does not answer answered %q, %v", got, err)
 	}
 }

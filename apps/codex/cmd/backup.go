@@ -102,6 +102,9 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := u.engine.Take(ctx); err != nil {
+		return engineFailure(err)
+	}
 	if len(u.running) > 0 {
 		// A join waiting for approval would enrol the machine while the
 		// stack is down for the snapshot, as in an update.

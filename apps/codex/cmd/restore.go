@@ -395,9 +395,10 @@ func refuseOtherBar(snap *snapshotFiles) error {
 
 // refuseSecond refuses the restore of snap into a folder that holds no CYFR where
 // this computer already has one, as a first run there is refused (oneCYFR): the
-// snapshot's stack would take the networks of the one that is here.
+// snapshot's stack would take the networks of the one that is here. One cut short
+// before is such a restore until it is declared.
 func refuseSecond(ctx context.Context, snap *snapshotFiles) error {
-	if fileExists(".env") {
+	if _, barred := restoreBarred(".env"); !barred && fileExists(".env") && access.HasComposeFile(".") {
 		return nil
 	}
 	compose, err := os.ReadFile(snap.path(composePart))
@@ -473,12 +474,17 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	// does nothing. A start that an interrupted command owes is not made: the
 	// restore stops the stack, and releases it (releaseHold). What was refused
 	// before the question is asked again first, since the folder may have
-	// changed until the lock was held, and certificates that are gone are put
-	// back, without which nothing of the stack is asked: for as long as the
+	// changed until the lock was held. The project is made this folder's then,
+	// before anything stops, .env as it was: a restore cut off from here on
+	// finds it again. Certificates that are gone are put
+	// back too, without which nothing of the stack is asked: for as long as the
 	// restore goes on, and taken away again where it is refused.
 	early := &earlyRoots{out: out, errOut: errOut}
-	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out, func() error {
+	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out, func(e stackEngine) error {
 		if err := refused(); err != nil {
+			return err
+		}
+		if err := e.Reserve(ctx); err != nil {
 			return err
 		}
 		return early.put(snap)

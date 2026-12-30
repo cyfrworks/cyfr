@@ -38,24 +38,28 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	return keys.add, keys.changes, nil
 }
 
-// newProject is the name a new .env gives the folder's stack in Docker: the one
-// of a stack Docker holds as this folder's, whose .env is gone, and otherwise a
-// name of its own, which no other folder's stack has. A Docker not installed
-// holds none, and one that does not say ends the first run: a new name would
-// leave what it holds of this folder behind.
+// newProject is the name a new .env gives the folder's stack in Docker, taken for
+// the folder in the same step (access.Engine.Reserve): the one the folder has
+// taken before, whose .env is gone, and otherwise a new one, which no other
+// folder's stack has. A Docker not installed holds none; one that does not say
+// whose what it holds is ends the first run.
 func newProject(ctx context.Context) (string, error) {
 	e, err := openEngine(".")
 	if err != nil {
 		return "", engineFailure(err)
 	}
-	name, err := e.FindProject(ctx)
-	switch {
-	case err != nil && !errors.Is(err, exec.ErrNotFound):
-		return "", fmt.Errorf("%w, so CYFR was not set up. Run this again once Docker answers", engineFailure(err))
-	case name != "":
-		return name, nil
+	unlock, err := e.Lock("up")
+	if err == nil {
+		defer unlock()
+		err = e.Reserve(ctx)
 	}
-	return access.NewProject()
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return access.NewProject()
+	case err != nil:
+		return "", fmt.Errorf("%w. CYFR was not set up", engineFailure(err))
+	}
+	return e.Project(), nil
 }
 
 // refuseEnterprise refuses --enterprise: a machine that hosts many CYFRs

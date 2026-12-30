@@ -447,8 +447,16 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			if err != nil {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 			}
-			if got, want := listing(t, s.dir), listing(t, s.down); !maps.Equal(got, want) {
-				t.Errorf("the folder after cyfr uninstall differs from the one after cyfr down:\nuninstall %v\ndown      %v", got, want)
+			folder, downs := listing(t, s.dir), listing(t, s.down)
+			// Each folder's record of its project names the folder itself.
+			record := filepath.Join(".cyfr", "project.json")
+			if folder[record] == "" || downs[record] == "" {
+				t.Errorf("a folder has no record of its project: %q and %q", folder[record], downs[record])
+			}
+			delete(folder, record)
+			delete(downs, record)
+			if !maps.Equal(folder, downs) {
+				t.Errorf("the folder after cyfr uninstall differs from the one after cyfr down:\nuninstall %v\ndown      %v", folder, downs)
 			}
 			if got := homeListing(); !maps.Equal(got, homeBefore) {
 				t.Errorf("the scenario's home changed:\nbefore %v\nafter  %v", homeBefore, got)
@@ -675,6 +683,7 @@ func TestUninstallTakesOffAFirstRunNotFinished(t *testing.T) {
 			own := s.ownCalls()
 			if env == "no .env" {
 				s.marks = map[string]string{projectName(s.dir): s.dir}
+				recorded(t, s.dir, projectName(s.dir))
 				if err := os.Remove(filepath.Join(s.dir, ".env")); err != nil {
 					t.Fatal(err)
 				}

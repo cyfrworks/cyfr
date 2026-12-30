@@ -597,11 +597,14 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 		if ctx.Err() != nil {
 			return firstRunInterrupted()
 		}
+		// What Docker holds of the folder, asked before the project is taken,
+		// whose mark is of it from then on.
+		devices := newDevices(ctx)
 		project, err := newProject(ctx)
 		if err != nil {
 			return err
 		}
-		text, _, d, err := newEnv(".env.example", project, newDevices(ctx))
+		text, _, d, err := newEnv(".env.example", project, devices)
 		if err != nil {
 			return err
 		}
@@ -1045,7 +1048,7 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	}
 	e, err := openEngine(".")
 	if err == nil {
-		err = e.RefuseCopy(ctx)
+		err = e.CheckOwner(ctx)
 	}
 	if err != nil {
 		return engineFailure(err)
@@ -1284,7 +1287,7 @@ var downCmd = &cobra.Command{
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderStops},
 	Short:       "Stop the CYFR stack",
 	GroupID:     "server",
-	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and named after the folder, so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it. Where CYFR's setup is not finished, it stops what that setup started, or says that nothing of CYFR runs, and that cyfr up finishes the setup.",
+	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and known to Docker by the name in its .env (COMPOSE_PROJECT_NAME), so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it. Where CYFR's setup is not finished, it stops what that setup started, or says that nothing of CYFR runs, and that cyfr up finishes the setup.",
 	Example:     "  cyfr down",
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -1298,8 +1301,8 @@ var downCmd = &cobra.Command{
 
 // runDown is `cyfr down` in the working directory: every service of the
 // project stopped, removed and checked stopped, under the lock. The
-// engine starts the stack from the directory's compose file and names it
-// after the directory, and finds nothing of a home started in another,
+// engine starts the stack from the directory's compose file under the name
+// that is the directory's own, and finds nothing of a home started in another,
 // so a directory that holds no compose file (access.HasComposeFile) is
 // refused before the lock with nothing stopped, rather than a stop of
 // nothing reported as "stopped". A home the first run wrote and a source

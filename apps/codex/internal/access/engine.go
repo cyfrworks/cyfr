@@ -91,11 +91,13 @@ type Engine struct {
 	docker Docker
 	lock   *os.File
 
-	// project is the name of the folder's Compose project (takeProject), or
-	// before the lock is taken, for a command that only reads, the one .env
-	// gives it (namingOf): "" with projectErr where it gives none.
-	project    string
-	projectErr error
+	// project is the name of the folder's Compose project, as the folder gives it
+	// (namingOf), "" with projectErr where it gives none. settled is whether it
+	// is known to be this folder's (look), fresh whether nothing in Docker has it
+	// yet, and taken whether this engine made it the folder's (take).
+	project               string
+	projectErr            error
+	settled, fresh, taken bool
 	// mu guards lock, holder, files and updateRetirements.
 	mu     sync.Mutex
 	holder holderRecord
@@ -120,7 +122,7 @@ type Engine struct {
 // Open opens the engine of the project at projectDir, running docker
 // through d, or through the system implementation when d is nil. A .env that
 // does not read does not keep it from opening: Lock refuses it, since whose
-// the stack is cannot be told from it (takeProject). One that sets a
+// the stack is cannot be told from it (look). One that sets a
 // COMPOSE_* key beside the project's name does not keep recovery from stopping
 // the stack; Start, Switch and Join refuse it (compose_env_refused, naming
 // the key) before any docker call, and Resume stops and verifies without
@@ -159,14 +161,15 @@ func (e *ErrBusy) Refusal() *Refusal { return e.refusal() }
 
 // Lock takes the folder's kernel lock on .cyfr/lock without waiting and
 // durably writes the holder record, naming holder (the command), then settles
-// that the project is this folder's own (takeProject), and refuses it where it
-// is not. It answers the function that releases the lock, or *ErrBusy. Every
+// that the project is this folder's own (look), and refuses it where it is not.
+// It takes nothing yet: the first operation that changes the stack does (take),
+// so a command that goes no further has changed nothing. It answers the function that releases the lock, or *ErrBusy. Every
 // method below but Status, Preview and Receipt requires the lock held by this
 // engine.
 func (e *Engine) Lock(holder string) (unlock func(), err error) {
 	unlock, err = e.lockFolder(holder)
 	if err == nil {
-		if err = e.takeProject(context.Background()); err != nil {
+		if err = e.look(context.Background()); err != nil {
 			unlock()
 			unlock = nil
 		}
@@ -178,36 +181,30 @@ func (e *Engine) Lock(holder string) (unlock func(), err error) {
 // held.
 func (e *Engine) Project() string { return e.project }
 
-// RefuseCopy refuses the folder where its project is another's (rivalOf), as Lock
-// does, changing nothing: for a command that writes into the folder before it
-// takes the lock.
-func (e *Engine) RefuseCopy(ctx context.Context) error {
-	name, err := e.FindProject(ctx)
-	if err == nil && name != "" {
-		_, err = e.ownerOf(ctx, name)
-	}
-	return e.redactor().err(err)
-}
+// Take makes the project the folder's (take) under the lock, for a command that
+// changes something of the stack, or of what .env holds, before the engine's
+// first operation does.
+func (e *Engine) Take(ctx context.Context) error { return e.redactor().err(e.take(ctx, true)) }
 
-// FindProject is the name of the folder's project for a command that only reads:
-// the one .env gives it, or, of a folder with no .env, the one Docker holds as
-// this folder's, "" for none.
-func (e *Engine) FindProject(ctx context.Context) (string, error) {
-	if e.project != "" || e.projectErr != nil {
-		return e.project, e.redactor().err(e.projectErr)
-	}
-	name, err := e.marked(ctx)
-	return name, e.redactor().err(err)
-}
+// Reserve is Take, but leaves .env as it is, for a command that writes the name
+// there itself with what else it writes, or gives .env back as it was.
+func (e *Engine) Reserve(ctx context.Context) error { return e.redactor().err(e.take(ctx, false)) }
 
-// Volumes are the names of the volumes Docker holds of the folder's project
-// (FindProject), its mark among them.
+// CheckOwner refuses the folder where its project is another's, or may be
+// (look), changing nothing: for a command that reads the stack, or writes into
+// the folder, before it takes the lock.
+func (e *Engine) CheckOwner(ctx context.Context) error { return e.redactor().err(e.look(ctx)) }
+
+// Volumes are the names of the volumes Docker holds of the folder's project, its
+// mark among them.
 func (e *Engine) Volumes(ctx context.Context) ([]string, error) {
-	name, err := e.FindProject(ctx)
-	if err != nil || name == "" {
-		return nil, err
+	if err := e.look(ctx); err != nil {
+		return nil, e.redactor().err(err)
 	}
-	res, err := e.docker.Run(ctx, Call{Args: []string{"volume", "ls", "-q", "--filter", "label=" + labelProject + "=" + name}, Deadline: StopDeadline})
+	if e.fresh {
+		return nil, nil
+	}
+	res, err := e.docker.Run(ctx, Call{Args: []string{"volume", "ls", "-q", "--filter", "label=" + labelProject + "=" + e.project}, Deadline: StopDeadline})
 	if err != nil {
 		return nil, e.redactor().err(errors.New(e.callFailed("docker volume ls", err, res.Stderr)))
 	}
@@ -411,7 +408,11 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 // one docker ps of the project, without the lock. A Docker that does not
 // answer is its error.
 func (e *Engine) Containers(ctx context.Context) ([]Container, error) {
-	cs, err := e.observe(ctx)
+	err := e.look(ctx)
+	var cs []Container
+	if err == nil {
+		cs, err = e.observe(ctx)
+	}
 	return cs, e.redactor().err(err)
 }
 
@@ -486,7 +487,11 @@ type Preview struct {
 // tailnet while the head's node is serving, unless t changes the link
 // alone (Kept).
 func (e *Engine) Preview(ctx context.Context, t Target, joinID string) (Preview, error) {
-	p, err := e.preview(ctx, t, joinID)
+	err := e.look(ctx)
+	var p Preview
+	if err == nil {
+		p, err = e.preview(ctx, t, joinID)
+	}
 	return p, e.redactor().err(err)
 }
 

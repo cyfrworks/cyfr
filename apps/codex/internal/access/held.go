@@ -21,7 +21,7 @@ const labelNetwork = "com.docker.compose.network"
 // HeldBy answers, for compose, the content of the compose file that the
 // folder dir is to have, that this computer already holds another CYFR's
 // stack, or "" when Docker shows none; and refuses a folder that is a copy of
-// another's (ownerOf). The first run, and a restore into a folder that holds no
+// another's (look). The first run, and a restore into a folder that holds no
 // CYFR, ask it before they write anything, so a second CYFR on this computer
 // is refused with nothing written. It asks Docker about the machine and changes
 // nothing: the folder may not exist yet, and no call runs in it. A Docker that
@@ -41,17 +41,9 @@ func HeldBy(ctx context.Context, dir string, compose []byte) (string, error) {
 	// Its docker calls run in cyfr's own working directory and hold no lock.
 	e := &Engine{dir: dir}
 	e.docker = newSystemDocker(&Engine{})
-	n, err := namingOf(dir)
-	if err == nil && !n.env {
-		n.name, err = e.marked(ctx)
-	}
-	if err == nil && n.name != "" {
-		_, err = e.ownerOf(ctx, n.name)
-	}
-	if err != nil {
+	if err := e.look(ctx); err != nil {
 		return "", NewRedactor(dir).Err(err)
 	}
-	e.project = n.name
 	return e.heldBy(ctx, c.Networks)
 }
 
@@ -132,12 +124,17 @@ func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 	// Its mark names the folder, or a container left where it has none yet.
 	where, folder := "stopped, which Docker names "+other[0], "its folder's full path"
 	of := "label=" + labelProject + "=" + other[0]
-	rows, err := e.labels(ctx, []string{labelFolder}, "volume", "ls", "--filter", of, "--filter", "label="+labelFolder)
-	if err == nil && len(rows) == 0 {
-		rows, err = e.labels(ctx, []string{labelWorkingDir}, "ps", "-a", "--no-trunc", "--filter", of)
+	at := ""
+	if marks, err := e.marks(ctx, other[0]); err == nil && len(marks) > 0 {
+		at = marks[0].folder
+	} else if rows, err := e.labels(ctx, []string{labelWorkingDir}, "ps", "-a", "--no-trunc", "--filter", of); err == nil && len(rows) > 0 {
+		at = rows[0][0]
 	}
-	if err == nil && len(rows) > 0 && rows[0][0] != "" {
-		where, folder = "in "+rows[0][0], rows[0][0]
+	if at != "" && e.isOwn(at) {
+		return "Docker still holds a CYFR that was in this folder, as " + other[0] + ", and one computer holds one CYFR. If you moved that folder, a cyfr command acts on it with CYFR_FOLDER set to its new path. If you removed it, `docker compose -p " + other[0] + " down` takes away its containers and networks, and leaves its volumes", nil
+	}
+	if at != "" {
+		where, folder = "in "+at, at
 	}
 	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to " + folder, nil
 }

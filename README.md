@@ -65,7 +65,7 @@ cyfr up
 
 The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
 
-You can move or rename the folder while CYFR is stopped: run `cyfr up` in its new place with `CYFR_FOLDER` set to it. A copy of the folder is refused by every command that would touch the stack, since both have one name for Docker (`COMPOSE_PROJECT_NAME` in `.env`). The refusal names the other folder, and says how the copy gets a name of its own.
+You can move or rename the folder while CYFR is stopped: run `cyfr up` in its new place with `CYFR_FOLDER` set to it. A copy of the folder is refused by every command that would touch the stack, since both have one name for Docker (`COMPOSE_PROJECT_NAME` in `.env`). The refusal names the other folder, and says how the copy gets a name of its own. Where Docker holds a stack and nothing says whose it is, no command touches it: the refusal says how you tell it that the stack is this folder's.
 
 On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing and loads CYFR's AppArmor profile. It shows the commands and runs them through `sudo`. On another Linux that uses AppArmor, load the profile once yourself: `cyfr apparmor-profile --help` prints the command.
 
@@ -255,7 +255,7 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 - a `CYFR_` line in `.env` that nothing reads, such as a misspelt one;
 - a keyring in `.env` (`CYFR_CRYPTO_KEYRING`): the keys are in `data/teller` and nowhere else;
 - no `CYFR_INSTANCE_ID`, the id of this CYFR, without which its database does not open. Each snapshot's `.env` has it;
-- a folder that is a copy of another CYFR's, or a `COMPOSE_PROJECT_NAME` in `.env` that is no name Docker takes;
+- a folder that is a copy of another CYFR's, a stack in Docker that nothing says the folder of, or a `COMPOSE_PROJECT_NAME` in `.env` that is no name Docker takes;
 - any other `COMPOSE_` line in `.env`, or a changed `docker-compose.yml` that publishes CYFR somewhere else;
 - a port that is no port, or a trust in more than one proxy;
 - an AppArmor profile this machine has not loaded, or a device in `.env` that it does not have. `cyfr update` corrects the devices;

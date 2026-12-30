@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -350,9 +352,11 @@ func (e *fakeEngine) name() string { return projectName(e.dir) }
 
 func (e *fakeEngine) Project() string { return e.name() }
 
-func (e *fakeEngine) RefuseCopy(context.Context) error { return nil }
+func (e *fakeEngine) CheckOwner(context.Context) error { return nil }
 
-func (e *fakeEngine) FindProject(context.Context) (string, error) { return access.ProjectOf(e.dir) }
+func (e *fakeEngine) Take(context.Context) error { return nil }
+
+func (e *fakeEngine) Reserve(context.Context) error { return nil }
 
 // Volumes asks the scenario's docker as the engine does.
 func (e *fakeEngine) Volumes(ctx context.Context) ([]string, error) {
@@ -363,10 +367,12 @@ func (e *fakeEngine) Volumes(ctx context.Context) ([]string, error) {
 // projectName is the project of the folder dir as its .env gives it, and a name
 // of its own of one with none.
 func projectName(dir string) string {
-	if name, err := access.ProjectOf(dir); err == nil && name != "" {
-		return name
+	values, err := access.ReadEnvValues(filepath.Join(dir, ".env"))
+	if name := values[access.ProjectVar]; err != nil || name != "" {
+		return cmp.Or(name, "cyfr-0123456789ab")
 	}
-	return "cyfr-0123456789ab"
+	abs, _ := filepath.Abs(dir)
+	return strings.TrimLeft(regexp.MustCompile(`[^a-z0-9_-]`).ReplaceAllString(strings.ToLower(filepath.Base(abs)), ""), "_-")
 }
 
 // ofFolder is env as a restore into the folder dir, whose .env stated no name,

@@ -6,6 +6,8 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +29,8 @@ func copied(t *testing.T, h *testHome) (dir string, docker *fakeDocker) {
 	return dir, h.fake.beside(dir, h.fake.st.Project)
 }
 
-// locks opens the engine of the folder dir on docker and takes its lock.
+// locks opens the engine of the folder dir on docker, takes its lock and the
+// project, as a command does that changes the stack.
 func locks(t *testing.T, dir string, docker *fakeDocker) (*Engine, error) {
 	t.Helper()
 	e, err := Open(dir, docker)
@@ -38,8 +41,23 @@ func locks(t *testing.T, dir string, docker *fakeDocker) (*Engine, error) {
 	unlock, err := e.Lock("test")
 	if err == nil {
 		t.Cleanup(unlock)
+		err = e.Take(bg)
 	}
 	return e, err
+}
+
+// evidence is everything that says whose a stack is: what Docker is marked with,
+// and .env and the record in each folder.
+func evidence(t *testing.T, docker *fakeDocker, dirs ...string) string {
+	t.Helper()
+	said := fmt.Sprint(docker.st.Marks)
+	for _, dir := range dirs {
+		for _, name := range []string{".env", filepath.Join(stateDir, claimFile)} {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			said += fmt.Sprintf("\n%s: %q %v", filepath.Join(dir, name), data, errors.Is(err, fs.ErrNotExist))
+		}
+	}
+	return said
 }
 
 // untouched fails unless docker was asked nothing but whose the project is, and
@@ -199,13 +217,13 @@ func TestALinkToTheFolderIsTheFolder(t *testing.T) {
 }
 
 // The name a stack has had, its folder's, is written into a .env that states
-// none by the first command that takes the lock, and holds from then on under
+// none by the first command that changes something, and holds from then on under
 // whatever name the folder has. A folder whose name leaves Docker none is given
 // a new one.
-func TestTheFirstLockWritesTheProjectsName(t *testing.T) {
+func TestTheFirstChangeWritesTheProjectsName(t *testing.T) {
 	h := newHome(t)
 	if got := envValue(t, h.dir); got != "home" {
-		t.Fatalf(".env states %q after the first lock, not the folder's name", got)
+		t.Fatalf(".env states %q after the first change, not the folder's name", got)
 	}
 	h.unlock()
 	nameless := filepath.Join(t.TempDir(), "日本")
@@ -271,34 +289,298 @@ func TestADamagedNameIsRefused(t *testing.T) {
 	}
 }
 
-// A folder that has lost its .env has the project that Docker holds as its own,
-// by the mark or by the containers of a stack with none, and otherwise a new
-// one that no other has: never one named after the folder.
+// A folder that has lost its .env has the project that its own record names. With
+// none, and what a CYFR keeps in it, it is refused while Docker holds a stack of
+// this path, by mark or by container, with the line that says that it is its
+// own; and a folder with nothing of a CYFR in it is given a project of its own,
+// never one named after the folder.
 func TestAFolderWithNoEnvFindsItsProject(t *testing.T) {
-	for name, held := range map[string]func(h *testHome){
-		"by its mark": func(*testHome) {},
-		"by its containers": func(h *testHome) {
-			h.fake.startStack(t, h.head())
-			clear(h.fake.st.Marks)
-		},
-		"none": func(h *testHome) { h.fake.st.Marks["home"] = "/somewhere/home" },
+	bare := func(h *testHome) { os.RemoveAll(filepath.Join(h.dir, stateDir)) }
+	keeps := func(h *testHome) { os.MkdirAll(filepath.Join(h.dir, "data", "home"), 0o755) }
+	for _, c := range []struct {
+		name    string
+		prepare []func(h *testHome)
+		want    string
+	}{
+		{"its record", nil, "home"},
+		{"a mark of its path and a home", []func(*testHome){bare, keeps}, "refused"},
+		{"containers of its path and a home", []func(*testHome){bare, keeps, func(h *testHome) { h.fake.startStack(t, h.head()); clear(h.fake.st.Marks) }}, "refused"},
+		{"a mark of its path alone", []func(*testHome){bare}, "new"},
+		{"a home, and Docker's of another path", []func(*testHome){bare, keeps, func(h *testHome) { h.fake.st.Marks["home"] = "/somewhere/home" }}, "new"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
-			held(h)
 			h.unlock()
 			if err := os.Remove(filepath.Join(h.dir, ".env")); err != nil {
 				t.Fatal(err)
 			}
-			e, err := locks(t, h.dir, h.fake.beside(h.dir, ""))
-			if err != nil {
-				t.Fatal(err)
+			for _, p := range c.prepare {
+				p(h)
 			}
-			if found := e.Project() == "home"; found != (name != "none") || !found && !strings.HasPrefix(e.Project(), "cyfr-") {
-				t.Errorf("its project is %q", e.Project())
+			before := evidence(t, h.fake, h.dir)
+			e, err := locks(t, h.dir, h.fake.beside(h.dir, ""))
+			switch {
+			case c.want == "refused":
+				if err == nil || !strings.Contains(err.Error(), "put the line "+ProjectVar+"=home into its .env") || !strings.Contains(err.Error(), "Nothing was started or changed") {
+					t.Fatalf("it answered %v", err)
+				}
+				if after := evidence(t, h.fake, h.dir); after != before {
+					t.Errorf("the refusal left\n%s\nof\n%s", after, before)
+				}
+				writeFile(t, filepath.Join(h.dir, ".env"), []byte(ProjectVar+"=home\n"))
+				if e, err := locks(t, h.dir, h.fake); err != nil || e.Project() != "home" {
+					t.Errorf("with the line, its project is %q (%v)", e.Project(), err)
+				}
+			case err != nil:
+				t.Fatal(err)
+			case c.want == "new" && !strings.HasPrefix(e.Project(), "cyfr-") || c.want != "new" && e.Project() != c.want:
+				t.Errorf("its project is %q, want %s", e.Project(), c.want)
+			case !sameDir(h.fake.st.Marks[e.Project()], h.dir):
+				t.Errorf("the marks are %v", h.fake.st.Marks)
 			}
 		})
 	}
+}
+
+// A .env that has lost its line alone goes on with the project the folder's
+// record names, whatever the folder is called by now, and has the line again.
+// Without the record, a stack Docker holds of this path under another name than
+// the folder's is not left behind for a new one.
+func TestAnEnvThatLostItsLineKeepsItsProject(t *testing.T) {
+	for _, line := range []string{"", ProjectVar + "=\n"} {
+		h := newHome(t)
+		h.unlock()
+		moved := filepath.Join(t.TempDir(), "moved")
+		if err := os.Rename(h.dir, moved); err != nil {
+			t.Fatal(err)
+		}
+		docker := h.fake.beside(moved, "home")
+		e, err := locks(t, moved, docker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.unlock()
+		text := strings.Replace(read(t, filepath.Join(moved, ".env")), ProjectVar+"=home\n", line, 1)
+		writeFile(t, filepath.Join(moved, ".env"), []byte(text))
+		if e, err = locks(t, moved, docker); err != nil || e.Project() != "home" || envValue(t, moved) != "home" || len(docker.st.Marks) != 1 {
+			t.Fatalf("with %q its project is %q (%v), .env states %q and the marks are %v", line, e.Project(), err, envValue(t, moved), docker.st.Marks)
+		}
+		e.unlock()
+		os.RemoveAll(filepath.Join(moved, stateDir))
+		writeFile(t, filepath.Join(moved, ".env"), []byte(text))
+		before := evidence(t, docker, moved)
+		if _, err = locks(t, moved, docker); err == nil || !strings.Contains(err.Error(), "put the line "+ProjectVar+"=home into its .env") {
+			t.Errorf("with no record it answered %v", err)
+		}
+		if after := evidence(t, docker, moved); after[:strings.Index(after, "\n")] != before[:strings.Index(before, "\n")] || read(t, filepath.Join(moved, ".env")) != text {
+			t.Errorf("the refusal left\n%s\nof\n%s", after, before)
+		}
+	}
+}
+
+// A path that is used again is not the folder that moved away from it: neither a
+// folder that is not there yet, nor an empty one, nor another CYFR that says no
+// name is given the stack, and the moved one has it whichever of them runs
+// first.
+func TestAUsedPathIsNotTheFolderThatMovedAway(t *testing.T) {
+	for _, at := range []string{"nothing", "an empty folder", "another CYFR"} {
+		t.Run(at, func(t *testing.T) {
+			h := newHome(t)
+			h.unlock()
+			h.fake.st.Volumes["home_homes"] = &fakeNode{}
+			moved := filepath.Join(t.TempDir(), "moved")
+			if err := os.Rename(h.dir, moved); err != nil {
+				t.Fatal(err)
+			}
+			switch at {
+			case "an empty folder":
+				os.Mkdir(h.dir, 0o755)
+			case "another CYFR":
+				if err := os.MkdirAll(filepath.Join(h.dir, "data", "home"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(h.dir, "docker-compose.yml"), []byte("services: {}\n"))
+				writeFile(t, filepath.Join(h.dir, ".env"), []byte("CYFR_PORT=4000\n"))
+			}
+			e, err := Open(h.dir, h.fake)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = e.CheckOwner(bg)
+			if refused := err != nil; refused != (at == "another CYFR") || !refused && e.Project() == "home" {
+				t.Errorf("at the old path the project is %q (%v)", e.Project(), err)
+			}
+			e, err = locks(t, moved, h.fake.beside(moved, "home"))
+			if err != nil || e.Project() != "home" || !sameDir(h.fake.st.Marks["home"], moved) {
+				t.Errorf("the moved folder's project is %q (%v), and the marks are %v", e.Project(), err, h.fake.st.Marks)
+			}
+		})
+	}
+}
+
+// Networks and volumes with neither a mark nor a container are taken by no
+// folder that does not say itself that they are its own: which of two folders
+// runs first settles nothing. The refusal's own words settle it, for the folder
+// they are followed in.
+func TestNobodyTakesWhatNothingSaysTheOwnerOf(t *testing.T) {
+	for _, first := range []string{"the original", "the copy"} {
+		for _, record := range []bool{true, false} {
+			for _, kind := range []string{"network", "volume"} {
+				t.Run(fmt.Sprintf("%s first, record %v, %s", first, record, kind), func(t *testing.T) {
+					h := newHome(t)
+					h.unlock()
+					clear(h.fake.st.Marks)
+					if kind == "network" {
+						h.fake.st.Networks["home_default"] = true
+					} else {
+						h.fake.st.Volumes["home_homes"] = &fakeNode{}
+					}
+					dir, docker := copied(t, h)
+					if record {
+						// As `cp -a` leaves it, the record included.
+						os.Mkdir(filepath.Join(dir, stateDir), 0o700)
+						writeFile(t, filepath.Join(dir, stateDir, claimFile), []byte(read(t, filepath.Join(h.dir, stateDir, claimFile))))
+					} else {
+						os.RemoveAll(filepath.Join(h.dir, stateDir))
+					}
+					original := func() {
+						t.Helper()
+						_, err := locks(t, h.dir, h.fake)
+						if record {
+							if err != nil {
+								t.Errorf("the original is refused: %v", err)
+							}
+							return
+						}
+						args := markArgs("home", h.e.realDir())
+						if err == nil || !strings.Contains(err.Error(), "Docker holds the "+kind+" home_") || !strings.Contains(err.Error(), "run `docker "+strings.Join(quoted(args), " ")+"`") || len(h.fake.st.Marks) != 0 {
+							t.Fatalf("the original answered %v, and the marks are %v", err, h.fake.st.Marks)
+						}
+						if _, err := h.fake.Run(bg, Call{Args: args}); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := locks(t, h.dir, h.fake); err != nil {
+							t.Errorf("marked by hand, the original is refused: %v", err)
+						}
+					}
+					if first == "the original" {
+						original()
+					}
+					marks := len(h.fake.st.Marks)
+					if _, err := locks(t, dir, docker); err == nil || !strings.Contains(err.Error(), "Nothing was started or changed") || len(h.fake.st.Marks) != marks {
+						t.Errorf("the copy answered %v, and the marks are %v", err, h.fake.st.Marks)
+					}
+					if first == "the copy" {
+						original()
+					}
+				})
+			}
+		}
+	}
+}
+
+// Containers of a folder that is gone are no word that this one is it, moved,
+// where it does not say the name itself.
+func TestAnUnnamedFolderIsNotTheOneThatIsGone(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	h.unlock()
+	clear(h.fake.st.Marks)
+	if err := EditEnvFile(filepath.Join(h.dir, ".env"), nil, []string{ProjectVar}); err != nil {
+		t.Fatal(err)
+	}
+	dir, docker := copied(t, h)
+	os.RemoveAll(h.dir)
+	if _, err := locks(t, dir, docker); err == nil || !strings.Contains(err.Error(), "which is there no more") || len(docker.st.Marks) != 0 {
+		t.Fatalf("it answered %v, and the marks are %v", err, docker.st.Marks)
+	}
+	if err := EditEnvFile(filepath.Join(dir, ".env"), map[string]string{ProjectVar: "home"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := locks(t, dir, docker); err != nil {
+		t.Errorf("with the line it answered %v", err)
+	}
+}
+
+// What only looks takes nothing: the lock, and every read without it, leave
+// Docker's marks, .env and the folder's record as they were, and in a copy they
+// read nothing of the original's stack.
+func TestALookTakesNothingAndReadsNoOthersStack(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	h.unlock()
+	clear(h.fake.st.Marks)
+	os.RemoveAll(filepath.Join(h.dir, stateDir))
+	if err := EditEnvFile(filepath.Join(h.dir, ".env"), nil, []string{ProjectVar}); err != nil {
+		t.Fatal(err)
+	}
+	reads := map[string]func(e *Engine) error{
+		"lock": func(e *Engine) error {
+			unlock, err := e.Lock("access link show")
+			if err == nil {
+				unlock()
+			}
+			return err
+		},
+		"status":     func(e *Engine) error { _, err := e.Status(bg); return err },
+		"containers": func(e *Engine) error { _, err := e.Containers(bg); return err },
+		"volumes":    func(e *Engine) error { _, err := e.Volumes(bg); return err },
+		"preview": func(e *Engine) error {
+			_, err := e.Preview(bg, Target{Browser: BrowserDomain, Domain: "cyfr.example.com"}, "")
+			return err
+		},
+	}
+	dir, docker := copied(t, h)
+	before := evidence(t, h.fake, h.dir, dir)
+	for name, look := range reads {
+		e, err := Open(h.dir, h.fake)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := look(e); err != nil {
+			t.Errorf("%s of the original answered %v", name, err)
+		}
+		asked := len(h.fake.calls())
+		copy, err := Open(dir, docker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := look(copy); err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+h.dir) {
+			t.Errorf("%s of the copy answered %v", name, err)
+		}
+		if calls := h.fake.calls()[asked:]; len(calls) != 0 {
+			t.Errorf("%s of the copy ran %v", name, calls)
+		}
+	}
+	if after := evidence(t, h.fake, h.dir, dir); after != before {
+		t.Errorf("the reads left\n%s\nof\n%s", after, before)
+	}
+}
+
+// A volume that has the labels of a mark and not its name is none.
+func TestAMarkIsTheVolumeOfItsName(t *testing.T) {
+	h := newHome(t)
+	h.unlock()
+	e, err := Open(h.dir, &silentDocker{answer: fmt.Sprintf("[%q,%q,%q]\n[%q,%q,%q]\n", "home_homes", h.dir, "home", markOf("home"), "/elsewhere", "home")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marks, err := e.marks(bg, "home"); err != nil || !slices.Equal(marks, []folderMark{{project: "home", folder: "/elsewhere"}}) {
+		t.Errorf("the marks are %v (%v)", marks, err)
+	}
+}
+
+// A record that does not read says nothing, and nothing stands in for it.
+func TestARecordThatDoesNotReadIsRefused(t *testing.T) {
+	h := newHome(t)
+	h.unlock()
+	for _, text := range []string{"{", `{"project":"Not A Name"}`} {
+		writeFile(t, filepath.Join(h.dir, stateDir, claimFile), []byte(text))
+		if _, err := locks(t, h.dir, h.fake); err == nil || !strings.Contains(err.Error(), "Remove that file") {
+			t.Errorf("the record %q answered %v", text, err)
+		}
+	}
+	untouched(t, h.fake, h.dir)
 }
 
 // Whoever's folder cannot be looked into may have the name, so the stack is not
@@ -320,8 +602,8 @@ func TestNothingIsDoneWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
 	for answer, said := range map[string]string{
 		"":               "Cannot connect to the Docker daemon",
 		"/home/ada\n":    "its answer does not read: ",
-		"[]\n":           "its answer has 0 labels of a thing where 1 were asked",
-		"[\"/a\",\"b\"]": "its answer has 2 labels of a thing where 1 were asked",
+		"[]\n":           "its answer has 0 fields of a thing where 3 were asked",
+		"[\"/a\",\"b\"]": "its answer has 2 fields of a thing where 3 were asked",
 	} {
 		t.Run(said, func(t *testing.T) {
 			h := newHome(t)
@@ -386,6 +668,7 @@ func TestOneOfTwoFoldersThatTakeANameAtOnceHasIt(t *testing.T) {
 					var unlock func()
 					if unlock, errs[i] = e.Lock("up"); errs[i] == nil {
 						defer unlock()
+						errs[i] = e.Take(bg)
 					}
 				})
 			}

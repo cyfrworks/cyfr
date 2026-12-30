@@ -153,6 +153,7 @@ func TestInitGivesNoDeviceToAProjectDockerHoldsVolumesOf(t *testing.T) {
 			})}
 			if c.marked != "" {
 				docker.marks[c.marked] = dir
+				recorded(t, dir, c.marked)
 			}
 			useRealEngine(t, docker)
 			if c.absent {

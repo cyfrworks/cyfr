@@ -34,67 +34,139 @@ func markArgs(project, dir string) []string {
 	return []string{"volume", "create", "--label", labelProject + "=" + project, "--label", labelFolder + "=" + dir, markOf(project)}
 }
 
-// takeProject settles, under the folder's lock and before anything else asks
-// Docker of the stack, which project the folder's is, and that it is this
-// folder's: every command that touches the stack passes here. A .env that
-// states no name is given the one the stack has had. A folder with no .env has
-// the project that is marked as its own, and otherwise a new name, which
-// nothing in Docker has and nothing is marked with yet.
-//
-// A project that belongs to another folder, which is there and has the same
-// name, is refused with nothing changed: this one is a copy (ownerOf). Two
-// folders that take one name at once are kept apart by a lock of that name.
-func (e *Engine) takeProject(ctx context.Context) (err error) {
-	defer func() {
-		if errors.As(err, new(errUnsaid)) {
-			err = fmt.Errorf("%w. Nothing was started or changed", err)
-		}
-	}()
-	n, err := namingOf(e.dir)
+// look settles, once an engine, which project the folder's is and that it is
+// this folder's, and changes nothing: what every read of the stack asks first,
+// and Lock before anything is asked of it under the lock. A folder that says no
+// name yet is given a new one, which nothing in Docker has, and which is the
+// folder's once it is taken (take).
+func (e *Engine) look(ctx context.Context) (err error) {
+	if e.settled {
+		return nil
+	}
+	defer func() { err = nothingDone(err) }()
+	n, err := e.naming(ctx)
+	if err == nil {
+		_, err = e.ownerOf(ctx, n)
+	}
 	if err != nil {
 		return err
 	}
-	name := n.name
-	if !n.env {
-		if name, err = e.marked(ctx); err != nil {
-			return err
-		}
-		if name == "" {
-			e.project, err = NewProject()
-			return err
-		}
+	e.project, e.projectErr, e.settled, e.fresh = n.name, nil, true, n.fresh
+	return nil
+}
+
+// take makes the project the folder's, before the first change of the stack:
+// every operation that changes it passes here, and none that only looks. In one
+// step the folder records the project (claim) and Docker marks it as the
+// folder's (markOf). A project that is another folder's, or of which it cannot
+// be told whose it is, is refused with nothing changed. Two folders that take
+// one name at once are kept apart by a lock of that name.
+//
+// With write, a .env that states no name is given it.
+func (e *Engine) take(ctx context.Context, write bool) (err error) {
+	if err := e.requireLock(); err != nil || e.taken {
+		return err
 	}
-	if name == "" {
-		if name, err = NewProject(); err != nil {
-			return err
-		}
+	defer func() { err = nothingDone(err) }()
+	n, err := e.naming(ctx)
+	if err != nil {
+		return err
 	}
-	release, err := lockProjectName(ctx, name)
+	release, err := lockProjectName(ctx, n.name)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := e.markOwn(ctx, name); err != nil {
+	owner, err := e.ownerOf(ctx, n)
+	if err != nil {
 		return err
 	}
-	if n.env && !n.stated {
-		if err := EditEnvFile(e.envPath(), map[string]string{ProjectVar: name}, nil); err != nil {
+	if n.folder == "" || !e.isOwn(n.folder) {
+		if err := e.writeJSON(e.path(claimFile), claim{Project: n.name, Folder: e.realDir()}); err != nil {
+			return err
+		}
+	}
+	if !owner.own {
+		if err := e.mark(ctx, n.name, owner.marked); err != nil {
+			return err
+		}
+	}
+	if write && n.env && !n.stated {
+		if err := EditEnvFile(e.envPath(), map[string]string{ProjectVar: n.name}, nil); err != nil {
 			return fmt.Errorf("access: %s could not be written to .env, so nothing was started or changed: %w", ProjectVar, err)
 		}
 	}
-	e.project = name
+	e.project, e.projectErr, e.settled, e.fresh, e.taken = n.name, nil, true, false, true
 	return nil
 }
 
-// markOwn leaves the project named name marked as this folder's, once nothing
-// says that it is another's.
-func (e *Engine) markOwn(ctx context.Context, name string) error {
-	owner, err := e.ownerOf(ctx, name)
-	if err != nil || owner.own {
+// naming is what the folder says of its project (namingOf), and the name it is
+// to take where it says none.
+func (e *Engine) naming(ctx context.Context) (naming, error) {
+	n, err := namingOf(e.dir)
+	if err != nil {
+		return n, err
+	}
+	if !n.said {
+		if err := e.refuseUnsaid(ctx, n); err != nil {
+			return n, err
+		}
+	}
+	if n.name == "" {
+		n.fresh = true
+		// The one it looked with, where it did.
+		if n.name = e.project; n.name == "" {
+			n.name, err = NewProject()
+		}
+	}
+	return n, err
+}
+
+// refuseUnsaid refuses the folder that says no project of its own while Docker
+// holds one as of this path: by a mark, which is not made without the folder's
+// record of it, or by containers under another name than the folder's own. It is
+// this folder's, which lost its record and the line in .env, or that of one
+// that was here before and was moved. A folder that holds nothing of a CYFR is
+// no such one: it is given a project of its own.
+func (e *Engine) refuseUnsaid(ctx context.Context, n naming) error {
+	if !n.env && !holdsHome(e.dir) {
+		return nil
+	}
+	marks, err := e.marks(ctx, "")
+	if err != nil {
 		return err
 	}
-	if owner.mark {
-		// The mark of a folder that is gone, or has another name by now.
+	started, err := e.labels(ctx, []string{labelWorkingDir, labelProject}, "ps", "-a", "--no-trunc", "--filter", "label="+labelService+"="+CyfrService)
+	if err != nil {
+		return err
+	}
+	var here []string
+	for _, m := range marks {
+		if e.isOwn(m.folder) {
+			here = append(here, m.project)
+		}
+	}
+	for _, c := range started {
+		if e.isOwn(c[0]) && c[1] != "" && c[1] != n.name && !slices.Contains(here, c[1]) {
+			here = append(here, c[1])
+		}
+	}
+	if len(here) == 0 {
+		return nil
+	}
+	slices.Sort(here)
+	line := here[0]
+	if len(here) > 1 {
+		line = "<one of them>"
+	}
+	return errWhose{dir: e.dir, what: "Docker holds " + strings.Join(here, " and ") + " as of the CYFR in " + e.dir + ", and nothing in that folder says that it is the one", how: "put the line " + ProjectVar + "=" + line + " into its .env"}
+}
+
+// mark has Docker mark the project named name as this folder's, in place of the
+// mark that is there where marked.
+func (e *Engine) mark(ctx context.Context, name string, marked bool) error {
+	if marked {
+		// Of a folder that is gone, or has another name by now.
 		if res, err := e.docker.Run(ctx, Call{Args: []string{"volume", "rm", markOf(name)}, Deadline: probeDeadline}); err != nil {
 			return unsaid(res, err)
 		}
@@ -103,53 +175,168 @@ func (e *Engine) markOwn(ctx context.Context, name string) error {
 		return unsaid(res, err)
 	}
 	// Whoever made it first has it.
-	if owner, err = e.ownerOf(ctx, name); err == nil && !owner.own {
+	marks, err := e.marks(ctx, name)
+	if err == nil && (len(marks) != 1 || !e.isOwn(marks[0].folder)) {
 		err = fmt.Errorf("Docker did not keep the volume %s, which says whose folder the stack is of. Nothing was started or changed", markOf(name))
 	}
 	return err
 }
 
+// folderMark is a mark: the project it is on, and the folder it says that is of.
+type folderMark struct{ project, folder string }
+
+// marks are the marks Docker holds, or that of the project named project alone.
+// A volume of any other name is none, whatever its labels.
+func (e *Engine) marks(ctx context.Context, project string) ([]folderMark, error) {
+	args := []string{"volume", "ls", "--filter", "label=" + labelFolder}
+	if project != "" {
+		args = append(args, "--filter", "label="+labelProject+"="+project)
+	}
+	rows, err := e.listed(ctx, append([]string{".Name"}, labelFields(labelFolder, labelProject)...), args...)
+	if err != nil {
+		return nil, err
+	}
+	var marks []folderMark
+	for _, r := range rows {
+		if r[0] == markOf(r[2]) {
+			marks = append(marks, folderMark{project: r[2], folder: r[1]})
+		}
+	}
+	return marks, nil
+}
+
 // owned is what Docker says of whose a project is: marked as this folder's, or
 // marked at all, as another's that has no claim on it any more.
-type owned struct{ own, mark bool }
+type owned struct{ own, marked bool }
 
-// ownerOf asks Docker whose the project named name is, and refuses it where it
-// is another folder's (rivalOf). The mark says it; of a stack that no mark is on
-// yet, or whose mark is of a folder with no claim any more, its containers do,
-// by the folder Compose started them from.
-func (e *Engine) ownerOf(ctx context.Context, name string) (owned, error) {
-	marks, err := e.labels(ctx, []string{labelFolder}, "volume", "ls", "--filter", "label="+labelProject+"="+name, "--filter", "label="+labelFolder)
+// ownerOf asks Docker whose the project is that this folder says it has, n. A
+// fresh one is nobody's yet. It
+// is refused where it is another folder's (rivalOf): by its mark, by the folder
+// Compose started its containers from, and by the folder this one was when it
+// took it. Where none of them is another's and nothing says that it is this
+// folder's, it is refused too (errWhose), and nobody's to take: containers of a
+// folder that is gone, where this one does not say the name itself, and
+// networks and volumes that neither a mark nor a container is beside.
+func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
+	if n.fresh {
+		return owned{}, nil
+	}
+	marks, err := e.marks(ctx, n.name)
 	if err != nil {
 		return owned{}, err
 	}
 	var from []string
 	for _, m := range marks {
-		if e.isOwn(m[0]) {
-			return owned{own: true, mark: true}, nil
+		if e.isOwn(m.folder) {
+			return owned{own: true, marked: true}, nil
 		}
-		from = append(from, m[0])
+		from = append(from, m.folder)
 	}
-	started, err := e.labels(ctx, []string{labelWorkingDir}, "ps", "-a", "--no-trunc", "--filter", "label="+labelProject+"="+name)
+	started, err := e.labels(ctx, []string{labelWorkingDir}, "ps", "-a", "--no-trunc", "--filter", "label="+labelProject+"="+n.name)
 	if err != nil {
 		return owned{}, err
 	}
+	here := false
 	for _, c := range started {
-		if c[0] != "" && !e.isOwn(c[0]) && !slices.Contains(from, c[0]) {
+		switch {
+		case c[0] == "":
+		case e.isOwn(c[0]):
+			here = true
+		case !slices.Contains(from, c[0]):
 			from = append(from, c[0])
 		}
 	}
+	gone := slices.Clone(from)
+	if n.folder != "" && !e.isOwn(n.folder) && !slices.Contains(from, n.folder) {
+		from = append(from, n.folder)
+	}
 	for _, dir := range from {
-		if err := rivalOf(e.dir, dir, name); err != nil {
+		if err := rivalOf(e.dir, dir, n.name); err != nil {
 			return owned{}, err
 		}
 	}
-	return owned{mark: len(marks) > 0}, nil
+	owner := owned{marked: len(marks) > 0}
+	switch {
+	case n.folder != "" || here:
+		return owner, nil
+	case len(gone) > 0:
+		if n.said {
+			return owner, nil
+		}
+		return owned{}, errWhose{dir: e.dir, what: "Docker holds " + n.name + " as of the CYFR in " + strings.Join(gone, " and ") + ", which is there no more, and nothing in " + e.dir + " says that it is that one, moved", how: "put the line " + ProjectVar + "=" + n.name + " into its .env"}
+	}
+	left, err := e.left(ctx, n.name)
+	if err != nil || len(left) == 0 {
+		return owner, err
+	}
+	how := "run `docker " + strings.Join(quoted(markArgs(n.name, e.realDir())), " ") + "`"
+	if !n.stated {
+		how = "put the line " + ProjectVar + "=" + n.name + " into its .env and " + how
+	}
+	return owned{}, errWhose{dir: e.dir, what: "Docker holds " + strings.Join(left, ", ") + ", and nothing says which folder's CYFR made them", how: how}
+}
+
+// left are the networks and volumes Docker holds of the project named name, each
+// with what it is.
+func (e *Engine) left(ctx context.Context, name string) ([]string, error) {
+	var left []string
+	for _, kind := range []string{"network", "volume"} {
+		rows, err := e.listed(ctx, []string{".Name"}, kind, "ls", "--filter", "label="+labelProject+"="+name)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			left = append(left, "the "+kind+" "+r[0])
+		}
+	}
+	return left, nil
+}
+
+// quoted are args as a shell takes them, each that has more than plain
+// characters in double quotes.
+func quoted(args []string) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		if strings.ContainsFunc(a, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(`-_./:=\`, r))
+		}) {
+			out[i] = `"` + a + `"`
+		}
+	}
+	return out
+}
+
+// errWhose is the refusal of the folder dir where it cannot be told whose a
+// stack is that Docker holds, for what, with how the person says that it is this
+// folder's.
+type errWhose struct{ dir, what, how string }
+
+func (e errWhose) Error() string {
+	return fmt.Sprintf("It cannot be told whose a stack is: %s. Nothing was started or changed. If it is this folder's, %s. If it is not, put the line %s=%s into the .env of %s: that CYFR then has nothing of it", e.what, e.how, ProjectVar, newName(), e.dir)
+}
+
+// newName is a name a refusal gives for the folder to take.
+func newName() string {
+	name, err := NewProject()
+	if err != nil {
+		return "<a new name>"
+	}
+	return name
+}
+
+// nothingDone is err, and where Docker did not say whose the stack is, that
+// nothing was done.
+func nothingDone(err error) error {
+	if errors.As(err, new(errUnsaid)) {
+		return fmt.Errorf("%w. Nothing was started or changed", err)
+	}
+	return err
 }
 
 // rivalOf refuses the project named name to the folder dir where the folder
 // other, which Docker says it is of, has the name too: one of the two is a copy
-// of the other. A folder that is not there was moved or removed, and one whose
-// .env states another name is another's by now. One that cannot be looked into
+// of the other. A folder that is not there was moved or removed, and one that
+// says another name is another's by now. One that cannot be looked into
 // may have it.
 func rivalOf(dir, other, name string) error {
 	info, err := os.Stat(other)
@@ -163,7 +350,7 @@ func rivalOf(dir, other, name string) error {
 	switch {
 	case err != nil:
 		return errCopy{dir: dir, other: other, name: name, unread: err}
-	case n.stated && n.name != name, !n.stated && !HasComposeFile(other):
+	case n.name != name, !n.said && !HasComposeFile(other):
 		return nil
 	}
 	return errCopy{dir: dir, other: other, name: name}
@@ -182,43 +369,9 @@ func (e errCopy) Error() string {
 	if e.unread != nil {
 		same = "may still have it (" + e.unread.Error() + ")"
 	}
-	own, err := NewProject()
-	if err != nil {
-		own = "<a new name>"
-	}
 	return fmt.Sprintf("What Docker holds as %s is of the CYFR in %s, and that folder %s, so one of the two is a copy of the other. Nothing was started or changed. "+
 		"To act on that CYFR, set CYFR_FOLDER to %s. To make this folder, %s, a CYFR of its own, put the line %s=%s into its .env: it then has nothing of what Docker holds of the other",
-		e.name, e.other, same, e.other, e.dir, ProjectVar, own)
-}
-
-// marked is the one project that Docker says is of this folder, which has no
-// .env to say it: by its mark, or by the containers of a stack that no mark is
-// on yet. "" for none.
-func (e *Engine) marked(ctx context.Context) (string, error) {
-	var mine []string
-	add := func(rows [][]string) {
-		for _, row := range rows {
-			if row[1] != "" && e.isOwn(row[0]) && !slices.Contains(mine, row[1]) {
-				mine = append(mine, row[1])
-			}
-		}
-	}
-	marks, err := e.labels(ctx, []string{labelFolder, labelProject}, "volume", "ls", "--filter", "label="+labelFolder)
-	if err != nil {
-		return "", err
-	}
-	if add(marks); len(mine) == 0 {
-		started, err := e.labels(ctx, []string{labelWorkingDir, labelProject}, "ps", "-a", "--no-trunc", "--filter", "label="+labelService+"="+CyfrService)
-		if err != nil {
-			return "", err
-		}
-		add(started)
-	}
-	slices.Sort(mine)
-	if len(mine) > 1 {
-		return "", fmt.Errorf("%s has no .env, and Docker holds %s as of this folder, so which of them is its CYFR cannot be told. Nothing was started or changed. Put the line %s=<one of them> into a .env there", e.dir, strings.Join(mine, " and "), ProjectVar)
-	}
-	return strings.Join(mine, ""), nil
+		e.name, e.other, same, e.other, e.dir, ProjectVar, newName())
 }
 
 // isOwn is whether path, as Docker holds it, is this folder, by whatever link
@@ -243,20 +396,30 @@ func (e *Engine) realDir() string {
 	return e.dir
 }
 
-// labelsFormat has a docker listing write the labels names of each thing it
-// lists, as a JSON list a line, so that no path is read as two.
-func labelsFormat(names []string) string {
-	var each []string
+// labelFields are the labels names as the fields of a docker listing.
+func labelFields(names ...string) []string {
+	var fields []string
 	for _, name := range names {
-		each = append(each, `{{json (.Label "`+name+`")}}`)
+		fields = append(fields, `(.Label "`+name+`")`)
 	}
-	return "[" + strings.Join(each, ",") + "]"
+	return fields
 }
 
 // labels are the labels names of each thing that the docker listing args lists,
 // in that order.
 func (e *Engine) labels(ctx context.Context, names []string, args ...string) ([][]string, error) {
-	res, err := e.docker.Run(ctx, Call{Args: append(args, "--format", labelsFormat(names)), Deadline: probeDeadline})
+	return e.listed(ctx, labelFields(names...), args...)
+}
+
+// listed are the fields of each thing that the docker listing args lists, in
+// that order. Docker writes each thing's as a JSON list on a line of its own, so
+// that no path is read as two.
+func (e *Engine) listed(ctx context.Context, fields []string, args ...string) ([][]string, error) {
+	var each []string
+	for _, field := range fields {
+		each = append(each, "{{json "+field+"}}")
+	}
+	res, err := e.docker.Run(ctx, Call{Args: append(args, "--format", "["+strings.Join(each, ",")+"]"), Deadline: probeDeadline})
 	if err != nil {
 		return nil, unsaid(res, err)
 	}
@@ -269,8 +432,8 @@ func (e *Engine) labels(ctx context.Context, names []string, args ...string) ([]
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			return nil, errUnsaid{fmt.Errorf("its answer does not read: %w", err)}
 		}
-		if len(row) != len(names) {
-			return nil, errUnsaid{fmt.Errorf("its answer has %d labels of a thing where %d were asked", len(row), len(names))}
+		if len(row) != len(fields) {
+			return nil, errUnsaid{fmt.Errorf("its answer has %d fields of a thing where %d were asked", len(row), len(fields))}
 		}
 		rows = append(rows, row)
 	}

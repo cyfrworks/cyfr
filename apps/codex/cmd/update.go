@@ -256,6 +256,14 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 		return engineFailure(err)
 	}
 	e, unlock, receipts, err := recovered(ctx, opened, func(ctx context.Context) ([]access.Receipt, error) {
+		// The change confirmed is the one shown: a compose file or a Caddyfile
+		// rewritten before the lock is planned afresh by a new update.
+		if now, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(now, plan.original) {
+			return nil, fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
+		}
+		if now, err := u.caddy.read(); err != nil || !u.caddy.is(now) {
+			return nil, fmt.Errorf("Caddyfile changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
+		}
 		if fileExists(".env") {
 			data, err := os.ReadFile(".env")
 			if err != nil {
@@ -264,6 +272,10 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 			if err := access.CheckUpdateEnv(data, u.retired); err != nil {
 				return nil, err
 			}
+		}
+		// Before .env is planned, which it writes the project's name into.
+		if err := opened.Take(ctx); err != nil {
+			return nil, err
 		}
 		if u.scaffold != nil {
 			if err := u.planEnv(u.leaving); err != nil {
@@ -279,14 +291,6 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	defer unlock()
 	if err := refuseUnfinished(receipts); err != nil {
 		return err
-	}
-	// The change confirmed is the one shown: a compose file or a Caddyfile
-	// rewritten before the lock is planned afresh by a new update.
-	if now, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(now, plan.original) {
-		return fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
-	}
-	if now, err := u.caddy.read(); err != nil || !u.caddy.is(now) {
-		return fmt.Errorf("Caddyfile changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
 	}
 	head, err := e.Head()
 	if err != nil {

@@ -157,10 +157,19 @@ func (f *fakeDocker) owners(args []string) (answer fakeAnswer, own bool) {
 	switch {
 	case args[0] == "volume" && args[1] == "ls" && marks:
 		for _, project := range slices.Sorted(maps.Keys(f.st.Marks)) {
-			if of, one := filters[labelProject]; one && of == project {
-				line(f.st.Marks[project])
-			} else if !one {
-				line(f.st.Marks[project], project)
+			if of, one := filters[labelProject]; !one || of == project {
+				line(markOf(project), f.st.Marks[project], project)
+			}
+		}
+	case (args[0] == "volume" || args[0] == "network") && args[1] == "ls" && strings.Contains(joined, "[{{json .Name}}]"):
+		names := slices.Collect(maps.Keys(f.st.Networks))
+		if args[0] == "volume" {
+			names = slices.Collect(maps.Keys(f.st.Volumes))
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			if strings.HasPrefix(name, filters[labelProject]+"_") {
+				line(name)
 			}
 		}
 	case args[0] == "volume" && args[1] == "create" && strings.Contains(joined, labelFolder+"="):

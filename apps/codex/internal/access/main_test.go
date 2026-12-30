@@ -95,6 +95,9 @@ func (h *testHome) open() {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	if err := e.Take(bg); err != nil {
+		h.t.Fatal(err)
+	}
 	h.e, h.unlock = e, unlock
 	h.t.Cleanup(unlock)
 }

@@ -47,39 +47,78 @@ func folderName(dir string) string {
 	return strings.TrimLeft(b.String(), "_-")
 }
 
-// naming is what the .env of a folder says of its project's name.
+// claim is the folder's own record of the project it took (claimFile), made in
+// the step that marks the project as the folder's (take). It goes where the
+// folder goes, so a folder that is found at a path another has left is told from
+// that one, and folder, the path it had then, tells a copy from what it was
+// copied from.
+type claim struct {
+	Project string `json:"project"`
+	Folder  string `json:"folder"`
+}
+
+// claimFile is where the record is, under stateDir.
+const claimFile = "project.json"
+
+// naming is what a folder says of its project's name.
 type naming struct {
 	// env is whether there is a .env, and stated whether it states the name.
 	env, stated bool
-	// name is that name, or, of a .env that states none, the one the folder's
-	// stack has until the first command that changes something writes it there
-	// (takeProject): the folder's own. "" where there is neither.
+	// said is whether the folder says the name itself, in .env or by its record.
+	said bool
+	// name is that name, or, of a .env that states none in a folder with no
+	// record, the one Docker Compose gives the folder: its own. "" where there is
+	// neither.
 	name string
+	// fresh is a name minted for the folder just now, which Docker holds nothing
+	// of.
+	fresh bool
+	// folder is where the folder was when it took that project, "" where it has
+	// no record of that.
+	folder string
 }
 
-// namingOf reads the .env in dir. One that does not read, or that states a name
-// Docker Compose does not take, is refused: whose the stack is cannot be told
-// from it, and no other name stands in.
+// namingOf reads the .env in dir, and the record of the project it took. A .env
+// or a record that does not read, or that states a name Docker Compose does not
+// take, is refused: whose the stack is cannot be told from it, and no other name
+// stands in.
 func namingOf(dir string) (naming, error) {
+	var n naming
 	data, err := os.ReadFile(filepath.Join(dir, ".env"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return naming{}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return naming{}, err
 	}
-	d, err := readDotenv(data, composeEnv)
+	if err == nil {
+		n.env = true
+		d, err := readDotenv(data, composeEnv)
+		if err != nil {
+			return naming{}, err
+		}
+		var ref *Refusal
+		if n.name, n.stated, ref = d.project(); ref != nil {
+			return naming{}, ref
+		}
+	}
+	var c claim
+	record := filepath.Join(dir, stateDir, claimFile)
+	there, err := readJSON(record, &c)
+	if err == nil && there && !projectPattern.MatchString(c.Project) {
+		err = fmt.Errorf("access: %s names no project", record)
+	}
 	if err != nil {
-		return naming{}, err
+		return naming{}, fmt.Errorf("%w, so whose the stack is cannot be told. Remove that file, and see that .env states %s", err, ProjectVar)
 	}
-	name, stated, ref := d.project()
-	switch {
-	case ref != nil:
-		return naming{}, ref
-	case stated:
-		return naming{env: true, stated: true, name: name}, nil
+	if !n.stated && there {
+		n.name = c.Project
 	}
-	return naming{env: true, name: folderName(dir)}, nil
+	n.said = n.stated || there
+	if there && c.Project == n.name {
+		n.folder = c.Folder
+	}
+	if n.env && !n.said {
+		n.name = folderName(dir)
+	}
+	return n, nil
 }
 
 // project is the name .env states for its folder's project, literally: one it
@@ -102,16 +141,15 @@ func (d *dotenv) project() (name string, stated bool, ref *Refusal) {
 	return name, true, nil
 }
 
-// ProjectOf is the name of the project of the folder dir, as a command that only
-// reads takes it: "" where the folder has no .env, and so no stack that it
-// could name.
-func ProjectOf(dir string) (string, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
+// holdsHome is whether the folder dir has what a CYFR keeps, whatever else is
+// gone from it.
+func holdsHome(dir string) bool {
+	for _, of := range []string{"home", "teller"} {
+		if _, err := os.Lstat(filepath.Join(dir, "data", of)); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
 	}
-	n, err := namingOf(abs)
-	return n.name, NewRedactor(abs).Err(err)
+	return false
 }
 
 // The file names docker compose loads from the project directory when no
