@@ -77,7 +77,7 @@ http://localhost:4000/setup#<64 letters and digits>
 
 Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
 
-The link is told once and kept nowhere. If you lost it, or `cyfr up` showed only a link that begins with `cyfr://`, make a new one:
+The link is told once and kept nowhere. If you lost it, make a new one:
 
 ```bash
 cyfr setup-link
@@ -85,13 +85,13 @@ cyfr setup-link
 
 A CYFR that runs is stopped for some seconds for it, so it asks first; `--yes` does not ask. The link before it opens nothing any more. Whoever opens a setup link administers this CYFR, also one that has people already. So it is also the way back in when no administrator is left, and nobody else should have it.
 
-**Over SSH.** The address `http://localhost:4000` answers on the server alone. Run `cyfr setup-link` in your SSH session. It prints an `ssh` command like the one below, then the link:
+**Over SSH.** The address `http://localhost:4000` answers on the server alone. So in an SSH session `cyfr up` prints an `ssh` command like the one below, then the setup link:
 
 ```bash
 ssh -L 4000:127.0.0.1:4000 you@your-server
 ```
 
-Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr setup-link` then prints a link at that address.
+Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr up` asks whether you want one, and prints the setup link at it.
 
 ### 4. Give Aqua a model
 
@@ -202,7 +202,7 @@ server {
 }
 ```
 
-**The link.** `cyfr up` also prints a link that begins with `cyfr://`, and turns on the service behind it. It is for the CYFR app, which no release ships. A browser does not open it, so use the setup link and an address from the table above. `cyfr access link off` turns the service off.
+**The link.** CYFR has a tunnel for the CYFR app, which no release ships, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
 
 ## Letting people in
 

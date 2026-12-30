@@ -1044,11 +1044,7 @@ func browserClose(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 			case c.fresh:
 				fmt.Fprintln(out, "Next: cyfr up, which prints the link that sets up its first person.")
 			case setupMinted != "":
-				// Over SSH the private address opens nothing where the
-				// person sits, as cyfr up's ending leaves it out.
-				if next := setupNext(out, p.New, p.NewWords, !machine.remote()); next != "" {
-					fmt.Fprintln(out, next)
-				}
+				fmt.Fprintln(out, setupNext(out, p.New, p.NewWords))
 			}
 		}
 	}
@@ -1250,5 +1246,5 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 	words, err := e.Words()
 	printReached(out, words, err)
 	fmt.Fprintln(out)
-	return askWayIn(ctx, out, "No, leave it as it is", "", true)
+	return askWayIn(ctx, out, true)
 }

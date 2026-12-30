@@ -13,6 +13,22 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
+// setupNext is how the first person of the CYFR at head, whose words are
+// words, which no one is set up on yet, is set up in a browser with the setup
+// link this run holds: at its browser address where it has one, and
+// otherwise at its address on this computer (setupHere).
+func setupNext(out io.Writer, head access.Head, words access.Words) string {
+	link, ok := setupLink(words.Browser)
+	if !ok || words.Browser == "" {
+		return setupHere(out, words)
+	}
+	on := ""
+	if head.Browser == access.BrowserTailnet {
+		on = " on your phone or laptop, with Tailscale on,"
+	}
+	return "Open " + hyperlink(out, link) + on + " to set up its first person.\n" + setupLost
+}
+
 // setupHere is how the first person of a CYFR is set up at its address on
 // this computer, words' private one, with the setup link this run holds: "" with
 // none. Over SSH that address opens nothing where the person sits, so it

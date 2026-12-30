@@ -214,15 +214,14 @@ import json, re, sys
 home, settings, vector = (open(path).read() for path in sys.argv[1:])
 home, vector = json.loads(home), json.loads(vector)
 env = dict(line.split("=", 1) for line in settings.splitlines() if re.match(r"[A-Z_]+=", line))
-tunnel = home["listeners"]["tunnel"]
-assert re.fullmatch("[0-9a-f]{64}", tunnel["secret"]) and tunnel["secret"] == env["CYFR_LINK_SECRET"], "the tunnel's secret"
+assert not env.get("CYFR_LINK") and "tunnel" not in home["listeners"], "the tunnel is on, and nobody turned it on"
 assert home["home_id"] == env["CYFR_INSTANCE_ID"], "the home's id"
 known = set().union(*(one["description"] for one in vector["descriptions"]))
 assert set(home) <= known, set(home) - known
 PY
-ok 'each program has its own folder, no key is in .env or in an environment, and home.json has the tunnel and its secret'
+ok 'each program has its own folder, no key is in .env or in an environment, and home.json opens no tunnel'
 running() { docker ps --filter "label=com.docker.compose.project=$name" --format '{{.Label "com.docker.compose.service"}}' | sort | paste -sd ' '; }
-[ "$(running)" = 'cyfrd link locus locus-guard teller' ] || fail "what runs is $(running)"
+[ "$(running)" = 'cyfrd locus locus-guard teller' ] || fail "what runs is $(running)"
 does 'how it is reached' access status
 says "http://localhost:$port"
 
@@ -243,7 +242,7 @@ kept=/var/lib/locus/kept/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env")
 docker exec "$name-locus-1" sh -c "{ [ -d $kept ] || mkdir -m 1773 $kept; } && mkdir $kept/smoke && echo kept >$kept/smoke/file"
 does 'a snapshot' backup
 snapshot=$(find "$home/backups" -mindepth 1 -maxdepth 1 -type d)
-parts=$(python3 -I -c 'import json, sys; print(*(part for part in json.load(open(sys.argv[1]))["parts"] if part != "link-region"))' "$snapshot/snapshot.json")
+parts=$(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json")
 [ "$parts" = 'home teller homes scaffold .env compose' ] || fail "the snapshot holds $parts"
 for held in home/home.db home/home.json teller/keyring.json teller/floor teller/policy.json; do
   [ -s "$snapshot/$held" ] || fail "the snapshot lacks $held"
@@ -318,7 +317,7 @@ does 'the end of it' down
 # On a machine that lost it all but the snapshot.
 mv "$snapshot" "$work/snapshot"
 docker run --rm --network none --volume "$work:/work" "$tools" rm -rf "/work/$name/data"
-docker volume rm "${name}_homes" "${name}_link-state" >/dev/null
+docker volume rm "${name}_homes" >/dev/null
 does 'putting it back over nothing' restore "$work/snapshot"
 answers || fail 'the home restored over nothing does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the home restored over nothing has other keys'

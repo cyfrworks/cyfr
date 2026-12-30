@@ -8,7 +8,7 @@
 #                role compiles them, its backends role runs programs
 #   locus-guard  the way out of Locus, which holds NET_ADMIN and nothing else
 #   link         the tunnel by which the CYFR app reaches CYFR from any
-#                network                                    [profile: link]
+#                network, off until it is turned on         [profile: link]
 #   caddy        TLS in front of a domain                 [profile: domain]
 #   tailscale    TLS in front of a tailnet's name        [profile: tailnet]
 #

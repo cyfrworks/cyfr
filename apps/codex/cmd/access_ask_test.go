@@ -24,14 +24,13 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/repotest"
 )
 
 // Each answer to the first run's question of another way in runs the
 // command of that way, which shows its change and asks before it makes
 // it: CYFR, started first, is switched once to it, with the same tunnel
-// key and setup token, so the link the run printed stays good. A wrong
+// key and setup token, and the setup link is said at the new address. A wrong
 // number is asked again, and an address pasted whole is read as its
 // domain.
 func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
@@ -48,8 +47,6 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			l := serverLink(t)
-			s.answer("rpc.out", linkText(l))
 			out, err := firstUp(t, true, c.answers...)
 			if err != nil {
 				t.Fatalf("cyfr up: %v\n%s", err, out)
@@ -61,9 +58,8 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 			if env["CYFR_BROWSER"] != c.target.Browser || env["CYFR_HOST"] != c.host {
 				t.Errorf(".env says %s at %s, want %s at %s", env["CYFR_BROWSER"], env["CYFR_HOST"], c.target.Browser, c.host)
 			}
-			l.Role, l.Secret = link.Setup, setupTokenOf(t)
-			if !strings.Contains(out, "\n"+l.String()+"\n") {
-				t.Errorf("the setup link printed is not the one the setup token makes after the change:\n%s", out)
+			if at := "Open https://" + c.host + "/setup#" + setupTokenOf(t); strings.LastIndex(out, at) < strings.Index(out, "Do you want another way in?") {
+				t.Errorf("the setup link is not said at the new address, %q:\n%s", at, out)
 			}
 			if holder := s.engine.held(); holder != "" {
 				t.Errorf("the lock is still held, by %s", holder)
@@ -106,7 +102,6 @@ func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			s.answer("rpc.out", linkText(serverLink(t)))
 			s.engine.status.Containers = []access.Container{{Service: endpointService, Name: "p-cyfr-1", State: "running"}}
 			c.set(s.engine)
 			var out string
@@ -135,7 +130,7 @@ func TestTheQuestionOfAnotherWayInEndsOnAnInterrupt(t *testing.T) {
 	s := newAccessProject(t)
 	in, asked := blockAfter(t)
 	askInput = in
-	err := interruptAt(t, asked, func(ctx context.Context) error { return askWayIn(ctx, &bytes.Buffer{}, "No", "", true) })
+	err := interruptAt(t, asked, func(ctx context.Context) error { return askWayIn(ctx, &bytes.Buffer{}, true) })
 	wantInterrupted(t, err, "Interrupted; how CYFR is reached was not changed.")
 	if len(s.switches) != 0 {
 		t.Errorf("the interrupted question switched %+v", s.switches)
@@ -150,7 +145,7 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	askInput = typed(t, "")
 	out, err := runCommand(t, t.Context(), "access")
 	want := "CYFR is reached as .env says:\n  Who can reach CYFR: this computer, and the CYFR app on the devices you approve\n  Address on this computer: " + projectPrivate(t) + "\n"
-	if err != nil || !strings.HasPrefix(out, want) || !strings.Contains(out, "\nDo you want another way in?\n  1. No, leave it as it is\n  2. Tailscale") || len(s.switches) != 0 {
+	if err != nil || !strings.HasPrefix(out, want) || !strings.Contains(out, "\nDo you want another way in?\n  1. No, leave it as it is (`cyfr access` asks again, any time)\n  2. Tailscale") || len(s.switches) != 0 {
 		t.Errorf("cyfr access answered %v after the switches %+v:\n%s", err, s.switches, out)
 	}
 	askInput = typed(t, "3", "cyfr.example.com", "yes")

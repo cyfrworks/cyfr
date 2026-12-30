@@ -105,9 +105,9 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		// opens is whether the setup link is said as it opens on this computer.
 		opens bool
 	}{
-		{name: "public", env: scenarioEnv, display: true, after: "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
-		{name: "public over SSH", env: scenarioEnv, remote: true, after: "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
-		{name: "tailnet", env: tailnet, after: "Open https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first person.\n" + lostLink},
+		{name: "public", env: scenarioEnv, display: true, after: "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
+		{name: "public over SSH", env: scenarioEnv, remote: true, after: "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
+		{name: "tailnet", env: tailnet, after: "\nOpen https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first person.\n" + lostLink},
 		{name: "local with a display", env: local, display: true, opens: true},
 		{name: "local with no display", env: local, opens: true},
 		{name: "local over SSH", env: local, remote: true, opens: true},
@@ -141,9 +141,10 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 				where += "  Prism in a browser:     " + head.PublicURL + "/\n"
 			}
 			want := "CYFR is running.\n"
-			if where += c.after; where != "" {
+			if where != "" {
 				want += "\n" + where
 			}
+			want += c.after
 			if at := "http://localhost:" + strconv.Itoa(head.Port); c.opens && c.remote {
 				want += tunnelledTo(at, madeToken)
 			} else if c.opens {

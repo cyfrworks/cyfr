@@ -335,6 +335,7 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 | `cyfrd` itself | Account directory, OCI registries, S3 | Fixed inventory in home description via pinned transport |
 | `cyfr-hostd` | The operator's object storage, the account directory, the certificate authority, and the nodes of its hosting group whose address and key an operator typed | Its own command line; no home can name a destination |
 | `cyfr-teller` | Ticket target, verified against envelope binding | Teller itself |
+| `cyfr-link`, which runs only while the operator has the link on | `tailcat.dev`, for the map of Tailscale's relays, and the relays in it; the addresses an admitted installation gives for a direct path; where a lookup fails on some clouds, that cloud's resolver at `169.254.169.254` | The pinned tailcat library alone, whose calls `apps/codex/internal/link/name.go` lists; a network of its own keeps it from Locus |
 
 Egress rules:
 

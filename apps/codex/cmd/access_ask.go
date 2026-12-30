@@ -35,10 +35,9 @@ var errWayInterrupted = errors.New("Interrupted; how CYFR is reached was not cha
 // askWayIn asks at the terminal whether the person wants another way into
 // the CYFR in the working directory and runs the command of the one they
 // choose, which shows its change and asks before it makes it. Enter, the
-// first answer, whose words stay is, changes nothing and says stayed, where
-// there is one. pull is whether a change pulls the images it starts that this
-// machine lacks.
-func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool) error {
+// first answer, changes nothing. pull is whether a change pulls the images it
+// starts that this machine lacks.
+func askWayIn(ctx context.Context, out io.Writer, pull bool) error {
 	in := bufio.NewReader(askInput)
 	browser := func(kind string, o accessOptions) error {
 		o.pull, o.again = pull, "cyfr access"
@@ -50,12 +49,7 @@ func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool
 	}
 	http, https := domainPorts()
 	ways := []way{
-		{stay, func() error {
-			if stayed != "" {
-				fmt.Fprintln(out, stayed)
-			}
-			return nil
-		}},
+		{"No, leave it as it is (`cyfr access` asks again, any time)", func() error { return nil }},
 		{"Tailscale, for your own devices", func() error { return browser(access.BrowserTailnet, accessOptions{}) }},
 		{"A domain, for anyone who signs in, on this machine's ports " + http + " and " + https, func() error {
 			domain, err := askDomain(ctx, in, out, "Your domain, such as cyfr.example.com", access.PublicDomain)
@@ -76,7 +70,7 @@ func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool
 	for i, w := range ways {
 		fmt.Fprintf(out, "  %d. %s\n", i+1, w.said)
 	}
-	fmt.Fprintln(out, "Tailscale, a domain or a proxy restarts CYFR; the CYFR app's link stays good.")
+	fmt.Fprintln(out, "Tailscale, a domain or a proxy restarts CYFR.")
 	for {
 		a, err := ask(ctx, in, out, "Choose", "1")
 		if err != nil {

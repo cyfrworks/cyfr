@@ -27,9 +27,9 @@ var accessLinkCmd = &cobra.Command{
 	Use:         "link <on|off|show|rotate>",
 	Annotations: map[string]string{startsAnnotation: "yes"},
 	Short:       "Turn on or off the link the CYFR app reaches CYFR through, print it, or give it a new one",
-	Long: `The link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. Only the installations on its device list get through; while no one is set up on it, an installation reaches its setup page alone.
+	Long: `The link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. No release ships the CYFR app yet, and a browser does not open the link, so it is off until you turn it on. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. Only the installations on CYFR's device list get through; while no one is set up on it, an installation reaches its setup page alone.
 
-  on      turns the link on (CYFR_LINK=on in .env, as the first run writes it): the link service starts beside cyfr, and once it serves, the link is printed, with its QR code at a terminal
+  on      turns the link on (CYFR_LINK=on in .env): the link service starts beside cyfr, and once it serves, the link is printed, with its QR code at a terminal
   off     turns it off (CYFR_LINK leaves .env) and stops the link service: the CYFR app no longer reaches this server
 ` + linkShowHow + linkRotateHow + `
 on, off and rotate show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The link service keeps the relay region it first chose in a volume of its own, so the link stays the same across its restarts. show exits 1 when the link is off or not ready yet.`,
@@ -141,7 +141,7 @@ func linkSwitched(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 			fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.")
 		default:
 			l, err := readyLink(ctx, e, head, linkWait, out)
-			sayLink(out, l, err, "")
+			sayLink(out, l, err)
 		}
 	}
 }
@@ -190,7 +190,7 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("The link for the CYFR app is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
 	}
-	sayLink(out, l, nil, "")
+	sayLink(out, l, nil)
 	return nil
 }
 
@@ -285,7 +285,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	fmt.Fprintf(out, "Done. CYFR's link is new: give %s the new link.\n", linkTakers)
 	if head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		sayLink(out, l, err, "")
+		sayLink(out, l, err)
 	}
 	return started
 }
@@ -299,11 +299,11 @@ func stackRuns(ctx context.Context, e stackEngine, services ...string) bool {
 	})
 }
 
-// linkWait bounds how long a first start and a change of the link wait for
-// the link service to serve and for the server's endpoint to hold its link
-// (readyLink), the minute its line says; linkGrace is how long any other
-// start looks for it, which one that connects as it should takes; linkPoll is
-// how often each looks again. Variables so a test waits less.
+// linkWait bounds how long a change of the link waits for the link service to
+// serve and for the server's endpoint to hold its link (readyLink), the
+// minute its line says; linkGrace is how long a start looks for it, which one
+// that connects as it should takes; linkPoll is how often each looks again.
+// Variables so a test waits less.
 var (
 	linkWait  = time.Minute
 	linkGrace = 5 * time.Second
@@ -464,42 +464,20 @@ func composeRead(ctx context.Context, e stackEngine, head access.Head, args ...s
 }
 
 // sayLink prints the link l, as readyLink answered it with err, for the
-// CYFR app: the sentence that says what to do with it (linkShown), at a
-// terminal its QR code (askTerminal), which no one scans from anywhere
-// else, then the link on a line of its own: with token, the setup token
-// of a CYFR no one is set up on, its setup link, the link with
-// /setup#<token>, which is what a person scans or pastes to set it up;
-// otherwise the link. With err it says the link is not ready yet, why,
-// that it connects by itself, where it is printed later and what turns it off.
-func sayLink(out io.Writer, l link.Link, err error, token string) {
+// CYFR app: the sentence that says what to do with it, at a terminal its QR
+// code (askTerminal), which no one scans from anywhere else, then the link on
+// a line of its own. With err it says the link is not ready yet, why, that it
+// connects by itself, where it is printed later and what turns it off.
+func sayLink(out io.Writer, l link.Link, err error) {
 	if err != nil {
 		fmt.Fprintf(out, "The link for the CYFR app is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
 		return
 	}
-	terminal := askTerminal()
-	line, text := linkShown(l, token, terminal)
-	fmt.Fprintln(out, line)
-	if terminal {
-		if code, err := qr.Text(text); err == nil {
-			fmt.Fprint(out, code)
+	text, take, code := l.String(), "paste the link", ""
+	if askTerminal() {
+		if drawn, err := qr.Text(text); err == nil {
+			take, code = "scan this code or paste the link", drawn
 		}
 	}
-	fmt.Fprintln(out, text)
-}
-
-// linkShown is the link l as it is shown to a person, and the sentence
-// that says what to do with it in the CYFR app, which every place that
-// shows the link says (cyfr up's ending, cyfr access link), scanning its
-// code too where one is shown (code): with token, the setup token of a CYFR
-// no one is set up on, its setup link; otherwise the link. Connect takes
-// either.
-func linkShown(l link.Link, token string, code bool) (line, text string) {
-	line = "In the CYFR app, under Connect to CYFR Server, paste the link:"
-	if code {
-		line = "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:"
-	}
-	if token != "" {
-		l.Role, l.Secret = link.Setup, token
-	}
-	return line, l.String()
+	fmt.Fprintf(out, "In the CYFR app, under Connect to CYFR Server, %s:\n%s%s\n", take, code, text)
 }
