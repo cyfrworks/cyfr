@@ -644,6 +644,75 @@ async fn what_a_chat_missed_is_said_once_however_often_it_opens_again() {
     assert_eq!(chats.hears().await, said("Two."));
 }
 
+/// Only what it would have said is missed: something that was said, or a turn that
+/// failed or was stopped. Whatever else falls out it takes in silence, before that
+/// or after, and in every opening.
+#[tokio::test]
+async fn what_a_chat_would_not_have_said_is_nothing_it_missed() {
+    type Falls = fn(&crate::support::Thread);
+    let falls: [(Falls, bool); 6] = [
+        (
+            |thread| {
+                thread.turn("answered");
+            },
+            false,
+        ),
+        (
+            |thread| {
+                thread.turn("working");
+                thread.turn("answered");
+            },
+            false,
+        ),
+        (
+            |thread| {
+                thread.turn("answered");
+                thread.turn("working");
+                thread.aqua_says("Lost.");
+                thread.turn("answered");
+            },
+            true,
+        ),
+        (
+            |thread| {
+                thread.turn("stopped");
+            },
+            true,
+        ),
+        (
+            |thread| {
+                thread.fails("key_missing");
+            },
+            true,
+        ),
+        (|_| {}, false),
+    ];
+    for (n, (falls, is_missed)) in falls.into_iter().enumerate() {
+        let mut chats = Chats::new().await;
+        chats.paired().await;
+        assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+        let thread = chats.house.thread.clone();
+        thread.aqua_says("One.");
+        assert_eq!(chats.hears().await, said("One."));
+        chats.hears_nothing().await;
+        chats.closes().await;
+        falls(&thread);
+        // What others did there since is not the chat's to read.
+        let gone = thread.turn("answered");
+        thread.forgets(gone);
+        chats.opens_again();
+        if is_missed {
+            assert_eq!(chats.hears().await, said(NOT_TAKEN), "{n}");
+        }
+        chats.hears_nothing().await;
+        chats.closes().await;
+        chats.opens_again();
+        chats.hears_nothing().await;
+        thread.aqua_says("Two.");
+        assert_eq!(chats.hears().await, said("Two."), "{n}");
+    }
+}
+
 /// Where even that is not taken it waits, and is said once by the next opening.
 #[tokio::test]
 async fn that_a_chat_missed_something_is_said_once_by_the_next_opening() {

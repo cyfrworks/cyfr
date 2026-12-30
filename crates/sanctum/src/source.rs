@@ -24,29 +24,29 @@ pub trait Items<T>: Send {
 /// An open sequence of `T`. Dropping it ends it.
 pub struct Source<T> {
     items: Box<dyn Items<T>>,
-    from: Option<Seq>,
+    fresh: Option<Seq>,
 }
 
 impl<T> Source<T> {
     pub fn new(items: impl Items<T> + 'static) -> Self {
         Self {
             items: Box::new(items),
-            from: None,
+            fresh: None,
         }
     }
 
-    /// The same, whose first item is the next there is after `place`: whoever
-    /// reads it has all of what comes behind that, also where nothing does yet.
-    pub fn after(self, place: Seq) -> Self {
+    /// The same, of which one that is opened from no place begins after `place`:
+    /// whoever came back from an earlier one is sent what others are no more.
+    pub fn fresh_after(self, place: Seq) -> Self {
         Self {
-            from: Some(place),
+            fresh: Some(place),
             ..self
         }
     }
 
-    /// The place it was opened from, where its owner says.
-    pub const fn from(&self) -> Option<Seq> {
-        self.from
+    /// The place one that is opened from none begins after, where its owner says.
+    pub const fn fresh(&self) -> Option<Seq> {
+        self.fresh
     }
 
     pub async fn next(&mut self) -> Option<T> {
@@ -78,9 +78,9 @@ impl<T: Serialize + Send + 'static> Items<Event<Arc<RawValue>>> for AsJson<T> {
 
 impl<T: Serialize + Send + 'static> Source<Event<T>> {
     pub fn into_json(self) -> Source<Event<Arc<RawValue>>> {
-        let from = self.from;
+        let fresh = self.fresh;
         Source {
-            from,
+            fresh,
             ..Source::new(AsJson(self))
         }
     }
@@ -116,9 +116,9 @@ impl<T: Send + 'static> Source<T> {
     /// one is told at once that the right is gone. Nobody wakes them at the
     /// session's own end, which is looked at when there is an item.
     pub(crate) fn until(self, ends: Ends) -> Self {
-        let from = self.from;
+        let fresh = self.fresh;
         Self {
-            from,
+            fresh,
             ..Self::new(Until { items: self, ends })
         }
     }

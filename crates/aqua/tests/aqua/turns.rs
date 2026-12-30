@@ -1985,13 +1985,12 @@ async fn a_reader_who_missed_more_than_is_sent_again_is_told_so() {
     assert_eq!(from(1).await.map(drop).unwrap_err().class, Class::Stale);
 }
 
-/// A chat reads what was said and done from it alone. However much else its
-/// person says in the same thread, it missed nothing by that, and nor did it by
-/// much of its own that is there to be read. It did where some of that is further
-/// back than whoever comes anew is told, and goes on from where they do.
+/// A chat reads what was said and done from it alone, and all of that from
+/// wherever it stopped, however much else its person says in the same thread. It is
+/// told where one that comes anew begins, and so what of it is as long ago.
 #[tokio::test]
-async fn a_chat_misses_nothing_by_what_is_said_elsewhere() {
-    let home = home(Scripted::default());
+async fn a_chat_is_sent_all_of_its_own_and_told_what_is_long_ago() {
+    let home = home(Scripted::default().then(ended(&says("Hello."))));
     let chat = channel(prima::StandingId::mint(1, [1; 10]), me());
     let says = async |who: &Caller, from: usize, many: usize| {
         for number in from..from + many {
@@ -2000,32 +1999,32 @@ async fn a_chat_misses_nothing_by_what_is_said_elsewhere() {
             assert!(sent.is_ok());
         }
     };
-    let thread = home.say("k", "Hello").await;
-    says(&chat, 0, 1).await;
-    let whole = home.events(&chat, thread, None).await.unwrap();
-    let its = waiting(&mut { whole }).await;
-    assert!(!its.is_empty());
-    let last = Some(Seq(its.last().unwrap().0));
-    let after = async |after| home.events(&chat, thread, after).await;
-    says(&person(me()), 1, 510).await;
-    assert!(waiting(&mut after(last).await.unwrap()).await.is_empty());
-    let missed = home.events(&person(me()), thread, last).await.map(drop);
-    assert_eq!(missed.unwrap_err().class, Class::Stale);
+    let sent = home.send(&chat, "k", json!({ "body": "Hi" })).await;
+    let MessageSendAnswer::Sent { thread, .. } = sent.unwrap();
+    home.carry().await;
+    let after = async |after: Option<u64>| {
+        let mut events = home.events(&chat, thread, after.map(Seq)).await.unwrap();
+        (waiting(&mut events).await, events.fresh().unwrap())
+    };
+    let answered = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
+    assert_eq!(after(None).await, (answered.clone(), Seq(0)));
 
-    says(&chat, 511, 100).await;
-    let anew = waiting(&mut after(None).await.unwrap()).await;
-    assert!(anew.len() >= 100 && anew[0].0 > 510);
-    assert_eq!(waiting(&mut after(last).await.unwrap()).await, anew);
+    // It has its answer, and stopped before it read that this was all.
+    says(&person(me()), 0, 499).await;
+    let head = home.read(me(), thread).await.last().unwrap().0;
+    let fresh = Seq(head - 500);
+    assert!(fresh >= Seq(4));
+    assert_eq!(after(None).await, (vec![], fresh));
+    assert_eq!(after(Some(3)).await, (answered[2..].to_vec(), fresh));
+    assert_eq!(after(Some(0)).await, (answered, fresh));
+    let theirs = home.events(&person(me()), thread, Some(Seq(0))).await;
+    assert_eq!(theirs.map(drop).unwrap_err().class, Class::Stale);
 
-    says(&person(me()), 611, 510).await;
-    let missed = after(last).await.map(drop);
-    assert_eq!(missed.unwrap_err().class, Class::Stale);
-    let mut fresh = after(None).await.unwrap();
-    assert!(waiting(&mut fresh).await.is_empty());
-    let through = fresh.from().unwrap();
-    assert!(through > Seq(anew.last().unwrap().0));
-    let mut resumed = after(Some(through)).await.unwrap();
-    assert!(waiting(&mut resumed).await.is_empty());
+    // Much of its own, and all of it there to be read.
+    says(&chat, 499, 100).await;
+    let (anew, fresh) = after(None).await;
+    assert!(anew.len() >= 100 && Seq(anew[0].0) > fresh);
+    assert_eq!(after(Some(4)).await, (anew, fresh));
 }
 
 #[tokio::test]

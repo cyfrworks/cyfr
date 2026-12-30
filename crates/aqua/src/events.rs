@@ -58,7 +58,8 @@ struct Events {
 /// The events of `grant`'s thread from after `after`, or from as far back as
 /// the stream goes. Whoever comes back missed something only where the first they
 /// would be told is further back than that. A chat is told what was said and done
-/// from it alone, and misses nothing by all else that happened here.
+/// from it alone, and all of that from wherever it stopped: what of it is too long
+/// ago is the chat's to say, which knows what it says of anything.
 pub(crate) async fn open(
     store: Store,
     grant: Grant<ThreadEvents>,
@@ -68,24 +69,23 @@ pub(crate) async fn open(
     // Before the first reading, so that nothing falls between the two.
     let head = store.signal(EVENTS);
     let held = grant.clone();
-    let after = store.read(move |tx| {
+    let places = store.read(move |tx| {
         let (rows, thread) = (held.read(tx)?, held.subject().thread);
         if let ThreadRef::Own(thread) = thread {
             Threads::get(&rows, thread)?;
         }
         let window = u64::from(ThreadEvents::DECL.replay_items);
         let first = threads::head(&rows, thread)?.0.saturating_sub(window);
-        match after {
-            None => Ok(Seq(first)),
-            Some(after) if after.0 >= first => Ok(after),
-            Some(after) => {
-                let next = page(&rows, &held, after)?.into_iter().next();
-                let is_missed = next.is_some_and(|event| event.seq.0 <= first);
-                if is_missed { Err(GAP) } else { Ok(after) }
+        let after = after.unwrap_or(Seq(first));
+        if after.0 < first && held.standing().is_none() {
+            let next = page(&rows, &held, after)?.into_iter().next();
+            if next.is_some_and(|event| event.seq.0 <= first) {
+                return Err(GAP);
             }
         }
+        Ok((after, Seq(first)))
     });
-    let after = after.await?;
+    let (after, first) = places.await?;
     let events = Events {
         store,
         grant,
@@ -93,7 +93,7 @@ pub(crate) async fn open(
         read: VecDeque::new(),
         head,
     };
-    Ok(Source::new(events).after(after))
+    Ok(Source::new(events).fresh_after(first))
 }
 
 impl Items<Event<ThreadEvent>> for Events {
