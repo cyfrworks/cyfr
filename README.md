@@ -42,7 +42,7 @@ When a task becomes routine, it can become a small program that runs at once, in
 
 CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
-On Linux, check for cgroup v2 with `stat -fc %T /sys/fs/cgroup` (it prints `cgroup2fs`). Plan for at least 4 GB of RAM to run CYFR and reagents (8 GB or more for coding programs; Locus reserves about 3.1 GB for CYFR and its own services before workloads) and at least 10 GB of free disk space for container images, runtime data, and snapshots.
+On Linux, check for cgroup v2 with `stat -fc %T /sys/fs/cgroup` (it prints `cgroup2fs`). Locus sizes its work pool from the Linux memory it sees (`MemTotal`, bounded by any container limit) and reserves 2.25 GiB for CYFR plus 800 MiB for its own services (about 3.03 GiB together), leaving 992 MiB for reagents when Linux sees a full 4 GiB. On macOS and Windows with Docker Desktop, allocate at least 4 GiB to Docker Desktop under **Settings → Resources → Memory** (its VM defaults to half of host RAM where the slider applies, and Docker Desktop on Windows requires at least 8 GB of system RAM). As planning estimates, allow at least 8 GiB of Linux-visible memory for coding programs and at least 10 GB of free disk space for container images, runtime data, and snapshots.
 
 ### 1. Install `cyfr`
 
@@ -100,8 +100,8 @@ Run that on your own computer, leave it open, and open the link in your browser 
 CYFR does not bundle a free model; Aqua calls a model provider or coding program of your choice:
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
-- **OpenRouter (`r:local.openrouter`, paid and free-tier models):** billed by OpenRouter through your API key for `openrouter.ai`; OpenRouter also offers free-tier `:free` models subject to provider rate limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below) and sign in inside its kept folder, or attach an API key from your vault.
+- **OpenRouter (`r:local.openrouter`, paid and free-tier models):** billed by OpenRouter through your API key for `openrouter.ai`; OpenRouter also offers [free-tier `:free` models](https://openrouter.ai/docs/guides/routing/model-variants/free) subject to provider rate limits and terms.
+- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with**) and sign in inside its kept folder or attach an API key from your vault, then in **Settings → Your Aqua** (**Add one to your crew**) name that program in **Or with a program of yours** and talk to it under **With your crew**.
 
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
@@ -111,7 +111,7 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models (including OpenRouter's free-tier `:free` models), use `r:local.openrouter`, with an OpenRouter key for `openrouter.ai`: add one to your crew with it in **Settings → Your Aqua**.
+For another provider's models—including OpenRouter's free-tier `:free` models—first add your OpenRouter key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Add one to your crew**), fill **both** **Thinks with a model, by** (`r:local.openrouter`) **and** **Which model** with a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0) (leaving **Which model** blank falls back to the default paid OpenAI model). Open that member under **With your crew** in the left strip to talk to it.
 
 ## In Prism
 
@@ -149,7 +149,7 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 
 Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Name the hosts it may reach, or leave that empty for every public one. Never put a credential into the command: everything the program starts can read it there.
 
-A coding program can use either an existing subscription or account sign-in in its kept folder, or a pay-as-you-go API key from your vault. Keep the key in your vault, where it need never be shown to code, and name it under **Provider keys**: `anthropic=ent_…` for Claude Code, `openai=` for Codex, any of `anthropic`, `openai` and `xai` for OpenCode, and `xai=` for Grok. CYFR attaches the key as each request leaves, so the program never has it.
+A coding program can use either an existing subscription or account sign-in in its kept folder, or a pay-as-you-go API key from your vault. Keep the key in your vault, where it need never be shown to code, and name it under **Provider keys** with its credential entry ID on the right-hand side: `anthropic=ent_…` for Claude Code, `openai=ent_…` for Codex, any of `anthropic=ent_…`, `openai=ent_…` and `xai=ent_…` for OpenCode, and `xai=ent_…` for Grok. CYFR attaches the key as each request leaves, so the program never has it.
 
 A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
@@ -236,7 +236,7 @@ What `cyfr up` starts:
 
 CYFR is published on `127.0.0.1` alone. `GET /api/health/ready` answers whether it is ready. Its logs are in `docker compose logs cyfrd`, run in CYFR's folder. Start, stop and change CYFR with `cyfr`, not with `docker compose up`: `cyfr` checks first, and holds a lock so that two commands never cross. `cyfr down` stops it.
 
-Locus keeps about 2.25 GB of the machine's memory free for CYFR itself, takes about 0.8 GB for its own services, and gives the rest to what runs. On a 4 GB machine that leaves roughly 1 GB for reagents; plan for 8 GB of RAM or more for coding programs, and at least 10 GB of free disk space for container images, runtime data, and snapshots. `.env` has the settings.
+Locus sizes its pool from the Linux memory visible to it (`MemTotal`, or a tighter container limit), keeping 2.25 GiB for CYFR itself and 800 MiB for its own services (about 3.03 GiB together), and gives the rest to what runs. With 4 GiB visible to Linux that leaves 992 MiB for reagents; on Docker Desktop, set that memory under **Settings → Resources → Memory**. As planning estimates, allow at least 8 GiB of Linux-visible memory for coding programs and at least 10 GB of free disk space for container images, runtime data, and snapshots. `.env` has the settings.
 
 ### Settings
 
@@ -280,7 +280,7 @@ It stops CYFR, copies it into `backups/<UTC time>/` in CYFR's folder, and starts
 - `data/home`: the database, the files and the description;
 - `data/teller`: the keys;
 - the folders programs keep, with their sign-ins;
-- `.env`, `docker-compose.yml`, the release's other files, `Caddyfile`, `.env.locus` and `docker-compose.override.yml` (where present), and the file of certificates that `CYFR_CERTIFICATE_ROOTS` names.
+- `.env`, `docker-compose.yml`, the release's other files, `Caddyfile`, `.env.locus` and your Compose override file (where present, with their permissions), and the file of certificates that `CYFR_CERTIFICATE_ROOTS` names.
 
 A database without its keys opens no credential, so the two always go together. Whoever has a snapshot has your CYFR. Keep it as you keep CYFR, and keep a copy on another machine. No command removes a snapshot: delete the old ones yourself.
 
@@ -310,7 +310,7 @@ It updates `cyfr` to the newest release, then your CYFR to the same one. It show
 
 At the switch, `cyfr update` removes settings declared by the old release's verified `.env.example` and omitted by the new one. It lists the names it removes and keeps the original `.env` in the snapshot. Use the old release's `cyfr` to restore a snapshot with settings the new release does not read. An unknown `CYFR_*` name with no verified retirement still causes a refusal.
 
-A release runs only on a database that its own version of the database's layout made. Where the new release has another layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the snapshot. If the new release does not start, the command says how to put the snapshot back.
+A release runs only on a database that its own version of the database's layout made. Where the new release has another layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` and `Caddyfile` are replaced by the release's (asking before replacing edited ones); yours are in the snapshot. If the new release does not start, the command says how to put the snapshot back.
 
 ### Uninstalling
 
