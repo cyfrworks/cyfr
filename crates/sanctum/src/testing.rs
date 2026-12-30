@@ -23,6 +23,7 @@ use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
+use prima::op::CameTo;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
@@ -740,7 +741,7 @@ impl Judge for Allow {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<Option<&'a str>, &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
         self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})
@@ -926,7 +927,7 @@ impl Judge for Refuse {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<Option<&'a str>, &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
         self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})

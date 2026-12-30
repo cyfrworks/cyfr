@@ -10,7 +10,9 @@ import { type Ground, type Page, bytes, facts, part, pill, row, when } from "../
 /** What came of a call, as its person is told it. */
 const CAME_TO = {
   done: ["Done"],
-  undone: ["Not done", "warn"],
+  begun: ["Started"],
+  nothing: ["Nothing changed"],
+  failed: ["Failed", "bad"],
   refused: ["Refused", "bad"],
   unsigned: ["Asked you to sign"],
   unknown: ["Not known", "warn"],

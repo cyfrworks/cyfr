@@ -16,7 +16,8 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Replay, ScopeClass,
+    Bound, Bounded, CameTo, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Replay,
+    ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
@@ -670,20 +671,13 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
-    /// What it was answered, by the name its operation has for that.
-    pub(crate) answered: Option<String>,
+    /// What it came to, if it was answered.
+    pub(crate) came_to: Option<CameTo>,
     /// What the answer was read from.
     pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
     /// it, because the right it stood on had ended.
     pub(crate) shut_out: bool,
-}
-
-/// What `answer` is called among those of its operation, which is the one
-/// member it has.
-fn called(answer: &RawValue) -> Option<&str> {
-    let (name, _) = answer.get().strip_prefix("{\"")?.split_once('"')?;
-    Some(name)
 }
 
 impl Ended {
@@ -933,7 +927,7 @@ pub(crate) trait Judge:
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<Option<&'a str>, &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()>;
 
     /// What counts `met`, which was let in and has no row, unless something
@@ -1428,6 +1422,7 @@ impl Gate {
         let unsaid = unwritten.then(|| judge.unsaid(&self.core, &met)).flatten();
         let unsaid = taking.as_ref().map(|it| &it.unsaid).or(unsaid.as_ref());
         let answer = first(call).await;
+        let came_to = answer.as_ref().ok().and_then(O::comes_to);
         let outcome = answer.and_then(|answer| as_json(&answer));
         let read = footing.read(reach, athanor);
         if let Some(unsaid) = unsaid {
@@ -1441,7 +1436,7 @@ impl Gate {
                     refused: outcome.as_ref().err().cloned(),
                     shut_out: footing.shut_out(),
                     bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
-                    answered: outcome.as_deref().ok().and_then(called).map(str::to_owned),
+                    came_to: came_to.filter(|_| outcome.is_ok()),
                     read: read.clone(),
                 };
                 let reduces = taking.is_some();
@@ -1450,8 +1445,8 @@ impl Gate {
             // It took nothing, or it is a read that has no row: how it ended
             // is what there is to say.
             (None, Err(why)) => judge.keep(&self.core, &met, Err(why)).await,
-            (None, Ok(answer)) if O::DECL.recorded => {
-                judge.keep(&self.core, &met, Ok(called(answer))).await;
+            (None, Ok(_)) if O::DECL.recorded => {
+                judge.keep(&self.core, &met, Ok(came_to)).await;
             }
             (None, Ok(_)) => {}
         }

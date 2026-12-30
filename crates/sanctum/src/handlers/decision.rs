@@ -3,6 +3,7 @@
 
 //! What the Gate wrote of each call.
 
+use prima::op::CameTo;
 use prima::task::BoxFuture;
 use prima::{Actor, Catalog, Class, OpName, Refusal};
 
@@ -18,24 +19,23 @@ const PAGE: u64 = 50;
 const WHY_CHARS: usize = 300;
 
 /// What came of the call of `row`, which was `refused` or answered, as far as
-/// its row says. An answer may be that nothing was done: that what it was to
-/// change is another by now, that its person is asked first, or that there was
-/// nowhere to do it. Of a call that never ended, and of one that may have had
-/// its effect, nobody knows.
+/// its row says. One that the home refused did nothing. One that its owner
+/// refused failed, and whether anything came of it before that is not said: a
+/// release may be public by the time its signature is refused. Of one that may
+/// have had its effect nobody knows, whoever says so, nor of one whose row says
+/// no word of what it was answered.
 fn came_to(row: &DecisionRow, refused: Option<Class>) -> DecisionCameTo {
-    let has_ended = row.ended_at.is_some() && (row.more == 0 || row.answered.is_some());
     match refused {
         Some(Class::ConfirmationRequired) => DecisionCameTo::Unsigned,
-        _ if !row.admitted => DecisionCameTo::Refused,
         Some(Class::Uncertain) => DecisionCameTo::Unknown,
-        Some(_) => DecisionCameTo::Undone,
-        None if !has_ended => DecisionCameTo::Unknown,
-        None => match (row.named.as_str(), row.answered.as_deref()) {
-            (_, Some("asked" | "changed" | "unpublished")) | ("card.act", Some("refused")) => {
-                DecisionCameTo::Undone
-            }
-            _ => DecisionCameTo::Done,
-        },
+        _ if !row.admitted => DecisionCameTo::Refused,
+        Some(_) => DecisionCameTo::Failed,
+        None => row.came_to.map_or(DecisionCameTo::Unknown, |it| match it {
+            CameTo::Done => DecisionCameTo::Done,
+            CameTo::Begun => DecisionCameTo::Begun,
+            CameTo::Nothing => DecisionCameTo::Nothing,
+            CameTo::Failed => DecisionCameTo::Failed,
+        }),
     }
 }
 
@@ -67,7 +67,9 @@ fn decision(catalog: &Catalog, row: DecisionRow) -> Decision {
         more: (row.more > 0).then_some(row.more),
         operation: row.named,
         title,
-        why: refused.map(|why| why.message.chars().take(WHY_CHARS).collect()),
+        why: refused
+            .map(|why| why.message.chars().take(WHY_CHARS).collect())
+            .filter(|why: &String| !why.is_empty()),
     }
 }
 
@@ -103,15 +105,13 @@ mod tests {
 
     use super::*;
 
-    /// A call that was let in and answered, or that ended in a refusal, says
-    /// it was done only where it was.
     #[test]
     fn what_came_of_a_call_is_what_its_row_says_and_no_more() {
-        let row = |named: &str, admitted, answered: Option<&str>| DecisionRow {
+        let row = |admitted, came_to| DecisionRow {
             id: 1,
             person: PersonId::mint(1, [1; 10]),
             actor: None,
-            named: named.to_owned(),
+            named: "entry.publish".to_owned(),
             stream: false,
             scope: None,
             digest: Digest::of(b""),
@@ -123,49 +123,27 @@ mod tests {
             at: 1,
             ended_at: Some(2),
             answer_bytes: 0,
-            answered: answered.map(str::to_owned),
+            came_to,
             read_scopes: None,
             more: 0,
         };
-        use DecisionCameTo::{Done, Refused, Undone, Unknown, Unsigned};
-        for (named, admitted, answered, refused, expected) in [
-            ("entry.publish", true, Some("published"), None, Done),
-            ("entry.publish", true, Some("unpublished"), None, Undone),
-            ("entry.publish", true, Some("asked"), None, Undone),
-            ("crew.set", true, Some("changed"), None, Undone),
-            ("card.act", true, Some("refused"), None, Undone),
-            ("pairing.settle", true, Some("refused"), None, Done),
-            ("vault.put", true, None, Some(Class::Conflict), Undone),
-            ("vault.put", true, None, Some(Class::Uncertain), Unknown),
-            ("vault.put", false, None, Some(Class::RateLimited), Refused),
-            (
-                "vault.put",
-                false,
-                None,
-                Some(Class::ConfirmationRequired),
-                Unsigned,
-            ),
+        use DecisionCameTo::{Begun, Done, Failed, Nothing, Refused, Unknown, Unsigned};
+        for (admitted, answered, refused, expected) in [
+            (true, Some(CameTo::Done), None, Done),
+            (true, Some(CameTo::Begun), None, Begun),
+            (true, Some(CameTo::Nothing), None, Nothing),
+            (true, Some(CameTo::Failed), None, Failed),
+            (true, None, None, Unknown),
+            (true, None, Some(Class::Unavailable), Failed),
+            (true, None, Some(Class::NotFound), Failed),
+            (true, None, Some(Class::Uncertain), Unknown),
+            (false, None, Some(Class::Uncertain), Unknown),
+            (false, None, Some(Class::NotFound), Refused),
+            (false, None, None, Refused),
+            (false, None, Some(Class::ConfirmationRequired), Unsigned),
         ] {
-            let row = row(named, admitted, answered);
-            assert_eq!(came_to(&row, refused), expected, "{named} {answered:?}");
+            let row = row(admitted, answered);
+            assert_eq!(came_to(&row, refused), expected, "{answered:?} {refused:?}");
         }
-        // One whose ending was never written, and those of its kind that were
-        // only counted.
-        let going = DecisionRow {
-            ended_at: None,
-            ..row("run.stop", true, None)
-        };
-        let counted = DecisionRow {
-            more: 3,
-            ..row("run.stop", true, None)
-        };
-        for row in [going, counted] {
-            assert_eq!(came_to(&row, None), Unknown);
-        }
-        let counted = DecisionRow {
-            more: 3,
-            ..row("run.stop", true, Some("ended"))
-        };
-        assert_eq!(came_to(&counted, None), Done);
     }
 }

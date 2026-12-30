@@ -54,14 +54,18 @@ $defs:
       # Who acted: you, a chat, a run or a turn.
       actor: { type: string, enum: [person, standing, run, turn] }
       admitted: { type: boolean }
-      # What came of it. `undone` was let in and changed nothing: it ended in a
-      # refusal, or was answered that what it was to change is another by now,
-      # that its person is asked first, or that there is nowhere to do it.
+      # What came of it, of one that was answered as its operation has it of
+      # that answer (`comes_to`): `done`, `begun`, `nothing`, or `failed` by its
+      # own word. `failed` is also one that its owner refused, and does not say
+      # that nothing came of it. `refused` was not let in, and did nothing.
       # `unsigned` waits for its person's signature, and is made again with it.
       # `unknown` never ended, or may have had its effect.
-      came_to: { type: string, enum: [done, undone, refused, unsigned, unknown] }
+      came_to:
+        type: string
+        enum: [done, begun, nothing, failed, refused, unsigned, unknown]
       # Of the refusal, for one that was refused or ended in one: its class, and
-      # the sentence whoever called was told.
+      # the sentence whoever called was told. No sentence where it stands for
+      # several that were not told the same.
       class: { type: string, minLength: 1, maxLength: 64 }
       why: { type: string, minLength: 1, maxLength: 300 }
       at: { type: integer, minimum: 0, maximum: 9007199254740991 }
@@ -69,6 +73,6 @@ $defs:
       ended_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       # How many more calls of the same caller, to the same operation, came
       # after it, by `ended_at`, and were counted and not written down: they
-      # ended in the same class, or were answered as this one was. None for a
+      # ended in the same class, or came to the same. None for a
       # decision of one call. A call that took authority away is always one.
       more: { type: integer, minimum: 1, maximum: 9007199254740991 }

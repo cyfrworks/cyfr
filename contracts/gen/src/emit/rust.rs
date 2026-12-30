@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Family, Field, Object, Operation, Stream, Type, halves, pascal};
+use crate::model::{ComesTo, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::refuse::thread_type;
 
 /// Words Rust keeps for itself that a catalog may use as a name. The four it
@@ -451,6 +451,7 @@ impl Writer<'_> {
                  type Args = {name}Args;\n\
                  type Answer = {name}Answer;\n\
                  {thread}\n\
+                 {comes_to}\n\
              }}",
             name_text = op.name,
             owner = self.family.owner,
@@ -469,6 +470,7 @@ impl Writer<'_> {
                 Some(sentence) => format!("Some({sentence:?})"),
             },
             thread = self.thread("args", "Args", &op.args),
+            comes_to = comes_to(&name, op),
         ));
         if op.is_keyed() {
             self.items
@@ -712,4 +714,37 @@ mod tests {
             "{none}"
         );
     }
+}
+
+/// The method that says what an answer of `op` says came of its call, for one
+/// that is recorded.
+fn comes_to(name: &str, op: &Operation) -> String {
+    let word = |word: &str| format!("::prima::op::CameTo::{}", pascal(word));
+    let first = op.comes_to.first().map(|(_, first)| first);
+    let is_first = |(_, comes_to): &(String, ComesTo)| Some(comes_to) == first;
+    let (takes, body) = match first {
+        None => return String::new(),
+        Some(ComesTo::Word(one)) if op.comes_to.iter().all(is_first) => ("_answer", word(one)),
+        Some(_) => {
+            let arms = op.comes_to.iter().map(|(answer, comes_to)| {
+                let kind = op.answers.iter().find(|(name, _)| name == answer);
+                let has_fields = kind.is_some_and(
+                    |(_, kind)| matches!(kind, Type::Object(object) if object.rust.is_none()),
+                );
+                let at = format!("{name}Answer::{}", pascal(answer));
+                match comes_to {
+                    ComesTo::Word(it) if has_fields => format!("{at} {{ .. }} => {},", word(it)),
+                    ComesTo::Word(it) => format!("{at}(..) => {},", word(it)),
+                    ComesTo::DoneUnless(failed) => format!(
+                        "{at} {{ {failed}, .. }} if *{failed} => {},\n{at} {{ .. }} => {},",
+                        word("failed"),
+                        word("done")
+                    ),
+                }
+            });
+            let arms: Vec<_> = arms.collect();
+            ("answer", format!("match answer {{ {} }}", arms.join("\n")))
+        }
+    };
+    format!("fn comes_to({takes}: &Self::Answer) -> Option<::prima::op::CameTo> {{ Some({body}) }}")
 }

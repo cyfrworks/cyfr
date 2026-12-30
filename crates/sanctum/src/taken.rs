@@ -14,6 +14,7 @@
 use std::sync::{Arc, OnceLock};
 
 use arca::{WallTime, WriteTx};
+use prima::op::CameTo;
 use prima::{AthanorId, Refusal};
 
 use crate::Core;
@@ -76,6 +77,7 @@ impl Taking {
             at: now.0,
             ended_at: Some(now.0),
             read_scopes: read.flatten(),
+            came_to: Some(CameTo::Done),
             ..self.row.clone()
         }
     }

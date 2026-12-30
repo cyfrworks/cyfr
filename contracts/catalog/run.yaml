@@ -36,6 +36,7 @@ operations:
         required: [run]
         properties:
           run: { $ref: "#/$defs/RunId" }
+    comes_to: { started: done }
     words:
       title: Run
       labels: { entry: Reagent, function: Function, input: With }
@@ -75,6 +76,7 @@ operations:
         properties:
           run: { $ref: "#/$defs/RunId" }
           state: { $ref: "#/$defs/State" }
+    comes_to: { stopped: done, ended: nothing }
     words:
       title: Stop this run
       labels: { run: Run }

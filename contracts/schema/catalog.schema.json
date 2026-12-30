@@ -144,6 +144,22 @@
             "else": { "$ref": "#/$defs/Object" }
           }
         },
+        "comes_to": {
+          "description": "What each answer of a recorded operation says came of the call, which is what its record keeps: `done` is what was asked, `begun` is what somebody has still to finish, a person or whoever they were sent to, and `nothing` is that nothing was changed. `done_unless` names a boolean of the answer that says itself that it failed.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Word" },
+          "additionalProperties": {
+            "oneOf": [
+              { "enum": ["done", "begun", "nothing"] },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["done_unless"],
+                "properties": { "done_unless": { "$ref": "#/$defs/Word" } }
+              }
+            ]
+          }
+        },
         "cases": { "$ref": "#/$defs/Cases" },
         "words": {
           "type": "object",

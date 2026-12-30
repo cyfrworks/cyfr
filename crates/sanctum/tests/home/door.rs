@@ -768,7 +768,7 @@ async fn the_homes_settings_change_one_revision_at_a_time() {
 }
 
 /// What was decided of `caller`'s calls, as they are shown it.
-async fn decisions(home: &Home, caller: Caller, args: Value) -> Vec<Value> {
+pub(super) async fn decisions(home: &Home, caller: Caller, args: Value) -> Vec<Value> {
     let listed = call!(
         home,
         &caller,
@@ -840,8 +840,7 @@ async fn a_person_reads_what_was_decided_of_their_calls_and_nothing_that_was_ask
 }
 
 /// A call that waits for its person's signature was not refused, and one that
-/// its owner refused was let in and not done. What the home has no name for
-/// is said without one.
+/// its owner refused failed. What the home has no name for is said without one.
 #[tokio::test]
 async fn a_person_reads_what_came_of_each_call() {
     let home = home();
@@ -869,7 +868,7 @@ async fn a_person_reads_what_came_of_each_call() {
         said,
         [
             [None, Some("refused"), Some(&*unknown)],
-            [stores, Some("undone"), Some(&*again)],
+            [stores, Some("failed"), Some(&*again)],
             [stores, Some("done"), None],
             [answers, Some("done"), None],
             [stores, Some("unsigned"), Some(first)],

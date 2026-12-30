@@ -73,6 +73,7 @@ operations:
         properties:
           entry: { $ref: "#/$defs/EntryId" }
           revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    comes_to: { stored: done }
     words:
       title: Store this credential
       sentence: It is sent only to the addresses below, and nobody can read it back.
@@ -124,6 +125,7 @@ operations:
           # The provider's page, to open once.
           url: { type: string, minLength: 1, maxLength: 4096 }
           expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    comes_to: { authorizing: begun }
     words:
       title: Connect this account
       sentence: What it lets CYFR do is sent only to the addresses below, and nobody can read it back.
@@ -167,6 +169,7 @@ operations:
         properties:
           entry: { $ref: "#/$defs/EntryId" }
           revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    comes_to: { updated: done }
     words:
       title: Change this credential
       labels: { entry: Credential, name: Name, default: Used first, destination: Where it may be sent }
@@ -196,6 +199,7 @@ operations:
         required: [entry]
         properties:
           entry: { $ref: "#/$defs/EntryId" }
+    comes_to: { revoked: done }
     words:
       title: End this credential
       labels: { entry: Credential }

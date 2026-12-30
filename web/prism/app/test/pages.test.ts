@@ -234,7 +234,9 @@ test("a decision says what was asked, what came of it and why, in words a person
     of("done"),
     of("unsigned", { class: "confirmation_required", why: "Confirm this change first." }),
     of("refused", { class: "invalid_argument", why: "“Name” is empty." }),
-    of("undone", { actor: "turn" }),
+    of("nothing", { actor: "turn" }),
+    of("begun", { actor: "standing" }),
+    of("failed", { class: "conflict", why: "This confirmation was already used." }),
     of("unknown", { actor: "run", title: undefined, operation: "unknown" }),
   ];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
@@ -244,7 +246,9 @@ test("a decision says what was asked, what came of it and why, in words a person
     `DoneYou · ${when(at)}`,
     `Asked you to signYou · ${when(at)}`,
     `RefusedYou · ${when(at)} · “Name” is empty.`,
-    `Not doneYour Aqua · ${when(at)}`,
+    `Nothing changedYour Aqua · ${when(at)}`,
+    `StartedA chat · ${when(at)}`,
+    `FailedYou · ${when(at)} · This confirmation was already used.`,
     `Not knownA run · ${when(at)}`,
   ]);
   const text = made.textContent ?? "";

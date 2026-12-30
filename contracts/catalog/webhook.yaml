@@ -36,6 +36,7 @@ operations:
           webhook: { $ref: "#/$defs/StandingId" }
           # Under any address this CYFR is reached at.
           path: { type: string, minLength: 1, maxLength: 200 }
+    comes_to: { created: done }
     words:
       title: Make a webhook
       sentence: Whoever can sign with this credential can start this under your name, until you end it.
@@ -107,6 +108,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deleted: done, asked: begun }
     words:
       title: End this webhook
       sentence: Its address takes nothing more, and what it started that still runs is stopped.

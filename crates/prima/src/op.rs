@@ -593,6 +593,46 @@ pub trait Operation: Send + Sync + 'static {
     /// The thread the arguments name, whose rows a call of a thread's scope
     /// reaches. None where they name none.
     fn thread(args: &Self::Args) -> Option<ThreadRef>;
+
+    /// What `answer` says came of the call, as the catalog has it of each
+    /// answer. None for an operation whose calls leave no record.
+    fn comes_to(answer: &Self::Answer) -> Option<CameTo> {
+        let _ = answer;
+        None
+    }
+}
+
+/// What came of a call that was answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CameTo {
+    /// It did what was asked.
+    Done,
+    /// It began what somebody has still to finish: a person, or whoever they
+    /// were sent to.
+    Begun,
+    /// Nothing was changed: there was nothing to do, or what it was to change
+    /// is another by now.
+    Nothing,
+    /// Whoever did it says that it failed. Whether anything came of it nobody
+    /// says.
+    Failed,
+}
+
+impl CameTo {
+    pub const ALL: [Self; 4] = [Self::Done, Self::Begun, Self::Nothing, Self::Failed];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Begun => "begun",
+            Self::Nothing => "nothing",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.as_str() == text)
+    }
 }
 
 /// An operation whose caller asks again under its key when an answer is

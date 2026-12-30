@@ -46,6 +46,7 @@ operations:
           # to send to is this chat's, where it does: on WhatsApp. It is
           # said here and never again: the home keeps its hash.
           verify_token: { type: string, minLength: 22, maxLength: 128 }
+    comes_to: { unpaired: begun }
     words:
       title: Pair a chat
       # The card names the chat app where this says "the chat app".
@@ -80,6 +81,7 @@ operations:
         properties:
           channel: { $ref: "#/$defs/StandingId" }
           token: { type: string, minLength: 22, maxLength: 128 }
+    comes_to: { created: done }
     words:
       title: Connect another chat app
       sentence: Whoever holds the token can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
@@ -152,6 +154,7 @@ operations:
           channel: { $ref: "#/$defs/StandingId" }
           allow_once: { type: boolean }
           paused: { type: boolean }
+    comes_to: { updated: done }
     words:
       title: Change this chat
       labels: { channel: Chat, allow_once: May allow something once, paused: Paused }
@@ -180,6 +183,7 @@ operations:
         required: [channel]
         properties:
           channel: { $ref: "#/$defs/StandingId" }
+    comes_to: { revoked: done }
     words:
       title: End this chat
       labels: { channel: Chat }

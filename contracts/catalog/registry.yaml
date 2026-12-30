@@ -34,6 +34,7 @@ operations:
           namespaces: { $ref: "#/$defs/Namespaces" }
           # What holds where you chose nothing.
           defaults: { $ref: "#/$defs/Defaults" }
+    comes_to: { registries: done }
     words:
       title: Registries
       labels: { registries: Registries, namespaces: Namespaces }
@@ -60,6 +61,7 @@ operations:
         namespaces: { $ref: "#/$defs/Namespaces" }
     answers:
       defaults: { $ref: "#/$defs/Defaults" }
+    comes_to: { defaults: done }
     words:
       title: Registries for everyone
       labels: { registries: Registries, namespaces: Namespaces }

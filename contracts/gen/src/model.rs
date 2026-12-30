@@ -39,8 +39,19 @@ pub struct Operation {
     pub resource: Option<(String, String)>,
     pub args: Object,
     pub answers: Vec<(String, Type)>,
+    /// What each of them says came of the call, for one that is recorded.
+    pub comes_to: Vec<(String, ComesTo)>,
     pub words: Words,
     pub cases: Vec<Case>,
+}
+
+/// What an answer says came of its call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComesTo {
+    /// `done`, `begun` or `nothing`.
+    Word(String),
+    /// Done, unless this boolean of the answer is true: it failed then.
+    DoneUnless(String),
 }
 
 /// A call written by hand, for what a type's own reader holds a value to and
@@ -280,6 +291,13 @@ impl Operation {
             args: Object::read(&value["args"]),
             answers: members(&value["answers"])
                 .map(|(name, value)| (name.clone(), Type::read(value)))
+                .collect(),
+            comes_to: members(&value["comes_to"])
+                .map(|(name, value)| {
+                    let word = |word: &str| ComesTo::Word(word.to_owned());
+                    let unless = || ComesTo::DoneUnless(text(value, "done_unless"));
+                    (name.clone(), value.as_str().map_or_else(unless, word))
+                })
                 .collect(),
             words: Words {
                 title: text(words, "title"),

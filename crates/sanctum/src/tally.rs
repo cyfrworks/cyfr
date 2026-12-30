@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Lane, StoreError};
+use prima::op::CameTo;
 use prima::{Class, Refusal};
 
 use crate::Core;
@@ -36,14 +37,14 @@ const BATCH: usize = 500;
 type Whose = (Counted, bool);
 
 /// What is counted as one: what a caller asked for by a name, and the class it
-/// was refused with or the name of what it was answered. There are no more
+/// was refused with or what it came to. There are no more
 /// names than the catalog has, and one for all it does not.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Alike {
     by: Whose,
     named: String,
     class: Option<Class>,
-    answered: Option<String>,
+    came_to: Option<CameTo>,
 }
 
 #[derive(Default)]
@@ -102,6 +103,17 @@ impl Tallies {
     }
 }
 
+/// A refusal as it is written down, with its class alone: of several that were
+/// not told the same.
+fn without_a_sentence(refusal: &str) -> Option<String> {
+    let refusal: Refusal = serde_json::from_str(refusal).ok()?;
+    let refusal = Refusal {
+        message: "".into(),
+        ..refusal
+    };
+    serde_json::to_string(&refusal).ok()
+}
+
 impl Hour {
     fn adds(&mut self, alike: Alike, row: DecisionRow) {
         let row = match self.rest.remove(&alike) {
@@ -113,7 +125,13 @@ impl Hour {
                     (rest, row)
                 };
                 let until = then.ended_at.unwrap_or(then.at);
+                let refusal = if first.refusal == then.refusal {
+                    first.refusal
+                } else {
+                    first.refusal.as_deref().and_then(without_a_sentence)
+                };
                 DecisionRow {
+                    refusal,
                     more: first.more + then.more + 1,
                     ended_at: Some(first.ended_at.map_or(until, |at| at.max(until))),
                     ..first
@@ -146,7 +164,7 @@ impl Unsaid {
             by: (by, row.stream),
             named: row.named.clone(),
             class,
-            answered: row.answered.clone(),
+            came_to: row.came_to,
         };
         Self::all(core, vec![(alike, row)])
     }
