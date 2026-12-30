@@ -97,7 +97,7 @@ async function write({ kernel }: Ground, path: string, from: ArrayBuffer): Promi
 export function preview(whole: Uint8Array<ArrayBuffer>, path: string, pictures: Pictures, asks: Asks): HTMLElement[] {
   const type = pictureType(path);
   if (type) return [pictures.show(whole, type, nameOf(path))];
-  const text = textOf(whole)?.replace(/^\ufeff/, "");
+  const text = textOf(whole);
   if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows.")];
   if (!/\.(?:md|markdown)$/i.test(path)) return [el("pre", {}, text)];
   // What a text says of itself before it begins is settings, and no Markdown.

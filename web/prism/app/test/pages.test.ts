@@ -534,6 +534,7 @@ test("each version of a scroll has its files read, whole and as they are, and no
   await settle();
   const listed = () => made.classed("what").map((row) => row.tagged("strong")[0]?.textContent ?? "").filter((name) => name.startsWith("skills/"));
   assert.deepEqual(listed(), paths);
+  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.0.0", after: "skills/a/SKILL.md", digest: "sha256:1.0.0" });
 
   const open = async (path: string) => {
     const row = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path) as Page;
@@ -594,6 +595,8 @@ test("a scroll that is made again while it is read is read from its start, and n
   };
   const file = await open(reads);
   assert.equal(file.tagged("pre")[0]?.textContent, "two begin two end ");
+  // It is of the very files that are listed now.
+  assert.deepEqual(kernel.asked("entry.inspect").filter(({ file }) => file).slice(-2).map(({ digest }) => digest), ["two", "two"]);
   assert.match(made.classed("feedback")[0]?.textContent ?? "", /removed and made again/);
   assert.ok(made.textContent.includes("two.txt") && !made.textContent.includes("one.txt"));
 
@@ -606,6 +609,55 @@ test("a scroll that is made again while it is read is read from its start, and n
     state.at = "two";
     await open(press);
     assert.ok(made.textContent.includes("two.txt") && !made.textContent.includes("one.txt"));
+  }
+});
+
+test("an answer that comes after its person went on to something else changes nothing", async () => {
+  const kept: string[] = [];
+  const { createObjectURL } = URL;
+  URL.createObjectURL = () => (kept.push("blob:a"), "blob:a");
+  try {
+    const versions = ["1.0.0", "1.1.0"].map((version) => ({ version, digest: "sha256:a", origin: "seed", stored_at: 1 }));
+    const late: ((of: unknown) => void)[] = [];
+    const { ground: on } = await ground({
+      "entry.inspect": ({ entry, file, after }: Json) => {
+        const version = entry.split(":")[2] ?? "1.0.0";
+        if (file || after) return new Promise((resolve, reject) => late.push((of) => (of instanceof Error ? reject(of) : resolve(of))));
+        return { entry: { entry: "s:local.pack", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: version, files: [{ path: "a.png", bytes: 1 }], more: true } } } };
+      },
+    });
+    const gone = refusal("version_replaced", "This version was removed and made again.", "stale");
+    const picture = { held: { version: "1.0.0", digest: "1.0.0", path: "a.png", content: { base64: "AAAA" } } };
+    const wait = async () => { for (let turn = 0; turn < 8; turn++) await settle(); };
+    for (const [press, answer] of [["Read", gone], ["Read", picture], ["Read", refusal("unavailable", "Not now.")], ["More", gone]] as [string, unknown][]) {
+      for (const leaves of press === "More" ? ["1.1.0"] : ["1.1.0", "Close"]) {
+        const view = entry(on, "s:local.pack");
+        const made = await shown(view);
+        const row = (name: string) => made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
+        if (leaves === "Close") {
+          // One is open, and another is asked for as it is closed.
+          row("a.png").button("Read").click();
+          await wait();
+          late.shift()?.(picture);
+          await wait();
+        }
+        const shownThen = kept.length;
+        if (press === "More") made.button("More").click();
+        else row("a.png").button("Read").click();
+        await wait();
+        if (leaves === "Close") made.button("Close").click();
+        else row(leaves).button("Its files").click();
+        await wait();
+        const stands = made.textContent;
+        late.shift()?.(answer);
+        await wait();
+        assert.equal(made.textContent, stands, `${press} ${leaves}`);
+        assert.equal(kept.length, shownThen, `${press} ${leaves}`);
+        view.end?.();
+      }
+    }
+  } finally {
+    Object.assign(URL, { createObjectURL });
   }
 });
 

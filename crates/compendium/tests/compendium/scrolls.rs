@@ -5,7 +5,7 @@
 //! change it and switch it off, and whoever hands their scrolls to a program
 //! is told which they are.
 
-use compendium::ops::entry::{Content, Files};
+use compendium::ops::entry::{Content, File, Files};
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildValidate,
     BuildValidateAnswer, BuildValidateArgs, EntryFork, EntryForkAnswer, EntryForkArgs,
@@ -357,8 +357,29 @@ async fn the_files_of_each_version_of_a_scroll_are_read() {
         assert_eq!(told, (Class::Stale, "version_replaced"));
     }
     let named = ("s:local.one:1.0.0", Some("SKILL.md"), Some(32_768));
-    let unnamed = asks(named.0, named.1, named.2, ANY).await;
-    assert_eq!(unnamed.unwrap_err().reason.as_str(), "digest_missing");
+    let unnamed = [
+        asks(named.0, named.1, named.2, ANY).await,
+        asks(named.0, None, None, (Some("SKILL.md"), None)).await,
+    ];
+    for refused in unnamed {
+        assert_eq!(refused.unwrap_err().reason.as_str(), "digest_missing");
+    }
+    // Without a version the page is of the source, and names no digest.
+    home.activate("s:local.one:1.0.0").await.unwrap();
+    home.write("s:local.one", 0, &[("SKILL.md", "source"), ("b", "")])
+        .await
+        .unwrap();
+    let answer = asks("s:local.one", None, None, (Some("SKILL.md"), None)).await;
+    let Ok(EntryInspectAnswer::Entry {
+        described, source, ..
+    }) = answer
+    else {
+        panic!("an entry")
+    };
+    let paths = |files: Vec<File>| files.into_iter().map(|it| it.path).collect::<Vec<_>>();
+    assert_eq!(paths(source.unwrap().files), ["b"]);
+    let files = described.unwrap().files.unwrap().files;
+    assert_eq!(paths(files), ["SKILL.md", "art.bin"]);
     let (_, _, now) = listed("s:local.one:1.0.0", None, None).await;
     let rest = asks(named.0, named.1, named.2, of(&now)).await;
     assert!(matches!(
