@@ -392,9 +392,8 @@ func TestInitRunsTheRealSudoTwiceUnderOneLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved := os.Stdin
-	os.Stdin = f
-	t.Cleanup(func() { os.Stdin = saved; f.Close() })
+	back := standInStreams(t, f, nil, nil)
+	t.Cleanup(func() { back(); f.Close() })
 	if continued, out, err := prepare(t); continued || err != nil {
 		t.Fatalf("continued = %t, err = %v\n%s", continued, err, out)
 	}
