@@ -1473,6 +1473,40 @@ pub(super) async fn written_from(home: &Home, thread: prima::ThreadId) -> Vec<Sc
     read.await.unwrap()
 }
 
+/// That nobody knows whether a call was done is told from what the call comes
+/// from, a run or a refusal of the Gate's: her person's note of it says so, as
+/// her answer after it does.
+#[tokio::test]
+async fn that_a_call_is_unsure_is_written_from_what_it_comes_from() {
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
+    let from = || ScopeSet::from_iter([studio]);
+    for is_run in [true, false] {
+        let script = if is_run {
+            let unsure = Ok(RunState::Ended(opus::RunEnd::Uncertain));
+            Scripted::default()
+                .then(ended(&super::turns::reads_a_page()))
+                .then_having_read(unsure, from())
+        } else {
+            Scripted::default().then(ended(&calls("note-add", r#"{"body":"Milk"}"#)))
+        };
+        let home = home(script.then(ended(&says("Done."))));
+        if !is_run {
+            home.tool_refuses(sanctum::Repeat::<NoteAdd>::unanswerable(), from());
+        }
+        let thread = home.say("k1", "Do it").await;
+        home.carry().await;
+        let said = home.read(me(), thread).await;
+        let is_note = said[1].1.starts_with("aqua: It is not known whether");
+        assert!(is_note && said[2].1 == "aqua: Done.", "{said:?}");
+        let written = written_from(&home, thread).await;
+        let told: Vec<_> = written.iter().map(|it| it.contains(&studio)).collect();
+        assert_eq!(told, [false, true, true], "a run: {is_run}");
+        // And from all the turn had read before.
+        let own = ScopeId::Athanor(athanor_of(me()));
+        assert!(written[1].contains(&own));
+    }
+}
+
 /// A card that was written from what another lent is answered. What the home
 /// says of that was written from the same, and whoever answers it has read
 /// it: nothing of it is left behind with the card.

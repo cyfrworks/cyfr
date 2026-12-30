@@ -937,8 +937,13 @@ impl Turns<'_, '_, '_> {
                 }
                 TurnEvent::ToolResult {
                     result: ToolOutcome::Uncertain,
+                    read,
                     ..
                 } => {
+                    // Its person is told before the turn is, from the same: all
+                    // it has read by then, and what this comes from.
+                    self.catches_up(&mut turn, false)?;
+                    turn.state.read_scopes.absorb(read);
                     if let Work::Tool(call) = &of.work {
                         self.unsure(&turn, of.seq, call)?;
                     }
