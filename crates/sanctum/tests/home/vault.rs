@@ -124,8 +124,10 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
         with(said, "placement", json!("authorization: Bearer {}"))
     };
     let listed = answer(home.vault_list(&me, json!({})).await);
+    // It names no path yet: it can be shared once it does.
+    let lent = with(goes(key.clone()), "shareable", json!("narrowed"));
     let expected = json!({ "entries": {
-        "entries": [goes(key.clone()), goes(work.clone())],
+        "entries": [lent, goes(work.clone())],
         "more": false,
     } });
     assert_eq!(listed, expected);
