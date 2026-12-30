@@ -433,6 +433,19 @@ const fn rule(
     }
 }
 
+/// The most that every screen takes of a model's geometry.
+const MOST_GEOMETRY: u64 = 96 * 1_024 * 1_024;
+
+/// Fills `file` up with lists that nothing draws by, from the `held` bytes that
+/// a desk holds of it to the most it takes, or to one more.
+fn filled(file: &mut Glb, held: u64, broken: bool) {
+    let left = MOST_GEOMETRY + u64::from(broken) - held;
+    file.zeros(5125, "MAT4", left / 64);
+    if !left.is_multiple_of(64) {
+        file.zeros(5121, "SCALAR", left % 64);
+    }
+}
+
 /// A plate whose one material says `said` under the extension `name`.
 fn coated(name: &str, said: Value) -> Vec<u8> {
     plate(|file| {
@@ -595,6 +608,68 @@ const RULES: &[Rule] = &[
             plate(|file| {
                 let start = if broken { json!(null) } else { json!(0) };
                 file.json["bufferViews"][0]["byteOffset"] = start;
+            })
+        },
+    ),
+    // What a desk holds of a file is what a home holds it to. A shape is a
+    // texel of 16 bytes for where each point goes, and one for how it turns.
+    rule(
+        "asset_geometry_memory",
+        "shapes_a_desk_holds.glb",
+        "shapes_past_a_desk.glb",
+        |broken| {
+            let mut file = Glb::empty();
+            let points = file.zeros(5126, "VEC3", 31_000);
+            let turned = file.zeros(5126, "VEC3", 31_000);
+            let shapes = file.zeros(5126, "VEC3", 31_000);
+            let piece = json!({
+                "attributes": { "POSITION": points, "NORMAL": turned }, "mode": 0,
+                "targets": vec![json!({ "NORMAL": shapes }); 100],
+            });
+            file.add("meshes", json!({ "primitives": [piece] }));
+            file.add("nodes", json!({ "mesh": 0 }));
+            filled(&mut file, 31_000 * (2 * 12 + 100 * 2 * 16), broken);
+            file.done()
+        },
+    ),
+    // A strip is written out as its triangles, beside the order it has.
+    rule(
+        "asset_geometry_memory",
+        "strip_a_desk_holds.glb",
+        "strip_past_a_desk.glb",
+        |broken| {
+            let mut file = Glb::empty();
+            let points = file.zeros(5126, "VEC3", 4);
+            let order = file.zeros(5121, "SCALAR", 500_002);
+            let piece =
+                json!({ "attributes": { "POSITION": points }, "indices": order, "mode": 5 });
+            file.add("meshes", json!({ "primitives": [piece] }));
+            file.add("nodes", json!({ "mesh": 0 }));
+            filled(&mut file, 4 * 12 + 500_002 + 500_000 * 3 * 2, broken);
+            file.done()
+        },
+    ),
+    // A picture is there once for each way it is read: here as a colour and as
+    // figures, beside another that fills up what is left.
+    rule(
+        "asset_texture_memory",
+        "pictures_a_desk_holds.glb",
+        "pictures_past_a_desk.glb",
+        |broken| {
+            plate(|file| {
+                let (width, height) = if broken {
+                    (2_048, 2_048)
+                } else {
+                    (2_047, 2_049)
+                };
+                file.picture(&png_header(4_096, 4_096));
+                file.picture(&png_header(width, height));
+                file.add("textures", json!({ "source": 0 }));
+                let shown = json!({ "index": 0 });
+                file.add(
+                    "materials",
+                    json!({ "emissiveTexture": shown, "normalTexture": shown }),
+                );
             })
         },
     ),

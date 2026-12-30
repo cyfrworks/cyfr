@@ -7,7 +7,7 @@
 
 use prima::Refusal;
 
-use super::bytes::{stretch, take_u32, take_u64};
+use super::bytes::{stretch, take, take_u32, take_u64};
 use super::ops::canvas::Media;
 use super::picture::Picture;
 use super::refuse::{
@@ -23,6 +23,8 @@ const BLOCK_BYTES: u64 = 16;
 /// The colour models of the two, as a data format descriptor names them.
 const ETC1S: u8 = 163;
 const UASTC: u8 = 166;
+/// The transfer function of sRGB, as one names it.
+const SRGB: u8 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -54,7 +56,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Picture, Refusal> {
     }
 
     let [described, noted] = header.stretches;
-    let model = colour_model(whole(described.0, described.1)?).ok_or(TEXTURE)?;
+    let (model, transfer) = described_as(whole(described.0, described.1)?).ok_or(TEXTURE)?;
     notes(whole(noted.0, noted.1)?)?;
     let (offset, length) = header.shared;
     let encoding = match (header.format, header.scheme, model) {
@@ -93,6 +95,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Picture, Refusal> {
         media: Media::Ktx2,
         edges: (width, height),
         bytes: taken,
+        is_srgb: transfer == SRGB,
     })
 }
 
@@ -167,10 +170,11 @@ impl Level {
     }
 }
 
-/// The colour model of a data format descriptor, which is its own length and
-/// one block after it, the basic one of Khronos: 24 bytes, and 16 for each of
-/// its samples. A picture has one of colour, and may have one of alpha.
-fn colour_model(descriptor: &[u8]) -> Option<u8> {
+/// The colour model and the transfer function a data format descriptor names.
+/// It is its own length and one block after it, the basic one of Khronos: 24
+/// bytes, and 16 for each of its samples. A picture has one of colour, and may
+/// have one of alpha.
+fn described_as(descriptor: &[u8]) -> Option<(u8, u8)> {
     let (size, block) = take_u32(descriptor)?;
     let (0, rest) = take_u32(block)? else {
         return None;
@@ -180,7 +184,8 @@ fn colour_model(descriptor: &[u8]) -> Option<u8> {
     let is_whole = usize::try_from(size) == Ok(descriptor.len())
         && usize::try_from(word >> 16) == Ok(block.len())
         && matches!(block.len(), 40 | 56);
-    is_whole.then_some(*rest.first()?)
+    let ([model, _, transfer], _) = take(rest)?;
+    is_whole.then_some((model, transfer))
 }
 
 /// Holds what is said beside the texture to what a screen draws by: its

@@ -375,7 +375,7 @@ test("what an asset's facts say it takes is never more than its file comes to, a
           const what = `${width} by ${height}, ${levels} levels, ${budget.posture}, ${block}`;
           assert.equal("ok" in alone && alone.ok.texture_bytes, read.ok.charge, what);
           const whole = inspectGlb(inside, budget, block, EDGE);
-          assert.ok("ok" in model_ && "ok" in whole && model_.ok.texture_bytes <= whole.ok.texture_upload_bytes, what);
+          assert.ok("ok" in model_ && "ok" in whole && model_.ok.texture_bytes <= whole.ok.texture_bytes, what);
         }
       }
     }
@@ -533,23 +533,23 @@ test("a description is held to the form glTF 2.0 gives it before anything is rea
 test("what a model is charged for its shape is each list its file holds, once, and for every part the shapes that part morphs to", () => {
   const charged = (bytes: Uint8Array) => inspected(bytes).geometry_bytes;
   const plain = 4 * 12 + 6 * 2;
-  // A strip of four points draws two triangles, and is charged for the order its file has.
+  // A strip of four points draws two triangles, and is charged for the order its file has and for the one it is written out to.
   const strip = new GlbFile();
   strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
-  assert.deepEqual([inspected(strip.done()).drawn, charged(strip.done())], [4, 4 * 12 + 4 * 2]);
+  assert.deepEqual([inspected(strip.done()).drawn, charged(strip.done())], [4, 4 * 12 + 4 * 2 + 2 * 3 * 2]);
   // Normals are charged where the file has them. So is a list nothing draws by, and one nothing names.
   assert.equal(charged(square((file) => Object.assign(file.json.meshes[0].primitives[0].attributes, { NORMAL: file.list(new Float32Array(12), "VEC3"), _ID: file.list(new Float32Array(4), "SCALAR") }))), plain + 4 * 12 + 4 * 4);
   assert.equal(charged(square((file) => file.list(new Float32Array(9), "VEC3"))), plain + 3 * 12);
   // Two parts that name the same lists hold them once.
   assert.equal(charged(square((file) => file.json.meshes[0].primitives.push({ ...file.json.meshes[0].primitives[0] }))), plain);
-  // A shape is charged as a place for every point, and what only shapes name is not charged again as a list.
-  assert.equal(charged(square((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { POSITION: file.list(new Float32Array(12), "VEC3") }]))), plain + 2 * 4 * 12);
+  // A shape is charged as a texel for the place of every point, and what only shapes name is not charged again as a list.
+  assert.equal(charged(square((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { POSITION: file.list(new Float32Array(12), "VEC3") }]))), plain + 2 * 4 * 16);
   // Two parts that morph by one list each have shapes of their own.
   assert.equal(charged(square((file) => {
     const [mesh] = file.json.meshes;
     mesh.primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }];
     mesh.primitives.push({ ...mesh.primitives[0] });
-  })), plain + 2 * 4 * 12);
+  })), plain + 2 * 4 * 16);
 });
 
 test("a canvas is held to what one holds in all: sixty-four files, two hundred megabytes of them, and eight scenes", () => {

@@ -458,10 +458,10 @@ Every bound is checked against the whole canvas as the batch would leave it. A b
 | One asset; one picture's edge | 20 MB; 4,096 pixels |
 | Rendering cost and vertices of one asset; rendering cost in one scene | 1,000,000 and 1,000,000; 3,000,000 |
 | Texture memory once decoded, of one asset; of one scene | 192 MiB; 256 MiB |
-| Geometry memory, of one asset; of one scene | 96 MiB; 256 MiB (morph shapes counted per primitive; other attributes once per accessor) |
+| Geometry memory, of one asset; of one scene | 96 MiB; 256 MiB (what a desk holds of it, below) |
 | glTF nodes; joints of a skin; movements; morph targets of a mesh; part names total | 4,096; 256; 64; 128; 256 KiB |
 
-A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
+A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, and both sides hold a file to them by one count, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
 
 ### 4.5 One batch
 
@@ -696,7 +696,15 @@ A model or picture enters a canvas one way, whoever made it: it is a file of the
 | UASTC, plain | 0 | Its blocks × 16, and `byteLength` the same |
 | UASTC under Zstandard | 2 | Its blocks × 16. What unpacks it stops at that size, and refuses a stream that is longer or shorter |
 
-`texture_bytes` counts a KTX2 picture at 16 bytes a block over all its levels, the most a block-compressed format takes. Which format it becomes is each device's to pick, so a renderer charges the actual bytes of the format it picked: 8 or 16 bytes a block for compressed formats, or 4 bytes a pixel across its uploaded levels where it falls back to plain RGBA.
+`texture_bytes` counts a picture once for each way the materials of its file read it (its sampler, and whether as a colour), since a graphics card holds one for each, and once where none does. It counts a KTX2 picture at 16 bytes a block over all its levels, the most a block-compressed format takes. Which format it becomes is each device's to pick, so a renderer charges the actual bytes of the format it picked: 8 or 16 bytes a block for compressed formats, or 4 bytes a pixel across its uploaded levels where it falls back to plain RGBA.
+
+**`geometry_bytes` is what a desk holds of a file's geometry**, and the home (`inspect::model::geometry`) and Prism (`geometryBytes`) come to the same sum:
+
+- each accessor once, `count` times the size of its element, whether or not a part names it, but for those that only morph targets name;
+- for each primitive and each of its targets, 16 bytes a point for where it goes, where any target says `POSITION` or `NORMAL`, and 16 more for how it turns, where any says `NORMAL`;
+- for a strip or a fan, the triangles it is written out to, at three places of 2 bytes each, or of 4 past 65,535 points.
+
+What depends on the graphics card, the rows it fills up in a texture of shapes, is in neither sum. A renderer's ledger is charged for it, and no file is refused for it.
 
 **The glTF extensions there are**, and no others:
 

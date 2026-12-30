@@ -139,14 +139,12 @@ export interface Drawn extends Picture {
 export interface Inspected extends Glb {
   drawn: number;
   vertices: number;
-  /** What its geometry takes as its home counts it (`ModelFacts.geometry_bytes`). */
+  /** What is held of its geometry, as its home counts it (`ModelFacts.geometry_bytes`): what it is held to. */
   geometry_bytes: number;
-  /** What a screen puts on its graphics card of that geometry: what the ledger is charged. */
+  /** What this screen's graphics card is given of that, with the rows it fills up: what the ledger is charged. */
   upload_bytes: number;
-  /** What its pictures take, each once, as its home counts them (`Asset.texture_bytes`). */
+  /** What its pictures take, as often as each is put there, as its home counts them (`Asset.texture_bytes`): what it is held to, and what the ledger is charged. */
   texture_bytes: number;
-  /** What they take as often as each is put there: what the ledger is charged. */
-  texture_upload_bytes: number;
   max_texture_edge: number;
   /** The corners of all that is drawn before anything moves, in micrometres. */
   low: Vector;
@@ -716,43 +714,48 @@ export function picture(bytes: Uint8Array, budget: PreflightBudget, block: Block
   return { media, bytes, width, height, shrink, charge };
 }
 
-/** What of a shape a screen draws by, what one point of either takes as a home counts it, and what it takes on a graphics card: a texel of four numbers. */
+/** What of a shape a screen draws by, and what one point of either takes there: a texel of four numbers. */
 const OF_SHAPES = ["POSITION", "NORMAL"] as const;
-const SHAPE_BYTES = 12;
 const TEXEL_BYTES = 16;
 
 /** What the shapes a primitive morphs to are laid out by on a screen: what they look along where one says that, and where they go where one says either, for a graphics card draws no shape without places. */
 export const laidBy = (targets: NonNullable<GltfPrimitive["targets"]>) => OF_SHAPES.filter((name) => targets.some((target) => target[name] !== undefined || (name === "POSITION" && target.NORMAL !== undefined)));
 
+/** What the triangles of a strip or a fan take once they are written out: three places each, in numbers as wide as its points need. */
+function writtenBytes(glb: Glb, primitive: GltfPrimitive): number {
+  if (primitive.mode !== 5 && primitive.mode !== 6) return 0;
+  const points = count(list(glb.json.accessors)[primitive.attributes.POSITION as number]?.count ?? 0);
+  return times(trianglesOf(glb, primitive), 3, points > 65_535 ? 4 : 2);
+}
+
 /**
- * What the geometry of a file takes in memory, counted as its home counts
- * it (`ModelFacts.geometry_bytes`).
+ * What a desk holds of the geometry of a file, counted as its home counts it
+ * (`ModelFacts.geometry_bytes`), and what every screen holds the file to.
+ * `uploadBytes` is never more, but for the rows a graphics card fills up.
  *
  * Each accessor counts once, `count` times the size of its element, however
- * many parts of the file name it and whether or not one does: a screen holds
- * it once. What only shapes name does not count by itself. The shapes a
- * primitive morphs to are laid out for that primitive alone, whichever
- * share an accessor, so they count for each primitive: as many times 12
- * bytes as it has points and shapes, for where they go as soon as one of its
- * shapes says that, and as much again for what they look along.
+ * many parts of the file name it and whether or not one does. What only
+ * shapes name does not count by itself: the shapes a primitive morphs to are
+ * laid out for it alone, whichever share an accessor, a texel for each point
+ * in each. The order a strip or a fan is written out to counts beside the one
+ * its file has.
  */
 export function geometryBytes(glb: Glb): number {
   const { json } = glb;
   const accessors = list(json.accessors);
   const [ofShapes, ofOthers] = [new Set<number>(), new Set<number>()];
   const adds = (among: Set<number>, index: unknown) => void (typeof index === "number" && Number.isSafeInteger(index) && index >= 0 && index < accessors.length && among.add(index));
-  const shapes: number[] = [];
+  const made: number[] = [];
   for (const primitive of list(json.meshes).flatMap((mesh) => list(mesh.primitives))) {
     for (const index of [...Object.values(primitive.attributes), primitive.indices]) adds(ofOthers, index);
     const targets = list(primitive.targets);
     for (const target of targets) for (const name of OF_SHAPES) adds(ofShapes, target[name]);
-    const moved = OF_SHAPES.filter((name) => targets.some((target) => target[name] !== undefined)).length;
-    shapes.push(times(moved, SHAPE_BYTES, targets.length, count(accessors[primitive.attributes.POSITION as number]?.count ?? 0)));
+    made.push(times(laidBy(targets).length, TEXEL_BYTES, targets.length, count(accessors[primitive.attributes.POSITION as number]?.count ?? 0)), writtenBytes(glb, primitive));
   }
   for (const skin of list(json.skins)) adds(ofOthers, skin.inverseBindMatrices);
   for (const sampler of list(json.animations).flatMap((animation) => list(animation.samplers))) for (const index of [sampler.input, sampler.output]) adds(ofOthers, index);
   const once = [...accessors.keys()].filter((index) => !ofShapes.has(index) || ofOthers.has(index));
-  return plus(...once.map((index) => memory(glb, index)), ...shapes);
+  return plus(...once.map((index) => memory(glb, index)), ...made);
 }
 
 /**
@@ -764,10 +767,9 @@ export function geometryBytes(glb: Glb): number {
  * its normals alone. Those go there as one texture, a layer for each shape
  * and a texel for each place or direction in it: a layer that is longer than
  * `edge`, the longest edge of a texture there, is as many rows of that
- * length as it takes, the last filled up. A home counts neither what a strip
- * is written out to nor such places, counts a shape by its numbers alone,
- * and does not leave out what nothing is drawn by, so this is another figure
- * than `geometryBytes`, and the one a ledger is charged.
+ * length as it takes, the last filled up. No home knows that edge, and a home
+ * counts what nothing is drawn by, so this is another figure than
+ * `geometryBytes`: a ledger is charged it, and no file is refused for it.
  */
 export function uploadBytes(glb: Glb, edge: number): number {
   const accessors = list(glb.json.accessors);
@@ -777,7 +779,7 @@ export function uploadBytes(glb: Glb, edge: number): number {
     for (const [name, index] of Object.entries(primitive.attributes)) if (own(ATTRIBUTES, name) !== undefined) buffers.add(index);
     const points = count(accessors[primitive.attributes.POSITION as number]?.count ?? 0);
     const mode = primitive.mode ?? 4;
-    if (mode === 5 || mode === 6) made.push(times(trianglesOf(glb, primitive), 3, points > 65_535 ? 4 : 2));
+    if (mode === 5 || mode === 6) made.push(writtenBytes(glb, primitive));
     else if (primitive.indices !== undefined) buffers.add(primitive.indices);
     const targets = list(primitive.targets);
     const texels = times(laidBy(targets).length, points);
@@ -987,7 +989,7 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
       const kind = dots === 0 && lines === 0 ? "triangles" : triangles === 0 && lines === 0 ? "points" : triangles === 0 && dots === 0 ? "line indices" : undefined;
       unfit(drawLimit(budget.asset_drawn, "model", kind));
     }
-    if (Math.max(geometry_bytes, upload_bytes) > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
+    if (geometry_bytes > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
 
     // Only after the memory check are the lists read. Each index list's maximum is shared by every primitive that uses it.
     const positions = new Set(primitives.map((primitive) => primitive.attributes.POSITION));
@@ -1019,10 +1021,9 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
       const basis = perhaps(texture.extensions?.KHR_texture_basisu)?.source as number | undefined;
       if (basis !== undefined && pictures[basis]?.media !== "ktx2") unfit("One of its textures says that a picture is KTX2, which it is not.");
     }
-    const texture_bytes = plus(...pictures.map(({ charge }) => charge));
-    const texture_upload_bytes = plus(...pictures.map(({ charge, uploads }) => times(charge, uploads)));
-    if (texture_upload_bytes > budget.asset_texture_bytes) unfit("Its pictures take more memory than this screen gives one model.");
+    const texture_bytes = plus(...pictures.map(({ charge, uploads }) => times(charge, uploads)));
+    if (texture_bytes > budget.asset_texture_bytes) unfit("Its pictures take more memory than this screen gives one model.");
     const max_texture_edge = Math.max(0, ...pictures.map(({ width, height }) => Math.max(width, height)));
-    return { ...glb, drawn, vertices, geometry_bytes, upload_bytes, texture_bytes, texture_upload_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
+    return { ...glb, drawn, vertices, geometry_bytes, upload_bytes, texture_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
   });
 }

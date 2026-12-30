@@ -46,13 +46,16 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
     let views = accessor::views(json, beside)?;
     let accessors = accessors(json, &views)?;
     let pictures = pictures(json, &views)?;
-    let texture_bytes = total(pictures.iter().map(|it| it.bytes));
-    TEXTURE_BYTES.holds(texture_bytes)?;
     let textures = textures(json, &pictures)?;
     let materials = counted(json, "materials", MATERIALS)?;
     for material in materials {
         material::check(material, textures)?;
     }
+    let samplers = list(json, "samplers")?;
+    let uploads = material::uploads(materials, textures, samplers, &pictures)?;
+    let each = pictures.iter().zip(uploads);
+    let texture_bytes = total(each.map(|(it, times)| it.bytes.saturating_mul(times)));
+    TEXTURE_BYTES.holds(texture_bytes)?;
     let meshes = meshes(json, &accessors, materials.len())?;
     let geometry_bytes = geometry(json, &accessors, &meshes)?;
     GEOMETRY_BYTES.holds(geometry_bytes)?;
@@ -191,20 +194,21 @@ fn accessors<'a>(json: &Json<'_>, views: &[View<'a>]) -> Read<Vec<Accessor<'a>>>
     Ok(accessors)
 }
 
-/// What of a shape a screen draws by, and what one point of either takes.
+/// What of a shape a screen draws by, and what one point of either takes there:
+/// a texel of four numbers.
 const OF_SHAPES: [&str; 2] = ["POSITION", "NORMAL"];
-const SHAPE_BYTES: u64 = 12;
+const TEXEL_BYTES: u64 = 16;
 
-/// What the geometry of a file takes in memory, as every screen that draws it
-/// is to count it too.
+/// What a desk holds of the geometry of a file, which is what every screen
+/// holds it to as well. No desk that draws the file holds more, but for the
+/// rows of a texture of shapes that its graphics card fills up, which are of
+/// each card and are charged where it is.
 ///
 /// Each accessor counts once, `count` times the size of its element, however
-/// many parts of the file name it and whether or not one does: a screen holds
-/// it once. What only shapes name does not count by itself. A screen lays the
-/// shapes a primitive morphs to out for that primitive alone, whichever share
-/// an accessor, so they count for each primitive: as many times 12 bytes as it
-/// has points and shapes, for where they go as soon as one of its shapes says
-/// that, and as much again for what they look along.
+/// many parts of the file name it and whether or not one does. What only
+/// shapes name does not count by itself: the shapes a primitive morphs to are
+/// laid out for it alone, whichever share an accessor. The order a strip or a
+/// fan is written out to counts beside the one its file has.
 fn geometry(json: &Json<'_>, accessors: &[Accessor<'_>], meshes: &[Mesh<'_, '_>]) -> Read<u64> {
     let mut of_shapes = vec![false; accessors.len()];
     let mut of_others = vec![false; accessors.len()];
@@ -238,9 +242,9 @@ fn geometry(json: &Json<'_>, accessors: &[Accessor<'_>], meshes: &[Mesh<'_, '_>]
     let alone = of_shapes.into_iter().zip(of_others);
     let alone = alone.map(|(shapes, others)| shapes && !others);
     let once = accessors.iter().zip(alone).filter(|(_, alone)| !alone);
-    let shapes = meshes.iter().flat_map(|mesh| &mesh.primitives);
-    let shapes = shapes.map(|it| it.shapes_bytes);
-    Ok(total(once.map(|(it, _)| it.memory()).chain(shapes)))
+    let made = meshes.iter().flat_map(|mesh| &mesh.primitives);
+    let made = made.map(|it| it.made_bytes);
+    Ok(total(once.map(|(it, _)| it.memory()).chain(made)))
 }
 
 /// The pictures of a file, each by its own first bytes. What the file calls
@@ -303,8 +307,9 @@ struct Primitive<'b, 'a> {
     line_indices: u64,
     /// What each shape adds to its points, where it moves them.
     shapes: Vec<Option<&'b Accessor<'a>>>,
-    /// What all of its shapes take on a screen.
-    shapes_bytes: u64,
+    /// What a screen makes for it alone: its shapes, and its triangles where
+    /// it is a strip or a fan.
+    made_bytes: u64,
     /// The four joints that hold each point, and how much each does. A file
     /// may say more sets of four, and a screen draws by the first alone.
     held: Option<(&'b Accessor<'a>, &'b Accessor<'a>)>,
@@ -489,11 +494,21 @@ fn primitive<'b, 'a>(
 
     let targets = objects(said, "targets")?;
     MORPHS.holds(many(targets))?;
-    let moves = OF_SHAPES.map(|name| targets.iter().any(|target| target.get(name).is_some()));
-    let moves = moves.into_iter().filter(|it| *it).map(|_| SHAPE_BYTES);
-    let shapes_bytes = total(moves)
-        .saturating_mul(many(targets))
-        .saturating_mul(points.count as u64);
+    let [goes, turns] =
+        OF_SHAPES.map(|name| targets.iter().any(|target| target.get(name).is_some()));
+    // A card draws no shape without places, and is given zeros for them.
+    let texels = match (goes, turns) {
+        (_, true) => 2,
+        (true, false) => 1,
+        (false, false) => 0,
+    };
+    let shapes_bytes = [texels, TEXEL_BYTES, many(targets), points.count as u64]
+        .into_iter()
+        .fold(1, u64::saturating_mul);
+    // Three places for each triangle, in numbers as wide as its points need.
+    let place_bytes = if points.count > 65_535 { 4 } else { 2 };
+    let written = if matches!(mode, 5 | 6) { triangles } else { 0 };
+    let written_bytes = written.saturating_mul(3).saturating_mul(place_bytes);
     let mut shapes = Vec::with_capacity(targets.len());
     for target in targets {
         for (name, moved) in needed(target.as_object())? {
@@ -511,7 +526,7 @@ fn primitive<'b, 'a>(
         points_drawn: if mode == 0 { drawn } else { 0 },
         line_indices: if (1..=3).contains(&mode) { drawn } else { 0 },
         shapes,
-        shapes_bytes,
+        made_bytes: total([shapes_bytes, written_bytes]),
         held,
         last_joint,
     })

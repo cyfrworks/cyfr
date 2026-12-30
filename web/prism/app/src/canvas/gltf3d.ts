@@ -123,7 +123,7 @@ export interface Model {
   instance(): Instance;
   /** Pictures that are not drawn on this screen, and why. */
   missing: string[];
-  /** What its pictures take there: of those that could be read, what its file's header says (`Inspected.texture_upload_bytes`). */
+  /** What its pictures take there: of those that could be read, what its file's header says (`Inspected.texture_bytes`). */
   texture_bytes: number;
   dispose(): void;
 }

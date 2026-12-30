@@ -77,11 +77,11 @@ test("a file's picture is charged once for each texture the graphics card makes 
     ["one that nothing lights", { textures: two, samplers: [{ minFilter: 9729 }, {}] }, [{ ...colour(0), emissiveTexture: { index: 1 }, extensions: { KHR_materials_unlit: {} } }], 1],
   ] as [string, object, object[], number][]) {
     const { file, model } = await made(square([image], more, materials));
-    assert.deepEqual([file.pictures[0]?.uploads, held(textures(model)), file.texture_bytes, file.texture_upload_bytes, model.texture_bytes], [times, times, once, once * times, once * times], what);
+    assert.deepEqual([file.pictures[0]?.uploads, held(textures(model)), file.texture_bytes, model.texture_bytes], [times, times, once * times, once * times], what);
   }
   // One that nothing is drawn with is held, and charged, once.
   const { file } = await made(square([image], { textures: [{ source: 0 }] }, [{}]));
-  assert.deepEqual([file.pictures[0]?.uploads, file.texture_upload_bytes], [1, once]);
+  assert.deepEqual([file.pictures[0]?.uploads, file.texture_bytes], [1, once]);
 });
 
 test("a texture laid by a set of places that is not drawn by is left out, said to be, and charged as one that nothing is drawn with", async () => {

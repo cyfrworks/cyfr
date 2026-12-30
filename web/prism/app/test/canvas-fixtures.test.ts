@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { Mesh, RGBAFormat, Texture } from "three";
 
 import { checked } from "../src/canvas/checked.ts";
-import { type Inspected, inspectGlb, picture } from "../src/canvas/glb.ts";
+import { type Inspected, inspectGlb, picture, uploadBytes } from "../src/canvas/glb.ts";
 import { type Decode, buildModel } from "../src/canvas/gltf3d.ts";
 import { DESK, preflightAsset } from "../src/canvas/preflight.ts";
 import type { Asset, ModelFacts, Part } from "../src/canvas/types.ts";
@@ -114,6 +114,8 @@ for (const { file, asset, refused, parts, plays } of files) {
     const named = (read.ok.json.nodes ?? []).flatMap(({ mesh, name }, node_index) => (mesh === undefined ? [] : [{ node_index, ...(told(name) === undefined ? {} : { part_name: name }) }]));
     assert.deepEqual(named, parts);
     assert.deepEqual((read.ok.json.animations ?? []).flatMap(({ name }) => told(name) ?? []), plays);
+    // Of what a graphics card is given of it, only the rows a card fills up by its own longest edge are more than the home counts.
+    assert.ok(uploadBytes(read.ok, Number.MAX_SAFE_INTEGER) <= read.ok.geometry_bytes);
     await draws(read.ok);
   });
 }
