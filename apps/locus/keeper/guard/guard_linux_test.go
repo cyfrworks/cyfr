@@ -681,17 +681,21 @@ func TestAMachinesChangeIsWholeOrTheOldChainsStand(t *testing.T) {
 
 // The resolver a guard asks its routes' names of is Docker's unless
 // CYFR_GUARD_RESOLVER names another, as a person's VM's guard names the
-// host's guard; a value that is not an IPv4 address and port refuses the
-// start before any rule goes in.
+// host's guard; a value that is not an IPv4 address and port, or is another
+// port of a metadata address than a resolver's, refuses the start before any
+// rule goes in.
 func TestTheResolverIsDockersUnlessTheGuardIsGivenAnother(t *testing.T) {
-	for _, c := range []struct{ value, want string }{{"", islandResolver}, {"169.254.0.53:53", "169.254.0.53:53"}} {
-		if got, ok := resolverOf(c.value); !ok || got != c.want {
-			t.Errorf("%q: the routes' names are asked of %q (%t), want %s", c.value, got, ok, c.want)
+	for _, c := range []struct{ value, want string }{{"", islandResolver}, {"169.254.0.53:53", "169.254.0.53:53"},
+		{azureResolver, azureResolver}, {"192.168.1.1:5353", "192.168.1.1:5353"}} {
+		if got, err := resolverOf(c.value); err != nil || got != c.want {
+			t.Errorf("%q: the routes' names are asked of %q (%v), want %s", c.value, got, err, c.want)
 		}
 	}
 	standInTools(t)
-	for _, bad := range []string{"169.254.0.53", "[fd00::53]:53", "169.254.0.53:0", "resolver:53", "169.254.000.53:53"} {
-		if _, ok := resolverOf(bad); ok {
+	form, port := "not <IPv4 address>:<port>", "a metadata address, where only port 53 is a resolver"
+	for bad, why := range map[string]string{"169.254.0.53": form, "[fd00::53]:53": form, "169.254.0.53:0": form, "resolver:53": form,
+		"169.254.000.53:53": form, "168.63.129.16:80": port, "168.63.129.16:32526": port, "169.254.169.254:80": port} {
+		if _, err := resolverOf(bad); err == nil {
 			t.Errorf("%q was taken as a resolver", bad)
 		}
 		p := aPlace(t, "1")
@@ -706,7 +710,7 @@ func TestTheResolverIsDockersUnlessTheGuardIsGivenAnother(t *testing.T) {
 		if listener, _, code := g.start(); listener != nil || code != ExitConfig {
 			t.Errorf("%q: the guard started (%d)\n%s", bad, code, out)
 		}
-		if !strings.Contains(out.String(), "refusing to start: CYFR_GUARD_RESOLVER is '"+bad+"'") || strings.Contains(out.String(), "routes take") {
+		if !strings.Contains(out.String(), "refusing to start: CYFR_GUARD_RESOLVER is '"+bad+"', "+why+":") || strings.Contains(out.String(), "routes take") {
 			t.Errorf("%q: the refusal is not named before any rule:\n%s", bad, out)
 		}
 	}
