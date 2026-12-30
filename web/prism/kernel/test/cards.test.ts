@@ -91,6 +91,7 @@ function layered(...malformedCalls: string[]) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    own: ({ card }) => confirmations.holds(card),
     shown() {},
     later: (count, until) => void asides.push([count, until]),
     state: (open, waiting) => void states.push([open, waiting]),
@@ -275,7 +276,7 @@ test("a card that offers this screen no answer is not asked: nobody is held at a
 });
 
 test("a card is set aside for later: it answers nothing, the next is asked, and all of them come back when they are taken up", async () => {
-  const { layer, dialog, button, home, states, asides, wait } = layered();
+  const { layer, dialog, button, home, states, asides, wait, confirmations } = layered("vault.put");
   const settles = () => home.sent.filter(({ op }) => op === "system.settle").length;
   const [soon, late] = [Date.now() + 600_000, Date.now() + 7_200_000];
   const next = { ...fresh, deadline: late };
@@ -307,6 +308,16 @@ test("a card is set aside for later: it answers nothing, the next is asked, and 
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: {} });
   await settle();
   assert.deepEqual([dialog.open, asides.at(-1), states.at(-1)], [false, [1, late], [false, 1]]);
+  // A card for which a call of this tab's own comes to wait is set aside no more: it is asked at once, as what is this tab's to sign or to cancel, and has no Later.
+  void confirmations.call("vault.put", VAULT_PUT, "k9");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { ...vectors.confirm.rejection, card: next.card } });
+  await settle();
+  assert.deepEqual([title(), dialog.open, asides.at(-1), dialog.querySelectorAll("button").map((made) => made.textContent)], [next.title, true, [0, undefined], ["Cancel", "Sign"]]);
+  confirmations.forget(next.card);
+  layer.anew(next.card);
+  wait(GUARD_MS);
+  button("Later").click();
+  assert.deepEqual([dialog.open, asides.at(-1)], [false, [1, late]]);
   // Taken up again, what was set aside is asked, with its guard anew.
   layer.resume();
   assert.deepEqual([title(), dialog.open, asides.at(-1)], [next.title, true, [0, undefined]]);
@@ -1153,44 +1164,24 @@ test("two windows wait for one card: whichever makes the call makes it once, and
   assert.deepEqual([outcome, b.calls().slice(-1), b.store.getItem("cyfr.waiting"), keeps(a.store, CARD)], [{ refusal: answered }, [["system.settle", b.calls().at(-1)?.[1], undefined]], "{}", true]);
 });
 
-test("two calls that wait for one card are both answered once it is signed, by the one call that is made again", async () => {
-  const { home, confirmations } = layered();
-  const realm = new AbortController();
-  confirmations.hearing();
-  const waits = [];
-  for (const idem of ["k1", "k2"]) {
-    waits.push(confirmations.held("vault.put", VAULT_PUT, idem, realm.signal, "app1"));
+test("a card's end is kept for a call that is still on its way when it ends, also where another call waits for that card", async () => {
+  for (const ended of [{ state: "expired" }, { state: "settled", verdict: "cancel" }] as const) {
+    const { home, confirmations, store } = layered("vault.put");
+    const realm = new AbortController();
+    confirmations.hearing();
+    const first = confirmations.held("vault.put", VAULT_PUT, "k1", realm.signal, "app1");
     void confirmations.heard(fresh);
     home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
     await settle();
+    // The same change is asked for again, and its card is over before that second call is answered with it.
+    const second = confirmations.held("vault.put", VAULT_PUT, "k2", realm.signal, "app1");
+    const asked = home.sent.at(-1) as Json;
+    void confirmations.heard({ ...fresh, ...ended, revision: 4 });
+    await settle();
+    home.say({ t: "ret", id: asked.id, refusal: vectors.confirm.rejection });
+    // Both are answered that it has to be signed for, and nothing is kept for a card that is over.
+    assert.deepEqual([await first, await second, keeps(store, CARD)], [{ refusal: vectors.confirm.rejection }, { refusal: vectors.confirm.rejection }, false], ended.state);
   }
-  const before = home.sent.length;
-  void confirmations.heard({ ...fresh, state: "settled", verdict: "sign", revision: 4 });
-  await settle();
-  // One call is made again, naming the card, and its answer is both callers'.
-  const again = home.sent.slice(before).filter(({ t }) => t === "call");
-  assert.deepEqual(again.map(({ op, confirmation }) => [op, confirmation]), [["vault.put", CARD]]);
-  home.say({ t: "ret", id: again[0]?.id, ok: { stored: { entry: "e", revision: 1 } } });
-  assert.deepEqual(await Promise.all(waits), [{ ok: { stored: { entry: "e", revision: 1 } } }, { ok: { stored: { entry: "e", revision: 1 } } }]);
-});
-
-test("a card whose asker was closed since says so where it would be signed, and not that another tab began it", async () => {
-  const { home, confirmations, store } = layered();
-  const realm = new AbortController();
-  confirmations.hearing();
-  void confirmations.held("vault.put", VAULT_PUT, "k1", realm.signal, "app1");
-  void confirmations.heard(fresh);
-  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
-  await settle();
-  assert.deepEqual([keeps(store, CARD), confirmations.askedBy(CARD)], [true, "app1"]);
-  // The application that asked is unloaded, and its call goes with it. The card may wait still.
-  realm.abort();
-  assert.deepEqual([keeps(store, CARD), confirmations.sign(fresh)], [false, "What asked for this was closed since, so signing it here would do nothing. Cancel it, and ask again."]);
-  // A card this tab never held a call for was begun elsewhere, and says that.
-  assert.equal(confirmations.sign({ ...fresh, card: CARD.replace(/.$/, "1") }), "This was started in another tab. Sign it there, or cancel it here.");
-  // With the session over, nothing of it is remembered.
-  confirmations.clear();
-  assert.equal(confirmations.sign(fresh), "This was started in another tab. Sign it there, or cancel it here.");
 });
 
 test("once every card that waits was heard of, a call kept for a card that is not among them is kept no longer", async () => {

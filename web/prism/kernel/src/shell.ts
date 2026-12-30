@@ -234,6 +234,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    own: ({ card }) => confirmations.holds(card),
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
       // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
@@ -443,8 +444,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       unload("epoch_over");
     }
     hand();
-    // Another build of the application takes this one's place only once no card waits that this one asked for and this tab is to sign, set aside or not: its call would go with it, and the card could be signed no more.
-    if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open || layer.some(({ card }) => shown !== undefined && confirmations.askedBy(card) === shown.hash)) return;
+    if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
@@ -538,6 +538,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   // What waited for a form to close is loaded once it has.
   forms.dialog.addEventListener("close", load);
+  // A card closes after the application was told how the cards stand: what waits to be handed over is, once the last of the kernel's dialogs is closed, whichever it was.
+  layer.dialog.addEventListener("close", () => hand());
   for (const dialog of [layer.dialog, forms.dialog]) {
     dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
     // What had the focus in a dialog is kept while the dialog is open, and no longer.
