@@ -1749,6 +1749,13 @@ impl<O: Operation> Admitted<O> {
         }
     }
 
+    /// The transaction it is in is kept, and what it was asked for is refused.
+    pub(crate) fn is_refused(&self, why: &Refusal) {
+        if let Some(taking) = &self.admission.basis.taking {
+            taking.is_refused(why);
+        }
+    }
+
     /// Who to write down as having acted.
     pub fn actor(&self) -> Actor {
         self.admission.actor

@@ -1631,3 +1631,22 @@ async fn what_a_program_may_be_shown_tells_a_renewed_account_from_another_one() 
     }
     assert_eq!(mailer.written().await, []);
 }
+
+/// A signature that nobody used is over with the thing it was for, and ends
+/// once, however often that is removed.
+#[tokio::test]
+async fn a_signature_that_was_not_used_ends_once() {
+    let two = Two::new().await;
+    let gate = two.home.sanctum.gate();
+    let card = asked(done::<Connect>(gate, &two.bob, raw(connects(&docs()))).await);
+    answer(two.home.signs(&two.bob, &bob(), card).await);
+    let stands = async || testing::card_stands(&two.home.sanctum, card).await;
+    assert_eq!(stands().await, ("settled", 1));
+    for _ in 0..2 {
+        let removed = two.within(two.him(), |tx, cards, me| {
+            cards.removed(tx, me, Defined::ToolServer("docs"), "docs")
+        });
+        assert_eq!(removed.await, Ok(()));
+        assert_eq!(stands().await, ("settled", 2));
+    }
+}

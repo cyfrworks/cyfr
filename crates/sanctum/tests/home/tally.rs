@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use prima::Reason;
 use prima::confirm::Reference;
+use prima::op::{CallerClass, Effect, Reduces, TurnApproval};
 use prima::task::Exit;
+use sanctum::asking::Leave;
 use sanctum::ops::{
     AthanorErase, ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers,
     PairingHandlers, PairingSettle, SystemCard,
@@ -876,6 +878,109 @@ async fn a_removal_whose_caller_goes_while_it_waits_is_said_once() {
     assert_eq!(said(&rest), [call]);
     assert!(!rest[0].ended);
     assert_eq!(rest[0].came_to, None);
+}
+
+/// An answer that comes too late takes the card away and is refused. That is
+/// written with it, and nobody reads that it was done, though its caller has
+/// gone.
+#[tokio::test]
+async fn an_answer_that_comes_too_late_is_written_down_as_refused() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let put = a_key("OpenAI", "api_key", KEY, 1);
+    let card = asked(home.put(&me, raw(put)).await);
+    let before = home.last().await;
+    let (release, busy) = home.has_the_writer().await;
+    let args = json!({ "card": card, "revision": 0, "verdict": "cancel" });
+    let mut call = Box::pin(home.settle(&me, raw(args)));
+    let comes_to_wait = async {
+        while home.waits_in("control") == 0 {
+            assert!(ready(call.as_mut()).is_none());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let waits = tokio::time::timeout(Duration::from_secs(60), comes_to_wait);
+    waits.await.expect("it comes to wait");
+    home.clock.advance_ms(60 * 60 * 1_000);
+    drop(call);
+    release.send(()).unwrap();
+    busy.await.unwrap();
+    let store = home.sanctum.store();
+    let after = store.write(Lane::Audit, |_| Ok::<_, Refusal>(()));
+    after.await.unwrap();
+    assert_eq!(
+        testing::card_stands(&home.sanctum, card).await,
+        ("expired", 1)
+    );
+    let written = home.since(before).await;
+    let refused = ("system.settle", true, Some(Class::Conflict), 0);
+    assert_eq!(said(&written), [refused]);
+    assert!(written[0].ended);
+    assert_eq!(written[0].came_to, None);
+}
+
+/// Something a turn takes away once its person let it.
+pub(super) struct Forget;
+
+impl Operation for Forget {
+    const NAME: OpName = OpName::declared("test.forget");
+    const DECL: &'static OpDecl = &{
+        let planes = &[Plane::External, Plane::Turn];
+        let mut decl = declared(Self::NAME, Effect::Write, planes, None);
+        decl.caller = CallerClass::Person;
+        decl.turn_approval = Some(TurnApproval::Scoped);
+        decl.reduces_authority = Reduces::Yes;
+        decl
+    };
+    const IF_CHANGED: Option<CameTo> = Some(CameTo::Done);
+    type Args = ProbeArgs;
+    type Answer = ();
+
+    fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
+        None
+    }
+}
+
+/// What a call asked in a transaction that came to nothing was asked of nobody:
+/// what it did after that is what it came to.
+#[tokio::test]
+async fn an_ask_that_was_not_kept_is_not_what_a_call_came_to() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let aqua = home.step_of(person_of(&me), 1);
+    let before = home.last().await;
+    let sanctum = home.sanctum.clone();
+    let (at_work, begun) = tokio::sync::oneshot::channel();
+    let first = move |call: Admitted<Forget>| -> BoxFuture<'static, _> {
+        Box::pin(async move {
+            let call = Arc::new(call);
+            let (cards, asks) = (sanctum.cards(), call.clone());
+            let lost = sanctum.store().write(Lane::Normal, move |tx| {
+                let what = super::approvals::about("r:local.http", "1.0.0");
+                assert!(matches!(cards.turn(tx, &asks, what)?, Leave::Asked(_)));
+                Err::<(), _>(Refusal::from(arca::StoreError::Internal))
+            });
+            assert!(lost.await.is_err());
+            let (vault, takes) = (sanctum.vault(), call.clone());
+            let taken = sanctum.store().write(Lane::Normal, move |tx| {
+                vault.revoke(tx, &takes.enter(tx)?, EntryId::parse(KEY).unwrap())
+            });
+            taken.await?;
+            at_work.send(()).unwrap();
+            // Its caller goes before it is answered.
+            std::future::pending().await
+        })
+    };
+    let gate = home.sanctum.gate();
+    let call = gate.answer::<Forget>(&aqua, raw(json!({})), first, sanctum::unrepeatable);
+    tokio::select! {
+        _ = call => panic!("nobody answers it"),
+        begun = begun => begun.unwrap(),
+    }
+    let written = home.since(before).await;
+    let came_to: Vec<_> = written.iter().map(|it| (&*it.named, it.came_to)).collect();
+    assert_eq!(came_to, [("test.forget", Some(CameTo::Done))]);
 }
 
 /// Whoever is refused and goes while that waits to be written down is counted

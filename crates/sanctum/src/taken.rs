@@ -11,8 +11,7 @@
 //! once for each card. One that finds nothing to take is written down as what
 //! is refused is, once its owner has answered (`tally`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{WallTime, WriteTx};
 use prima::op::CameTo;
@@ -20,7 +19,7 @@ use prima::{AthanorId, Refusal};
 
 use crate::Core;
 use crate::gate::{Footing, Reach, RecordId, STILL_AT_WORK};
-use crate::live::{Holder, holder};
+use crate::live::{Holder, holder, written};
 use crate::rows::DecisionRow;
 use crate::tables::RowsMut;
 use crate::tally::Unsaid;
@@ -28,6 +27,15 @@ use crate::tally::Unsaid;
 /// What the last step of a transaction that takes away is asked for under:
 /// one call enters it, however often.
 const LAST: &str = "sanctum.taken";
+
+/// What one transaction of a call says of that, beside what it takes.
+#[derive(Default)]
+struct Says {
+    /// Whether all it changes is that its person is asked first.
+    asks: bool,
+    /// Why the call is refused, as its decision has it.
+    refusal: Option<String>,
+}
 
 /// An admitted call that only takes away, until something is taken by it.
 /// Whoever answers it has this, and so has each transaction of it that waits.
@@ -42,8 +50,8 @@ pub(crate) struct Taking {
     pub(crate) unsaid: Unsaid,
     /// What it came to as it changes something (`Operation::IF_CHANGED`).
     if_changed: Option<CameTo>,
-    /// Whether all it changes is that its person is asked first.
-    asks: AtomicBool,
+    /// What the transaction that is being made says of it.
+    says: Mutex<Says>,
     /// Its decision, once a transaction that took something has committed.
     written: OnceLock<RecordId>,
 }
@@ -64,35 +72,47 @@ impl Taking {
             footing,
             unsaid,
             if_changed,
-            asks: AtomicBool::new(false),
+            says: Mutex::default(),
             written: OnceLock::new(),
         }
     }
 
+    fn says(&self) -> MutexGuard<'_, Says> {
+        self.says.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Its person is asked first, by the transaction that is being made.
     pub(crate) fn asks(&self) {
-        self.asks.store(true, Ordering::Relaxed);
+        self.says().asks = true;
+    }
+
+    /// It is refused, though the transaction that is being made is kept.
+    pub(crate) fn is_refused(&self, why: &Refusal) {
+        self.says().refusal = written(why);
     }
 
     pub(crate) fn written(&self) -> Option<RecordId> {
         self.written.get().copied()
     }
 
-    /// Its decision as `now` takes something: it has ended well, as far as
-    /// the transaction that says so can know. Whoever makes it again under
-    /// its key is answered from what the rows say then.
+    /// Its decision as `now` takes something: it has ended well, unless the
+    /// transaction that says so says that it was refused. Whoever makes it
+    /// again under its key is answered from what the rows say then.
     fn taken(&self, now: WallTime) -> DecisionRow {
         let read = self.footing.read(self.reach, self.athanor);
-        let read = self.once.then(|| serde_json::to_string(&read).ok());
+        let Says { asks, refusal } = std::mem::take(&mut *self.says());
+        let is_answered = refusal.is_none();
+        let read = (self.once && is_answered).then(|| serde_json::to_string(&read).ok());
         DecisionRow {
             keyed: self.once,
             at: now.0,
             ended_at: Some(now.0),
             read_scopes: read.flatten(),
-            came_to: match self.asks.load(Ordering::Relaxed) {
+            came_to: match asks {
                 true => Some(CameTo::Asked),
-                false => self.if_changed,
+                false => self.if_changed.filter(|_| is_answered),
             },
+            refusal,
             ..self.row.clone()
         }
     }
@@ -121,8 +141,8 @@ pub(crate) fn enters(
             Holder::By(_) => return Err(STILL_AT_WORK),
         }
     }
-    let cap = core.cap.clone();
-    tx.before_commit(LAST, move |tx| {
+    let (cap, its) = (core.cap.clone(), taking.clone());
+    let is_first = tx.before_commit(LAST, move |tx| {
         if !tx.has_changed() {
             return Ok(());
         }
@@ -143,5 +163,9 @@ pub(crate) fn enters(
         });
         Ok(())
     });
+    // What another transaction said of it, which was not kept, is not so.
+    if let Some(taking) = its.filter(|_| is_first) {
+        *taking.says() = Says::default();
+    }
     Ok(())
 }

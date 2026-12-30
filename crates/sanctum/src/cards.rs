@@ -990,7 +990,11 @@ impl Cards {
         };
         let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
-            deck::settle(&core, tx, call.admission(), &settlement)
+            let settled = deck::settle(&core, tx, call.admission(), &settlement)?;
+            if let Err(why) = &settled {
+                call.is_refused(why);
+            }
+            Ok::<_, Refusal>(settled)
         });
         Ok(SystemSettleAnswer::Settled {
             card,

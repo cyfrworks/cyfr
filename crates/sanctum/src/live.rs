@@ -338,7 +338,7 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
     })
 }
 
-fn written(why: &Refusal) -> Option<String> {
+pub(crate) fn written(why: &Refusal) -> Option<String> {
     serde_json::to_string(why).ok()
 }
 

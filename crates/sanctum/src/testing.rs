@@ -98,7 +98,9 @@ pub use cards::{
     enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames,
     renews, revokes, stood,
 };
-pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
+pub use conformance::{
+    CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
+};
 pub use devices::{connected, has_device};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};

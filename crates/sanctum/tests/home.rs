@@ -455,7 +455,8 @@ fn home_of_parts(
             .with::<standings::Administer>()
             .with::<grants_of::Connect>()
             .with::<grants_of::Add>()
-            .with::<grants_of::Issue>(),
+            .with::<grants_of::Issue>()
+            .with::<tally::Forget>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         // What the teller is asked of is what the home's own rows keep.
