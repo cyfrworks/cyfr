@@ -84,7 +84,7 @@ func buildsServiceOn(t *testing.T, ck *clientKeeper, wrap func(http.Handler) htt
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", stubs+":"+os.Getenv("PATH"))
+	t.Setenv("PATH", stubs)
 	key := aHomesRole(t, ck, locusroles.Builds.Name)
 	k := &recordingKeeper{Keeper: builds.Keepers(ck.client)}
 	svc := builds.NewService(builds.ServiceOptions{

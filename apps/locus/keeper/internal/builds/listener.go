@@ -229,8 +229,8 @@ func writeBound(deadline time.Time, terminal bool) time.Time {
 	return deadline.Add(terminalBound)
 }
 
-// health serves a health request, answered without a key: each
-// toolchain, its probe under the request's context.
+// health serves a health request without a key, reporting the toolchains
+// found at service startup.
 func (h handler) health(w http.ResponseWriter, r *http.Request) {
 	const op = "a health request"
 	body, _, ok := h.read(r.Context(), w, r, op, "", maxHealthBytes)
@@ -241,7 +241,7 @@ func (h handler) health(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, op, rerr.Refusal())
 		return
 	}
-	l, rerr := builderprotocol.EncodeHealth(Toolchains(r.Context()))
+	l, rerr := builderprotocol.EncodeHealth(h.s.toolchains)
 	if rerr != nil {
 		h.s.o.Log.Error("the health line is not one the wire carries: %s", rerr.Kind)
 		h.refuse(w, op, builderprotocol.Unavailable("the builder's toolchains could not be told"))

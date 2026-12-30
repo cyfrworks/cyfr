@@ -59,9 +59,8 @@ func TestAProbeThatOutlivesTheDeadlineIsEndedAndAnsweredAsTheDeadline(t *testing
 	}
 }
 
-// A probe whose client leaves is ended, and Prepare answers the cancel,
-// which its owner answers no one with; a health answer's probe under an
-// ended context reports its toolchain not available.
+// A build's probe whose client leaves is ended, and Prepare answers the
+// cancel, which its owner answers no one with.
 func TestAProbeWhoseClientLeavesIsEndedAndAnsweredAsTheCancel(t *testing.T) {
 	stubs(t, "exec /bin/sleep 30\n", "cargo", "rustc")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -70,9 +69,6 @@ func TestAProbeWhoseClientLeavesIsEndedAndAnsweredAsTheCancel(t *testing.T) {
 	_, err := Prepare(ctx, request("rust", "reagent", false, "src/lib.rs", "x"), Options{})
 	if took := time.Since(start); !errors.Is(err, context.Canceled) || took > 5*time.Second {
 		t.Fatalf("Prepare answered %v after %v", err, took)
-	}
-	if Toolchains(ctx)["rust"].Available {
-		t.Error("a probe under an ended context reported rust available")
 	}
 }
 
@@ -194,7 +190,7 @@ func TestJavaScriptNeedsNodeAndNpmAndOtherLanguagesHaveNone(t *testing.T) {
 // its command and description, and the health line takes them.
 func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	stubs(t, "exit 0\n", "node", "npm")
-	got := Toolchains(context.Background())
+	got := probeToolchains()
 	if !slices.Equal(slices.Sorted(maps.Keys(got)), []string{"javascript", "rust"}) {
 		t.Fatalf("languages %v", slices.Sorted(maps.Keys(got)))
 	}
@@ -207,6 +203,18 @@ func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	}
 	if _, err := builderprotocol.EncodeHealth(got); err != nil {
 		t.Fatalf("the health line refuses them: %s", err.Sentence())
+	}
+}
+
+func TestStartupProbeTimeoutLeavesJavaScriptAvailable(t *testing.T) {
+	stubs(t, "exec /bin/sleep 30\n", "rustc", "cargo", "node", "npm")
+	start := time.Now()
+	got := probeToolchains()
+	if took := time.Since(start); took > startupProbeTimeout+probePipeWait+2*time.Second {
+		t.Fatalf("the startup probe took %v", took)
+	}
+	if got["rust"].Available || !got["javascript"].Available {
+		t.Fatalf("%+v, want Rust unavailable and JavaScript available", got)
 	}
 }
 

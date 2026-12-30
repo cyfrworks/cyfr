@@ -120,10 +120,14 @@ func composerAvailable() bool {
 	return err == nil
 }
 
-// Toolchains is what each toolchain of the wire's languages reports on a
-// health answer, its probe run under ctx, the health request's: a probe ctx
-// ended reports its toolchain not available, to a client that is gone.
-func Toolchains(ctx context.Context) map[string]builderprotocol.Toolchain {
+// startupProbeTimeout bounds the startup probe before the wait for its pipes.
+const startupProbeTimeout = 5 * time.Second
+
+// probeToolchains reads the image's toolchains at startup. A Rust probe that
+// reaches its deadline reports Rust as unavailable.
+func probeToolchains() map[string]builderprotocol.Toolchain {
+	ctx, cancel := context.WithTimeout(context.Background(), startupProbeTimeout)
+	defer cancel()
 	rust, _ := available(ctx, "rust")
 	javascript, _ := available(ctx, "javascript")
 	return map[string]builderprotocol.Toolchain{
