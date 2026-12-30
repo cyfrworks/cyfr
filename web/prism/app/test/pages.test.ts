@@ -176,13 +176,13 @@ test("a credential is shown by its name and where it goes; a new one is the kern
 });
 
 test("what a credential holds is replaced in the kernel's form, and code is kept from it on the page", async () => {
-  const listed = { entry: "ent_1", name: " OpenAI ", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: true, revision: 1, state: "live" };
-  const account = { ...listed, entry: "ent_2", name: "Mail", kind: "oauth", disclosable: false };
-  const ended = { ...listed, entry: "ent_3", name: "Old", state: "revoked" };
+  const listed = { entry: fixtureId("ent", 1), name: " OpenAI ", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: true, revision: 1, state: "live" };
+  const account = { ...listed, entry: fixtureId("ent", 2), name: "Mail", kind: "oauth", disclosable: false };
+  const ended = { ...listed, entry: fixtureId("ent", 3), name: "Old", state: "revoked" };
   const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] };
   const { ground: on, kernel } = await ground({
-    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...(entry === "ent_1" ? listed : account), destination } } } : { entries: { entries: [listed, account, ended], more: false } }),
-    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...(entry === fixtureId("ent", 1) ? listed : account), destination } } } : { entries: { entries: [listed, account, ended], more: false } }),
+    "vault.update": { updated: { entry: fixtureId("ent", 1), revision: 2 } },
   });
   const made = await shown(settings(on, "credentials"));
   const labels = made.classed("row").map((row) => row.tagged("button").map((button) => button.textContent));
@@ -191,13 +191,13 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
   kernel.comes = { state: "done" };
   for (const label of ["Replace", "Connect again"]) made.button(label).click();
   await settle();
-  assert.deepEqual(kernel.hosted, [["secret_form", "ent_1"], ["secret_form", "ent_2"]]);
+  assert.deepEqual(kernel.hosted, [["secret_form", fixtureId("ent", 1)], ["secret_form", fixtureId("ent", 2)]]);
   assert.ok(kernel.asked("vault.list").length > reads, "what is there is read again");
 
   made.button("Change").click();
   await settle();
   await fill(made, "Change  OpenAI ", { "Code may see it": false });
-  assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", disclosable: false }]);
+  assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), disclosable: false }]);
 });
 
 test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
@@ -220,11 +220,11 @@ test("a credential is used first only where CYFR picks one, and the page promise
 });
 
 test("a credential that is only renamed is asked for nothing else, whatever its paths hold, and one path is taken away by itself", async () => {
-  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["a.example"], default: false, disclosable: false, revision: 1, state: "live" };
+  const listed = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["a.example"], default: false, disclosable: false, revision: 1, state: "live" };
   const destination = { hosts: ["a.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/a", "/a,", "/v1,b"] };
   const { ground: on, kernel } = await ground({
     "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
-    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
+    "vault.update": { updated: { entry: fixtureId("ent", 1), revision: 2 } },
   });
   const made = await shown(settings(on, "credentials"));
   const changes = async (filled: Record<string, string>) => {
@@ -233,8 +233,8 @@ test("a credential that is only renamed is asked for nothing else, whatever its 
     await fill(made, "Change OpenAI", filled);
     return kernel.asked("vault.update").at(-1);
   };
-  assert.deepEqual(await changes({ Name: "Work" }), { entry: "ent_1", name: "Work" });
-  assert.deepEqual(await changes({ "Paths, of those it may now, one on each line": "/a,\n/v1,b" }), { entry: "ent_1", destination: { ...destination, paths: ["/a,", "/v1,b"] } });
+  assert.deepEqual(await changes({ Name: "Work" }), { entry: fixtureId("ent", 1), name: "Work" });
+  assert.deepEqual(await changes({ "Paths, of those it may now, one on each line": "/a,\n/v1,b" }), { entry: fixtureId("ent", 1), destination: { ...destination, paths: ["/a,", "/v1,b"] } });
 });
 
 test("what waits for a signature says so, and what is refused says why", async () => {

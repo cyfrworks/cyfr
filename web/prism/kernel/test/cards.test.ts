@@ -607,7 +607,7 @@ test("a call that another card is asked for is signed for again in the tab that 
   const [, first] = vectors.calls as [Json, Json, Json];
   const asked = JSON.parse(first.frame);
   for (const isKept of [true, false]) {
-    const { layer, dialog, button, home, store, left, confirmations, wait } = layered();
+    const { layer, dialog, button, home, store, left, confirmations, wait } = layered(asked.op);
     const says = async (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), await settle());
     void confirmations.call(asked.op, asked.args, asked.idem);
     await says({ refusal: vectors.confirm.rejection });
