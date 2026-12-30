@@ -6,11 +6,14 @@
 // sent whole with the revision it was read at.
 
 import { el } from "../dom.ts";
-import type { Kernel } from "../kernel.ts";
 import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/registry.ts";
-import { type Field, type Ground, type Page, empty, part, pill, row } from "../parts.ts";
+import type { Listed } from "../gen/vault.ts";
+import { Choices, type Field, type Ground, type Page, empty, part, pill, row } from "../parts.ts";
+import { fitting, goesTo, hostOf, listed } from "./credentials.ts";
 
-const NONE_NEEDED = "None: what is public needs none";
+const NONE_NEEDED = "What is public needs none.";
+/** How every registry reads its credential in a request (`registry::client::bearer`). */
+const READ_AS = "authorization: Bearer {}";
 const LET_GO = "No registry of its own, and no key";
 
 export function registries(ground: Ground, page: Page): void {
@@ -18,7 +21,7 @@ export function registries(ground: Ground, page: Page): void {
   const loading = el("p", { class: "loading", role: "status" }, "Reading registries…");
   const shown = el("div", { class: "setting-panels" }, loading);
   const read = async () => {
-    const found = await page.does(() => Promise.all([kernel.call("registry.inspect", {}), credentialsOf(kernel)]), "Your registries could not be read.");
+    const found = await page.does(() => Promise.all([kernel.call("registry.inspect", {}), listed(ground)]), "Your registries could not be read.");
     loading.remove();
     if (!found) return;
     const [{ registries: { revision, registries, namespaces, defaults } }, credentials] = found;
@@ -27,12 +30,20 @@ export function registries(ground: Ground, page: Page): void {
     const yours = registries.map(({ address }) => address);
     const own = (change: Partial<RegistrySetArgs>) => ({ seen: revision, registries, namespaces, ...change });
     const uses = (credential: string) => {
-      const name = credentials.get(credential);
+      const name = credentials.find(({ entry, kind, state }) => entry === credential && kind === "registry" && state === "live")?.name;
       return name === undefined ? pill("Its credential can no longer be used", "warn") : pill(`Uses ${name}`);
+    };
+    /** What a registry at `address` takes, of what its person keeps for one: chosen by what it is called and where it goes. */
+    const taken = (name: string, address: () => string, stood?: string): { field: Field; follows(): void } => {
+      const host = () => hostOf(address());
+      const fits = ({ kind, placement, hosts }: Listed) => kind === "registry" && placement === READ_AS && goesTo(hosts, host() ?? "");
+      const choices = new Choices("You keep none that goes there. Add one under Settings, Credentials.");
+      void choices.offer(Promise.resolve(() => (host() === undefined ? fitting(credentials, ({ kind }) => kind === "registry", stood) : fitting(credentials, fits, stood))));
+      return { field: { name, kind: "pick", optional: true, label: "Credential", about: NONE_NEEDED, choices, value: stood ?? "" }, follows: () => choices.anew() };
     };
     const choose = (address: string, credential?: string) => page.form(
       "registry.set",
-      [{ name: "credential", kind: "choice", optional: true, label: "Credential", options: [["", NONE_NEEDED], ...credentials], value: credential ?? "" }],
+      [taken("credential", () => address, credential).field],
       ({ credential }) => own({ registries: registries.map((one) => (one.address === address ? { address, ...(credential ? { credential } : {}) } : one)) }),
       read,
       "Choose its credential",
@@ -53,12 +64,11 @@ export function registries(ground: Ground, page: Page): void {
         placed.length > 0 && page.form("registry.set", [elsewhere(left, address)], ({ to }) => own({ registries: others, namespaces: moved(namespaces, address, to) }), read, "Remove", comesFrom(placed)),
       );
     });
+    let typed = "";
+    const its = taken("entry", () => typed);
     const add = page.form(
       "registry.add",
-      [
-        { name: "address", label: "Address", like: "https://registry.example" },
-        { name: "entry", kind: "choice", optional: true, label: "Credential", options: [["", NONE_NEEDED], ...credentials] },
-      ],
+      [{ name: "address", label: "Address", like: "https://registry.example", typed: (text) => ((typed = text.trim()), its.follows()) }, its.field],
       ({ address, entry }) => ({ address, ...(entry ? { entry } : {}) }),
       read,
     );
@@ -138,16 +148,3 @@ const elsewhere = (left: string[], gone?: string): Field => ({ name: "to", kind:
 /** `all` once what came from `gone` comes from `to`, held to the same key, or is let go of. */
 const moved = (all: Namespace[], gone: string, to?: string): Namespace[] =>
   all.flatMap((of) => (of.registry !== gone ? [of] : to ? [{ ...of, registry: to }] : []));
-
-/** What each credential that a registry takes is called. */
-async function credentialsOf(kernel: Kernel): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
-  for (let after: string | undefined, more = true; more; ) {
-    const answer = await kernel.call("vault.list", after ? { after } : {});
-    if (!("entries" in answer)) break;
-    for (const { entry, name, kind, state } of answer.entries.entries) if (kind === "registry" && state === "live") found.set(entry, name);
-    after = answer.entries.entries.at(-1)?.entry;
-    more = answer.entries.more && after !== undefined;
-  }
-  return found;
-}
