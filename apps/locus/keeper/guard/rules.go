@@ -112,9 +112,10 @@ package guard
 // guard) are held as before (CYFR_GUARD, in OUTPUT): a packet of a tracked
 // connection passes, and a new one is refused the metadata, the control
 // plane and the island's subnets, and every private address but the
-// namespace's loopback and the private hosts. Its resolver alone passes
-// before those refusals: Azure's at port 53 or, in its place, the one that
-// CYFR_GUARD_RESOLVER names, at the port named there. What it sends into a space
+// namespace's loopback and the private hosts. Its resolvers alone pass
+// before those refusals: port 53 of each server that Docker asks from here or,
+// in their place, the one that CYFR_GUARD_RESOLVER names, at the port named
+// there. What it sends into a space
 // is refused, the ICMP that answers a space's refused packet, the reset of a
 // connection its route no longer passes and the answers of its route's
 // listener, both on a connection carrying that route's mark, and a connection
@@ -162,14 +163,31 @@ const (
 	reject6 = "icmp6-adm-prohibited"
 )
 
-// azureResolver is the resolver of an Azure network, on the platform's own
-// address, which is a metadata one. Docker's resolver asks it from this
-// namespace where the operator set it as Docker's own `dns`; one that the
-// host's resolv.conf names it asks from the host's.
-const azureResolver = "168.63.129.16:53"
-
-// resolverPort is the one port of a metadata address that may be a resolver.
+// resolverPort is a DNS server's port, and the one port of a metadata address
+// that may be a resolver.
 const resolverPort = 53
+
+// dockerServers are the DNS servers that Docker's resolver asks from this
+// namespace, as Docker lists them in the resolv.conf it writes for it: those the
+// operator set as Docker's own `dns`, in any of a network's private addresses or,
+// as Azure's is, at a metadata one. A server that the host's own resolv.conf
+// names is asked from the host's namespace, and listed as `host(…)`. An address
+// with a zone is of a link that this namespace does not have.
+func dockerServers(resolvConf string) []netip.AddrPort {
+	var servers []netip.AddrPort
+	for line := range strings.Lines(resolvConf) {
+		listed, is := strings.CutPrefix(strings.TrimSpace(line), "# ExtServers: [")
+		if !is {
+			continue
+		}
+		for _, server := range strings.Fields(strings.TrimSuffix(listed, "]")) {
+			if addr, err := netip.ParseAddr(server); err == nil && addr.Zone() == "" && !addr.IsLoopback() {
+				servers = append(servers, netip.AddrPortFrom(addr.Unmap(), resolverPort))
+			}
+		}
+	}
+	return servers
+}
 
 // rule is one static rule: the family's tool and its arguments.
 type rule struct {
@@ -206,6 +224,9 @@ type island struct {
 	v6Subnets []string
 	// local are the namespace's local IPv4 addresses (localAddresses).
 	local []string
+	// servers are the DNS servers Docker asks from the namespace
+	// (dockerServers).
+	servers []netip.AddrPort
 	// resolver is CYFR_GUARD_RESOLVER's value, "" where it is unset and the
 	// resolver is Docker's on the namespace's loopback.
 	resolver string
@@ -307,18 +328,23 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	v6("-A", chainOwn, "-o", "sp+", "-j", "REJECT", "--reject-with", reject6)
 	v4("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
 	v6("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
-	// The one address and port of what follows that its own processes
-	// reach, the guard asking its routes' names among them: the resolver it
-	// was given, a person's VM's guard's the host's guard on a link-local
-	// address, or else Azure's.
-	resolver := azureResolver
+	// The one port of what follows that its own processes reach, the guard
+	// asking its routes' names among them: of the DNS servers Docker asks from
+	// here, or of the resolver it was given instead, a person's VM's guard's the
+	// host's guard on a link-local address.
+	resolvers := isl.servers
 	if isl.resolver != "" {
-		resolver = isl.resolver
-		log.Info("resolver %s passes this namespace's own processes", resolver)
+		resolvers = []netip.AddrPort{netip.MustParseAddrPort(isl.resolver)}
 	}
-	ap := netip.MustParseAddrPort(resolver)
-	for _, proto := range []string{"udp", "tcp"} {
-		v4("-A", chainOwn, "-d", ap.Addr().String()+"/32", "-p", proto, "--dport", strconv.Itoa(int(ap.Port())), "-j", "ACCEPT")
+	for _, r := range resolvers {
+		log.Info("resolver %s passes this namespace's own processes", r)
+		add, host := v4, r.Addr().String()+"/32"
+		if r.Addr().Is6() {
+			add, host = v6, r.Addr().String()+"/128"
+		}
+		for _, proto := range []string{"udp", "tcp"} {
+			add("-A", chainOwn, "-d", host, "-p", proto, "--dport", strconv.Itoa(int(r.Port())), "-j", "ACCEPT")
+		}
 	}
 	for _, cidr := range metadataV4 {
 		reject(chainOwn, cidr)

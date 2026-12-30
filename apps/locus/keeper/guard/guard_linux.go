@@ -39,13 +39,15 @@ import (
 // compares the chains installed with what the guard recorded, never with a
 // snapshot a later change took.
 type place struct {
-	// dir is the guard's own folder, proc the kernel's /proc.
-	dir  string
-	proc string
+	// dir is the guard's own folder, proc the kernel's /proc and resolv the
+	// resolv.conf Docker wrote.
+	dir    string
+	proc   string
+	resolv string
 }
 
 // at is the guard's place in its container.
-var at = place{dir: "/run/cyfr-guard", proc: "/proc"}
+var at = place{dir: "/run/cyfr-guard", proc: "/proc", resolv: "/etc/resolv.conf"}
 
 func (p place) ready() string              { return filepath.Join(p.dir, "ready") }
 func (p place) lock() string               { return filepath.Join(p.dir, "lock") }
@@ -151,7 +153,8 @@ func readIsland(log *logx.Logger, p place, env func(string) string, resolve func
 		return string(b)
 	}
 	routes := read("net/route")
-	isl := island{controlPlane: env("CYFR_GUARD_CONTROL_PLANE"), resolver: env("CYFR_GUARD_RESOLVER"),
+	resolv, _ := os.ReadFile(p.resolv)
+	isl := island{servers: dockerServers(string(resolv)), controlPlane: env("CYFR_GUARD_CONTROL_PLANE"), resolver: env("CYFR_GUARD_RESOLVER"),
 		routes: v4Routes(routes, false), subnets: v4Routes(routes, true),
 		v6Subnets: v6Subnets(read("net/ipv6_route")), local: localAddresses(read("net/fib_trie"))}
 	// A value the guard refuses is refused before any name is asked.
