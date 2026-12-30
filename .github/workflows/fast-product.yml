@@ -265,7 +265,9 @@ jobs:
     name: Prism
     needs: classify
     if: needs.classify.outputs.run_prism == 'true'
-    runs-on: ubuntu-latest
+    # On arm64, as every job here that no processor matters to: a machine of
+    # that kind is mostly free at once, and one of the others is waited for.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - *checkout
@@ -283,7 +285,7 @@ jobs:
     name: The account pages
     needs: classify
     if: needs.classify.outputs.run_account == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - *checkout
@@ -299,7 +301,7 @@ jobs:
 
   dependency-policy:
     name: Workspace dependency policy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - *checkout
@@ -311,7 +313,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-deny
-          key: ${{ runner.os }}-cargo-deny-0.22.3
+          key: ${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-cargo-deny-0.22.3
 
       - &cargo-deny
         name: Set up cargo-deny
@@ -363,7 +365,7 @@ jobs:
     name: Fast product verdict
     needs: [classify, rules, crates, prism, prism-native, account, dependency-policy]
     if: ${{ always() && !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Check that the selected jobs passed
