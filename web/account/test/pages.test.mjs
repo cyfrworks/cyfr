@@ -2524,13 +2524,9 @@ describe("ways on", () => {
     }
   })
 
-  // The device's own page asks the name and has the button (shell/pages.go,
-  // enroll); a CYFR asks an account's log again at least this often (Freshness).
-  test("the add page ends on what is left to do at the device, by its button's own words, and the devices page says how long a removed key may last", () => {
+  // A CYFR asks an account's log again at least this often (Freshness).
+  test("the devices page says how long a removed key may last", () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8")
-    const added = read("../src/add.html").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1]
-    const [, button] = read("../../../apps/codex/internal/shell/pages.go").match(/action="\/enroll"[^>]*>.*Your @name.*<button>([^<]+)<\/button><\/form>/)
-    assert.ok(added.includes(`On your device, type your @name and press <b>${button}</b>.`), added)
     const bound = read("../../../crates/sanctum/src/people.rs").match(/POLL_MS: RangeInclusive<u64> = [\d_]+\.\.=(\d+) \* 60 \* 1_000;/)[1]
     assert.equal(Number(bound), 5, "the five minutes the devices page names")
     assert.match(read("../src/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)

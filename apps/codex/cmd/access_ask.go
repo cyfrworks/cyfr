@@ -25,7 +25,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/loginpage"
 )
 
 // errWayInterrupted is the question of another way in interrupted, before
@@ -36,10 +36,8 @@ var errWayInterrupted = errors.New("Interrupted; how CYFR is reached was not cha
 // the CYFR in the working directory and runs the command of the one they
 // choose, which shows its change and asks before it makes it. Enter, the
 // first answer, whose words stay is, changes nothing and says stayed, where
-// there is one. This computer's own
-// screen is offered only where a monitor is connected and `cyfr access
-// screen on` would show CYFR on it (screenOffered). pull is whether a
-// change pulls the images it starts that this machine lacks.
+// there is one. pull is whether a change pulls the images it starts that this
+// machine lacks.
 func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool) error {
 	in := bufio.NewReader(askInput)
 	browser := func(kind string, o accessOptions) error {
@@ -73,9 +71,6 @@ func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool
 			}
 			return browser(access.BrowserProxy, accessOptions{domain: domain, proxyHops: "1"})
 		}},
-	}
-	if machine.monitor() && screenOffered() {
-		ways = append(ways, way{"This computer's own screen", func() error { return runScreenOn(ctx, out) }})
 	}
 	fmt.Fprintln(out, "Do you want another way in?")
 	for i, w := range ways {
@@ -282,13 +277,13 @@ func askProxyCheck(ctx context.Context, in *bufio.Reader, out io.Writer, home st
 var proxyClient *http.Client
 
 // proxyFault is what keeps a browser at home, the address the person's
-// proxy serves, from a CYFR: "" when its sign-in page (account.Discover)
+// proxy serves, from a CYFR: "" when its sign-in page (loginpage.Read)
 // and the live connection of its pages both come through, by a certificate
 // with a public log's receipt (publicly). It cannot tell which CYFR answers.
 // No connection to home proves nothing, since a machine may not reach its own
 // domain from inside its network.
 func proxyFault(ctx context.Context, home string) string {
-	if _, err := account.Discover(ctx, proxyClient, home); err != nil {
+	if _, err := loginpage.Read(ctx, proxyClient, home); err != nil {
 		why := err.Error()
 		var request *url.Error
 		if errors.As(err, &request) {

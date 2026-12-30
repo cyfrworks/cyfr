@@ -43,7 +43,7 @@ Exit status 3: the restore is declared and CYFR started, but on this machine onl
 
 	updateLong = `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
 
-THE PROGRAM. The newest release is the newest one published that is not a pre-release and, while none is, the newest pre-release; --version names another. A Homebrew install is updated through brew, the CYFR app by its own installer, and any other cyfr replaces its own file. Each download is verified against the release's signed checksums before anything changes. Where a CYFR is set up here, it is asked first whether it can go on to the release; one that cannot leaves the program as it is too.
+THE PROGRAM. The newest release is the newest one published that is not a pre-release and, while none is, the newest pre-release; --version names another. This cyfr replaces its own file, once the download is verified against the release's signed checksums. Where a CYFR is set up here, it is asked first whether it can go on to the release; one that cannot leaves the program as it is too.
 
 CYFR. A release runs only on a database its own schema built. So cyfr asks the running cyfrd, or the stopped one's image, which schema it has (cyfrd admin schema), and refuses another than the signed manifest names before anything stops. It then shows what changes and asks (--yes does not ask; with no terminal and no --yes it changes nothing). A docker-compose.yml you edited is shown, and the release's takes its place: yours is in the snapshot. While CYFR still runs, it fetches and verifies the release's files, pulls its images by their digests and checks that nobody else holds the database (cyfrd admin roster).
 
@@ -95,18 +95,17 @@ const (
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation of the CYFR app that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
 `
 )
 
-// linkTakers are who is given a new link: the app on the computer CYFR runs
-// on opens it in its folder, by no link.
-const linkTakers = "every installation of the CYFR app that reaches it by its link"
+// linkTakers are who is given a new link.
+const linkTakers = "every installation that reaches it by its link"
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
 // the address on this computer. The key an installation is on the device list
-// by is of the address its link names (shell.Homes.Join), so by a new link it
-// has another, which is on no list yet.
+// by is of the address its link names, so by a new link it has another, which
+// is on no list yet.
 func rotateShown(private string) string {
 	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
 }

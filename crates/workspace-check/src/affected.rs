@@ -142,20 +142,18 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".env.example",
             "docker-compose.yml",
             "scripts/release/scaffold.sh",
-            // The site it writes for a person's own proxy, and its logo.
+            // The site it writes for a person's own proxy.
             "README.md",
-            ".github/logo.png",
             // The document it finds a home's account service in.
             "web/prism/kernel/static/index.html",
         ],
     ),
     // The account pages: their source and its build, the vectors their tests
-    // read, and what they say of a device and of a home.
+    // read, and what they say of a home.
     (
         "account",
         true,
         &[
-            "apps/codex/internal/shell/pages.go",
             "crates/sanctum/src/people.rs",
             "scripts/account.sh",
             "web/account/",
@@ -1200,7 +1198,7 @@ mod tests {
                 "consent hosting runner seed stack",
             ),
             ("README.md", "codex"),
-            (".github/logo.png", "codex tooling"),
+            (".github/logo.png", "tooling"),
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
@@ -1267,10 +1265,6 @@ mod tests {
             ("web/account/src/pages/new.js", "account consent"),
             ("web/account/test/pages.test.mjs", "account consent"),
             ("web/accounts/src/pages/new.js", ""),
-            (
-                "apps/codex/internal/shell/pages.go",
-                "account codex compose link update",
-            ),
             ("web/account/build.mjs", "account consent"),
             ("tests/tailnet-real/run.sh", "stack"),
             ("tests/link-proof/run.sh", "link"),

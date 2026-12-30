@@ -61,7 +61,7 @@ func accessOf(t *testing.T) string {
 // cyfr.example.com, with acmeEmail, by cyfr access: the engine's switch of
 // its stopped stack.
 func initThenPublic(ctx context.Context, acmeEmail string, out io.Writer) error {
-	if err := initProject(ctx, initOptions{noPull: true}, nil, out, out); err != nil {
+	if err := initProject(ctx, initOptions{noPull: true}, out, out); err != nil {
 		return err
 	}
 	return runAccess(ctx, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", acmeEmail: acmeEmail}, true, out)
@@ -518,7 +518,7 @@ func TestTheFirstRunEndsOnTheAppThenAsksForAnotherWayIn(t *testing.T) {
 				want := "CYFR is running.\n" +
 					"\nNext: make yourself its first person\n" +
 					"  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n" +
-					"  2. " + linkSaid(t, linkLine, l.String())
+					"  2. " + linkSaid(t, setupLine, l.String())
 				if !remote {
 					want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
 				}
@@ -778,4 +778,45 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 			})
 		}
 	}
+}
+
+// CYFR is set up in no folder whose .cyfr is the account's own, reached by its
+// own path or by a link, and with no Docker but this computer's: each is
+// refused before anything is written, the folder as it was.
+func TestTheFirstRunRefusesTheAccountsFolderAndADockerElsewhere(t *testing.T) {
+	t.Run("the account's own folder", func(t *testing.T) {
+		newFirstRunScenario(t)
+		link := filepath.Join(t.TempDir(), "home")
+		own, _ := os.Getwd()
+		if err := os.Symlink(own, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", own)
+		t.Setenv("USERPROFILE", own)
+		for _, dir := range []string{own, link} {
+			before, _ := os.ReadDir(own)
+			err := firstRun(t.Context(), dir, initOptions{}, io.Discard, io.Discard)
+			want := "CYFR cannot be set up in " + dir + " itself, because your account keeps its own CYFR files there. Nothing was changed. Set CYFR_FOLDER to a folder inside it, or remove it to use the folder " + filepath.Join(own, "cyfr")
+			if err == nil || err.Error() != want {
+				t.Errorf("the first run in %s answered %v, want %q", dir, err, want)
+			}
+			if after, _ := os.ReadDir(own); len(after) != len(before) {
+				t.Errorf("the refused first run changed the folder from %v to %v", before, after)
+			}
+		}
+	})
+	t.Run("a Docker elsewhere", func(t *testing.T) {
+		s := newFirstRunScenario(t)
+		saved := machine
+		t.Cleanup(func() { machine = saved })
+		machine.dockerHere = func(context.Context) (bool, error) { return false, nil }
+		dir := filepath.Join(t.TempDir(), "cyfr")
+		err := firstRun(t.Context(), dir, initOptions{}, io.Discard, io.Discard)
+		if want := "Docker here runs containers on another computer, so CYFR cannot be set up on this one with it. Nothing was written"; err == nil || err.Error() != want {
+			t.Errorf("the first run answered %v, want %q", err, want)
+		}
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) || s.hasCall("ENGINE start") {
+			t.Errorf("the refused first run made its folder (%v) or started CYFR", err)
+		}
+	})
 }
