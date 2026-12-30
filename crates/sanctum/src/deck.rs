@@ -35,11 +35,11 @@ use crate::channels;
 use crate::custody::Reader;
 use crate::entropy;
 use crate::flow;
-use crate::gate::{Admission, Basis, Execution, Found};
+use crate::gate::{Admission, Basis, Execution, Found, Met, Named};
 use crate::grants;
 use crate::handlers::BINDING;
 use crate::ops::SystemBroaden;
-use crate::ops::system::{self, Verdict};
+use crate::ops::system::{self, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
 use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
@@ -835,9 +835,50 @@ impl Signing<'_> {
     }
 }
 
-/// Step 8. The card its person signed for this very call lets it on,
-/// whether or not the signature was used since. Any other call is answered
-/// with the card that waits for it, raised here when none does.
+/// Whether `row` is a confirmation of one call: of the operation `asker`, with
+/// the arguments of `digest`, in `athanor`.
+fn is_of_call(row: &CardRow, athanor: AthanorId, (asker, digest): (&OpName, Digest)) -> bool {
+    row.athanor == athanor
+        && row.kind == CardKind::Fresh
+        && row.asker == asker.as_str()
+        && row.digest == digest
+}
+
+/// The card `named` that `call` was repeated with, if it is one of that very
+/// call.
+fn repeated_with(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    call: (&OpName, Digest),
+    named: Option<CardId>,
+) -> Kept<Option<CardRow>> {
+    let row = named.map(|named| rows.card(named)).transpose()?.flatten();
+    Ok(row.filter(|row| is_of_call(row, athanor, call)))
+}
+
+/// Whether `met`, which `found` calls, names a card whose signature this very
+/// call used. It is let on without another: made again under its key it is
+/// answered as the first was, and without one it finds nothing left to use
+/// (`confirmed`). A signature that was not used is looked at by the writer
+/// (`fresh`), with what it was given for.
+pub(crate) fn is_used(rows: &Rows<'_, '_>, met: &Met, found: &Found) -> Result<bool, Refusal> {
+    let Named::Operation(name) = &met.named else {
+        return Ok(false);
+    };
+    let row = repeated_with(rows, found.athanor, (name, met.digest), met.confirmation);
+    let row = row.map_err(|why| Refusal::from(why).at(Stage::Fresh))?;
+    Ok(row.is_some_and(|row| row.state == CardState::Spent))
+}
+
+/// Whether the signature `row` was given is there to be used. It is good for a
+/// while.
+fn is_signed(row: &CardRow, now: u64) -> bool {
+    row.state == CardState::Settled && row.verdict == Some(Verdict::Sign) && !lapsed(row, now)
+}
+
+/// Step 8. The card its person signed for this very call lets it on, for as
+/// long as that is for what its card said. Any other call is answered with the
+/// card that waits for it, raised here when none does.
 pub(crate) fn fresh(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -847,17 +888,11 @@ pub(crate) fn fresh(
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let (decl, found) = (change.decl, &change.basis.found);
     decl.fresh.ok_or(NOT_SIGNED.at(Stage::Fresh))?;
-    let of_this_call = |row: &CardRow| {
-        row.athanor == found.athanor
-            && row.kind == CardKind::Fresh
-            && row.asker == decl.name.as_str()
-            && row.digest == change.digest
-    };
+    let call = (&decl.name, change.digest);
+    let of_this_call = |row: &CardRow| is_of_call(row, found.athanor, call);
     let read = |why| GateRejection::from(Refusal::from(why).at(Stage::Fresh));
-    let named = change.confirmation.map(|named| rows.card(named));
-    let named = named.transpose().map_err(read)?.flatten();
-    let named = named.filter(of_this_call);
-    // One that was used goes on to where a call that is made again is answered.
+    let named = repeated_with(&rows, found.athanor, call, change.confirmation).map_err(read)?;
+    // The same call may have used it since this one was looked at (`is_used`).
     if named
         .as_ref()
         .is_some_and(|row| row.state == CardState::Spent)
@@ -870,8 +905,7 @@ pub(crate) fn fresh(
         // A signature is good for a while, and for what its card said. One
         // that was not used in it, or that was given for a thing that stands
         // otherwise by now, lets nothing on: its person is asked anew.
-        let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
-        if signed && !lapsed(&row, now) {
+        if is_signed(&row, now) {
             if row.stood == stood {
                 return Ok(());
             }
@@ -880,8 +914,10 @@ pub(crate) fn fresh(
     }
     // Nobody is asked, or asked again, for what cannot be done.
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
+    crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
+    let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let mut row = current(&rows, row, now).map_err(read)?;
@@ -908,6 +944,7 @@ pub(crate) fn fresh(
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
     also.extend(broadening);
     also.extend(naming);
+    also.extend(through);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let asked = Content {
         args: asked,
@@ -1090,19 +1127,13 @@ pub(crate) fn confirmed<'x>(
 ) -> Result<Confirmed<'x>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let found = &admission.basis.found;
-    let named = admission.confirmation.ok_or(NOT_SIGNED)?;
-    let row = rows.card(named)?.filter(|row| {
-        row.athanor == found.athanor
-            && row.kind == CardKind::Fresh
-            && row.asker == admission.named.as_str()
-            && row.digest == admission.digest
-    });
+    let call = (&admission.named, admission.digest);
+    let row = repeated_with(&rows, found.athanor, call, admission.confirmation)?;
     let mut row = row.ok_or(NOT_SIGNED)?;
     if row.state == CardState::Spent {
         return Err(USED);
     }
-    let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
-    if !signed || lapsed(&row, now) {
+    if !is_signed(&row, now) {
         return Err(NOT_SIGNED);
     }
     // What it said may be so no more since the call was let in.
@@ -1313,19 +1344,29 @@ fn secret_line(entry: EntryId, field: &str) -> String {
     format!("secret:{entry}:{field}")
 }
 
-/// Whether `entry` is in use, and one that is attached to what is asked for
-/// its person: a key or an account.
-fn attached(entry: &EntryRow) -> bool {
-    entry.live() && matches!(entry.kind, CredentialKind::ApiKey | CredentialKind::Oauth)
+/// Whether `entry` is one that is attached to what is asked for its person: a
+/// key or an account.
+pub(crate) const fn is_sent(entry: &EntryRow) -> bool {
+    matches!(entry.kind, CredentialKind::ApiKey | CredentialKind::Oauth)
 }
 
-/// Whether `entry` is in use, and one its person lets code read.
-fn read(entry: &EntryRow) -> bool {
+/// Whether `entry` is one its person lets code read.
+pub(crate) const fn is_read(entry: &EntryRow) -> bool {
     let kind = matches!(
         entry.kind,
         CredentialKind::ApiKey | CredentialKind::Bundle | CredentialKind::Oauth
     );
-    entry.live() && entry.disclosable && kind
+    entry.disclosable && kind
+}
+
+/// Whether `entry` is in use, and attached to what is asked for its person.
+fn attached(entry: &EntryRow) -> bool {
+    entry.live() && is_sent(entry)
+}
+
+/// Whether `entry` is in use, and code may read it.
+fn read(entry: &EntryRow) -> bool {
+    entry.live() && is_read(entry)
 }
 
 fn storage_line(action: StorageAction, prefix: &str) -> String {
@@ -1462,7 +1503,7 @@ fn named(
             // see it, and only one that is what the manifest names.
             let fits = |offer: &Offer| {
                 let entry = &offer.entry;
-                let wanted = offer.is_at(need) || entry.name.eq_ignore_ascii_case(need);
+                let wanted = offer.is_at(need) || entry.is_called(need);
                 read(entry) && offer.share.is_none() && wanted
             };
             let way = |offer: Offer| Way {
@@ -1501,6 +1542,7 @@ fn named(
                 session: None,
                 device: None,
                 execution: None,
+                taking: None,
                 reduces: false,
             };
             let grant = core.enter(tx, &basis)?;
@@ -2250,6 +2292,16 @@ pub(crate) struct Settlement {
     pub(crate) verdict: Verdict,
 }
 
+impl Settlement {
+    pub(crate) fn of(args: &SystemSettleArgs) -> Self {
+        Self {
+            card: args.card,
+            revision: args.revision,
+            verdict: args.verdict,
+        }
+    }
+}
+
 const fn verdict_word(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Deny => "deny",
@@ -2328,16 +2380,39 @@ pub(crate) fn waiting(
     Ok(row)
 }
 
+/// Whether `settlement`, which `found`'s person may give now, allows nothing:
+/// it says no, or signs for a change that only takes authority away.
+pub(crate) fn only_takes_away(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    found: &Found,
+    settlement: &Settlement,
+) -> Result<bool, Refusal> {
+    match waiting(core, rows, found, settlement, core.store.now().0) {
+        Ok(row) => Ok(match settlement.verdict {
+            Verdict::Deny | Verdict::Cancel => true,
+            Verdict::Sign => reduces(&core.catalog, &row),
+            Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Dismiss => false,
+        }),
+        // Whoever answers what is not there to be answered is told so where
+        // it is settled.
+        Err(_) => Ok(false),
+    }
+}
+
 /// Settles a card with a verdict its surface may give. The first answer
 /// wins, and a later one is told what that was. A card that has waited past
 /// its time expires here, in a write that is kept though the answer is
-/// refused. A signature was verified by whoever calls this with `Sign`.
+/// refused. A signature was verified by whoever calls this with `Sign`. An
+/// answer that has no decision of its own settles nothing, and is told that
+/// there is no room for one.
 pub(crate) fn settle(
     core: &Core,
     tx: &WriteTx<'_>,
-    found: &Found,
+    admission: &Admission,
     settlement: &Settlement,
 ) -> Result<Result<u64, Refusal>, Refusal> {
+    let found = &admission.basis.found;
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let own = |row: &CardRow| row.athanor == found.athanor;
     if let Some(row) = rows.card(settlement.card)?.filter(own) {
@@ -2347,6 +2422,9 @@ pub(crate) fn settle(
         Ok(row) => row,
         Err(why) => return Ok(Err(why)),
     };
+    if admission.unwritten {
+        return Ok(Err(StoreError::Depleted.into()));
+    }
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
     match settlement.verdict {

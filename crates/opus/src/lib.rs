@@ -71,8 +71,8 @@ pub use programs::{
     BrainModels, BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram,
     BrainQuestion, BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession,
     BrainStart, BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated,
-    BrainUse, BrainWoke, PROGRAM_PERMISSION_DENIED, PROGRAMS_CHANGED, ProgramUser, Programs,
-    SESSION_ENDED, SESSION_ENDS,
+    BrainUse, PROGRAM_PERMISSION_DENIED, PROGRAMS_CHANGED, ProgramUser, Programs, SESSION_ENDED,
+    SESSION_ENDS,
 };
 pub use runs::{
     Answered, Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent,

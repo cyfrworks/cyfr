@@ -346,7 +346,7 @@ pub mod feed {
             ::prima::op::check_text("function", &self.function, 1, 200)?;
             ::prima::op::check_text("label", &self.label, 1, 120)?;
             if let Some(value) = &self.last {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("last", value)?;
             }
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             if let Some(value) = &self.next {

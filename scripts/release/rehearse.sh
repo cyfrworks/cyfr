@@ -7,7 +7,7 @@
 #   scripts/release/rehearse.sh --image IMAGE --locus IMAGE --output FOLDER
 #
 # --image is Dockerfile's and --locus Dockerfile.locus's. The hosting
-# machine's image is made here on the first (enterprise.Dockerfile), and is
+# machine's image is made here on the first (hosting-image.sh), and is
 # removed after. FOLDER, which is not there yet, is then given
 #
 #   cyfr-scaffold.tar.gz   what `cyfr up` lays down, its images by digest
@@ -56,11 +56,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 version=$(scripts/release/version.sh)
 ok "this tree is release $version"
 
-# By Docker's own builder, whatever other is in use: it has the image that
-# this one is made on.
 made+=("$name:enterprise")
-docker buildx build --builder default --quiet --load --tag "$name:enterprise" --build-arg "CYFR=$image" --build-arg "VERSION=$version" \
-  --build-context hosting=enterprise --file scripts/release/enterprise.Dockerfile . >/dev/null
+scripts/release/hosting-image.sh "$image" "$name:enterprise"
 # Its lines end the reader's pipe early, so what it says is read whole first.
 told=$(docker run --rm --network none "$name:enterprise" help 2>&1 || true)
 [[ $told == *'home create --address https://NAME'* ]] || fail "the hosting machine's image does not make homes: $told"
