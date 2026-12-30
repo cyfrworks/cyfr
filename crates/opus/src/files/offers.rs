@@ -28,7 +28,7 @@ use prima::flow::Widening;
 use prima::json::object;
 use prima::{
     AthanorId, CardId, Class, OfferId, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet,
-    SharedThreadId,
+    SharedThreadId, ThreadRef,
 };
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
@@ -410,13 +410,15 @@ pub(super) fn sitting<'x>(
 }
 
 /// The seat of whoever offers something as `call` says, while the one they
-/// offer it to sits there too.
+/// offer it to sits there too. A turn offers where it was asked to act.
 fn beside<'x>(
     sanctum: &Sanctum,
     tx: &impl Tx<'x>,
     call: &Admitted<FileOffer>,
 ) -> Result<SeatCheck<'x>, Refusal> {
-    let (seat, to) = (call.seat(tx, call.args().thread)?, call.args().to);
+    let (thread, to) = (call.args().thread, call.args().to);
+    call.acts_in(tx, ThreadRef::Shared(thread))?;
+    let seat = call.seat(tx, thread)?;
     if to == seat.person() {
         return Err(TO_YOURSELF);
     }
@@ -597,6 +599,7 @@ impl Files<'_> {
     /// rows hold. Nothing is offered.
     pub(crate) async fn offered(&self, call: Repeat<FileOffer>) -> Result<Made, Refusal> {
         let found = self.opus.sanctum.store().read(move |tx| {
+            call.acts_in(tx, ThreadRef::Shared(call.args().thread))?;
             let key = [("call_key", Value::Text(call.key().key()))];
             let made: Option<Made> = call.read(tx)?.one(OFFERED_UNDER, key)?;
             made.ok_or(Repeat::<FileOffer>::unanswerable())
@@ -646,8 +649,9 @@ impl Files<'_> {
             .await
     }
 
-    /// Takes an offer back, for whoever made it. A turn takes back what it
-    /// offered as its person would: it tells nobody anything.
+    /// Takes an offer back, for whoever made it. A turn takes back what was
+    /// offered where it was asked to act, as its person would: it tells nobody
+    /// anything.
     pub(crate) async fn withdraw(&self, call: Admitted<FileWithdraw>) -> Result<(), Refusal> {
         let (thread, id) = (call.args().thread, call.args().offer);
         let theirs = |offer: &Offer| offer.sender;
@@ -671,6 +675,7 @@ impl Files<'_> {
     {
         let sanctum = self.opus.sanctum.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            call.acts_in(tx, ThreadRef::Shared(thread))?;
             let seat = call.seat(tx, thread)?;
             let rows = tx.shared(&seat);
             let offer = find(&rows, id)?;

@@ -9,14 +9,14 @@ use std::collections::BTreeMap;
 use arca::testkit::delivered;
 use arca::{OutboxRecord, StoreError};
 use prima::Revision;
-use sanctum::RawCall;
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{SystemSettle, SystemSettleArgs};
 use sanctum::testing::{athanor_of, by_device};
+use sanctum::{Caller, RawCall};
 
 use super::*;
 use crate::files::home::{Home, home, live_home};
-use crate::ops::{FileOfferArgs, FileOffersArgs};
+use crate::ops::{FileHandlers, FileOfferArgs, FileOffersArgs, FileWithdrawArgs};
 
 impl Offering {
     /// What nobody was asked about.
@@ -331,7 +331,7 @@ async fn an_offer_whose_time_came_needs_nobodys_seat() {
 #[tokio::test]
 async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
     let home = live_home().await;
-    let caller = home.turn(home.sender);
+    let caller = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", TEN).await;
     let offer = async || {
         let call = home.offering(&caller, &["a.txt"]).await;
@@ -381,7 +381,7 @@ async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
 #[tokio::test]
 async fn an_offer_that_waits_for_its_answer_costs_nothing_and_is_charged_once_it_is_made() {
     let home = live_home().await;
-    let caller = home.turn(home.sender);
+    let caller = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", b"12345").await;
     home.puts(home.sender, "data/b.txt", b"67890").await;
     // There is room for what is there, and for a copy of each.
@@ -409,7 +409,7 @@ async fn an_offer_that_waits_for_its_answer_costs_nothing_and_is_charged_once_it
 #[tokio::test]
 async fn an_offer_without_room_asks_nobody_and_uses_no_yes_up() {
     let home = live_home().await;
-    let caller = home.turn(home.sender);
+    let caller = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", TEN).await;
     let offer = async |most: u64| {
         home.rooms.at(home.sender, most);
@@ -437,7 +437,7 @@ async fn an_offer_without_room_asks_nobody_and_uses_no_yes_up() {
 #[tokio::test]
 async fn what_is_offered_is_what_was_allowed_and_not_what_became_of_it() {
     let home = live_home().await;
-    let caller = home.turn(home.sender);
+    let caller = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", TEN).await;
     let offer = async || {
         let call = home.offering(&caller, &["a.txt"]).await;
@@ -467,7 +467,10 @@ async fn what_is_offered_is_what_was_allowed_and_not_what_became_of_it() {
 async fn an_offer_is_decided_again_as_it_is_made() {
     for used_up in [true, false] {
         let home = live_home().await;
-        let (caller, files) = (home.turn(home.sender), home.files());
+        let (caller, files) = (
+            home.turn_beside(home.sender, Some(home.thread)),
+            home.files(),
+        );
         home.puts(home.sender, "data/a.txt", TEN).await;
         // There is room for the file and one copy, beside any other offer's.
         home.rooms.at(home.sender, if used_up { 30 } else { 20 });
@@ -511,7 +514,7 @@ async fn an_offer_is_decided_again_as_it_is_made() {
 #[tokio::test]
 async fn a_yes_for_good_covers_no_file_that_was_written_from_elsewhere() {
     let home = live_home().await;
-    let caller = home.turn(home.sender);
+    let caller = home.turn_beside(home.sender, Some(home.thread));
     let elsewhere = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
     for name in ["data/a.txt", "data/b.txt"] {
         home.puts(home.sender, name, TEN).await;
@@ -538,7 +541,7 @@ async fn a_turn_that_has_read_elsewhere_is_asked_about_before_it_offers_anything
     let home = live_home().await;
     let own = ScopeId::Athanor(athanor_of(home.sender));
     let elsewhere = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
-    let caller = home.turn(home.sender);
+    let caller = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", TEN).await;
     let offer = async || {
         let call = home.offering(&caller, &["a.txt"]).await;
@@ -565,6 +568,64 @@ async fn a_turn_that_has_read_elsewhere_is_asked_about_before_it_offers_anything
     let all = ScopeSet::from_iter([own, elsewhere]);
     assert_eq!(drew_on(home.sender).await, all);
     assert_eq!(drew_on(home.recipient).await, ScopeSet::new());
+}
+
+/// A seat says that its person may be in a thread. A turn that they asked
+/// elsewhere offers nothing there, takes nothing back, and is not told of an
+/// offer that it made while it was: each as if there were no such thread.
+#[tokio::test]
+async fn a_turn_offers_and_takes_back_where_it_was_asked_and_nowhere_else() {
+    let home = home();
+    let (me, thread, to) = (home.sender, home.thread, home.recipient);
+    home.puts(me, "data/a.txt", TEN).await;
+    let answered = async |caller: &Caller, key: &str| {
+        let args = FileOfferArgs {
+            thread,
+            to,
+            files: vec!["data/a.txt".to_owned()],
+        };
+        let raw = RawCall {
+            idem: Some(key.to_owned()),
+            ..RawCall::of(&args).unwrap()
+        };
+        let (first, again) = (home.opus.clone(), home.opus.clone());
+        let answered = home.opus.sanctum.gate().answer::<FileOffer>(
+            caller,
+            raw,
+            move |call| Box::pin(async move { FileHandlers::offer(&first, call).await }),
+            move |call| Box::pin(async move { FileHandlers::offer_repeat(&again, call).await }),
+        );
+        answered.await.map(|it| it.get().to_owned())
+    };
+    let offer = home.offers(&[("b.txt", TEN)]).await;
+    let withdraws = async |caller: &Caller| {
+        let args = FileWithdrawArgs { thread, offer };
+        let call = home.call_as::<FileWithdraw>(caller, &args).await;
+        home.files().withdraw(call).await
+    };
+    let nothing = |class: Class, reason: &str, what: &str| {
+        assert_eq!((class, reason), (Class::NotFound, "not_found"), "{what}");
+    };
+
+    let there = home.turn_beside(me, Some(thread));
+    let made = answered(&there, "k").await.unwrap();
+    assert_eq!(answered(&there, "k").await.unwrap(), made);
+    let elsewhere = SharedThreadId::mint(1, [9; 10]);
+    for beside in [None, Some(elsewhere)] {
+        let turn = home.turn_beside(me, beside);
+        for key in ["k", "another"] {
+            let why = answered(&turn, key).await.unwrap_err();
+            let why = why.refusal();
+            nothing(why.class, why.reason.as_str(), key);
+        }
+        let why = withdraws(&turn).await.unwrap_err();
+        nothing(why.class, why.reason.as_str(), "withdrawn");
+    }
+    assert_eq!(home.open().await, 2);
+    withdraws(&home.turn_beside(me, Some(thread)))
+        .await
+        .unwrap();
+    assert_eq!(home.open().await, 1);
 }
 
 /// A card holds as many lines as there may be files with the longest names.

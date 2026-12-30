@@ -83,7 +83,8 @@ async fn offers_a_tool(home: &Home) -> Digest {
 #[tokio::test]
 async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
     let home = shipped_home().await;
-    let turn = home.turn(home.sender);
+    // Files are offered beside the thread alone.
+    let turn = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", b"here").await;
     let catalog = crate::ops::declare(Catalog::default());
     let asks = catalog

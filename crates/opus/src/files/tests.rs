@@ -370,7 +370,8 @@ async fn what_a_turn_moves_draws_on_what_the_turn_had_read() {
 #[tokio::test]
 async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
     let (home, [_, studio, pair]) = written_from_elsewhere().await;
-    let (me, turn) = (home.sender, home.turn(home.sender));
+    let me = home.sender;
+    let turn = home.turn_beside(me, Some(home.thread));
     let refused = |what: &str, came: Outcome| {
         let why = came.map(drop).expect_err(what);
         let reason = why.refusal().reason.as_str().to_owned();
@@ -611,7 +612,8 @@ async fn what_is_said_of_an_offer_is_not_said_in_its_thread() {
             .await
             .unwrap()
     };
-    let (as_sender, as_recipient) = (home.turn(home.sender), home.turn(home.recipient));
+    let [as_sender, as_recipient] =
+        [home.sender, home.recipient].map(|who| home.turn_beside(who, Some(home.thread)));
     // A turn's person is asked first, and an offer is made of the same.
     let from = all(&[thread, mine, studio]);
     let asked = offers(&as_sender).await;
@@ -682,7 +684,7 @@ async fn whoever_ends_an_offer_has_read_their_own() {
         thread: home.thread,
         offer: offer().await,
     };
-    let turn = home.turn(home.sender);
+    let turn = home.turn_beside(home.sender, Some(home.thread));
     let withdrawn = home.has_read::<FileWithdraw>(&turn, &args, handler!(withdraw));
     assert_eq!(withdrawn.await, of(home.sender));
 

@@ -1648,11 +1648,18 @@ impl<O: Operation> Admitted<O> {
         read.ok_or(NOT_OPEN)
     }
 
+    /// Fails for a turn that `thread` is not the place of (`place`), as if
+    /// there were no such thread. An owner whose operation names one asks
+    /// this before it opens anything: a seat there does not say that this turn
+    /// was asked to act there. A person has no place, and goes by their right
+    /// alone.
+    pub fn acts_in<'x>(&self, tx: &impl Tx<'x>, thread: ThreadRef) -> Result<(), Refusal> {
+        is_there(self.place(tx)?, thread)
+    }
+
     /// Where the turn that calls may act, read under its live fence in `tx`:
     /// its own thread, and the one it was asked beside. None for a person's
-    /// call. An owner whose operation names a thread compares it with this
-    /// before it opens anything: a seat there does not say that this turn was
-    /// asked to act there.
+    /// call.
     pub fn place<'x>(&self, tx: &impl Tx<'x>) -> Result<Option<Place>, Refusal> {
         let place = self.core.place(tx, &self.admission.basis);
         self.footing.note(&place);
@@ -1747,10 +1754,10 @@ impl<O: Operation> Repeat<O> {
         self.core.read(tx, &self.basis, self.reach)
     }
 
-    /// Where the turn that calls may act, as `Admitted::place` says of a first
-    /// call, in the snapshot that reads the kept answer.
-    pub fn place<'x>(&self, tx: &ReadTx<'x>) -> Result<Option<Place>, Refusal> {
-        self.core.place(tx, &self.basis)
+    /// Fails as `Admitted::acts_in` does of a first call, in the snapshot that
+    /// reads the kept answer.
+    pub fn acts_in(&self, tx: &ReadTx<'_>, thread: ThreadRef) -> Result<(), Refusal> {
+        is_there(self.core.place(tx, &self.basis)?, thread)
     }
 
     /// The caller's own athanor, if the right the first call stood on stands
@@ -1776,6 +1783,14 @@ impl<O: Operation> Repeat<O> {
     /// done, and what came of it is not known.
     pub const fn unanswerable() -> Refusal {
         NOT_KNOWN
+    }
+}
+
+/// Fails unless `thread` is of `place`, or whoever calls has none.
+fn is_there(place: Option<Place>, thread: ThreadRef) -> Result<(), Refusal> {
+    match place {
+        Some(place) if !place.is_of(thread) => Err(NOWHERE.at(Stage::Handler)),
+        Some(_) | None => Ok(()),
     }
 }
 

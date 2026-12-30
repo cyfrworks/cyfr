@@ -103,8 +103,8 @@ Core authority and isolation invariants are encoded as unforgeable Rust witness 
 
 | Witness | Constructed exclusively by | Proves | Does not prove |
 |---|---|---|---|
-| `Admitted<Op>` | `sanctum::Gate` | Operation call passed Gate admission, under a recorded decision unless the catalog marks the operation an unrecorded read | That standing still holds at commit (`enter` re-checks inside the transaction), or that a turn was asked to act in the thread it names (`place`, read under its live fence in the transaction) |
-| `Repeat<Op>` | `sanctum::Gate` | A keyed call is being made again under its key; it only reads | That the caller may still have the kept answer (`place` and `read` re-check the fence, the turn's place, and the live seat in the snapshot that reads it) |
+| `Admitted<Op>` | `sanctum::Gate` | Operation call passed Gate admission, under a recorded decision unless the catalog marks the operation an unrecorded read | That standing still holds at commit (`enter` re-checks inside the transaction), or that a turn was asked to act in the thread it names (`acts_in`, read under its live fence in the transaction) |
+| `Repeat<Op>` | `sanctum::Gate` | A keyed call is being made again under its key; it only reads | That the caller may still have the kept answer (`acts_in` and `read` re-check the fence, the turn's place, and the live seat in the snapshot that reads it) |
 | `WriteTx<'lease>` | Arca's writer thread | Home lease was valid when the transaction started | That external side effects were fenced |
 | `AthanorGrant<'x>` | `sanctum`, inside transaction `'x` | Valid strictly within transaction `'x` (never usable in a sibling transaction) | That Sanctum picked the right athanor |
 | `SeatCheck<'x>` | `sanctum`, inside transaction or snapshot `'x` | Same single-transaction `'x` binding for a live thread seat | That Sanctum actually queried the seat row (verified by Sanctum's own tests) |
@@ -158,7 +158,7 @@ Every authenticated refusal is recorded in SQLite, of an unrecorded read too (30
 
 **Re-verification at commit.** Admission and execution happen at distinct times. `Admitted::enter` re-reads the caller's standing revision inside the write transaction and fails if it changed. For external effects (outbound HTTP, starting a run), the module commits an intent row under the same check before executing the side effect.
 
-**A turn's place.** A live seat says that a person may be in a thread. It does not say that this turn was asked to act there. `sanctum::ExecutionFences::place` answers a turn's own thread and the one shared thread it was asked beside, from the row that holds its live fence, and a handler reads it inside its transaction through `Admitted::place`, or `Repeat::place` for a keyed call made again. A turn that names any other thread is answered `not_found`, whatever seats its person has.
+**A turn's place.** A live seat says that a person may be in a thread. It does not say that this turn was asked to act there. `sanctum::ExecutionFences::place` answers a turn's own thread and the one shared thread it was asked beside, from the row that holds its live fence, and a handler asks it inside its transaction through `Admitted::acts_in`, or `Repeat::acts_in` for a keyed call made again. A turn that names any other thread is answered `not_found`, whatever seats its person has. All it may do there is read what is said, where its person has their Aqua listen.
 
 **One key, one answer.** A key and the answer an owner keeps under it last 30 days by one Sanctum constant. The Gate writes that a call ended after the handler's commit; a call whose process ended between the two is answered `uncertain` when repeated, never answered by guess.
 
