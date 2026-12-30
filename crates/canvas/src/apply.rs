@@ -6,22 +6,26 @@
 //! written. Then one transaction asks everything that counts again, and does
 //! it or says why not.
 
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use arca::{AthanorRead, BlobRef, Lane, Tx as _, WriteTx};
 use prima::canvas::NodeId;
-use prima::{AthanorId, CardId, Class, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef};
+use prima::{
+    AthanorId, CardId, Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef,
+};
 use sanctum::cards::{Checked as Asking, Fact, Line, LineKind};
 use sanctum::{Admitted, Clearance, Execution, Repeat, Said, asking};
-use tokio::sync::{OwnedSemaphorePermit, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::commit::{ByHand, Drawn, Passage, commit_own, commit_shared};
-use crate::inspect::{Inspected, inspect};
+use crate::inspect::inspect;
 use crate::open::{Opened, look, open, own_of, reopen};
 use crate::ops::canvas::{Bring, Op};
 use crate::ops::{CanvasApply, CanvasApplyAnswer};
 use crate::rows::{self, Brought, load};
 use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
+use crate::scene::bounds::MAX_ASSET_BYTES;
 use crate::scene::check::{Checked, check};
 use crate::scene::doc::{Asset, By, Called, Doc, Places};
 use crate::scene::draft::News;
@@ -30,6 +34,12 @@ use crate::{Parts, answers};
 
 /// The most bytes one asset is.
 const MAX_ASSET: u64 = 20_000_000;
+/// How much is worked out at once of what takes a processor for long: a file
+/// that is looked into, which is held whole meanwhile, or the fills of a
+/// batch. For everyone, and for one person, so that no one of them has all
+/// others wait.
+const COMPUTED_AT_ONCE: usize = 2;
+const COMPUTED_FOR_ONE: usize = 1;
 /// How many of what is newer are told, and how many facts a card has.
 const TOLD: usize = 64;
 const FACTS: usize = 32;
@@ -50,6 +60,53 @@ const INTERNAL: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
+/// The places of whoever has something worked out.
+pub(crate) struct Slots {
+    all: Arc<Semaphore>,
+    /// The places of each person who has one or waits for one.
+    own: Mutex<BTreeMap<PersonId, Weak<Semaphore>>>,
+}
+
+/// One of them, for as long as it is kept.
+struct Slot {
+    _all: OwnedSemaphorePermit,
+    _own: OwnedSemaphorePermit,
+}
+
+impl Default for Slots {
+    fn default() -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(COMPUTED_AT_ONCE)),
+            own: Mutex::default(),
+        }
+    }
+}
+
+impl Slots {
+    /// Waits for a place of `person`'s own first, so that whatever else is
+    /// theirs is not in the line that everyone waits in.
+    async fn enter(&self, person: PersonId) -> Result<Slot, Refusal> {
+        let own = self.of(person).acquire_owned().await;
+        let own = own.map_err(|_| INTERNAL)?;
+        let all = self.all.clone().acquire_owned().await;
+        Ok(Slot {
+            _all: all.map_err(|_| INTERNAL)?,
+            _own: own,
+        })
+    }
+
+    fn of(&self, person: PersonId) -> Arc<Semaphore> {
+        let mut own = self.own.lock().unwrap_or_else(PoisonError::into_inner);
+        own.retain(|_, it| it.strong_count() > 0);
+        if let Some(there) = own.get(&person).and_then(Weak::upgrade) {
+            return there;
+        }
+        let new = Arc::new(Semaphore::new(COMPUTED_FOR_ONE));
+        own.insert(person, Arc::downgrade(&new));
+        new
+    }
+}
+
 /// A file of the caller's own as it was found: what it is, and what whoever
 /// copies it draws on.
 struct Found {
@@ -57,6 +114,10 @@ struct Found {
     blob: BlobRef,
     drew_on: ScopeSet,
 }
+
+/// Each file that some are of, by what its bytes hash to, with every name it
+/// comes in under.
+type Distinct = BTreeMap<[u8; 32], (BlobRef, BTreeSet<String>)>;
 
 /// The same once it was looked into and copied.
 struct Copied {
@@ -66,7 +127,14 @@ struct Copied {
     from: BlobRef,
     /// What the file drew on, with whose it is.
     drew_on: ScopeSet,
-    staged: Brought,
+}
+
+/// Everything a batch brings in: what it says of it, in its order, and one
+/// copy for each name.
+#[derive(Default)]
+struct Copies {
+    files: Vec<Copied>,
+    staged: Vec<Brought>,
 }
 
 pub(crate) async fn apply(
@@ -75,6 +143,13 @@ pub(crate) async fn apply(
 ) -> Result<CanvasApplyAnswer, Refusal> {
     let batch = check(call.args())?;
     let call = Arc::new(call);
+    let batch = if batch.has_fills() {
+        let slot = parts.computing.enter(call.person()).await?;
+        let works_out = move || batch.works_out();
+        computes(parts, "canvas.fills", slot, works_out).await?.1
+    } else {
+        batch.works_out()
+    };
     let copied = brings(parts, &call, &batch).await?;
     let (parts, call) = (parts.clone(), call.clone());
     let store = parts.store().clone();
@@ -100,18 +175,20 @@ pub(crate) async fn repeat(
     kept.await?.ok_or(Repeat::<CanvasApply>::unanswerable())
 }
 
-/// Copies every file the batch brings in to where the thread's bytes are.
+/// Copies every file the batch brings in to where the thread's bytes are. None
+/// is read before all of them together are known to be no more than a canvas
+/// holds.
 async fn brings(
     parts: &Arc<Parts>,
     call: &Arc<Admitted<CanvasApply>>,
     batch: &Checked,
-) -> Result<Vec<Copied>, Refusal> {
+) -> Result<Copies, Refusal> {
     let wanted: Vec<Bring> = batch.brings().cloned().collect();
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Copies::default());
     }
     let thread = call.args().thread;
-    let (own, found) = {
+    let (own, found, distinct) = {
         let (parts, call) = (parts.clone(), call.clone());
         let store = parts.store().clone();
         let found = store.read(move |tx| {
@@ -136,8 +213,21 @@ async fn brings(
                     drew_on: at.drew_on,
                 })
             });
-            let found: Result<Vec<_>, Refusal> = found.collect();
-            Ok::<_, Refusal>((own, found?))
+            let found: Vec<Found> = found.collect::<Result<_, Refusal>>()?;
+            let mut distinct = Distinct::new();
+            for file in &found {
+                let digest = *file.blob.digest.as_bytes();
+                let (_, names) = distinct
+                    .entry(digest)
+                    .or_insert_with(|| (file.blob, BTreeSet::new()));
+                names.insert(file.bring.asset.clone());
+            }
+            let sizes = distinct.values();
+            let sizes = sizes.map(|(blob, names)| blob.size * names.len() as u64);
+            if sizes.sum::<u64>() > MAX_ASSET_BYTES {
+                return Err(refusals::ASSET_BYTES);
+            }
+            Ok((own, found, distinct))
         });
         found.await?
     };
@@ -145,54 +235,86 @@ async fn brings(
         ThreadRef::Own(_) => ScopeId::Athanor(own),
         ThreadRef::Shared(shared) => ScopeId::Shared(shared),
     };
-    let mut copied = Vec::new();
-    for file in found {
-        copied.push(copies(parts, own, into, file).await?);
+    let (mut read, mut staged) = (BTreeMap::new(), Vec::new());
+    for (digest, (blob, names)) in distinct {
+        let slot = parts.computing.enter(call.person()).await?;
+        let (asset, copies) = copies(parts, slot, (own, into), blob, names).await?;
+        read.insert(digest, asset);
+        staged.extend(copies);
     }
-    Ok(copied)
+    let copied = found.into_iter().map(|file| {
+        let Found {
+            bring,
+            blob,
+            mut drew_on,
+        } = file;
+        drew_on.insert(ScopeId::Athanor(own));
+        let asset = read.get(blob.digest.as_bytes()).ok_or(INTERNAL)?.clone();
+        Ok(Copied {
+            asset: Asset {
+                id: bring.asset,
+                ..asset
+            },
+            path: bring.file,
+            seen: Revision(bring.seen),
+            from: blob,
+            drew_on,
+        })
+    });
+    Ok(Copies {
+        files: copied.collect::<Result<_, Refusal>>()?,
+        staged,
+    })
 }
 
-/// Looks into `bytes` where that keeps no thread from anyone who waits.
-/// Whoever asked may be gone before it is done, and `held`, its place among
-/// those that do so at once, is given back with it and not before.
-async fn looks_into(
+/// Does `work` where that keeps no thread from anyone who waits. Whoever asked
+/// may be gone before it is done, and `slot` is given back with it and not
+/// before.
+async fn computes<T: Send + 'static>(
     parts: &Parts,
-    held: OwnedSemaphorePermit,
-    bytes: Vec<u8>,
-) -> Result<(OwnedSemaphorePermit, Vec<u8>, Inspected), Refusal> {
+    name: &'static str,
+    slot: Slot,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<(Slot, T), Refusal> {
     let (answers, answered) = oneshot::channel();
-    let looks = move || {
-        let read = inspect(&bytes);
-        drop(answers.send((held, bytes, read)));
+    let works = move || {
+        let came = work();
+        drop(answers.send((slot, came)));
     };
     let tasks = parts.sanctum.tasks();
-    tasks.computes("canvas.inspects", Box::new(looks));
-    let (held, bytes, read) = answered.await.map_err(|_| INTERNAL)?;
-    Ok((held, bytes, read?))
+    tasks.computes(name, Box::new(works));
+    answered.await.map_err(|_| INTERNAL)
 }
 
-/// Reads one file, looks into it and copies it, charged to whose it is.
+/// Reads one file and looks into it, once, and copies it for each of `names`,
+/// charged to whose it is: what holds a copy is the asset of that name. Answers
+/// what it is, under no name.
 async fn copies(
     parts: &Parts,
-    own: AthanorId,
-    into: ScopeId,
-    file: Found,
-) -> Result<Copied, Refusal> {
-    let Found {
-        bring,
-        blob,
-        mut drew_on,
-    } = file;
-    // So many at a time hold a whole file, and take what looking into it does.
-    let held = parts.inspecting.clone().acquire_owned().await;
-    let held = held.map_err(|_| INTERNAL)?;
+    slot: Slot,
+    (own, into): (AthanorId, ScopeId),
+    blob: BlobRef,
+    names: BTreeSet<String>,
+) -> Result<(Asset, Vec<Brought>), Refusal> {
     let bytes = parts.blobs.read(&blob).await?;
-    let (_held, bytes, read) = looks_into(parts, held, bytes).await?;
-    let charge = parts.blobs.charge(own, blob.size).await?;
-    let staged = parts.blobs.stage(into, &charge, bytes).await?;
-    drew_on.insert(ScopeId::Athanor(own));
+    let looks = move || {
+        let read = inspect(&bytes);
+        (bytes, read)
+    };
+    let (_slot, (bytes, read)) = computes(parts, "canvas.inspects", slot, looks).await?;
+    let read = read?;
+    let mut staged = Vec::new();
+    for asset in names {
+        let charge = parts.blobs.charge(own, blob.size).await?;
+        let copy = parts.blobs.stage(into, &charge, bytes.clone()).await?;
+        staged.push(Brought {
+            asset,
+            staged: copy,
+            charge,
+        });
+    }
     let asset = Asset {
-        id: bring.asset.clone(),
+        id: String::new(),
         blob: blob.digest,
         media: read.media,
         size: blob.size,
@@ -207,18 +329,7 @@ async fn copies(
         Some(model) => asset.inspected(model),
         None => asset,
     };
-    Ok(Copied {
-        asset,
-        path: bring.file,
-        seen: Revision(bring.seen),
-        from: blob,
-        drew_on,
-        staged: Brought {
-            asset: bring.asset,
-            staged,
-            charge,
-        },
-    })
+    Ok((asset, staged))
 }
 
 /// Fails unless every file that was copied is still what its path has.
@@ -237,12 +348,12 @@ fn draws(
     tx: &WriteTx<'_>,
     call: &Admitted<CanvasApply>,
     batch: &Checked,
-    copied: Vec<Copied>,
+    copied: Copies,
 ) -> Result<CanvasApplyAnswer, Refusal> {
     let thread = call.args().thread;
     let opened = open(call, tx, &*parts.threads, thread)?;
     let grant = call.enter(tx)?;
-    are_still(parts, &tx.read_athanor(&grant), &copied)?;
+    are_still(parts, &tx.read_athanor(&grant), &copied.files)?;
     let answer = match &opened {
         Opened::Own(rows, ..) => {
             let held = held(rows, thread, batch)?;
@@ -282,7 +393,7 @@ fn drawn<'x>(
     tx: &WriteTx<'x>,
     call: &Admitted<CanvasApply>,
     batch: &Checked,
-    (opened, (doc, kept), copied): (&Opened<'_, 'x>, (Doc, Kept), Vec<Copied>),
+    (opened, (doc, kept), copied): (&Opened<'_, 'x>, (Doc, Kept), Copies),
 ) -> Result<CanvasApplyAnswer, Refusal> {
     let person = call.person();
     let is_turn = call.execution().is_some();
@@ -294,6 +405,10 @@ fn drawn<'x>(
     // What a turn writes was written from all it had read. What a person
     // chose to write was read for by nobody.
     let read = call.read_scopes(tx)?;
+    let Copies {
+        files: copied,
+        staged: brought,
+    } = copied;
     let mut files = ScopeSet::new();
     copied.iter().for_each(|file| files.absorb(&file.drew_on));
     let shared = match opened {
@@ -351,7 +466,6 @@ fn drawn<'x>(
     rows::sound(&done.doc)?;
     let (replaced, revision) = (done.replaced.clone(), done.revision);
     let from = drew_on(&done);
-    let brought = copied.into_iter().map(|it| it.staged).collect();
     // Only a turn that draws where others read is asked about, and shown for
     // that. Writing all of it out takes as long as doing it.
     let is_asked = is_turn && shared.is_some();

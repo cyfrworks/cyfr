@@ -352,10 +352,8 @@ impl<'a> Asking<'a, '_> {
 
     /// Fails if somebody wrote `what` of `node` since.
     fn is_old(&self, node: &Node, what: &str) -> Step<()> {
-        let mark = node.mark(what).filter(|it| self.draft.is_newer(it.at));
-        mark.map_or(Ok(()), |it| {
-            Err(Stop::News(self.draft.news(&node.id, what, it.at, it.by)))
-        })
+        let newer = self.draft.newer(node, what);
+        newer.map_or(Ok(()), |news| Err(Stop::News(news)))
     }
 
     /// Fails if somebody was at anything of `node` since.
@@ -437,6 +435,8 @@ impl<'a> Asking<'a, '_> {
                 return Err(Stop::Follows);
             }
         }
+        // And of those that were taken out since and that nobody knows of.
+        self.is_old(node, "parts")?;
         for (holder, what, ..) in self.draft.holds_on_parts(&node.id) {
             let Some(holder) = self.draft.doc.get(&holder) else {
                 continue;
@@ -758,7 +758,10 @@ impl Draft {
             return false;
         };
         let at = self.doc.get(&node.id);
-        at.is_some_and(|at| at.value(what).is_none() && at.mark(what).is_none())
+        at.is_some_and(|at| {
+            let is_out = at.value(what).is_none() && at.mark(what).is_none();
+            is_out && self.newer(at, what).is_none()
+        })
     }
 
     /// The node that is the one `was`, or why it is not there.

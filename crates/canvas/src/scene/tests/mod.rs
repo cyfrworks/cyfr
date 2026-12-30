@@ -111,7 +111,8 @@ pub(super) fn told(all: &[(&str, &str)]) -> Vec<(String, String)> {
 
 pub(super) fn checked(base: u64, ops: &Json) -> Result<Checked, prima::Refusal> {
     let args = json!({ "thread": THREAD, "base": base, "ops": ops });
-    check::check(&prima::op::read(&args.to_string()).expect("a call that reads"))
+    let args = prima::op::read(&args.to_string()).expect("a call that reads");
+    check::check(&args).map(check::Stated::works_out)
 }
 
 impl Board {

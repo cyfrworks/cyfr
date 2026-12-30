@@ -14,12 +14,12 @@ use prima::digest::Digest;
 use serde_json::Value as Json;
 
 use crate::ops::CanvasApplyArgs;
-use crate::ops::canvas::{Bring, Kind, Op, Spot};
-use crate::scene::bounds::{Known, MAX_ASSETS};
+use crate::ops::canvas::{Bring, Kind, Op, Spot, VoxelsFillsItem};
+use crate::scene::bounds::{Known, MAX_ASSETS, MAX_FILL_ROWS};
 use crate::scene::kinds::{self, KINDS, is_keyed, key_of};
 use crate::scene::needs;
 use crate::scene::refusals::{self as no, at};
-use crate::scene::voxels::{self, Standing};
+use crate::scene::voxels;
 
 /// The most bytes one batch is, as JSON.
 pub(crate) const MAX_BATCH: usize = 128 * 1024;
@@ -63,7 +63,34 @@ impl Checked {
     }
 }
 
-pub(crate) fn check(args: &CanvasApplyArgs) -> Result<Checked, Refusal> {
+/// The same before anybody worked out what its blocks leave standing, which
+/// keeps a processor for longer than whoever waits for a thread should.
+#[derive(Debug)]
+pub(crate) struct Stated {
+    base: u64,
+    ops: Vec<Op>,
+}
+
+impl Stated {
+    /// Whether there is anything to work out.
+    pub(crate) fn has_fills(&self) -> bool {
+        self.ops.iter().any(|op| fills(op).is_some())
+    }
+
+    pub(crate) fn works_out(self) -> Checked {
+        let known = self.ops.iter().filter_map(fills).filter_map(|fills| {
+            let written = serde_json::to_value(fills).ok()?.to_string();
+            Some((written, voxels::standing(fills)))
+        });
+        Checked {
+            base: self.base,
+            known: known.collect(),
+            ops: self.ops,
+        }
+    }
+}
+
+pub(crate) fn check(args: &CanvasApplyArgs) -> Result<Stated, Refusal> {
     let written = serde_json::to_string(&args.ops).map_err(|_| no::BATCH_TOO_LONG)?;
     if written.len() > MAX_BATCH {
         return Err(no::BATCH_TOO_LONG);
@@ -81,16 +108,18 @@ pub(crate) fn check(args: &CanvasApplyArgs) -> Result<Checked, Refusal> {
         }
         one(op, &mut added).map_err(|why| at(nth, why))?;
     }
-    Ok(Checked {
+    let rows = args.ops.iter().filter_map(fills).map(voxels::rows);
+    if rows.sum::<u64>() > MAX_FILL_ROWS {
+        return Err(no::FILLS);
+    }
+    Ok(Stated {
         base: args.base,
-        known: args.ops.iter().filter_map(stands).collect(),
         ops: args.ops.clone(),
     })
 }
 
-/// What the blocks an operation gives leave standing, by the JSON of its
-/// fills.
-fn stands(op: &Op) -> Option<(String, Standing)> {
+/// The fills an operation gives.
+fn fills(op: &Op) -> Option<&[VoxelsFillsItem]> {
     let kind = match op {
         Op::Add(add) => &add.is,
         Op::Set(set) => set.to.as_ref()?,
@@ -99,9 +128,7 @@ fn stands(op: &Op) -> Option<(String, Standing)> {
     let Kind::Voxels(voxels) = kind else {
         return None;
     };
-    let fills = voxels.fills.as_ref()?;
-    let written = serde_json::to_value(fills).ok()?.to_string();
-    Some((written, voxels::standing(fills)))
+    voxels.fills.as_deref()
 }
 
 fn one<'a>(op: &'a Op, added: &mut BTreeSet<&'a str>) -> Result<(), Refusal> {
@@ -248,7 +275,7 @@ mod tests {
 
     fn checked(ops: Json) -> Result<Checked, Refusal> {
         let args = json!({ "thread": THREAD, "base": 0, "ops": ops });
-        check(&prima::op::read(&args.to_string()).unwrap())
+        check(&prima::op::read(&args.to_string()).unwrap()).map(Stated::works_out)
     }
 
     fn reason(ops: Json) -> String {

@@ -26,12 +26,19 @@ pub(crate) const MAX_WRITES: usize = 20_000;
 pub(crate) const MAX_BYTES: u64 = 4 * MIB;
 /// One node as it is read, with the facts of every asset it names.
 pub(crate) const MAX_NODE: usize = 24 * 1024;
+/// How long the marks are, as they are stored, that one node keeps of what was
+/// taken out of it: a twelfth of its room, beside which they are kept. They are
+/// told to nobody, and count toward nothing that is refused.
+pub(crate) const MAX_REMEMBERED: usize = MAX_NODE / 12;
 pub(crate) const MAX_DEPTH: usize = 8;
 pub(crate) const MAX_CHILDREN: usize = 500;
 const MAX_SCENES: usize = 8;
 const MAX_SCENE_NODES: usize = 1_000;
 const MAX_LIGHTS: usize = 8;
 const MAX_BLOCKS: u64 = 262_144;
+/// How many rows of blocks all the fills of one batch go over, with those
+/// there are at the end: as many as one shape of 300 fills ever does.
+pub(crate) const MAX_FILL_ROWS: u64 = 20_000_000;
 const MAX_COPIES: u64 = 10_000;
 const MAX_SCENE_COPIES: u64 = 50_000;
 pub(crate) const MAX_ASSETS: usize = 64;

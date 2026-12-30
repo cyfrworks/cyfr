@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::ops::canvas::{Add, Kind, Op, OutlinedKind, Place, Set};
 use crate::scene::check::Checked;
 use crate::scene::doc::{Asset, By, Doc, Node, Used, Weight};
-use crate::scene::draft::{Draft, MARKS_KEPT, News, Since, Step, Stop};
+use crate::scene::draft::{Draft, News, Since, Step, Stop};
 use crate::scene::refusals::{self as no, at};
 use crate::scene::undo::{self, Piece, Put};
 use crate::scene::{bounds, digests, kinds, layout, needs};
@@ -733,11 +733,10 @@ impl Draft {
             Ok((node.id.clone(), weight))
         });
         let weighed: Vec<(NodeId, Weight)> = weighed.collect::<Result<_, Refusal>>()?;
-        let forgotten = self.revision.saturating_sub(MARKS_KEPT);
         for (id, weight) in weighed {
             self.doc.change(&id, |node| {
                 node.weight = weight;
-                node.forgets(forgotten);
+                node.folds(bounds::MAX_REMEMBERED);
             });
         }
         Ok(())

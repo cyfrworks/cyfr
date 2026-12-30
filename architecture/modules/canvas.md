@@ -245,7 +245,7 @@ Canvas registers its tables with `arca::domain!` under the `canvas_` prefix, `af
 | Table | Scope | Holds |
 |---|---|---|
 | `canvas_scenes` | `Either` | `thread_id` → revision, and running totals of every bound in §4.4 |
-| `canvas_nodes` | `Either` | `(thread_id, node)`: kind, container, order, properties as canonical JSON, the revision and writer of each property, the `made` of each keyed entry, `geometry`, laid-out rectangle, `made`, `changed` and its writer, `source_scopes` |
+| `canvas_nodes` | `Either` | `(thread_id, node)`: kind, container, order, properties as canonical JSON, the revision and writer of each property, the `made` of each keyed entry, the revision up to which what was taken out is remembered no more (§4.4), `geometry`, laid-out rectangle, `made`, `changed` and its writer, `source_scopes` |
 | `canvas_gone` | `Either` | `(thread_id, node)`: the revision that removed it last. Kept while that revision is among the newest 500 |
 | `canvas_log` | `Either` | `(thread_id, revision)`: writer, time, and the IDs touched. The newest 500, always |
 | `canvas_history` | `Either` | `(thread_id, revision)`: what undoes it, with the `source_scopes` each value had. The newest 1,000 or 16 MiB, whichever is less |
@@ -453,22 +453,26 @@ Every bound is checked against the whole canvas as the batch would leave it. A b
 | People whose acts one node keeps | 1,000, the newest |
 | Scenes; nodes in one; lights in one | 8; 1,000; 8 |
 | `voxels`: fills; edge length in blocks; blocks left standing | 300; 256; 262,144 |
+| Rows of blocks that all fills of one batch go over, with those there are at the end | 20,000,000 |
 | Copies made by one `again`; by one scene | 10,000; 50,000 |
 | Assets of a canvas; their bytes together | 64; 200 MB |
+| Files looked into and batches' fills worked out at once, in the home; for one person | 2; 1 |
 | One asset; one picture's edge | 20 MB; 4,096 pixels |
 | Rendering cost and vertices of one asset; rendering cost in one scene | 1,000,000 and 1,000,000; 3,000,000 |
 | Texture memory once decoded, of one asset; of one scene | 192 MiB; 256 MiB |
 | Geometry memory, of one asset; of one scene | 96 MiB; 256 MiB (what a desk holds of it, below) |
 | glTF nodes; joints of a skin; movements; morph targets of a mesh; part names total | 4,096; 256; 64; 128; 256 KiB |
 
+**What was taken out is remembered as far as there is room**, so that whoever writes it from an older reading is told that it went. Each node keeps 2 KiB of such marks beside its 24 KiB, the newest first. Of the others it keeps one revision, up to which anything may have been taken out: a batch or an undo that goes by something older, and names what is not there and has no mark, is told that it changed, at revision 0, as of a node nobody remembers. What undoes a removal keeps no more of them than the node does. The marks count toward no bound, and no batch is refused for them. Taking out what is not there leaves none.
+
 A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, and both sides hold a file to them by one count, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
 
 ### 4.5 One batch
 
 ```text
- decode ─► check ─► read and inspect each `bring`, stage its copy ─► one write transaction ─► signal
+ decode ─► check ─► fills ─► read, inspect and stage each `bring` ─► one write transaction ─► signal
  closed     scene::check,        outside any transaction;               │
- schema     no row read          bytes hashed and copied                │
+ schema     no row read          fills worked out, bytes copied         │
                                                                         ├ enter: live right, live fence, this thread (below)
                                                                         ├ each brought file still that revision and hash
                                                                         ├ everything the batch touches, against `base` and locks

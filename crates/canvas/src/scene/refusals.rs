@@ -122,6 +122,7 @@ macro_rules! bounds {
 
 bounds! {
     WRITES, "batch_does_too_much", "One batch changes at most 20,000 nodes, properties and entries of lists.";
+    FILLS, "fills_too_much", "The fills of one batch go over at most 20,000,000 rows of blocks together. Draw fewer or smaller ones at a time.";
     NODES, "too_many_nodes", "A canvas holds at most 5,000 nodes.";
     BYTES, "canvas_too_large", "A canvas holds at most 4 MiB.";
     NODE, "node_too_large", "A node, with the facts of every asset it names, is at most 24 KiB.";
