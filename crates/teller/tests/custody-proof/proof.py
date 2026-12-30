@@ -122,7 +122,8 @@ def build(image, folder):
     built = pathlib.Path(metadata["target_directory"]) / triple
     teller = built / "release" / "cyfr-teller"
     if image:
-        teller = folder / "taken"
+        teller = folder / "taken" / "cyfr-teller"
+        teller.parent.mkdir()
         held = run("docker", "create", image).stdout.strip()
         try:
             run("docker", "cp", f"{held}:/usr/local/bin/cyfr-teller", teller)

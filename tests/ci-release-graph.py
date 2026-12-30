@@ -224,11 +224,15 @@ WORKFLOW = {
 }
 
 # The tag check: a job of its own, whose checkout has the whole history: that
-# the commit is on main and proved (scripts/ci/release-commit.sh), the
+# the commit may be released (scripts/ci/release-commit.sh), the
 # version Cargo.toml declares (scripts/release/version.sh), which a tag has to
 # be, and the release's written note.
 TAG_JOB = "version"
 COMMIT_RUN = 'scripts/ci/release-commit.sh "$GITHUB_SHA"'
+# The release job asks it again right before the first thing that is public,
+# for GitHub keeps the tag check's answer when a run's failed jobs are run
+# again. No job after it does: the release is out by then.
+MAY_RELEASE = {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN}
 TAG_RUN = """set -euo pipefail
 declared=$(scripts/release/version.sh) || {
   echo "::error::Cargo.toml declares no release's version for the workspace"
@@ -363,7 +367,7 @@ def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", when=HERE, *
 JOBS = {
     **{name: {"if": HERE, "uses": f"./.github/workflows/{name}.yml"} for name in CHECKS if name != "suites"},
     TAG_JOB: on_a_runner([], {**READS, "actions": "read"}, [
-        {**CHECKOUT, "with": {"fetch-depth": 0}}, {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN},
+        {**CHECKOUT, "with": {"fetch-depth": 0}}, MAY_RELEASE,
         {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN},
     ], outputs={"version": "${{ steps.version.outputs.version }}"}),
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
@@ -394,12 +398,13 @@ JOBS = {
         {"env": {"DIGEST": "${{ steps.manifest.outputs.digest }}"}, "run": RECORD_RUN},
         artifact_up("merged-${{ matrix.image }}", "merged/digest"),
     ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
-    "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {"contents": "write", "id-token": "write", "attestations": "write"}, [
+    "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {
+        "actions": "read", "contents": "write", "id-token": "write", "attestations": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache-dependency-path": "apps/codex/go.sum"}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
-        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
+        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
         GORELEASER_STEP,
         {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
         {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
@@ -1809,7 +1814,7 @@ def plant(repo, files):
 # version of each crate of the root's workspace, but in the one LEFT_BEHIND
 # names, or has the real cargo do it (REAL_CARGO).
 HELPER_GH = r"""#!/usr/bin/env bash
-[ "$1 $2" != "release list" ] || exit 0
+[ "$1 $2 $3" != "api --paginate repos/cyfrworks/cyfr/releases?per_page=100" ] || exit 0
 filter= path=$2
 while [ "$#" -gt 0 ]; do [ "$1" != -q ] || filter=$2; shift; done
 case "$path" in
@@ -2670,6 +2675,15 @@ MUTANTS = [
     ("the manifest validation with an if:", put_on("release", "--manifest", if_="github.event_name == 'push'")),
     ("the manifest validated inside the checkout", replace_in_step("release", "--manifest", '"$RUNNER_TEMP/release/release.json"', "apps/codex/release.json")),
     ("the manifest signed before its validation", move_step("release", "sign-blob", "--manifest")),
+    ("a release that is tried again on the answer of its first try", remove_step("release", "release-commit.sh")),
+    ("the commit asked about once the manifest is signed", move_step("release", "release-commit.sh", "release-note.sh")),
+    ("the commit asked about before the manifest is written", move_step("release", "release-commit.sh", "scaffold.sh")),
+    ("the commit asked about again on the first try alone", put_on("release", "release-commit.sh", if_="github.run_attempt == 1")),
+    ("continue-on-error on the commit's second proof", put_on("release", "release-commit.sh", **MAY_FAIL)),
+    ("the release job without the right to read the runs", on_job("release", lambda j: j["permissions"].pop("actions"))),
+    ("the release job without what was released before", withhold("release", "actions/checkout", "fetch-depth")),
+    ("the tags held back by a red run once the release is out",
+     add_step("tags", {"name": "x", "env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN})),
     ("no manifest signature", remove_step("release", "sign-blob")),
     ("a manifest signature without --bundle", replace_in_step("release", "sign-blob", "--bundle", "--output-signature")),
     ("a manifest signed into the legacy bundle", replace_in_step("release", "sign-blob", " --new-bundle-format", "")),
