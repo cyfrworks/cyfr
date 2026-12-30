@@ -119,23 +119,34 @@ func (s *Store) Ended(home, node string) error {
 // are as Whose has them. That two nodes are both trusted here does not have the one
 // trust the other.
 //
-// A home that this node has a row of is ErrOwn, and nobody's word changes whose it is: that
-// what By had there has ended is written down.
+// A home of this node's own is ErrOwn, and nobody's word changes whose it is: that what By
+// had there has ended is written down. Of one that is another node's yet (Home.Theirs) that
+// one's word alone counts, whatever others show.
 func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error {
 	own := false
 	err := s.write(func(tx *sql.Tx) error {
 		err := isTrusted(tx, c.By, key)
+		var has string
 		if err == nil {
-			own, err = isOwn(tx, c.Home)
+			own, has, err = whose(tx, c.Home)
 		}
 		if err != nil {
 			return err
+		}
+		if has != "" && has != c.By {
+			return &Elses{c.Home, has}
 		}
 		if own {
 			_, err := tx.Exec("UPDATE credentials SET live = 0, epoch = max(epoch, ?) WHERE home_id = ? AND node_id = ? AND by_node = ? AND NOT ?", c.Epoch, c.Home, c.Node, c.By, c.Live)
 			return err
 		}
-		was, err := word(tx, c.Home, c.Node, c.By, kept, shown)
+		var was Credential
+		if has == c.By {
+			// Nothing is kept here but by its word, since the home was to come here from it.
+			was, _, err = bound(tx, c.Home, c.Node)
+		} else {
+			was, err = word(tx, c.Home, c.Node, c.By, kept, shown)
+		}
 		if err != nil {
 			return err
 		}
@@ -154,18 +165,22 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 // While has do done if what was heeded of a home's credential is what counts here still, and
 // before anything else is written down: neither does the home come to this node meanwhile, nor
 // is another's word heeded. So what was allowed before the home came does nothing to it
-// after. It is ErrOwn once this node has a row of the home, *Elses where another's word
-// counts by now, and *Behind where something later was heeded.
+// after. It is ErrOwn once the home is this node's own (whose), *Elses where another's word
+// counts by now, and *Behind where something later was heeded. Of one that is another node's
+// yet (Home.Theirs) nothing is given by any but that one's word. What the home was known by
+// before it came may be taken away still.
 //
 // The whole of hostd.db waits for do.
 func (s *Store) While(c Credential, do func() error) error {
 	return s.write(func(tx *sql.Tx) error {
-		own, err := isOwn(tx, c.Home)
-		if err == nil && own {
-			err = ErrOwn
-		}
-		if err != nil {
+		own, has, err := whose(tx, c.Home)
+		switch {
+		case err != nil:
 			return err
+		case own:
+			return ErrOwn
+		case c.Live && has != "" && has != c.By:
+			return &Elses{c.Home, has}
 		}
 		is, _, err := bound(tx, c.Home, c.Node)
 		switch {
@@ -177,6 +192,23 @@ func (s *Store) While(c Credential, do func() error) error {
 			return &Behind{is.Epoch}
 		}
 		return do()
+	})
+}
+
+// Unplaced has do done unless the home is known at the node, this one, by the word of another
+// that has it, and before it comes to be: so whoever clears up after a home of this node's
+// takes nothing away of one that is placed here.
+func (s *Store) Unplaced(home, node string, do func()) error {
+	return s.write(func(tx *sql.Tx) error {
+		own, _, err := whose(tx, home)
+		if err != nil {
+			return err
+		}
+		is, _, err := bound(tx, home, node)
+		if err == nil && (own || !is.Live) {
+			do()
+		}
+		return err
 	})
 }
 
@@ -230,7 +262,7 @@ func (s *Store) Unbind(home, node, to string) (was Credential, err error) {
 // from now on, whoever's it was: this node's operator says so. It is of a later epoch than
 // any that was heeded, and is no more live than Unbind left it. It is ErrUntrusted for a
 // node that is not trusted, ErrUnknown for a home that was never known here, and ErrOwn
-// for one that this node has a row of.
+// for one of this node's own. One that is another node's yet is that one's alone.
 func (s *Store) Rebind(home, node, to string) error {
 	return s.write(func(tx *sql.Tx) error {
 		was, err := boundTo(tx, home, node, to)
@@ -263,9 +295,13 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 	if err := isNode(tx, to); err != nil {
 		return was, err
 	}
-	own, err := isOwn(tx, home)
-	if err == nil && own {
+	own, has, err := whose(tx, home)
+	switch {
+	case err != nil:
+	case own:
 		err = ErrOwn
+	case has != "" && has != to:
+		err = awaited(tx, home, has)
 	}
 	if err != nil {
 		return was, err
@@ -277,11 +313,35 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 	return was, err
 }
 
+// Awaited is of a home that this node stands by for, or that is on its way here: who has it
+// alone says what is done with it here, and nobody makes it another's before that is over.
+type Awaited struct {
+	Home, By string
+	// Transfer is the one that the home comes by, or empty where this node stands by for it.
+	Transfer string
+}
+
+func (a *Awaited) Error() string {
+	if a.Transfer == "" {
+		return fmt.Sprintf("this node stands by for the home, which the node %s has: it is placed here by that one's word alone for as long as it does. `cyfr-hostd standby clear %s` ends that, and `cyfr-hostd standby takeover %s` has the home be this node's", a.By, a.Home, a.Home)
+	}
+	return fmt.Sprintf("the home is on its way here from the node %s, by whose word alone it is placed here until then: `cyfr-hostd transfer abandon %s`, typed here or there, has it stay there", a.By, a.Transfer)
+}
+
+func awaited(tx *sql.Tx, home, has string) error {
+	is := &Awaited{Home: home, By: has}
+	err := tx.QueryRow("SELECT id FROM transfers WHERE home_id = ? AND state = 'preparing'", home).Scan(&is.Transfer)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return is
+}
+
 // Known is the credential that a home has, or had, at the node, and whether there ever
-// was one. A home that this node has a row of has none that is live by another's word.
+// was one. A home of this node's own (Home.Theirs) has none that is live by another's word.
 func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = home_id), opening
+	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = credentials.home_id AND NOT `+theirs+`), opening
 		FROM credentials WHERE home_id = ? AND node_id = ?`, home, node).Scan(&c.By, &c.Epoch, &c.Live, &c.Opening)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
@@ -289,11 +349,21 @@ func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	return c, err == nil, err
 }
 
-// isOwn is whether this node has a row of the home. For as long as it does nobody else's word
-// counts here for the home, nor for what it keeps: also of one that is removed, whose row
-// goes once nothing is left that is to be deleted.
-func isOwn(tx *sql.Tx, home string) (own bool, err error) {
-	return own, tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?)", home).Scan(&own)
+// whose is whether the home is this node's own, and where it is another's yet, though this one
+// has a row of it (Home.Theirs), which node has it. Of one that is this node's own nobody
+// else's word counts here, nor for what it keeps: also where it is removed, whose row goes once
+// nothing is left that is to be deleted.
+func whose(tx *sql.Tx, home string) (own bool, has string, err error) {
+	err = tx.QueryRow(`SELECT NOT `+theirs+`, coalesce(
+		(SELECT primary_node FROM standbys WHERE home_id = homes.id AND standbys.state = 'standing'),
+		(SELECT from_node FROM transfers WHERE home_id = homes.id AND transfers.state = 'preparing'), '') FROM homes WHERE id = ?`, home).Scan(&own, &has)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	if own {
+		has = ""
+	}
+	return own, has, err
 }
 
 // isNode fails unless the node has a row: its operator trusts it.

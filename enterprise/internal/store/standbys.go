@@ -117,13 +117,16 @@ func addStand(tx *sql.Tx, b Stand) error {
 // MoveStand writes down the state that one is in, and with it, in one step, what
 // the node has and is to have of the home's teller. The rest of the row is as it
 // was made, and one that is over stays as it is.
+//
+// A home that this node takes over by it is known to the Locus by no other's word from then
+// on (gives).
 func (s *Store) MoveStand(b Stand) error {
-	return s.write(func(tx *sql.Tx) error { return moveStand(tx, b) })
+	return s.gives(b.Home, func(tx *sql.Tx) error { return moveStand(tx, b) })
 }
 
 // ShiftStand is MoveStand in one step with the state that the home is in.
 func (s *Store) ShiftStand(b Stand, from, to State) error {
-	return s.write(func(tx *sql.Tx) error {
+	return s.gives(b.Home, func(tx *sql.Tx) error {
 		if err := one(tx, "home "+b.Home+" that is "+string(from), "UPDATE homes SET state = ? WHERE id = ? AND state = ?", to, b.Home, from); err != nil {
 			return err
 		}
@@ -166,7 +169,7 @@ func (s *Store) StandBy(h Home, kept bool, shown [][]byte, b Stand, key ed25519.
 		if err := add(tx, h); err != nil {
 			return err
 		}
-		if err := comes(tx, h.ID, b.Node, b.Primary, kept, shown); err != nil {
+		if err := s.comes(tx, h.ID, b.Node, b.Primary, kept, shown); err != nil {
 			return err
 		}
 		return addStand(tx, b)

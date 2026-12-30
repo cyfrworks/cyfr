@@ -318,3 +318,93 @@ func TestANodeThatHadNothingKeepsNothing(t *testing.T) {
 		}
 	}
 }
+
+// A home that this node stands by for, or that is yet to be handed to it, is another's:
+// that one says what it is known by here. It is this node's from then on, and until all of
+// it is gone, where it is the one that the home leaves.
+func TestAHomeIsAnothersUntilItIsHandedToThisNode(t *testing.T) {
+	comes, leaves := transfer("t1", other), transfer("t1", other)
+	comes.From, comes.To = node("one").ID, node("two").ID
+	leaves.From, leaves.To = comes.To, comes.From
+	at := func(t Transfer, state TransferState) *Transfer { t.State = state; return &t }
+	stands := func(state StandbyState) *Stand {
+		by := stand("s1", other)
+		if by.State = state; state == StandbyTaking {
+			by.Pinned = "v1"
+		}
+		return &by
+	}
+	for what, one := range map[string]struct {
+		state  State
+		by     *Transfer
+		stand  *Stand
+		theirs bool
+	}{
+		"closed":                               {Closed, nil, nil, false},
+		"removed, and not all gone":            {Removed, nil, nil, false},
+		"stood by for":                         {Standby, nil, stands(StandbyStanding), true},
+		"stood by for no more, and not gone":   {Removed, nil, stands(StandbyStanding), true},
+		"being taken over":                     {Standby, nil, stands(StandbyTaking), false},
+		"taken over":                           {Open, nil, stands(StandbyTaken), false},
+		"to come":                              {Moving, at(comes, TransferPreparing), nil, true},
+		"not to come after all, and not gone":  {Removed, at(comes, TransferPreparing), nil, true},
+		"handed to this node":                  {Moving, at(comes, TransferHandedOff), nil, false},
+		"open for the first time":              {Open, at(comes, TransferClaimed), nil, false},
+		"to go, and here still":                {Open, at(leaves, TransferPreparing), nil, false},
+		"on its way from here":                 {Moving, at(leaves, TransferDraining), nil, false},
+		"another's by now, and here still":     {Moving, at(leaves, TransferRouted), nil, false},
+		"another's by now, and not all gone":   {Removed, at(leaves, TransferRouted), nil, false},
+		"here again, after it was to go":       {Closed, at(leaves, TransferAbandoned), nil, false},
+		"another's, by a node that stands by":  {Open, nil, stands(StandbyNamed), false},
+		"moving, which nothing says more of":   {Moving, nil, nil, false},
+		"on standby, which nothing says so of": {Standby, nil, nil, false},
+	} {
+		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+		trusts(t, s, "one", "two")
+		must(t, heeds(s, other, "one", 1, true))
+		row := home(1)
+		row.ID, row.State = other, one.state
+		must(t, s.Add(row))
+		if one.by != nil {
+			must(t, s.AddTransfer(*one.by))
+		}
+		if one.stand != nil {
+			one.stand.Primary = node("one").ID
+			must(t, s.AddStand(*one.stand))
+		}
+		if is := rows(t, s)[0].Theirs; is != one.theirs {
+			t.Errorf("%s: it is another's: %v", what, is)
+		}
+		if is, _, err := s.Known(other, "here"); err != nil || is.Live != one.theirs {
+			t.Errorf("%s: it is known by the other's word: %v, %v", what, is.Live, err)
+		}
+		// What was heeded before is done still, and nobody clears it away, where it counts.
+		did, cleared := false, false
+		is := Credential{Home: other, Node: "here", By: node("one").ID, Epoch: 1, Live: true}
+		if err := s.While(is, func() error { did = true; return nil }); did != one.theirs || !one.theirs && !errors.Is(err, ErrOwn) {
+			t.Errorf("%s: what was heeded is done: %v, %v", what, did, err)
+		}
+		is.By = node("two").ID
+		if err := s.While(is, func() error { return nil }); err == nil {
+			t.Errorf("%s: a third's is done", what)
+		}
+		if err := s.Unplaced(other, "here", func() { cleared = true }); err != nil || cleared == one.theirs {
+			t.Errorf("%s: it is cleared away: %v, %v", what, cleared, err)
+		}
+		if err := heeds(s, other, "one", 2, true); one.theirs != (err == nil) || err != nil && !errors.Is(err, ErrOwn) {
+			t.Errorf("%s: the other's word is heeded: %v", what, err)
+		}
+		// A third node's word counts in neither case, nor does its operator make it count.
+		if err := heeds(s, other, "two", 3, true); err == nil {
+			t.Errorf("%s: a third's word is heeded", what)
+		}
+		if one.theirs {
+			if err := errors.Join(s.Ended(other, "here"), s.Rebind(other, "here", node("two").ID)); !errors.As(err, new(*Awaited)) {
+				t.Errorf("%s: it is a third's by its operator's word: %v", what, err)
+			}
+		}
+		if _, err := s.Draw(other, node("two").ID, "here", 0); (err == nil) != (one.state != Removed && one.state != Moving && one.state != Standby) {
+			t.Errorf("%s: this node has it be known elsewhere: %v", what, err)
+		}
+	}
+}

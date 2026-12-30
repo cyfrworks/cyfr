@@ -115,10 +115,13 @@ func addTransfer(tx *sql.Tx, t Transfer) error {
 // step, the generations and the key that are known by then. The rest of the
 // row is as it was made, and one that is over stays as it is.
 //
+// A home that is handed to this node by it is known to the Locus by no other's word from
+// then on (gives).
+//
 // A home that was handed over by then is held for no restore any more, in the same step:
 // nothing of it opens here again, so there is nothing to declare of it.
 func (s *Store) MoveTransfer(t Transfer) error {
-	return s.write(func(tx *sql.Tx) error { return moveTransfer(tx, t) })
+	return s.gives(t.Home, func(tx *sql.Tx) error { return moveTransfer(tx, t) })
 }
 
 func moveTransfer(tx *sql.Tx, t Transfer) error {
@@ -132,7 +135,8 @@ func moveTransfer(tx *sql.Tx, t Transfer) error {
 }
 
 // isTrusted fails unless the node is trusted, by that key: a transfer begins with
-// one that is, or not at all, and Untrust waits for its end from then on.
+// one that is, or not at all, and Untrust waits for its end from then on, unless the node is
+// held for a restore.
 func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
 	if err := isNode(tx, id); err != nil {
 		return err
@@ -204,7 +208,7 @@ func (s *Store) Expect(h Home, kept bool, shown [][]byte, t Transfer, from ed255
 		if err := add(tx, h); err != nil {
 			return err
 		}
-		if err := comes(tx, h.ID, t.To, t.From, kept, shown); err != nil {
+		if err := s.comes(tx, h.ID, t.To, t.From, kept, shown); err != nil {
 			return err
 		}
 		return addTransfer(tx, t)
@@ -214,7 +218,7 @@ func (s *Store) Expect(h Home, kept bool, shown [][]byte, t Transfer, from ed255
 // Shift moves a home from a state to another and its transfer with it, in one
 // step: neither is ever on the disk without the other.
 func (s *Store) Shift(t Transfer, from, to State) error {
-	return s.write(func(tx *sql.Tx) error {
+	return s.gives(t.Home, func(tx *sql.Tx) error {
 		if err := one(tx, "home "+t.Home+" that is "+string(from), "UPDATE homes SET state = ? WHERE id = ? AND state = ?", to, t.Home, from); err != nil {
 			return err
 		}
@@ -226,7 +230,7 @@ func (s *Store) Shift(t Transfer, from, to State) error {
 // the state that the home is in: what a transfer from before hostd.db was put back says is not
 // what the home is by now (Transfer.Restored). from is empty where the home is not here.
 func (s *Store) Succeed(over, next Transfer, from, to State) error {
-	return s.write(func(tx *sql.Tx) error {
+	return s.gives(over.Home, func(tx *sql.Tx) error {
 		if err := moveTransfer(tx, over); err != nil {
 			return err
 		}

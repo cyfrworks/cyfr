@@ -400,13 +400,20 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			}
 			b.host.Locus = locus
 			b.starts()
-			if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public(), false, nil); err != nil {
+			// The home's own node has it run there.
+			secret := strings.Repeat("0a", 32)
+			if err := errors.Join(b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}, a.key.Public(), false, nil), locus.Give(home, secret)); err != nil {
 				t.Fatal(err)
 			}
 			has := func(when string) {
 				t.Helper()
 				if text, err := os.ReadFile(disk); err != nil || string(text) != "kept" {
 					t.Errorf("%s: the disk is %q, %v", when, text, err)
+				}
+				is := b.stand(home).State
+				own := is == store.StandbyTaking || is == store.StandbyTaken
+				if text, err := os.ReadFile(filepath.Join(b.root, "locus", "homes", home+".json")); err != nil || strings.Contains(string(text), secret) == own {
+					t.Errorf("%s: its Locus knows it by %q, %v", when, text, err)
 				}
 			}
 			// Until something of its teller has come, all of it is made anew by each node.
@@ -437,6 +444,62 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A home is taken over, and does not open: as many as may be are open here. What its own node
+// had it be known by to the Locus here is gone all the same, from the step on by which the home
+// is this node's. So what that node withdraws then has ended, and is told so. Where it does not
+// go the home is not taken over, and is that node's still, with what it runs here.
+func TestWhatRunsHereForAHomesOwnNodeEndsAsTheHomeIsTakenOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	b.stops()
+	locus := &locusdir.Locus{At: "second.example", Folder: filepath.Join(b.root, "locus"), Log: slog.New(slog.NewJSONHandler(b.log, nil))}
+	if err := locus.Make(); err != nil {
+		t.Fatal(err)
+	}
+	b.host.Locus = locus
+	b.change = func(c *homes.Config, _ *Config) { c.MostOpen = 0 }
+	b.starts()
+	if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+		t.Fatal(err)
+	}
+	keeps(t, a, b, home)
+	is := store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}
+	secret := strings.Repeat("0a", 32)
+	if err := errors.Join(b.rows.Heed(is, a.key.Public(), false, nil), b.rows.While(is, func() error { return locus.Give(home, secret) })); err != nil {
+		t.Fatal(err)
+	}
+	known := func(when string, want bool) {
+		t.Helper()
+		text, err := os.ReadFile(filepath.Join(b.root, "locus", "homes", home+".json"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) || strings.Contains(string(text), secret) != want {
+			t.Errorf("%s: its Locus knows it by %q, %v", when, text, err)
+		}
+		if got, _, err := b.rows.Known(home, b.key.ID()); err != nil || got.Live != want {
+			t.Errorf("%s: it is written down as %+v, %v", when, got, err)
+		}
+	}
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	b.rows.Unknown = func(string) error { return errors.New("the disk says no") }
+	b.tries(bucket, home, "what it is known by does not go", "the disk says no")
+	if is := b.stand(home).State; is != store.StandbyStanding {
+		t.Errorf("it is %s", is)
+	}
+	known("it is not taken over", true)
+	b.rows.Unknown = locus.Take
+	b.tries(bucket, home, "it does not open", "as many homes are open")
+	if is := b.stand(home).State; is != store.StandbyTaking {
+		t.Errorf("it is %s", is)
+	}
+	known("it is taken over, and does not open", false)
+	// What the other says of it from then on is nothing here.
+	is.Epoch, is.Live = 2, false
+	if err := b.rows.Heed(is, a.key.Public(), false, nil); !errors.Is(err, store.ErrOwn) {
+		t.Errorf("what is withdrawn: %v", err)
+	}
+	known("it is withdrawn", false)
 }
 
 // No node stands by for a home with what is kept there by another's word, or by nobody's that

@@ -17,8 +17,10 @@ import (
 // asked before anybody is given it, before it is deleted, and before the home itself comes
 // to be the node's (word).
 //
-// A home that this node has a row of is nobody else's to place here, so whatever is kept
-// under its id is what was found to be the home's as it came, or was made by it since.
+// A home of this node's own is nobody else's to place here, so whatever is kept under its id
+// is what was found to be the home's as it came, or was made by it since. One that this node
+// stands by for, or that is yet to be handed to it, is placed here by the node that has it and
+// by no other: what comes to be kept meanwhile is the home's too.
 
 // Elses is of what is kept on a node under a home's id and is not there by the word of the
 // node that asks for it. By is the node by whose word it is, or empty where nothing says
@@ -121,7 +123,13 @@ func signedOver(tx *sql.Tx, home string, shown [][]byte) (map[string]identity.Ha
 // and by the handovers that it shows.
 func (s *Store) Whose(home, node, by string, kept bool, shown [][]byte) error {
 	return s.write(func(tx *sql.Tx) error {
-		_, err := word(tx, home, node, by, kept, shown)
+		_, has, err := whose(tx, home)
+		if err == nil && has != "" && has != by {
+			err = &Elses{home, has}
+		}
+		if err == nil && has == "" {
+			_, err = word(tx, home, node, by, kept, shown)
+		}
 		return err
 	})
 }
@@ -129,14 +137,55 @@ func (s *Store) Whose(home, node, by string, kept bool, shown [][]byte) error {
 // comes fails, by *Elses, where a home is to come to the node, this one, from another by
 // whose word what is kept here is not. Where that one had it signed over to it, that is
 // written down. Nothing else is: a home that does not come after all leaves whose word
-// counts here as it was.
-func comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]byte) error {
+// counts here as it was. What the Locus knew the home by from anybody but the one that it
+// comes from is gone before that.
+func (s *Store) comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]byte) error {
 	was, err := word(tx, home, node, from, kept, shown)
-	if err != nil || was.By == "" || was.By == from {
+	if err != nil || was.By == from {
+		return err
+	}
+	if err := s.unknown(home); err != nil || was.By == "" {
 		return err
 	}
 	_, err = tx.Exec(written, home, node, from, was.Epoch+1, false, was.Opening)
 	return err
+}
+
+// gives does what may make a home this node's own that is another's yet (Home.Theirs). Where
+// it does, the home is known to the Locus here no more by that one's word: that is gone before
+// the step is written, and where it does not go nothing is. So whoever opens the home finds
+// nothing of the other's, and that one may take what it withdraws for ended, whether or not
+// the home comes to open here. Where the step is not on the disk in the end, the Locus knows
+// less than hostd.db says: the home is not placed here then before the other node says so anew.
+func (s *Store) gives(home string, step func(*sql.Tx) error) error {
+	return s.write(func(tx *sql.Tx) error {
+		_, has, err := whose(tx, home)
+		if err != nil {
+			return err
+		}
+		if err := step(tx); err != nil || has == "" {
+			return err
+		}
+		own, _, err := whose(tx, home)
+		if err != nil || !own {
+			return err
+		}
+		if err := s.unknown(home); err != nil {
+			return err
+		}
+		_, err = tx.Exec("UPDATE credentials SET live = 0 WHERE home_id = ? AND by_node = ?", home, has)
+		return err
+	})
+}
+
+func (s *Store) unknown(home string) error {
+	if s.Unknown == nil {
+		return nil
+	}
+	if err := s.Unknown(home); err != nil {
+		return fmt.Errorf("the home is known to this node's Locus by another node's word still: %w", err)
+	}
+	return nil
 }
 
 // Follows writes down, of a home that this node has a row of and that is the node to's since

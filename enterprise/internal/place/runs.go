@@ -537,14 +537,14 @@ func (r *runs) bare() (is report, err error) {
 	return is, nil
 }
 
-// owned are the homes that this node has a row of. Of none is anything given to another node
-// here, nor taken from it: also of one that is removed, until all of it is gone that is to
-// be deleted.
+// owned are the homes that are this node's own (store.Home). Of none is anything given to
+// another node here, nor taken from it: also of one that is removed, until all of it is gone
+// that is to be deleted.
 func (r *runs) owned() (map[string]bool, error) {
 	rows, err := r.Rows.Homes()
 	mine := map[string]bool{}
 	for _, row := range rows {
-		mine[row.ID] = true
+		mine[row.ID] = !row.Theirs
 	}
 	return mine, err
 }
