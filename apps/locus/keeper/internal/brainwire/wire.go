@@ -428,9 +428,6 @@ func held(sentence string) string {
 	return cutAt(sentence, MaxDetailBytes-len(cutMark)) + cutMark
 }
 
-// maskMarker stands where whoever carries a line masked a credential in it.
-const maskMarker = "[REDACTED]"
-
 // cutMark stands in a reason for the words a cut left out.
 const cutMark = "…"
 
@@ -606,12 +603,6 @@ func updatedOK(members map[string]json.RawMessage) bool {
 	return after == ""
 }
 
-// written is how long s was at the least as its driver wrote it. A credential
-// in it is masked on its way to the holder, which makes a short one longer.
-func written(s string) int {
-	return len(s) - strings.Count(s, maskMarker)*(len(maskMarker)-1)
-}
-
 func ofType(ft fieldType, raw json.RawMessage) bool {
 	switch ft {
 	case tID:
@@ -622,7 +613,7 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return isString(raw) && json.Unmarshal(raw, &s) == nil
 	case tDetail:
 		var s string
-		return isString(raw) && json.Unmarshal(raw, &s) == nil && written(s) <= MaxDetailBytes
+		return isString(raw) && json.Unmarshal(raw, &s) == nil && len(s) <= MaxDetailBytes
 	case tCount:
 		return IsCount(raw)
 	case tBoolean:
@@ -695,7 +686,7 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return OneOf(raw, kinds)
 	case tText:
 		var s string
-		return isString(raw) && json.Unmarshal(raw, &s) == nil && written(s) <= MaxQuestionBytes
+		return isString(raw) && json.Unmarshal(raw, &s) == nil && len(s) <= MaxQuestionBytes
 	case tQuestionKind:
 		return OneOf(raw, questionKinds)
 	case tOutcome:
