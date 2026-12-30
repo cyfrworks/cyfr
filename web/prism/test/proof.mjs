@@ -254,6 +254,39 @@ async function slice() {
   await page.waitFor(KERNEL, "no card", () => !document.querySelector("dialog.system").open);
   step("an ask and a restore's checklist are drawn as text with their own answers, and settled by the kernel");
 
+  // ── a card with long names for its facts ───────────────────
+  const entry = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
+  const given = [
+    ["New in its environment", '{"is":{"text":"CET"},"name":"TZ"}'],
+    ["Given again in its environment, after you took it back or changed it", `{"is":{"credential":{"entry":"${entry}"}},"name":"API_TOKEN"}`],
+    ["Provider keys given again, after you took them back or changed them", `{"entry":"${entry}","provider":"anthropic","url":"https://gateway.example/v1"}`],
+    ["Command", "cyfr-claude-code claude"],
+  ];
+  const named = home.raise({ kind: "line", title: "Change this program?", facts: given.map(([label, value]) => ({ label, value, untrusted: false })), verdicts: ["deny", "allow_once"] });
+  await page.waitFor(KERNEL, "the card with long names", says, CARD, "Change this program?");
+  /** What of the card is out of view to a side, and the least of a line that what a fact says has. */
+  const beside = () => {
+    const dialog = document.querySelector("dialog.system");
+    const within = dialog.getBoundingClientRect();
+    const drawn = [...dialog.querySelectorAll("dt, dd")];
+    const line = dialog.querySelector("dl").getBoundingClientRect().width;
+    return {
+      out: drawn.filter((made) => made.getBoundingClientRect().left < within.left || made.getBoundingClientRect().right > within.right).map((made) => made.textContent),
+      scrolls: dialog.scrollWidth > dialog.clientWidth,
+      half: [...dialog.querySelectorAll("dd")].every((made) => made.getBoundingClientRect().width >= line / 2),
+    };
+  };
+  for (const width of [1280, 360, 240]) {
+    await page.resize(width, 900);
+    await page.waitFor(KERNEL, "the card at its width", (most) => innerWidth === most && document.querySelector("dialog.system").getBoundingClientRect().right <= most, width);
+    assert.deepEqual(await page.call(KERNEL, beside), { out: [], scrolls: false, half: true }, `${width} wide`);
+  }
+  await page.resize(1280, 900);
+  await answer("Change this program?", "Deny");
+  assert.equal(await within(named, "the card's answer at the home"), "deny");
+  await page.waitFor(KERNEL, "the card with long names answered", () => !document.querySelector("dialog.system").open);
+  step("what a card says is in view beside however long a name, in the narrowest window too");
+
   // ── the session ends ─────────────────────────────────────
   await page.call(APP, click, "button", "Add a credential");
   await page.waitFor(KERNEL, "the secret form", says, FORM, "Add a credential");
