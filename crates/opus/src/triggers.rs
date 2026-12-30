@@ -522,7 +522,7 @@ pub(crate) fn function(
 ) -> Result<(EntryRef, json::Value), Refusal> {
     match opus.compendium.entries().start(rows, entry, name)? {
         Start::Unused => Err(UNUSED),
-        Start::Unknown => Err(NO_FUNCTION),
+        Start::Unknown(_) => Err(NO_FUNCTION),
         Start::Function(version, function) => Ok((version, function)),
     }
 }

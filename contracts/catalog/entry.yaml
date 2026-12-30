@@ -139,10 +139,12 @@ operations:
           # `unused` where no version of the entry is, and `unknown` where it
           # has no function of that name to call.
           is: { type: string, enum: [unused, unknown, takes_none, takes] }
+          # The version that was looked at, where one is in use.
+          version: { $ref: "#/$defs/Version" }
           # The argument it is given the delivery in, which the webhook's own
           # input leaves out.
           fills: { type: string, maxLength: 200 }
-          # Some of those a webhook may start.
+          # Some of those a webhook may start, by a name it can be asked for by.
           others:
             type: array
             maxItems: 8

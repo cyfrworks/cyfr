@@ -58,7 +58,8 @@
                 "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
               }
             },
-            "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -102,7 +103,8 @@
                 "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
               }
             },
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -1626,6 +1628,125 @@
           },
           "expect": "refused",
           "why": "title a number"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a"
+          },
+          "expect": "accepted",
+          "why": "version left out"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "version": null
+          },
+          "expect": "refused",
+          "why": "version null"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "version": ""
+          },
+          "expect": "refused",
+          "why": "version empty"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "version one character past its most"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "version at its most"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "version": 1
+          },
+          "expect": "refused",
+          "why": "version a number"
         }
       ]
     },
