@@ -653,7 +653,7 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Put files here").click();
   for (let turn = 0; turn < 20; turn++) await settle();
   assert.deepEqual(kernel.picks, [{ accept: [], many: true }]);
-  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, undefined, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
+  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, 0, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
 
   const [held, revoked]: [Blob[], string[]] = [[], []];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (held.push(blob), `blob:null/${held.length}`));
@@ -672,6 +672,195 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.equal(long.tagged("pre")[0]?.textContent.length, 50_000);
   long.button("Its folder").click();
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
+});
+
+/** A home that holds files as one does: over another revision than was seen it writes nothing. */
+function holding(held: Record<string, { revision: number; text: string; isBinary?: true }>) {
+  const read = ({ path, from = 0 }: Json) => {
+    const there = held[path];
+    const next = there && from + 40_000 < there.text.length ? { next: from + 40_000 } : {};
+    const piece = there?.text.slice(from, from + 40_000) ?? "";
+    return there ? { piece: { content: there.isBinary ? { base64: Buffer.from(piece, "latin1").toString("base64") } : { text: piece }, revision: there.revision, size: there.text.length, ...next } } : refusal("file_not_found", "There is no such file.", "not_found");
+  };
+  const write = ({ path, seen, behind, content }: Json) => {
+    const there = held[path];
+    const at = { revision: there?.revision ?? 0, size: there?.text.length ?? 0 };
+    const text = content.text ?? Buffer.from(content.base64, "base64").toString();
+    // What it has already it is not written again, whatever was seen: that is said of it.
+    const isThere = behind ? at.size === behind + text.length && there?.text.endsWith(text) : there?.text === text;
+    if (isThere) return { written: { ...at, already: true } };
+    if ((seen !== undefined && seen !== at.revision) || (behind && behind !== at.size)) return { changed: at };
+    held[path] = { revision: at.revision + 1, text: behind ? there?.text + text : text };
+    return { written: { revision: at.revision + 1, size: held[path].text.length } };
+  };
+  return { "file.read": read, "file.write": write };
+}
+const picked = (name: string, text: string) => ({ name, media: "", size: text.length, bytes: new Uint8Array(Buffer.from(text)).buffer });
+
+test("a new text file never takes the place of one that is there unless its person says so, and another name is a new file", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const { ground: on } = await ground(holding(held as never));
+  const made = await shown(files(on));
+  const open = form(made, "New text file");
+  await fill(made, "New text file", { Called: "notes.md", Content: "typed" });
+  assert.deepEqual([held["data/notes.md"].text, open.tagged("textarea")[0]?.value], ["old", "typed"]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There is a notes\.md here already, 3 bytes\./);
+  assert.equal(open.tagged("pre")[0]?.textContent, "old");
+
+  // The yes was asked for that file: another name takes the question back, and is asked of anew.
+  const name = open.tagged("input")[0] as Page;
+  name.value = "mine.md";
+  name.dispatch("input");
+  assert.equal(open.classed("trouble")[0]?.textContent, "");
+  held["data/mine.md"] = { revision: 2, text: "also old" };
+  open.button("New text file").click();
+  await shown({ element: made as never });
+  assert.equal(held["data/mine.md"].text, "also old");
+  open.button("Replace it").click();
+  await shown({ element: made as never });
+  assert.deepEqual([held["data/mine.md"], held["data/notes.md"].text], [{ revision: 3, text: "typed" }, "old"]);
+});
+
+test("what would be replaced is shown whole, or says that it is not and is there to be downloaded", async () => {
+  const [long, huge] = ["0123456789".repeat(10_000), "h".repeat(2_000_001)];
+  const held = { "data/long.txt": { revision: 4, text: long }, "data/a.bin": { revision: 5, text: "\u00ff\u00fe", isBinary: true as const }, "data/huge.txt": { revision: 6, text: huge } };
+  const listed = Object.entries(held).map(([path, { revision, text }], at) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: at * 86_400_000 } }));
+  const { ground: on, kernel } = await ground({ ...holding(held), "file.list": ({ after }: Json) => ({ files: after ? { files: listed.slice(1) } : { files: listed.slice(0, 1), next: "long.txt" } }) });
+  const made = await shown(files(on));
+  const open = form(made, "New text file");
+  const tries = async (name: string) => {
+    await fill(made, "New text file", { Called: name, Content: "mine" });
+    for (let turn = 0; turn < 60; turn++) await settle();
+  };
+  await tries("long.txt");
+  assert.deepEqual([open.tagged("pre")[0]?.textContent === long, open.classed("send")[0]?.textContent], [true, "Replace it"]);
+  open.button("Cancel").click();
+
+  for (const [name, why, at] of [["a.bin", "It is not text. It is 2 bytes", 1], ["huge.txt", "It is too long to show here. It is 2.0 MB", 2]] as const) {
+    await tries(name);
+    const written = new Date(at * 86_400_000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    assert.ok(open.textContent.includes(`${why}, written ${written}. Download it to look at it before it is replaced.`), name);
+    assert.deepEqual(open.tagged("pre"), []);
+    open.button("Download the one that is here").click();
+    await settle();
+    assert.deepEqual(kernel.hosted.at(-1), ["download", `data/${name}`]);
+    const reads = kernel.asked("file.write").length;
+    open.button("Replace it unseen").click();
+    await shown({ element: made as never });
+    assert.deepEqual([kernel.asked("file.write").length - reads, kernel.asked("file.write").at(-1)?.seen], [1, at + 4]);
+  }
+});
+
+test("a file put here never takes the place of one that is there unless its person says so, and none is lost in silence", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const writes = holding(held as never);
+  let away = false;
+  const { ground: on, kernel } = await ground({ ...writes, "file.write": (args: Json) => (away && (args.path === "data/late.txt" || args.behind) ? refusal("unavailable", "Your CYFR is out of reach.") : writes["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => [row.tagged("strong")[0]?.textContent, row.classed("quiet")[0]?.textContent]);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 20; turn++) await settle();
+  };
+  const big = "b".repeat(200_000);
+  away = true;
+  kernel.picked = [picked("notes.md", "new"), picked("late.txt", "late"), picked("big.bin", big), picked("free.txt", "free")];
+  await press("Put files here");
+  assert.deepEqual(waits(), [
+    ["notes.md", "There is one here already, 3 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."],
+    ["late.txt", "It was not put here. Your CYFR is out of reach."],
+    ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
+  ]);
+  assert.deepEqual([held["data/notes.md"].text, held["data/free.txt"].text], ["old", "free"]);
+  assert.ok(made.tagged("pre").some((shown) => shown.textContent === "old"), "what would be replaced is shown");
+  assert.equal(made.classed("feedback")[0]?.textContent, "Not every file was put here: see below.");
+
+  // What was there changed again since it was asked: that is asked too.
+  held["data/notes.md"] = { revision: 5, text: "newer" };
+  await press("Replace it");
+  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There is one here already, 5 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."]]);
+  await press("Replace it");
+  away = false;
+  await press("Try again");
+  await press("Try again");
+  assert.deepEqual([held["data/notes.md"].text, held["data/late.txt"].text, held["data/big.bin"].text === big, waits()], ["new", "late", true, []]);
+
+  // A page that is left asks for no files any more: what would be chosen then would go nowhere.
+  assert.equal(kernel.picking?.aborted, false);
+  view.end?.();
+  assert.equal(kernel.picking?.aborted, true);
+});
+
+test("a piece of an upload goes behind that very upload alone, however alike another file there is", async () => {
+  const [first, rest] = ["a".repeat(180_000), "b".repeat(1_000)];
+  const held: Json = { "data/big.txt": { revision: 4, text: first }, "data/same.txt": { revision: 2, text: "same" } };
+  const home = holding(held as never);
+  let meanwhile = () => {};
+  const { ground: on, kernel } = await ground({ ...home, "file.write": (args: Json) => (args.behind && meanwhile(), home["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => row.tagged("strong")[0]?.textContent);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 40; turn++) await settle();
+  };
+  // Its first piece is all of the file that is there: that is another's, and nothing is hung on it. A file that is the same whole is there.
+  kernel.picked = [picked("big.txt", first + rest), picked("same.txt", "same")];
+  await press("Put files here");
+  assert.deepEqual([held["data/big.txt"].revision, held["data/big.txt"].text.length, waits()], [4, 180_000, ["big.txt"]]);
+
+  // Somebody puts another there between two pieces, as long as all of this one and with the same end.
+  const theirs = "c".repeat(180_000) + rest;
+  meanwhile = () => {
+    held["data/big.txt"] = { revision: 9, text: theirs };
+    meanwhile = () => {};
+  };
+  await press("Replace it");
+  assert.equal(held["data/big.txt"].text === theirs, true);
+  assert.deepEqual([waits(), made.tagged("pre").some((shown) => shown.textContent === theirs)], [["big.txt"], true]);
+  await press("Replace it");
+  assert.deepEqual([held["data/big.txt"].text === first + rest, waits()], [true, []]);
+});
+
+test("what is downloaded before a file is replaced is the one that was described, or the one there is now is described", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff\u00fe", isBinary: true } };
+  const file = held["data/a.bin"];
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": () => ({ files: { files: [{ file: { name: "a.bin", revision: file.revision, size: file.text.length, written_at: 1 } }] } }) });
+  const changes = () => void ((file.revision += 1), (file.text += "\u00ff"));
+  const view = files(on);
+  const made = await shown(view);
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await shown(view);
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await shown(view);
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const download = kernel.download.bind(kernel);
+  let size = 2;
+  for (const prompt of [() => open, upload]) {
+    for (const isDuring of [false, true]) {
+      assert.ok(prompt().textContent.includes(`It is ${size} bytes`), `${size}`);
+      const saved = kernel.hosted.length;
+      if (!isDuring) changes();
+      kernel.download = (of) => (isDuring && changes(), download(of));
+      prompt().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+      size++;
+      // One that is another already is not saved at all.
+      assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
+    }
+    // The other prompt is still of the one it was made of: it is not replaced by that.
+    if (prompt !== upload) {
+      upload().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    }
+  }
+  upload().button("Replace it unseen").click();
+  await shown(view);
+  assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
@@ -729,6 +918,89 @@ test("the file that keeps how a person's Prism looks says what it is, and is cha
   const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
   assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
   assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
+});
+
+test("a prompt goes with the file it is about, and an answer that comes late brings none back", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true }, "data/b.bin": { revision: 6, text: "\u00ff\u00ff", isBinary: true } };
+  const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+  const view = files(on);
+  const made = await shown(view);
+  const rest = async () => {
+    for (let turn = 0; turn < 3; turn++) await shown(view);
+  };
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await rest();
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await rest();
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const offered = "Download the one that is here";
+
+  // It is gone by the time it is to be downloaded: nothing is saved, and there is nothing to replace.
+  delete held["data/a.bin"];
+  for (const prompt of [open, upload()]) {
+    prompt.button(offered).click();
+    await rest();
+  }
+  assert.deepEqual(kernel.hosted, []);
+  assert.throws(() => open.button(offered));
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, open.tagged("textarea")[0]?.value], ["New text file", "What was here is gone. Nothing was saved, and what you filled in is still here.", "typed"]);
+  assert.match(upload().textContent, /The one that was here is gone, and this one was not put here\./);
+
+  // Another name was typed while the one before was still being downloaded, and that changed: what is asked is of the new name alone.
+  const path = open.tagged("input")[0] as Page;
+  path.value = "b.bin";
+  path.dispatch("input");
+  await fill(made, "New text file", {});
+  await rest();
+  let come: () => void = () => {};
+  const download = kernel.download.bind(kernel);
+  kernel.download = async (of) => (await new Promise<void>((resolve) => (come = resolve)), download(of));
+  open.button(offered).click();
+  await rest();
+  path.value = "c.txt";
+  path.dispatch("input");
+  held["data/b.bin"].revision = 7;
+  come();
+  await rest();
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, made.classed("trouble")[0]?.textContent], ["New text file", "", ""]);
+  assert.throws(() => open.button(offered));
+});
+
+test("a file that goes or changes as it is downloaded takes its prompt with it, and one that could not be saved keeps it", async () => {
+  for (const [refused, isLeft] of [[refusal("file_not_found", "There is no such file.", "not_found"), false], [refusal("file_changed", "That file changed while it was read. Try again."), false], [refusal("piece_invalid", "Nothing is read from there. Read on from what the piece before named.", "invalid_argument"), false], [refusal("too_large", "That file is over 64 MB, more than this page saves.", "invalid_argument"), true]] as const) {
+    const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } };
+    const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+    const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+    const view = files(on);
+    const made = await shown(view);
+    const rest = async () => {
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    };
+    kernel.picked = [picked("a.bin", "mine")];
+    made.button("Put files here").click();
+    await rest();
+    await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+    await rest();
+    const open = form(made, "New text file");
+    const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+    // It was still there as the download began, and the kernel found another as it read on.
+    kernel.download = async () => {
+      if (refused.refusal.reason === "file_not_found") delete held["data/a.bin"];
+      if (["file_changed", "piece_invalid"].includes(refused.refusal.reason)) held["data/a.bin"] = { revision: 6, text: "text by now" };
+      throw refused;
+    };
+    for (const prompt of [() => open, upload]) {
+      if (!isLeft) Object.assign(held, { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } });
+      prompt().button("Download the one that is here").click();
+      await rest();
+      const labels = prompt().tagged("button").map(({ textContent }) => textContent);
+      assert.equal(labels.includes("Replace it unseen"), isLeft, refused.message);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", isLeft ? /over 64 MB/ : /changed or removed meanwhile/);
+    }
+  }
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {

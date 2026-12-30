@@ -139,7 +139,8 @@ export interface There {
 }
 /** How a form looks at what is there. */
 export interface Over {
-  there(filled: Filled): Promise<There>;
+  /** `anew` has it looked at once more, where what is shown of it turned out to be of another or gone. It resolves to whether that was still shown: what was asked about since is left as it is. */
+  there(filled: Filled, anew: () => Promise<boolean>): Promise<There>;
   /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
   looksFirst?: true;
 }
@@ -172,6 +173,7 @@ const sends = new WeakMap<Kernel, Sent>();
 const ENDINGS = 50;
 
 const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
+const GONE = "What was here is gone. Nothing was saved, and what you filled in is still here.";
 const OPEN_AGAIN = "Open the page again to see it as it is now.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
 const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
@@ -309,13 +311,26 @@ export class Page implements View {
       return { key, isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
     };
     let shown: number | undefined;
+    /** What is asked about, or nothing any more: another name, another look, or a form that was closed ends it. */
+    let asked: There | undefined;
     /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
     const stands = (says = "", there?: There) => {
+      asked = there;
       shown = there?.now?.send === undefined ? undefined : there.revision;
       trouble.textContent = says;
       send.textContent = there?.now?.send ?? label;
       current.replaceChildren(...(there?.now?.shown ?? []));
       current.hidden = current.children.length === 0;
+    };
+    const look = async (filled: Filled, over: Over): Promise<There> => {
+      const found: There = await over.there(filled, async () => {
+        if (asked !== found) return false;
+        const now = await look(filled, over).catch(() => undefined);
+        if (asked !== found) return false;
+        stands(now?.now?.says ?? (now ? GONE : CHANGED), now);
+        return true;
+      });
+      return found;
     };
     const run = async () => {
       const mine = ++attempt;
@@ -347,23 +362,23 @@ export class Page implements View {
         const key = keyOf(filled);
         let seen = shown;
         if (seen === undefined && over?.looksFirst) {
-          const there = await over.there(filled);
+          const there = await look(filled, over);
           if (isOver()) return undefined;
           if (there.now) return stands(there.now.says, there);
           seen = there.revision;
         }
-        const asked = args(filled, seen);
+        const call = args(filled, seen);
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);
         sent.waiting.set((sending = key), new Set([tell]));
-        const answer = await kernel.call(op, asked);
+        const answer = await kernel.call(op, call);
         const isChanged = changed(answer) !== undefined;
         if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
         answered();
         if (!isChanged) return answer as Done<Name>;
         stands(over ? CHANGED : `${CHANGED} ${OPEN_AGAIN}`);
-        const there = await over?.there(filled).catch(() => undefined);
+        const there = over && (await look(filled, over).catch(() => undefined));
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);
         else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
@@ -414,7 +429,7 @@ export class Page implements View {
     for (const { field, element } of made) {
       if (!field.names) continue;
       element.addEventListener("input", () => {
-        if (shown !== undefined) stands();
+        if (asked) stands();
         tell();
       });
     }
