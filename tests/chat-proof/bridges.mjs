@@ -184,7 +184,7 @@ export async function pair(ctx, platform) {
   const [app, target] = apps.get(platform) ?? [];
   if (typeof app !== "function") assert.fail("Unknown chat platform");
   const store = async (name, value, kind = "chat") =>
-    (await alice.stores({ name: platform + " " + name, kind, fields: { value }, destination: target })).entry;
+    (await alice.stores({ name: platform + " " + name, kind, fields: { value }, ...(kind === "signing" ? {} : { destination: target }) })).entry;
   const args = { platform, bot: await store("bot", key) };
   if (platform === "slack") args.opened_with = await store("opener", second);
   if (platform === "whatsapp") args.signed_with = await store("signature", second, "signing");

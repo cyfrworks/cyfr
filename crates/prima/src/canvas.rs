@@ -505,8 +505,13 @@ mod tests {
             ("/pick/world/w", Some(json!(0))),
             ("/pick/normal/x", Some(json!(0.5))),
         ] {
-            let refused = read(&with(at, value.clone()));
-            assert_eq!(refused, Err(Misread::Malformed), "{at} {value:?}");
+            let member = at.split('/').nth(1).unwrap().to_owned();
+            let why = match (at, &value) {
+                ("/seen", _) => Misread::Malformed,
+                ("/revision" | "/nodes", None) => Misread::Missing(member),
+                _ => Misread::Unreadable(member),
+            };
+            assert_eq!(read(&with(at, value.clone())), Err(why), "{at} {value:?}");
         }
     }
 }

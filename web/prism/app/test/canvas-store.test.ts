@@ -8,8 +8,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DESK, preflightCanvas } from "../src/canvas/preflight.ts";
 import { CanvasStore, type Notice, type Told, whyNot } from "../src/canvas/store.ts";
-import type { FormField, NodeView } from "../src/canvas/types.ts";
+import type { Asset, FormField, NodeView } from "../src/canvas/types.ts";
 import { FakeHome, THREAD, batch, later, page, settle, view } from "./canvas.ts";
 
 const note = (node: string, text: string, changed = 1, more: Partial<NodeView> = {}) => view(node, { note: { text } }, { changed, rect: { x: 0, y: 0, w: 200, h: 200 }, ...more });
@@ -531,10 +532,72 @@ test("a change is taken only with assets that are assets: one that is empty, or 
   for (const asset of [good, { ...good, media: "glb", model: facts }, ...wrong]) {
     const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4)]) });
     await settle();
-    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [note("a", "changed", 5)], gone: [], assets: [asset] } });
+    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [{ ...note("a", "changed", 5), is: { image: { asset: "plate" } } }], gone: [], assets: [asset] } });
     const taken = !wrong.includes(asset);
     assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
   }
+});
+
+test("a canvas at its most files that names another in place of one counts what it names now, as a fresh reading does", async () => {
+  const file = (nth: number): Asset => ({ asset: `pic_${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}`, media: "png", size: 33, texture_bytes: 64, width: 4, height: 4 });
+  const shows = (nth: number, asset: string, more: Partial<NodeView> = {}) => view(`n${nth}`, nth === 0 ? { solid: { form: "cuboid", material: { texture: asset } } } : { image: { asset } }, more);
+  const first = Array.from({ length: DESK.assets }, (_, nth) => shows(nth, file(nth).asset));
+  const { home, store } = opened({ "canvas.read": page(4, first, { assets: first.map((_, nth) => file(nth)) }) });
+  await settle();
+  // A material's picture is a file of the canvas as an image is.
+  assert.deepEqual([store.assets().length, store.assets()[0]?.asset, preflightCanvas(store.assets(), [], DESK).assets.size], [64, "pic_00", 0]);
+  // Two nodes come to name files the canvas did not have, in place of two it had.
+  home.says("canvas.changes", batch(5, [shows(0, "pic_64", { changed: 5 }), shows(63, "pic_65", { changed: 5 })], [], [file(64), file(65)]));
+  const after = store.assets().map(({ asset }) => asset);
+  assert.deepEqual([after.length, after.includes("pic_00"), after.includes("pic_63"), after.slice(-2), preflightCanvas(store.assets(), [], DESK).assets.size], [64, false, false, ["pic_64", "pic_65"], 0]);
+  // A reading begun anew holds the same.
+  const fresh = opened({ "canvas.read": page(5, [shows(0, "pic_64"), ...first.slice(1, 63), shows(63, "pic_65")], { assets: [...first.slice(1, 63).map((_, nth) => file(nth + 1)), file(64), file(65)] }) });
+  await settle();
+  assert.deepEqual(fresh.store.assets(), store.assets());
+});
+
+const photo = (asset: string, digit: string, size: number): Asset => ({ asset, blob: `sha256:${digit.repeat(64)}`, media: "png", size, texture_bytes: size * 2, width: 4, height: 4 });
+const image = (node: string, asset: string, changed: number) => view(node, { image: { asset } }, { changed });
+
+test("a page that comes late brings no facts of a file its node names no more: a name used again stands for its new file, as a fresh reading has it", async () => {
+  const late = later<unknown>();
+  const { home, store } = opened({ "canvas.read": ({ after }: { after?: string }) => (after === undefined ? page(4, [note("a", "a")], { next: "a" }) : late.promise) });
+  await settle();
+  home.says("canvas.changes", batch(5, [image("pic", "y", 5)], [], [photo("y", "2", 20)]));
+  home.says("canvas.changes", batch(6, [image("pic", "x", 6)], [], [photo("x", "3", 30)]));
+  late.resolve(page(4, [image("pic", "x", 4)], { assets: [photo("x", "1", 10)] }));
+  await settle();
+  const fresh = opened({ "canvas.read": page(6, [note("a", "a"), image("pic", "x", 6)], { assets: [photo("x", "3", 30)] }) });
+  await settle();
+  assert.deepEqual([store.standing, store.asset("x"), store.assets()], ["live", photo("x", "3", 30), fresh.store.assets()]);
+});
+
+test("of two nodes that name one file, the one that changed last says what the name stands for, whichever is told first", async () => {
+  const late = later<unknown>();
+  const { home, store } = opened({ "canvas.read": ({ after }: { after?: string }) => (after === undefined ? page(4, [image("a", "y", 1)], { assets: [photo("y", "2", 20)], next: "a" }) : late.promise) });
+  await settle();
+  // An item tells a node as it is now: this one has the new file already, and the other node's leaving the old one is told next.
+  home.says("canvas.changes", batch(5, [image("a", "x", 7)], [], [photo("x", "3", 30)]));
+  late.resolve(page(4, [image("b", "x", 4)], { assets: [photo("x", "1", 10)] }));
+  await settle();
+  assert.deepEqual(store.assets(), [photo("x", "3", 30)]);
+  home.says("canvas.changes", batch(6, [], [{ node: "b", at: 6 }]));
+  assert.deepEqual(store.assets(), [photo("x", "3", 30)]);
+});
+
+test("a file is known for as long as a node names it, as its own or as a material's picture, and no longer", async () => {
+  const box = (texture: string | undefined, changed: number) => view("box", { solid: { form: "cuboid", material: texture === undefined ? {} : { texture } } }, { changed });
+  const { home, store } = opened({ "canvas.read": page(4, [image("pic", "f0", 1), box("f0", 1)], { assets: [photo("f0", "1", 10)] }) });
+  await settle();
+  const known = (names: string[]) => names.filter((name) => store.asset(name) !== undefined);
+  // One of the two that name it comes to name another, over and over: the first file stays for the other.
+  const names = Array.from({ length: 200 }, (_, nth) => `f${nth}`);
+  for (const [nth, name] of names.entries()) if (nth > 0) home.says("canvas.changes", batch(4 + nth, [image("pic", name, 4 + nth)], [], [photo(name, "2", 20)]));
+  assert.deepEqual([known(names), store.assets().map(({ asset }) => asset)], [["f0", "f199"], ["f0", "f199"]]);
+  home.says("canvas.changes", batch(300, [box(undefined, 300)]));
+  assert.deepEqual([known(names), store.assets().length], [["f199"], 1]);
+  home.says("canvas.changes", batch(301, [], [{ node: "pic", at: 301 }]));
+  assert.deepEqual([known(names), store.assets()], [[], []]);
 });
 
 test("a question keyed by a name every object has is a question like any other: blank it is still needed, and what was cleared is not sent", async () => {
