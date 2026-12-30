@@ -146,8 +146,8 @@ async fn the_application_font_is_served_at_its_hash_for_the_sandbox() {
     assert_eq!(font.header("access-control-allow-origin"), Some("*"));
     let policy = policies();
     let expected = policy
-        .application_frame
-        .content_security_policy
+        .at
+        .with_fixture_app(&policy.application_frame.content_security_policy)
         .replace(&policy.at.origin, ORIGIN);
     assert_eq!(
         font.header("content-security-policy"),
@@ -172,6 +172,13 @@ struct Policies {
 struct At {
     origin: String,
     application: String,
+}
+
+impl At {
+    /// Reuse the wire fixture's expectations with the test build's app path.
+    fn with_fixture_app(&self, text: &str) -> String {
+        text.replace(&self.application, &format!("{APP}/"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -234,9 +241,7 @@ async fn the_two_policies_a_browser_is_served_are_the_ones_written() {
         let served = policy(page).await;
         assert_eq!(served, kernel_document.content_security_policy, "{page}");
     }
-    let expected = application_frame
-        .content_security_policy
-        .replace(&at.application, &format!("{APP}/"));
+    let expected = at.with_fixture_app(&application_frame.content_security_policy);
     for file in ["index.html", "app.js", "app.css", "inventory.json"] {
         let served = policy(&format!("{APP}/{file}")).await;
         assert_eq!(served, expected, "{file}");
@@ -308,7 +313,7 @@ async fn nothing_but_the_application_opens_inside_another_page() {
             plain(&framed);
         }
         for path in &written.opens {
-            let path = path.replace(&at.application, &format!("{APP}/"));
+            let path = at.with_fixture_app(path);
             assert_eq!(framed(&Ask::get(&path)).await.status, 200, "{path}");
         }
     }
