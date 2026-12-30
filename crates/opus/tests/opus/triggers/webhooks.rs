@@ -64,6 +64,9 @@ async fn what_a_person_is_told_of_a_webhook_is_what_making_one_comes_to() {
     use EntryInspectWebhookIs::{Takes, TakesNone, Unknown, Unused};
     let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     hook::held(&home, hook::LEAST).await;
+    // It is one reagent, by whichever of its names and functions.
+    let (_, content, _) = told(&home, "r:local.hook", "local:hook/api#push").await;
+    assert!(content.is_some());
     let named = |entry: &str, function: &str| {
         let mut args = pushing(function, json!({}));
         args["starts"]["reagent"]["entry"] = json!(entry);
@@ -72,10 +75,9 @@ async fn what_a_person_is_told_of_a_webhook_is_what_making_one_comes_to() {
     let agree = async |entry: &str, all: [(&str, EntryInspectWebhookIs, Option<&str>); 5]| {
         for (function, is, refused) in all {
             let function = format!("local:hook/api#{function}");
-            let (told, version, others) = told(&home, entry, &function).await;
+            let (told, digest, others) = told(&home, entry, &function).await;
             assert_eq!(told, is, "{entry} {function}");
-            let looked_at = (is != Unused).then_some("1.0.0");
-            assert_eq!(version.as_deref(), looked_at);
+            assert_eq!(digest, content.clone().filter(|_| is != Unused));
             let others: Vec<_> = others.iter().map(String::as_str).collect();
             let all: &[&str] = if is == Unused {
                 &[]
