@@ -95,7 +95,7 @@ class Release(unittest.TestCase):
         soul.write_text("Another Aqua's.\n")
         self.refused("its seed/aqua/aqua.md is not the tree's seed/aqua/aqua.md")
         shutil.copyfile(seams.ROOT / "seed/aqua/aqua.md", soul)
-        shutil.copytree(seams.ROOT / "seed/entries/local/s/cyfr/1.1.0/skills/web", self.rel / "share/cyfr/seed/aqua/web")
+        shutil.copytree(seams.ROOT / "seed/entries/local/s/cyfr/1.2.0/skills/web", self.rel / "share/cyfr/seed/aqua/web")
         self.refused("it has share/cyfr/seed/aqua/web/SKILL.md")
 
     def test_an_entry_that_is_not_there_is_missed(self):

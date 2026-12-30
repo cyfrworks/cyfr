@@ -54,8 +54,9 @@ use crate::tables::{
     TREE_SAID, TREE_STANDS, TREE_TOLD, TREES_AHEAD, TURNS,
 };
 
-/// How long a tree is kept once nobody has its end to read any more: no
-/// shorter than the key it was asked for under is known.
+/// How long a tree is kept once nobody has its end to read any more, unless
+/// quota pressure removes it earlier (`give_way`): as long as the Gate
+/// keeps a call's idempotency key.
 pub(crate) const KEPT_MS: u64 = IDEMPOTENCY_RETENTION_MS;
 /// The most bytes of events a tree stores in all.
 pub(crate) const MOST_SAID: u64 = 16 * 1024 * 1024;
@@ -429,7 +430,9 @@ impl Piece {
     };
 
     /// Whether one more row goes in it, with so many bytes. The first does
-    /// however many it has: it goes in no other either.
+    /// however many it has: it goes in no other either, while zero-byte rows
+    /// (such as metadata or the final tree record) may still share that commit
+    /// within the row limit.
     fn takes(&mut self, bytes: u64) -> bool {
         if self.rows == 0 || (bytes > self.bytes && self.rows < ROWS) {
             return false;

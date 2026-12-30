@@ -564,7 +564,7 @@ Files are the person's, under `data/`. `write` replaces a file whole. `write` an
 | `response_too_large` | The file is more than an answer carries |
 | `storage_error` | The files could not be reached |
 
-A `refused` or `failed` write wrote nothing. After `uncertain`, read the file before you write again: an `append` made twice is there twice.
+A `refused` or `failed` write wrote nothing. Each call asks the person anew, unless they always allow it. After `uncertain`, read the file before you write again: an `append` made twice is there twice.
 
 Runs may overlap, and no write depends on what was read. So keep one file for each thing you follow, and write it whole. For text, lines, edits and searching, run `r:local.files` as a child.
 
@@ -579,11 +579,14 @@ token: async func(provider: string) -> result<string, error>;
 
 | `kind` | Why |
 |---|---|
-| `secret_denied` | No need has a field of that name |
+| `secret_denied`, of a `token` `denied` | No need has a field of that name, or is for that provider |
 | `disclosure_refused` | The need is only ever attached, or its person does not let code see it |
-| `setup_required` | No credential fits, or the account has to be connected again |
+| `setup_required` | No credential fits the need |
+| `credentials_unavailable` | It could not be shown. `message` says why, and where the account has to be connected again |
 
-**Prefer to attach.** After a read, `invoke` is refused for the rest of the run (`credential_holder`).
+**Reading again.** Each read asks the person anew, unless they always allow it. So read again only after `credentials_unavailable`, and once. Where the account has to be connected again, say so in your result instead. After `uncertain`, your code may have been shown the value.
+
+**Prefer to attach.** After a read, one that `failed` too, `invoke` is refused for the rest of the run (`credential_holder`).
 
 ### `cyfr:host/events` — `emit`
 
