@@ -20,9 +20,11 @@ use compendium::testkit::FakeBuilds;
 use prima::json::Value;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
-use sanctum::testing::{NoQuota, numbered};
+use sanctum::testing::{NoQuota, athanor_of, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
+use crate::core::files::FilePath;
+use crate::files::tree;
 use crate::ops::RunStart;
 use crate::ports::Names;
 use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
@@ -41,6 +43,21 @@ pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 /// nobody else.
 pub fn speaks(opus: &Opus) -> prima::task::Work {
     opus.speaks_for_programs()
+}
+
+/// `who` has `bytes` as the file at `path` from here on, written by a run of
+/// theirs that had read `drew_on`.
+pub async fn writes_from(opus: &Opus, who: PersonId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
+    let path = FilePath::parse(path).expect("a file's path");
+    let (blobs, size) = (&opus.blobs, bytes.len() as u64);
+    let charge = tree::charge(blobs, athanor_of(who), size).await;
+    let staged = tree::stage(blobs, charge.expect("there is room"), bytes.to_vec()).await;
+    let staged = staged.expect("the bytes are kept");
+    let wrote = opus.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(who)));
+        tree::write(&rows, &path, None, staged, &drew_on)
+    });
+    assert!(matches!(wrote.await, Ok(tree::Wrote::Written(_))));
 }
 
 /// A run a test's Opus was asked to start.

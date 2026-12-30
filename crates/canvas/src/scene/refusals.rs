@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Why a batch is refused, in fixed words. A refusal carries nobody's
-//! sources, so none of these says what is on a canvas: not a name, a value, a
-//! count or a revision. What depends on a node that is stored is an answer
+//! Why a batch is refused, in fixed words. None of these says what is on a
+//! canvas, not a name, a value, a count or a revision, but for three: that an
+//! asset has a name already, that one is of another kind than it is to be
+//! shown as, and that a revision is somebody else's. Of the asset a turn is
+//! told with its sources. What depends on a node that is stored is an answer
 //! (`changed`), and never one of these.
 
 use prima::{Class, Reason, Refusal};

@@ -12,7 +12,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeSet};
 use sanctum::Sanctum;
 
-use super::tree::{self, Held, Wrote};
+use super::tree::{self, Held, TAKEN, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
 use crate::core::storage::Act;
@@ -73,10 +73,20 @@ impl Kept {
         .await
     }
 
-    async fn finds(&self, by: &By, path: &FilePath) -> Result<(AthanorId, Option<Held>), Refusal> {
+    /// The file at `path` for a run that is to `act` there. One that adds to
+    /// it is told how much it has, by there being room for all of it or not.
+    async fn finds(
+        &self,
+        by: &By,
+        path: &FilePath,
+        act: Act,
+    ) -> Result<(AthanorId, Option<Held>), Refusal> {
         let path = path.clone();
-        self.acts(by, Lane::Normal, move |rows| {
-            Ok((athanor(rows)?, tree::find(rows, &path)?))
+        self.tells(by, Lane::Normal, move |rows| {
+            let there = tree::find(rows, &path)?;
+            let met = there.as_ref().filter(|_| act == Act::Append);
+            let met = met.map(|file| file.drew_on.clone());
+            Ok(((athanor(rows)?, there), met.unwrap_or_default()))
         })
         .await
     }
@@ -135,7 +145,9 @@ impl Tree for Kept {
             let path = file(path)?;
             let looked = self.tells(by, Lane::Normal, move |rows| {
                 let (may, met) = match tree::find(rows, &path)? {
-                    Some(file) => (Ok(file.size), None),
+                    // What it is to write over it is told nothing of, and what
+                    // it adds to has to have room beside that.
+                    Some(file) => (Ok(file.size), (act == Act::Append).then_some(file.drew_on)),
                     None => {
                         let may = tree::may_add(rows, &path).map(|()| 0);
                         (may, tree::taken_by(rows, &path)?)
@@ -161,7 +173,7 @@ impl Tree for Kept {
     ) -> BoxFuture<'a, Result<Puts, Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
-            let (own, there) = self.finds(by, &path).await?;
+            let (own, there) = self.finds(by, &path, act).await?;
             let (whole, seen, had) = if act == Act::Append {
                 let whole = match tree::with(&self.blobs, there.as_ref(), &contents).await {
                     // It was written again meanwhile.
@@ -183,9 +195,13 @@ impl Tree for Kept {
             let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
                 let mut all = had;
                 all.absorb(drew_on);
-                match tree::write(rows, &path, seen, staged, &all)? {
-                    Wrote::Written(_) => Ok(()),
-                    Wrote::Changed(_) => Err(KEEPS_CHANGING),
+                match tree::write(rows, &path, seen, staged, &all) {
+                    Ok(Wrote::Written(_)) => Ok(()),
+                    // What came in its way since is looked at first, as
+                    // whatever else is another by now.
+                    Ok(Wrote::Changed(_)) => Err(KEEPS_CHANGING),
+                    Err(why) if why == TAKEN => Err(KEEPS_CHANGING),
+                    Err(why) => Err(why),
                 }
             };
             Ok(Box::new(puts) as Puts)

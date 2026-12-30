@@ -653,7 +653,7 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
-    /// What the answer was read from.
+    /// What the answer was read from, or the refusal told from.
     pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
     /// it, because the right it stood on had ended.
@@ -1345,7 +1345,10 @@ impl Gate {
         let (reach, athanor) = (call.reach, call.admission.basis.found.athanor);
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
-        let read = footing.read(reach, athanor);
+        let read = match &outcome {
+            Ok(_) => footing.read(reach, athanor),
+            Err(_) => footing.drawn(),
+        };
         if let Some(working) = &working {
             let ended = Ended {
                 refused: outcome.as_ref().err().cloned(),
@@ -1358,11 +1361,10 @@ impl Gate {
                 .finish(&self.core, working.record, ended)
                 .await;
         }
-        let refused = |why| GateRejection::from(why).told_from(footing.drawn());
-        Ok(Answered {
-            answer: outcome.map_err(refused)?,
-            read,
-        })
+        match outcome {
+            Ok(answer) => Ok(Answered { answer, read }),
+            Err(why) => Err(GateRejection::from(why).told_from(read)),
+        }
     }
 
     /// Decides one subscription, by what its subject names. It stands until
