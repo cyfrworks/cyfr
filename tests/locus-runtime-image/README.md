@@ -14,8 +14,7 @@ the image shows: the runners' processes, uids, homes, memory groups and
 memory, and the runtime's CPU and the container's log. The `locus` job of
 `.github/workflows/suites.yml` runs `runners.py` (which runs
 `memory.py`'s cases), `namespace.py` and `canary.py`, each as a step of
-its own, and `.github/workflows/full.yml` runs `canary_test.py`, which
-needs no image; `memory.py --measure` stays a manual measurement.
+its own, and its `parts` job runs `canary_test.py`, which needs no image; `memory.py --measure` stays a manual measurement.
 
 | Suite | What it shows |
 |---|---|

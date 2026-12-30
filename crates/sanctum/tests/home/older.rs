@@ -1,31 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A home that was made before its last migration, opened as it is now: what
-//! that migration takes away is gone, and all else is as it was.
+//! A home that was made before one of its migrations, opened as it is now:
+//! what that migration takes away is gone, and all else is as it was.
 
 use arca::testkit::{by_hand, clock, read_by_hand};
 use arca::{Table, TableScope};
 
 use super::*;
 
-/// Sanctum's domain as its first three migrations leave a home, when an entry
-/// still opened in a frame.
-fn before() -> DomainSpec {
+/// Sanctum's domain as its first `many` migrations leave a home, with
+/// `tables` it has no more.
+fn before(many: usize, tables: &[Table]) -> DomainSpec {
     let now = sanctum::DOMAIN;
-    let frames = Table {
-        name: "sanctum_frames",
-        scope: TableScope::Security,
-    };
-    // Nobody's name was kept yet, and no statement of today's read one.
-    let tables = now.tables.iter().copied();
-    let tables = tables.filter(|table| table.name != "sanctum_names");
+    // Nobody's name was kept yet.
+    let kept = now.tables.iter();
+    let kept = kept.filter(|table| table.name != "sanctum_names");
     DomainSpec {
-        migrations: &now.migrations[..3],
-        tables: tables.chain([frames]).collect::<Vec<_>>().leak(),
+        migrations: &now.migrations[..many],
+        tables: kept.chain(tables).copied().collect::<Vec<_>>().leak(),
         statements: &[],
         ..now
     }
+}
+
+/// Opens the home in `folder` as `domain` has it, and closes it.
+async fn opens(folder: &Folder, clock: &Clock, domain: DomainSpec) {
+    let opening = opening_in(&folder.0, None, &[domain], clock);
+    let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
+    drop((opening.store, opening.cap));
+    opening.lease.release().await.unwrap();
+}
+
+/// What each row of `table` has under `column`, in order.
+fn named(folder: &Folder, column: &str, table: &str) -> Vec<String> {
+    let sql = format!("SELECT {column} AS named FROM {table} ORDER BY named");
+    let rows = read_by_hand(&folder.0, &sql).into_iter();
+    rows.map(|mut row| row.remove(0).1).collect()
 }
 
 /// One of each kind of card there was, two of them a frame's; a share of each
@@ -58,22 +69,16 @@ const HELD: &str = "
 #[tokio::test]
 async fn a_home_from_when_frames_were_opened_keeps_all_that_was_not_a_frames() {
     let (folder, clock) = (Folder::new(), clock());
-    let opens = async |domain: DomainSpec| {
-        let opening = opening_in(&folder.0, None, &[domain], &clock);
-        let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
-        drop((opening.store, opening.cap));
-        opening.lease.release().await.unwrap();
+    let named = |column: &str, table: &str| named(&folder, column, table);
+    let frames = Table {
+        name: "sanctum_frames",
+        scope: TableScope::Security,
     };
-    let named = |column: &str, table: &str| -> Vec<String> {
-        let sql = format!("SELECT {column} AS named FROM {table} ORDER BY named");
-        let rows = read_by_hand(&folder.0, &sql).into_iter();
-        rows.map(|mut row| row.remove(0).1).collect()
-    };
-    opens(before()).await;
+    opens(&folder, &clock, before(3, &[frames])).await;
     by_hand(&folder.0, HELD);
     assert_eq!(named("card_id", "sanctum_cards").len(), 4);
 
-    opens(sanctum::DOMAIN).await;
+    opens(&folder, &clock, sanctum::DOMAIN).await;
     for table in ["sanctum_cards", "sanctum_card_events"] {
         assert_eq!(named("card_id", table), ["fresh", "line"], "{table}");
     }
@@ -85,4 +90,53 @@ async fn a_home_from_when_frames_were_opened_keeps_all_that_was_not_a_frames() {
     assert_eq!(named("session_id", "sanctum_sessions"), ["ses"]);
     let gone = "sqlite_schema WHERE name LIKE '%frame%'";
     assert_eq!(named("name", gone), [] as [String; 0]);
+}
+
+/// An owner, who sits in one open thread, was taken out of another and has a
+/// seat still in one that closed. They share a key with each, with a person and
+/// with everyone, and shared it once more until they ended that. Somebody
+/// allowed each for good.
+const LEFT: &str = "
+    INSERT INTO sanctum_people VALUES ('own', 'hers', 1, 'admitted', 1, '', 0, 0),
+        ('oth', 'his', 0, 'admitted', 1, '', 0, 0);
+    INSERT INTO sanctum_athanors VALUES ('ath', 'own', 'Hers', 'live', 1, NULL),
+        ('his', 'oth', 'His', 'live', 1, NULL);
+    INSERT INTO sanctum_shared_threads (shared_thread_id, kind, title, creator, state, audience_rev,
+            security_rev, closed_at)
+        VALUES ('sits', 'group', '', 'own', 'open', 1, 1, NULL),
+               ('gone', 'group', '', 'own', 'open', 1, 1, NULL),
+               ('shut', 'group', '', 'own', 'closed', 1, 1, 1);
+    INSERT INTO sanctum_seats (shared_thread_id, person_id, aqua_listens, archived, seated_at, since)
+        VALUES ('sits', 'own', 0, 0, 1, 1), ('sits', 'oth', 0, 0, 1, 1), ('gone', 'oth', 0, 0, 1, 1),
+               ('shut', 'own', 0, 0, 1, 1);
+    INSERT INTO sanctum_shares
+        VALUES ('with-sits', 'ath', 'entry', 'ent', 'thread', 'sits', NULL, NULL, 'live', 1),
+               ('with-gone', 'ath', 'entry', 'ent', 'thread', 'gone', NULL, NULL, 'live', 1),
+               ('with-shut', 'ath', 'entry', 'ent', 'thread', 'shut', NULL, NULL, 'live', 1),
+               ('with-one', 'ath', 'entry', 'ent', 'person', 'oth', NULL, NULL, 'live', 1),
+               ('with-all', 'ath', 'entry', 'ent', 'everyone', NULL, NULL, NULL, 'live', 1),
+               ('ended', 'ath', 'entry', 'ent', 'everyone', NULL, NULL, NULL, 'revoked', 1);
+    INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, share,
+            named, about)
+        SELECT share_id, 'his', '', share_id, 'credential', 'allow', share_id, '', ''
+        FROM sanctum_shares
+        UNION ALL SELECT 'none', 'his', '', 'none', 'http', 'allow', NULL, '', '';";
+
+/// A share that lost its owner's seat before that ended it ends as the home is
+/// opened, with what was allowed by it: it is not back once they sit there
+/// again. All that somebody can use goes on.
+#[tokio::test]
+async fn a_home_whose_owners_left_their_threads_ends_what_they_shared_there() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(4, &[])).await;
+    by_hand(&folder.0, LEFT);
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let states = |state: &str| {
+        let of = format!("sanctum_shares WHERE state = '{state}'");
+        named(&folder, "share_id", &of)
+    };
+    assert_eq!(states("live"), ["with-all", "with-one", "with-sits"]);
+    assert_eq!(states("revoked"), ["ended", "with-gone", "with-shut"]);
+    let answers = named(&folder, "answer_id", "sanctum_answers");
+    assert_eq!(answers, ["none", "with-all", "with-one", "with-sits"]);
 }

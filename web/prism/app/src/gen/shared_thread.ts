@@ -151,7 +151,7 @@ export const operations = {
         "person": "Person",
         "thread": "Thread"
       },
-      "sentence": "They read nothing said there after this. What they said stays.",
+      "sentence": "They read nothing said there after this, and what they share with this thread ends for good. What they said stays.",
       "title": "Remove from this thread"
     }
   },
