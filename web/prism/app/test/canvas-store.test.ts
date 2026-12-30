@@ -545,6 +545,7 @@ test("two choices that say the same stay apart by their place when another quest
   // Another question is worded anew: the second window is still the second window, and nothing that was picked is lost.
   home.says("canvas.changes", batch(5, [form("face-2", fields("Anything else"), { changed: 5 })]));
   assert.deepEqual([store.draft("signup")?.values.get("seat"), store.draft("signup")?.unsent], [{ picked: [1, 2] }, []]);
+});
 
 test("a question keyed by a name every object has is a question like any other: blank it is still needed, and what was cleared is not sent", async () => {
   const fields: FormField[] = [{ key: "constructor", label: "Builder", asks: "words", needed: true }, { key: "__proto__", label: "Kind", asks: "words" }, { key: "words", label: "Notes", asks: "words" }];
