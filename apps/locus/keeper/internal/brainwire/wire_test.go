@@ -18,6 +18,7 @@ import (
 type wireVectors struct {
 	Version       int                 `json:"version"`
 	MaxLineBytes  int                 `json:"max_line_bytes"`
+	MaxLineValues int                 `json:"max_line_values"`
 	MaxIDBytes    int                 `json:"max_id_bytes"`
 	MaxList       int                 `json:"max_list"`
 	MaxDetail     int                 `json:"max_detail_bytes"`
@@ -95,6 +96,12 @@ type wireVectors struct {
 		LineBytes int    `json:"line_bytes"`
 		Reason    string `json:"reason"`
 	} `json:"refuse"`
+	Asks []struct {
+		Name   string `json:"name"`
+		Values int    `json:"values"`
+		Depth  int    `json:"depth"`
+		Reads  bool   `json:"reads"`
+	} `json:"asks"`
 	ReasonCut struct {
 		Examples []struct {
 			Kind   string `json:"kind"`
@@ -152,6 +159,29 @@ func specOf(s Spec) vector {
 	return vector{Fields: s.fields, Optional: optional, Types: types}
 }
 
+// askOf is an ask of so many values, or as deep.
+func askOf(values, depth int) *Event {
+	much := "[" + strings.Repeat("[", depth-3) + strings.Repeat("]", depth-3) + "]"
+	if values > 0 {
+		// The line, its five members and the arguments' one.
+		much = "[" + strings.TrimSuffix(strings.Repeat("0,", values-7), ",") + "]"
+	}
+	return NewEvent("ask").Set("gen", 1).Set("ask", "a").Set("name", "run_start").Set("arguments", json.RawMessage(`{"a":`+much+`}`))
+}
+
+func TestAnAskIsWrittenWithAsMuchAsCYFRReadsOfOne(t *testing.T) {
+	v := loadWireVectors(t)
+	if len(v.Asks) == 0 {
+		t.Fatal("no asks")
+	}
+	for _, c := range v.Asks {
+		_, err := EncodeEvent(askOf(c.Values, max(c.Depth, 3)))
+		if c.Reads && err != nil || !c.Reads && !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: %v", c.Name, err)
+		}
+	}
+}
+
 func sorted(s []string) []string {
 	out := append([]string{}, s...)
 	sort.Strings(out)
@@ -160,7 +190,7 @@ func sorted(s []string) []string {
 
 func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 	v := loadWireVectors(t)
-	if v.Version != Version || v.MaxLineBytes != MaxLineBytes || v.MaxIDBytes != MaxIDBytes || v.MaxList != MaxList ||
+	if v.Version != Version || v.MaxLineBytes != MaxLineBytes || v.MaxLineValues != MaxLineValues || v.MaxIDBytes != MaxIDBytes || v.MaxList != MaxList ||
 		v.MaxDetail != MaxDetailBytes || v.VersionWait != VersionWait.Milliseconds() || v.UpdateWait != UpdateWait.Milliseconds() {
 		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
 	}

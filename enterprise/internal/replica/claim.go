@@ -59,6 +59,9 @@ type Run struct {
 // ErrNoClaim is of what is at a home's claim and is none.
 var ErrNoClaim = errors.New("what the object storage has for the home's claim is none")
 
+var errClaimTooLarge = errors.New("the home's replication claim is too large")
+
+const mostClaim = 64 << 10
 const mostSafe = 1<<53 - 1
 
 var (
@@ -71,21 +74,30 @@ var (
 
 // ReadClaim reads a claim, which is written in one form alone.
 func ReadClaim(text []byte) (c Claim, err error) {
-	if json.Unmarshal(text, &c) != nil {
+	if len(text) > mostClaim || json.Unmarshal(text, &c) != nil {
 		return Claim{}, ErrNoClaim
 	}
-	if again, err := c.text(); err != nil || !bytes.Equal(again, text) || !c.whole() {
+	if again, err := c.text(); err != nil || !bytes.Equal(again, text) {
 		return Claim{}, ErrNoClaim
 	}
 	return c, nil
 }
 
 func (c Claim) text() ([]byte, error) {
+	if !c.whole() {
+		return nil, ErrNoClaim
+	}
 	var text bytes.Buffer
 	into := json.NewEncoder(&text)
 	into.SetEscapeHTML(false)
-	err := into.Encode(c)
-	return bytes.TrimSuffix(text.Bytes(), []byte("\n")), err
+	if err := into.Encode(c); err != nil {
+		return nil, err
+	}
+	body := bytes.TrimSuffix(text.Bytes(), []byte("\n"))
+	if len(body) > mostClaim {
+		return nil, errClaimTooLarge
+	}
+	return body, nil
 }
 
 // whole is whether what the claim says is what one can come to: the log goes

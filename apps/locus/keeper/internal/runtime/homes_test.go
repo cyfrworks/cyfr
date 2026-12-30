@@ -953,36 +953,203 @@ func TestAStrangerIsHungUpOn(t *testing.T) {
 	}
 }
 
-// Strangers are few at once, and each has a moment: one address's do not
-// keep others out, and a home among them comes in once one has gone.
-func TestStrangersAreFewAndLeftNoTime(t *testing.T) {
-	r := startServiceAlone(t, runtimetest.Start(t))
-	var raw []net.Conn
-	for range maxOfOneHost {
-		c, err := net.Dial("tcp4", r.address)
-		if err != nil {
-			t.Fatal(err)
+// strangers are how many connections have a place whose hello was not taken yet,
+// and how many of them something was heard of.
+func (r *serviceRig) strangers() (all, spoke int) {
+	r.homes.mu.Lock()
+	defer r.homes.mu.Unlock()
+	for _, it := range r.homes.strangers {
+		if it.is.Load() == heard {
+			spoke++
 		}
-		defer c.Close()
-		raw = append(raw, c)
 	}
-	r.waitUntil("every one taken", func() bool { r.homes.mu.Lock(); defer r.homes.mu.Unlock(); return r.homes.stranger == maxOfOneHost })
-	if _, _, err := r.host.Dial(r.address, r.loci, r.key); err == nil {
-		t.Fatal("one more came in")
+	return len(r.homes.strangers), spoke
+}
+
+// connects is n connections from an address, one after another, each of which
+// says says and nothing more.
+func (r *serviceRig) connects(n int, from, says string) (made []net.Conn) {
+	r.t.Helper()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+	for range n {
+		c, err := d.Dial("tcp4", r.address)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.t.Cleanup(func() { _ = c.Close() })
+		if _, err := io.WriteString(c, says); err != nil {
+			r.t.Fatal(err)
+		}
+		made = append(made, c)
 	}
-	_ = raw[0].Close()
-	r.waitUntil("the home in", func() bool { _, _, err := r.host.Dial(r.address, r.loci, r.key); return err == nil })
+	return made
+}
+
+// Strangers are few at once, and each has a moment. Those that say nothing keep no
+// home out that shares their address: one more takes the place of the one that has
+// been silent longest.
+func TestStrangersThatSayNothingKeepNoHomeOut(t *testing.T) {
+	r := startServiceAlone(t, runtimetest.Start(t))
+	strangers := func() int { all, _ := r.strangers(); return all }
+	raw := r.connects(1, "127.0.0.1", "")
+	r.waitUntil("the first taken", func() bool { return strangers() == 1 })
+	raw = append(raw, r.connects(maxOfOneHost-1, "127.0.0.1", "")...)
+	r.waitUntil("all taken", func() bool { return strangers() == maxOfOneHost })
+	r.welcome, r.stream = r.dials(r.host)
+	if !closedWithin(raw[0], 2*time.Second) {
+		t.Fatal("the one silent longest kept its place")
+	}
+	raw = append(raw, r.connects(3*maxOfOneHost, "127.0.0.1", "")...)
+	r.waitUntil("the last of them taken", func() bool { return closedWithin(raw[3*maxOfOneHost-1], 2*time.Second) })
+	if n := strangers(); n > maxOfOneHost {
+		t.Fatalf("%d strangers of one address are here", n)
+	}
+	r.dials(r.host)
+	if status, _ := r.joins(runtimetest.Start(t)).ask("status", map[string]any{}); status != 200 {
+		t.Fatal("another home did not come in")
+	}
 	began := time.Now()
-	for _, c := range raw[1:] {
+	for _, c := range raw {
 		if !closedWithin(c, stream.GreetedWithin+5*time.Second) {
 			t.Fatalf("a connection that says nothing is still there after %v", time.Since(began))
 		}
 	}
-	r.waitUntil("nobody left", func() bool {
-		r.homes.mu.Lock()
-		defer r.homes.mu.Unlock()
-		return r.homes.stranger == 0 && len(r.homes.strangers) == 0
+	r.waitUntil("nobody left", func() bool { return strangers() == 0 })
+}
+
+// slowly dials for host over a line that passes the first byte of what it says and
+// holds the rest until goes is closed, and answers what came of it.
+func (r *serviceRig) slowly(host *runtimetest.Host, goes <-chan struct{}) <-chan error {
+	r.t.Helper()
+	line, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = line.Close() })
+	go func() {
+		near, err := line.Accept()
+		if err != nil {
+			return
+		}
+		defer near.Close()
+		far, err := net.Dial("tcp4", r.address)
+		if err != nil {
+			return
+		}
+		defer far.Close()
+		if _, err := io.CopyN(far, near, 1); err != nil {
+			return
+		}
+		<-goes
+		go func() { _, _ = io.Copy(far, near); _ = far.Close() }()
+		_, _ = io.Copy(near, far)
+	}()
+	welcomed := make(chan error, 1)
+	go func() {
+		_, _, err := host.Dial(line.Addr().String(), r.loci, host.Key(testService))
+		welcomed <- err
+	}()
+	return welcomed
+}
+
+// A home that is slow to say who it is keeps its place beside any number of
+// connections of its address that say nothing, whichever came first.
+func TestASlowHomeKeepsItsPlaceBesideSilentOnes(t *testing.T) {
+	for _, first := range []int{0, maxOfOneHost - 1} {
+		t.Run(fmt.Sprintf("%d before it", first), func(t *testing.T) {
+			r := startServiceAlone(t, runtimetest.Start(t))
+			r.connects(first, "127.0.0.1", "")
+			r.waitUntil("those before it taken", func() bool { all, _ := r.strangers(); return all == first })
+			goes := make(chan struct{})
+			welcomed := r.slowly(r.host, goes)
+			r.waitUntil("the home heard", func() bool { all, heard := r.strangers(); return all == first+1 && heard == 1 })
+			later := r.connects(2*maxOfOneHost, "127.0.0.1", "")
+			if !closedWithin(later[0], 2*time.Second) {
+				t.Fatal("a silent one kept its place as the last came")
+			}
+			close(goes)
+			if err := <-welcomed; err != nil {
+				t.Fatalf("the home was put out: %v", err)
+			}
+		})
+	}
+}
+
+// A connection that is heard just as it is chosen to give its place up keeps it, and
+// the next silent one gives its own.
+func TestAStrangerHeardAsItIsChosenKeepsItsPlace(t *testing.T) {
+	r := startServiceAlone(t, runtimetest.Start(t))
+	first := r.connects(1, "127.0.0.1", "")[0]
+	r.waitUntil("the first taken", func() bool { all, _ := r.strangers(); return all == 1 })
+	var chosen []*stranger
+	r.homes.mu.Lock()
+	r.homes.chosen = func(it *stranger) {
+		if chosen = append(chosen, it); len(chosen) > 1 {
+			return
+		}
+		if _, err := io.WriteString(first, "\x16"); err != nil {
+			t.Error(err)
+		}
+		for deadline := time.Now().Add(bounded); it.is.Load() == silent && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond) // sleep-ok: a bounded condition's poll
+		}
+	}
+	r.homes.mu.Unlock()
+	others := r.connects(maxOfOneHost, "127.0.0.1", "")
+	if !closedWithin(others[0], 2*time.Second) {
+		t.Fatal("the next silent one kept its place")
+	}
+	if all, spoke := r.strangers(); all != maxOfOneHost || spoke != 1 || len(chosen) != 2 || chosen[0] == chosen[1] {
+		t.Fatalf("%d strangers are here, %d of them heard, and %d were chosen", all, spoke, len(chosen))
+	}
+	if closedWithin(first, 100*time.Millisecond) {
+		t.Fatal("the one that was heard was put out")
+	}
+}
+
+// What was put out while it was silent is heard no more, whatever had come of it.
+func TestWhatIsPutOutIsNotHeard(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	it := &stranger{Conn: near}
+	go func() { _, _ = io.WriteString(far, "\x16") }()
+	it.is.Store(putOut)
+	if n, err := it.Read(make([]byte, 1)); n != 0 || !errors.Is(err, net.ErrClosed) || it.is.Load() != putOut {
+		t.Fatalf("it read %d bytes, %v", n, err)
+	}
+}
+
+// Where every place there is is taken, a silent connection of any address makes
+// room for a home of another, though the address with the most has no silent one;
+// only where nobody is silent is one more closed as it comes.
+func TestAHomeComesInWhileAnyStrangerIsSilent(t *testing.T) {
+	r := startServiceAlone(t, runtimetest.Start(t))
+	const said = "\x16"
+	r.connects(maxOfOneHost, "127.0.0.2", said)
+	silent := r.connects(2, "127.0.0.3", "")
+	for n := range 4 {
+		r.connects([]int{12, 12, 12, 10}[n], fmt.Sprintf("127.0.0.%d", 4+n), said)
+	}
+	r.waitUntil("every place taken", func() bool {
+		all, heard := r.strangers()
+		return all == maxStrangers && heard == maxStrangers-len(silent)
 	})
+	if _, _, err := r.host.Dial(r.address, r.loci, r.key); err != nil {
+		t.Fatalf("the home did not come in: %v", err)
+	}
+	if !closedWithin(silent[0], 2*time.Second) {
+		t.Fatal("the one silent longest kept its place")
+	}
+	r.connects(1, "127.0.0.8", said)
+	r.waitUntil("every place taken again", func() bool { all, _ := r.strangers(); return all == maxStrangers })
+	r.connects(1, "127.0.0.9", said)
+	if !closedWithin(silent[1], 2*time.Second) {
+		t.Fatal("the last silent one kept its place")
+	}
+	r.waitUntil("nobody silent", func() bool { all, heard := r.strangers(); return all == maxStrangers && heard == all })
+	if !closedWithin(r.connects(1, "127.0.0.10", "")[0], 2*time.Second) {
+		t.Fatal("one more has a place though nobody is silent")
+	}
 }
 
 // A Locus whose keeper cannot say who it is serves no homes.

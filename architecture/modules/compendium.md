@@ -42,7 +42,7 @@ Compendium lives in the L2 domain layer as a pure-Rust crate linked into `cyfrd`
 | Must not depend on | `opus`, `aqua-core`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any HTTP server, any WASM engine |
 | Posture | `#![forbid(unsafe_code)]`; no SQLite handle of its own; no socket of its own |
 
-Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
+Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. Archives and source trees are opened and written, components validated, scrolls scanned, and what a registry sent hashed on the home's computing threads (`Tasks::computes`), two at a time, so none of them holds up anyone else's call. Four pulls at a time have a version's layers, up to 32 MiB each, from the first byte until they were gone through; a further one waits before it asks for them. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
 
 ## 3. Public contracts and owned state
 
@@ -227,7 +227,7 @@ A scroll, and a tincture that names no build tool, have the toolchain `static`: 
 
 A version of a tincture holds its pages, not all that a build tool made them from. A fork of one this athanor built has the source it was built from, while that is as it was then. Any other fork's source is the pages, with no build tool named, so it is built as it is.
 
-If the process crashes between the `BuildRunner::run` call and the commit, the order stays `running`; on the next startup, Compendium reruns it and closes the row. Build execution is replay-safe.
+An order that the home's own trouble left open—a crash, a database that could not be read or written—is run again: by one supervised task, as the home starts and half a minute after a build was left. An order whose person was let in no more ends as `abandoned` as soon as they are let in again. Build execution is replay-safe. An order that ends with no version needs no room, so a full disk does not hold it open; one whose version the disk has no room for ends as `storage_depleted`, also where the disk fills up as it is stored, and is not built again for that.
 
 ### 4.9 Seed loading
 
