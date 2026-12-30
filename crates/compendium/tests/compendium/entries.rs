@@ -36,6 +36,7 @@ fn whole(named: &str) -> EntryInspectArgs {
         from: None,
         functions: None,
         log: None,
+        webhook: None,
     }
 }
 

@@ -52,8 +52,8 @@ use crate::runs::{
     undecided,
 };
 use crate::tables::OpusTables;
-use crate::triggers::described;
 use crate::{Opus, rows};
+use compendium::described;
 
 use shown::{Guard, Looked, Unasked};
 

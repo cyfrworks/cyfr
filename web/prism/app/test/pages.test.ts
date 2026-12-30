@@ -247,8 +247,8 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.http", Function: "api#fetch" });
-  assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", "Or a note in this thread of yours": THREAD, "Which says": "Look at it" });
+  assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: "ent_1", sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
   const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
@@ -330,6 +330,41 @@ test("a form that is older than what it changes stays open with what was typed, 
   const open = form(made, "Change Weather");
   assert.equal(open.classed("trouble")[0]?.textContent, "The feed was changed meanwhile. Look at it again.");
   assert.equal(open.tagged("input").some((input) => input.value === "Sky"), true);
+});
+
+test("nobody is asked to sign for a webhook the home would not make, and the form says why and what would do", async () => {
+  const others = ["api#push"];
+  const said: Record<string, Json> = {
+    "r:local.hook api#push": { is: "takes", others },
+    "r:local.hook api#text": { is: "takes_none", others },
+    "r:local.hook push": { is: "unknown", others },
+    "r:local.http api#fetch": { is: "takes_none", others: [] },
+    "r:local.off:1.0.0 api#push": { is: "unused", others: [] },
+  };
+  const { ground: on, kernel } = await ground({
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+    "entry.inspect": ({ entry, webhook }: Json) => {
+      const answer = said[`${entry} ${webhook}`];
+      return answer ? { webhook: { fills: "webhook", ...answer } } : refusal("entry_not_found", "You have no such entry.", "not_found");
+    },
+  });
+  const made = await shown(automation(on));
+  const tries = async (values: Record<string, string>) => {
+    await fill(made, "New webhook", values);
+    return form(made, "New webhook").classed("trouble")[0]?.textContent ?? "";
+  };
+  const called = "Function that takes the delivery";
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.hook" });
+  assert.equal(await tries({}), "Which function it starts is missing.");
+  assert.equal(await tries({ [called]: "api#text" }), "api#text takes no webhook's delivery. Choose one that does: api#push.");
+  assert.equal(await tries({ [called]: "push" }), "r:local.hook has no function called push to start. Choose one that does: api#push.");
+  assert.match(await tries({ Reagent: "r:local.http", [called]: "api#fetch" }), /^api#fetch takes no webhook's delivery\. No function of r:local\.http takes .* or a note to your Aqua\.$/);
+  assert.equal(await tries({ Reagent: "r:local.off:1.0.0", [called]: "api#push" }), "No version of r:local.off:1.0.0 is in use. Choose one first.");
+  assert.equal(await tries({ Reagent: "r:local.gone" }), "You have no such entry.");
+  assert.equal(await tries({ Reagent: "r:local.hook", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
+  assert.deepEqual(kernel.asked("webhook.create"), []);
+  await tries({ With: '{"branch":"main"}' });
+  assert.deepEqual(kernel.asked("webhook.create").map(({ starts }) => starts), [{ reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }]);
 });
 
 /** Chooses between every one there is and only those named, in the field `legend` of a form. */

@@ -18,6 +18,7 @@ use arca::{
     AthanorGrant, AthanorTx, Change, Delivered, Head, Lane, OutboxRecord, Query, Record, Row,
     ScopedRead, ScopedTx, Tx, Value, WriteTx,
 };
+use compendium::Start;
 use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
@@ -444,25 +445,6 @@ pub(crate) fn has_room(rows: &impl ScopedRead) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether the athanor of `rows` holds `entry`, at the version it names, and
-/// uses it: some version of it is active. Nothing starts by itself what its
-/// person switched off, whichever version that names.
-pub(crate) fn is_used(
-    opus: &Opus,
-    rows: &impl ScopedRead,
-    entry: &EntryRef,
-) -> Result<bool, Refusal> {
-    let entries = opus.compendium.entries();
-    for entry in [entry, &entry.unversioned()] {
-        match entries.version(rows, entry) {
-            Ok(_) => {}
-            Err(why) if why.class == Class::NotFound => return Ok(false),
-            Err(why) => return Err(why),
-        }
-    }
-    Ok(true)
-}
-
 /// Puts `id` back where it is found, now that its standing was given back, by
 /// the revision `by` and at the time `given_back`: due at the first time it
 /// names after that, though that has passed since, and not at one that passed
@@ -485,7 +467,7 @@ pub(crate) fn wake<'x>(
     let after = given_back.min(rows.now().0);
     let is_decided = armed(rows, id)? == Some(by);
     let starts = |starts: &Starts| match starts {
-        Starts::Reagent(reagent) => is_used(opus, rows, &reagent.entry),
+        Starts::Reagent(reagent) => opus.compendium.entries().is_used(rows, &reagent.entry),
         Starts::Thread(_) => Ok(true),
     };
     if let Some(schedule) = schedules::find(rows, id)? {
@@ -501,7 +483,7 @@ pub(crate) fn wake<'x>(
             return Ok(reached_at(rows, id, &webhook.slug)?);
         }
     } else if let Some(feed) = feeds::find(rows, id)? {
-        if is_used(opus, rows, &feed.version)? {
+        if opus.compendium.entries().is_used(rows, &feed.version)? {
             if is_decided {
                 return Ok(());
             }
@@ -638,12 +620,6 @@ pub(crate) fn page<T>(mut found: Vec<T>) -> (Vec<T>, bool) {
     (found, more)
 }
 
-/// The function `name`, as a reagent's functions document describes it.
-pub(crate) fn described<'f>(functions: &'f json::Value, name: &str) -> Option<&'f json::Value> {
-    let mut functions = functions.as_list().unwrap_or_default().iter();
-    functions.find(|function| function.get("name").and_then(json::Value::as_text) == Some(name))
-}
-
 /// The function `name` of the reagent, as its version's functions document
 /// describes it, and that version: the one named, or the active one. Nothing
 /// is set to start one of which no version is active.
@@ -653,25 +629,11 @@ pub(crate) fn function(
     entry: &EntryRef,
     name: &str,
 ) -> Result<(EntryRef, json::Value), Refusal> {
-    let entries = opus.compendium.entries();
-    let held = match entries.inspect(rows, entry) {
-        Err(why) if why.class == Class::NotFound && entry.version().is_none() => {
-            return Err(if entries.has_entry(rows, entry)? {
-                UNUSED
-            } else {
-                why
-            });
-        }
-        found => found?,
-    };
-    if entry.version().is_some() && !is_used(opus, rows, &entry.unversioned())? {
-        return Err(UNUSED);
+    match opus.compendium.entries().start(rows, entry, name)? {
+        Start::Unused => Err(UNUSED),
+        Start::Unknown => Err(NO_FUNCTION),
+        Start::Function(version, function) => Ok((version, function)),
     }
-    let functions = held.functions.ok_or(NO_FUNCTION)?;
-    // One that takes or answers what is no JSON is called by nobody here.
-    let found = described(&functions, name)
-        .filter(|function| function.get("json").and_then(json::Value::as_bool) == Some(true));
-    Ok((held.entry, found.ok_or(NO_FUNCTION)?.clone()))
 }
 
 /// The reagent `starts` names, and its function, which there is. None for a
@@ -745,7 +707,8 @@ impl<'t, 'x> Acts<'t, 'x> {
     ) -> Result<Result<Begun, Refusal>, Refusal> {
         // Read in the transaction that begins it: whoever pauses what starts
         // an entry hears of it later.
-        let begun = is_used(self.opus, &self.rows, entry).and_then(|is_used| {
+        let is_used = self.opus.compendium.entries().is_used(&self.rows, entry);
+        let begun = is_used.and_then(|is_used| {
             if !is_used {
                 return Err(UNUSED);
             }

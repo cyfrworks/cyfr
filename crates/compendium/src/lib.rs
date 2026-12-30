@@ -35,6 +35,7 @@ mod scroll;
 mod seed;
 mod shape;
 mod sources;
+mod started;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
@@ -65,6 +66,7 @@ pub use registry::{Published, Pulled, Registries, Unpublished};
 pub use scroll::{ActiveScroll, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
+pub use started::{DELIVERY_ARGUMENT, Start, described, takes_delivery};
 pub use version::{Embedded, Origin, Provenance, VersionId};
 
 /// Compendium's tables, the records its commits owe and its own consumers,

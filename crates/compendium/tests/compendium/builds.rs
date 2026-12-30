@@ -86,6 +86,7 @@ async fn stands(home: &Home, named: &str) -> (Option<(BuildState, Option<String>
         from: None,
         functions: None,
         log: None,
+        webhook: None,
     };
     let call = home.admit::<EntryInspect>(args).await;
     let answer = EntryHandlers::inspect(&*home.compendium, call)
@@ -119,6 +120,7 @@ async fn log(home: &Home, build: RunId) -> String {
         from: None,
         functions: None,
         log: Some(build),
+        webhook: None,
     };
     let call = home.admit::<EntryInspect>(args).await;
     let answer = EntryHandlers::inspect(&*home.compendium, call)
@@ -208,6 +210,7 @@ async fn two_athanors_build_the_same_version_with_other_bytes() {
         from: None,
         functions: None,
         log: None,
+        webhook: None,
     };
     let mut ids = Vec::new();
     for (of, files) in people.into_iter().zip([&mine, &theirs]) {

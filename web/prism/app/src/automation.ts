@@ -29,6 +29,19 @@ function time(typed = ""): number {
   return at;
 }
 
+/** Fails, and says what to change, where the home would make no webhook that starts `called` of `entry` with `input`: nobody is asked to sign for one. */
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<void> {
+  if (!called) throw new Missing("Which function it starts is missing.");
+  const answer = await kernel.call("entry.inspect", { entry, webhook: called });
+  if (!("webhook" in answer)) return;
+  const { is, fills, others } = answer.webhook;
+  const instead = others.length > 0 ? `Choose one that does: ${others.join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
+  if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
+  if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
+  if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
+  if (Object.hasOwn(input ?? {}, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
+}
+
 export function automation(ground: Ground): View {
   const { kernel, go } = ground;
   const page = new Page(ground, "Automation", "See what ran and manage what starts it.");
@@ -47,6 +60,8 @@ export function automation(ground: Ground): View {
     { name: "thread", label: "Or a note in this thread of yours", optional: true, like: "thr_…" },
     { name: "note", label: "Which says", optional: true, kind: "long" },
   ];
+  /** The same of a webhook, whose function is given what was sent. */
+  const receiving = starting.map((field): Field => (field.name === "entry" ? { ...field, like: "r:local.mine" } : field.name === "function" ? { ...field, label: "Function that takes the delivery", like: "api#push" } : field));
   const started = ({ entry, function: called = "", input = {}, thread = "", note = "" }: Record<string, any>): Starts => {
     if (entry && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
     return entry ? { reagent: { entry, function: called, input } } : { thread: { thread, note } };
@@ -182,8 +197,11 @@ export function automation(ground: Ground): View {
   );
   const webhook = page.form(
     "webhook.create",
-    [{ name: "title" }, { name: "signed_with", like: "ent_…" }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting],
-    ({ title, signed_with, header, prefix, delivery, ...rest }) => ({ title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) }),
+    [{ name: "title" }, { name: "signed_with", like: "ent_…" }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
+    async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
+      if (rest.entry) await hears(kernel, rest);
+      return { title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) };
+    },
     () => webhooks.again(),
     "New webhook",
   );
