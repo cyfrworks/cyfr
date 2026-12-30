@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"net"
 	goruntime "runtime"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/homekeys"
@@ -23,7 +25,7 @@ import (
 
 const (
 	// maxStrangers is how many connections may be open at once whose hello
-	// was not taken yet: one more is closed as it comes.
+	// was not taken yet: one more takes the place of a silent one (enters).
 	maxStrangers = 64
 	// maxOfOneHost is how many of them may be of one address, so that no
 	// neighbour keeps every home out.
@@ -63,12 +65,38 @@ type Homes struct {
 
 	mu        sync.Mutex
 	homes     map[string]*home
-	strangers map[string]int // by address
-	stranger  int
+	strangers []*stranger // in the order they came
+	// chosen, a test's, is told of each stranger chosen to give its place up,
+	// before it does.
+	chosen func(*stranger)
 	// untaken are the refusals the log was told of, by when each was last
 	// met, and unnamed that it was told there are more than it names.
 	untaken map[refusal]time.Duration
 	unnamed bool
+}
+
+// stranger is a connection from an address whose hello was not taken yet.
+type stranger struct {
+	net.Conn
+	from string
+	is   atomic.Int32
+}
+
+// What a stranger is: silent until anything of its handshake has come, and from
+// then on heard; or put out while it was silent. Each is so for good, whichever of
+// the two came first.
+const (
+	silent int32 = iota
+	heard
+	putOut
+)
+
+func (it *stranger) Read(b []byte) (int, error) {
+	n, err := it.Conn.Read(b)
+	if n > 0 && !it.is.CompareAndSwap(silent, heard) && it.is.Load() == putOut {
+		return 0, net.ErrClosed
+	}
+	return n, err
 }
 
 // refusal is why hellos of home, as they say, are not taken.
@@ -116,7 +144,7 @@ func NewHomes(ctx context.Context, service *Service, keeper Keeper, log Logger) 
 		return nil, fmt.Errorf("runtime: %w", err)
 	}
 	h := &Homes{service: service, keeper: keeper, tls: config, locus: locus, log: log, keys: homekeys.New(keeper, service.o.ServiceID), serve: service.Serve, ctx: ctx,
-		homes: map[string]*home{}, strangers: map[string]int{}, untaken: map[refusal]time.Duration{}}
+		homes: map[string]*home{}, untaken: map[refusal]time.Duration{}}
 	if service.o.homes != nil {
 		service.o.homes(h)
 	}
@@ -140,12 +168,11 @@ func (h *Homes) Serve(ln net.Listener) error {
 			return err
 		}
 		wait = 5 * time.Millisecond
-		from := hostOf(raw)
-		if !h.enters(from) {
+		if it := h.enters(raw); it != nil {
+			go h.take(it)
+		} else {
 			_ = raw.Close()
-			continue
 		}
-		go h.take(raw, from)
 	}
 }
 
@@ -157,24 +184,66 @@ func hostOf(c net.Conn) string {
 	return host
 }
 
-func (h *Homes) enters(from string) bool {
+// enters is conn as a stranger, or nil where there is no place for it. Homes may
+// share one address, so where all of its places are taken, or all there are, a
+// silent one gives its own up: of the same address, or of the one that has most
+// silent ones, and there the one that came first. Whoever holds places and says
+// nothing so keeps no home out, however slowly that one says who it is. One that is
+// heard as it is chosen keeps its place, and another is chosen.
+func (h *Homes) enters(conn net.Conn) *stranger {
+	it := &stranger{Conn: conn, from: hostOf(conn)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.stranger >= maxStrangers || h.strangers[from] >= maxOfOneHost {
-		return false
+	here := 0
+	for _, other := range h.strangers {
+		if other.from == it.from {
+			here++
+		}
 	}
-	h.stranger++
-	h.strangers[from]++
-	return true
+	if full := here >= maxOfOneHost; full || len(h.strangers) >= maxStrangers {
+		gives := h.silentest(full, it.from)
+		for gives != nil && !gives.is.CompareAndSwap(silent, putOut) {
+			gives = h.silentest(full, it.from)
+		}
+		if gives == nil {
+			return nil
+		}
+		_ = gives.Close()
+		h.strangers = slices.DeleteFunc(h.strangers, func(other *stranger) bool { return other == gives })
+	}
+	h.strangers = append(h.strangers, it)
+	return it
 }
 
-func (h *Homes) entered(from string) {
+// silentest is who gives its place up, with h.mu held: of from's silent strangers
+// where of says so and else of all of them, the first of the address that has the
+// most; nil where none is silent.
+func (h *Homes) silentest(of bool, from string) *stranger {
+	var are []*stranger
+	each := map[string]int{}
+	for _, it := range h.strangers {
+		if it.is.Load() == silent && (!of || it.from == from) {
+			are = append(are, it)
+			each[it.from]++
+		}
+	}
+	var gives *stranger
+	for _, it := range are {
+		if gives == nil || each[it.from] > each[gives.from] {
+			gives = it
+		}
+	}
+	if gives != nil && h.chosen != nil {
+		h.chosen(gives)
+	}
+	return gives
+}
+
+// entered is that it is a stranger no more.
+func (h *Homes) entered(it *stranger) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.stranger--
-	if h.strangers[from]--; h.strangers[from] == 0 {
-		delete(h.strangers, from)
-	}
+	h.strangers = slices.DeleteFunc(h.strangers, func(other *stranger) bool { return other == it })
 }
 
 // news is whether the log is to be told that a hello of home is not taken for
@@ -220,14 +289,13 @@ func (h *Homes) taken(home string) {
 // and its home's stream until it is over. Anybody who reaches the port can
 // make one, so what is wrong with a stranger's is not logged but where it
 // names a home and does not prove it (news).
-func (h *Homes) take(raw net.Conn, from string) {
-	defer raw.Close()
-	greeted := sync.OnceFunc(func() { h.entered(from) })
-	defer greeted()
+func (h *Homes) take(it *stranger) {
+	defer it.Close()
+	defer h.entered(it)
 	ctx, cancel := context.WithTimeout(h.ctx, stream.GreetedWithin)
 	defer cancel()
-	_ = raw.SetDeadline(time.Now().Add(stream.GreetedWithin))
-	conn := tls.Server(raw, h.tls)
+	_ = it.SetDeadline(time.Now().Add(stream.GreetedWithin))
+	conn := tls.Server(it, h.tls)
 	if conn.HandshakeContext(ctx) != nil || conn.ConnectionState().NegotiatedProtocol != locusstream.ALPN {
 		return
 	}
@@ -264,7 +332,7 @@ func (h *Homes) take(raw net.Conn, from string) {
 		refuse(locusstream.BadMAC)
 		return
 	}
-	greeted()
+	h.entered(it)
 	o, why, err := h.welcomed(ctx, hello, known)
 	switch {
 	case err != nil:

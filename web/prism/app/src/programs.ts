@@ -7,6 +7,7 @@ import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, sure } from "./dom.ts";
 import type { Environment, Keys, ProgramCreateArgs, ProgramInspectAnswer } from "./gen/program.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, when } from "./parts.ts";
+import { reading } from "./reading.ts";
 import { type Column, type NamedWords, named, rows } from "./rows.ts";
 
 /** Where each provider is asked, unless its key is one of another address. */
@@ -30,15 +31,15 @@ const FIELDS_OF_A_KEY: Column[] = [
 const environmentOf = (filled: Record<string, string>[]) =>
   filled.map(({ name = "", kind, value = "", field }) => {
     if (kind === "text" && field) throw new Missing(`${name} is a text, and has no field.`);
-    return { name, is: kind === "text" ? { text: value } : { credential: { entry: value, ...(field && { field }) } } };
+    return { name, is: kind === "text" ? { text: value } : { credential: { entry: value.trim(), ...(field && { field }) } } };
   });
 const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", value: is.text } : { name, kind: "entry", value: is.credential.entry, field: is.credential.field ?? "" }));
-const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = "", entry = "", url }) => ({ provider, entry, url: url || (PROVIDERS[provider] ?? "") }) as Keys[number]);
+const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = "", entry = "", url = "" }) => ({ provider, entry: entry.trim(), url: url.trim() || (PROVIDERS[provider] ?? "") }) as Keys[number]);
 
 const DID = { installed: "It is installed", updated: "It is up to date now", unchanged: "It was up to date", unknown: "It was done, and the program does not say which version it is" };
 const NOT_DONE = {
   failed: "It was not installed. See that it may reach its maker's hosts and that its folder has room, and try again.",
-  signed_out: "It wants to be signed in to first. Sign in at its terminal, and try again.",
+  signed_out: "It wants to be signed in to first. Press “Sign in”, and try again.",
   unsupported: "It cannot be installed or updated from here. Do it at its terminal, by its maker's own instructions.",
 };
 
@@ -47,6 +48,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const { kernel } = ground;
   const terminal = el("div", { class: "terminal" });
   let close = () => {};
+  /** Which look at a program was asked for last: what comes late for another shows and ends nothing of this one. */
+  let looks = 0;
   ends.push(() => close());
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
   /** Ends a session of a program that is at no terminal. */
@@ -55,35 +58,38 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   });
   /** What a server of tools wrote of its errors, as its own words. */
   async function wrote(program: string): Promise<void> {
-    const answer = await page.does(() => kernel.call("program.errors", { program }));
-    if (!answer) return;
+    const mine = ++looks;
+    const answer = await page.does(() => kernel.call("program.errors", { program }), undefined, (sentence) => void (mine === looks && page.say(sentence)));
+    if (!answer || mine !== looks) return;
     close();
     const says =
       "said" in answer ? [el("p", { class: "quiet" }, `The end of its errors, ${when(answer.said.at)}:`), el("pre", { class: "log", tabindex: "0" }, answer.said.text)]
-      : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown: it keeps a folder, and they may be of what you signed in with there. Set its folder to 0 megabytes to see them.`)]
+      : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown and not kept: it has a folder of its own, and they may be of what you signed in with there.`)]
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
-  /** The folder a program keeps: how full it is, as far as that is known, and the way to empty it. */
-  async function keeps(program: string, says?: string): Promise<void> {
-    const answer = await page.does(() => kernel.call("program.folder", { program }));
-    if (!answer) return;
+  /** The folder a program keeps: how full it is, as far as that is known, and the way to empty it, which is of this one alone. */
+  async function keeps(program: string, emptied = false): Promise<void> {
+    const mine = ++looks;
+    const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (mine === looks && page.say(sentence)));
+    if (!answer || mine !== looks) return;
     close();
-    const { megabytes, bytes: holds } = answer.folder;
-    const full = holds === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${bytes(holds)}.`;
+    const { megabytes, folder, bytes: holds } = answer.folder;
+    // In the megabytes the limit is said in.
+    const held = holds === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${(holds / 2 ** 20).toLocaleString(undefined, { maximumFractionDigits: 1 })} of them.`;
     terminal.replaceChildren(
       el("h3", {}, `The folder of ${program}`),
-      el("p", { role: "status" }, `It keeps up to ${megabytes.toLocaleString()} megabytes. ${says ?? full}`),
-      el("div", { class: "acts" }, page.act("program.empty", { program }, () => (void keeps(program, "It is empty now."), list.again())), button("Close", () => terminal.replaceChildren())),
+      el("p", { role: "status" }, `${emptied ? "What was in it is gone. " : ""}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`),
+      el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, () => (void keeps(program, true), list.again())), button("Close", () => terminal.replaceChildren())),
     );
   }
   /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
-  const installs = (program: string, again: () => unknown) => {
+  const installs = (program: string, seen: number, again: () => unknown) => {
     const label = "Install or update";
     const made = button(label, async () => {
       made.disabled = true;
       made.textContent = "Installing, which may take minutes…";
-      const answer = await page.does(() => kernel.call("program.install", { program }));
+      const answer = await page.does(() => kernel.call("program.install", { program, seen }));
       made.disabled = false;
       made.textContent = label;
       if (!answer) return;
@@ -96,15 +102,17 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const list: Listing = page.list(
     async () => ({ items: (await kernel.call("program.list", {})).programs.programs }),
     (program, again) => {
-      const { program: name, command, way, folder, sessions, ended } = program;
+      const { program: name, command, way, sessions, ended, folder, revision } = program;
+      const [thinks, kept] = [way === "brain", "kept" in folder];
       return row(
         name,
-        metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
-        way === "brain" && installs(name, again),
-        way && way !== "mcp" && button(way === "brain" ? "Sign in at its terminal" : "Open a terminal", () => open(name)),
+        metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed in it and no sign-in stays. Change it to keep one."),
+        thinks && kept && installs(name, revision, again),
+        thinks && kept && button("Sign in", () => open(name, { sign_in: true })),
+        way && way !== "mcp" && button("Open a terminal", () => open(name)),
         ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session)) : ending(name, session, again))),
         way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
-        way && "kept" in folder && button("Its folder", () => keeps(name)),
+        way && kept && button("Its folder", () => keeps(name)),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );
@@ -113,7 +121,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   );
   const size = { columns: 100, rows: 30 };
   const fields = (is?: Inspected): Field[] => [
-    { name: "command", exact: true, value: is?.command ?? "" },
+    { name: "command", exact: true, kind: /[\r\n]/.test(is?.command ?? "") ? "long" : "text", value: is?.command ?? "" },
     { name: "environment", make: () => rows(FIELDS_OF_A_VARIABLE, environmentIs(is?.environment ?? []), "Add a variable") },
     { name: "keys", label: "Provider keys, which the program never sees", make: () => rows(FIELDS_OF_A_KEY, is?.keys.map((key) => ({ ...key })) ?? [], "Add a key") },
     { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
@@ -140,16 +148,17 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   }
   const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
 
-  async function open(program: string): Promise<void> {
-    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: size } }));
+  async function open(program: string, as: { sign_in?: true } = {}): Promise<void> {
+    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
     if (answer && "opened" in answer) watch(program, answer.opened.session);
     void list.again();
   }
   function watch(program: string, session: string): void {
+    looks++;
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
     const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });
-    const reads = new TextDecoder();
+    let reads = new TextDecoder();
     // Said here, beside what was pressed: the head of the page may be out of view.
     const trouble = el("p", { class: "trouble", role: "alert" });
     const act = (act: object) => page.does(() => kernel.call("program.session", { program, act: act as never }), undefined, (sentence) => void (trouble.textContent = sentence));
@@ -167,20 +176,38 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       shown.textContent = `${shown.textContent}${plain(whole.slice(0, whole.length - begun.length))}`.slice(-200_000);
       shown.scrollTop = shown.scrollHeight;
     };
-    const stop = kernel.follow("program.output", { program, session }, {
+    let over = false;
+    /** Whether the home says its output anew. What is shown goes as the first of that comes: of a session that is over it holds none, and says the end alone. */
+    let anew = false;
+    const output = reading(kernel, "this terminal", "program.output", { program, session }, {
       item(written) {
+        if (anew && !("ended" in written)) {
+          shown.textContent = begun = "";
+          reads = new TextDecoder();
+        }
+        anew = false;
         if ("base64" in written) write(reads.decode(fromBase64(written.base64), { stream: true }));
         else if ("missed" in written) write(`\n[${written.missed} bytes were written too fast to show]\n`);
-        else write(`\n[It ended${written.ended.reason ? `: ${written.ended.reason}` : ""}]\n`);
+        else {
+          write(`\n[It ended${written.ended.reason ? `: ${written.ended.reason}` : ""}]\n`);
+          over = typed.disabled = true;
+          void list.again();
+        }
       },
-      reread() {},
-      end() {},
+      reread() {
+        anew = true;
+      },
+      over: () => over,
+      live(is) {
+        typed.disabled = !is;
+      },
     });
-    close = () => {
-      stop();
+    const leaves = () => {
+      output.end();
       terminal.replaceChildren();
       close = () => {};
     };
+    close = leaves;
     const ends = button("Close this terminal", async () => {
       ends.disabled = true;
       ends.textContent = "Closing…";
@@ -188,10 +215,10 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       ends.disabled = false;
       ends.textContent = "Close this terminal";
       if (!done) return;
-      close();
+      if (close === leaves) leaves();
       void list.again();
     });
-    terminal.replaceChildren(el("h3", {}, program), shown, typed, trouble, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, trouble, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
   }
   return part("Programs", list.element, changing, terminal, add);
 }

@@ -183,7 +183,9 @@ type SessionMessage interface {
 
 // Open opens a session for a lifetime. HomeID and Packs are "" when
 // absent; Mode is "run" or "terminal"; Rows and Cols are 0 when absent,
-// as they are in mode run, and both present in mode terminal.
+// as they are in mode run, and both present in mode terminal. Apart, of a
+// kept program without packs, has the session see its folder and nothing else
+// of its person's, nor any variable of its owner's environment.
 type Open struct {
 	Owner                                OwnerRef
 	E                                    uint64
@@ -191,6 +193,7 @@ type Open struct {
 	Argv                                 []string
 	Rows, Cols                           uint64
 	Packs                                string
+	Apart                                bool
 	Nonce                                string
 }
 
@@ -313,7 +316,7 @@ var (
 		"packs_put":  {"version", "type", "owner", "e", "program", "key", "mode", "lifetime", "digest", "seq", "last", "part"},
 	}
 	sessionOptional = map[string][]string{
-		"open":       {"home_id", "rows", "cols", "packs"},
+		"open":       {"home_id", "rows", "cols", "packs", "apart"},
 		"packs_hold": {"home_id"},
 		"packs_put":  {"home_id"},
 		"send":       {"rests"},
@@ -436,8 +439,13 @@ func ReadSession(body []byte) (SessionMessage, *ReadError) {
 		if v, present := wire["packs"]; present {
 			packs = c.digest(v)
 		}
+		// What a session is not it does not say.
+		apart, isApart := wire["apart"]
+		if isApart && (apart != true || n.homeID == "" || packs != "") {
+			c.fail("invalid_field", "apart")
+		}
 		m = &Open{Owner: owner, E: e, Program: n.program, HomeID: n.homeID, Key: n.key, Mode: n.mode,
-			Lifetime: n.lifetime, Argv: argv, Rows: rows, Cols: cols, Packs: packs, Nonce: c.nonce(wire)}
+			Lifetime: n.lifetime, Argv: argv, Rows: rows, Cols: cols, Packs: packs, Apart: isApart, Nonce: c.nonce(wire)}
 	case "packs_hold":
 		n := c.named(wire)
 		m = &PacksHold{Owner: owner, E: e, Program: n.program, HomeID: n.homeID, Key: n.key, Mode: n.mode,
@@ -503,7 +511,7 @@ func ReadClose(body []byte) (Close, *ReadError) {
 }
 
 // ReadHealth reads a health probe's body strictly, as Prima's
-// read_health/1: exactly {"version": 12}. Its size is its caller's bound.
+// read_health/1: exactly {"version": 14}. Its size is its caller's bound.
 func ReadHealth(body []byte) *ReadError {
 	wire, err := readObject(body)
 	if err != nil {
@@ -516,7 +524,7 @@ func ReadHealth(body []byte) *ReadError {
 }
 
 // readObject is Prima's object/1. A document nested deeper than
-// wirejson.MaxDepth, which Jason would read on, is not_json here.
+// wirejson.MaxDepth is not_json.
 func readObject(body []byte) (map[string]any, *ReadError) {
 	wire, err := wirejson.Object(body)
 	if err != nil {

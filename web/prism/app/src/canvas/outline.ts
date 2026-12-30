@@ -11,7 +11,7 @@ import { el } from "../dom.ts";
 import { called, kindName } from "./controls.ts";
 import { chosen } from "./pick.ts";
 import type { CanvasStore } from "./store.ts";
-import type { Blob, NodeId, NodeView, Part, Pick, Surface } from "./types.ts";
+import type { Asset, Blob, NodeId, NodeView, Part, Pick, Surface } from "./types.ts";
 import { propsOf } from "./types.ts";
 
 /** How high a row is, in pixels. */
@@ -35,13 +35,15 @@ interface Line {
   node: NodeId;
   depth: number;
   says: string;
-  /** A model whose parts can be listed. */
-  blob?: Blob;
+  /** The file of a model, whose parts can be listed. */
+  model?: Asset;
   /** Which node of its name it was when the line was written. */
   made: number;
   pick?: Pick;
   /** A part or a face of its node, not the node itself. */
   within?: true;
+  /** The file whose parts could not be read: choosing the line reads them again. */
+  again?: Asset;
 }
 
 export class Outline {
@@ -51,8 +53,8 @@ export class Outline {
   readonly #to: Outlining;
   #lines: Line[] = [];
   #active = 0;
-  /** The models whose parts are listed: which node and file each list is of, and its parts once they are read. */
-  readonly #open = new Map<NodeId, { of: string; parts?: Part[] }>();
+  /** The models whose parts are listed: which node and file each list is of, and its parts once they are read, or that they could not be. */
+  readonly #open = new Map<NodeId, { of: string; parts?: Part[]; failed?: true }>();
 
   constructor(to: Outlining) {
     this.#to = to;
@@ -70,12 +72,12 @@ export class Outline {
       const asset = store.asset(propsOf(view, "model")?.asset);
       // A shape chosen here is picked by the geometry its view names, as one a ray met is.
       const shape = propsOf(view, "solid") ?? propsOf(view, "voxels");
-      lines.push({ key: view.node, node: view.node, made: view.made, depth, says: `${called(view)}, ${kindName(view)}${view.stale ? ", being made anew" : ""}`, ...(asset?.model ? { blob: asset.blob } : {}), ...(shape && view.geometry !== undefined ? { pick: chosen({ geometry: view.geometry }) } : {}) });
+      lines.push({ key: view.node, node: view.node, made: view.made, depth, says: `${called(view)}, ${kindName(view)}${view.stale ? ", being made anew" : ""}`, ...(asset?.model ? { model: asset } : {}), ...(shape && view.geometry !== undefined ? { pick: chosen({ geometry: view.geometry }) } : {}) });
       const open = this.#open.get(view.node);
       if (!asset?.model || !open) continue;
       // The parts that were read are those of one file shown by one node: of another, they are read anew.
-      if (open.of !== listOf(view, asset.blob)) void this.#listParts(view, asset.blob);
-      lines.push(...this.#parts(view, depth + 1, asset.blob));
+      if (open.of !== listOf(view, asset.blob)) void this.#listParts(view, asset);
+      lines.push(...this.#parts(view, depth + 1, asset));
     }
     for (const node of [...this.#open.keys()]) if (!propsOf(store.view(node), "model")) this.#open.delete(node);
     this.#lines = lines;
@@ -83,11 +85,16 @@ export class Outline {
     this.#draw();
   }
 
-  #parts(view: NodeView, depth: number, blob: Blob): Line[] {
+  #parts(view: NodeView, depth: number, asset: Asset): Line[] {
+    const { blob } = asset;
     const open = this.#open.get(view.node);
     const line = { node: view.node, made: view.made, within: true as const };
-    if (!open?.parts || open.of !== listOf(view, blob)) return [{ ...line, key: `${view.node}/…`, depth, says: "Reading its parts…" }];
-    return open.parts.flatMap(({ node_index, part_name }) => [
+    const read = open?.of === listOf(view, blob) ? open : undefined;
+    // Being read, not read and read as none are three things, and each is said.
+    if (read?.failed) return [{ ...line, key: `${view.node}/!`, depth, says: "Its parts could not be read. Choose this to try again.", again: asset }];
+    if (!read?.parts) return [{ ...line, key: `${view.node}/…`, depth, says: "Reading its parts…" }];
+    if (read.parts.length === 0) return [{ ...line, key: `${view.node}/0`, depth, says: "It has no parts." }];
+    return read.parts.flatMap(({ node_index, part_name }) => [
       { ...line, key: `${view.node}/${node_index}`, depth, says: `${part_name ?? `Part ${node_index}`}, part`, pick: chosen({ asset: blob }, node_index, part_name) },
       ...this.#to.faces(blob, node_index).map((surface) => ({ ...line, key: `${view.node}/${node_index}/${surface.index}`, depth: depth + 1, says: `Face ${surface.index}, ${surface.form}`, pick: chosen({ asset: blob }, node_index, part_name, surface) })),
     ]);
@@ -136,10 +143,10 @@ export class Outline {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       this.#choose();
-    } else if (event.key === "ArrowRight" && line.blob !== undefined && !this.#open.has(line.node)) {
+    } else if (event.key === "ArrowRight" && line.model && !this.#open.has(line.node)) {
       event.preventDefault();
       const view = this.#to.store.view(line.node);
-      if (view?.made === line.made) void this.#listParts(view, line.blob);
+      if (view?.made === line.made) void this.#listParts(view, line.model);
       this.draw();
     } else if (event.key === "ArrowLeft" && this.#open.has(line.node)) {
       event.preventDefault();
@@ -152,17 +159,23 @@ export class Outline {
   #choose(): void {
     const line = this.#lines[this.#active];
     if (!line) return;
+    if (line.again) {
+      const view = this.#to.store.view(line.node);
+      if (view?.made === line.made) void this.#listParts(view, line.again);
+      return this.draw();
+    }
     this.#to.choose(line.node, line.pick);
     this.#draw();
   }
 
   /** Reads the parts of the file a node shows. An answer that comes once the node shows another file, or is another node, is dropped. */
-  async #listParts(view: NodeView, blob: Blob): Promise<void> {
-    const open = { of: listOf(view, blob) };
+  async #listParts(view: NodeView, asset: Asset): Promise<void> {
+    const open = { of: listOf(view, asset.blob) };
     this.#open.set(view.node, open);
-    const parts = await this.#to.parts(blob).catch(() => []);
+    const parts = await this.#to.parts(asset.blob).catch(() => undefined);
     if (this.#open.get(view.node) !== open) return;
-    this.#open.set(view.node, { ...open, parts });
+    // A home that has let go of the file meanwhile lists nothing: only as many parts as the model counts are all of them.
+    this.#open.set(view.node, parts && parts.length === asset.model?.parts ? { ...open, parts } : { ...open, failed: true });
     this.draw();
   }
 }

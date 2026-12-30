@@ -171,6 +171,7 @@ fn in_lines(process: Process) -> Open {
         argv: Vec::new(),
         size: None,
         packs: None,
+        apart: false,
         nonce: DrawnId::of([7; 16]),
     }
 }

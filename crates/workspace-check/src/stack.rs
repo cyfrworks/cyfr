@@ -4,7 +4,8 @@
 //! What a home's image is made of and how its two programs are started
 //! (teller §2.1, cyfr-host §4.1 and §5): the image holds nothing that is for
 //! development, and each program is a user of its own, holds no right and
-//! has no folder of the other's.
+//! has no folder of the other's. And that nothing builds an image of a release
+//! but what its file names by a digest.
 
 use std::path::Path;
 
@@ -13,6 +14,21 @@ use serde_yaml_ng::Value;
 use crate::manifest;
 
 const IMAGE: &str = "Dockerfile";
+/// What builds every image, BuildKit and the frontend, where they are kept up to
+/// date.
+const BUILDERS: &str = ".github/buildkit/Dockerfile";
+/// The files a release's images are built by, a home's first, and what builds
+/// them.
+const IMAGES: [&str; 4] = [
+    IMAGE,
+    "Dockerfile.locus",
+    "scripts/release/enterprise.Dockerfile",
+    BUILDERS,
+];
+/// The one base that whoever builds an image names: a home's image, which a
+/// release gives by the digest it pushed (tests/ci-release-graph.py holds
+/// release.yml to it).
+const GIVEN: (&str, &str) = ("scripts/release/enterprise.Dockerfile", "${CYFR}");
 const COMPOSE: &str = "docker-compose.yml";
 const TOOLCHAIN: &str = "rust-toolchain.toml";
 
@@ -42,6 +58,12 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
         std::fs::read_to_string(root.join(path)).map_err(|why| format!("{path}: {why}"))
     };
     let mut broken = image(&read(IMAGE)?, &channel(root)?);
+    let builders = read(BUILDERS)?;
+    for path in IMAGES {
+        let text = read(path)?;
+        broken.extend(unpinned(path, &text));
+        broken.extend(another_frontend(path, &text, &builders));
+    }
     broken.extend(services(&read(COMPOSE)?)?);
     Ok(broken)
 }
@@ -73,6 +95,60 @@ fn instructions(text: &str) -> Vec<String> {
     instructions
 }
 
+/// The image a file's first comments name for BuildKit to read it by.
+fn frontend(text: &str) -> Option<&str> {
+    let comments = text.lines().map_while(|line| line.trim().strip_prefix('#'));
+    comments
+        .filter_map(|comment| comment.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("syntax"))
+        .map(|(_, image)| image.trim())
+}
+
+/// A file that is read by another image than the builders' file names, which is
+/// the one that is kept up to date.
+fn another_frontend(path: &str, text: &str, builders: &str) -> Option<String> {
+    let image = frontend(text)?;
+    let named = |line: &str| {
+        line.strip_prefix("FROM ")
+            .is_some_and(|it| it.split(' ').next() == Some(image))
+    };
+    (!builders.lines().any(named))
+        .then(|| format!("{path} is read by {image}, which is not the one {BUILDERS} names"))
+}
+
+/// What a file has built by, or on, an image it names by no digest: the one
+/// BuildKit reads the file by, and each base. The first comments may name the
+/// former, which BuildKit fetches and runs, and which then decides what is
+/// built of the rest; a file that names none is read by BuildKit itself. A base
+/// by an argument has no digest here, whatever the argument is by itself, and is
+/// refused but for the one there is (`GIVEN`).
+fn unpinned(path: &str, text: &str) -> Vec<String> {
+    let frontend = frontend(text).map(|image| ("read by", image.to_owned()));
+    let mut stages = vec!["scratch".to_owned()];
+    let mut bases = Vec::new();
+    for instruction in instructions(text) {
+        let Some(from) = instruction.strip_prefix("FROM ") else {
+            continue;
+        };
+        let words: Vec<&str> = from.split_whitespace().collect();
+        let base = words.first().copied().unwrap_or_default().to_owned();
+        if !stages.contains(&base) && (path, &*base) != GIVEN {
+            bases.push(("built from", base));
+        }
+        if let [.., name, stage] = words[..]
+            && name.eq_ignore_ascii_case("as")
+        {
+            stages.push(stage.to_owned());
+        }
+    }
+    frontend
+        .into_iter()
+        .chain(bases)
+        .filter(|(_, image)| !image.contains("@sha256:"))
+        .map(|(how, image)| format!("{path} is {how} {image}, which names no digest"))
+        .collect()
+}
+
 fn image(text: &str, channel: &str) -> Vec<String> {
     let instructions = instructions(text);
     let mut broken = Vec::new();
@@ -90,9 +166,6 @@ fn image(text: &str, channel: &str) -> Vec<String> {
         };
         last = at;
         let base = from.split_whitespace().next().unwrap_or_default();
-        if base != "scratch" && !base.contains("@sha256:") {
-            refuse(format!("is built from {base}, which names no digest"));
-        }
         if let Some(release) = base.strip_prefix("rust:") {
             rust = true;
             if !release.starts_with(&format!("{channel}-")) {
@@ -293,9 +366,6 @@ mod tests {
             );
         }
         assert_eq!(image(&real, "0.0.0").len(), 1);
-        let node = real.split("FROM node:").nth(1).unwrap();
-        let digest = &node[node.find('@').unwrap()..node.find(" AS").unwrap()];
-        assert_eq!(image(&with(&real, digest, ""), &release).len(), 1);
         // The label and the user of an earlier stage are not the image's.
         let early = with(&real, "USER 10001:10001\n", "");
         let early = with(
@@ -308,6 +378,71 @@ mod tests {
         // A comment ships nothing.
         let said = format!("# cyfr-fixture\n{real}");
         assert!(image(&said, &release).is_empty());
+    }
+
+    #[test]
+    fn an_image_that_is_built_by_what_may_move_is_refused() {
+        let refused_in =
+            |path: &str, how: &str| [format!("{path} is {how}, which names no digest")];
+        let refused = |how: &str| refused_in("a file", how);
+        for path in IMAGES {
+            let real = real(path);
+            assert_eq!(unpinned(path, &real), [] as [String; 0], "{path}");
+            // Each base that has a digest, without it.
+            for line in real
+                .lines()
+                .filter(|it| it.starts_with("FROM ") && it.contains('@'))
+            {
+                let named = line.split(' ').nth(1).unwrap();
+                let moves = named.split('@').next().unwrap();
+                assert_eq!(
+                    unpinned(path, &with(&real, line, &line.replace(named, moves))),
+                    refused_in(path, &format!("built from {moves}"))
+                );
+                // An argument in its place moves as well.
+                let argument = format!("ARG BASE={moves}\n{}", line.replace(named, "${BASE}"));
+                assert_eq!(
+                    unpinned(path, &with(&real, line, &argument)),
+                    refused_in(path, "built from ${BASE}")
+                );
+            }
+        }
+        // The home's image is given to the hosting machine's file, and to no other.
+        let (path, base) = GIVEN;
+        assert!(real(path).contains(&format!("\nFROM {base}\n")));
+        let given = with(
+            &real(IMAGE),
+            "FROM node:",
+            "FROM ${CYFR} AS given\nFROM node:",
+        );
+        assert_eq!(
+            unpinned(IMAGE, &given),
+            refused_in(IMAGE, "built from ${CYFR}")
+        );
+        // What BuildKit reads a file by, as BuildKit finds it: in any case and
+        // with spaces, after another line of the kind, and in the first comments
+        // alone.
+        for line in ["# syntax=x:1", "#SYNTAX = x:1", "# escape=`\n# syntax=x:1"] {
+            let text = format!("{line}\nFROM scratch\n");
+            assert_eq!(unpinned("a file", &text), refused("read by x:1"), "{line}");
+        }
+        // And it is the one that is kept up to date.
+        let (locus, builders) = (real("Dockerfile.locus"), real(BUILDERS));
+        assert_eq!(another_frontend("a file", &locus, &builders), None);
+        assert_eq!(another_frontend("a file", &real(IMAGE), &builders), None);
+        let newer = with(
+            &builders,
+            "FROM docker/dockerfile:",
+            "FROM docker/dockerfile:9",
+        );
+        assert!(another_frontend("a file", &locus, &newer).is_some());
+        for text in [
+            "# syntax=x:1@sha256:0\nFROM scratch\n",
+            "FROM scratch\n# syntax=x:1\n",
+            "# A comment\nFROM x@sha256:0 AS made\nFROM made\n",
+        ] {
+            assert_eq!(unpinned("a file", text), [] as [String; 0], "{text}");
+        }
     }
 
     #[test]

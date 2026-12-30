@@ -2231,14 +2231,16 @@
       "calls": [
         {
           "args": {
-            "program": "a"
+            "program": "a",
+            "seen": "fld_00112233445566778899aabbccddeeff"
           },
           "expect": "accepted",
           "why": "well formed"
         },
         {
           "args": {
-            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": "fld_00112233445566778899aabbccddeeff"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -2246,6 +2248,7 @@
         {
           "args": {
             "program": "a",
+            "seen": "fld_00112233445566778899aabbccddeeff",
             "x_unknown": 1
           },
           "expect": "refused",
@@ -2253,50 +2256,105 @@
         },
         {
           "args": [
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "fld_00112233445566778899aabbccddeeff"
           ],
           "expect": "refused",
           "why": "as a list of its members"
         },
         {
-          "args": {},
+          "args": {
+            "seen": "fld_00112233445566778899aabbccddeeff"
+          },
           "expect": "refused",
           "why": "program left out"
         },
         {
           "args": {
-            "program": null
+            "program": null,
+            "seen": "fld_00112233445566778899aabbccddeeff"
           },
           "expect": "refused",
           "why": "program null"
         },
         {
           "args": {
-            "program": ""
+            "program": "",
+            "seen": "fld_00112233445566778899aabbccddeeff"
           },
           "expect": "refused",
           "why": "program empty"
         },
         {
           "args": {
-            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": "fld_00112233445566778899aabbccddeeff"
           },
           "expect": "refused",
           "why": "program one character past its most"
         },
         {
           "args": {
-            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": "fld_00112233445566778899aabbccddeeff"
           },
           "expect": "accepted",
           "why": "program at its most"
         },
         {
           "args": {
-            "program": 1
+            "program": 1,
+            "seen": "fld_00112233445566778899aabbccddeeff"
           },
           "expect": "refused",
           "why": "program a number"
+        },
+        {
+          "args": {
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": ""
+          },
+          "expect": "refused",
+          "why": "seen empty"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "seen one character past its most"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": "fld_00112233445566778899aabbccddeeffa"
+          },
+          "expect": "refused",
+          "why": "seen its example drawn out past its most"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "seen a number"
         }
       ]
     },
@@ -2429,6 +2487,7 @@
         "folder": {
           "least": {
             "folder": {
+              "folder": "fld_00112233445566778899aabbccddeeff",
               "megabytes": 1,
               "program": "a"
             }
@@ -2436,6 +2495,7 @@
           "most": {
             "folder": {
               "bytes": 9007199254740991,
+              "folder": "fld_00112233445566778899aabbccddeeff",
               "megabytes": 1048576,
               "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
@@ -2700,14 +2760,16 @@
       "calls": [
         {
           "args": {
-            "program": "a"
+            "program": "a",
+            "seen": 1
           },
           "expect": "accepted",
           "why": "well formed"
         },
         {
           "args": {
-            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 9007199254740991
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -2715,6 +2777,7 @@
         {
           "args": {
             "program": "a",
+            "seen": 1,
             "x_unknown": 1
           },
           "expect": "refused",
@@ -2722,50 +2785,105 @@
         },
         {
           "args": [
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            9007199254740991
           ],
           "expect": "refused",
           "why": "as a list of its members"
         },
         {
-          "args": {},
+          "args": {
+            "seen": 1
+          },
           "expect": "refused",
           "why": "program left out"
         },
         {
           "args": {
-            "program": null
+            "program": null,
+            "seen": 1
           },
           "expect": "refused",
           "why": "program null"
         },
         {
           "args": {
-            "program": ""
+            "program": "",
+            "seen": 1
           },
           "expect": "refused",
           "why": "program empty"
         },
         {
           "args": {
-            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
           },
           "expect": "refused",
           "why": "program one character past its most"
         },
         {
           "args": {
-            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
           },
           "expect": "accepted",
           "why": "program at its most"
         },
         {
           "args": {
-            "program": 1
+            "program": 1,
+            "seen": 1
           },
           "expect": "refused",
           "why": "program a number"
+        },
+        {
+          "args": {
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": 1.5
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "program": "a",
+            "seen": "1"
+          },
+          "expect": "refused",
+          "why": "seen a text"
         }
       ]
     },
@@ -2877,6 +2995,104 @@
           "args": [],
           "expect": "refused",
           "why": "as a list of its members"
+        }
+      ]
+    },
+    "program.refusals": {
+      "answers": {
+        "refusals": {
+          "least": {
+            "refusals": {
+              "refusals": []
+            }
+          },
+          "most": {
+            "refusals": {
+              "refusals": {
+                "$repeat": [
+                  [
+                    {
+                      "at": 9007199254740991,
+                      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "reason": "no_ipv4"
+                    }
+                  ],
+                  16
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "program": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "program left out"
+        },
+        {
+          "args": {
+            "program": null
+          },
+          "expect": "refused",
+          "why": "program null"
+        },
+        {
+          "args": {
+            "program": ""
+          },
+          "expect": "refused",
+          "why": "program empty"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "program one character past its most"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "program at its most"
+        },
+        {
+          "args": {
+            "program": 1
+          },
+          "expect": "refused",
+          "why": "program a number"
         }
       ]
     },
@@ -3027,7 +3243,8 @@
                   ]
                 },
                 "columns": 1000,
-                "rows": 1000
+                "rows": 1000,
+                "sign_in": true
               }
             },
             "program": "a"
@@ -3119,7 +3336,8 @@
                   ]
                 },
                 1000,
-                1000
+                1000,
+                true
               ]
             },
             "program": "a"
@@ -3430,6 +3648,47 @@
           },
           "expect": "refused",
           "why": "act open rows a text"
+        },
+        {
+          "args": {
+            "act": {
+              "open": {
+                "columns": 1,
+                "rows": 1
+              }
+            },
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "act open sign_in left out"
+        },
+        {
+          "args": {
+            "act": {
+              "open": {
+                "columns": 1,
+                "rows": 1,
+                "sign_in": null
+              }
+            },
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "act open sign_in null"
+        },
+        {
+          "args": {
+            "act": {
+              "open": {
+                "columns": 1,
+                "rows": 1,
+                "sign_in": "true"
+              }
+            },
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "act open sign_in a text"
         },
         {
           "args": {

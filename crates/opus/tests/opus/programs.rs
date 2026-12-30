@@ -26,6 +26,8 @@ mod looped;
 mod packs;
 #[path = "programs/placed.rs"]
 mod placed;
+#[path = "programs/refused_hosts.rs"]
+mod refused_hosts;
 #[path = "programs/resumed.rs"]
 mod resumed;
 #[path = "programs/server.rs"]
@@ -51,7 +53,8 @@ use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
     ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInspect,
-    ProgramInstall, ProgramList, ProgramOutput, ProgramSession, ProgramUpdate, program::Written,
+    ProgramInstall, ProgramList, ProgramOutput, ProgramRefusals, ProgramSession, ProgramUpdate,
+    program::Written,
 };
 use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
@@ -386,11 +389,12 @@ impl Home {
         Ok(read(answered.await?.get()))
     }
 
-    async fn empties(&self, name: &str) -> Result<Value, GateRejection> {
+    /// Empties the folder `seen` of the program `name`.
+    async fn empties(&self, name: &str, seen: &str) -> Result<Value, GateRejection> {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ProgramEmpty>(
             &self.who,
-            raw(&json!({ "program": name })),
+            raw(&json!({ "program": name, "seen": seen })),
             |call| Box::pin(async move { ProgramHandlers::empty(&*first, call).await }),
             sanctum::unrepeatable,
         );

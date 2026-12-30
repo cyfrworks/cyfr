@@ -40,23 +40,38 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
-/** A button for what cannot be taken back: it asks once more in its own place, says what it comes to by `says`, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. */
-export function sure(label: string, run: () => unknown, says?: () => unknown): HTMLButtonElement {
-  let asks = false;
+/**
+ * A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in.
+ * With `look` the first press reads what would be done, which the button then says, and the second does it to what was `seen` then. With `says` what it comes to is said beside it as it asks.
+ */
+export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unknown, look?: () => Promise<{ label: string; seen: Seen } | undefined>, says?: () => unknown): HTMLButtonElement {
+  let asks: { seen: Seen } | undefined;
+  /** Which look is the last: an older one, or one whose person has turned away, asks nothing. */
+  let looks = 0;
   const settle = () => {
-    asks = false;
+    asks = undefined;
+    looks++;
     made.textContent = label;
     made.classList.remove("sure");
   };
-  const made = button(label, () => {
-    if (asks) return settle(), run();
-    asks = true;
+  const ask = (label: string, seen: Seen) => {
+    asks = { seen };
     made.textContent = `${label}: press again`;
     made.classList.add("sure");
+    says?.();
+  };
+  const made = button(label, async () => {
+    if (asks) {
+      const { seen } = asks;
+      settle();
+      return run(seen);
+    }
     // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.
     made.focus();
-    says?.();
-    return undefined;
+    if (!look) return ask(label, undefined as Seen);
+    const mine = ++looks;
+    const found = await look();
+    if (found && mine === looks) ask(found.label, found.seen);
   });
   made.addEventListener("blur", settle);
   return made;
@@ -80,4 +95,6 @@ export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
 export interface View {
   element: HTMLElement;
   end?(): void;
+  /** The home is in reach, or out of it, and may have begun again since. */
+  reach?(live: boolean, restarted: boolean): void;
 }

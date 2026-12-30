@@ -448,7 +448,6 @@ impl Opus {
             }
         }
         for owner in ends.unused {
-            self.hears_errors(&owner).await;
             let by = self.controller(&owner.of.boot);
             match backends.release(&by, vec![epoch_of(&owner.of)]).await {
                 Ok(_) => self.held.drops(&owner),

@@ -209,7 +209,7 @@ pub(super) const FAULTS: &[Fault] = &[
             file.zeros(5125, "MAT4", most + u64::from(broken));
         })
     }),
-    fault("asset_triangles", "many_triangles.glb", |broken| {
+    fault("asset_drawn", "many_triangles.glb", |broken| {
         plate(|file| {
             let order = file.zeros(5121, "SCALAR", 1_500_000 + 3 * u64::from(broken));
             file.json["meshes"][0]["primitives"][0]["indices"] = json!(order);
@@ -221,6 +221,23 @@ pub(super) const FAULTS: &[Fault] = &[
         let primitive = json!({ "attributes": { "POSITION": points }, "mode": 0 });
         file.add("meshes", json!({ "primitives": [primitive] }));
         file.add("nodes", json!({ "mesh": 0 }));
+        file.done()
+    }),
+    fault("asset_morph_work", "many_starting_shapes.glb", |broken| {
+        let mut file = Glb::empty();
+        let points = file.zeros(5126, "VEC3", 20_000);
+        let primitive = json!({
+            "attributes": { "POSITION": points }, "mode": 0,
+            "targets": vec![json!({ "POSITION": points }); 100],
+        });
+        file.add("meshes", json!({ "primitives": [primitive] }));
+        for pose in 1..=5_u32 {
+            let pose = pose.min(4 + u32::from(broken));
+            file.add(
+                "nodes",
+                json!({ "mesh": 0, "weights": vec![f64::from(pose) / 8.0; 100] }),
+            );
+        }
         file.done()
     }),
     fault("asset_nodes", "many_nodes.glb", |broken| {

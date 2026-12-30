@@ -27,6 +27,7 @@ mod held;
 mod keys;
 mod output;
 mod packs;
+mod queue;
 mod resume;
 pub(crate) mod rows;
 mod server;
@@ -46,7 +47,7 @@ pub use brain::{
     BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion,
     BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart,
     BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
-    BrainWoke, PROGRAM_PERMISSION_DENIED,
+    PROGRAM_PERMISSION_DENIED,
 };
 pub(crate) use held::Held;
 pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS};
@@ -98,7 +99,7 @@ const fn not_done(code: Code) -> Refusal {
         Code::HomeOverCap => (
             Class::Conflict,
             "program_folder_full",
-            "The program's folder is full. Give it more room to run it again.",
+            "The program's folder is full. Give it more room, or empty it, to run it again.",
         ),
         Code::ProgramFailed => (
             Class::Conflict,

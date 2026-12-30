@@ -28,7 +28,7 @@ use prima::teller::SessionOwner;
 use message::Owner;
 
 /// The version every body and every answer carries.
-pub const VERSION: u64 = 12;
+pub const VERSION: u64 = 14;
 
 /// What every key is derived over and every signature begins with.
 pub const LABEL: &str = "cyfr-locus/v1/backends";
@@ -42,12 +42,18 @@ pub const NO_BOOT: &str = "-";
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 pub const MAX_SESSION_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_HEALTH_BYTES: usize = 4096;
+/// The most values of a message. An answer with as many lines as the service
+/// keeps of one process has three for each.
+const MAX_VALUES: usize = 1 << 18;
 /// The most bytes of one line to or from a process, without its end.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 /// The most bytes of one input to a terminal, and of one chunk from it.
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024;
 /// What the service keeps of what one process wrote.
 pub const MAX_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// The most the service says of what a process wrote of its errors, as it says
+/// how that ended.
+pub const STDERR_END_BYTES: usize = 8_192;
 /// The most rows, and the most columns, of a terminal.
 pub const MAX_PTY_SIZE: u64 = 1_000;
 /// The longest a reader waits for something to read.
@@ -74,6 +80,8 @@ pub const MAX_LEASE_MS: u64 = 60_000;
 pub const MAX_IDLE_MS: u64 = 86_400_000;
 /// The most hosts one program is held to.
 pub const MAX_HOSTS: usize = 32;
+/// The most hosts an answer says a process was refused.
+pub const MAX_REFUSED_HOSTS: usize = 16;
 /// The most bytes a kept home is held to.
 pub const MAX_HOME_BYTES: u64 = 1 << 50;
 

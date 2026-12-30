@@ -19,7 +19,7 @@ use sanctum::{Admitted, Event, Grant, Items, Repeat, Source};
 use super::held::Live;
 use super::output::Told;
 use super::rows::{self, Program, Session};
-use super::sessions::{Enter, Wants, entering, over, settle};
+use super::sessions::{Does, Enter, Wants, entering, over, settle};
 use super::{NO_SESSION, Programs};
 use crate::Opus;
 use crate::core::session::{Over, State};
@@ -27,6 +27,7 @@ use crate::locus::backends::MAX_CHUNK_BYTES;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Asked as Answer;
 use crate::locus::backends::message::Size;
+use crate::locus::brain::SIGN_IN_WORD;
 use crate::ops::program::{self, Way, Written, WrittenEnded};
 use crate::ops::{ProgramOutput, ProgramSession};
 
@@ -38,7 +39,7 @@ const NOT_TYPED: Refusal = Refusal::new(
 const WORDS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("program_arguments_invalid"),
-    "A word after a program's command holds no character that is not shown.",
+    "A word after a program's command holds no character that is not shown, and none goes with its sign-in.",
 );
 
 /// What came of one act at a terminal.
@@ -72,9 +73,16 @@ impl Programs<'_> {
         let program = op.args().program.clone();
         match &op.args().act {
             program::Act::Open(open) => {
-                let argv = open.arguments.clone().unwrap_or_default();
+                let mut argv = open.arguments.clone().unwrap_or_default();
                 if !argv.iter().all(|word| is_shown(word)) {
                     return Err(WORDS);
+                }
+                if open.sign_in == Some(true) {
+                    self.opus.thinks(&program, &enter).await?;
+                    if !argv.is_empty() {
+                        return Err(WORDS);
+                    }
+                    argv.push(SIGN_IN_WORD.to_owned());
                 }
                 let wants = Wants {
                     program,
@@ -88,7 +96,7 @@ impl Programs<'_> {
                     call_key: op.key().map(|key| key.key().to_owned()),
                     person: op.person(),
                     standing: op.standing(),
-                    repairs: true,
+                    does: Does::Terminal,
                 };
                 let live = self.opus.opens(wants, enter).await?;
                 Ok(Acted::Opened(live.goes_on().id))

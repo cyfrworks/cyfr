@@ -539,7 +539,8 @@ def test_no_homes_folder(stack, image):
     probe never calls such a container healthy."""
     name = f"{stack.project}-no-homes"
     refused = run("docker", "run", "--rm", "--name", name, "--read-only", "--ipc", "none", "--cap-drop", "ALL", "--cap-add",
-                  "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL", image, check=False, timeout=120)
+                  "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL", "--security-opt", f"apparmor={imagesuite.APPARMOR}",
+                  image, check=False, timeout=120)
     expect(refused.returncode == 78 and "refusing to start" in refused.stderr
            and imagesuite.LocusFolder.PATH in refused.stderr and "[Locus]" not in refused.stdout + refused.stderr,
            "cyfr-locus refuses its boot where the homes' folder is not there, naming it, and starts no role",

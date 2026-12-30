@@ -26,7 +26,7 @@ use crate::ops::{ProgramInstall, ProgramInstallAnswer};
 use crate::programs::held::Holds;
 use crate::programs::output::Line;
 use crate::programs::rows::{self, Session as Row};
-use crate::programs::sessions::{Enter, Wants, over};
+use crate::programs::sessions::{Does, Enter, Wants, over};
 use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
 
 /// How long a program may take to start and to answer, beyond what its
@@ -94,8 +94,9 @@ impl Programs<'_> {
         op: Admitted<ProgramInstall>,
     ) -> Result<ProgramInstallAnswer, Refusal> {
         let op = Arc::new(op);
-        let program = op.args().program.clone();
-        let updated = self.updates(&ProgramUser::of_call(&op), &program).await?;
+        let (program, seen) = (op.args().program.clone(), op.args().seen);
+        let by = ProgramUser::of_call(&op);
+        let updated = self.updates(&by, &program, seen).await?;
         let refused = match updated {
             BrainAnswer::Answered(did) => {
                 let (did, version) = match did {
@@ -131,15 +132,19 @@ impl Programs<'_> {
     }
 
     /// Runs the program's own updater, or its vendor's installer where it is
-    /// missing. Those of it that rest are ended, so that the next turn has
+    /// missing, for the program as it was at the revision `seen`: in the folder
+    /// it keeps, and with nothing else of its person's. Those of it that rest are ended, so that the next turn has
     /// what is there now. One of class `uncertain` may have been done.
     pub async fn updates(
         &self,
         by: &ProgramUser,
         name: &str,
+        seen: u64,
     ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
-        let server = self.opus.thinks(name, &by.enter).await?.server;
-        let event = self.asks(by, name, Command::Update).await;
+        let program = self.opus.thinks(name, &by.enter).await?;
+        program.may_install(seen)?;
+        let (server, does) = (program.server, Does::Install(seen));
+        let event = self.does(by, name, (does, Command::Update)).await;
         self.opus.held.rests.clears(self.opus, &server, None).await;
         let updated = answer(event?, |event| match event {
             Event::Updated { did, .. } => Some(BrainUpdated::from(did)),
@@ -201,9 +206,18 @@ impl Programs<'_> {
         name: &str,
         command: impl FnOnce(Id) -> Command,
     ) -> Result<Event, Refusal> {
+        self.does(by, name, (Does::Work, command)).await
+    }
+
+    /// The same, in a process that is there for what `does` says.
+    async fn does(
+        &self,
+        by: &ProgramUser,
+        name: &str,
+        (does, command): (Does, impl FnOnce(Id) -> Command),
+    ) -> Result<Event, Refusal> {
         let mut command = command(words::id("c").ok_or(BROKEN)?);
-        let repairs = matches!(command, Command::Update(_));
-        let changes = repairs || matches!(command, Command::Forget(_));
+        let changes = matches!(command, Command::Update(_) | Command::Forget(_));
         let within = command.answered_within_ms().unwrap_or(0) + BEYOND_MS;
         let until = Instant::now() + Duration::from_millis(within);
         let server = self.opus.thinks(name, &by.enter).await?.server;
@@ -216,7 +230,7 @@ impl Programs<'_> {
             call_key: None,
             person: by.person,
             standing: by.standing,
-            repairs,
+            does,
         };
         let live = self.opus.opens(wants, by.enter.clone()).await?;
         // What it asks its provider then goes on beside this.

@@ -69,10 +69,6 @@ type vectors struct {
 		CallHex string                     `json:"call_hex" wire:"optional"`
 		SealHex string                     `json:"seal_hex" wire:"optional"`
 		Error   *string                    `json:"error"`
-		// Go is the Go reader's own answer where the two ends differ.
-		Go *struct {
-			Error string `json:"error"`
-		} `json:"go"`
 	} `json:"open_attempt_keys"`
 	OpenCall []struct {
 		Why       string                     `json:"why"`
@@ -333,15 +329,9 @@ func TestEverySealedKeysOpenOrAreRefusedAsPrimaAnswers(t *testing.T) {
 	if len(v.OpenAttemptKeys) < 25 {
 		t.Fatalf("%d cases", len(v.OpenAttemptKeys))
 	}
-	differences := 0
 	for _, c := range v.OpenAttemptKeys {
 		got, err := OpenAttemptKeys(dseal, c.Sealed)
 		switch {
-		case c.Go != nil:
-			differences++
-			if err == nil || err.Error() != c.Go.Error {
-				t.Errorf("%s: %v; Go refuses it %s", c.Why, err, c.Go.Error)
-			}
 		case c.Error != nil:
 			if err == nil || err.Error() != *c.Error {
 				t.Errorf("%s: %v, want %s", c.Why, err, *c.Error)
@@ -352,9 +342,6 @@ func TestEverySealedKeysOpenOrAreRefusedAsPrimaAnswers(t *testing.T) {
 			!got.Call.Equal(key(t, c.CallHex)) || !got.Seal.Equal(key(t, c.SealHex)):
 			t.Errorf("%s: opened as another attempt or keys: %v", c.Why, got.Attempt)
 		}
-	}
-	if differences == 0 {
-		t.Error("no case states the depth the two ends differ at")
 	}
 }
 

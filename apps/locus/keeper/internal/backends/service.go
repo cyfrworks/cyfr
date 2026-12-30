@@ -463,35 +463,45 @@ func (s *Service) read(v *visit, ss *session, past, maxWait uint64, terminal boo
 		}
 		cost := rd.cost
 		if cost == 0 {
-			return readAnswer(rd, terminal), nil
+			return s.readAnswer(ss, rd, terminal), nil
 		}
 		rd = reading{}
 		grant, granted := s.room(v, int64(cost), end.Sub(clock.Now()))
 		switch {
 		case granted:
 			if rd, _, _ = s.bufs.read(ss.out, past, cost); rd.cost <= cost {
-				return readAnswer(rd, terminal), grant
+				return s.readAnswer(ss, rd, terminal), grant
 			}
 			grant.Return() // the first is another, which costs more
 		case v.ctx.Err() != nil:
 			return answer{}, nil
 		default:
-			return readAnswer(s.bufs.stands(ss.out, past), terminal), nil
+			return s.readAnswer(ss, s.bufs.stands(ss.out, past), terminal), nil
 		}
 	}
 }
 
-func readAnswer(rd reading, terminal bool) answer {
+// readAnswer is what a reader of ss is told of rd: a line reader also what the
+// process wrote of its errors once it is over, and of a kept program no word of
+// them, which may be the person's own.
+func (s *Service) readAnswer(ss *session, rd reading, terminal bool) answer {
 	if terminal {
-		a := lb.OutputAnswer{Chunks: []lb.Chunk{}, Dropped: rd.dropped, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
+		a := lb.OutputAnswer{Chunks: []lb.Chunk{}, Dropped: rd.dropped, RefusedHosts: rd.refused, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
 		for _, e := range rd.entries {
 			a.Chunks = append(a.Chunks, lb.Chunk{Seq: e.Seq, Bytes: e.Data})
 		}
 		return written(lb.WriteOutput(a))
 	}
-	a := lb.RecvAnswer{Lines: []lb.Line{}, Dropped: rd.dropped, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
+	a := lb.RecvAnswer{Lines: []lb.Line{}, Dropped: rd.dropped, RefusedHosts: rd.refused, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
 	for _, e := range rd.entries {
 		a.Lines = append(a.Lines, lb.Line{Seq: e.Seq, Text: string(e.Data)})
+	}
+	switch {
+	case rd.running:
+	case ss.program.Home == "kept":
+		a.StderrBytes = rd.stderrBytes
+	default:
+		a.StderrTail = rd.stderr.End(ss.out.secrets)
 	}
 	return written(lb.WriteRecv(a))
 }

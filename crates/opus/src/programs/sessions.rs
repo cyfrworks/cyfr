@@ -108,6 +108,17 @@ where
     Arc::new(enter)
 }
 
+pub(super) const CHANGED_SINCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_changed"),
+    "The program was changed meanwhile. Look at it again.",
+);
+pub(super) const KEEPS_NOTHING: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_keeps_no_folder"),
+    "The program keeps no folder: what it writes is gone as each session ends. Change it to keep one first.",
+);
+
 /// A session somebody asks for.
 pub(super) struct Wants {
     /// The program, as its person calls it.
@@ -123,10 +134,32 @@ pub(super) struct Wants {
     /// Who answers for it, and what of theirs it is started by.
     pub(super) person: PersonId,
     pub(super) standing: Option<StandingId>,
-    /// Whether it is for looking after the program: its terminal, where its
-    /// person finds out what is wrong with it, and its own updater. However
-    /// often the program ended badly, these are not held back.
-    pub(super) repairs: bool,
+    pub(super) does: Does,
+}
+
+/// What a session is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Does {
+    /// What its person has the program for.
+    Work,
+    /// Its terminal, where its person finds out what is wrong with it.
+    Terminal,
+    /// Installs the program, as it was at this revision, in the folder it
+    /// keeps. Nothing else of its person's is there, and it is shown nothing of
+    /// their vault: what installs a program is its maker's, not the program they
+    /// signed for.
+    Install(u64),
+}
+
+impl Program {
+    /// Whether what is in the folder of the program, seen at the revision
+    /// `seen`, may be installed anew.
+    pub(super) fn may_install(&self, seen: u64) -> Result<(), Refusal> {
+        if self.revision != seen {
+            return Err(CHANGED_SINCE);
+        }
+        self.definition.is_kept().then_some(()).ok_or(KEEPS_NOTHING)
+    }
 }
 
 /// The refusal of whatever is asked of a session that ended so.
@@ -335,8 +368,12 @@ impl Opus {
             }
             let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
             has_room(&rows, &program, wants.way)?;
+            if let Does::Install(seen) = wants.does {
+                program.may_install(seen)?;
+            }
+            // Whoever looks after a program that ended badly is not held back.
             if let Some(wait) = program.faults.held_back_ms(tx.now().0)
-                && !wants.repairs
+                && wants.does == Does::Work
             {
                 return Err(held_back(program.faults, wait));
             }
@@ -354,6 +391,7 @@ impl Opus {
             };
             rows::add_session(&rows, &new)?;
             rows.signal(PROGRAMS_CHANGED);
+            let apart = matches!(wants.does, Does::Install(_));
             let live = Arc::new(Live::new(New {
                 id,
                 athanor: owner.athanor(),
@@ -361,12 +399,13 @@ impl Opus {
                 server: program.server,
                 epoch: program.epoch,
                 way: wants.way,
-                is_shown: program.definition.shown().next().is_some(),
-                loads_packs: program.definition.wire(program.way).packs,
+                is_shown: !apart && program.definition.shown().next().is_some(),
+                loads_packs: !apart && program.definition.wire(program.way).packs,
+                apart,
                 // At its terminal it is its person's to sign in.
                 asks: match wants.way {
-                    Way::Brain => program.definition.keys.clone(),
-                    Way::Terminal | Way::Mcp => Vec::new(),
+                    Way::Brain if !apart => program.definition.keys.clone(),
+                    Way::Brain | Way::Terminal | Way::Mcp => Vec::new(),
                 },
                 folder: program.folder,
                 process_key: key,
@@ -421,6 +460,7 @@ impl Opus {
                         argv: live.argv.clone(),
                         size: live.size,
                         packs,
+                        apart: live.apart,
                         nonce: nonce.clone(),
                     };
                     let opened = backends.open(&asked.owner.of, open).await;
@@ -467,8 +507,6 @@ impl Opus {
             let Some(owner) = self.synced(live, &greeting).await? else {
                 continue;
             };
-            // The service has what the last process wrote until this begins.
-            self.hears_errors(&owner).await;
             let lifetime = Lifetime::new(&greeting.boot, random()?);
             let process = Process {
                 program: PROGRAM.to_owned(),
@@ -524,7 +562,6 @@ impl Opus {
     pub(super) async fn ends(&self, live: &Live, over: Over) {
         live.finds(over.clone());
         let over = live.over().cloned().unwrap_or(over);
-        self.owes_errors(live, &over);
         let (opus, id) = (self.clone(), live.id);
         let ended = self.sanctum.store().write(Lane::Control, move |tx| {
             settle_anywhere(&opus, tx, id, &over)

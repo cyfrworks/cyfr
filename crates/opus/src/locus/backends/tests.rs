@@ -10,7 +10,7 @@ use prima::locus::envelope::AUTH_HEADER;
 use prima::locus::recipient::Disclosed;
 use prima::mac::{Envelope, WINDOW_MS, key_from_hex};
 use prima::testkit::{self, hex, integer, text, vectors};
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use super::answer::{
     Answer, Closed, DiskAnswer, EndedBy, Greeting, HomeAnswer, KeptHomes, Opened, PacksHeld,
@@ -50,6 +50,7 @@ fn every_section_has_its_reader() {
         "lifetime",
         "literal_env_names",
         "open",
+        "open_apart",
         "open_packs",
         "open_terminal",
         "output",
@@ -59,6 +60,7 @@ fn every_section_has_its_reader() {
         "packs_put",
         "reconcile",
         "recv",
+        "refused_hosts",
         "refusals",
         "release",
         "remove_disk",
@@ -168,12 +170,14 @@ fn every_bound_is_the_vectors() {
         ("max_programs", MAX_PROGRAMS as u64),
         ("max_pty_size", MAX_PTY_SIZE),
         ("max_recv_wait_ms", MAX_RECV_WAIT_MS),
+        ("max_refused_hosts", MAX_REFUSED_HOSTS as u64),
         ("max_session_bytes", MAX_SESSION_BYTES as u64),
         ("max_sessions", bounds::MAX_SESSIONS as u64),
         ("max_status_answer_bytes", MAX_STATUS_ANSWER_BYTES as u64),
         ("max_status_owners", MAX_STATUS_OWNERS as u64),
         ("nonce_window_ms", WINDOW_MS),
         ("remove_disk_wait_ms", REMOVE_DISK_WAIT_MS),
+        ("stderr_end_bytes", STDERR_END_BYTES as u64),
         ("stderr_tail_bytes", bounds::STDERR_TAIL_BYTES as u64),
         (
             "stderr_tail_slack_bytes",
@@ -402,7 +406,7 @@ fn what_is_said_of_a_vm_reads_whole_or_not_at_all() {
 #[test]
 fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
     let vectors = vectors("locus_backends");
-    let sections = ["open_terminal", "open_packs"];
+    let sections = ["open_apart", "open_terminal", "open_packs"];
     let sections = Operation::SESSION
         .map(Operation::name)
         .into_iter()
@@ -438,6 +442,7 @@ fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
                 assert_eq!(open.size, is_terminal.then_some(terminal));
                 assert_eq!(open.process.mode == Mode::Terminal, is_terminal);
                 assert_eq!(open.packs.is_some(), section == "open_packs");
+                assert_eq!(open.apart, section == "open_apart");
             }
             Say::Send { rests, .. } => {
                 assert!(rests);
@@ -448,6 +453,18 @@ fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
             Say::Recv { .. } => {
                 let reading = reads::<String>(case);
                 assert_eq!((reading.entries[0].seq, reading.dropped), (2, 1));
+                let errors = |answer: &str| {
+                    let ended = answers::<Reading<String>>(&case[answer]).ended;
+                    ended.unwrap().errors
+                };
+                let stderr_tail = "token [REDACTED] refused\n".to_owned();
+                let kept = Reported::Kept { stderr_bytes: 26 };
+                assert_eq!(errors("answer_ended"), None);
+                assert_eq!(
+                    errors("answer_errors"),
+                    Some(Reported::Scratch { stderr_tail })
+                );
+                assert_eq!(errors("answer_errors_kept"), Some(kept));
             }
             Say::Output { .. } => {
                 let reading = reads::<Vec<u8>>(case);
@@ -507,6 +524,42 @@ fn a_close_is_signed_as_the_version_that_opened() {
     let read = Close::read(body.as_bytes()).unwrap();
     assert_eq!(read.body().unwrap(), body);
     assert_eq!(answers::<Closed>(&case["answer"]), Closed);
+}
+
+#[test]
+fn an_answer_says_the_hosts_its_process_was_refused() {
+    let vectors = vectors("locus_backends");
+    let section = vectors.section("refused_hosts");
+    let read = |case: &Json| {
+        let body = text(&case["body"]).as_bytes();
+        match text(&case["type"]) {
+            "recv" => read_answer::<Reading<String>>(body).map(|it| it.refused_hosts),
+            "output" => read_answer::<Reading<Vec<u8>>>(body).map(|it| it.refused_hosts),
+            other => panic!("{other}"),
+        }
+    };
+    for case in testkit::cases(&section["valid"]) {
+        let hosts = read(case).unwrap();
+        let hosts = hosts
+            .iter()
+            .map(|it| json!({ "host": it.host, "reason": it.reason.name() }));
+        assert_eq!(hosts.collect::<Json>(), case["hosts"]);
+        let written = match text(&case["type"]) {
+            "recv" => answers::<Reading<String>>(&case["body"]).body(),
+            _ => answers::<Reading<Vec<u8>>>(&case["body"]).body(),
+        };
+        assert_eq!(written, text(&case["body"]));
+    }
+    for case in testkit::cases(&section["invalid"]) {
+        let unread = read(case).unwrap_err();
+        let why = (unread.why.name(), unread.of);
+        assert_eq!(
+            why,
+            (text(&case["error"]), "refused_hosts"),
+            "{}",
+            case["name"]
+        );
+    }
 }
 
 #[test]

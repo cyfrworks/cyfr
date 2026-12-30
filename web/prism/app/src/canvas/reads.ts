@@ -68,7 +68,7 @@ const isRect = shape<Rect>({ x: may(across), y: may(across), w: may(extent), h: 
 const isPose = shape<Pose>({ at: may(isVector), scale: may(within(1, 1_000_000)), turn: may(isTurn) });
 const isBy = shape<By>({ person: needed(words), through: needed((through) => through === "hand" || through === "aqua") });
 const isGone = shape<Gone>({ at: needed(whole), node: needed(named) });
-const isFacts = shape<ModelFacts>({ geometry_bytes: needed(whole), high: needed(isVector), joints: needed(count), low: needed(isVector), max_texture_edge: needed(within(0, 4096)), morphs: needed(count), nodes: needed(count), parts: needed(count), plays: needed(count), surfaces: needed(flag), triangles: needed(count), vertices: needed(count) });
+const isFacts = shape<ModelFacts>({ geometry_bytes: needed(whole), high: needed(isVector), joints: needed(count), low: needed(isVector), max_texture_edge: needed(within(0, 4096)), morphs: needed(count), nodes: needed(count), parts: needed(count), plays: needed(count), surfaces: needed(flag), drawn: needed(count), vertices: needed(count) });
 const isAsset = shape<Asset>({ asset: needed(named), blob: needed(hashed), height: may(edge), media: needed((media) => MEDIA.includes(media)), model: may(isFacts), size: needed(whole), texture_bytes: needed(whole), width: may(edge) });
 const isActed = shape<NonNullable<NodeView["acted"]>>({ last: needed(whole), people: needed(count) });
 /** One kind there is, with what it holds as an object: what that is, its home has checked. */

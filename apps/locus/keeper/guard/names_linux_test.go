@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // islandNames stands in for the island's resolver: it answers every name
@@ -50,15 +52,23 @@ func (i *islandNames) answer(query []byte) []byte {
 
 func startIslandNames(t *testing.T) *islandNames {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// One port of both kinds, which another process may hold one of.
+	var pc net.PacketConn
+	var ln net.Listener
+	for range 20 {
+		var err error
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		if pc, err = net.ListenPacket("udp", ln.Addr().String()); err == nil {
+			break
+		}
+		ln.Close()
 	}
-	i := &islandNames{addr: pc.LocalAddr().String()}
-	ln, err := net.Listen("tcp", i.addr)
-	if err != nil {
-		t.Fatal(err)
+	if pc == nil {
+		t.Fatal("no port is free for UDP and TCP")
 	}
+	i := &islandNames{addr: ln.Addr().String()}
 	t.Cleanup(func() { pc.Close(); ln.Close() })
 	go func() {
 		buf := make([]byte, 65535)
@@ -175,14 +185,16 @@ func (a asker) says(t *testing.T, network, name string, kind dnsmessage.Type) st
 }
 
 // A route held to its hosts names them alone: each has the addresses the
-// route was admitted with, any other is a name there is not, and no query,
-// whatever its name holds, reaches the island's resolver.
+// route was admitted with, any other is a name there is not, its keeper is told
+// once of each that is not reached, and no query, whatever its name holds,
+// reaches the island's resolver.
 func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	island := startIslandNames(t)
 	ts := startServer(t, "net:[1]", func(s *server) { s.upstream = island.addr })
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	admitted := dialRaw(t, ts.path).send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":[
+	keeper := dialRaw(t, ts.path)
+	admitted := keeper.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":[
 		{"name":"api.example.com","addresses":["1.2.3.4","1.2.3.5","2606:4700::1111"]},{"name":"six.example.com","addresses":["2606:4700::1111"]}]}`), netns, udp, tcp)
 	if admitted.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", admitted)
@@ -214,6 +226,66 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	if asked := island.asked(); len(asked) != 0 {
 		t.Fatalf("the island's resolver was asked %q", asked)
 	}
+	for _, want := range []refusal{{"six.example.com", protocol.ReasonNoIPv4}, {"c2vjcmv0.attacker.example", protocol.ReasonNotNamed},
+		{"c2vjcmv0.api.example.com", protocol.ReasonNotNamed}, {"example.com", protocol.ReasonNotNamed}, {"cyfrd", protocol.ReasonNotNamed}} {
+		if m := keeper.read(t); m.Type != TypeUnreached || m.SpawnID != testSpawn || m.Name != want.name || m.Reason != want.reason {
+			t.Errorf("the keeper is told %+v, want %+v of the spawn", m, want)
+		}
+	}
+	if m := keeper.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); m.Type != TypeCleared {
+		t.Errorf("a name was told twice: %+v", m)
+	}
+}
+
+// A host is refused for want of an IPv4 address only where it has none: a
+// question of another class than the Internet's has no answer and refuses
+// nothing.
+func TestOnlyAHostWithoutAnIPv4AddressIsRefusedForWantOfOne(t *testing.T) {
+	k := knownOf(&route{reach: ReachHosts, hosts: []Host{{"both.example.com", []string{"1.2.3.4", "2606:4700::1111"}}, {"six.example.com", []string{"2606:4700::1111"}}}})
+	for _, c := range []struct {
+		host  string
+		class dnsmessage.Class
+		want  refusal
+	}{
+		{"both.example.com", dnsmessage.ClassINET, refusal{}},
+		{"both.example.com", dnsmessage.ClassCHAOS, refusal{}},
+		{"six.example.com", dnsmessage.ClassINET, refusal{"six.example.com", protocol.ReasonNoIPv4}},
+		{"six.example.com", dnsmessage.ClassCHAOS, refusal{}},
+	} {
+		m := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(c.host + "."), Type: dnsmessage.TypeA, Class: c.class}}}
+		query, err := m.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer, refused := k.answer(query, true); answer == nil || refused != c.want {
+			t.Errorf("an A question of class %s for %s refuses %+v, want %+v", c.class, c.host, refused, c.want)
+		}
+	}
+}
+
+// Each name is told once and two names are two, but for what a resolver tries
+// next: the name it was refused below one of its search domains, which no
+// connection asks for so. An address asked for backwards is no host, and no more
+// than MaxUnreached are told.
+func TestAnUnreachedNameIsToldOnceAndNoMoreThanItsBound(t *testing.T) {
+	var told []string
+	u := &unreached{search: searchDomains("nameserver 127.0.0.11\nsearch old.internal\nsearch corp.internal Lab.internal.\n"),
+		tell: func(refused protocol.RefusedHost) { told = append(told, refused.Host) }}
+	for _, name := range []string{"download.example", "download.example", "download.example.corp.internal", "download.example.lab.internal",
+		"download.example.org", "download.examples", "download.example.old.internal", "4.3.2.1.in-addr.arpa", "1.2.3.4", "x y"} {
+		u.asked(name, protocol.ReasonNotNamed)
+	}
+	u.dialled("download.example.corp.internal", protocol.ReasonNotNamed)
+	want := []string{"download.example", "download.example.org", "download.examples", "download.example.old.internal", "download.example.corp.internal"}
+	if !slices.Equal(told, want) {
+		t.Fatalf("told %q, want %q", told, want)
+	}
+	for i := range 2 * MaxUnreached {
+		u.asked(fmt.Sprintf("h%d.example", i), protocol.ReasonNotNamed)
+	}
+	if len(told) != MaxUnreached {
+		t.Errorf("%d names are told, not %d", len(told), MaxUnreached)
+	}
 }
 
 // A person's VM's keeper resolves a session's hosts again, by the VM's guard's
@@ -224,7 +296,7 @@ func TestEachAdmittedHostResolvesAgainInAVM(t *testing.T) {
 	files := four(t)
 	machine := askerOf(t, files[1], files[2])
 	r := dialRaw(t, ts.path)
-	if m := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","machine_uid":30201,"reach":"hosts","hosts":[
+	if m := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","machine_uid":30201,"reach":"hosts","hosts":[
 		{"name":"both.example.com","addresses":["1.2.3.4","2606:4700::1111"]},{"name":"six.example.com","addresses":["2606:4700::1111"]}]}`), files...); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
@@ -254,7 +326,7 @@ func TestARouteOfTheIslandsRuleAsksItsResolver(t *testing.T) {
 	ts := startServer(t, "net:[1]", func(s *server) { s.upstream = island.addr })
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), netns, udp, tcp); m.Type != TypeAdmitted {
+	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), netns, udp, tcp); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	for _, network := range []string{"udp", "tcp"} {
@@ -279,7 +351,7 @@ func TestAMachinesNamesFollowItsReach(t *testing.T) {
 	files := four(t)
 	machine := askerOf(t, files[1], files[2])
 	r := dialRaw(t, ts.path)
-	if m := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), files...); m.Type != TypeAdmitted {
+	if m := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), files...); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	says := func(want string) {
@@ -289,13 +361,16 @@ func TestAMachinesNamesFollowItsReach(t *testing.T) {
 		}
 	}
 	says("NameError")
+	if m := r.read(t); m.Type != TypeUnreached {
+		t.Fatalf("the refused name is told as %+v", m)
+	}
 	for _, c := range []struct{ reach, want string }{
 		{`"hosts","hosts":[{"name":"api.example.com","addresses":["1.2.3.4"]}]`, "Success 1.2.3.4"},
 		{`"hosts","hosts":[{"name":"other.example.com","addresses":["1.2.3.4"]}]`, "NameError"},
 		{`"island"`, "Success 192.0.2.7"},
 		{`"none"`, "NameError"},
 	} {
-		if m := r.send(t, []byte(`{"v":5,"type":"change","spawn_id":"`+testSpawn+`","reach":`+c.reach+`}`)); m.Type != TypeChanged {
+		if m := r.send(t, []byte(`{"v":6,"type":"change","spawn_id":"`+testSpawn+`","reach":`+c.reach+`}`)); m.Type != TypeChanged {
 			t.Fatalf("the change to %s answered %+v", c.reach, m)
 		}
 		says(c.want)
@@ -316,7 +391,7 @@ func TestAnAnswerTooLongForUDPIsWholeOverTCP(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":`+string(hosts)+`}`), netns, udp, tcp); m.Type != TypeAdmitted {
+	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":`+string(hosts)+`}`), netns, udp, tcp); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	for _, edns := range []bool{false, true} {
@@ -353,11 +428,11 @@ func TestWhatIsNoQueryIsNotAnsweredAsOne(t *testing.T) {
 		"two questions":  {two, dnsmessage.RCodeFormatError, false},
 		"another opcode": {status, dnsmessage.RCodeNotImplemented, false},
 	} {
-		got, held := k.answer(c.query, false)
+		got, refused := k.answer(c.query, false)
 		var m dnsmessage.Message
 		err := m.Unpack(got)
-		if held || c.none != (got == nil) || !c.none && (err != nil || m.RCode != c.want || len(m.Answers) != 0) {
-			t.Errorf("%s is answered %+v, held %v (%v)", name, m, held, err)
+		if refused != (refusal{}) || c.none != (got == nil) || !c.none && (err != nil || m.RCode != c.want || len(m.Answers) != 0) {
+			t.Errorf("%s is answered %+v, refusing %q (%v)", name, m, refused, err)
 		}
 	}
 }

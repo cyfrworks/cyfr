@@ -9,22 +9,25 @@
 //! that was changed or disconnected meanwhile enters nothing, and neither
 //! does one of somebody the home lets in no more.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{AthanorGrant, Head, Lane, ScopedRead, Tx, WriteTx};
 use prima::digest::Digest;
+use prima::json::Value;
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
-use sanctum::Execution;
+use sanctum::{Admitted, Execution};
 use tokio::time::Instant;
 
 use super::reach::Whose;
 use super::rows::{self, Server};
-use super::{ToolServers, unanswered};
+use super::{NO_SERVER, ToolServers, is_a_program, unanswered};
 use crate::Opus;
-use crate::core::tools::{self, Declared};
+use crate::core::tools::{self, Declared, Taking};
 use crate::mcp::client::{Client, schema_of};
-use crate::ops::toolserver::{At, ServerState};
+use crate::ops::toolserver::{At, FailingFor, ServerState};
+use crate::ops::{ToolserverCheck, ToolserverCheckAnswer};
 use crate::runs::undecided;
 use crate::tables::OpusTables;
 
@@ -48,6 +51,35 @@ const GONE: Refusal = Refusal::new(
     "The server was changed meanwhile.",
 );
 
+/// What `why`, which a server at `at` was found to fail by, is to its person:
+/// each is something else for them to do.
+fn failing_for(why: &Refusal, at: &At) -> FailingFor {
+    match why.reason.as_str() {
+        "tool_server_not_let_in" => FailingFor::Credential,
+        "tool_server_address_refused" | "tool_server_in_the_clear" => FailingFor::Address,
+        "tool_server_sends_elsewhere" => FailingFor::Moved,
+        "tool_server_troubled" | "tool_server_turned_away" | "tool_server_asked_too_often" => {
+            FailingFor::Troubled
+        }
+        "tool_server_too_many_tools" | "tool_server_list_too_long" => FailingFor::TooMany,
+        "tool_server_not_spoken"
+        | "tool_server_not_greeted"
+        | "tool_server_session_unknown"
+        | "tool_server_not_listed"
+        | "tool_server_asked_back"
+        | "tool_server_answer_unknown"
+        | "tool_server_answer_too_long" => FailingFor::Unreadable,
+        _ if matches!(at, At::Program(_)) => FailingFor::Program,
+        _ => match why.class {
+            Class::Timeout | Class::Unavailable | Class::Uncertain | Class::RateLimited => {
+                FailingFor::Unreachable
+            }
+            // What is left is that its credential cannot be used.
+            _ => FailingFor::Credential,
+        },
+    }
+}
+
 /// Enters the rows of `person` for as long as the server asked by `ask` is as
 /// it was at `revision`.
 pub(super) fn entered<'x>(
@@ -67,8 +99,8 @@ pub(super) fn entered<'x>(
 
 impl ToolServers<'_> {
     /// Asks the server of `ask` what it offers, for `person`, and keeps it.
-    /// Why it does not answer as it should is kept too, in the home's own
-    /// words, and what it offered before stays.
+    /// Why it does not answer as it should is kept too, and what it offered
+    /// before stays.
     pub(super) async fn asks(&self, ask: RunId, person: PersonId, revision: u64) {
         let (opus, store) = (self.opus.clone(), self.opus.sanctum.store());
         let begun = store.write(Lane::Normal, move |tx| {
@@ -100,7 +132,7 @@ impl ToolServers<'_> {
             }
             match &offers {
                 Ok((tools, digest)) => rows::connected(&rows, &found, tools, *digest)?,
-                Err(why) => rows::failing(&rows, &found, &why.message)?,
+                Err(why) => rows::failing(&rows, &found, failing_for(why, &found.at))?,
             }
             let now = tx.now().0;
             rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
@@ -117,6 +149,39 @@ impl ToolServers<'_> {
         if kept.await.is_err() {
             self.opus.links.forgets(ask);
         }
+    }
+
+    /// Asks a server what it offers, at once and however long nobody used it,
+    /// and answers how it stands by then.
+    pub async fn check(
+        &self,
+        op: Admitted<ToolserverCheck>,
+    ) -> Result<ToolserverCheckAnswer, Refusal> {
+        let op = Arc::new(op);
+        let (store, by) = (self.opus.sanctum.store(), op.clone());
+        let found = store.write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&by.enter(tx)?);
+            let server = rows::server(&rows, &by.args().server)?.ok_or(NO_SERVER)?;
+            is_a_program(&rows, &server.at)?;
+            let now = tx.now().0;
+            // It is used from here on, and due should this be cut off.
+            rows::change_ask(&tx.home::<OpusTables>(), server.ask, |ask| {
+                (ask.used_at, ask.due_at) = (now, Some(now + HELD_MS));
+            })?;
+            Ok::<_, Refusal>(server)
+        });
+        let server = found.await?;
+        self.asks(server.ask, op.person(), server.revision).await;
+        let stands = store.read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
+            Ok::<_, Refusal>(ToolserverCheckAnswer::Checked {
+                server: server.name,
+                state: server.state,
+                reason: server.reason,
+            })
+        });
+        stands.await
     }
 
     /// Has each server of `rows` that is the program `name` be asked now,
@@ -155,14 +220,15 @@ impl ToolServers<'_> {
         };
         self.opus.links.forgets(server.ask);
         let (greeted, has_tools) = client.greets(until).await.map_err(unanswered)?;
-        let listed = if has_tools {
-            client.tools(&greeted, until).await.map_err(unanswered)?
-        } else {
-            Vec::new()
-        };
+        let place = server.place();
+        let mut taking = Taking::of(server.patterns.as_deref(), &place);
+        if has_tools {
+            let mut takes = |tool: &Value| taking.takes(tool, schema_of(tool));
+            let listed = client.tools(&greeted, until, &mut takes);
+            listed.await.map_err(unanswered)?;
+        }
         self.opus.links.greets(server, greeted);
-        let listed = listed.iter().map(|tool| (tool, schema_of(tool)));
-        let tools = tools::taken(listed, server.patterns.as_deref(), &server.place())?;
+        let tools = taking.kept();
         let digest = tools::digest_of(&tools);
         Ok((tools, digest))
     }
@@ -242,4 +308,39 @@ async fn round(opus: &Opus) -> Duration {
         tasks.effect("opus.tool_server", Box::pin(asks));
     }
     SOON
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_a_server_fails_is_something_its_person_can_act_on() {
+        let program = At::Program("tools".to_owned());
+        let url = serde_json::from_str(r#"{"url":{"url":"https://mcp.example/"}}"#).unwrap();
+        let refusal = |class, reason| Refusal::new(class, Reason::new(reason), "");
+        for (why, there, here) in [
+            // What says itself what it is is so wherever the server is.
+            (
+                refusal(Class::Unavailable, "tool_server_answer_unknown"),
+                FailingFor::Unreadable,
+                FailingFor::Unreadable,
+            ),
+            // Anything else is that a program does not run, and of an address
+            // that nobody answers, or that its credential cannot be used.
+            (
+                refusal(Class::Timeout, "tool_server_late"),
+                FailingFor::Unreachable,
+                FailingFor::Program,
+            ),
+            (
+                refusal(Class::Conflict, "confirmation_not_signed"),
+                FailingFor::Credential,
+                FailingFor::Program,
+            ),
+        ] {
+            assert_eq!(failing_for(&why, &url), there, "{why}");
+            assert_eq!(failing_for(&why, &program), here, "{why}");
+        }
+    }
 }

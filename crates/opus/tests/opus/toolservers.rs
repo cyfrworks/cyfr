@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverDelete, ToolserverHandlers,
-    ToolserverInspect, ToolserverList, ToolserverUpdate,
+    ToolserverCall, ToolserverCallAnswer, ToolserverCheck, ToolserverCreate, ToolserverDelete,
+    ToolserverHandlers, ToolserverInspect, ToolserverList, ToolserverUpdate,
 };
 use opus::testkit::Hosts;
 use opus::{EgressPolicy, LocusEndpoint, Opus};
@@ -347,6 +347,18 @@ impl Home {
 
     async fn list(&self, who: PersonId, args: Value) -> Result<Value, GateRejection> {
         self.list_by(&in_a_shell(who), args).await
+    }
+
+    /// Has `server` be asked again by its person.
+    async fn checks(&self, server: &str) -> Value {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ToolserverCheck>(
+            &person(self.me),
+            raw(None, &json!({ "server": server })),
+            |call| Box::pin(async move { ToolserverHandlers::check(&*first, call).await }),
+            unrepeatable,
+        );
+        serde_json::from_str(answered.await.unwrap().get()).unwrap()
     }
 
     async fn list_by(&self, who: &Caller, args: Value) -> Result<Value, GateRejection> {
@@ -1261,23 +1273,11 @@ async fn a_server_at_an_address_nobody_may_reach_is_asked_nothing() {
     for (addresses, expected) in [
         // A cloud's metadata service, this home's own network, the machine
         // itself, and a private one whose host the operator did not list.
-        (
-            &["169.254.169.254"][..],
-            "The server is at an address CYFR does not send to.",
-        ),
-        (
-            &["93.184.216.9"],
-            "The server is at an address CYFR does not send to.",
-        ),
-        (
-            &["127.0.0.1", "::1"],
-            "The server is at an address CYFR does not send to.",
-        ),
-        (
-            &["10.0.0.7"],
-            "The server is at an address CYFR does not send to.",
-        ),
-        (&[], "There is nothing at the server's address."),
+        (&["169.254.169.254"][..], "address"),
+        (&["93.184.216.9"], "address"),
+        (&["127.0.0.1", "::1"], "address"),
+        (&["10.0.0.7"], "address"),
+        (&[], "unreachable"),
     ] {
         let at = |hosts: Hosts, address: &&str| hosts.at(HOST, address.parse::<IpAddr>().unwrap());
         let home = Home::on(addresses.iter().fold(Hosts::default(), at), listed(&[]));
@@ -1302,6 +1302,16 @@ async fn a_server_at_an_address_nobody_may_reach_is_asked_nothing() {
     assert_eq!(home.sent()[0].1, format!("{}:443", public()));
 }
 
+/// The credential of these tests for a server that is reached without TLS.
+fn in_the_clear() -> VaultEntry {
+    let over_http = Destination {
+        scheme: Scheme::Http,
+        port: 8_080,
+        ..only("tools.lan", None)
+    };
+    entry(1, true, over_http)
+}
+
 #[tokio::test]
 async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
     let private = "10.0.0.7".parse().unwrap();
@@ -1309,18 +1319,7 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
         Hosts::default().at("tools.lan", private),
         listed(&["tools.lan"]),
     );
-    let over_http = Destination {
-        scheme: Scheme::Http,
-        port: 8_080,
-        ..only("tools.lan", None)
-    };
-    home.rights.keep(
-        home.me,
-        VaultEntry {
-            entry: home.key,
-            ..entry(1, true, over_http)
-        },
-    );
+    home.rights.keep(home.me, in_the_clear());
     home.has("github", "http://tools.lan:8080/mcp", json!([]))
         .await;
     let (url, address, _) = home.sent().remove(0);
@@ -1328,6 +1327,52 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
         (url.as_str(), address.as_str()),
         ("http://tools.lan:8080/mcp", "10.0.0.7:8080")
     );
+}
+
+/// The host of a server that is reached without TLS may lead to a public
+/// address by the time it is asked, also to one that carries a private one.
+/// Nothing is sent there, with a credential or without: what is asked of it
+/// would cross the network in the clear.
+#[tokio::test]
+async fn nothing_is_sent_in_the_clear_to_a_public_address() {
+    const PLAIN: &str = "http://tools.lan:8080/mcp";
+    let private = "10.0.0.7".parse().unwrap();
+    // As they are, by ISATAP, by 6to4 and by NAT64, which https would reach, and
+    // by Teredo, which nothing does.
+    for public in [
+        public(),
+        "2606:4700::5efe:a00:7".parse().unwrap(),
+        "2002:a00:7::1".parse().unwrap(),
+        "64:ff9b::a00:7".parse().unwrap(),
+        "2001:0:a00:7::1".parse().unwrap(),
+    ] {
+        let home = Home::on(
+            Hosts::default().at("tools.lan", public),
+            listed(&["tools.lan"]),
+        );
+        home.rights.keep(home.me, in_the_clear());
+        for (server, at) in [
+            ("signed", home.at(PLAIN)),
+            ("open", json!({ "url": { "url": PLAIN } })),
+        ] {
+            home.connects(json!({ "server": server, "at": at }))
+                .await
+                .unwrap();
+            home.round().await;
+            let stands = home.stands(home.me, server).await;
+            assert_eq!(stands["state"], "failing", "{public}");
+            assert_eq!(stands["reason"], "address", "{public}");
+        }
+        let sent = (home.sent().len(), home.hosts.outside().sent().len());
+        assert_eq!(sent, (0, 0), "{public}");
+    }
+
+    // Of several it goes to the private one, whichever is found first.
+    let both = Hosts::default().at("tools.lan", public());
+    let home = Home::on(both.at("tools.lan", private), listed(&["tools.lan"]));
+    home.rights.keep(home.me, in_the_clear());
+    home.has("github", PLAIN, json!([])).await;
+    assert_eq!(home.sent().remove(0).1, "10.0.0.7:8080");
 }
 
 #[tokio::test]
@@ -1341,8 +1386,7 @@ async fn a_credential_is_taken_to_no_other_address() {
     home.round().await;
     let stands = home.stands(home.me, "github").await;
     assert_eq!(stands["state"], "failing");
-    let reason = "The server sends whoever asks it to another address.";
-    assert!(stands["reason"].as_str().unwrap().starts_with(reason));
+    assert_eq!(stands["reason"], "moved");
     assert_eq!(home.sent().len(), 1);
     assert_eq!(home.hosts.looked_up(), [HOST], "nobody looks for the other");
     // Nor to another place at its own: they signed for the one address.
@@ -1351,7 +1395,7 @@ async fn a_credential_is_taken_to_no_other_address() {
     home.responds(308, &[("location", "/mcp/")], b"");
     home.round().await;
     let stands = home.stands(home.me, "github").await;
-    assert!(stands["reason"].as_str().unwrap().starts_with(reason));
+    assert_eq!(stands["reason"], "moved");
     assert_eq!(home.sent().len(), 2);
 }
 
@@ -1365,14 +1409,16 @@ async fn that_a_server_offers_nothing_comes_with_how_it_stands() {
         listed.unwrap()["tools"].take()
     };
     home.has("github", URL, json!([])).await;
-    let none = json!({ "tools": [], "state": "connected" });
-    assert_eq!(offers("github").await, none);
+    let none = json!({ "tools": [], "count": 0, "state": "connected" });
+    let mut listed = offers("github").await;
+    assert!(listed.as_object_mut().unwrap().remove("of").is_some());
+    assert_eq!(listed, none);
     let open = json!({ "server": "open", "at": { "url": { "url": URL } } });
     home.connects(open).await.unwrap();
-    let unasked = json!({ "tools": [], "state": "unasked" });
+    let unasked = json!({ "tools": [], "count": 0, "state": "unasked" });
     assert_eq!(offers("open").await, unasked);
     home.round().await;
-    let failing = json!({ "tools": [], "state": "failing", "reason": "Nobody is there." });
+    let failing = json!({ "tools": [], "count": 0, "state": "failing", "reason": "unreachable" });
     assert_eq!(offers("open").await, failing);
 }
 
@@ -1388,7 +1434,7 @@ async fn a_server_nothing_can_be_sent_to_is_failing_and_says_why() {
     assert_eq!(open["reached"], json!({ "url": URL }));
     assert_eq!(
         (&open["state"], &open["reason"]),
-        (&json!("failing"), &json!("Nobody is there."))
+        (&json!("failing"), &json!("unreachable"))
     );
     assert_eq!(home.hosts.outside().sent().len(), 1);
     // A program they do not have is none of theirs to connect.
@@ -1450,10 +1496,9 @@ async fn a_credential_goes_with_a_server_as_its_person_signed_for_it() {
     home.round().await;
     let listed = home.list_by(&browser, json!({})).await.unwrap();
     let stands = &listed["servers"]["servers"][0];
-    let expected = "Confirm this again before it uses your credential.";
     assert_eq!(
         (&stands["state"], &stands["reason"]),
-        (&json!("failing"), &json!(expected))
+        (&json!("failing"), &json!("credential"))
     );
     assert_eq!(home.attached().len(), 5);
     home.delete_by(&browser, "github").await.unwrap();
@@ -1498,12 +1543,7 @@ async fn a_thousand_tools_are_offered_a_page_at_a_time_and_one_more_is_too_many(
         (&stands["state"], &stands["tools"]),
         (&json!("failing"), &json!(1_000))
     );
-    assert!(
-        stands["reason"]
-            .as_str()
-            .unwrap()
-            .starts_with("The server offers more tools")
-    );
+    assert_eq!(stands["reason"], "too_many");
     let still = home.declared(home.me, "github", "t0999").await;
     assert_eq!(still.unwrap(), stays);
     // Its person says which they want.
@@ -1634,7 +1674,7 @@ async fn a_server_is_asked_again_while_it_is_used_and_ever_later_while_it_fails(
     let stands = home.stands(home.me, "github").await;
     let expected = json!({
         "server": "github", "revision": 1, "reached": { "url": URL }, "state": "failing",
-        "reason": "The server could not answer.", "tools": 1
+        "reason": "troubled", "tools": 1
     });
     assert_eq!(stands, expected);
     for (asked, wait) in [(6, 30_000), (7, minutes(1)), (8, minutes(2))] {
@@ -1653,6 +1693,22 @@ async fn a_server_is_asked_again_while_it_is_used_and_ever_later_while_it_fails(
     home.offers(json!([tool("get")]));
     rounds(minutes(24 * 60), 12).await;
     rounds(minutes(24 * 60), 12).await;
+    // Whoever looks at it can have it asked at once, and it answers how it
+    // stands then: from there on it is in use.
+    home.fails();
+    let failing =
+        json!({ "checked": { "server": "github", "state": "failing", "reason": "troubled" } });
+    assert_eq!(home.checks("github").await, failing);
+    assert_eq!(home.sent().len(), 13);
+    home.offers(json!([tool("get")]));
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(home.checks("github").await, connected);
+    assert_eq!(home.sent().len(), 15);
+    home.offers(json!([tool("get")]));
+    rounds(minutes(30), 17).await;
+    home.offers(json!([tool("get")]));
+    rounds(minutes(24 * 60), 19).await;
+    rounds(minutes(24 * 60), 19).await;
     // Whoever does has it asked.
     home.answers(json!({ "content": [] }));
     home.call(&in_a_shell(home.me), uses(None, "get", json!({})))
@@ -1758,13 +1814,13 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
     let id = home.asked.load(Ordering::Relaxed);
     let wrong = json!({ "jsonrpc": "2.0", "id": id, "result": {} }).to_string();
     let huge = vec![b' '; 9 * 1024 * 1024];
-    for (n, (status, body)) in [
+    for (n, (status, body, why_not)) in [
         // The answer to the request before, one past every bound, none at
         // all, and one of a gateway that waited no longer.
-        (200, wrong.as_bytes()),
-        (200, &huge),
-        (200, b""),
-        (504, b""),
+        (200, wrong.as_bytes(), "tool_use_uncertain"),
+        (200, &huge, "tool_use_unread"),
+        (200, b"", "tool_use_uncertain"),
+        (504, b"", "tool_use_uncertain"),
     ]
     .into_iter()
     .enumerate()
@@ -1773,7 +1829,7 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
         home.asked.fetch_add(1, Ordering::Relaxed);
         home.responds(status, &[("content-type", "application/json")], body);
         let call = uses(Some(&key), "get", json!({}));
-        let lost = (Class::Uncertain, "tool_use_uncertain".to_owned());
+        let lost = (Class::Uncertain, why_not.to_owned());
         assert_eq!(why(home.call(&who, call.clone()).await), lost);
         assert_eq!(
             why(home.call(&who, call).await),
@@ -1881,7 +1937,10 @@ async fn a_call_of_a_failing_server_has_it_asked_once_more_and_says_why_it_canno
         .await
         .unwrap_err();
     assert_eq!(refused.refusal().reason.as_str(), "tool_server_failing");
-    assert_eq!(refused.refusal().message, "The server could not answer.");
+    assert_eq!(
+        refused.refusal().message,
+        "The server says that it cannot answer now."
+    );
     assert_eq!(
         (refused.class(), home.sent().len()),
         (Class::Unavailable, before)

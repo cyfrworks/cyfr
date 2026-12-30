@@ -146,6 +146,41 @@ operations:
     words:
       title: Your programs
 
+  # What was refused is said here and not in program.list: a name is text the
+  # program chose, and no turn is given it.
+  program.refusals:
+    summary: The hosts a program of yours asked for by name and did not reach.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      refusals:
+        type: object
+        additionalProperties: false
+        required: [refusals]
+        properties:
+          # Of the program as it is now, the last first, since this CYFR
+          # started.
+          refusals:
+            type: array
+            maxItems: 16
+            items: { $ref: "#/$defs/Refusal" }
+    words:
+      title: What this program was refused
+      labels: { program: Program }
+
   program.delete:
     summary: Remove a program, with the folder it kept.
     effect: destructive
@@ -175,9 +210,9 @@ operations:
       sentence: Its sessions end, and what it kept in its folder is gone, its sign-in too.
       labels: { program: Program }
 
-  # How much is in the folder it keeps, and never what: a person looks at that
-  # by the program's own terminal. It is measured while something of the program
-  # runs, and is not known at any other time.
+  # Which folder it keeps now and how much is in that, and never what: a person
+  # looks at that by the program's own terminal. It is measured while something
+  # of the program runs, and is not known at any other time.
   program.folder:
     summary: How full the folder is that a program of yours keeps.
     effect: read
@@ -199,9 +234,10 @@ operations:
       folder:
         type: object
         additionalProperties: false
-        required: [program, megabytes]
+        required: [program, folder, megabytes]
         properties:
           program: { $ref: "#/$defs/Name" }
+          folder: { $ref: "#/$defs/FolderId" }
           # The most it holds.
           megabytes: { $ref: "#/$defs/Megabytes" }
           bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
@@ -210,7 +246,8 @@ operations:
       labels: { program: Program }
 
   # The program goes on as it is, with an empty folder. What was in the one it
-  # had is removed after that.
+  # had is removed after that. It is of the folder `seen` and no other: said
+  # again, it leaves the one that is there by then as it is.
   program.empty:
     summary: Empty the folder a program of yours keeps.
     effect: destructive
@@ -219,15 +256,16 @@ operations:
     scope: athanor
     kernel_only: false
     replay: safe
-    reduces_authority: false
+    reduces_authority: true
     recorded: true
     resource: { arg: program, kind: program }
     args:
       type: object
       additionalProperties: false
-      required: [program]
+      required: [program, seen]
       properties:
         program: { $ref: "#/$defs/Name" }
+        seen: { $ref: "#/$defs/FolderId" }
     answers:
       emptied:
         type: object
@@ -241,8 +279,10 @@ operations:
       labels: { program: Program }
 
   # The program's own updater, or its maker's installer where it is missing,
-  # in the folder it keeps. It takes as long as that does. One whose answer
-  # was lost may have been done, and is not done again.
+  # in the folder it keeps and with nothing else of its person's. It is of the
+  # program at the revision `seen`, and of none that keeps no folder. It takes
+  # as long as it does. One whose answer was lost may have been done, and is not
+  # done again.
   program.install:
     summary: Install a program your Aqua thinks with, or bring it up to date.
     effect: execute
@@ -257,9 +297,11 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [program]
+      required: [program, seen]
       properties:
         program: { $ref: "#/$defs/Name" }
+        # The revision it was at as its person asked for this.
+        seen: { $ref: "#/$defs/Revision" }
     answers:
       done:
         type: object
@@ -430,6 +472,12 @@ $defs:
             properties:
               megabytes: { $ref: "#/$defs/Megabytes" }
   Megabytes: { type: integer, minimum: 1, maximum: 1048576 }
+  # Which folder a program keeps. One that is emptied is another.
+  FolderId:
+    type: string
+    minLength: 36
+    maxLength: 36
+    examples: [fld_00112233445566778899aabbccddeeff]
   # The hosts it may reach. Without it, every public one: none at all is no
   # list of them.
   Hosts:
@@ -532,6 +580,19 @@ $defs:
         type: array
         maxItems: 4
         items: { $ref: "#/$defs/Ended" }
+  Refusal:
+    type: object
+    additionalProperties: false
+    required: [host, reason, at]
+    properties:
+      # As the program asked for it: its text, and never CYFR's own words.
+      host: { type: string, minLength: 1, maxLength: 253 }
+      reason: { $ref: "#/$defs/RefusalReason" }
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  # not_named: it is none of the hosts the program may reach.
+  # no_ipv4: it is one of them, and has no IPv4 address, which is all that a
+  # program reaches.
+  RefusalReason: { type: string, enum: [not_named, no_ipv4] }
   Session:
     type: object
     additionalProperties: false
@@ -582,6 +643,9 @@ $defs:
         type: array
         maxItems: 64
         items: { type: string, maxLength: 4096 }
+      # Its maker's own sign-in in its place, for one that your Aqua thinks
+      # with. No words go with it.
+      sign_in: { type: boolean }
   Write:
     type: object
     additionalProperties: false
