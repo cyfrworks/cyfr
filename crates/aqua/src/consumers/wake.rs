@@ -16,7 +16,7 @@ use super::pressed;
 use crate::engine::Engine;
 use crate::messages::{self, By};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
-use crate::threads::Threads;
+use crate::threads;
 
 pub(crate) struct Wake(pub(crate) Engine);
 
@@ -53,13 +53,11 @@ impl Consumer for Wake {
         // standing that was suspended since starts no turn.
         let live = match engine.sanctum.standings().hold(tx, standing) {
             Ok(live) => live,
-            Err(why) if matches!(why.class, Class::Unavailable | Class::Timeout) => {
-                return Err(why);
-            }
-            Err(_) => return Ok(Reaction::Done),
+            Err(why) if why.class == Class::Unauthenticated => return Ok(Reaction::Done),
+            Err(why) => return Err(why),
         };
         // It may have been changed, and its thread thrown away, since.
-        let Some(note) = note.filter(|_| Threads::get(&rows, thread).is_ok()) else {
+        let (Some(note), Some(_)) = (note, threads::find(&rows, thread)?) else {
             return Ok(Reaction::Done);
         };
         let key = format!(
@@ -95,7 +93,7 @@ fn used<'x>(
     let Acted { thread, revision } = record.read()?;
     let told = engine.canvas.take_told(rows, thread, revision)?;
     // It may have been thrown away since.
-    let Some(told) = told.filter(|_| Threads::get(rows, thread).is_ok()) else {
+    let (Some(told), Some(_)) = (told, threads::find(rows, thread)?) else {
         return Ok(Reaction::Done);
     };
     let key = format!("home:canvas:{thread}:{}", revision.0);

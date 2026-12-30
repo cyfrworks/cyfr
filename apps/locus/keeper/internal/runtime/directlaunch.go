@@ -399,9 +399,9 @@ func (s *directSpawn) Taken() {
 	s.mu.Unlock()
 }
 
-// Write writes data to the control channel or the relay, within
-// keeperclient.WriteBound: a stream already closed is refused before any of
-// it is written, and a write that does not end within the bound fails.
+// Write writes data to the control channel, within keeperclient.WriteBound, or to
+// the relay, until ctx ends: a stream already closed is refused before
+// any of it is written, and a write that does not end within its bound fails.
 func (s *directSpawn) Write(ctx context.Context, stream byte, data []byte) error {
 	if len(data) == 0 {
 		return nil
@@ -428,11 +428,15 @@ func (s *directSpawn) Write(ctx context.Context, stream byte, data []byte) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(keeperclient.WriteBound)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+	var deadline time.Time
+	if stream != frame.StreamRelay {
+		deadline = time.Now().Add(keeperclient.WriteBound)
+	}
+	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
 		deadline = d
 	}
 	_ = conn.SetWriteDeadline(deadline)
+	defer context.AfterFunc(ctx, func() { _ = conn.SetWriteDeadline(time.Now()) })()
 	_, err := conn.Write(data)
 	switch {
 	case errors.Is(err, net.ErrClosed):

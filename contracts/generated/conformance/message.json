@@ -3414,6 +3414,56 @@
         },
         {
           "args": {
+            "attachments": [
+              {
+                "base64": "aGk=",
+                "media_type": "text/plain",
+                "name": "hello.txt"
+              }
+            ],
+            "body": ""
+          },
+          "expect": "accepted",
+          "why": "a file can be sent without words"
+        },
+        {
+          "args": {
+            "body": "﻿​"
+          },
+          "expect": "refused",
+          "why": "only invisible characters and no attachments"
+        },
+        {
+          "args": {
+            "attachments": [],
+            "body": " \n\t"
+          },
+          "expect": "refused",
+          "why": "only white space and an empty attachment list"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "aGk=",
+                "media_type": "text/plain",
+                "name": "hello.txt"
+              }
+            ],
+            "body": "﻿"
+          },
+          "expect": "accepted",
+          "why": "invisible characters beside a file are no words"
+        },
+        {
+          "args": {
+            "body": "﻿hello"
+          },
+          "expect": "accepted",
+          "why": "visible words still count between invisible characters"
+        },
+        {
+          "args": {
             "body": "a",
             "pointing": {
               "nodes": [

@@ -399,7 +399,7 @@ async fn an_end_that_takes_nothing_is_let_go_of() {
         let asks: Vec<_> = (0..MAX_EXCHANGES)
             .map_while(|_| raw.home.opens("start", Some(&header), Vec::new()))
             .collect();
-        assert_eq!(asks.len(), MAX_EXCHANGES);
+        assert_eq!(asks.len(), MAX_EXCHANGES - KEPT_FOR_KILLS);
         assert!(raw.home.0.state().says.len() <= MAX_SAID);
         let over = loop {
             tokio::select! {
@@ -613,6 +613,30 @@ async fn an_end_opens_as_many_as_it_may_and_one_more_once_one_is_over() {
     open.pop();
     assert!(opens().is_some());
     drop(open);
+    answers.are_through().await;
+}
+
+/// A home whose starts take all they may has some left for its kills.
+#[tokio::test]
+async fn a_home_asks_to_kill_whatever_else_it_asks() {
+    let answers = Answerers::default();
+    let answered = |asked: Asked| async move {
+        if asked.open.op == "kill" {
+            asked.exchange.answers(200, Some(0));
+        } else {
+            stays(asked).await;
+        }
+    };
+    let pair = Pair::new(drop, answers.by(answered));
+    let opens = |op| pair.home.opens(op, None, Vec::new());
+    let starts: Vec<_> = std::iter::from_fn(|| opens("start")).collect();
+    assert_eq!(starts.len(), MAX_EXCHANGES - KEPT_FOR_KILLS);
+    let kills: Vec<_> = std::iter::from_fn(|| opens("kill")).collect();
+    assert_eq!(kills.len(), KEPT_FOR_KILLS);
+    for kill in kills {
+        assert_eq!(told(kill).await, Some((200, Vec::new())));
+    }
+    drop(starts);
     answers.are_through().await;
 }
 

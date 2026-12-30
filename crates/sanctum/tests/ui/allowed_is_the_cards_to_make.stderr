@@ -18,6 +18,12 @@ error: type `cards::Attachable` is private
 12 |         credential: None,
    |                     ^^^^ private type
 
+error: type `cards::Lent` is private
+  --> tests/ui/allowed_is_the_cards_to_make.rs:13:15
+   |
+13 |         lent: None,
+   |               ^^^^ private type
+
 error: type `cards::Disclosure` is private
   --> tests/ui/allowed_is_the_cards_to_make.rs:14:21
    |

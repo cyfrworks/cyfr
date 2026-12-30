@@ -834,6 +834,13 @@ fn outgoing(frame: &Value) -> Outgoing {
             method: s(&frame["method"]).to_owned(),
             path: s(&frame["path"]).to_owned(),
             headers: headers(&frame["headers"]),
+            left: n(&frame["left"]) as usize,
+            body: body(&frame["body"]),
+        },
+        "fetch_body" => Outgoing::FetchBody {
+            attempt,
+            re: n(&frame["re"]),
+            left: n(&frame["left"]) as usize,
             body: body(&frame["body"]),
         },
         "fetch" => Outgoing::AttachedFetch {
@@ -870,6 +877,7 @@ fn incoming(frame: &Value) -> Incoming {
             seq,
             re: n(&frame["re"]),
             status: status(&frame["status"]),
+            left: n(&frame["left"]) as usize,
             body: body(&frame["body"]),
         },
         "fetch_chunk" => Incoming::FetchChunk {
@@ -879,6 +887,11 @@ fn incoming(frame: &Value) -> Incoming {
             status: status(&frame["status"]),
             headers: (!frame["headers"].is_null()).then(|| headers(&frame["headers"])),
             body: body(&frame["body"]),
+        },
+        "fetch_more" => Incoming::FetchMore {
+            attempt,
+            seq,
+            re: n(&frame["re"]),
         },
         "fetch_end" => Incoming::FetchEnd {
             attempt,
@@ -890,13 +903,15 @@ fn incoming(frame: &Value) -> Incoming {
             attempt,
             seq,
             re: n(&frame["re"]),
+            left: n(&frame["left"]) as usize,
             frame: body(&frame["frame"]),
         },
         "attached_refusal" => Incoming::AttachedRefusal {
             attempt,
             seq,
             re: n(&frame["re"]),
-            header: s(&frame["header"]).to_owned(),
+            header: frame["header"].as_str().map(str::to_owned),
+            left: n(&frame["left"]) as usize,
             body: body(&frame["body"]),
         },
         "close" => Incoming::Close {
@@ -974,6 +989,7 @@ fn relay_bounds_are_the_vectors() {
     let v = fixture("runner_relay.json");
     assert_eq!(relay::VERSION, n(&v["version"]));
     assert_eq!(relay::MAX_BODY_BYTES as u64, n(&v["max_body_bytes"]));
+    assert_eq!(relay::MAX_PIECE_BYTES as u64, n(&v["max_piece_bytes"]));
     assert_eq!(relay::MAX_FRAME_BYTES as u64, n(&v["max_frame_bytes"]));
     assert_eq!(relay::INITIAL_CREDIT, n(&v["initial_credit"]));
     assert_eq!(host_api::MAX_HEADERS as u64, n(&v["max_headers"]));
@@ -1436,6 +1452,7 @@ fn answered(op: Callback, plain: &[u8]) -> Result<Reading, cyfr_runner::host::Un
 fn reading_json(reading: &Reading) -> Value {
     match reading {
         Reading::Ok(value) => serde_json::json!({ "ok": value.value() }),
+        Reading::Admitted { answer, .. } => serde_json::json!({ "ok": answer.value() }),
         Reading::Disclosed(value) => serde_json::json!({ "ok": value.as_str() }),
         Reading::Raw { text, at } => {
             let value: Value = serde_json::from_slice(&text[at.clone()]).expect("its value");
@@ -1536,6 +1553,12 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
             "{callback}"
         );
         discloses(&v, callback, &fields, case);
+        if let Some(admits) = case.get("admits") {
+            let opened = fields.open(&seal_key, Half::Admits, s(&case["admits_sealed"]));
+            assert_eq!(&opened.expect("opened")[..], s(admits).as_bytes());
+            let opened = fields.open(&seal_key, Half::Answer, s(&case["admits_sealed"]));
+            assert_eq!(opened, Err(Unsealable));
+        }
 
         // Each refusal reads as exactly what it carries; another version's
         // is no answer at all.
