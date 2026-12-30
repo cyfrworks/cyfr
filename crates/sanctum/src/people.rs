@@ -44,6 +44,7 @@ use crate::entropy;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::link;
 use crate::live::whose;
+use crate::names;
 use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
@@ -1155,6 +1156,7 @@ impl Arrival {
         if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
             link::came_through(core, tx, &peer, id, None)?;
         }
+        names::arrives(core, tx, id);
         Ok((id, begins))
     }
 
@@ -1392,7 +1394,6 @@ impl People {
         let session = opened.await?;
         core.sessions
             .begin(session.id, WallTime(session.expires_at));
-        core.arrived.arrives(session.person);
         Ok(NewSession {
             token: Secret::new(said),
             expires_at: WallTime(session.expires_at),

@@ -37,7 +37,8 @@ async function ground(with_: Record<string, unknown> = {}) {
   const roster = new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) });
   const kernel = new FakeKernel(roster);
   const people = new People(kernel.as);
-  await people.read();
+  await people.know();
+  await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
   const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk" };
@@ -308,6 +309,43 @@ test("a thread is said in, its cards named, its text copied by the kernel, and w
   assert.deepEqual([kernel.asked("shared_thread.update"), kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, title: "New plans" }], [{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("a name that comes late is said where the other was: in the lines drawn, the seats and the heading, and nothing typed is lost", async () => {
+  const roster = { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON }] as { person: string; name?: string }[] } };
+  const { ground: on, kernel } = await ground({ "shared_thread.everyone": () => roster });
+  const view = threadView(on, { with: OTHER_PERSON, known() {}, changed() {} }, SHARED);
+  const made = await shown(view);
+  const nameless = `Someone (…${OTHER_PERSON.slice(-4)})`;
+  kernel.says(SHARED, { message: { id: "m1", body: "hello", at: 1, author: { person: OTHER_PERSON } } }, 1);
+  const items = () => (made.classed("said")[0] as Page).children as Page[];
+  const [first] = items();
+  const heading = made.tagged("h1")[0] as Page;
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  manage.open = true;
+  manage.dispatch("toggle");
+  for (let turn = 0; turn < 3; turn++) await settle();
+  const seats = () => manage.classed("row").map((row) => row.textContent);
+  assert.deepEqual([first?.textContent, heading.textContent, seats()], [`${nameless}hello`, nameless, ["YouLeave", `${nameless}Remove`]]);
+  const body = made.tagged("textarea")[0] as Page;
+  body.value = "half a thought";
+
+  roster.everyone.people[1] = { person: OTHER_PERSON, name: "bob" };
+  await on.people.refresh();
+  // The same line, said anew: nothing was drawn again.
+  assert.equal(items()[0], first);
+  assert.deepEqual([first?.textContent, heading.textContent, seats(), body.value], ["@bobhello", "@bob", ["YouLeave", "@bobRemove"], "half a thought"]);
+
+  // What two people's thread is called by is no title: it has none to send until someone writes one.
+  const title = manage.tagged("input")[0] as Page;
+  assert.equal(title.value, "");
+  manage.button("Rename").click();
+  await settle();
+  assert.deepEqual(kernel.asked("shared_thread.update"), []);
+  // Once it has one, it says beside it whom it is with.
+  view.rename("Plans");
+  assert.deepEqual([heading.textContent, made.classed("with")[0]?.textContent, made.classed("with")[0]?.hidden], ["Plans", "With @bob", false]);
+  view.end?.();
 });
 
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {

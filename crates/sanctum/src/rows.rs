@@ -239,7 +239,7 @@ pub(crate) struct SetupRow {
     pub(crate) at: u64,
 }
 
-/// Someone the home lets in, with what it last read of their name.
+/// Someone who may be seated, with what the home last read of their name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedRow {
     pub(crate) person: PersonId,
@@ -247,8 +247,6 @@ pub(crate) struct NamedRow {
     pub(crate) account: String,
     /// None for an account that held none then, and for one never read.
     pub(crate) name: Option<Name>,
-    /// When it was read. None for one that never was.
-    pub(crate) read_at: Option<u64>,
 }
 
 /// One installation that came in through the link, by its tunnel key.

@@ -167,7 +167,7 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
         const open = state === "offered";
         const mine = from === people.me?.person;
         const what = files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ");
-        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, `${people.name(from)} to ${people.name(to)}`), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
         return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
       }),
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),

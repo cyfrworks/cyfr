@@ -51,8 +51,8 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers, Logged, Place,
-    Ports, Subscribe, ToolFacts, ToolProxy,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers, Logged, Named,
+    Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -1249,10 +1249,10 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
-/// Reads once the name of everyone it is due for.
+/// Looks once for the names that are due, as the home does by itself.
 pub async fn reads_names(sanctum: &Sanctum) {
-    let read = crate::names::read_due(&sanctum.core).await;
-    read.expect("the names are looked for");
+    let looked = crate::names::look(&sanctum.core).await;
+    looked.expect("the names are looked for");
 }
 
 /// Follows those logs as an open home does, until it is dropped.
@@ -1422,7 +1422,7 @@ impl DirectoryTransport for Nothing {
         Box::pin(async { Err(ABSENT) })
     }
 
-    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Named, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }

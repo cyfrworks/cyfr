@@ -1,74 +1,110 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Who is who: the names a home tells, and what is said of whoever has none.
+// Who is who: the names a home tells, what is said of whoever has none, and
+// how what a page says of them follows the home.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { People } from "../src/people.ts";
+import { AGAIN_MS, People, SOON_MS } from "../src/people.ts";
 import { FakeKernel, refusal } from "./home.ts";
+import { page } from "./page.ts";
 
 const [ME, ANA, BEN, NEW] = ["8701", "8702", "8703", "8704"].map((end) => `usr_01a09fee-045b-770b-b745-a62792bb${end}`) as [string, string, string, string];
 const me = { athanor: { administrator: false, athanor: ME.replace("usr_", "ath_"), bytes: 0, person: ME, state: "live" } };
 const everyone = (people: { person: string; name?: string }[], more = false) => ({ everyone: { people, more } });
 const mira = { person: ME, name: "mira" };
-const settled = () => new Promise((resolve) => setImmediate(resolve));
+const someone = (person: string, letters = 4) => `Someone (…${person.replaceAll("-", "").slice(-letters)})`;
+
+/** People over `answers`, with the waits they ask for kept to be run by hand. */
+async function people(answers: Record<string, unknown>) {
+  const kernel = new FakeKernel({ "athanor.get": me, ...answers });
+  const waits: { ms: number; run(): void }[] = [];
+  const made = new People(kernel.as, (ms, run) => {
+    const wait = { ms, run };
+    waits.push(wait);
+    return () => void waits.splice(waits.indexOf(wait), 1);
+  });
+  await made.know();
+  await made.refresh();
+  /** Lets the one wait there is pass, and what it began end. */
+  const later = async () => {
+    assert.equal(waits.length, 1);
+    const [{ ms, run }] = waits.splice(0) as [{ ms: number; run(): void }];
+    run();
+    await made.refresh();
+    return ms;
+  };
+  return { kernel, people: made, waits, later };
+}
 
 test("everyone is called by the name they hold, and nobody by an id", async () => {
-  const kernel = new FakeKernel({ "athanor.get": me, "shared_thread.everyone": everyone([mira, { person: BEN }, { person: ANA, name: "ana" }]) });
-  const people = new People(kernel.as);
-  await people.read();
-  const nameless = `Someone (…${BEN.slice(-4)})`;
-  assert.deepEqual([people.name(ME), people.mine, people.name(ANA), people.name(BEN)], ["You", "@mira", "@ana", nameless]);
+  const { people: here } = await people({ "shared_thread.everyone": everyone([mira, { person: BEN }, { person: ANA, name: "ana" }]) });
+  assert.deepEqual([here.name(ME), here.mine, here.name(ANA), here.name(BEN)], ["You", "@mira", "@ana", someone(BEN)]);
   // Whoever is chosen among is everyone else, by what they are called.
-  assert.deepEqual(people.others(), [[ANA, "@ana"], [BEN, nameless]]);
-  assert.deepEqual([people.by(undefined), people.by({ person: ANA }), people.by({ aqua: ME }), people.by({ aqua: ANA }), people.by({ home: ME })], ["You", "@ana", "Your Aqua", "@ana’s Aqua", "Your CYFR"]);
-  for (const said of [people.name(ANA), people.name(BEN), ...people.others().map(([, called]) => called)]) assert.doesNotMatch(said, /usr_|per_/);
+  assert.deepEqual(here.others(), [[ANA, "@ana"], [BEN, someone(BEN)]]);
+  assert.deepEqual([here.by(undefined), here.by({ person: ANA }), here.by({ aqua: ME }), here.by({ aqua: ANA }), here.by({ home: ME })], ["You", "@ana", "Your Aqua", "@ana’s Aqua", "Your CYFR"]);
+  for (const said of [here.name(ANA), here.name(BEN), ...here.others().map(([, called]) => called)]) assert.doesNotMatch(said, /usr_|per_/);
 });
 
 test("every page of the home's people is read", async () => {
-  const kernel = new FakeKernel({ "athanor.get": me, "shared_thread.everyone": ({ after }: { after?: string }) => (after ? everyone([{ person: BEN, name: "ben" }]) : everyone([mira, { person: ANA, name: "ana" }], true)) });
-  const people = new People(kernel.as);
-  await people.read();
+  const { kernel, people: here } = await people({ "shared_thread.everyone": ({ after }: { after?: string }) => (after ? everyone([{ person: BEN, name: "ben" }]) : everyone([mira, { person: ANA, name: "ana" }], true)) });
   assert.deepEqual(kernel.asked("shared_thread.everyone"), [{}, { after: ANA }]);
-  assert.deepEqual(people.others(), [[ANA, "@ana"], [BEN, "@ben"]]);
+  assert.deepEqual(here.others(), [[ANA, "@ana"], [BEN, "@ben"]]);
 });
 
 test("who the person is has to be read: a failure is whoever asked's to show, and it is read when asked again", async () => {
   let reached = false;
-  const kernel = new FakeKernel({ "athanor.get": () => (reached ? me : refusal("home_out_of_reach", "Your CYFR is out of reach.", "unavailable")), "shared_thread.everyone": everyone([mira]) });
-  const people = new People(kernel.as);
-  await assert.rejects(people.read(), /out of reach/);
-  assert.equal(people.me, undefined);
-  // Nobody was asked what anyone is called for a person nobody knows.
-  assert.deepEqual(kernel.asked("shared_thread.everyone"), []);
+  const kernel = new FakeKernel({ "athanor.get": () => (reached ? me : refusal("home_out_of_reach", "Your CYFR is out of reach.", "unavailable")) });
+  const here = new People(kernel.as, () => () => {});
+  await assert.rejects(here.know(), /out of reach/);
+  assert.equal(here.me, undefined);
   reached = true;
-  await people.read();
-  assert.deepEqual([people.me?.person, people.mine], [ME, "@mira"]);
+  await here.know();
+  assert.equal(here.me?.person, ME);
 });
 
-test("names that cannot be read leave who the person is, and everyone else without one", async () => {
-  const kernel = new FakeKernel({ "athanor.get": me });
-  const people = new People(kernel.as);
-  await people.read();
-  assert.deepEqual([people.me?.person, people.name(ME), people.mine, people.name(ANA)], [ME, "You", undefined, `Someone (…${ANA.slice(-4)})`]);
+test("two people the home has no name for are told apart, and so are two it has one name for, by no whole id", async () => {
+  const twin = BEN.replace("a62792bb8703", "b62792bb8703");
+  const { people: here } = await people({ "shared_thread.everyone": everyone([mira, { person: BEN }, { person: twin }, { person: ANA, name: "ana" }, { person: NEW, name: "ana" }]) });
+  const called = [here.name(BEN), here.name(twin), here.name(ANA), here.name(NEW)];
+  assert.deepEqual(called, [someone(BEN, 12), someone(twin, 12), `@ana (…${ANA.slice(-4)})`, `@ana (…${NEW.slice(-4)})`]);
+  assert.equal(new Set(here.others().map(([, label]) => label)).size, 4);
+  for (const said of called) assert.ok(!said.includes(BEN.slice(4)) && !said.includes(twin.slice(4)));
 });
 
-test("someone who came in since the names were read is asked of once, and whoever drew is told", async () => {
-  let here = everyone([mira]);
-  const kernel = new FakeKernel({ "athanor.get": me, "shared_thread.everyone": () => here });
-  let told = 0;
-  const people = new People(kernel.as, () => told++);
-  await people.read();
-  here = everyone([mira, { person: ANA, name: "ana" }]);
-  assert.equal(people.name(ANA), `Someone (…${ANA.slice(-4)})`);
-  await settled();
-  assert.deepEqual([told, people.name(ANA)], [1, "@ana"]);
-  // Someone the home names nowhere is asked of once, however often they are drawn.
-  for (let drawn = 0; drawn < 3; drawn++) people.name(NEW);
-  await settled();
-  people.name(NEW);
-  await settled();
-  assert.deepEqual([told, kernel.asked("shared_thread.everyone").length], [2, 3]);
+test("names that cannot be read leave the ones there were, and are read again", async () => {
+  let down = false;
+  const { people: here, later } = await people({ "shared_thread.everyone": () => (down ? refusal("busy", "Busy.", "unavailable") : everyone([mira, { person: ANA, name: "ana" }])) });
+  down = true;
+  assert.equal(await later(), AGAIN_MS);
+  assert.deepEqual([here.name(ANA), here.mine], ["@ana", "@mira"]);
+  down = false;
+  await later();
+  assert.equal(here.name(ANA), "@ana");
+});
+
+test("what a page says of someone follows the home: a name that comes late, one that is taken back, and whoever is gone, each said anew once", async () => {
+  page();
+  let here = everyone([mira, { person: ANA }]);
+  const { kernel, people: who, later, waits } = await people({ "shared_thread.everyone": () => here });
+  let said = 0;
+  const [ana, ben] = [who.shows(ANA), who.shows(BEN, (called) => `of ${called}`)];
+  who.says({}, () => said++);
+  assert.deepEqual([ana.textContent, ben.textContent, said], [someone(ANA), `of ${someone(BEN)}`, 1]);
+  // Someone shown has no name: the home is asked again soon, a few times, and then as ever.
+  here = everyone([mira, { person: ANA, name: "ana" }, { person: BEN }]);
+  assert.equal(await later(), SOON_MS[0]);
+  assert.deepEqual([ana.textContent, ben.textContent, said], ["@ana", `of ${someone(BEN)}`, 2]);
+  assert.deepEqual([await later(), await later(), await later(), said], [SOON_MS[1], SOON_MS[2], AGAIN_MS, 2]);
+  // The registry took a name back, and the home let someone in no more.
+  here = everyone([mira, { person: ANA }]);
+  await later();
+  assert.deepEqual([ana.textContent, ben.textContent, said], [someone(ANA), `of ${someone(BEN)}`, 3]);
+  // Nothing that is the same is said again, and there is one wait at a time however many are shown.
+  for (let shown = 0; shown < 20; shown++) who.name(NEW);
+  await later();
+  assert.deepEqual([said, waits.length], [3, 1]);
+  assert.ok(kernel.asked("shared_thread.everyone").length < 12);
 });

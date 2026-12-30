@@ -13,7 +13,8 @@ import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
 
 const DAY_MS = 86_400_000;
-type Shared = { title: string; seat?: string };
+/** A shared thread as the list has it: what someone titled it, if anyone did, and of a pair who the other one is. The two are never one field. */
+export type Shared = { title?: string; with?: string };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 export class Threads {
@@ -43,6 +44,7 @@ export class Threads {
     this.element.append(
       this.#groups, this.#trouble, this.#begin(), put,
     );
+    ground.people.says(this.element, () => this.#draw());
   }
 
   /** Today's thread, once something was said in it. */
@@ -55,19 +57,18 @@ export class Threads {
     return this.#own.find(({ id }) => id === thread);
   }
 
-  shared(thread: string | undefined): string | undefined {
-    return thread === undefined ? undefined : this.#shared.get(thread)?.title;
+  shared(thread: string | undefined): Shared | undefined {
+    return thread === undefined ? undefined : this.#shared.get(thread);
   }
 
-  /** Every shared thread the person sits in: by its title, or one of two people by who the other is. */
+  /** Every shared thread the person sits in, as the home has it. */
   async #sits(archived: boolean): Promise<Map<string, Shared>> {
-    const { kernel, people } = this.#ground;
+    const { kernel } = this.#ground;
     const sits = new Map<string, Shared>();
     for (let after: string | undefined, more = true; more; ) {
       const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
       for (const { thread, title, with: other, ...how } of page.threads) {
-        const seat = other && people.name(other.person);
-        if (how.archived === archived) sits.set(thread, { title: title ?? seat ?? unnamed(thread), ...(seat !== undefined ? { seat } : {}) });
+        if (how.archived === archived) sits.set(thread, { ...(title !== undefined && { title }), ...(other && { with: other.person }) });
       }
       after = page.threads.at(-1)?.thread;
       more = page.more && after !== undefined;
@@ -109,7 +110,7 @@ export class Threads {
 
   /** The thread that is open is in the list, though it was put away or is not read yet. */
   #names(): void {
-    if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, { title: unnamed(this.#here) });
+    if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, {});
   }
 
   /** A thread was renamed, put away or left. */
@@ -125,19 +126,24 @@ export class Threads {
   }
 
   #draw(): void {
-    const { go } = this.#ground;
+    const { go, people } = this.#ground;
     this.#focused = undefined;
     const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string) => {
       const current = (place.thread ?? "today") === this.#here;
       const made = button(label, () => go(place), {
-        class: "thread-link",
+        class: seat ? "thread-link pair" : "thread-link",
         title: seat && seat !== label ? `${label} · With ${seat}` : label,
-        "aria-description": seat ? `Shared with ${seat}` : undefined,
+        "aria-description": seat ? `With ${seat} alone` : undefined,
         "aria-current": current ? "page" : undefined,
       });
       made.replaceChildren(symbol(picture), el("span", {}, label, seat && seat !== label && el("small", {}, `With ${seat}`)));
       if (current || this.#focused === undefined) this.#focused = made;
       return made;
+    };
+    // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
+    const shared = (id: string, { title, with: other }: Shared) => {
+      const seat = other === undefined ? undefined : people.name(other);
+      return open(title ?? seat ?? unnamed(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat);
     };
     const daily = open("Today", { page: "thread" }, "today");
     const today = this.today;
@@ -149,7 +155,7 @@ export class Threads {
     const groups = [
       group("Your threads", of("workspace").map(({ id, title }) => open(title, { page: "thread", thread: id }, "threads"))),
       group("With your crew", of("crew").map(({ id, title, member }) => open(member ? `${title} (${member})` : title, { page: "thread", thread: id }, "threads"))),
-      group("Shared threads", [...this.#shared].map(([id, { title, seat }]) => open(title, { page: "thread", thread: id }, "shared", seat))),
+      group("Shared threads", [...this.#shared].map(([id, sits]) => shared(id, sits))),
       group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }, "today"))),
     ];
     this.#groups.replaceChildren(
@@ -186,8 +192,7 @@ export class Threads {
         }
         if (kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          const seat = this.#ground.people.name(whom);
-          this.#shared.set(paired.thread, { title: seat, seat });
+          this.#shared.set(paired.thread, { with: whom });
           return open(paired.thread);
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: whom } : {}) });

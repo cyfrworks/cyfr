@@ -5,8 +5,9 @@
 //! one address the home was told. It is believed about the order of a log,
 //! every entry of which Sanctum verifies itself, and about an account being
 //! closed, which nobody signs: that ends access and never gives any. The
-//! registry at the same address is believed about the name an account holds,
-//! which nobody signs either: a name is shown, and decides nothing.
+//! registry at the same address, which its host names, is believed about the
+//! name an account holds, which nobody signs either: a name is shown, and
+//! decides nothing.
 
 use std::time::Duration;
 
@@ -17,7 +18,7 @@ use prima::identity::grammar::Address;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, json};
 use rustls::pki_types::ServerName;
-use sanctum::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
+use sanctum::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Named};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
@@ -110,23 +111,37 @@ impl PinnedDirectory {
         }
     }
 
-    /// What the registry beside the directory answers of the name `account`
-    /// holds (`directory_wire.json`, `handles`).
-    async fn named(&self, account: &str) -> Result<Option<Vec<u8>>, Refusal> {
+    /// What the registry beside the directory says of the name `account`
+    /// holds (`directory_wire.json`, `handles`): its answer, or that the
+    /// account holds none, which it says in a refusal of its own. A page that
+    /// is not found by anything else on the way is no word of the registry's.
+    async fn named(&self, account: &str) -> Result<Named, Refusal> {
         let path = format!("/v1/identities/{account}/handle");
         let answer = self.asks(account, &path).await?;
-        match answer.status {
-            StatusCode::OK => {
-                let named = answer.whole(MAX_NAME_BYTES).await;
-                named.map(Some).map_err(|_| UNREAD)
-            }
-            // The account holds none, or nothing there keeps names.
-            StatusCode::NOT_FOUND => Ok(None),
+        let status = answer.status;
+        let said = answer.whole(MAX_NAME_BYTES).await.map_err(|_| UNREAD)?;
+        match status {
+            StatusCode::OK => Ok(Named::Answer {
+                registry: self.host.clone(),
+                answer: said,
+            }),
+            StatusCode::NOT_FOUND if refuses(&said, "HANDLE_NOT_FOUND") => Ok(Named::Nameless),
             // One that asks too often, or of a registry in trouble, has no
             // answer yet.
             _ => Err(UNREAD),
         }
     }
+}
+
+/// Whether `said` is a registry's refusal by `code`: an object whose `errors`
+/// begin with one of that code and a message (`directory_wire.json`,
+/// `handles`).
+fn refuses(said: &[u8], code: &str) -> bool {
+    let said = json::read(said).ok();
+    let errors = said.as_ref().and_then(|said| said.get("errors"));
+    let first = errors.and_then(json::Value::as_list).and_then(<[_]>::first);
+    let text = |field| first?.get(field)?.as_text();
+    text("code") == Some(code) && text("message").is_some()
 }
 
 /// Whether `answer` is a directory's own that an account is closed.
@@ -146,7 +161,7 @@ impl DirectoryTransport for PinnedDirectory {
         })
     }
 
-    fn name(&self, account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Named, Refusal>> {
         let account = account.to_owned();
         Box::pin(async move {
             let named = timeout(WITHIN, self.named(&account)).await;

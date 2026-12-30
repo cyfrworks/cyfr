@@ -32,7 +32,8 @@ async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record
   const answers: Record<string, unknown> = { "canvas.read": { canvas: { revision: 3, nodes, assets: [] } }, "message.send": ({ thread }: Json) => ({ sent: { message: "m9", seq: 9, thread: thread ?? THREAD } }), ...more };
   const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
   const people = new People(kernel.as);
-  await people.read();
+  await people.know();
+  await people.refresh();
   kernel.calls.length = 0;
   const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, posture: () => posture };
   return { ground: made, kernel };

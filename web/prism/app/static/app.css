@@ -1109,7 +1109,7 @@ summary::-webkit-details-marker { display: none; }
   :is(.rail button, .thread-link, .thread-history, .new-thread > summary) { flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 46px; padding: var(--space-1) 2px; border-radius: var(--radius-md); font-size: 11px; line-height: 1.2; text-align: center; }
   :is(.rail, .threads) .glyph { width: 20px; height: 20px; }
   .thread-link > span { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: normal; text-overflow: ellipsis; }
-  .thread-link small { display: none; }
+  .thread-link:not(.pair) small { display: none; }
   .thread-group h2 { padding-inline: 0; font-size: 11px; line-height: 1.2; text-align: center; }
   .new-thread > summary { border-color: transparent; background: transparent; color: var(--ink-secondary); }
   .new-thread > summary::after { content: none; }

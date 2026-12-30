@@ -100,7 +100,7 @@ pub use people::{
 };
 pub use ports::{
     ACCOUNT_UNKNOWN, BegunBy, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences,
-    Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    Handlers, Logged, Named, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -148,8 +148,8 @@ struct Core {
     freshness: Freshness,
     /// The readings of accounts that are under way.
     readings: Arc<readings::Readings>,
-    /// Who signed in since the names were last looked for.
-    arrived: names::Arrived,
+    /// Whose name is asked for, and when the registry was last asked.
+    asking: names::Asking,
     custody: Custody,
     chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
@@ -270,7 +270,7 @@ impl Sanctum {
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
-            arrived: names::Arrived::default(),
+            asking: names::Asking::default(),
             custody: ports.custody,
             chats: ports.chats,
             renewals: grants::Renewals::default(),

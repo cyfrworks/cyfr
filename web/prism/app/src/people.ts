@@ -4,46 +4,74 @@
 // Who is who here, and the one place a person becomes words. A home names
 // people by their ids, and tells everyone it lets in the name each of them
 // holds at their account's registry. A page says that name, and never an id.
+//
+// What everyone is called is read again as long as the page is open, and
+// whatever says it is told to say it anew when it changed: a name on a page
+// has this one source.
 
+import { el } from "./dom.ts";
 import type { AthanorGetAnswer } from "./gen/athanor.ts";
 import type { Author } from "./gen/thread.ts";
 import type { Kernel } from "./kernel.ts";
 
 export type Me = AthanorGetAnswer["athanor"];
 
+/** How long after the names were read they are read again, while everyone shown has one. */
+export const AGAIN_MS = 5 * 60_000;
+/** How soon they are read again while someone shown has none: a home asks a registry about whoever just came in. After the last of these it is `AGAIN_MS`. */
+export const SOON_MS = [2_000, 10_000, 60_000];
+/** The fewest letters of an id that tell apart two people nothing else does. */
+const TAIL = 4;
+
+/** Runs `run` once, `ms` from now, and answers what calls it off. */
+export type Later = (ms: number, run: () => void) => () => void;
+
+const timer: Later = (ms, run) => {
+  const waiting = setTimeout(run, ms);
+  (waiting as { unref?(): void }).unref?.();
+  return () => clearTimeout(waiting);
+};
+
 export class People {
   /** Who this page's person is. None until the home has said so: nothing is drawn as theirs before. */
   me: Me | undefined;
   /** Everyone of the home, each by the name they hold, or by none. */
   #names = new Map<string, string | undefined>();
-  /** Whom the home was asked about again, having named them nowhere. */
-  readonly #sought = new Set<string>();
+  /** Whoever a page showed that the home had no name for. */
+  readonly #nameless = new Set<string>();
+  /** What says a name, each with what it is drawn on. */
+  #says: { on: { isConnected?: boolean }; say: () => void }[] = [];
   #reading: Promise<void> | undefined;
+  #soon = 0;
+  #calledOff: (() => void) | undefined;
   readonly #kernel: Pick<Kernel, "call">;
-  readonly #changed: () => void;
+  readonly #later: Later;
 
-  /** `changed` is told when names were read again after a page was drawn. */
-  constructor(kernel: Pick<Kernel, "call">, changed: () => void = () => {}) {
+  constructor(kernel: Pick<Kernel, "call">, later: Later = timer) {
     this.#kernel = kernel;
-    this.#changed = changed;
+    this.#later = later;
+  }
+
+  /** Reads who this page's person is. It fails where the home does not say, for whoever draws to say so and ask again. */
+  async know(): Promise<void> {
+    this.me = (await this.#kernel.call("athanor.get", {})).athanor;
   }
 
   /**
-   * Reads who this page's person is, and then what everyone here is called.
-   * It fails where the first cannot be read, for whoever draws to say so and
-   * ask again. Names that cannot be read leave each person without one.
+   * Reads what everyone is called, once however many ask meanwhile, and again
+   * after a while. Names that cannot be read leave the ones there were.
+   * Whatever says a name says it anew, once, if any is another.
    */
-  async read(): Promise<void> {
-    this.me = (await this.#kernel.call("athanor.get", {})).athanor;
-    await this.#named().catch(() => {});
+  refresh(): Promise<void> {
+    return (this.#reading ??= this.#everyone()
+      .then((names) => this.#keep(names), () => {})
+      .finally(() => {
+        this.#reading = undefined;
+        this.#again();
+      }));
   }
 
-  /** Reads what everyone is called, once however many ask meanwhile. */
-  #named(): Promise<void> {
-    return (this.#reading ??= this.#everyone().finally(() => (this.#reading = undefined)));
-  }
-
-  async #everyone(): Promise<void> {
+  async #everyone(): Promise<Map<string, string | undefined>> {
     const names = new Map<string, string | undefined>();
     for (let after: string | undefined, more = true; more; ) {
       const { everyone: page } = await this.#kernel.call("shared_thread.everyone", after ? { after } : {});
@@ -51,23 +79,61 @@ export class People {
       after = page.people.at(-1)?.person;
       more = page.more && after !== undefined;
     }
+    return names;
+  }
+
+  #keep(names: Map<string, string | undefined>): void {
+    const same = names.size === this.#names.size && [...names].every(([person, name]) => this.#names.has(person) && this.#names.get(person) === name);
     this.#names = names;
+    for (const person of this.#nameless) if (names.get(person) !== undefined) this.#nameless.delete(person);
+    if (!same) for (const { say } of this.#says) say();
   }
 
-  /** Someone the home named nowhere came in since it was asked: it is asked once more. */
-  #seeks(person: string): void {
-    if (this.#sought.has(person)) return;
-    this.#sought.add(person);
-    void this.#named().then(this.#changed, () => {});
+  /** Reads the names again in a while: sooner, a few times, while someone shown has none. */
+  #again(): void {
+    this.#calledOff?.();
+    // What is on no page any more says nothing again.
+    this.#says = this.#says.filter(({ on }) => on.isConnected !== false);
+    const soon = this.#nameless.size > 0 ? SOON_MS[this.#soon] : undefined;
+    if (soon !== undefined) this.#soon++;
+    this.#calledOff = this.#later(soon ?? AGAIN_MS, () => void this.refresh());
   }
 
-  /** What `person` is called on a screen. */
+  /**
+   * Has `say` put what someone is called on a page, now and whenever names
+   * change, for as long as `on`, which it draws on, is on the page. Whatever
+   * shows a name is drawn through this, so that all of them change together
+   * and nothing else on the page is touched.
+   */
+  says(on: { isConnected?: boolean }, say: () => void): void {
+    this.#says.push({ on, say });
+    say();
+  }
+
+  /** A piece of a page that says what `person` is called, in the words `around` puts it in, and goes on saying it as that changes. */
+  shows(person: string, around: (called: string) => string = (called) => called): HTMLElement {
+    const shown = el("span", {});
+    this.says(shown, () => void (shown.textContent = around(this.name(person))));
+    return shown;
+  }
+
+  /** What `person` is called on a screen, now. What stays on a page says it through `says` or `shows`. */
   name(person: string): string {
     if (person === this.me?.person) return "You";
     const name = this.#names.get(person);
-    if (name !== undefined) return `@${name}`;
-    if (!this.#names.has(person)) this.#seeks(person);
-    return `Someone (…${person.slice(-4)})`;
+    if (name === undefined) this.#shown(person);
+    const alike = [...this.#names, ...[...this.#nameless].map((unknown): [string, undefined] => [unknown, undefined])].filter(([other, theirs]) => other !== person && other !== this.me?.person && theirs === name);
+    const called = name === undefined ? "Someone" : `@${name}`;
+    if (name !== undefined && alike.length === 0) return called;
+    return `${called} (…${tail(person, alike.map(([other]) => other))})`;
+  }
+
+  /** Someone without a name was shown: the home may have read theirs since, and is asked sooner. */
+  #shown(person: string): void {
+    if (this.#nameless.has(person)) return;
+    this.#nameless.add(person);
+    this.#soon = 0;
+    if (!this.#reading && this.#calledOff) this.#again();
   }
 
   /** The name this page's person holds, or none. */
@@ -88,4 +154,15 @@ export class People {
     if ("home" in author) return "Your CYFR";
     return author.aqua === this.me?.person ? "Your Aqua" : `${this.name(author.aqua)}’s Aqua`;
   }
+}
+
+/** The end of `id` that none of `others` ends with, of `TAIL` letters at the least and never the whole of it. */
+function tail(id: string, others: string[]): string {
+  const letters = id.replace(/^[a-z]+_/, "").replaceAll("-", "");
+  const theirs = others.map((other) => other.replace(/^[a-z]+_/, "").replaceAll("-", ""));
+  for (let length = TAIL; length < letters.length; length++) {
+    const end = letters.slice(-length);
+    if (!theirs.some((other) => other.endsWith(end))) return end;
+  }
+  return letters.slice(1);
 }

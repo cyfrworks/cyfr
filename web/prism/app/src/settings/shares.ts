@@ -16,7 +16,7 @@ export function shares(ground: Ground, page: Page): void {
   const look = async (share: string) => {
     const answer = await page.does(() => kernel.call("share.list", { share }));
     if (!answer || !("uses" in answer)) return;
-    const rows = answer.uses.uses.map(({ person, count }) => row(people.name(person), usesToday(count)));
+    const rows = answer.uses.uses.map(({ person, count }) => row(people.shows(person), usesToday(count)));
     uses.replaceChildren(part("Used today by", rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty("No one has used this share today.")));
   };
   const offered = el("div", { class: "rows" });
@@ -28,7 +28,7 @@ export function shares(ground: Ground, page: Page): void {
       const { yours, offered: others, more } = answer.shares;
       if (after === undefined) offered.replaceChildren(noOffers);
       if (others.length > 0) noOffers.remove();
-      offered.append(...others.map(({ subject, owner }) => row(subject, `of ${people.name(owner)}`)));
+      offered.append(...others.map(({ subject, owner }) => row(subject, people.shows(owner, (called) => `of ${called}`))));
       const last = [yours.at(-1)?.share, others.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
       return { items: yours, next: more ? last : undefined };
     },

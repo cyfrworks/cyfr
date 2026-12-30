@@ -14,7 +14,7 @@ use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Catalog, Class, Mark, Operation, Reason, Refusal};
 use sanctum::{
     Admitted, Caller, Chats, Custody, DirectoryTransport, Dispatch, Foundation, Freshness,
-    Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts,
+    Handlers, Logged, Named, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts,
     ToolProxy, Witness, unrepeatable,
 };
 use serde_json::Value;
@@ -107,8 +107,8 @@ impl DirectoryTransport for Logs {
 
     /// None of them holds a name here: `cyfrd` asks the registry of each
     /// when it opens the home.
-    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
-        Box::pin(async { Ok(None) })
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Named, Refusal>> {
+        Box::pin(async { Ok(Named::Nameless) })
     }
 }
 

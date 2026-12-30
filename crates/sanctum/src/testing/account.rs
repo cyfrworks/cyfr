@@ -20,7 +20,9 @@ use prima::task::{BoxFuture, Canceller, Token};
 use prima::testkit::{text, vectors};
 use prima::{Class, Ingress, Reason, Refusal};
 
-use crate::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged, NewSession, Sanctum, SignInAnswer};
+use crate::{
+    ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Named, NewSession, Sanctum, SignInAnswer,
+};
 
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
@@ -348,10 +350,10 @@ pub struct Directory {
     slow: Mutex<VecDeque<Token>>,
     /// What its registry answers of the name each account holds.
     names: Mutex<BTreeMap<String, Vec<u8>>>,
-    /// Whose name was asked for.
-    named: Mutex<Vec<String>>,
-    /// The accounts its registry could not name at all.
-    unnameable: Mutex<BTreeSet<String>>,
+    /// Whose name was asked for, and when.
+    named: Mutex<Vec<(String, tokio::time::Instant)>>,
+    /// The accounts its registry gives no answer of.
+    unanswered: Mutex<BTreeSet<String>>,
 }
 
 const DOWN: Refusal = Refusal::new(
@@ -411,10 +413,11 @@ impl Directory {
         names.insert(account.to_owned(), answer);
     }
 
-    /// Has the registry know no such account as `account`.
-    pub fn cannot_name(&self, account: &str) {
-        let mut unnameable = self.unnameable.lock().unwrap();
-        unnameable.insert(account.to_owned());
+    /// Has the registry give no answer of `account`, whatever it says of
+    /// others.
+    pub fn never_answers_of(&self, account: &str) {
+        let mut unanswered = self.unanswered.lock().unwrap();
+        unanswered.insert(account.to_owned());
     }
 
     /// Has `account` hold no name at the registry from here on.
@@ -424,6 +427,12 @@ impl Directory {
 
     /// Whose name was asked for since this was last called.
     pub fn named(&self) -> Vec<String> {
+        let named = self.named_at().into_iter();
+        named.map(|(account, _)| account).collect()
+    }
+
+    /// The same, each with when it was.
+    pub fn named_at(&self) -> Vec<(String, tokio::time::Instant)> {
         std::mem::take(&mut self.named.lock().unwrap())
     }
 
@@ -481,15 +490,27 @@ impl DirectoryTransport for Directory {
         })
     }
 
-    fn name(&self, account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
-        self.named.lock().unwrap().push(account.to_owned());
-        let answer = if self.down.load(Ordering::Relaxed) {
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Named, Refusal>> {
+        let asked = (account.to_owned(), tokio::time::Instant::now());
+        self.named.lock().unwrap().push(asked);
+        let silent = self.unanswered.lock().unwrap().contains(account);
+        let answer = if silent || self.down.load(Ordering::Relaxed) {
             Err(DOWN)
-        } else if self.unnameable.lock().unwrap().contains(account) {
-            Err(ACCOUNT_UNKNOWN)
         } else {
-            Ok(self.names.lock().unwrap().get(account).cloned())
+            let names = self.names.lock().unwrap();
+            Ok(names
+                .get(account)
+                .map_or(Named::Nameless, |answer| Named::Answer {
+                    registry: "dir.test".to_owned(),
+                    answer: answer.clone(),
+                }))
         };
-        Box::pin(async { answer })
+        let on_its_way = self.slow.lock().unwrap().pop_front();
+        Box::pin(async {
+            if let Some(on_its_way) = on_its_way {
+                on_its_way.cancelled().await;
+            }
+            answer
+        })
     }
 }

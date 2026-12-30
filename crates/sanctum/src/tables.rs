@@ -274,14 +274,17 @@ arca::statements! { SanctumTables;
     // and given by someone who administers the home still.
     INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1";
 
-    // Whoever the home lets in, each with what it last read of their name.
-    NAMED = query "SELECT p.person_id, p.account, n.name, n.read_at FROM sanctum_people p LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
-    NAMED_AFTER = query "SELECT p.person_id, p.account, n.name, n.read_at FROM sanctum_people p LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
-    // Those whose name was never read, and then those it was read of longest
-    // ago.
-    NAMES_DUE = query "SELECT p.person_id, p.account, n.name, n.read_at FROM sanctum_people p LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) ORDER BY coalesce(n.read_at, -1), p.person_id LIMIT :most";
-    ADD_NAME = insert sanctum_names (person_id, name, read_at);
-    SET_NAME = update sanctum_names set "name = :name, read_at = :read_at" where "person_id = :person_id";
+    // Whoever may be seated, which is whoever the home lets in whose athanor
+    // is live (`live::whose`), each with what it last read of their name.
+    NAMED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
+    NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
+    // Those of them whose name the registry never answered of, or answered
+    // of at `before` or earlier: whoever was asked of longest ago first, and
+    // before them whoever never was.
+    NAMES_DUE = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) ORDER BY coalesce(n.asked_at, -1), p.person_id LIMIT :most";
+    ADD_NAME = insert sanctum_names (person_id, name, read_at, asked_at);
+    SET_NAME = update sanctum_names set "name = :name, read_at = :asked_at, asked_at = :asked_at" where "person_id = :person_id";
+    SET_NAME_ASKED = update sanctum_names set "asked_at = :asked_at" where "person_id = :person_id";
 
     SETTINGS = query "SELECT settings, revision FROM sanctum_settings WHERE id = 1";
     ADD_SETTINGS = insert sanctum_settings (id, settings, revision);
@@ -1223,7 +1226,6 @@ impl Record for NamedRow {
             person: read.parsed("person_id", PersonId::parse)?,
             account: read.text("account")?.to_owned(),
             name: read.maybe_parsed("name", |text| Name::parse(text).ok_or(()))?,
-            read_at: read.maybe_number("read_at")?,
         })
     }
 }
@@ -1738,21 +1740,22 @@ impl Rows<'_, '_> {
         self.one(SETUP, Binds(Vec::new()))
     }
 
-    /// `person`, if the home lets them in, with what it last read of their
-    /// name.
+    /// `person`, if they may be seated, with what the home last read of
+    /// their name.
     pub(crate) fn named(&self, person: PersonId) -> Kept<Option<NamedRow>> {
         self.one(NAMED, Binds(vec![("person_id", text(person))]))
     }
 
-    /// A page of those the home lets in, in the order of their ids, after
+    /// A page of those who may be seated, in the order of their ids, after
     /// `after`: one more than a page holds says another follows.
     pub(crate) fn named_after(&self, after: Option<PersonId>) -> Kept<Vec<NamedRow>> {
         let after = after.map_or_else(String::new, |after| after.to_string());
         self.many(NAMED_AFTER, Binds(vec![("after", text(after))]))
     }
 
-    /// At most `most` of those the home lets in whose name it never read, or
-    /// read at `before` or earlier: the ones it waited for longest first.
+    /// At most `most` of those whose name the registry never answered of, or
+    /// answered of at `before` or earlier: whoever was asked of longest ago
+    /// first.
     pub(crate) fn names_due(&self, before: u64, most: u64) -> Kept<Vec<NamedRow>> {
         let binds = Binds(vec![("before", number(before)), ("most", number(most))]);
         self.many(NAMES_DUE, binds)
@@ -2196,20 +2199,38 @@ impl RowsMut<'_, '_> {
         self.run(DROP_RATES_BUT, binds)
     }
 
-    /// Keeps what the home read of `person`'s name at `read_at`, in the
-    /// place of what it had.
-    pub(crate) fn put_name(&self, person: PersonId, name: Option<&Name>, read_at: u64) -> Kept<()> {
-        let binds = || {
+    /// Keeps that the registry was asked of `person`'s name at `asked_at`,
+    /// and with it what it answered, where it did: `read` is the name, or
+    /// none for an account that holds none. Where it did not, what the home
+    /// had stays.
+    pub(crate) fn put_name(
+        &self,
+        person: PersonId,
+        read: Option<Option<&Name>>,
+        asked_at: u64,
+    ) -> Kept<()> {
+        let of = [("person_id", text(person)), ("asked_at", number(asked_at))];
+        let changed = match read {
+            Some(name) => {
+                let binds = Vec::from(of)
+                    .into_iter()
+                    .chain([("name", maybe(name, text))]);
+                self.tx.run(SET_NAME, Binds(binds.collect()))?.0
+            }
+            None => self.tx.run(SET_NAME_ASKED, Binds(Vec::from(of)))?.0,
+        };
+        if changed > 0 {
+            return Ok(());
+        }
+        self.run(
+            ADD_NAME,
             Binds(vec![
                 ("person_id", text(person)),
-                ("name", maybe(name, text)),
-                ("read_at", number(read_at)),
-            ])
-        };
-        match self.tx.run(SET_NAME, binds())?.0 {
-            0 => self.run(ADD_NAME, binds()),
-            _ => Ok(()),
-        }
+                ("name", maybe(read.flatten(), text)),
+                ("read_at", maybe(read.map(|_| asked_at), number)),
+                ("asked_at", number(asked_at)),
+            ]),
+        )
     }
 
     /// Keeps `row` as the home's setup token, in the place of any other.

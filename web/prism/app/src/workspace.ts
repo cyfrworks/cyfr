@@ -54,7 +54,7 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       appearance.reach(live, restarted);
-      if (live && !people.me) void begin();
+      if (live) void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
@@ -71,7 +71,7 @@ export function workspace(transport: Transport): void {
   const drafts = new Draft(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
-  const people = new People(kernel, () => void threads.read());
+  const people = new People(kernel);
   const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
   const ground: Ground = {
     kernel,
@@ -107,8 +107,6 @@ export function workspace(transport: Transport): void {
   let today: ThreadView | undefined;
 
   function go(place: Place, focus = false): void {
-    // No page is drawn for a person the home has not named.
-    if (!people.me) return;
     shown?.end?.();
     today = undefined;
     threadShown = undefined;
@@ -140,13 +138,14 @@ export function workspace(transport: Transport): void {
   }
 
   function thread(named: string | undefined, fresh?: true): ThreadView {
-    const [of, title] = [threads.listed(named), threads.shared(named)];
+    const [of, sits] = [threads.listed(named), threads.shared(named)];
     const made = threadView(
       ground,
       {
         ...(of ? { listed: of } : {}),
         ...(fresh && { fresh }),
-        ...(title === undefined ? {} : { title }),
+        ...(sits?.title !== undefined && { title: sits.title }),
+        ...(sits?.with !== undefined && { with: sits.with }),
         known: () => void threads.read(),
         changed(change) {
           if (!named) return;
@@ -197,22 +196,31 @@ export function workspace(transport: Transport): void {
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
   let beginning = false;
-  /** Draws the first page once the home has said who this page's person is: nothing is shown as anybody's before. Where it does not say, that is shown, and it is asked again when the home is next in reach. */
+  /**
+   * Opens the workspace, once, when the home has said who this page's person
+   * is: nothing is shown as anybody's before, and nothing in the strip is
+   * pressed. Where the home does not say, that is shown, and it is asked
+   * again when the home is next in reach. What everyone is called comes
+   * after, by itself.
+   */
   async function begin(): Promise<void> {
-    if (beginning) return;
+    if (beginning || people.me) return;
     beginning = true;
     try {
-      await people.read();
+      await people.know();
     } catch (error) {
       main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR did not say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
       return;
     } finally {
       beginning = false;
     }
+    strip.inert = false;
     go({ page: "thread" });
     void threads.read();
+    void people.refresh();
   }
 
+  strip.inert = true;
   globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, asking, trouble), main);
   void begin();
 }

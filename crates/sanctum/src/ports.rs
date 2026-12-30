@@ -205,9 +205,19 @@ pub trait DirectoryTransport: Send + Sync {
     /// `account`'s log, from its entry `from`.
     fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>>;
 
-    /// What the registry answers of the one name `account` holds
-    /// (`cyfr-handle/v1`), or none where it says the account holds none.
-    fn name(&self, account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>>;
+    /// What the registry says of the one name `account` holds. Whatever is
+    /// neither of the two it may say is no answer.
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Named, Refusal>>;
+}
+
+/// What a registry says of the name an account holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    /// The bytes of its answer (`cyfr-handle/v1`), and the host that was
+    /// asked, which is the registry the answer has to name.
+    Answer { registry: String, answer: Vec<u8> },
+    /// It says in its own words that the account holds none.
+    Nameless,
 }
 
 /// What a directory answers of an account it knows.
