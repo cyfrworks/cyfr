@@ -278,6 +278,9 @@ func TestSystemDockerChildren(t *testing.T) {
 	t.Setenv("COMPOSE_PROFILES", "public,tailnet")
 	t.Setenv("COMPOSE_FILE", "elsewhere.yml")
 	t.Setenv("compose_project_name", "other")
+	t.Setenv("CYFR_HOST", "evil.example.com")
+	t.Setenv("LOCUS_RUNTIME_SERVICE_ID", "wrk_other")
+	t.Setenv("CADDY_ACME_EMAIL", "evil@example.com")
 	t.Setenv("DOCKER_HOST", "unix:///run/fake.sock")
 	h, state := binaryHome(t, false)
 	if _, err := h.e.Docker().Run(bg, Call{Args: []string{"ps", "-a"}}); err != nil {
@@ -300,8 +303,11 @@ func TestSystemDockerChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, c := range calls {
-		if slices.ContainsFunc(c.Env, func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "COMPOSE_") }) {
-			t.Errorf("call %d's environment holds %v", i, c.Env)
+		if slices.ContainsFunc(c.Env, func(kv string) bool {
+			name, _, _ := strings.Cut(kv, "=")
+			return environFiltered(name)
+		}) {
+			t.Errorf("call %d's environment holds filtered var in %v", i, c.Env)
 		}
 		if !slices.Contains(c.Env, "DOCKER_HOST=unix:///run/fake.sock") {
 			t.Errorf("call %d lost DOCKER_HOST: %v", i, c.Env)

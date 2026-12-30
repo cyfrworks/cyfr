@@ -982,17 +982,9 @@ mod tests {
                 };
                 turns.land(turns.turn(turn.id)?, &open, vec![raised])?;
                 assert!(turns::open(&rows, turn.id)?.is_none());
-                Ok::<_, Refusal>(Carrying {
-                    turn: turn.id,
-                    thread,
-                    person: me,
-                    standing: None,
-                    fence: turn.fence,
-                    landed: std::sync::atomic::AtomicU64::new(0),
-                    takes: std::sync::OnceLock::new(),
-                })
+                Ok::<_, Refusal>(Carrying::of(&turns.turn(turn.id)?))
             });
-            let turn = Arc::new(waits.await.unwrap());
+            let turn = waits.await.unwrap();
             let carrying = Doing::Carrying(turn.turn);
             // Whoever carried it there has it still as its person says yes.
             let carries = engine.hand.take(carrying);
@@ -1001,7 +993,7 @@ mod tests {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
                 let next = of
                     .turns(tx, &rows)
-                    .card_settled(card, true, prima::Seq(1))?;
+                    .card_settled(card, true, Some(prima::Seq(1)))?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());
@@ -1035,7 +1027,7 @@ mod tests {
 
     fn a_model() -> crate::ops::crew::Brain {
         crate::ops::crew::Brain::Model(crate::ops::crew::Model {
-            reagent: "r:local.openai:2.0.3".to_owned(),
+            reagent: "r:local.openai".to_owned(),
             model: "m-1".to_owned(),
         })
     }
@@ -1154,9 +1146,9 @@ mod tests {
                 owed!(thread, |turns, open| turns.note_heard(open)),
                 Some(None)
             );
-            // Another session than the turn had is owed all of it again.
+            // One that is begun in its place is owed all of it again.
             let other = owed!(thread, |turns, open| {
-                turns.note_session(open, "s2", Vec::new(), false)
+                turns.note_session(open, "s2", Vec::new(), true)
             });
             assert_eq!(other, Some(Some(0)));
         });

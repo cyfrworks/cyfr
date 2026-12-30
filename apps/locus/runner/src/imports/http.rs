@@ -748,6 +748,7 @@ pub(super) async fn send(
                 method: asked.method.clone(),
                 path: (*asked.path).clone(),
                 headers: std::mem::take(&mut asked.headers.0),
+                left: 0,
                 body: std::mem::take(&mut *asked.body),
             };
             (frame, None, Some(pin))

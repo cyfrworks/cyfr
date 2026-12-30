@@ -141,12 +141,9 @@ async fn an_offer_is_reached_by_the_seats_of_its_two_people_alone() {
             let listed: Vec<Offer> = rows.many(OFFERS, all)?;
             let key = [("call_key", Value::Text(&key))];
             let under: Option<Made> = rows.one(OFFERED_UNDER, key)?;
-            // It is asked to end as it is, which changes nothing of it.
-            let same = [
-                ("state", Value::Text(OfferState::Offered.name())),
-                ("offer_id", Value::Text(&id)),
-            ];
-            let ended = rows.run(END_OFFER, same).map_or(0, |ended| ended.0);
+            // It is ended by neither: none of this is kept.
+            let over = OfferState::Withdrawn.name();
+            let ended = rows.end(END_OFFER, &id, over).map_or(0, |ended| ended.0);
             Err::<(), _>(Undone::Reached(found, listed.len(), under.is_some(), ended))
         });
         reached.await.unwrap_err()

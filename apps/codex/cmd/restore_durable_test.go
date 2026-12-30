@@ -9,18 +9,19 @@ import (
 	"testing"
 )
 
-// writeDurable replaces a file and makes the rename durable on every
+// A restore replaces a file of CYFR's folder and makes the rename durable on every
 // platform the CLI ships for, Windows among them, where a directory handle
 // cannot be flushed: it answers no error, the file holds the new bytes,
 // and no temporary file is left beside it.
-func TestWriteDurable_ReplacesTheFileOnEveryPlatform(t *testing.T) {
+func TestAFolderFileIsReplacedOnEveryPlatform(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	name := filepath.Join(dir, ".env")
 	if err := os.WriteFile(name, []byte("OLD=1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeDurable(name, []byte("NEW=1\n"), 0600); err != nil {
-		t.Fatalf("writeDurable: %v", err)
+	if made, err := (folderFile{name: ".env", data: []byte("NEW=1\n"), mode: 0600, linked: true}).put(); err != nil || !made {
+		t.Fatalf("it answered %t, %v", made, err)
 	}
 	if got, err := os.ReadFile(name); err != nil || string(got) != "NEW=1\n" {
 		t.Fatalf("the file holds %q (%v)", got, err)

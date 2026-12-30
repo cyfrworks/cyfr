@@ -22,6 +22,7 @@ use prima::locus::stream::{
     Frame, HEAD_BYTES, Head, Hello, Ledger, MAX_DATA_BYTES, MAX_EXCHANGES, Open, PING_EVERY_MS,
     SILENT_FOR_MS, SPARE, Took, Unwelcome, Welcome,
 };
+use prima::locus::worker::Callback;
 use prima::task::{Canceller, Token};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, oneshot};
@@ -35,6 +36,10 @@ const WRITTEN_WITHIN: Duration = Duration::from_millis(ENDS_AFTER_MS);
 /// The most bytes of frames that wait for no credit and are not on their way:
 /// more than all exchanges there may be need at once.
 const MAX_SAID: usize = 1024 * 1024;
+
+/// The home's exchanges that are kept for its kills, so that one is asked
+/// however much else it asks.
+const KEPT_FOR_KILLS: usize = 16;
 
 /// Why a stream is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,13 +382,15 @@ impl Line {
     }
 
     /// Asks for `op` with `body`. None where nothing was asked: the stream is
-    /// over, or has no room for one more. One whose answer is still read has
-    /// its room.
+    /// over, or has no room for one more, of which the last few of a home's
+    /// are for its kills. One whose answer is still read has its room.
     pub(crate) fn opens(&self, op: &str, header: Option<&str>, body: Vec<u8>) -> Option<Exchange> {
         let mut state = self.0.state();
         let number = state.ledger.next().filter(|_| !state.is_over)?;
         let own = state.its.keys().filter(|it| !state.is_asked(**it));
-        (own.count() < MAX_EXCHANGES).then_some(())?;
+        let kept = state.own == End::Home && op != Callback::Kill.name();
+        let most = MAX_EXCHANGES - if kept { KEPT_FOR_KILLS } else { 0 };
+        (own.count() < most).then_some(())?;
         let open = Open {
             op: op.to_owned(),
             bytes: body.len() as u64,

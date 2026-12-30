@@ -152,6 +152,9 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         }
         "sanctum_shares" => {
             let state = moved(Machine::Share, &row["state"], "revoke");
+            if row["state"] != state {
+                raised(&mut row, "revision");
+            }
             set(&mut row, "state", &state);
         }
         // An installation is its device's way back. One of a device that was

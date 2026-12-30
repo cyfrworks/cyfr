@@ -63,7 +63,7 @@ fn nearly(whole: &'static str) -> impl Strategy<Value = Vec<u8>> {
 const CANVAS: &str =
     include_str!("../../../../seed/entries/local/t/canvas/0.15.6/cyfr-manifest.json");
 const OPENAI: &str =
-    include_str!("../../../../seed/entries/local/r/openai/2.0.3/cyfr-manifest.json");
+    include_str!("../../../../seed/entries/local/r/openai/2.1.0/cyfr-manifest.json");
 
 /// Reads `bytes` as the manifest of whatever they may be of. One that reads
 /// is kept in a spelling that reads the same.
@@ -90,7 +90,7 @@ proptest! {
         manifest("s:local.a:1.0.0", &any);
         manifest("s:local.a:1.0.0", pieces.as_bytes());
         manifest("t:local.canvas:0.15.6", &canvas);
-        manifest("r:local.openai:2.0.3", &openai);
+        manifest("r:local.openai:2.1.0", &openai);
     }
 
     #[test]

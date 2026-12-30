@@ -73,6 +73,7 @@ mod tests {
             FRAME_LABEL,
             Half::Body.label(),
             Half::Answer.label(),
+            Half::Admits.label(),
             RUNNER,
             SESSION,
             DISCLOSED,

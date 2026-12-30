@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use contracts_gen::emit::schema::arguments;
 use contracts_gen::model::{Case, Family, Operation, Type};
 use contracts_gen::shape;
 use contracts_gen::stub_home::session::{FRAME_BYTES, fits};
@@ -867,6 +868,14 @@ fn every_call_is_taken_or_refused_as_its_owner_declared_it() {
         };
         for (family, op, examples) in suite.operations() {
             let declared = &written[&*family.name]["operations"][&op.name]["args"];
+            // The catalog names the content rule alongside the argument object.
+            // The emitted schema holds their combined constraints.
+            let with_content = op
+                .args
+                .message_content
+                .as_ref()
+                .map(|_| arguments(family, op));
+            let declared = with_content.as_ref().unwrap_or(declared);
             hold(&family.name, declared, &examples["calls"], &op.cases);
         }
         for (stream, examples) in suite.streams() {

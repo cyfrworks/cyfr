@@ -578,12 +578,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::rests::tests::mind;
-    use super::super::words::{BrainCall, BrainRefused};
+    use super::super::words::{BrainAsks, BrainCall, BrainRefused};
     use super::*;
     use crate::locus::brain::command::{Config, Start, Work};
     use crate::locus::brain::event::{Refusal, Refused};
     use crate::locus::brain::value::{Detail, Id};
-    use crate::locus::brain::{MAX_DETAIL_BYTES, VERSION};
+    use crate::locus::brain::{MAX_DETAIL_BYTES, MAX_QUESTION_BYTES, VERSION};
     use crate::programs::held::Held;
     use crate::programs::held::tests::person;
 
@@ -745,6 +745,19 @@ mod tests {
             how: Refusal::Uncertain,
         };
         assert_eq!(BrainRefused::from(&refused).says, says);
+        // So is a question, whose words have a bound of their own.
+        let more = "x".repeat(MAX_QUESTION_BYTES - MAX_DETAIL_BYTES);
+        let asked = format!("{words}{more}");
+        hears(
+            &mut mind,
+            &json!({ "t": "question", "gen": 1, "work": "t", "question": "q", "kind": "choice",
+                "text": asked, "decline": true,
+                "options": [{ "id": "a", "label": "Yes", "is": "allow_once" }] }),
+        );
+        let Some(BrainSaid::Asks(question)) = mind.kept() else {
+            panic!("it asked");
+        };
+        assert!(matches!(question.asks, BrainAsks::Choice { text, .. } if text == asked));
         hears(&mut mind, &json!({ "t": "woke" }));
         assert!(matches!(mind.kept(), Some(BrainSaid::Woke)));
         // A mask lets no more be said beside it.

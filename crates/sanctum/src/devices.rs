@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
-use prima::confirm::{Detail, Record};
+use prima::confirm::Record;
 use prima::device::Id;
 use prima::device::cert::{Certificate, Held, Terms};
 use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
@@ -667,14 +667,11 @@ pub(crate) fn confirming(
         ("calls_itself", "Calls itself now", found.calls_itself),
     ];
     let shown = names.into_iter().filter_map(|(name, label, value)| {
-        let value = Detail::Text(value.filter(|value| is_name(value))?);
-        Some(Also { name, label, value })
+        let value = value.filter(|value| is_name(value))?;
+        Some(Also::says(name, label, value))
     });
-    let by_passkey = (decl.name == PairingReadmit::NAME && found.put_out).then(|| Also {
-        name: BY_PASSKEY,
-        label: "Confirm with",
-        value: Detail::Text(WITH_PASSKEY.to_owned()),
-    });
+    let by_passkey = (decl.name == PairingReadmit::NAME && found.put_out)
+        .then(|| Also::says(BY_PASSKEY, "Confirm with", WITH_PASSKEY));
     Ok(shown.chain(by_passkey).collect())
 }
 

@@ -250,13 +250,14 @@ func newEnv(path string, devices map[string]string) ([]byte, []envChange, access
 // the file it replaces was and a new one to whom mode says, so a
 // failed write never leaves a .env holding part of its keys.
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	return writeFileFor(path, data, mode, func(tmp, target string) error { return access.SettleLike(tmp, target, mode) })
+	return writeFileFor(path, data, mode, func(tmp, target string) error { return access.SettleLike(tmp, target, mode) }, access.ReplaceFile)
 }
 
 // writeFileFor is writeFileAtomic of a file of which settle says on Windows who
 // may open it: asked of the temporary file, before its first byte, and of the one
-// it takes the place of.
-func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, target string) error) error {
+// it takes the place of. place gives the temporary file its name
+// (access.ReplaceFile, access.PlaceFile).
+func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, target string) error, place func(from, to string) error) error {
 	target := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		target = resolved
@@ -272,7 +273,7 @@ func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, t
 	}
 	err = errors.Join(err, tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = access.ReplaceFile(tmp.Name(), target)
+		err = place(tmp.Name(), target)
 	}
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
@@ -390,13 +391,17 @@ func plural(names []string, one, many string) string {
 	return many
 }
 
-// refuseUndeclaredRestore refuses a start while .env bars a restore that
-// has not been declared.
+// refuseUndeclaredRestore refuses a start while a restore that has not been
+// declared bars it.
 func refuseUndeclaredRestore() error {
-	if snapshot, barred := restoreBarred(".env"); barred {
-		return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in .env), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, snapshot))
+	snapshot, in := standingBar(".env")
+	switch {
+	case in == "":
+		return nil
+	case snapshot == "":
+		return errUnreadBar
 	}
-	return nil
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in %s), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, in, snapshot))
 }
 
 func init() {
@@ -1362,16 +1367,4 @@ func stopStack(ctx context.Context, command string, out io.Writer) (stackEngine,
 		return nil, nil, false, err
 	}
 	return e, unlock, ran, nil
-}
-
-// restoreBarred reports whether the dotenv file at path sets
-// restoreBarrier non-empty, as compose gives it to cyfrd (its last
-// assignment), and the snapshot it names.
-func restoreBarred(path string) (string, bool) {
-	values, err := access.ReadEnvValues(path)
-	if err != nil {
-		return "", false
-	}
-	snapshot := values[restoreBarrier]
-	return snapshot, snapshot != ""
 }
