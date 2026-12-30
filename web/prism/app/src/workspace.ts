@@ -148,6 +148,7 @@ export function workspace(transport: Transport): void {
         ...(fresh && { fresh }),
         ...(title === undefined ? {} : { title }),
         known: () => void threads.read(),
+        stale: () => named !== undefined && void threads.look(named).catch(() => {}),
         changed(change) {
           if (!named) return;
           threads.change(named, change);

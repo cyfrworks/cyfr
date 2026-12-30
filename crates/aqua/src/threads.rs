@@ -12,8 +12,8 @@ use sanctum::CallKey;
 use crate::cards::DAY_MS;
 use crate::tables::{
     ADD_THREAD, CARD_CHANGED, CardRow, ChangeRow, DAILY, DROP_WAITS, LAST_CARD, LAST_CHANGE,
-    LAST_MESSAGES, MessageRow, SET_THREAD, STOP_THREAD, THREAD, THREAD_MADE, THREADS, ThreadKind,
-    ThreadRow, WAITING_THREADS, integer, maybe,
+    LAST_MESSAGES, MessageRow, NamedRow, SET_THREAD, STOP_THREAD, THREAD, THREAD_MADE, THREADS,
+    ThreadKind, ThreadRow, WAITING_THREADS, integer, maybe,
 };
 
 pub(crate) const NO_THREAD: Refusal = Refusal::new(
@@ -110,8 +110,8 @@ impl Threads {
 
     /// Those in which something is to be done and no turn goes on.
     pub(crate) fn waiting(rows: &impl ScopedRead) -> Result<Vec<ThreadId>, Refusal> {
-        let waiting: Vec<ThreadRow> = rows.many(WAITING_THREADS, ())?;
-        Ok(waiting.into_iter().map(|thread| thread.id).collect())
+        let waiting: Vec<NamedRow<_>> = rows.many(WAITING_THREADS, ())?;
+        Ok(waiting.into_iter().map(|NamedRow(id)| id).collect())
     }
 
     /// Today's Daily thread, made if this is the first that is said in it.

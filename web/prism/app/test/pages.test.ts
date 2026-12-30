@@ -1153,7 +1153,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
   const retired = { ...listed, retired: true };
   const reads: string[] = [];
-  const view = threadView(on, { listed: retired, known: (thread) => void reads.push(thread), changed() {} }, THREAD);
+  const view = threadView(on, { listed: retired, known() {}, stale: () => void reads.push(THREAD), changed() {} }, THREAD);
   const made = await shown(view);
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const INSTEAD = "scout is retired: your Aqua answers what you say here.";

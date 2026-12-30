@@ -1434,7 +1434,7 @@ fn is_being_made(why: &Refusal) -> bool {
 }
 
 /// Whether the same thing may well be done a little later.
-fn may_pass(why: &Refusal) -> bool {
+pub(crate) fn may_pass(why: &Refusal) -> bool {
     matches!(why.class, Class::Unavailable | Class::Timeout)
 }
 

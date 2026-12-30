@@ -14,6 +14,17 @@ import { why } from "./thread.ts";
 
 const DAY_MS = 86_400_000;
 type Shared = { title: string; seat?: string };
+/** The name right after `thread`'s, whether or not a thread has it: what was made before that begins with this one. */
+function after(thread: string): string {
+  const digits = [...thread];
+  for (let at = digits.length - 1; at >= 0 && digits[at] !== "_"; at--) {
+    if (digits[at] === "-") continue;
+    const next = parseInt(digits[at] as string, 16) + 1;
+    digits[at] = (next % 16).toString(16);
+    if (next < 16) break;
+  }
+  return digits.join("");
+}
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 /** Every shared thread the person sits in: by its title, or one of two people by who the other is. */
@@ -105,6 +116,8 @@ export class Threads {
   /** Told that today's thread is known, or that the list is another. */
   readonly #changed: () => void;
   #own: Thread[] = [];
+  /** The one that is open, as it was read by itself: it need not be among those that are listed. */
+  #opened: Thread | undefined;
   #next: string | undefined;
   #archived = false;
   /** The shared threads the person sits in, by what each is called here, and one that is open from an address. */
@@ -135,7 +148,20 @@ export class Threads {
   }
 
   listed(thread: string | undefined): Thread | undefined {
-    return this.#own.find(({ id }) => id === thread);
+    return this.#own.find(({ id }) => id === thread) ?? (this.#opened?.id === thread ? this.#opened : undefined);
+  }
+
+  /** Reads the row of `thread` anew, wherever in the list it is, and leaves all that is listed where it is. */
+  async look(thread: string): Promise<void> {
+    const { archived = false } = this.listed(thread) ?? {};
+    for (const away of [archived, !archived]) {
+      const { threads } = await this.#ground.kernel.call("thread.list", { ...(away ? { archived: true } : {}), before: after(thread) });
+      const now = threads.threads.find(({ id }) => id === thread);
+      if (!now) continue;
+      this.#own = this.#own.map((one) => (one.id === thread ? now : one));
+      if (this.#here === thread) this.#opened = now;
+      return this.#changed();
+    }
   }
 
   shared(thread: string | undefined): string | undefined {
@@ -170,8 +196,9 @@ export class Threads {
   /** Shows which thread is open. */
   show(place: Place): void {
     this.#here = place.page === "thread" ? (place.thread ?? "today") : undefined;
-    // Whoever it is with may have been retired, or brought back, since the list was read.
-    if (this.listed(this.#here)?.member !== undefined) void this.read();
+    this.#opened = this.listed(this.#here);
+    // Whoever it is with may have been retired, or brought back, since the list was read. One that was opened by its address is in no list yet.
+    if (place.page === "thread" && place.thread?.startsWith("thr_") && (this.#opened === undefined || this.#opened.member !== undefined)) void this.look(place.thread).catch(() => {});
     this.#names();
     this.#draw();
   }

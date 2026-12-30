@@ -59,7 +59,7 @@ arca::statements! { AquaTables;
         where "thread_id = :thread";
     STOP_THREAD = update aqua_threads set "stopped_at = :at" where "thread_id = :thread";
     // Those in which something is to be done and no turn goes on.
-    WAITING_THREADS = query "SELECT t.* FROM own_aqua_threads t
+    WAITING_THREADS = query "SELECT t.thread_id FROM own_aqua_threads t
         WHERE NOT EXISTS (
             SELECT 1 FROM own_aqua_turns l WHERE l.thread_id = t.thread_id AND l.live = 1
         ) AND (EXISTS (
@@ -142,6 +142,9 @@ arca::statements! { AquaTables;
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 1";
+    // By their names alone, so that one that does not read is by itself.
+    GOING_TURNS = query "SELECT t.turn_id FROM own_aqua_turns t
+        WHERE t.live = 1 ORDER BY t.turn_id";
     LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
     SETTLED_TURNS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
@@ -381,6 +384,21 @@ impl Record for ThreadRow {
             stopped_at: unless_null(row, "stopped_at", || number(row, "stopped_at"))?.map(Seq),
             at: WallTime(number(row, "at")?),
         })
+    }
+}
+
+/// The name of a thread or of a turn, and nothing else of it.
+pub(crate) struct NamedRow<Id>(pub(crate) Id);
+
+impl Record for NamedRow<ThreadId> {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        parsed(row, "thread_id").map(Self)
+    }
+}
+
+impl Record for NamedRow<TurnId> {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        parsed(row, "turn_id").map(Self)
     }
 }
 

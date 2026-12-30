@@ -39,6 +39,8 @@ export interface Kept {
   title?: string;
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
+  /** What the list says of it is of before: it is to be read again. */
+  stale?(): void;
   /** It was renamed, put away or left. */
   changed(change: { title?: string; gone?: true }): void;
 }
@@ -64,7 +66,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let empty = kept.fresh === true;
   const flask = brew();
   const turnWords = el("span");
-  /** The turn for which the list of threads was read again. */
+  /** The turn for which its row was read again. */
   let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
@@ -293,7 +295,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { turn: last } = state;
     if (kept.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (kept.listed.retired === true)) {
       relisted = last.id;
-      kept.known(kept.listed.id);
+      kept.stale?.();
     }
     const instead = kept.listed?.retired === true && `${kept.listed.member} is retired: your Aqua answers what you say here.`;
     const notice = [state.elsewhere, instead, does].filter(Boolean).join(" ");

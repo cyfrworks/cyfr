@@ -192,12 +192,6 @@ fn head(rows: &impl ScopedRead, name: &str) -> Result<Option<HeadRow>, Refusal> 
     Ok(rows.one(CREW_HEAD, [("name", Value::Text(name))])?)
 }
 
-/// Whether `why` refuses what waits for somebody of the crew who does not
-/// read.
-pub(crate) fn is_unreadable(why: &Refusal) -> bool {
-    *why == UNREADABLE
-}
-
 /// What `name` was at `revision`. None was written at 0.
 fn revision(rows: &impl ScopedRead, name: &str, revision: u64) -> Result<Option<CrewRow>, Refusal> {
     if revision == 0 {

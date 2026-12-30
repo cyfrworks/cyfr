@@ -525,6 +525,15 @@ impl Engine {
         why
     }
 
+    /// Begins or ends a part of the open transaction. Where that cannot be
+    /// done nothing of the transaction is good any more.
+    pub(crate) fn apart(&self, how: &'static str) -> Result<(), StoreError> {
+        let done = self.own("apart", |db| db.batch(how));
+        done.inspect_err(|why| {
+            self.broken.replace(Some(why.clone()));
+        })
+    }
+
     /// One of Arca's own statements, inside a transaction.
     pub(crate) fn own<T>(
         &self,

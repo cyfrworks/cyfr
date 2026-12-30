@@ -31,7 +31,8 @@ use crate::ops::{
     ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{
-    AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN, TurnRow, integer,
+    ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN,
+    TurnRow, integer,
 };
 
 /// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
@@ -228,6 +229,32 @@ pub fn older() -> arca::DomainSpec {
         statements: [&fits, <Older as arca::Statements>::ALL].concat().leak(),
         ..now
     }
+}
+
+/// Has `name` of the crew be at a revision that is there, and of which no row
+/// can be read.
+pub fn crew_is_garbled(rows: &AthanorTx<'_, '_>, name: &str) -> Result<(), Refusal> {
+    let garbled = ("revision", arca::Value::Integer(-1));
+    let row = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("text", arca::Value::Text("")),
+        ("tools", arca::Value::Null),
+        ("brain", arca::Value::Null),
+        ("content", arca::Value::Text("")),
+        ("at", integer(1)),
+    ];
+    rows.run(ADD_REVISION, row)?;
+    let head = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("retired", integer(0)),
+        ("shipped", arca::Value::Null),
+        ("offered", arca::Value::Null),
+        ("at", integer(1)),
+    ];
+    rows.run(SET_CREW, head)?;
+    Ok(())
 }
 
 /// Has `name` of the crew be at `revision`, whether or not that is there.
