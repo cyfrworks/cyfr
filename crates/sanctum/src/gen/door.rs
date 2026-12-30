@@ -411,6 +411,8 @@ pub mod door {
         Archived,
         #[serde(rename = "purging")]
         Purging,
+        #[serde(rename = "erased")]
+        Erased,
     }
     ::prima::name_only!(MemberState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

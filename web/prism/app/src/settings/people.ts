@@ -19,7 +19,8 @@ export function people(ground: Ground, page: Page): void {
         account,
         el("span", { class: "setting-meta" }, administrator && pill("Administrator"), state !== "live" && pill(state, "warn"), `${bytes(kept)} kept`),
         administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again),
-        state === "live" ? page.act("door.deny", { account }, again) : page.act("athanor.erase", { account }, again),
+        state === "live" && page.act("door.deny", { account }, again),
+        state === "archived" && page.act("athanor.erase", { account }, again),
       ),
     "No people here yet.",
   );

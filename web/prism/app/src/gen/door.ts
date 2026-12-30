@@ -47,7 +47,7 @@ export interface Member {
   administrator: boolean;
   bytes: number;
   person: PersonId;
-  state: "live" | "archived" | "purging";
+  state: "live" | "archived" | "purging" | "erased";
 }
 
 export type PersonId = string;

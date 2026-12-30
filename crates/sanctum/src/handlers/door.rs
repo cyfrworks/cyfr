@@ -35,10 +35,9 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
     let (known, more) = page(rows.people_after(after)?);
     let mut people = Vec::new();
     for person in known {
-        // Someone whose athanor was erased keeps nothing here.
         let athanor = rows.athanor_of(person.id)?;
         let (state, bytes) = match &athanor {
-            None => (MemberState::Purging, 0),
+            None => (MemberState::Erased, 0),
             Some(athanor) => {
                 let state = match athanor.state {
                     AthanorState::Live => MemberState::Live,

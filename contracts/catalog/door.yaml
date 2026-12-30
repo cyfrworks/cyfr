@@ -206,8 +206,9 @@ $defs:
       person: { $ref: "#/$defs/PersonId" }
       account: { $ref: "#/$defs/Account" }
       administrator: { type: boolean }
-      # Of their athanor.
-      state: { type: string, enum: [live, archived, purging] }
+      # Of their athanor. Erased says that it is gone, and all they kept here
+      # with it.
+      state: { type: string, enum: [live, archived, purging, erased] }
       bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Rule:
     type: object

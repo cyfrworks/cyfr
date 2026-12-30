@@ -169,6 +169,19 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.throws(() => made.button("People"));
 });
 
+test("what someone left is offered to be erased while it is there, and is said to be erased once it is", async () => {
+  const person = (account: string, state: string) => ({ account, administrator: false, bytes: state === "erased" ? 0 : 5, person: OTHER_PERSON, state });
+  const people = ["live", "archived", "purging", "erased"].map((state) => person(`${state}@example.com`, state));
+  const { ground: on } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
+  const made = await shown(settings(on, "people"));
+  const offered = people.map(({ account }) => {
+    const row = made.classed("row").find(({ textContent }) => textContent.includes(account)) as Page;
+    return [row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)];
+  });
+  const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
+  assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [promote, erase]], [["Purging"], [promote]], [["Erased"], [promote]]]);
+});
+
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
   const { ground: on, kernel } = await ground({ "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);

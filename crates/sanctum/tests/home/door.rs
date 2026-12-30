@@ -956,8 +956,14 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
 
     // Sanctum deletes its own rows of it last, and the athanor with them.
     while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+    // It is said to be over, and there is nothing left to erase.
     let shown = door(&home, &admin, "people").await;
-    assert_eq!(his(&shown).unwrap()["bytes"], 0);
+    let his = his(&shown).unwrap();
+    assert_eq!((&his["state"], &his["bytes"]), (&json!("erased"), &json!(0)));
+    let card = asked(erase(raw(named())).await);
+    answer(home.signs(&admin, &alice(), card).await);
+    let nobody = at(Class::NotFound, "person_not_found", Stage::Handler);
+    assert_eq!(why(erase(with(card, named())).await), nobody);
     // Let in again, he has an athanor that is another, and nothing in it.
     answer(call!(
         home,
