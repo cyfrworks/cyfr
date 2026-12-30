@@ -168,19 +168,45 @@ impl Opus {
         let greeting = backends.hello(by.generation, &by.opening).await;
         let greeting = match greeting {
             Ok(greeting) => greeting,
-            Err(undone) => {
-                // On a node the home may be known by another secret by now.
-                self.loci.doubts(locus);
-                return Err(self.unsaid(&undone).await);
-            }
+            Err(undone) => return Err(self.is_ungreeted(locus, &undone).await),
         };
         // Nothing is run for this opening until it has greeted the service.
         let by = self.controller(&greeting.boot);
         let left = backends.reconcile(&by, Vec::new()).await;
         match left {
-            Ok(_) => Ok(Arc::new(greeting)),
-            Err(undone) => Err(self.unsaid(&undone).await),
+            Ok(_) => {
+                self.has_nothing_at(locus, &greeting.boot);
+                Ok(Arc::new(greeting))
+            }
+            Err(undone) => Err(self.is_ungreeted(locus, &undone).await),
         }
+    }
+
+    /// The start `boot` of the service at `locus` runs nothing of the home by
+    /// now. It ran something where a node has the home by another secret than it
+    /// had, and its service is the same.
+    fn has_nothing_at(&self, locus: &LocusClient, boot: &str) {
+        for (owner, _) in self.held.owners() {
+            let at = self.loci.programs_now(owner.of.athanor);
+            if owner.of.boot == boot && at.is_ok_and(|at| std::ptr::eq(&**at, locus)) {
+                self.is_let_go(&owner, &Over::RESTARTED);
+            }
+        }
+    }
+
+    /// The service runs `owner` no more, and its sessions are `over` with it.
+    fn is_let_go(&self, owner: &Arc<Owner>, over: &Over) {
+        self.held.drops(owner);
+        let its = self.held.of_owner(owner);
+        its.iter().for_each(|live| live.finds(over.clone()));
+        self.held.owes.notify_one();
+    }
+
+    /// Why the service at `locus` is not greeted. On a node the home may have its
+    /// place by another secret by now, or elsewhere, whatever was said.
+    async fn is_ungreeted(&self, locus: &LocusClient, undone: &Undone) -> Refusal {
+        locus.doubt().arises();
+        self.unsaid(undone).await
     }
 
     /// Why the service did not do what this opening told it.
@@ -300,10 +326,18 @@ impl Opus {
     /// answers those that it still runs. A program the service runs no more takes
     /// its sessions with it.
     async fn renews_leases(&self, boot: String, owners: Vec<Arc<Owner>>) -> Vec<Arc<Owner>> {
-        let locus = self.locus_of(&owners);
-        let Some(Ok(backends)) = locus.as_ref().map(|locus| locus.backends()) else {
+        let Some(locus) = self.locus_of(&owners) else {
             return Vec::new();
         };
+        let Ok(backends) = locus.backends() else {
+            return Vec::new();
+        };
+        // One the home has not greeted yet runs none of them, which the greeting
+        // finds.
+        if self.greeted(&locus).await.is_err() {
+            self.lost_sight(&boot, &owners);
+            return Vec::new();
+        }
         let by = self.controller(&boot);
         let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
         let renewal = match backends.renew(&by, LEASE_MS, named).await {
@@ -321,10 +355,7 @@ impl Opus {
         };
         let (run, lost): (Vec<_>, Vec<_>) = owners.into_iter().partition(runs);
         for owner in &lost {
-            self.held.drops(owner);
-            let its = self.held.of_owner(owner);
-            its.iter().for_each(|live| live.finds(Over::LET_GO));
-            self.held.owes.notify_one();
+            self.is_let_go(owner, &Over::LET_GO);
         }
         run
     }

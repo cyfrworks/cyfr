@@ -30,6 +30,7 @@ mod members;
 pub(crate) mod pool;
 pub(crate) mod stream;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -79,6 +80,23 @@ pub(crate) enum At {
     },
 }
 
+/// Whether a Locus may know the home by another secret now than the one it is
+/// asked with, or no more. Each role's client notes it where it hears its answer.
+/// Clones are the same one.
+#[derive(Clone, Default)]
+pub(crate) struct Doubt(Arc<AtomicBool>);
+
+impl Doubt {
+    pub(crate) fn arises(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether there was any, of which there is none after this.
+    pub(crate) fn is_taken(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
 /// The one client of one Locus of a home's: of its own, which it may have none
 /// of, or of a node where it was given a place (`crate::loci`).
 ///
@@ -94,6 +112,8 @@ pub struct LocusClient {
     at: watch::Sender<At>,
     builds: Option<Builds>,
     backends: Option<Backends>,
+    /// Whether the home's place there is to be asked for again.
+    doubt: Doubt,
     /// What its backends service greeted this opening with. Whoever comes first
     /// greets it, and the others wait for that.
     greeting: Mutex<Arc<OnceCell<Arc<Greeting>>>>,
@@ -218,14 +238,15 @@ impl LocusClient {
     ) -> Self {
         // A role holds the one key that was made for it of the home's secret,
         // and is asked under that.
-        let given = endpoint.as_ref();
+        let (given, doubt) = (endpoint.as_ref(), Doubt::default());
         let builds = given.and_then(|its| {
             let key = its.root.builds_key();
             Some(Builds::new(its.builds.clone()?, key))
         });
         let backends = given.and_then(|its| {
             let key = BackendsKey::new(its.root.backends_key());
-            Some(Backends::new(home, its.backends.clone()?, key))
+            let address = its.backends.clone()?;
+            Some(Backends::new(home, address, key, doubt.clone()))
         });
         // Whoever needs it before the first dial is answered waits for that.
         let at = if has_runs { At::Dialing } else { At::Nowhere };
@@ -237,6 +258,7 @@ impl LocusClient {
             at: watch::Sender::new(at),
             builds,
             backends,
+            doubt,
             greeting: Mutex::default(),
         }
     }
@@ -268,6 +290,10 @@ impl LocusClient {
                     && its.builds == endpoint.builds
                     && its.backends == endpoint.backends
             })
+    }
+
+    pub(crate) const fn doubt(&self) -> &Doubt {
+        &self.doubt
     }
 
     pub(crate) fn greeting(&self) -> Arc<OnceCell<Arc<Greeting>>> {
