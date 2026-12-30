@@ -634,6 +634,39 @@ await proof(async (keep) => {
   await today_();
   step("the ways to walk a thread are reached in a hand, and Studio is as it was, with no WebGL context left behind");
 
+  // A form of the application's whose call the home refuses only once it was signed for: its person is back in that form, with what they filled in.
+  await press("Settings", ".rail button");
+  await press("Tool servers", ".sections button");
+  await page.waitFor(APP, "the form for a server", () => [...document.querySelectorAll("details summary")].some((made) => made.textContent === "Connect this server"));
+  /** Fills in the form to connect a server, and sends it. */
+  const connects = (called, address) => {
+    const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
+    form.open = true;
+    for (const [label, value] of [["Called", called], ["Its address", address]]) {
+      const field = [...form.querySelectorAll("label")].find((made) => made.querySelector("span")?.textContent === label).querySelector("input");
+      field.value = value;
+      for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true }));
+    }
+    const tools = form.querySelector('select[aria-label="Tools"]');
+    tools.value = "all";
+    tools.dispatchEvent(new Event("change", { bubbles: true }));
+    [...form.querySelectorAll("button")].find((made) => made.textContent === "Connect this server").click();
+  };
+  /** Whether that form stands open, says that it was handed back, and holds what was filled in. */
+  const connecting = (called, address) => {
+    const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
+    const typed = (label) => [...(form?.querySelectorAll("label") ?? [])].find((made) => made.querySelector("span")?.textContent === label)?.querySelector("input")?.value;
+    return Boolean(form?.open && form.querySelector(".handed")) && typed("Called") === called && typed("Its address") === address;
+  };
+  await page.call(APP, connects, "taken", "https://mcp.example/mcp");
+  await answer("Connect this server", "Sign");
+  await sign();
+  await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
+  await page.call(KERNEL, click, "dialog.form button", "Close");
+  await page.waitFor(APP, "the form, filled in again", connecting, "taken", "https://mcp.example/mcp");
+  await today_();
+  step("a form whose call the home refuses once it was signed for stands open again, with what its person filled in");
+
   // A picture that is still being read as the session ends is refused, and the browser writes that down as an error.
   await textured("drawn once more");
   await until("no picture being read", () => page.asking("/api/v2/call/canvas.asset") === 0);

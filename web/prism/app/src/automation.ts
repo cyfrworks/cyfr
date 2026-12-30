@@ -175,9 +175,13 @@ export function automation(ground: Ground): View {
     ),
     "There are no webhooks.",
   );
+  const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }];
+  const unmade = ground.handed("webhook.create");
   const webhook = page.form(
     "webhook.create",
-    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting(undefined, { receives: true })],
+    unmade
+      ? [...filledIn(signed, { title: unmade.title, signed_with: unmade.signed_with, ...unmade.sent }), ...("reagent" in unmade.starts ? starting(unmade.starts.reagent, { receives: true }) : filledIn(starting(undefined, { receives: true }), { ...unmade.starts.thread }))]
+      : [...signed, ...starting(undefined, { receives: true })],
     async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
       const starts = started(rest);
       const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
@@ -186,6 +190,7 @@ export function automation(ground: Ground): View {
     () => webhooks.again(),
     "New webhook",
   );
+  if (unmade) page.again(webhook);
 
   schedule.classList.add("primary");
   page.actions(button("Refresh", () => Promise.all([ran, feeds, webhooks].map((list) => list.again()))), schedule);

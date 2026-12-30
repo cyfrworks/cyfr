@@ -46,8 +46,8 @@ const SHARED = THREAD.replace("thr_", "sth_");
 /** This page's person as their home says who they are. */
 const athanor = (administrator: boolean): Json => ({ athanor: { ...(reads("athanor.get", {}) as Json).athanor, administrator } });
 
-/** What a page stands on, over the stub's roster and `answers`. */
-async function ground(with_: Record<string, unknown> = {}) {
+/** What a page stands on, over the stub's roster and `answers`. `back` is a call that was handed back, for the form it was sent from to take once. */
+async function ground(with_: Record<string, unknown> = {}, back?: { op: string; args: Json }) {
   page();
   const answers: Record<string, unknown> = { "vault.list": { entries: { entries: [], more: false } }, ...with_ };
   const roster = new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) });
@@ -57,7 +57,7 @@ async function ground(with_: Record<string, unknown> = {}) {
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk" };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), handed: (op) => (back?.op === op ? ([back] = [undefined, back.args] as [undefined, Json])[1] : undefined), posture: () => "desk" };
   return { ground: made, kernel, gone };
 }
 async function shown(view: View): Promise<Page> {
@@ -1197,6 +1197,56 @@ test("what there is none of to choose says how to come by one", async () => {
 });
 
 const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+test("a call that the home refused once it was signed for stands in its form again, as it was filled in, and is sent as it was", async () => {
+  const HANDED = "Your CYFR did not do this after you signed for it. What you filled in is here again: change it, and send it once more.";
+  const held = { "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } } };
+  const program = { program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] };
+  const cases: [op: string, title: string, args: Json, opens: (on: Ground) => View, answers: Json, sent?: Json][] = [
+    ["program.create", "Add this program", program, automation, { "program.create": { created: { program: "shell", revision: 1 } } }],
+    ["webhook.create", "New webhook", { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, automation, { "webhook.create": { created: { path: "/h", webhook: "std" } } }],
+    ["toolserver.create", "Connect this server", { server: "search", at: { url: { url: "https://mcp.example/mcp" } }, tools: ["find *"] }, (on) => settings(on, "servers"), { "toolserver.create": { created: { server: "search", revision: 1 } } }],
+    // A change is of the thing as it is by now: what is seen of it is read anew, and what was filled in stands over it.
+    [
+      "program.update",
+      "Change shell",
+      { ...program, way: undefined, program: "shell", seen: 3, command: "bash -l" },
+      automation,
+      { "program.list": { programs: { programs: [{ program: "shell", way: "terminal", command: "sh", sessions: [], ended: [], folder: { scratch: {} }, revision: 7 }] } }, "program.inspect": { program: { program: "shell", way: "terminal", revision: 7, command: "sh", environment: [], keys: [], folder: { scratch: {} } } }, "program.update": { updated: { program: "shell", revision: 8 } } },
+      { ...program, way: undefined, program: "shell", seen: 7, command: "bash -l" },
+    ],
+    [
+      "toolserver.update",
+      "Change search",
+      { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } }, tools: ["find *"] },
+      (on) => settings(on, "servers"),
+      { "toolserver.inspect": { server: { server: "search", revision: 7, at: { url: { url: "https://mcp.example/mcp" } } } }, "toolserver.update": { updated: { server: "search", revision: 8 } } },
+      { server: "search", seen: 7, at: { url: { url: "https://other.example/mcp" } }, tools: ["find *"] },
+    ],
+  ];
+  for (const [op, title, args, opens, answers, sent = args] of cases) {
+    const given = JSON.parse(JSON.stringify(args));
+    const { ground: on, kernel } = await ground({ ...held, ...answers }, { op, args: given });
+    const view = opens(on);
+    const made = await shown(view);
+    // It stands open, and the page says why it is there again.
+    assert.deepEqual([form(made, title)?.getAttribute("open"), form(made, title)?.classed("handed")[0]?.textContent], ["", HANDED], op);
+    assert.deepEqual(kernel.asked(op), [], op);
+    // Sent as it stands, it is the call that was made: nothing of it was lost or made up.
+    await fill(made, title, {});
+    assert.deepEqual(kernel.asked(op), [JSON.parse(JSON.stringify(sent))], op);
+    view.end?.();
+    // It was handed over once: the page opened again has its forms as they ever are.
+    const anew = opens(on);
+    const again = await shown(anew);
+    assert.deepEqual([form(again, title)?.getAttribute("open") ?? null, again.classed("handed").length], [null, 0], op);
+    anew.end?.();
+  }
+  // A call of another form's is taken by no form here.
+  const { ground: on, kernel } = await ground(held, { op: "schedule.set", args: {} });
+  const made = await shown(automation(on));
+  assert.deepEqual([made.classed("handed").length, kernel.asked("schedule.set")], [0, []]);
+});
+
 const MCP = "https://mcp.example/mcp";
 /** The page of tool servers over one that `is` so. */
 async function serving(is: () => Json | Promise<Json>) {

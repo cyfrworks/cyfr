@@ -27,7 +27,7 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
-async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string) {
+async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json) {
   const body = page();
   Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
@@ -45,9 +45,9 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
   const says = (msg: Json) => tells({ epoch, msg });
-  const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string } = {}) => {
+  const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft });
+    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -74,7 +74,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     tells({ epoch: under, msg });
   }
   workspace(portTransport(port));
-  home("live", draft === undefined ? {} : { draft });
+  home("live", { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }) });
   const turns = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
   };
@@ -85,6 +85,31 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
   return { body, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
+
+test("a call that is handed back takes its person to the form it was sent from, filled in, once, and what is no call is handed to nobody", async () => {
+  const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } } };
+  const filled = (body: Page) => body.classed("page")[0]?.classed("handed").length;
+  const typed = (body: Page) => body.classed("page")[0]?.tagged("input").map(({ value }) => value) ?? [];
+  // With the first word of the home, as an application that was loaded anew is told it: it opens there.
+  const first = await opened(1200, {}, undefined, server);
+  assert.deepEqual([first.heading(), filled(first.body), typed(first.body).includes("https://mcp.example/mcp")], ["Tool servers", 1, true]);
+  // Later, while its person is elsewhere: they are taken there.
+  const later = await opened();
+  assert.equal(later.heading(), "Today");
+  later.home("live", { refused: server });
+  await later.turns();
+  assert.deepEqual([later.heading(), filled(later.body), typed(later.body).includes("search")], ["Tool servers", 1, true]);
+  // Once: the same page opened again has nothing of it, and the home's next word brings nothing back.
+  later.home("live");
+  await later.press("Automation");
+  await later.press("Settings");
+  assert.equal(later.body.textContent.includes("did not do this after you signed"), false);
+  // What names no call, or one no form here sends, takes nobody anywhere.
+  for (const none of [{ op: "toolserver.create" }, { args: {} }, "toolserver.create", { op: 7, args: {} }, { op: "message.send", args: { body: "Hello" } }]) {
+    const stays = await opened(1200, {}, undefined, none as Json);
+    assert.equal(stays.heading(), "Today", JSON.stringify(none));
+  }
+});
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {
   const { body, heading, reading, posted, asked } = await opened();

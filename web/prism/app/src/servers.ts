@@ -89,6 +89,7 @@ export function servers(ground: Ground, page: Page): void {
     offers = undefined;
     return detail.chooses();
   };
+  let unchanged = ground.handed("toolserver.update");
   const list = page.list(
     async () => {
       const answer = await kernel.call("toolserver.list", {});
@@ -96,15 +97,21 @@ export function servers(ground: Ground, page: Page): void {
     },
     ({ server, reached, state, reason, tools }, again) => {
       const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
-      const change = async () => {
+      const change = async (back?: { at: At; tools?: Patterns }) => {
         const { shows, says } = chooses();
         const inspected = await page.does(() => kernel.call("toolserver.inspect", { server }), undefined, says);
         if (!inspected) return;
         const is = inspected.server;
-        const form = page.form("toolserver.update", fieldsOf(has, is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
+        const form = page.form("toolserver.update", fieldsOf(has, back ?? is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
         form.setAttribute("open", "");
         shows(form);
+        if (back) page.again(form);
       };
+      // A change of this one that was handed back stands open again, over the server as it is now.
+      if (unchanged?.server === server) {
+        void change(unchanged);
+        unchanged = undefined;
+      }
       const meta = el("span", { class: "setting-meta" });
       const tells = (stands: Stands) => {
         const { state, count } = stands;
@@ -120,7 +127,7 @@ export function servers(ground: Ground, page: Page): void {
         server,
         meta,
         button("Its tools", () => chooses().shows(offered(server))),
-        button("Change", change),
+        button("Change", () => change()),
         page.act("toolserver.delete", { server }, again),
       );
     },
@@ -177,12 +184,14 @@ export function servers(ground: Ground, page: Page): void {
     form.setAttribute("open", "");
     shows(part(tool, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses().shows(offered(server)))));
   }
+  const unmade = ground.handed("toolserver.create");
   const connect = page.form(
     "toolserver.create",
-    [{ name: "server", like: "search" }, ...fieldsOf(has)],
+    [{ name: "server", like: "search", value: unmade?.server ?? "" }, ...fieldsOf(has, unmade)],
     (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
     () => list.again(),
   );
+  if (unmade) page.again(connect);
   page.add(part("Your servers", list.element, connect), detail.element);
   page.returns(() => {
     void list.again();

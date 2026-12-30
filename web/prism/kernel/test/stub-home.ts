@@ -548,6 +548,13 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "canvas.tell":
         if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
         return { ok: { told: {} } };
+      case "toolserver.create": {
+        const waits = fresh(frame, "Connect this server", "What it offers can be used for you, and what is sent to it leaves this CYFR.", [fact("Called", args.server)]);
+        if (waits) return waits;
+        // One name is taken here: the home says so only once the change was signed for.
+        if (args.server === "taken") return { refusal: refusal("conflict", "server_exists", "You have a server called that already.", "handler") };
+        return { ok: { created: { server: args.server, revision: 1 } } };
+      }
       default: {
         const ok = reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };

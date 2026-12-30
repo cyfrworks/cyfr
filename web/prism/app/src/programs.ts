@@ -39,6 +39,8 @@ function askedBy({ way, command }: Runs): { providers: string[]; none?: string }
 }
 
 type Inspected = ProgramInspectAnswer["program"];
+/** What a program's form is filled in with: as the program is, or as it was sent and handed back. */
+type Written = Pick<ProgramCreateArgs, "command" | "environment" | "folder" | "hosts" | "keys"> & { way?: string | undefined };
 
 const HOSTS: NamedWords = { all: "Every public host", only: "Only these hosts", one: "A host", like: "api.example.com" };
 /** Said before one is stored from here. */
@@ -240,11 +242,13 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const size = { columns: 100, rows: 30 };
   const stored = new Stored(ground, page);
   ends.push(() => stored.end());
-  /** The form of a program, filled in as it `is`, and what is sent of it. */
-  const asks = (is?: Inspected) => {
-    const runs: Runs = { way: is?.way ?? ways[0]?.[0] ?? "", command: is?.command ?? "" };
+  /** The form of a program, filled in as it `is`, or with what was `filled` in before and handed back, and what is sent of it. */
+  const asks = (is?: Inspected, filled: Written | undefined = is) => {
+    const runs: Runs = { way: filled?.way ?? ways[0]?.[0] ?? "", command: filled?.command ?? "" };
     // The provider's own address is said by saying none.
-    const before = is?.keys.map(({ provider, entry, url }): Row => ({ provider, entry, url: url === PROVIDERS[provider]?.url ? "" : url })) ?? [];
+    const rowsOf = (keys: Keys = []) => keys.map(({ provider, entry, url }): Row => ({ provider, entry, url: url === PROVIDERS[provider]?.url ? "" : url }));
+    // What a key was is what the program has, and not what was filled in: only that is left unasked.
+    const before = rowsOf(is?.keys);
     /** Whether a key is as it was: then nothing is asked of where its credential goes. */
     const isLeft = (key: Row) => before.some((was) => isSameKey(key, was));
     /** Why a program that `now` runs so cannot have `key`, whose credential is `held` as far as that is known. */
@@ -252,7 +256,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if (isLeft(key)) return now.command === is?.command ? undefined : untaken(key, now);
       return untaken(key, now) ?? (held && held !== "unread" ? misfit(held, posted(key)) : undefined);
     };
-    const given: ReturnType<typeof rows> = rows(keys(stored, runs), before, {
+    const given: ReturnType<typeof rows> = rows(keys(stored, runs), rowsOf(filled?.keys), {
       adds: "Add a key",
       none: () => askedBy(runs).none,
       wrong: (key) => wrong(key, runs, key.entry && !isLeft(key) ? stored.known(key.entry, () => given.follows()) : undefined),
@@ -263,10 +267,10 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     };
     const fields: Field[] = [
       { name: "command", exact: true, kind: /[\r\n]/.test(runs.command) ? "long" : "text", value: runs.command, typed: tells("command") },
-      { name: "environment", make: () => rows(variables(stored), environmentIs(is?.environment ?? []), { adds: "Add a variable" }) },
+      { name: "environment", make: () => rows(variables(stored), environmentIs(filled?.environment ?? []), { adds: "Add a variable" }) },
       { name: "keys", label: "Provider keys, which the program never sees", make: () => given },
-      { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
-      named("hosts", "May reach", HOSTS, is && (is.hosts ?? "all")),
+      { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: filled && "kept" in filled.folder ? filled.folder.kept.megabytes : 0 },
+      named("hosts", "May reach", HOSTS, filled && (filled.hosts ?? "all")),
     ];
     const sent = async ({ command, environment, keys, kept, hosts, way = runs.way }: Record<string, any>) => {
       const asked: Keys[number][] = [];
@@ -293,18 +297,24 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const made = ({ warnings = [] }: Made) => ["It is done.", ...warnings].join(" ");
   const changing = el("div", {});
   const chosen = turns();
-  async function change(program: string): Promise<void> {
+  async function change(program: string, filled?: Written): Promise<void> {
     const isMine = chosen();
     const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
     if (!inspected || !isMine()) return;
     const is = inspected.program;
-    const { fields, sent } = asks(is);
+    const { fields, sent } = asks(is, filled && { ...filled, way: is.way });
     const form = page.form("program.update", fields, async (filled) => ({ ...(await sent(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
     form.setAttribute("open", "");
     changing.replaceChildren(form);
+    if (filled) page.again(form);
   }
-  const adding = asks();
-  const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways, typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), undefined, undefined, { ended: ({ created }) => made(created) });
+  const unmade = ground.handed("program.create");
+  const adding = asks(undefined, unmade);
+  const add = page.form("program.create", [{ name: "program", like: "claude", value: unmade?.program ?? "" }, { name: "way", kind: "choice", options: ways, value: unmade?.way ?? "", typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), undefined, undefined, { ended: ({ created }) => made(created) });
+  if (unmade) page.again(add);
+  // A change that was handed back is of the program as it is now: it is read first.
+  const unchanged = ground.handed("program.update");
+  if (unchanged) void change(unchanged.program, unchanged);
 
   async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
     const isMine = turn();

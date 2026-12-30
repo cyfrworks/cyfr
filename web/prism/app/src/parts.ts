@@ -27,6 +27,8 @@ export interface Ground {
   /** What a link and a copy ask the kernel for. */
   asks: Asks;
   go(place: Place): void;
+  /** What its person filled in for `op` and signed for, where the home then refused it: once, for the form it was sent from. */
+  handed<Name extends Operation>(op: Name): Args<Name> | undefined;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
 }
@@ -223,6 +225,8 @@ const sends = new WeakMap<Kernel, Sent>();
 /** How many endings are kept for whoever comes back. */
 const ENDINGS = 50;
 
+/** Said in a form that stands open with what was handed back. */
+const HANDED = "Your CYFR did not do this after you signed for it. What you filled in is here again: change it, and send it once more.";
 const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
 const GONE = "What was here is gone. Nothing was saved, and what you filled in is still here.";
 const OPEN_AGAIN = "Open the page again to see it as it is now.";
@@ -308,6 +312,17 @@ export class Page implements View {
       if (!(error instanceof Refused && this.refused?.(error))) say(failure(error, otherwise));
       return undefined;
     }
+  }
+
+  /** Has `form` stand open, filled in with what was handed back, and says in it why it is there again. */
+  again(form: Form): Form {
+    const says = el("p", { class: "handed trouble", role: "status" }, HANDED);
+    form.setAttribute("open", "");
+    (form.querySelector(".form-panel") ?? form).prepend(says);
+    // It is said until the form is closed, as it is once what it sent was done.
+    form.addEventListener("toggle", () => void ((form as unknown as HTMLDetailsElement).open || says.remove()));
+    queueMicrotask(() => form.scrollIntoView?.({ block: "center" }));
+    return form;
   }
 
   /** A button that does `op`, and then what follows from what it answered. What ends something asks once more first, and so does whatever is told what `comes` of it. */

@@ -6,7 +6,7 @@
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
-import type { Home, Transport } from "./bridge.ts";
+import type { Handed, Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
@@ -22,6 +22,14 @@ import { settings } from "./settings.ts";
 import { why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 
+/** Where the form is that each call is sent from which a home may refuse once it was signed for. */
+const FORMS: Record<string, Place> = {
+  "program.create": { page: "automation" },
+  "program.update": { page: "automation" },
+  "webhook.create": { page: "automation" },
+  "toolserver.create": { page: "settings", section: "servers" },
+  "toolserver.update": { page: "settings", section: "servers" },
+};
 const PAGES: [label: string, picture: SymbolName, place: Place][] = [
   ["Threads", "threads", { page: "thread" }],
   ["Entries", "entries", { page: "entries" }],
@@ -48,8 +56,10 @@ export function workspace(transport: Transport): void {
   let threadShown: ThreadView | undefined;
   /** Which thread that is, once it has a name. */
   let threadHere: string | undefined;
+  /** The call that was handed back, until the form it was sent from takes it. */
+  let handed: Handed | undefined;
   const kernel = new Kernel(transport, {
-    home(home, { draft, page, restarted }) {
+    home(home, { draft, page, refused, restarted }) {
       if (draft) drafts.restore(draft);
       const wasLive = live;
       live = home.state === "live";
@@ -69,6 +79,12 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = was;
+      // A call that is handed back goes to the form it was sent from: its person is taken there, where it stands open with what they filled in.
+      const from = refused && FORMS[refused.op];
+      if (!refused || !from) return;
+      handed = refused;
+      if (people.me) go(from, true);
+      else first = from;
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
@@ -91,6 +107,12 @@ export function workspace(transport: Transport): void {
       copy: (text) => void kernel.copy(text).catch(says),
     },
     go: (place) => go(place, true),
+    handed(op) {
+      if (handed?.op !== op) return undefined;
+      const { args } = handed;
+      handed = undefined;
+      return args as never;
+    },
     posture,
   };
   const threads = new Threads(ground, known);
