@@ -887,18 +887,22 @@ async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
     kept.ends(going).await;
     kept.heard().await;
     let (athanor, now) = (kept.home.athanor(), kept.clock.now().0);
-    let migration = crate::DOMAIN.migrations[8];
-    assert_eq!(migration.name, "0009_kept_runs");
-    let (list, _) = migration.sql.split_once("-- `history` is").unwrap();
+    let named = |name: &str| {
+        let mut all = crate::DOMAIN.migrations.iter();
+        all.find(|it| it.name == name).unwrap().sql
+    };
+    let (list, _) = named("0009_kept_runs")
+        .split_once("-- `history` is")
+        .unwrap();
     let before = [
         "DROP TABLE opus_trees; DROP TABLE opus_kept;".to_owned(),
         list.to_owned(),
-        "DELETE FROM migrations WHERE domain = 'opus_' AND number > 9".to_owned(),
         format!(
             "INSERT INTO opus_trees (root_id, athanor_id, said, state, due_at) VALUES
              ('{read}', '{athanor}', 0, 'read', {now}), ('{going}', '{athanor}', 0, 'going', 0),
              ('{open}', '{athanor}', 0, 'open', NULL)"
         ),
+        named("0010_charged_runs").to_owned(),
     ];
     let kept = kept.off_for(0, &before).await;
     let ended = "SELECT 1 FROM opus_trees t JOIN opus_runs r ON r.run_id = t.root_id
