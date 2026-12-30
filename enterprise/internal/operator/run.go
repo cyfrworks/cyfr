@@ -157,7 +157,7 @@ const (
 // What an operator is told beside what a command prints, of what it does
 // that cannot be undone.
 const (
-	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
+	barsFor     = "a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost"
 	again       = "this cyfr-hostd started while a restore was under way, and has to do with no other node before it is started again"
 	trusts      = "trusted again, as when the backup was made: %s. `cyfr-hostd node untrust` takes out one that is not to be"
 	distrusts   = "no other node is trusted yet, since hostd.db was put back: `cyfr-hostd node list` shows them, `cyfr-hostd node untrust` takes out one that is not to be trusted again, and `cyfr-hostd node unbar`, with no home named, has the others be"
