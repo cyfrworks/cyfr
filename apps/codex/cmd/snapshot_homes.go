@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"os"
@@ -149,6 +150,7 @@ func (u *updater) readHomes(dir string) (int64, string, error) {
 	return size, hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// countingHashReader is r, with the digest and the count of what it gave.
 type countingHashReader struct {
 	r    io.Reader
 	hash hash.Hash
@@ -164,159 +166,142 @@ func (c *countingHashReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-var sha256HexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+// sha256Hex is a SHA-256 digest as snapshot.json records one.
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// tarStream wraps a homes tar file while tracking its SHA-256 digest, total
-// bytes read and last 1024 bytes so end-of-archive zero blocks and trailing
-// garbage are checked even where archive/tar returns io.EOF early.
-type tarStream struct {
-	r    io.Reader
-	hash hash.Hash
-	n    int64
-	tail [1024]byte
+// homesFault is why the archive of the folders programs keep cannot be put
+// back. What is said of it names nothing in those folders; named is the entry
+// it is of, which the command's tool log alone keeps (keepNamed).
+type homesFault struct{ rule, named string }
+
+func (f homesFault) Error() string { return "its archive of the folders programs keep " + f.rule }
+
+// keepNamed answers err with the name a homesFault in it is of kept in the
+// command's tool log.
+func (u *updater) keepNamed(err error) error {
+	var fault homesFault
+	if !errors.As(err, &fault) || fault.named == "" {
+		return err
+	}
+	return u.keepToolLines(err, "archive of the folders programs keep "+fault.rule, []byte(strconv.Quote(fault.named)))
 }
 
-func (t *tarStream) Read(p []byte) (int, error) {
-	n, err := t.r.Read(p)
-	if n > 0 {
-		t.hash.Write(p[:n])
-		if n >= len(t.tail) {
-			copy(t.tail[:], p[n-len(t.tail):n])
-		} else {
-			copy(t.tail[:], t.tail[n:])
-			copy(t.tail[len(t.tail)-n:], p[:n])
+// checkHomes reads the archive of the folders programs keep whole and refuses
+// one that is not of size bytes with digest as its SHA-256, or that its
+// restore, GNU tar as root in a container that holds the kept-homes mount
+// alone, would stop in the middle of once the folders are cleared: it has to be
+// a whole archive, its end included, of entries that tar writes there
+// (keptEntries). The names in it are Linux's, whatever this machine is: any
+// byte but a slash and a zero may be in one.
+func checkHomes(f io.Reader, size int64, digest string) error {
+	var read int64
+	hashed := &countingHashReader{r: bufio.NewReaderSize(f, 1<<20), hash: sha256.New(), n: &read}
+	archive := &endReader{r: hashed}
+	entries := keptEntries{seed: maphash.MakeSeed(), kinds: map[uint64]byte{}}
+	tr := tar.NewReader(archive)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		t.n += int64(n)
+		if err != nil {
+			return homesFault{rule: fmt.Sprintf("is damaged (%v)", err)}
+		}
+		if err := entries.add(h); err != nil {
+			return err
+		}
 	}
+	// The end of an archive is two blocks of zeros, and zeros alone follow:
+	// a reader that met the file's own end first read no such two.
+	if archive.ended {
+		return homesFault{rule: "is cut short"}
+	}
+	rest := make([]byte, 32<<10)
+	for {
+		n, err := archive.Read(rest)
+		if len(bytes.Trim(rest[:n], "\x00")) > 0 {
+			return homesFault{rule: "goes on after its end"}
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return homesFault{rule: fmt.Sprintf("does not read (%v)", err)}
+		}
+	}
+	if read != size {
+		return homesFault{rule: fmt.Sprintf("is %d bytes, and snapshot.json records %d", read, size)}
+	}
+	if hex.EncodeToString(hashed.hash.Sum(nil)) != digest {
+		return homesFault{rule: "is not the one snapshot.json records (homes_sha256)"}
+	}
+	return nil
+}
+
+// endReader is r, noting when a read met its end.
+type endReader struct {
+	r     io.Reader
+	ended bool
+}
+
+func (e *endReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	e.ended = e.ended || errors.Is(err, io.EOF)
 	return n, err
 }
 
-// checkHomes validates the homes tar archive before anything stops: readable
-// tar framing with at least two 512-byte zero end-of-archive blocks, only zero
-// padding after them, a 512-byte-aligned size, safe relative member paths with
-// no device nodes or writes through earlier symlink directories, and exact
-// size and SHA-256 match whenever snapshot.json records them.
-func checkHomes(s *snapshotFiles) error {
-	hasSize := s.manifest.HomesSize != nil
-	hasSHA := s.manifest.HomesSHA256 != ""
-	if hasSize != hasSHA {
-		return errors.New("snapshot.json must record both homes_size and homes_sha256 together")
-	}
-	if hasSize {
-		if *s.manifest.HomesSize < 0 {
-			return fmt.Errorf("snapshot.json's homes_size %d is invalid", *s.manifest.HomesSize)
-		}
-		if !sha256HexPattern.MatchString(s.manifest.HomesSHA256) {
-			return errors.New("snapshot.json's homes_sha256 is not 64 lowercase hexadecimal digits")
-		}
-	}
-	f, err := os.Open(s.path("homes"))
-	if err != nil {
-		return fmt.Errorf("its homes archive does not open (%v)", err)
-	}
-	defer f.Close()
-
-	ts := &tarStream{r: f, hash: sha256.New()}
-	tr := tar.NewReader(ts)
-	symlinks := map[string]bool{}
-	var eofStart int64
-	for {
-		eofStart = ts.n
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			eofRead := ts.n - eofStart
-			checkBytes := int(min(eofRead, int64(len(ts.tail))))
-			for _, b := range ts.tail[len(ts.tail)-checkBytes:] {
-				if b != 0 {
-					return errors.New("its homes archive is truncated (end-of-archive block is not zero)")
-				}
-			}
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("its homes archive is damaged (%v)", err)
-		}
-		if err := checkHomesEntry(hdr, symlinks); err != nil {
-			return err
-		}
-		if _, err := io.Copy(io.Discard, tr); err != nil {
-			return fmt.Errorf("its homes archive is damaged (%v)", err)
-		}
-	}
-	var buf [4096]byte
-	for {
-		n, err := ts.Read(buf[:])
-		for _, b := range buf[:n] {
-			if b != 0 {
-				return errors.New("its homes archive has non-zero trailing bytes after its end-of-archive blocks")
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("its homes archive does not read (%v)", err)
-		}
-	}
-	if ts.n-eofStart < 1024 || ts.n < 1024 || ts.n%512 != 0 {
-		return errors.New("its homes archive is truncated (missing two 512-byte zero end-of-archive blocks)")
-	}
-	if hasSize {
-		if ts.n != *s.manifest.HomesSize {
-			return fmt.Errorf("its homes archive is %d bytes, not the %d bytes snapshot.json records", ts.n, *s.manifest.HomesSize)
-		}
-		if got := hex.EncodeToString(ts.hash.Sum(nil)); got != s.manifest.HomesSHA256 {
-			return errors.New("its homes archive does not match the SHA-256 digest snapshot.json records")
-		}
-	}
-	return nil
+// keptEntries are the entries of an archive so far, each its kind (tar's type)
+// by the hash of its path: a person's folder can hold millions.
+type keptEntries struct {
+	seed  maphash.Seed
+	kinds map[uint64]byte
 }
 
-func checkHomesEntry(hdr *tar.Header, symlinks map[string]bool) error {
-	if hdr.Typeflag == tar.TypeXGlobalHeader {
+// add refuses the entry h where tar would not write it, and notes it: one
+// outside of the folder it is written in or of a longer name than it writes,
+// one in or linked to what is no folder or no file of the archive before it,
+// and one that is no file, folder, link or fifo. A character device 0:0 is
+// none of a machine's: it is how an overlay marks a name as gone, which any
+// account may make.
+func (k keptEntries) add(h *tar.Header) error {
+	if h.Typeflag == tar.TypeXGlobalHeader {
 		return nil
 	}
-	switch hdr.Typeflag {
-	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink, tar.TypeLink, tar.TypeFifo:
-	case tar.TypeChar, tar.TypeBlock:
-		return fmt.Errorf("its homes archive holds a device file %q", hdr.Name)
+	name, inside := keptName(h.Name)
+	if !inside {
+		return homesFault{"holds an entry outside of them", h.Name}
+	}
+	if len(strings.TrimSuffix(h.Name, "/")) > keptNameMax {
+		return homesFault{"holds a path too long to be written back", h.Name}
+	}
+	for at := path.Dir(name); at != "."; at = path.Dir(at) {
+		if kind, there := k.kinds[k.hash(at)]; there && kind != tar.TypeDir {
+			return homesFault{"holds an entry in what is no folder", h.Name}
+		}
+	}
+	switch h.Typeflag {
+	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink, tar.TypeFifo:
+	case tar.TypeLink:
+		target, _ := keptName(h.Linkname)
+		if kind, there := k.kinds[k.hash(target)]; !there || kind == tar.TypeDir {
+			return homesFault{"holds a second name of a file that is not in it", h.Name}
+		}
 	default:
-		return fmt.Errorf("its homes archive holds an unsupported entry type %q for %q", hdr.Typeflag, hdr.Name)
-	}
-	rel, err := checkHomesPath(hdr.Name)
-	if err != nil {
-		return fmt.Errorf("its homes archive holds an unsafe path %q", hdr.Name)
-	}
-	for parent := path.Dir(rel); parent != "." && parent != "/"; parent = path.Dir(parent) {
-		if symlinks[parent] {
-			return fmt.Errorf("its homes archive writes through a symlink directory %q", parent)
+		if h.Typeflag != tar.TypeChar || h.Devmajor != 0 || h.Devminor != 0 {
+			return homesFault{"holds a device, or a kind of entry no restore writes", h.Name}
 		}
 	}
-	if hdr.Typeflag == tar.TypeLink {
-		if _, err := checkHomesPath(hdr.Linkname); err != nil {
-			return fmt.Errorf("its homes archive holds an unsafe hardlink target %q", hdr.Linkname)
-		}
-	}
-	if hdr.Typeflag == tar.TypeSymlink && rel != "." {
-		symlinks[rel] = true
-	}
+	k.kinds[k.hash(name)] = h.Typeflag
 	return nil
 }
 
-func checkHomesPath(name string) (string, error) {
-	if name == "" || strings.ContainsRune(name, '\\') || strings.ContainsRune(name, 0) || strings.HasPrefix(name, "/") {
-		return "", errors.New("invalid path")
-	}
-	for _, part := range strings.Split(name, "/") {
-		if part == ".." {
-			return "", errors.New("path traversal")
-		}
-	}
-	cleaned := path.Clean(strings.TrimPrefix(name, "./"))
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-		return "", errors.New("path escapes root")
-	}
-	return cleaned, nil
+func (k keptEntries) hash(name string) uint64 { return maphash.String(k.seed, name) }
+
+// keptName is the archive's name spelled one way, and whether it lies in the
+// folder the archive is of.
+func keptName(name string) (string, bool) {
+	inside := name != "" && !path.IsAbs(name) && !slices.Contains(strings.Split(name, "/"), "..")
+	return path.Clean(name), inside
 }
 
 // keptThere reports whether the kept-homes mount's volume or folder is
@@ -502,37 +487,34 @@ func (r *restorer) makeKeptSource() error {
 	return nil
 }
 
-// writeHomes puts the snapshot's folders programs keep back: the part
-// opened first, so one that does not open empties nothing; the kept-homes
+// writeHomes puts the snapshot's folders programs keep back: the archive that
+// was checked, by the same open file; the kept-homes
 // volume made where it is not there (keptPresent, read before anything
 // was replaced), as compose would make it; then
 // everything on the mount removed and the part extracted onto it, both
 // through the stack. Each is whole or fails, so a restore run again after
 // a failure puts the part back from the start.
 func (r *restorer) writeHomes() error {
-	k := r.config.kept
-	f, err := os.Open(r.snap.path("homes"))
-	if err != nil {
+	k, homes := r.config.kept, r.snap.own.homes
+	if _, err := homes.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	if k.mount.Type == "volume" && !r.keptPresent {
 		ctx, cancel := r.detached(composeRunTimeout)
-		_, err = r.dockerOutput(ctx, "volume", "create",
+		_, err := r.dockerOutput(ctx, "volume", "create",
 			"--label", "com.docker.compose.project="+access.ProjectName("."),
 			"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
 		cancel()
 		if err != nil {
-			f.Close()
 			return fmt.Errorf("docker could not make the volume %s, which holds the folders programs keep (%v)", k.mount.Source, err)
 		}
 	}
 	free := context.WithoutCancel(r.ctx)
 	writable := []string{keptRoot}
 	if err := r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptClearCapabilities}, "find", keptRoot, "-mindepth", "1", "-delete"); err != nil {
-		f.Close()
 		return err
 	}
-	return r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptWriteCapabilities, stdin: f},
+	return r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptWriteCapabilities, stdin: homes},
 		"tar", "-x", "-f", "-", "-C", keptRoot, "--numeric-owner", "--same-owner", "--same-permissions")
 }
 
@@ -577,7 +559,7 @@ func (u *updater) checkRoom() error {
 		total += n.bytes
 	}
 	total += total / 20
-	where := "backups"
+	where := snapshotsFolder
 	if _, err := os.Stat(where); errors.Is(err, fs.ErrNotExist) {
 		where = "."
 	}

@@ -44,7 +44,8 @@
 # The answering line is printed on stdout.
 #
 # A check started through scripts/heavy-check.sh may first queue for a
-# quarter. The deadline (default 2400 s) is for the check's run: while the
+# quarter, and one of scripts/github-check.sh for a place and then for a
+# machine of GitHub's. The deadline (default 2400 s) is for the check's run: while the
 # output shows it queued and not yet running, no deadline runs, as the
 # queue has none.
 # AWAIT_POLL_SECONDS (default 10) is the interval between reads. An
@@ -81,8 +82,8 @@ case "$producer" in
   *) [ "${#producer}" -le 10 ] || { echo "AWAIT_PID is a positive decimal pid: $producer" >&2; exit 64; } ;;
 esac
 
-queued='^==> heavy-check: queued'
-running='^==> heavy-check: running'
+queued='^==> (heavy|github)-check: queued'
+running='^==> (heavy|github)-check: running'
 # The harness writes these when a background task ends without finishing its
 # own output: a stop, a crash, or any non-zero exit.
 died='\[killed\]|\[exited with code [0-9]+\]'

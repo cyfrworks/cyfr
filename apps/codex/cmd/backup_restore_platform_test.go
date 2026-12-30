@@ -91,19 +91,18 @@ type pureGoEngine struct {
 
 func (e *pureGoEngine) Docker() access.Docker { return e.docker }
 
-// A full backup and restore of a project holding managed files under wit/,
-// operator files (Caddyfile, .env.locus, docker-compose.override.yml) and
-// kept program folders succeeds on every platform, keeping forward-slash names
-// in snapshot.json and restoring every file's bytes.
-func TestBackupAndRestoreOnEveryPlatform(t *testing.T) {
-	project := t.TempDir()
+// platformScenario is a CYFR in the folder project, the working directory, which
+// holds managed files under wit/, the person's own files beside its compose file
+// and folders programs keep, with a Docker that needs no shell. It answers what
+// writes a file of it.
+func platformScenario(t *testing.T, project string) (write func(rel, content string, mode os.FileMode)) {
+	t.Helper()
 	fake := t.TempDir()
 	t.Chdir(project)
 	t.Setenv(folderVar, project)
 	t.Setenv("FAKE_DOCKER_DIR", fake)
 
-	// Put a stub docker executable on PATH so exec.LookPath("docker") passes
-	// without executing an external process.
+	// A stub on PATH, which is looked for and never run.
 	dockerStub := filepath.Join(fake, "docker")
 	if runtime.GOOS == "windows" {
 		dockerStub += ".cmd"
@@ -113,13 +112,18 @@ func TestBackupAndRestoreOnEveryPlatform(t *testing.T) {
 	}
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	write := func(rel, content string, mode os.FileMode) {
+	write = func(rel, content string, mode os.FileMode) {
 		t.Helper()
 		p := filepath.Join(project, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		err := os.WriteFile(p, []byte(content), mode)
+		if err == nil {
+			// The mode, not the umask's narrowing of it.
+			err = os.Chmod(p, mode)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,8 +144,7 @@ func TestBackupAndRestoreOnEveryPlatform(t *testing.T) {
 	write("data/teller/policy.json", `{"private_hosts":[],"certificate_roots":[]}`, 0o400)
 	write("kept/"+signIn, "token-of-the-program", 0o600)
 
-	cfg := scenarioConfig(&updateScenario{project: project}, nil)
-	docker := &pureGoDocker{project: project, config: cfg}
+	docker := &pureGoDocker{project: project, config: scenarioConfig(&updateScenario{project: project}, nil)}
 	stack := useFakeEngine(t)
 	savedOpen, savedNow := openEngine, updateNow
 	t.Cleanup(func() { openEngine, updateNow = savedOpen, savedNow })
@@ -153,7 +156,16 @@ func TestBackupAndRestoreOnEveryPlatform(t *testing.T) {
 		}
 		return &pureGoEngine{fakeEngine: &fakeEngine{s: stack, dir: abs}, docker: docker}, nil
 	}
+	askedOf(t, false, strings.NewReader(""))
+	return write
+}
 
+// A full backup and restore of a CYFR with files under wit/ and the person's own
+// files beside its compose file goes through on every platform: snapshot.json
+// has the names with forward slashes, and every file comes back with its bytes.
+func TestBackupAndRestoreOnEveryPlatform(t *testing.T) {
+	project := t.TempDir()
+	write := platformScenario(t, project)
 	var out bytes.Buffer
 	if err := runBackup(t.Context(), &out, &out); err != nil {
 		t.Fatalf("runBackup: %v\n%s", err, out.String())
@@ -246,7 +258,7 @@ func TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := &snapshotFiles{
-		dir:      dir,
+		at:       dir,
 		manifest: snapshotManifest{Scaffold: []string{"wit/host.wit"}},
 	}
 	if err := checkScaffoldPart(good); err != nil {
@@ -254,7 +266,7 @@ func TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths(t *testing.T) {
 	}
 	for _, bad := range []string{`wit\host.wit`, "../wit/host.wit", "/wit/host.wit", "./wit/host.wit", "wit//host.wit", "."} {
 		snap := &snapshotFiles{
-			dir:      dir,
+			at:       dir,
 			manifest: snapshotManifest{Scaffold: []string{bad}},
 		}
 		err := checkScaffoldPart(snap)

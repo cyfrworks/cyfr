@@ -108,6 +108,7 @@ pub(crate) enum By<'a> {
         standing: Option<StandingId>,
         member: Option<&'a str>,
         read: &'a ScopeSet,
+        key: Option<&'a str>,
     },
     /// The home, to this person's Aqua: by a schedule or a webhook that
     /// fired, of a card that was pressed, or of a build that ended.
@@ -168,8 +169,9 @@ pub(crate) fn add(
             turn,
             standing,
             member,
+            key,
             ..
-        } => (None, *standing, "turn", Some(*turn), *member, None),
+        } => (*key, *standing, "turn", Some(*turn), *member, None),
         By::Home {
             standing,
             surface,
@@ -275,16 +277,25 @@ pub(crate) fn say(
     Ok((id, true))
 }
 
-/// What the home says in `thread` under `key`, once however often it is
-/// said, and whether this was the first time.
+/// What the home or a turn says in `thread` under a key, once however often
+/// it is said, and whether this was the first time.
 pub(crate) fn note(
     rows: &AthanorTx<'_, '_>,
     thread: ThreadRef,
     by: &By<'_>,
     body: &str,
 ) -> Result<(MessageId, bool), Refusal> {
-    if let By::Home { person, key, .. } = by
-        && let Some(said) = sent(rows, *person, key)?
+    let keyed = match by {
+        By::Home { person, key, .. }
+        | By::Aqua {
+            person,
+            key: Some(key),
+            ..
+        } => Some((*person, *key)),
+        By::Caller(..) | By::Aqua { key: None, .. } => None,
+    };
+    if let Some((person, key)) = keyed
+        && let Some(said) = sent(rows, person, key)?
     {
         return Ok((said.id, false));
     }

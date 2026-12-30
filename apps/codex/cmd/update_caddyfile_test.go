@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,11 +13,9 @@ import (
 	"testing"
 )
 
-// TestUpdateRefreshesCaddyfileAndAsksOnEdits verifies that `cyfr update`
-// replaces Caddyfile like docker-compose.yml: refreshing an unmodified file
-// automatically, showing differences and asking before replacing an edited one,
-// keeping the previous file in the snapshot, reverting on switch failure, and
-// binding the offer confirmation to Caddyfile's bytes.
+// `cyfr update` replaces Caddyfile as it does docker-compose.yml: the release's own
+// without a word, one the person changed only once they have seen where and said
+// yes, the one before in the snapshot; and a switch that fails puts it back.
 func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 	const (
 		oldCaddy = "{\n\temail {$CADDY_ACME_EMAIL}\n}\n{$CYFR_HOST} {\n\theader Strict-Transport-Security \"max-age=31536000\"\n\treverse_proxy unix//run/cyfr-edge/edge.sock\n}\n"
@@ -30,6 +27,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.caddyfiles = map[string]string{"0.8.0": oldCaddy, "0.9.0": newCaddy}
 		s.edit("Caddyfile", oldCaddy)
+		s.chmod("Caddyfile", 0o644)
 		askWith(t, false, strings.NewReader(""))
 		out, err := s.run(context.Background())
 		if err != nil {
@@ -57,8 +55,8 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "Caddyfile") || !strings.Contains(err.Error(), "--yes does not answer this question") {
 			t.Fatalf("update answered %v, want Caddyfile unasked refusal\n%s", err, out)
 		}
-		if !strings.Contains(out, `+ 	header X-Custom-Header "mine"`) {
-			t.Errorf("update output did not show Caddyfile diff:\n%s", out)
+		if !strings.Contains(out, "\n  + \theader …\n") || strings.Contains(out, "mine") {
+			t.Errorf("the update does not say which line differs, or says what a person set in it:\n%s", out)
 		}
 		s.nothingStopped()
 		s.noBackups()
@@ -104,25 +102,41 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		}
 	})
 
-	t.Run("offer confirmation binds Caddyfile bytes", func(t *testing.T) {
+	t.Run("changed at the question", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.caddyfiles = map[string]string{"0.8.0": oldCaddy, "0.9.0": newCaddy}
 		s.edit("Caddyfile", oldCaddy)
-		askWith(t, false, strings.NewReader(""))
+		askWith(t, true, &onRead{Reader: strings.NewReader("yes\n"), then: func() { s.edit("Caddyfile", edited) }})
 		var out bytes.Buffer
-		if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-			t.Fatalf("offer failed: %v\n%s", err, out.String())
+		err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
+		if err == nil || !strings.Contains(err.Error(), "Caddyfile changed after cyfr update showed what it changes") {
+			t.Fatalf("the update answered %v\n%s", err, out.String())
 		}
-		text := strings.TrimSuffix(out.String(), "\n")
-		var shown shownChange
-		if err := json.Unmarshal([]byte(text[strings.LastIndex(text, "\n")+1:]), &shown); err != nil || shown.Confirmation == "" {
-			t.Fatalf("bad offer JSON %q (%v)", out.String(), err)
+		s.nothingStopped()
+		if got := read(t, "Caddyfile"); got != edited {
+			t.Errorf("Caddyfile holds %q", got)
 		}
-		s.edit("Caddyfile", edited)
-		out.Reset()
-		err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: shown.Confirmation})
-		if err == nil || err.Error() != changedSinceOffer {
-			t.Fatalf("confirmed update after Caddyfile edit answered %v, want %q", err, changedSinceOffer)
+	})
+
+	t.Run("a link to where the person keeps it", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("a link needs a privilege on Windows")
+		}
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.caddyfiles = map[string]string{"0.8.0": oldCaddy, "0.9.0": newCaddy}
+		theirs := filepath.Join(t.TempDir(), "Caddyfile")
+		if err := os.WriteFile(theirs, []byte(oldCaddy), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(theirs, "Caddyfile"); err != nil {
+			t.Fatal(err)
+		}
+		askWith(t, false, strings.NewReader(""))
+		if out, err := s.run(context.Background()); err != nil {
+			t.Fatalf("the update answered %v\n%s", err, out)
+		}
+		if to, err := os.Readlink("Caddyfile"); err != nil || to != theirs || read(t, theirs) != newCaddy {
+			t.Errorf("Caddyfile leads to %q (%v), which holds %q", to, err, read(t, theirs))
 		}
 	})
 }

@@ -118,9 +118,7 @@ func TestTheKeptLinesFileFollowsNoLink(t *testing.T) {
 	}
 }
 
-// A snapshot's homes part that does not open is refused before anything stops,
-// and writeHomes itself opens the file before emptying anything if permissions
-// change after preflight.
+// A snapshot's homes part that does not open is refused before anything stops.
 func TestAHomesPartThatDoesNotOpenLeavesTheFoldersAsTheyAre(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root opens any file")
@@ -137,24 +135,12 @@ func TestAHomesPartThatDoesNotOpenLeavesTheFoldersAsTheyAre(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(part, 0o600) })
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "its homes archive does not open") || !strings.Contains(err.Error(), "nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "its homes does not read (") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.nothingStopped()
 	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
 		t.Errorf("the program's sign-in reads %q after the refused restore", got)
-	}
-	// Even if homes becomes unreadable after preflight, writeHomes opens it
-	// before clearing the kept volume.
-	direct := &restorer{
-		updater: updater{ctx: t.Context(), config: &stackConfig{kept: &keptHomes{mount: composeMount{Type: "volume", Source: filepath.Base(volume)}}}},
-		snap:    &snapshotFiles{dir: r.dir},
-	}
-	if err := direct.writeHomes(); err == nil {
-		t.Fatal("writeHomes succeeded on unreadable homes part")
-	}
-	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
-		t.Errorf("writeHomes altered live kept folder to %q", got)
 	}
 }
 
