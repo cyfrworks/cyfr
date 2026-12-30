@@ -1375,6 +1375,14 @@ impl Kernel {
         }
     }
 
+    /// How many bytes there are to its end, which comes within `within`.
+    pub async fn ends_within(&mut self, within: Duration) -> usize {
+        let mut rest = Vec::new();
+        let read = timeout(within, self.stream.read_to_end(&mut rest));
+        read.await.expect("it is over").unwrap();
+        rest.len()
+    }
+
     /// That nothing is said for a little while.
     pub async fn hears_nothing(&mut self) {
         let next = timeout(Duration::from_millis(60), self.stream.read_u8());

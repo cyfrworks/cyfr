@@ -58,6 +58,10 @@ struct State {
     bytes: usize,
     /// Nothing is added once this is set.
     closing: Option<Closing>,
+    /// The stream whose item was taken last to be written, if it is one's.
+    writing: Option<u64>,
+    /// The right by which what was taken last was read has ended.
+    is_revoked: bool,
 }
 
 #[derive(Default)]
@@ -67,6 +71,8 @@ pub(crate) struct Outbox {
     filled: Notify,
     /// Something was written, or never will be.
     written: Notify,
+    /// What is being written is so no longer by any right.
+    revoked: Notify,
 }
 
 const fn index(lane: Lane) -> usize {
@@ -109,6 +115,8 @@ impl State {
     fn next(&mut self) -> Option<Saying> {
         let next = self.lanes.iter_mut().find_map(VecDeque::pop_front);
         self.bytes -= next.as_ref().map_or(0, Queued::bytes);
+        self.writing = next.as_ref().and_then(|queued| queued.of);
+        self.is_revoked = false;
         next.map(|queued| queued.saying)
             .or(self.closing.map(Saying::Close))
     }
@@ -153,6 +161,38 @@ impl Outbox {
     /// Takes back every item of the stream `of` that was not written.
     pub(crate) fn drop_items(&self, of: u64) {
         self.change(|state| state.drop_items(of));
+    }
+
+    /// Takes back every item of the stream `of`, whose right has ended. One
+    /// that is being written may not be read much longer.
+    pub(crate) fn revoke_items(&self, of: u64) {
+        self.change(|state| {
+            state.drop_items(of);
+            state.is_revoked |= state.writing == Some(of);
+        });
+        self.revoked.notify_one();
+    }
+
+    /// The same of all there is: the right its reader has the socket by has
+    /// ended. They are told `last`, and it closes.
+    pub(crate) fn revoke(&self, last: String) {
+        self.change(|state| {
+            state.is_revoked = true;
+            state.close(Some(last), Closing::Done);
+        });
+        self.revoked.notify_one();
+    }
+
+    /// Ready once what was taken last is written by a right that has ended.
+    pub(crate) async fn is_revoked(&self) {
+        loop {
+            // One that is revoked meanwhile is ready at once.
+            let revoked = self.revoked.notified();
+            if self.state().is_revoked {
+                return;
+            }
+            revoked.await;
+        }
     }
 
     /// Says `last` and closes the socket. Nothing that waited is written, and
@@ -311,6 +351,26 @@ mod tests {
         let last = [text("over"), Saying::Close(Closing::Done)];
         assert_eq!(all(&outbox), last);
         assert_eq!(all(&outbox), last[1..]);
+    }
+
+    #[test]
+    fn what_is_being_written_is_revoked_with_its_own_stream_or_with_all() {
+        let outbox = Outbox::default();
+        for of in [1, 2] {
+            outbox.item(Lane::Interactive, of, of.to_string());
+        }
+        assert_eq!(ready(outbox.next()), Some(text("1")));
+        outbox.revoke_items(2);
+        assert_eq!(ready(outbox.is_revoked()), None);
+        outbox.revoke_items(1);
+        assert_eq!(ready(outbox.is_revoked()), Some(()));
+        // What is written after it is another's, and nobody's.
+        outbox.say(Lane::Interactive, "1 is over".to_owned());
+        assert_eq!(ready(outbox.next()), Some(text("1 is over")));
+        assert_eq!(ready(outbox.is_revoked()), None);
+        outbox.revoke("over".to_owned());
+        assert_eq!(ready(outbox.is_revoked()), Some(()));
+        assert_eq!(all(&outbox), [text("over"), Saying::Close(Closing::Done)]);
     }
 
     #[test]

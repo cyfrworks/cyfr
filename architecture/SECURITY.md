@@ -493,7 +493,7 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 
 | Revoked right | New work rejected | Existing work terminated |
 |---|---|---|
-| Session or device | At commit | On cancellation signal and session expiry *(5 s periodic revocation sweep not built yet)* |
+| Session or device | At commit | On cancellation signal and session expiry *(5 s periodic revocation sweep not built yet)*. A frame that is being written then has 1 s more to be taken, and 2 s where the socket ended its own session; past that its connection is cut ([emissary.md](modules/emissary.md) §4.2) |
 | Shared-thread seat | At commit (checked on every access) | Streams as above. A canvas presence screen ends with its stream, and a client's right to hand out that thread's asset bytes ends with the last stream covering it; a connection silent for 10 s is not live |
 | Home member | At commit | Streams as above; runs at next host call; turns at next step |
 | Vault entry, share, or standing approval | At commit | In-flight HTTP request finishes; next request re-prompts |

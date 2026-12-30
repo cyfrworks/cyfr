@@ -42,6 +42,8 @@ pub(crate) const PING_EVERY: Duration = Duration::from_secs(5);
 pub(crate) const MAX_UNANSWERED: u32 = 3;
 /// How long the other side may take to take one thing that is said.
 const WRITE_WITHIN: Duration = Duration::from_secs(20);
+/// How much longer it may, once the right that was read by has ended.
+pub(crate) const REVOKED_WITHIN: Duration = Duration::from_secs(1);
 
 /// The most of each at once (`emissary.md` §4.11): the streams and the calls
 /// of a socket, the sockets of a session, a chat or a device, and the calls
@@ -171,9 +173,7 @@ pub(crate) async fn carry<S>(
             Some(tracked) => tracked.ended().await,
             None => std::future::pending().await,
         }
-        socket
-            .out
-            .close(Some(sync::revoke(sync::SESSION_ENDED)), Closing::Done);
+        socket.out.revoke(sync::revoke(sync::SESSION_ENDED));
     };
     let mut says = pin!(socket.says(&mut write));
     tokio::select! {
@@ -194,7 +194,9 @@ impl Socket {
     }
 
     /// Writes what there is to say until the last of it. It ends at once
-    /// where the other side takes nothing, or says nothing for too long.
+    /// where the other side takes nothing, or says nothing for too long. What
+    /// it was slow to take is not left there for it once it may not have it:
+    /// a frame cannot be broken off, so the socket goes with it.
     async fn says<W: AsyncWrite + Unpin>(&self, to: &mut W) {
         loop {
             let next = timeout(PING_EVERY, self.out.next()).await;
@@ -210,7 +212,15 @@ impl Socket {
                     Err(_) => Err(std::io::ErrorKind::TimedOut.into()),
                 }
             };
-            if !matches!(timeout(WRITE_WITHIN, written).await, Ok(Ok(()))) || last {
+            let let_go = async {
+                self.out.is_revoked().await;
+                sleep(REVOKED_WITHIN).await;
+            };
+            let written = tokio::select! {
+                written = timeout(WRITE_WITHIN, written) => matches!(written, Ok(Ok(()))),
+                () = let_go => false,
+            };
+            if !written || last {
                 return;
             }
         }
@@ -319,9 +329,9 @@ impl Socket {
             () = expires => sync::SESSION_EXPIRED,
         };
         // Whoever ended their session by a call of this socket is answered
-        // first, as they are over HTTP.
-        let answered = self.leaves.acquire().await;
-        self.out.close(Some(sync::revoke(reason)), Closing::Done);
+        // first, as they are over HTTP, if they take it.
+        let answered = timeout(REVOKED_WITHIN, self.leaves.acquire()).await;
+        self.out.revoke(sync::revoke(reason));
         drop(answered);
     }
 
@@ -458,7 +468,7 @@ impl Socket {
         streams.remove(&id);
         if reason == REVOKED {
             // Nothing read by a right goes out once the right has ended.
-            self.out.drop_items(id);
+            self.out.revoke_items(id);
         }
         self.out.say(lane, sync::end(id, reason));
     }

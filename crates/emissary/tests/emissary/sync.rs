@@ -464,6 +464,51 @@ async fn a_session_that_ends_is_said_so_at_once_and_nothing_after() {
     }
 }
 
+/// What a kernel was slow to take is not there for it later: once the seat or
+/// the session it was read by is over, the home lets go of what it is writing,
+/// and with it of the socket. Its connection holds 64 KiB, and no more is
+/// ever there to be read.
+#[tokio::test(start_paused = true)]
+async fn a_right_that_ends_takes_back_what_nobody_has_taken() {
+    type Ends = for<'h> fn(&'h House, &'h str) -> prima::task::BoxFuture<'h, ()>;
+    let seat: Ends = |house, _| Box::pin(async { house.thread.revokes() });
+    let person: Ends = |house, cookie| {
+        Box::pin(async move { deny(&house.sanctum, house.person(cookie).await).await })
+    };
+    for ends in [seat, person] {
+        let house = House::new();
+        let cookie = house.alice().await;
+        let mut kernel = Kernel::ready(&house, &cookie).await;
+        kernel.says(&reads(1, 64)).await;
+        for _ in 0..8 {
+            house.thread.aqua_says(&"x".repeat(60_000));
+        }
+        assert_eq!(kernel.hears().await["seq"], 1);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let open = house.emissary.open_connections();
+        assert_eq!(*open.borrow(), 1);
+        ends(&house, &cookie).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        // Its socket is over before it reads another word.
+        assert_eq!(*open.borrow(), 0);
+        let left = kernel.ends_within(Duration::from_secs(1)).await;
+        assert!(left <= 64 * 1024, "{left}");
+    }
+    // One that reads what it is sent has its socket still.
+    let house = House::new();
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    kernel.says(&reads(1, 64)).await;
+    house.thread.aqua_says("one");
+    assert_eq!(kernel.hears().await["seq"], 1);
+    house.thread.revokes();
+    let end = json!({ "t": "end", "id": 1, "reason": "revoked" });
+    assert_eq!(kernel.hears().await, end);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let gone = kernel.calls(2, "message.gone", json!({})).await;
+    assert_eq!(gone["refusal"]["class"], "not_found");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_quiet_socket_and_its_streams_end_at_the_sessions_own_time() {
     let house = House::new();

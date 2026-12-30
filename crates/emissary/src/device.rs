@@ -37,10 +37,10 @@ use sanctum::{
 use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, mpsc, watch};
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use crate::asking::Holder;
-use crate::kernel::{BUSY, NOT_OFFERED};
+use crate::kernel::{BUSY, NOT_OFFERED, REVOKED_WITHIN};
 use crate::places::Stranger;
 use crate::socket::{self, Broken, Incoming, Reader};
 use crate::{Home, Place};
@@ -243,12 +243,26 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         closes(why)
     }
 
+    /// Says `message`, for which a device that is let in no more has only a
+    /// moment left.
     async fn says(&mut self, message: &FromHome) -> io::Result<()> {
         let text = json::write(&message.to_json());
+        let device = self.within.as_ref().and_then(|it| it.caller.device());
+        let revoked = device.map(|device| device.revoked().clone());
+        let let_go = async {
+            match revoked {
+                Some(revoked) => revoked.cancelled().await,
+                None => std::future::pending().await,
+            }
+            sleep(REVOKED_WITHIN).await;
+        };
         let said = socket::say(&mut self.to, &text);
-        timeout(WRITE_WITHIN, said)
-            .await
-            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+        tokio::select! {
+            said = timeout(WRITE_WITHIN, said) => {
+                said.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+            }
+            () = let_go => Err(io::ErrorKind::TimedOut.into()),
+        }
     }
 
     /// Sends a device's ping back, or says why the channel is gone.
@@ -532,7 +546,10 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                     let devices = self.home.sanctum.devices();
                     let asked = match read(&text) {
                         Some(FromDevice::Intent(intent)) => {
-                            self.calls(&caller, *intent, &calls, &answers).await;
+                            let called = self.calls(&caller, *intent, &calls, &answers);
+                            if called.await.is_err() {
+                                return None;
+                            }
                             continue;
                         }
                         // What it can do is its own to say, and asks nothing.
@@ -608,28 +625,29 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         }
     }
 
-    /// Tells a device that it is let in no more, and closes its channel.
+    /// Tells a device that it is let in no more, and closes its channel. One
+    /// that takes nothing is told nothing more.
     async fn revokes(&mut self) -> Ends {
         if let Some(within) = &self.within {
             let revoked = FromHome::Revoke {
                 client_id: within.standing.client_id.clone(),
                 grant_id: None,
             };
-            let _ = self.says(&revoked).await;
+            self.says(&revoked).await.ok()?;
         }
         Some(Close::StandingEnded)
     }
 
     /// Makes the call a device asks for, as its person, and answers it by
     /// its id once the Gate has. A device that waits for too many is told
-    /// so at once.
+    /// so at once. Fails where the device takes nothing more.
     async fn calls(
         &mut self,
         caller: &PersonCaller,
         intent: Intent,
         calls: &Arc<Semaphore>,
         answers: &mpsc::Sender<FromHome>,
-    ) {
+    ) -> io::Result<()> {
         let Intent {
             id,
             operation,
@@ -642,16 +660,13 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         };
         let confirmation = confirmation.map(|card| CardId::parse(card.as_str()));
         let Ok(confirmation) = confirmation.transpose() else {
-            let _ = self.says(&refused(NO_CARD)).await;
-            return;
+            return self.says(&refused(NO_CARD)).await;
         };
         if !self.home.is_called_by_a_socket(&operation) {
-            let _ = self.says(&refused(NOT_OFFERED)).await;
-            return;
+            return self.says(&refused(NOT_OFFERED)).await;
         }
         let Ok(one) = calls.clone().try_acquire_owned() else {
-            let _ = self.says(&refused(BUSY)).await;
-            return;
+            return self.says(&refused(BUSY)).await;
         };
         let args = RawValue::from_string(json::write(&Value::Object(args)));
         let args = args.unwrap_or_else(|_| RawValue::NULL.to_owned());
@@ -672,6 +687,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             drop(one);
         };
         self.home.tasks.effect("device.intent", Box::pin(work));
+        Ok(())
     }
 }
 
