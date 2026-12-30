@@ -175,10 +175,19 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 pub(crate) struct Links {
     greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
-    /// The last that each was asked what it offers, by its number, and what is
-    /// cancelled as that is over.
-    looks: Mutex<BTreeMap<RunId, (u64, Token)>>,
+    looks: Mutex<BTreeMap<RunId, Looks>>,
     numbers: AtomicU64,
+}
+
+/// The times that a server was asked what it offers, of the one it is at one
+/// revision.
+struct Looks {
+    revision: u64,
+    /// The number of the last, and what is cancelled as that is over.
+    last: u64,
+    over: Token,
+    /// The number of the last that something came of which was kept.
+    kept: u64,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -206,24 +215,44 @@ impl Links {
         lock(&self.looks).remove(&ask);
     }
 
-    /// It is asked what it offers from here on, for as long as this is held.
-    fn looks(self: &Arc<Self>, ask: RunId) -> Look {
+    /// The server that is asked by `ask` is asked what it offers as it is at
+    /// `revision`, from here on and for as long as this is held. None where it
+    /// was asked at a later one: whoever comes for what it was takes the place
+    /// of nobody who asks what it is.
+    fn looks(self: &Arc<Self>, ask: RunId, revision: u64) -> Option<Look> {
         let (ends, over) = Token::new();
         let mut looks = lock(&self.looks);
-        let number = looks.get(&ask).map_or(1, |(last, _)| last + 1);
-        looks.insert(ask, (number, over));
-        Look {
+        let before = looks.get(&ask);
+        if before.is_some_and(|before| before.revision > revision) {
+            return None;
+        }
+        let (last, kept) = before.map_or((0, 0), |before| (before.last, before.kept));
+        let number = last + 1;
+        let now = Looks {
+            revision,
+            last: number,
+            over,
+            kept,
+        };
+        looks.insert(ask, now);
+        Some(Look {
             links: self.clone(),
             ask,
             number,
             ends,
-        }
+        })
+    }
+
+    /// Whether what came of the look `number`, or of a later one, was kept.
+    fn has_kept(&self, ask: RunId, number: u64) -> bool {
+        let looks = lock(&self.looks);
+        looks.get(&ask).is_some_and(|looks| looks.kept >= number)
     }
 
     /// Waits until nobody asks it what it offers.
     async fn is_looked_at(&self, ask: RunId) {
         loop {
-            let last = lock(&self.looks).get(&ask).map(|(_, over)| over.clone());
+            let last = lock(&self.looks).get(&ask).map(|looks| looks.over.clone());
             match last.filter(|over| !over.is_cancelled()) {
                 Some(over) => over.cancelled().await,
                 None => return,
@@ -255,9 +284,15 @@ struct Look {
 impl Look {
     fn is_last(&self) -> bool {
         let looks = lock(&self.links.looks);
-        looks
-            .get(&self.ask)
-            .is_some_and(|(last, _)| *last == self.number)
+        let last = looks.get(&self.ask).map(|looks| looks.last);
+        last == Some(self.number)
+    }
+
+    /// What came of it was kept.
+    fn is_kept(&self) {
+        if let Some(looks) = lock(&self.links.looks).get_mut(&self.ask) {
+            looks.kept = looks.kept.max(self.number);
+        }
     }
 }
 

@@ -21,7 +21,7 @@ use tokio::time::Instant;
 
 use super::reach::Whose;
 use super::rows::{self, Server};
-use super::{NO_SERVER, ToolServers, is_a_program, unanswered};
+use super::{NO_SERVER, NOT_ASKED, ToolServers, is_a_program, unanswered};
 use crate::Opus;
 use crate::core::tools::{self, Declared, Taking};
 use crate::mcp::client::{Client, Greeted, schema_of};
@@ -99,15 +99,16 @@ pub(super) fn entered<'x>(
 impl ToolServers<'_> {
     /// Asks the server of `ask` what it offers, for `person`, and keeps it.
     /// Why it does not answer as it should is kept too, and what it offered
-    /// before stays. Asked again meanwhile, it is that which is kept. It fails
-    /// where nothing was asked, or where nothing of it was kept.
+    /// before stays. Asked again meanwhile, it is that which is kept. It answers
+    /// the number of this look (`Links::has_kept`), and fails where nothing was
+    /// asked, or where nothing of it was kept.
     pub(super) async fn asks(
         &self,
         ask: RunId,
         person: PersonId,
         revision: u64,
-    ) -> Result<(), Refusal> {
-        let look = Arc::new(self.opus.links.looks(ask));
+    ) -> Result<u64, Refusal> {
+        let look = Arc::new(self.opus.links.looks(ask, revision).ok_or(GONE)?);
         let (opus, store) = (self.opus.clone(), self.opus.sanctum.store());
         let begun = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
@@ -155,8 +156,11 @@ impl ToolServers<'_> {
             Ok::<_, Refusal>(())
         });
         let kept = kept.await;
+        if kept.is_ok() {
+            look.is_kept();
+        }
         if !look.is_last() {
-            return Ok(());
+            return Ok(look.number);
         }
         match (&kept, greeted) {
             (Ok(()), Some(greeted)) => self.opus.links.greets(&server, greeted),
@@ -165,7 +169,7 @@ impl ToolServers<'_> {
             // the home let go of whoever it was asked for.
             (Err(_), _) => self.opus.links.forgets(ask),
         }
-        kept
+        kept.map(|()| look.number)
     }
 
     /// Asks a server what it offers, at once and however long nobody used it,
@@ -191,6 +195,9 @@ impl ToolServers<'_> {
         let before = found.await?;
         let asked = self.asks(before.ask, op.person(), before.revision).await;
         self.opus.links.is_looked_at(before.ask).await;
+        // Whoever asked it since may have come to nothing.
+        let has_kept = |look| self.opus.links.has_kept(before.ask, look);
+        let is_known = asked.and_then(|look| has_kept(look).then_some(()).ok_or(NOT_ASKED));
         let stands = store.read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
@@ -198,7 +205,7 @@ impl ToolServers<'_> {
             if as_it_is(&server) != as_it_is(&before) {
                 return Err(GONE);
             }
-            asked?;
+            is_known?;
             Ok::<_, Refusal>(ToolserverCheckAnswer::Checked {
                 server: server.name,
                 state: server.state,

@@ -461,11 +461,16 @@ impl Home {
 
     /// One round of what Opus does by itself, to the end of what it began.
     async fn round(&self) {
+        self.begins_round().await;
+        self.tasks.settle().await;
+    }
+
+    /// The same up to where each server that is due is about to be asked.
+    async fn begins_round(&self) {
         self.opus.start();
         let (cancel, rounds) = self.tasks.take("opus.tool_servers").unwrap();
         cancel.cancel();
         rounds.await;
-        self.tasks.settle().await;
     }
 
     /// A home whose `github` offers `tools`, and has said so.
@@ -1802,6 +1807,36 @@ async fn a_server_that_was_changed_while_it_was_asked_is_not_said_to_be_checked(
     assert_eq!(
         (&stands["revision"], &stands["state"]),
         (&json!(2), &json!("unasked"))
+    );
+}
+
+/// Whoever comes late to ask what a server was takes the place of nobody who
+/// asks what it is: that one's answer is kept, and is what is said.
+#[tokio::test]
+async fn an_asking_from_before_a_change_ends_none_from_after_it() {
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    // It is about to be asked as it was, and is changed first.
+    home.begins_round().await;
+    let change = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": ["get"] });
+    home.changes(change).await.unwrap();
+    home.offers(json!([tool("get")]));
+    let late = async {
+        while home.hosts.looked_up().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        home.tasks.settle().await;
+        (0..2).for_each(|_| home.hosts.release(HOST));
+    };
+    let (checked, ()) = tokio::join!(home.checking("github"), late);
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(checked.unwrap(), connected);
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["revision"], &stands["tools"]),
+        (&json!(2), &json!(1))
     );
 }
 

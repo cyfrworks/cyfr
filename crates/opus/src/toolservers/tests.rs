@@ -91,3 +91,23 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
     assert_eq!(left, [Ok((false, 0)), Ok((true, 7))]);
     assert_eq!(due, [owners[1]]);
 }
+
+/// Of the times a server is asked at once the last is heard, of the one it is
+/// now, and what is said to have been kept is what was.
+#[test]
+fn an_asking_is_of_a_server_as_it_is_and_known_once_something_of_it_is_kept() {
+    let (links, ask) = (Arc::new(Links::default()), RunId::mint(1, [1; 10]));
+    let first = links.looks(ask, 2).unwrap();
+    assert!(links.looks(ask, 1).is_none() && first.is_last());
+    let second = links.looks(ask, 2).unwrap();
+    assert!(second.is_last() && !first.is_last());
+    drop(second);
+    // The one that took its place came to nothing.
+    assert!(!links.has_kept(ask, first.number));
+    let changed = links.looks(ask, 3).unwrap();
+    assert!(links.looks(ask, 2).is_none() && changed.is_last());
+    changed.is_kept();
+    assert!(links.has_kept(ask, first.number) && links.has_kept(ask, changed.number));
+    let next = links.looks(ask, 3).unwrap();
+    assert!(!links.has_kept(ask, next.number));
+}
