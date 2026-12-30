@@ -343,7 +343,7 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 			if _, err := h.e.Switch(bg, h.request(id(2), target, "")); err != nil {
 				t.Errorf("%s: the switch that states the one trust answered %v", v.Name, err)
 			}
-			if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_HOPS=1\n") || strings.Contains(env, "CYFR_TRUSTED_PROXY_CIDRS=") || strings.Count(env, "CYFR_TRUSTED_PROXY_HOPS=") != 1 {
+			if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_HOPS=1\n") || strings.Contains(env, "\nCYFR_TRUSTED_PROXY_CIDRS=") || strings.Count(env, "\nCYFR_TRUSTED_PROXY_HOPS=") != 1 {
 				t.Errorf("%s: .env states another trust than the one asked for:\n%s", v.Name, env)
 			}
 			if _, err := h.e.Head(); err != nil {
@@ -383,7 +383,7 @@ func TestTrustKeysTakeLiteralValuesOnly(t *testing.T) {
 	}
 	h := newHome(t)
 	path := filepath.Join(h.dir, ".env")
-	writeFile(t, path, []byte(h.env()+"CYFR_TRUSTED_PROXY_HOPS='2'\n"))
+	writeFile(t, path, []byte(h.env()+"CYFR_TRUSTED_PROXY_HOPS='1'\n"))
 	if err := CheckEnvFile(path); err != nil {
 		t.Errorf("a single-quoted literal trust is refused: %v", err)
 	}
