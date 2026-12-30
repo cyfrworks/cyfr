@@ -6,8 +6,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use arca::AthanorRead;
 use arca::testkit::Clock;
+use arca::{AthanorRead, Quota};
 use compendium::ops::build::{Build, BuildState};
 use compendium::ops::source::Content;
 use compendium::ops::{
@@ -21,9 +21,10 @@ use compendium::testkit::FakeBuilds;
 use compendium::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Provenance, Shipped, Toolchain,
 };
+use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit};
-use prima::{Class, Refusal, RunId};
-use sanctum::testing::{FakeCustody, NoQuota, Parts, athanor_of, people, person};
+use prima::{AthanorId, Class, Refusal, RunId};
+use sanctum::testing::{self, FakeCustody, NoQuota, Parts, athanor_of, people, person};
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
 use tokio::sync::Notify;
 
@@ -585,8 +586,83 @@ async fn a_build_ends_on_a_disk_that_filled_up_meanwhile() {
     }
 }
 
+/// Has the disk fill up as so many charges were made: with the last of them
+/// there is room for what came before it, and no more for anything.
+struct FillsAt(AtomicUsize, Clock, Arc<Sanctum>);
+
+impl Quota for FillsAt {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        if self.0.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.1.leave_free(0);
+            arca::testkit::look_at_disk(self.2.store());
+        }
+        Box::pin(async { Ok(CapacityCeiling::Unlimited) })
+    }
+}
+
+/// The disk fills up once there was room for what a build made, as its log is
+/// kept. The build ends all the same, and is run once.
+#[tokio::test(start_paused = true)]
+async fn a_build_whose_disk_filled_up_as_it_ended_is_not_run_again() {
+    let of = FakeBuilds::sources(&sources(MANIFEST));
+    let made = FakeBuilds::default().builds(of, Ok(output("built")));
+    let builds = Arc::new(Counts(Arc::new(made), AtomicUsize::new(0)));
+    let parts = Home::parts();
+    let clock = parts.clock.clone();
+    let home = Home::of(builds.clone(), parts);
+    let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+    home.write("r:local.made", 0, &files).await.unwrap();
+    // The copy of its sources, what it made, and its log.
+    let quota = FillsAt(AtomicUsize::new(3), clock.clone(), home.sanctum.clone());
+    let fills = Compendium::new(
+        home.sanctum.clone(),
+        builds.clone(),
+        Arc::new(quota),
+        Vec::new(),
+    );
+    fills.start();
+    let (_stops, mut work) = goes_on(&home);
+    looked(&mut work).await;
+    let args = BuildCompileArgs {
+        entry: entry("r:local.made"),
+        libraries: None,
+    };
+    let call = home.admit::<BuildCompile>(args).await;
+    BuildHandlers::compile(&fills, call).await.unwrap();
+    home.tasks.settle().await;
+    assert_eq!(home.sanctum.store().reserve(), arca::ReserveState::Depleted);
+    let depleted = Some("storage_depleted".to_owned());
+    let (state, versions) = stands(&home, "r:local.made").await;
+    assert!(state.unwrap() == (BuildState::Refused, depleted));
+
+    clock.leave_free(1 << 40);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    for _ in 0..3 {
+        waits(&mut work).await;
+        assert!(home.tasks.settle().await.is_empty());
+    }
+    let heard = home.heard().await;
+    assert_eq!((versions, heard.len()), (0, 1));
+    assert_eq!(heard[0].1["built"], false);
+    assert_eq!(builds.1.load(Ordering::SeqCst), 1);
+}
+
+type Work = BoxFuture<'static, Exit>;
+
+/// Has the work look at what is open, which it does as it is first polled.
+async fn looked(work: &mut Work) {
+    let moment = std::time::Duration::from_millis(1);
+    assert!(tokio::time::timeout(moment, work).await.is_err());
+}
+
+/// Lets as much time pass as it waits before it looks again.
+async fn waits(work: &mut Work) {
+    let within = std::time::Duration::from_secs(31);
+    assert!(tokio::time::timeout(within, work).await.is_err());
+}
+
 /// An order the home had no room to take up is taken up once it has, in the
-/// same opening.
+/// same opening and with nothing else to have it look.
 #[tokio::test(start_paused = true)]
 async fn a_build_that_could_not_begin_is_gone_on_with_in_the_same_opening() {
     let of = FakeBuilds::sources(&sources(MANIFEST));
@@ -598,6 +674,10 @@ async fn a_build_that_could_not_begin_is_gone_on_with_in_the_same_opening() {
     home.write("r:local.made", 0, &files).await.unwrap();
     home.compendium.start();
     let (_stops, mut work) = goes_on(&home);
+    // What it looks for as the home starts is over before there is an order.
+    looked(&mut work).await;
+    assert!(home.tasks.settle().await.is_empty());
+
     compile(&home, "r:local.made", &[]).await.unwrap();
     let leaves = |free| {
         clock.leave_free(free);
@@ -607,15 +687,101 @@ async fn a_build_that_could_not_begin_is_gone_on_with_in_the_same_opening() {
     home.tasks.settle().await;
     assert!(stands(&home, "r:local.made").await.0.unwrap().0 == BuildState::Queued);
     leaves(1 << 40);
-    let mut waited = 0;
-    while stands(&home, "r:local.made").await.0.unwrap().0 != BuildState::Built {
-        assert!(waited < 10, "nobody goes on with it");
-        waited += 1;
-        let within = std::time::Duration::from_secs(31);
-        assert!(tokio::time::timeout(within, &mut work).await.is_err());
-        home.tasks.settle().await;
-    }
+    looked(&mut work).await;
+    assert!(home.tasks.settle().await.is_empty(), "it waits a while");
+    waits(&mut work).await;
+    assert_eq!(home.tasks.settle().await, ["compendium.build"]);
+    assert!(stands(&home, "r:local.made").await.0.unwrap().0 == BuildState::Built);
     assert_eq!(home.heard().await.len(), 1);
+}
+
+/// The home runs out of time at the one that is asked for whether a build may
+/// go on, once.
+struct Late(AtomicUsize);
+
+impl ExecutionFences for Late {
+    fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
+        if self.0.fetch_sub(1, Ordering::SeqCst) == 1 {
+            return Err(arca::StoreError::Timeout.into());
+        }
+        Fences.holds(rows, execution)
+    }
+}
+
+/// A write that ran out of time wrote nothing and says nothing of the build,
+/// whether it was to begin it or to end it: it is gone on with by itself, and
+/// comes to one version and one word of it.
+#[tokio::test(start_paused = true)]
+async fn a_build_the_home_had_no_time_for_is_gone_on_with_by_itself() {
+    for at in [1, 2] {
+        let of = FakeBuilds::sources(&sources(MANIFEST));
+        let builds = FakeBuilds::default().builds(of, Ok(output("built")));
+        let parts = Parts {
+            fences: Arc::new(Late(AtomicUsize::new(at))),
+            ..Home::parts()
+        };
+        let home = Home::of(Arc::new(builds), parts);
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        home.write("r:local.made", 0, &files).await.unwrap();
+        home.compendium.start();
+        let (_stops, mut work) = goes_on(&home);
+        looked(&mut work).await;
+        compile(&home, "r:local.made", &[]).await.unwrap();
+        home.tasks.settle().await;
+        assert!(home.heard().await.is_empty(), "{at}");
+        let stood = stands(&home, "r:local.made").await.0.unwrap().0;
+        let open = [BuildState::Queued, BuildState::Running][at - 1].clone();
+        assert!(stood == open, "{at}");
+
+        looked(&mut work).await;
+        waits(&mut work).await;
+        assert_eq!(home.tasks.settle().await, ["compendium.build"]);
+        let (state, versions) = stands(&home, "r:local.made").await;
+        assert!(state.unwrap() == (BuildState::Built, None), "{at}");
+        assert_eq!((versions, home.heard().await.len()), (1, 1), "{at}");
+    }
+}
+
+/// Whoever is let in again hears what became of the build they ordered before
+/// they were shut out, in the same opening, once. It is not run for that.
+#[tokio::test]
+async fn a_build_that_lapsed_ends_as_its_person_is_let_in_again() {
+    let of = FakeBuilds::sources(&sources(MANIFEST));
+    let made = FakeBuilds::default().builds(of, Ok(output("built")));
+    let builds = Arc::new(Counts(Arc::new(made), AtomicUsize::new(0)));
+    let home = Home::live(builds.clone(), Home::parts());
+    testing::known(&home.sanctum, &[&person(me())]).await;
+    let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+    home.write("r:local.made", 0, &files).await.unwrap();
+    compile(&home, "r:local.made", &[]).await.unwrap();
+    testing::deny(&home.sanctum, me()).await;
+    home.tasks.settle().await;
+    home.compendium.start();
+    let (_stops, mut work) = goes_on(&home);
+    looked(&mut work).await;
+    home.tasks.settle().await;
+    let ended = |heard: Vec<(String, serde_json::Value)>| {
+        let ends = heard
+            .into_iter()
+            .filter(|(kind, _)| kind == "compendium.build.ended");
+        ends.map(|(_, said)| said["built"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(ended(home.heard().await).is_empty());
+
+    testing::readmit(&home.sanctum, me()).await;
+    looked(&mut work).await;
+    home.tasks.settle().await;
+    let (state, versions) = stands(&home, "r:local.made").await;
+    assert!(state.unwrap() == (BuildState::Refused, Some("abandoned".to_owned())));
+    assert_eq!(ended(home.heard().await), [false]);
+    // It is over, whoever's place in the home changes after.
+    testing::deny(&home.sanctum, me()).await;
+    testing::readmit(&home.sanctum, me()).await;
+    looked(&mut work).await;
+    assert!(home.tasks.settle().await.is_empty());
+    assert!(ended(home.heard().await).is_empty());
+    assert_eq!((versions, builds.1.load(Ordering::SeqCst)), (0, 0));
 }
 
 #[tokio::test]

@@ -222,7 +222,7 @@ A build order is `(source revision, toolchain)` within one athanor. Compendium v
 
 A scroll, and a tincture that names no build tool, have the toolchain `static`: the source is the artifact, checked and stored in-process, and no order reaches Locus. A source holds at most 512 files and 1 MiB. A larger scroll can be pulled and activated, and cannot be forked or edited here (`scroll_too_large_to_change`).
 
-An order that the home's own trouble left open—a crash, a database that could not be read or written—is run again: by one supervised task, as the home starts and half a minute after a build was left. Build execution is replay-safe. An order that ends with no version needs no room, so a full disk does not hold it open; one whose version the disk has no room for ends as `storage_depleted`.
+An order that the home's own trouble left open—a crash, a database that could not be read or written—is run again: by one supervised task, as the home starts and half a minute after a build was left. An order whose person was let in no more ends as `abandoned` as soon as they are let in again. Build execution is replay-safe. An order that ends with no version needs no room, so a full disk does not hold it open; one whose version the disk has no room for ends as `storage_depleted`, also where the disk fills up as it is stored, and is not built again for that.
 
 ### 4.9 Seed loading
 
