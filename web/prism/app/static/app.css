@@ -859,7 +859,10 @@ summary::-webkit-details-marker { display: none; }
 select + .filled { margin-block-start: var(--space-2); }
 .filled-rows { width: 100%; }
 .filled-row { display: flex; flex-wrap: wrap; gap: var(--space-2); width: 100%; }
-.filled-row :is(input, textarea) { flex: 1 1 8rem; min-width: 0; }
+.filled-row :is(input, textarea), .filled-row > .picker { flex: 1 1 8rem; min-width: 0; }
+.filled-row > p { flex-basis: 100%; margin: 0; }
+.row-trouble { margin: 0; color: var(--status-bad); }
+.row-trouble:empty { display: none; }
 .filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
