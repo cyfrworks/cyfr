@@ -37,6 +37,12 @@ trait Surface {
         is_on(&op.planes, "external")
     }
 
+    /// Whether whoever calls through it is asked to sign for what is signed
+    /// for: everybody but a turn, whose person is asked on a card of its own.
+    fn signs(&self) -> bool {
+        true
+    }
+
     fn call(&mut self, made: &Made<'_>) -> Came;
 }
 
@@ -49,6 +55,10 @@ impl Surface for InProcess<'_> {
 
     fn offers(&self, op: &Operation) -> bool {
         is_on(&op.planes, self.1.plane())
+    }
+
+    fn signs(&self) -> bool {
+        self.1 != Caller::Turn
     }
 
     fn call(&mut self, made: &Made<'_>) -> Came {
@@ -247,7 +257,8 @@ fn every_example_is_the_same_call_on_every_surface() {
                                 assert_eq!(heard, [given], "{why}, {on}");
                                 // It waited for a signature exactly when it is
                                 // to be signed for.
-                                assert_eq!(waited, op.fresh.is_some(), "{why}, {on}");
+                                let signed = op.fresh.is_some() && surface.signs();
+                                assert_eq!(waited, signed, "{why}, {on}");
                             }
                             ("refused", Err(refused)) => {
                                 let met = (&*refused.class, &*refused.stage);
@@ -516,9 +527,9 @@ fn who_may_not_is_told_so_by_the_same_step() {
                 if !own.offers(op) {
                     let not_offered = ["not_found", "known", "not_offered_here"];
                     assert!(is_refused_with(&came, not_offered), "{on}: {came:?}");
-                } else if op.fresh.is_some() {
-                    // What is signed for waits for its person, whoever
-                    // called: a run and a turn are told of the card too.
+                } else if op.fresh.is_some() && caller != Caller::Turn {
+                    // What is signed for waits for its person, and a run would
+                    // be told of the card too. A turn is not asked to sign.
                     assert!(is_refused_with(&came, WAITS), "{on}: {came:?}");
                 } else {
                     assert!(came.is_ok(), "{on}: {came:?}");
@@ -584,6 +595,11 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
             };
             let (own, others) = (card(&args), card(&other));
             for caller in [Caller::Channel, Caller::Turn] {
+                // A turn is not asked to sign: where it may make the call at
+                // all, its person is asked about it on a card of its own.
+                if caller == Caller::Turn && is_on(&op.planes, caller.plane()) {
+                    continue;
+                }
                 let named = Made {
                     confirmation: Some(&others),
                     ..made(&op.name, &args)
@@ -613,7 +629,7 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
         assert_eq!(signed_for, 3 * signable, "{}", suite.name);
         assert!(signable > 0 || suite.name != "the catalog");
         // The catalog signs for nothing but a person's own calls: the
-        // generator's own family has one a chat and a turn make too.
+        // generator's own family has one a chat makes too.
         assert_eq!(
             told_of_it > 0,
             suite.name != "the catalog",

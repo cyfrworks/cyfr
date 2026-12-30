@@ -242,8 +242,8 @@ pub mod note {
             name: Self::NAME,
             owner: "aqua",
             effect: ::prima::op::Effect::External,
-            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            turn_approval: Some(::prima::op::TurnApproval::None),
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Home,
             kernel_only: true,
@@ -259,9 +259,7 @@ pub mod note {
             labels: &[("note", "Note")],
             as_written: &[],
             summary: "Show a note to everyone here.",
-            args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"Note\",\"maxLength\":40,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"}",
-            ),
+            args_schema: None,
             title: "Publish",
             sentence: None,
         };

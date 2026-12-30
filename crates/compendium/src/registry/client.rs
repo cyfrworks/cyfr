@@ -108,11 +108,6 @@ const TAKEN: Refusal = Refusal::new(
     "The registry has this version already, and it is not this one.",
 );
 
-const NOT_SHOWN: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("digest_missing"),
-    "Name the digest of what is to be public, as the first asking answered it.",
-);
 const NOT_AS_SHOWN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("release_changed"),
@@ -526,6 +521,7 @@ impl<O: Operation<Args: Sync>> Repository<O> {
         // no answer is not taken for one that has no signature.
         let unread = |why: &Refusal| {
             [
+                TAKEN_DOWN,
                 NOT_THERE,
                 NOT_WHAT_IT_SAYS,
                 ANSWER_UNKNOWN,
@@ -620,7 +616,7 @@ impl<O: Operation<Args: Sync>> Repository<O> {
         let there = Request::head(self.at(&format!("blobs/{digest}")), KIND);
         match self.client.send(there).await? {
             answer if answer.status == 404 => {}
-            answer => return answer.expect(&[200]).map(drop),
+            answer => return taken(answer, 200).map(drop),
         }
         let begins = Request {
             method: Method::Post,
@@ -630,7 +626,7 @@ impl<O: Operation<Args: Sync>> Repository<O> {
             most: 0,
             within_ms: SOON_MS,
         };
-        let begun = self.client.send(begins).await?.expect(&[202])?;
+        let begun = taken(self.client.send(begins).await?, 202)?;
         let place = begun.header("location").ok_or(ANSWER_UNKNOWN)?;
         let here = self.client.address.to_string();
         // The credential goes nowhere but to this registry.
@@ -648,12 +644,12 @@ impl<O: Operation<Args: Sync>> Repository<O> {
             most: 0,
             within_ms: LONG_MS,
         };
-        taken(self.client.send(ends).await?, 201)
+        taken(self.client.send(ends).await?, 201).map(drop)
     }
 
     /// Puts a manifest under `named`: a tag, or what it hashes to.
     async fn put(&self, named: &str, manifest: Vec<u8>) -> Result<(), Refusal> {
-        taken(self.puts(named, manifest).await?, 201)
+        taken(self.puts(named, manifest).await?, 201).map(drop)
     }
 
     /// The same, and what the registry answered.
@@ -673,11 +669,21 @@ impl<O: Operation<Args: Sync>> Repository<O> {
 /// Fails unless the registry took what was sent to be published, with `good`.
 /// A no to that is not a no to the credential alone: a key publishes under one
 /// namespace, and a registry refuses what it blocked or took down.
-fn taken(answer: Answer, good: u16) -> Result<(), Refusal> {
+fn taken(answer: Answer, good: u16) -> Result<Answer, Refusal> {
     match answer.status {
         401 | 403 => Err(NOT_LET),
         410 => Err(NOT_TAKEN),
-        _ => answer.expect(&[good]).map(drop),
+        _ => answer.expect(&[good]),
+    }
+}
+
+/// What a registry's no to something that is only read comes to for whoever
+/// publishes: the same no, in a publisher's words.
+fn of_publishing(why: Refusal) -> Refusal {
+    match why {
+        why if why == REFUSED => NOT_LET,
+        why if why == TAKEN_DOWN => NOT_TAKEN,
+        why => why,
     }
 }
 
@@ -888,9 +894,9 @@ pub(crate) async fn pull(
     Ok(Acted::Done(pulled))
 }
 
-/// What would be public, which nothing was yet.
+/// What publishing a version would make public, and where: nothing was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unpublished {
+pub struct Released {
     pub entry: EntryRef,
     pub registry: String,
     /// Of the image manifest it would have: what its namespace signs.
@@ -899,16 +905,12 @@ pub struct Unpublished {
     pub to_sign: bool,
 }
 
-/// What became of a call to publish.
+/// What was published, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Published {
-    /// It was not said to be public, and is not.
-    Not(Unpublished),
-    Done {
-        entry: EntryRef,
-        registry: String,
-        digest: Digest,
-    },
+pub struct Published {
+    pub entry: EntryRef,
+    pub registry: String,
+    pub digest: Digest,
 }
 
 /// The parts of a version's image, each beside what it hashes to, and the image
@@ -958,17 +960,15 @@ fn release(held: &rows::Held, artifact: Vec<u8>) -> Result<Release, Refusal> {
     Ok(Release { parts, image })
 }
 
-/// Publishes a version its person built or forked, once they said that it is
-/// to be public and its namespace signed it, where it has a signer. Of a
-/// turn's they are asked once everything about it is so.
-pub(crate) async fn publish(
+/// The release of `entry`, a version its person built or forked, and where it
+/// would go: `asked` for, or where its namespace does. Nothing is sent.
+async fn released<O: Operation<Args: Sync>>(
     core: &Arc<Core>,
-    op: Admitted<EntryPublish>,
-) -> Result<Acted<Published>, Refusal> {
-    let _open = core.pulls.open(op.person())?;
-    let op = Arc::new(op);
-    let entry = op.args().entry.clone();
-    let version = entry.version().ok_or(NO_VERSION)?.to_owned();
+    op: &Arc<Admitted<O>>,
+    entry: &EntryRef,
+    asked: Option<String>,
+) -> Result<(Place, Release), Refusal> {
+    let version = entry.version().ok_or(NO_VERSION)?;
     if entry.namespace() == LOCAL {
         return Err(NEVER_LOCAL);
     }
@@ -989,29 +989,58 @@ pub(crate) async fn publish(
     if !publishable(&held) {
         return Err(NOT_YOURS);
     }
-    let place = place(core, &op, &entry, op.args().registry.clone()).await?;
+    let place = place(core, op, entry, asked).await?;
     // Nobody publishes without saying who they are.
     if place.credential.is_none() {
         return Err(NO_CREDENTIAL);
     }
     let released = core.opens(&blob, move |artifact| release(&held, artifact));
-    let Release { parts, image } = released.await?;
+    Ok((place, released.await?))
+}
+
+/// What `entry.publish` would make public of a version, and where, for whoever
+/// is about to agree to it.
+pub(crate) async fn would_release<O: Operation<Args: Sync>>(
+    core: &Arc<Core>,
+    op: &Arc<Admitted<O>>,
+    entry: &EntryRef,
+    asked: Option<String>,
+) -> Result<Released, Refusal> {
+    let (place, release) = released(core, op, entry, asked).await?;
+    Ok(Released {
+        entry: entry.clone(),
+        registry: place.address.to_string(),
+        digest: Digest::of(&release.image),
+        to_sign: place.signer.is_some(),
+    })
+}
+
+/// Publishes a version its person built or forked, the release of the digest
+/// they agreed to and no other, signed where its namespace is held to a key.
+/// Its person signed for it; of a turn's they are asked once everything about
+/// it is so.
+pub(crate) async fn publish(
+    core: &Arc<Core>,
+    op: Admitted<EntryPublish>,
+) -> Result<Acted<Published>, Refusal> {
+    let _open = core.pulls.open(op.person())?;
+    let op = Arc::new(op);
+    let entry = op.args().entry.clone();
+    let asked = Address::parse(&op.args().registry)?.to_string();
+    let (place, Release { parts, image }) = released(core, &op, &entry, Some(asked)).await?;
+    let version = entry.version().ok_or(NO_VERSION)?.to_owned();
     let digest = Digest::of(&image);
     let registry = place.address.to_string();
-    if op.args().public != Some(true) {
-        return Ok(Acted::Done(Published::Not(Unpublished {
-            entry,
-            registry,
-            digest,
-            to_sign: place.signer.is_some(),
-        })));
-    }
     // Their yes is to the very release they were shown.
-    let shown = op.args().digest.as_deref().ok_or(NOT_SHOWN)?;
-    if shown != digest.to_string() {
+    if op.args().digest != digest.to_string() {
         return Err(NOT_AS_SHOWN);
     }
-    let signature = op.args().signature.clone().map(String::into_bytes);
+    // And to whether it goes signed, which is as its namespace is held.
+    let signature = op.args().signature.clone().filter(|_| op.args().signed);
+    if !op.args().signed && op.args().signature.is_some() {
+        return Err(UNASKED);
+    }
+    let signature = signature.map(String::into_bytes);
     match &place.signer {
         Some(signer) => signer.verify(signature.as_deref().ok_or(UNSIGNED)?, digest)?,
         // What is put beside a release is its signature, and one that nobody
@@ -1038,17 +1067,32 @@ pub(crate) async fn publish(
     if let Some(card) = goes_out(core, &op, asks).await? {
         return Ok(Acted::Asked(card));
     }
+    // A person signed for this very call. Everything here that could refuse it
+    // has: the signature is used up before anything is sent, and what is sent
+    // is not sent twice for one.
+    if op.execution().is_none() {
+        let signed = op.clone();
+        let used = core.store().write(Lane::Normal, move |tx| {
+            signed.consume_confirmation(tx).map(drop)
+        });
+        used.await?;
+    }
     let there = Repository::new(core, &op, &place, &entry).await?;
     // Where a signature would be found by nobody, the release it signs is not
     // made public either: the registry keeps a list of what refers to it, and
     // what it answers is such a list.
     if signature.is_some() {
-        let listed = there.referrers(digest).await?;
+        // A registry knows no repository that nothing was put in, and has no
+        // list for one. So the empty part of a signature, which says nothing
+        // of the release, goes there first.
+        let empty = EMPTY_BYTES.to_vec();
+        there.push(Digest::of(&empty), empty).await?;
+        let listed = there.referrers(digest).await.map_err(of_publishing)?;
         if listed.is_none_or(|it| oci::signatures(&it, MAX_SIGNATURES).is_none()) {
             return Err(KEEPS_NO_SIGNATURES);
         }
     }
-    match there.resolve(&version).await? {
+    match there.resolve(&version).await.map_err(of_publishing)? {
         Some(there) if there != digest => return Err(TAKEN),
         Some(_) => {}
         None => {
@@ -1061,7 +1105,7 @@ pub(crate) async fn publish(
     if let Some(bundle) = signature {
         there.signs(&version, &image, bundle).await?;
     }
-    Ok(Acted::Done(Published::Done {
+    Ok(Acted::Done(Published {
         entry,
         registry,
         digest,

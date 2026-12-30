@@ -40,7 +40,7 @@ const UNPUBLISHED: Record<string, string> = {
 const unpublished = (error: unknown): string => (error instanceof Refused ? (UNPUBLISHED[error.refusal.reason] ?? why(error, "")) : "That could not be published.");
 /** The two lines that sign the release of `digest` with a key of its person's own, outside CYFR: an in-toto statement of the digest, and `cosign` over it. */
 const signs = (digest: string): string =>
-  `printf '%s' '{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"${digest.replace(/^sha256:/, "")}"}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}' > release.json\ncosign attest-blob --key cosign.key --statement release.json --bundle release.sigstore.json --new-bundle-format --tlog-upload=false --yes`;
+  `printf '%s' '{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"${digest.replace(/^sha256:/, "")}"}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}' > release.json\ncosign attest-blob --key cosign.key --statement release.json --bundle release.sigstore.json --new-bundle-format --use-signing-config=false --tlog-upload=false --yes`;
 
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly, and what starts it by itself is paused. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
@@ -208,8 +208,9 @@ export function entry(ground: Ground, named: string): View {
   const signing = el("div", {});
   /**
    * A button that publishes a version of its person's own. Its first press sends nothing: the home says where the
-   * release would go and what it hashes to, and the second press is to that digest. A namespace that is held to a key
-   * here is signed first, outside CYFR: the first press then shows how, and takes the signature for the next.
+   * release would go and what it hashes to. The second asks for that digest to be published, which its person signs
+   * for on the kernel's card. A namespace that is held to a key here is signed first, outside CYFR: the first press
+   * then shows how, and takes the signature for the next.
    */
   function publishes(named: string, version: string): HTMLElement {
     type Shown = { registry: string; digest: string; signature?: string };
@@ -230,10 +231,10 @@ export function entry(ground: Ground, named: string): View {
       field.focus();
     };
     const look = async (): Promise<Found<Shown>> => {
-      const asked = await kernel.call("entry.publish", { entry: named }).catch((error: unknown) => ({ trouble: unpublished(error) }));
+      const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => ({ trouble: unpublished(error) }));
       if ("trouble" in asked) return asked;
-      if (!("unpublished" in asked)) return { trouble: "That could not be read. Nothing was published." };
-      const { registry, digest, to_sign } = asked.unpublished;
+      if (!("release" in asked)) return { trouble: "That could not be read. Nothing was published." };
+      const { registry, digest, to_sign } = asked.release;
       const signed = waits?.field.isConnected ? waits : undefined;
       const pasted = signed?.field.value.trim() ?? "";
       // What was being signed is no longer what would be public, or is signed no more: the step begins anew, and says what became of what was pasted.
@@ -247,19 +248,20 @@ export function entry(ground: Ground, named: string): View {
       }
       if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is another release by now${pasted === "" ? "" : ", so what you pasted signs the one before and was taken out"}. Sign this one with the key the namespace is held to, on your own machine:`) };
       if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} is signed before it is published: this namespace is held to a key here. Sign it with that key, on your own machine:`) };
-      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with your signature beside it" : ", unsigned"}. ${words("entry.publish").sentence}`;
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with your signature beside it" : ", unsigned"}. ${words("entry.publish").sentence} Your CYFR asks you to sign for it, on a card that says the same.`;
       return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
     };
     const run = async ({ registry, digest, signature: signed }: Shown) => {
       page.feedback("");
       try {
-        const done = await kernel.call("entry.publish", { entry: named, registry, public: true, digest, ...(signed === undefined ? {} : { signature: signed }) });
+        const done = await kernel.call("entry.publish", { entry: named, registry, digest, signed: signed !== undefined, ...(signed === undefined ? {} : { signature: signed }) });
         if (!("published" in done)) return page.say("That could not be read. Look whether the registry has it before you publish it again.");
         waits = undefined;
         signing.replaceChildren();
         page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${signed === undefined ? "" : ", signed"}.`);
       } catch (error) {
-        page.say(unpublished(error));
+        // It is signed for on the kernel's card, which says what comes of it once that is done.
+        page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "Your CYFR asks you to sign for this. It is published once you do." : unpublished(error));
       }
     };
     return sure("Publish this", run, { look, reads: "Reading what would be public…" });

@@ -643,7 +643,7 @@ fn reads_alone(name: &str) -> bool {
 /// whether the kernel alone sends it.
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
-    let table: [(Fresh, &[(&str, bool)]); 12] = [
+    let table: [(Fresh, &[(&str, bool)]); 13] = [
         (
             Fresh::ChannelPairing,
             &[("channel.create", true), ("channel.pair", true)],
@@ -670,6 +670,7 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
                 ("toolserver.update", false),
             ],
         ),
+        (Fresh::Publication, &[("entry.publish", false)]),
         (Fresh::QuestionAlwaysAny, &[("system.broaden", true)]),
         (
             Fresh::RegistryChoice,

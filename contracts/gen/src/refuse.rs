@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 38] = [
+const OF_OPERATIONS: [Rule<Operation>; 39] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -225,6 +225,14 @@ const OF_OPERATIONS: [Rule<Operation>; 38] = [
     (
         "fresh needs the external plane: nobody else can sign",
         |_, op| op.fresh.is_some() && !is_external(&op.planes),
+    ),
+    // A turn cannot sign, so the Gate does not ask it to. Its call of what is
+    // signed for passes that stage only because its person is asked instead,
+    // on a card of its own, each time.
+    (
+        "what is signed for and open to a turn has its person asked each time: it needs \
+         turn_approval: once_only",
+        |_, op| op.fresh.is_some() && is_on_turns(op) && !is_once_only(op),
     ),
     // A key is its caller's own, and what it stands for is a row of theirs
     // (`Keyed`): the owner answers a repeat from it. A read leaves no such

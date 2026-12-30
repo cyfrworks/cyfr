@@ -23,7 +23,7 @@ use prima::dest::Method;
 use prima::digest::Digest;
 use prima::placement::Placement;
 use prima::teller::{Answer, CredentialKind, Job};
-use prima::{Class, EntryId, Refusal, RunId};
+use prima::{Class, EntryId, EntryRef, Refusal, RunId};
 use sanctum::testing::{Asked, FakeCustody, Outside, athanor_of};
 
 use crate::entries::At;
@@ -246,33 +246,94 @@ async fn author(custody: &FakeCustody) -> Home {
     home
 }
 
+/// What came of publishing, or of looking at what would be published.
+#[derive(Debug, PartialEq)]
+pub enum Publication {
+    /// Looked at: nothing was sent.
+    Unpublished {
+        digest: String,
+        registry: String,
+        to_sign: bool,
+    },
+    Published {
+        digest: String,
+        entry: EntryRef,
+        registry: String,
+    },
+}
+
+/// What publishing `named` would make public, and where, as its person looks
+/// at it first.
+async fn releases(home: &Home, named: &str) -> Result<Publication, Refusal> {
+    let args = compendium::ops::EntryInspectArgs {
+        entry: entry(named),
+        after: None,
+        digest: None,
+        file: None,
+        from: None,
+        functions: None,
+        log: None,
+        release: Some(compendium::ops::entry::EntryInspectArgsRelease { registry: None }),
+        webhook: None,
+    };
+    let call = home.admit::<compendium::ops::EntryInspect>(args).await;
+    match EntryHandlers::inspect(&*home.compendium, call).await? {
+        compendium::ops::EntryInspectAnswer::Release {
+            digest,
+            registry,
+            to_sign,
+            ..
+        } => Ok(Publication::Unpublished {
+            digest,
+            registry,
+            to_sign,
+        }),
+        _ => panic!("a release was asked for"),
+    }
+}
+
+/// Looks at what publishing `named` would make public and, where it is said
+/// to be `public`, publishes that, with `signature` beside it if there is one.
 async fn publish(
     home: &Home,
     named: &str,
     public: bool,
     signature: Option<String>,
-) -> Result<EntryPublishAnswer, Refusal> {
-    let mut args = EntryPublishArgs {
-        digest: None,
+) -> Result<Publication, Refusal> {
+    let shown = releases(home, named).await?;
+    if !public {
+        return Ok(shown);
+    }
+    let Publication::Unpublished {
+        digest, registry, ..
+    } = shown
+    else {
+        panic!("it was looked at")
+    };
+    let args = EntryPublishArgs {
+        digest,
         entry: entry(named),
-        public: None,
-        registry: None,
+        registry,
+        signed: signature.is_some(),
         signature,
     };
-    let asked = publishes(home, args.clone()).await?;
-    if !public {
-        return Ok(asked);
-    }
-    let EntryPublishAnswer::Unpublished { digest, .. } = asked else {
-        panic!("nobody said it is to be public")
-    };
-    (args.public, args.digest) = (Some(true), Some(digest));
     publishes(home, args).await
 }
 
-async fn publishes(home: &Home, args: EntryPublishArgs) -> Result<EntryPublishAnswer, Refusal> {
+async fn publishes(home: &Home, args: EntryPublishArgs) -> Result<Publication, Refusal> {
     let call = home.admit::<EntryPublish>(args).await;
-    EntryHandlers::publish(&*home.compendium, call).await
+    match EntryHandlers::publish(&*home.compendium, call).await? {
+        EntryPublishAnswer::Published {
+            digest,
+            entry,
+            registry,
+        } => Ok(Publication::Published {
+            digest,
+            entry,
+            registry,
+        }),
+        EntryPublishAnswer::Asked { card } => panic!("{card} is asked"),
+    }
 }
 
 /// Their yes is to what they were shown, and to nothing that took its place
@@ -284,20 +345,24 @@ async fn what_changed_since_it_was_shown_is_not_published() {
     settle(&home, Vec::new()).await;
     let named = "r:alice.weather:1.0.0";
     let shown = publish(&home, named, false, None).await.unwrap();
-    let EntryPublishAnswer::Unpublished { digest, .. } = shown else {
+    let Publication::Unpublished { digest, .. } = shown else {
         panic!("nobody said it is to be public")
     };
-    let says = |digest: Option<String>| EntryPublishArgs {
+    let says = |digest: String| EntryPublishArgs {
         digest,
         entry: entry(named),
-        public: Some(true),
-        registry: None,
+        registry: AT.to_owned(),
+        signed: false,
         signature: None,
     };
-    let reason = |came: Result<EntryPublishAnswer, Refusal>| {
-        came.map(drop).unwrap_err().reason.as_str().to_owned()
-    };
-    assert_eq!(reason(publishes(&home, says(None)).await), "digest_missing");
+    let reason =
+        |came: Result<Publication, Refusal>| came.map(drop).unwrap_err().reason.as_str().to_owned();
+    // Another digest than the release's is no yes to it.
+    let other = format!("sha256:{}", "0".repeat(64));
+    assert_eq!(
+        reason(publishes(&home, says(other)).await),
+        "release_changed"
+    );
 
     // The fork goes, and another of its name takes its place.
     let args = compendium::ops::EntryRemoveArgs {
@@ -314,7 +379,7 @@ async fn what_changed_since_it_was_shown_is_not_published() {
     };
     let call = home.admit::<compendium::ops::EntryFork>(args).await;
     done(home.compendium.entries().fork(call).await.unwrap());
-    let came = publishes(&home, says(Some(digest))).await;
+    let came = publishes(&home, says(digest)).await;
     assert_eq!(reason(came), "release_changed");
     assert!(custody.asked().is_empty(), "nothing left the home");
 }
@@ -387,7 +452,7 @@ pub async fn published() -> (Shelf, String) {
     let answer = publish(&home, "r:alice.weather:1.0.0", true, None)
         .await
         .unwrap();
-    let EntryPublishAnswer::Published { digest, .. } = answer else {
+    let Publication::Published { digest, .. } = answer else {
         panic!("it was said to be public")
     };
     (Shelf::of(&custody.asked()), digest)
@@ -401,17 +466,15 @@ async fn a_version_is_public_once_its_person_said_so_knowing_it() {
     let asked = publish(&home, "r:alice.weather:1.0.0", false, None)
         .await
         .unwrap();
-    let EntryPublishAnswer::Unpublished {
+    let Publication::Unpublished {
         digest,
-        notice,
         registry,
         to_sign,
-        ..
     } = asked
     else {
         panic!("nobody said it is to be public")
     };
-    assert!(notice.contains("Anyone can get this") && !to_sign);
+    assert!(!to_sign);
     assert_eq!(registry, AT);
     assert!(custody.asked().is_empty(), "nothing left the home");
 
@@ -420,7 +483,7 @@ async fn a_version_is_public_once_its_person_said_so_knowing_it() {
     let answer = publish(&home, "r:alice.weather:1.0.0", true, None)
         .await
         .unwrap();
-    let there = EntryPublishAnswer::Published {
+    let there = Publication::Published {
         digest: digest.clone(),
         entry: entry("r:alice.weather:1.0.0"),
         registry: AT.to_owned(),
@@ -769,6 +832,7 @@ async fn a_pull_is_kept_only_by_the_key_its_namespace_is_still_held_to() {
             from: None,
             functions: None,
             log: None,
+            release: None,
             webhook: None,
         };
         let call = home.admit::<compendium::ops::EntryInspect>(inspects).await;
@@ -1066,14 +1130,14 @@ async fn nothing_is_published_without_a_credential() {
     uses(&home, None, Vec::new()).await;
     let named = "r:alice.weather:1.0.0";
     let shown = publish(&home, named, false, None).await.map(drop);
-    let digest = Some(format!("sha256:{}", "0".repeat(64)));
+    let digest = format!("sha256:{}", "0".repeat(64));
     let agreed = publishes(
         &home,
         EntryPublishArgs {
             digest,
             entry: entry(named),
-            public: Some(true),
-            registry: None,
+            registry: AT.to_owned(),
+            signed: false,
             signature: None,
         },
     );
@@ -1099,7 +1163,7 @@ async fn cyfrs_own_registry_is_published_to_as_any_other() {
         }];
         compendium::testkit::chooses(&home.compendium, athanor_of(me()), chosen).await;
         let shown = publish(&home, "r:alice.weather:1.0.0", false, None).await;
-        let EntryPublishAnswer::Unpublished { registry, .. } = shown.unwrap() else {
+        let Publication::Unpublished { registry, .. } = shown.unwrap() else {
             panic!("nobody said it is to be public")
         };
         assert_eq!(registry, address);
@@ -1107,23 +1171,34 @@ async fn cyfrs_own_registry_is_published_to_as_any_other() {
     assert!(custody.asked().is_empty());
 }
 
-/// The list of what refers to a release, where a registry keeps one and
-/// nothing refers to it yet.
+/// One blob that is new there: asked for, begun and put.
+fn takes_one(custody: FakeCustody) -> FakeCustody {
+    custody
+        .answers(Ok(head(404, &[])))
+        .answers(Ok(head(
+            202,
+            &[("Location", &format!("{OF}/blobs/uploads/1?s=2"))],
+        )))
+        .answers(Ok(head(201, &[])))
+}
+
+/// What a signed release asks first, where nothing of the entry is there yet:
+/// the empty part of a signature is put, so that there is a repository, and
+/// the list of what refers to the release is asked for, which lists nothing.
 fn no_referrers(custody: FakeCustody) -> FakeCustody {
+    takes_one(custody).answers_with(Ok(head(200, &[])), vec![br#"{"manifests":[]}"#.to_vec()])
+}
+
+/// The same, where the entry is there already.
+fn no_referrers_again(custody: FakeCustody) -> FakeCustody {
+    let custody = custody.answers(Ok(head(200, &[])));
     custody.answers_with(Ok(head(200, &[])), vec![br#"{"manifests":[]}"#.to_vec()])
 }
 
-/// Answers the two blobs of a signature, each new there.
+/// Answers the two blobs of a signature: the empty one, which is there by
+/// then, and the bundle, which is new.
 fn takes_bundle(custody: FakeCustody) -> FakeCustody {
-    (0..2).fold(custody, |custody, _| {
-        custody
-            .answers(Ok(head(404, &[])))
-            .answers(Ok(head(
-                202,
-                &[("Location", &format!("{OF}/blobs/uploads/1?s=2"))],
-            )))
-            .answers(Ok(head(201, &[])))
-    })
+    takes_one(custody.answers(Ok(head(200, &[]))))
 }
 
 /// How often each kind of thing was put there: blobs, the release under its
@@ -1156,7 +1231,7 @@ async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() 
     let begins = async |custody: &FakeCustody| {
         let home = author(custody).await;
         settle(&home, signed_by(7)).await;
-        let EntryPublishAnswer::Unpublished { digest, .. } =
+        let Publication::Unpublished { digest, .. } =
             publish(&home, named, false, None).await.unwrap()
         else {
             panic!("it is to be signed")
@@ -1173,7 +1248,7 @@ async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() 
     let script = (0..3).fold(script, |script, _| script.answers(not_yet()));
     let _script = script.answers(Ok(head(201, &[])));
     let done = publish(&home, named, true, Some(signature)).await;
-    assert!(matches!(done, Ok(EntryPublishAnswer::Published { .. })));
+    assert!(matches!(done, Ok(Publication::Published { .. })));
     assert_eq!(puts(&custody), (6, 1, 4));
 
     // Never listed: sixteen askings a second apart, the release once more, and
@@ -1196,14 +1271,14 @@ async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() 
 
     // Taken up again: the release is there, and so are its parts and the
     // bundle. Only the signature's manifest is put.
-    let script = no_referrers(custody.clone());
+    let script = no_referrers_again(custody.clone());
     let script = script.answers(Ok(head(200, &[("docker-content-digest", &digest)])));
     let _script = script
         .answers(Ok(head(200, &[])))
         .answers(Ok(head(200, &[])))
         .answers(Ok(head(201, &[])));
     let done = publish(&home, named, true, Some(signature.clone())).await;
-    assert!(matches!(done, Ok(EntryPublishAnswer::Published { .. })));
+    assert!(matches!(done, Ok(Publication::Published { .. })));
     assert_eq!(puts(&custody), (6, 2, 18));
 
     // What the registry says of the release as its signature is put is said
@@ -1222,7 +1297,7 @@ async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() 
         (Ok(head(400, &[])), "signature_not_published"),
         (Err(lost), "signature_unknown"),
     ] {
-        let script = no_referrers(custody.clone());
+        let script = no_referrers_again(custody.clone());
         let script = script.answers(Ok(head(200, &[("docker-content-digest", &digest)])));
         let _script = script
             .answers(Ok(head(200, &[])))
@@ -1233,7 +1308,7 @@ async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() 
     }
     // A release that was taken down while its signature waited says so as it
     // is put once more.
-    let script = no_referrers(custody.clone());
+    let script = no_referrers_again(custody.clone());
     let script = script.answers(Ok(head(200, &[("docker-content-digest", &digest)])));
     let script = script
         .answers(Ok(head(200, &[])))
@@ -1260,8 +1335,7 @@ async fn what_cannot_be_published_whole_is_not_published_in_part() {
         with_build.map(drop).unwrap_err().reason.as_str(),
         "version_not_published"
     );
-    let EntryPublishAnswer::Unpublished { digest, .. } =
-        publish(&home, named, false, None).await.unwrap()
+    let Publication::Unpublished { digest, .. } = publish(&home, named, false, None).await.unwrap()
     else {
         panic!("it is to be signed")
     };
@@ -1274,30 +1348,31 @@ async fn what_cannot_be_published_whole_is_not_published_in_part() {
     );
     assert!(custody.asked().is_empty(), "nothing left the home");
 
-    // No list of what refers to a release, or an answer that is none.
+    // No list of what refers to a release, or an answer that is none, once
+    // the registry has something of the entry: before that it knows no
+    // repository, and says so of any list.
     let none = [None, Some("<html>Welcome</html>"), Some("{}")];
     for (nth, no_list) in none.into_iter().enumerate() {
         let _script = match no_list {
-            None => custody.clone().answers(Ok(head(404, &[]))),
+            None => takes_one(custody.clone()).answers(Ok(head(404, &[]))),
             Some(page) => {
                 let page = vec![page.as_bytes().to_vec()];
-                custody.clone().answers_with(Ok(head(200, &[])), page)
+                takes_one(custody.clone()).answers_with(Ok(head(200, &[])), page)
             }
         };
         let refused = publish(&home, named, true, Some(good.clone())).await;
         let refused = refused.map(drop).unwrap_err();
         assert_eq!(refused.reason.as_str(), "registry_keeps_no_signatures");
-        assert_eq!(
-            (custody.asked().len(), puts(&custody)),
-            (nth + 1, (0, 0, 0))
-        );
+        // Nothing of the release went: only the empty part of a signature,
+        // which says nothing of it.
+        assert_eq!(puts(&custody), (nth + 1, 0, 0));
     }
     // A bundle is taken only under a key it can be checked by.
     settle(&home, Vec::new()).await;
     let refused = publish(&home, named, true, Some(good.clone())).await;
     let refused = refused.map(drop).unwrap_err();
     assert_eq!(refused.reason.as_str(), "signature_unasked");
-    assert_eq!(puts(&custody), (0, 0, 0));
+    assert_eq!(puts(&custody), (3, 0, 0));
     settle(&home, signed_by(7)).await;
 
     for (status, reason) in [(403, "publishing_refused"), (410, "release_not_taken")] {
@@ -1424,7 +1499,7 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
     let asked = publish(&home, "r:alice.weather:1.0.0", false, None)
         .await
         .unwrap();
-    let EntryPublishAnswer::Unpublished {
+    let Publication::Unpublished {
         digest,
         to_sign: true,
         ..
@@ -1589,6 +1664,7 @@ async fn a_tincture_is_published_and_pulled_with_the_files_of_its_page() {
         from: None,
         functions: None,
         log: None,
+        release: None,
         webhook: None,
     };
     let call = other.admit::<EntryInspect>(args).await;

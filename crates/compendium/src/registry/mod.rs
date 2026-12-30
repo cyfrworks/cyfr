@@ -27,8 +27,8 @@ use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal, Revision};
 use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use client::{Names, SystemNames, publish, pull};
-pub use client::{Published, Pulled, Unpublished};
+pub(crate) use client::{Names, SystemNames, publish, pull, would_release};
+pub use client::{Published, Pulled, Released};
 pub(crate) use open::Pulls;
 pub(crate) use search::Found;
 use signature::Signer;

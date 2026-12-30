@@ -545,9 +545,10 @@ impl Turned {
     /// What the first asking shows its person of a release, which is what is
     /// to be published then.
     async fn publishes(&self, named: &str) -> Value {
-        let shown = self.goes("entry.publish", &json!({ "entry": named })).await;
-        let digest = &shown["unpublished"]["digest"];
-        json!({ "entry": named, "public": true, "digest": digest })
+        let looks = json!({ "entry": named, "release": {} });
+        let shown = self.goes("entry.inspect", &looks).await;
+        let (digest, registry) = (&shown["release"]["digest"], &shown["release"]["registry"]);
+        json!({ "entry": named, "registry": registry, "digest": digest, "signed": false })
     }
 }
 
@@ -2346,9 +2347,6 @@ async fn what_a_person_does_themselves_raises_no_card() {
     }
     home.does("entry.remove", json!({ "entry": "t:local.mine" }))
         .await;
-    let publishes = home.publishes("r:alice.sky:1.0.0").await;
-    drop(takes(home.custody.clone().answers(Ok(head(404, &[]))), 4));
-    home.does("entry.publish", publishes).await;
     drop(shelf.pull(home.custody.clone(), "1.0.0", &shelf.parts("1.0.0")));
     home.does("entry.pull", json!({ "entry": "r:alice.weather:1.0.0" }))
         .await;
@@ -2475,15 +2473,11 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
         ),
         (
             "entry.publish",
-            json!({ "entry": "r:alice.sky:1.0.0", "public": true }),
-            "digest_missing",
-        ),
-        (
-            "entry.publish",
             json!({
                 "entry": "r:alice.sky:1.0.0",
-                "public": true,
+                "registry": AT,
                 "digest": format!("sha256:{}", "0".repeat(64)),
+                "signed": false,
             }),
             "release_changed",
         ),
@@ -3203,12 +3197,13 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
 async fn a_turn_publishes_a_signed_release_under_the_key_its_namespace_is_held_to() {
     let home = Turned::new().await;
     compendium::testkit::places(&home.home.compendium, athanor_of(me()), signed_by(7)).await;
-    let unsigned = json!({ "entry": "r:alice.sky:1.0.0" });
-    let shown = home.goes("entry.publish", &unsigned).await;
-    let digest = shown["unpublished"]["digest"].as_str().unwrap().to_owned();
-    assert_eq!(shown["unpublished"]["to_sign"], true);
+    let looks = json!({ "entry": "r:alice.sky:1.0.0", "release": {} });
+    let shown = home.goes("entry.inspect", &looks).await;
+    let digest = shown["release"]["digest"].as_str().unwrap().to_owned();
+    assert_eq!(shown["release"]["to_sign"], true);
     let call = |signature: Option<String>| {
-        let mut call = json!({ "entry": "r:alice.sky:1.0.0", "public": true, "digest": digest });
+        let signed = signature.is_some();
+        let mut call = json!({ "entry": "r:alice.sky:1.0.0", "registry": AT, "digest": digest, "signed": signed });
         if let Some(signature) = signature {
             call["signature"] = signature.into();
         }
@@ -3248,6 +3243,7 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     // where the namespace is held to a key that it can be checked by: with
     // none, nobody is even asked.
     let mut signed = publishes.clone();
+    signed["signed"] = true.into();
     signed["signature"] =
         r#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{"signature":"another"}}"#.into();
     assert_eq!(
@@ -3279,4 +3275,14 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     let refused = home.refused("entry.publish", &publishes).await;
     assert_eq!(refused, "release_changed");
     assert_eq!(home.sent(0).len(), sent.len());
+    // Their person's own call of the same is signed for, and sends nothing
+    // before it is.
+    let before = home.sent(0).len();
+    let publishes = home.publishes("r:alice.sky:1.0.0").await;
+    let unsigned = home.calls(&home.me, "entry.publish", publishes).await;
+    assert_eq!(
+        unsigned.unwrap_err().class,
+        prima::Class::ConfirmationRequired
+    );
+    assert_eq!(home.sent(0).len(), before);
 }

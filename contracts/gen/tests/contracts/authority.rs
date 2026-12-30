@@ -69,13 +69,14 @@ fn every_operation_admits_whom_the_tables_say() {
                 let on_plane = op.planes.iter().any(|plane| of["plane"] == **plane);
                 let admitted = words(&of["classes"]).contains(&op.caller.as_str());
                 // Whoever is let in to what is signed for is told to have it
-                // signed, whoever they are: its person signs the card, and
-                // there is no second answer for a caller who cannot.
+                // signed: its person signs the card, and there is no second
+                // answer for a chat, which cannot. A turn is not asked to: its
+                // person is asked about its call on a card of that call's own.
                 let expected = match () {
                     () if !on_plane => Some(refusal("known")),
                     () if !admitted && kind == "anonymous" => Some(refusal("who_nobody")),
                     () if !admitted => Some(refusal("who")),
-                    () if op.fresh.is_some() => Some(refusal("fresh")),
+                    () if op.fresh.is_some() && of["plane"] != "turn" => Some(refusal("fresh")),
                     () => None,
                 };
                 let made = Made {
@@ -102,7 +103,7 @@ fn every_operation_admits_whom_the_tables_say() {
     }
     assert_eq!(refusal("fresh"), "confirmation_required");
     assert_eq!(tables["refusals"].get("fresh_unsigned"), None);
-    assert_eq!(waits, ["channel", "turn"].into());
+    assert_eq!(waits, ["channel"].into());
     let suite = Suite::catalog();
     // The one kind no stub calls as is let in as the kind beside it is: a
     // device as a session.
@@ -112,11 +113,20 @@ fn every_operation_admits_whom_the_tables_say() {
         tables["callers"].as_array().unwrap().len(),
         CALLERS.len() + 1
     );
-    // Nothing that is signed for is let in to anyone who could not see its
-    // card: a chat answers one, and a run and a turn have none.
+    // Nothing that is signed for is let in to a run, which has no card. A
+    // chat answers one. A turn is let in to none but what its person is asked
+    // about each time, on a card of that call's own: making a version public.
     for (_, op, _) in suite.operations() {
         if op.fresh.is_some() {
-            assert_eq!(op.planes, ["external"], "{}", op.name);
+            let of_turns = op.name == "entry.publish";
+            let planes: &[&str] = if of_turns {
+                &["external", "turn"]
+            } else {
+                &["external"]
+            };
+            assert_eq!(op.planes, planes, "{}", op.name);
+            let each_time = op.turn_approval.as_deref() == Some("once_only");
+            assert_eq!(each_time, of_turns, "{}", op.name);
         }
     }
 }

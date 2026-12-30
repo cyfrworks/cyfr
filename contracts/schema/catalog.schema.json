@@ -72,6 +72,7 @@
         "pairing_revocation",
         "platform_admin_marking",
         "program_definition",
+        "publication",
         "question_always_any",
         "registry_choice",
         "restore_reenable"

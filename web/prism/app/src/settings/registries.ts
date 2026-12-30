@@ -91,7 +91,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
         const credential = await its.sent(chosen);
         return own({ registries: registries.map((one) => (one.address === address ? { address, ...(credential ? { credential } : {}) } : one)) });
       };
-      return page.form("registry.set", [its.field], ({ credential }) => sent(credential), read, "Choose its credential");
+      return page.form("registry.set", [its.field], ({ credential }) => sent(credential), read, "Choose its credential", "A registry takes one credential at a time. A publishing key is for one namespace: to publish under another, choose that namespace’s key here first.");
     };
     const rows = registries.map((registry, at) => {
       const { address, credential } = registry;

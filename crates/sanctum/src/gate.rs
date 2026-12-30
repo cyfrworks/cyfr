@@ -1490,7 +1490,11 @@ impl Gate {
         }
         let actor = met.caller.actor().ok_or(NOBODY)?;
         let judge = &self.core.judge;
-        if O::DECL.fresh.is_some() && !is_used {
+        // A change is signed for by whoever can sign: a person, in their own
+        // session or on their device. A turn's call of the same is asked about
+        // by its owner, on a card its person answers each time.
+        let signs = met.caller.plane() == Plane::External;
+        if O::DECL.fresh.is_some() && !is_used && signs {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
             if O::DECL.fresh == Some(Fresh::ProgramDefinition) {

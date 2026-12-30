@@ -262,6 +262,30 @@ pub mod entry {
     pub struct EntryInspect;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct EntryInspectArgsRelease {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub registry: Option<String>,
+    }
+    ::prima::object_only!(EntryInspectArgsRelease);
+    impl ::std::fmt::Debug for EntryInspectArgsRelease {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("EntryInspectArgsRelease")
+        }
+    }
+    impl ::prima::op::Bounded for EntryInspectArgsRelease {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.registry {
+                ::prima::op::check_text("registry", value, 8, 280)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct EntryInspectArgs {
         #[serde(
             default,
@@ -305,6 +329,12 @@ pub mod entry {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub release: Option<EntryInspectArgsRelease>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub webhook: Option<String>,
     }
     ::prima::object_only!(EntryInspectArgs);
@@ -330,6 +360,9 @@ pub mod entry {
             }
             if let Some(value) = &self.log {
                 ::prima::op::check_written("log", value, 41, 41)?;
+            }
+            if let Some(value) = &self.release {
+                ::prima::op::check_within("release", value)?;
             }
             if let Some(value) = &self.webhook {
                 ::prima::op::check_text("webhook", value, 1, 200)?;
@@ -458,6 +491,13 @@ pub mod entry {
             next: Option<u64>,
             text: String,
         },
+        #[serde(rename = "release")]
+        Release {
+            digest: String,
+            entry: ::prima::EntryRef,
+            registry: String,
+            to_sign: bool,
+        },
         #[serde(rename = "webhook")]
         Webhook {
             #[serde(
@@ -505,12 +545,13 @@ pub mod entry {
                 ("from", "From"),
                 ("functions", "Functions"),
                 ("log", "Build"),
+                ("release", "Release"),
                 ("webhook", "Webhook"),
             ],
             as_written: &[],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"webhook\":{\"description\":\"Webhook\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"release\":{\"additionalProperties\":false,\"description\":\"Release\",\"properties\":{\"registry\":{\"maxLength\":280,\"minLength\":8,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"},\"webhook\":{\"description\":\"Webhook\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Entry",
             sentence: None,
@@ -526,31 +567,16 @@ pub mod entry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct EntryPublishArgs {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub digest: Option<String>,
+        pub digest: String,
         pub entry: ::prima::EntryRef,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub public: Option<bool>,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub registry: Option<String>,
+        pub registry: String,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
         pub signature: Option<String>,
+        pub signed: bool,
     }
     ::prima::object_only!(EntryPublishArgs);
     impl ::std::fmt::Debug for EntryPublishArgs {
@@ -560,13 +586,9 @@ pub mod entry {
     }
     impl ::prima::op::Bounded for EntryPublishArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.digest {
-                ::prima::op::check_text("digest", value, 71, 71)?;
-            }
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
-            if let Some(value) = &self.registry {
-                ::prima::op::check_text("registry", value, 8, 280)?;
-            }
+            ::prima::op::check_text("registry", &self.registry, 8, 280)?;
             if let Some(value) = &self.signature {
                 ::prima::op::check_text("signature", value, 2, 65536)?;
             }
@@ -580,14 +602,6 @@ pub mod entry {
         Asked { card: ::prima::CardId },
         #[serde(rename = "published")]
         Published { digest: String, entry: ::prima::EntryRef, registry: String },
-        #[serde(rename = "unpublished")]
-        Unpublished {
-            digest: String,
-            entry: ::prima::EntryRef,
-            notice: String,
-            registry: String,
-            to_sign: bool,
-        },
     }
     ::prima::object_only!(EntryPublishAnswer);
     impl ::std::fmt::Debug for EntryPublishAnswer {
@@ -607,7 +621,7 @@ pub mod entry {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             door: ::prima::op::Door::Sync,
-            fresh: None,
+            fresh: Some(::prima::op::Fresh::Publication),
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
@@ -618,13 +632,13 @@ pub mod entry {
             labels: &[
                 ("digest", "Digest"),
                 ("entry", "Entry"),
-                ("public", "Public"),
                 ("registry", "Registry"),
+                ("signed", "Signed"),
             ],
             as_written: &[],
             summary: "Make a version you built public in a registry.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"public\":{\"description\":\"Public\",\"type\":\"boolean\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"},\"signature\":{\"maxLength\":65536,\"minLength\":2,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"},\"signature\":{\"maxLength\":65536,\"minLength\":2,\"type\":\"string\"},\"signed\":{\"description\":\"Signed\",\"type\":\"boolean\"}},\"required\":[\"digest\",\"entry\",\"registry\",\"signed\"],\"type\":\"object\"}",
             ),
             title: "Publish this",
             sentence: Some(
@@ -639,9 +653,6 @@ pub mod entry {
                 match answer {
                     EntryPublishAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     EntryPublishAnswer::Published { .. } => ::prima::op::CameTo::Done,
-                    EntryPublishAnswer::Unpublished { .. } => {
-                        ::prima::op::CameTo::Nothing
-                    }
                 },
             )
         }

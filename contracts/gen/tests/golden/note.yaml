@@ -135,8 +135,7 @@ operations:
   note.publish:
     summary: Show a note to everyone here.
     effect: external
-    planes: [external, turn]
-    turn_approval: none
+    planes: [external]
     caller: any
     scope: home
     fresh: credential_sharing
