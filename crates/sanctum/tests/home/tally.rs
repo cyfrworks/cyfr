@@ -653,7 +653,7 @@ async fn a_home_that_closes_with_no_room_says_what_it_counted_in_the_next_openin
         assert!(home.revokes(&me, nobodys()).await.is_err());
     }
     assert_eq!(home.told(&me, Some("channel.revoke")).await.len(), 0);
-    assert_eq!(testing::closes(&home.sanctum).await, Exit::Done);
+    assert_eq!(testing::sweeps_last(&home.sanctum).await, Exit::Done);
 
     let home = home_of(Some(closed(home).await));
     let people = home.sanctum.people();
@@ -682,7 +682,7 @@ async fn a_home_that_closes_tries_again_to_say_what_it_counted() {
     let before = home.last().await;
     home.writes_decisions(false);
     let sanctum = home.sanctum.clone();
-    let mut closing = Box::pin(testing::closes(&sanctum));
+    let mut closing = Box::pin(testing::sweeps_last(&sanctum));
     let tried = tokio::time::timeout(Duration::from_millis(250), &mut closing).await;
     assert_eq!(tried.ok(), None);
     home.writes_decisions(true);
@@ -705,7 +705,7 @@ async fn a_home_that_closes_tries_again_to_say_what_it_counted() {
     // It waits between two tries only, and nobody waits for that here.
     tokio::time::pause();
     let lost = Exit::Fault(Reason::new("decision_count_lost"));
-    assert_eq!(testing::closes(&home.sanctum).await, lost);
+    assert_eq!(testing::sweeps_last(&home.sanctum).await, lost);
 }
 
 /// A home that closes while a refusal waits to be written down waits for that:
@@ -724,7 +724,7 @@ async fn a_home_that_closes_waits_for_what_is_to_be_written_down() {
             false => Some(home.fills_up().await),
         };
         let sanctum = home.sanctum.clone();
-        let mut closing = Box::pin(testing::closes(&sanctum));
+        let mut closing = Box::pin(testing::sweeps_last(&sanctum));
         let waits = tokio::time::timeout(Duration::from_millis(250), &mut closing).await;
         assert_eq!(waits.ok(), None, "room: {room}");
         release.send(()).unwrap();
