@@ -235,6 +235,9 @@ $defs:
         type: array
         maxItems: 8
         items: { type: string, minLength: 1, maxLength: 100 }
+      # The question it asks as it reads now, which an answer names. A card
+      # that asks nothing has none.
+      question: { $ref: "#/$defs/Question" }
       # The card it is inside.
       inside: { $ref: "#/$defs/ThreadCardId" }
       # What it comes after.

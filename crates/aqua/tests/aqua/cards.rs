@@ -160,6 +160,12 @@ async fn a_turn_puts_cards_and_changes_them_and_is_told_once_what_was_done_with_
     assert!(question.waits && question.asks == CardAsks::One && !task.waits);
     // All that is done at once is said once, and answered by one turn.
     let which = asked(&home, thread, question.card).await;
+    // Whoever lists a card reads the question an answer names, and none of a
+    // card that asks nothing.
+    assert_eq!(
+        (question.question.as_deref(), &task.question),
+        (Some(which.as_str()), &None)
+    );
     let done = json!([
         { "answer": { "card": question.card, "question": which, "picked": [1], "words": "It is \"ours\"" } },
         { "change": { "card": task.card, "set": { "title": "Write four pages" }, "base": 1 } },

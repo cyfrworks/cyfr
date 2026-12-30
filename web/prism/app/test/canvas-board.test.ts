@@ -14,6 +14,7 @@ import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
+import { Cards } from "../src/cards.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
@@ -142,6 +143,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   let loads = 0;
   const made = canvasView({
     port: more.asset ? Object.assign(home, { asset: more.asset }) : home,
+    cards: new Cards(home, THREAD),
     thread: THREAD,
     shared: more.shared ?? true,
     name: (person) => NAMES[person] ?? person,
@@ -182,6 +184,7 @@ async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], wor
   page();
   const made = canvasView({
     port: new FakeHome({ "canvas.read": paged(4, [view("room", { scene: {} }, at(100, 100, 300, 200))]), "canvas.tell": { told: {} } }),
+    cards: new Cards(new FakeHome(), THREAD),
     thread: THREAD,
     shared: false,
     name: (person) => person,
@@ -689,6 +692,27 @@ test("what a card holds is cut where it reaches past the card, and the strip bes
   assert.deepEqual([(top.classed("cv-content")[0] as Page).style.clipPath, (top.classed("cv-strip")[0] as Page).style.clipPath, (node("plan").classed("cv-inside")[0] as Page).style.clipPath], ["", undefined, undefined]);
   // One that reaches past the right and the bottom is cut there, by so much.
   assert.equal((low.classed("cv-content")[0] as Page).style.clipPath, "inset(0px 80px 50px 0px)");
+});
+
+test("a card that shows one of the thread's is that card, read of the home and answered where it is drawn", async () => {
+  const asks = { card: "tcd_1", key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const nodes = [view("ask", { card: { title: "Hosting", shows: "tcd_1" } }, at(40, 40, 320, 300)), view("lost", { card: { shows: "tcd_9" } }, at(400, 40, 320, 200))];
+  const refused = Object.assign(new Error("There is no such card."), { name: "Refused" });
+  const { node, home, made } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === "tcd_1" ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } } });
+  await settle();
+  const shown = node("ask").classed("thread-card")[0] as Page;
+  assert.deepEqual([home.asked("card.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, card: "tcd_1" }, ["Hosting", "Where should it run?"]]);
+  (shown.tagged("input")[1] as Page).checked = true;
+  shown.button("Answer").click();
+  await settle();
+  assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: "tcd_1", question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
+  // One that could not be read is a failure with the way to try again, and never a card that looks whole.
+  assert.equal(node("lost").classed("thread-card")[0]?.textContent, "This card could not be read.Try again");
+  // A canvas that is closed draws its cards no more: nothing of them is read again.
+  const read = home.asked("card.list").length;
+  made.end?.();
+  node("lost").button("Try again").click();
+  assert.equal(home.asked("card.list").length, read);
 });
 
 const picture = (width: number, height: number): Asset => ({ asset: "photo", blob: BLOB, media: "png", size: 33, texture_bytes: Math.ceil((width * height * 16) / 3), width, height });

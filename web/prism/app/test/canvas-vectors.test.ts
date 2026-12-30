@@ -21,6 +21,7 @@ import { readTags } from "../src/canvas/sculta.ts";
 import { CanvasStore, type Notice, whyNot } from "../src/canvas/store.ts";
 import type { Asset, By, CanvasApplyAnswer, Change, Newer, NodeId, NodeView, Op, Part, Placed, Pointing, Present, Revision, Where } from "../src/canvas/types.ts";
 import { KINDS, kindOf } from "../src/canvas/types.ts";
+import { Cards } from "../src/cards.ts";
 import { Refused } from "../src/kernel.ts";
 import { FakeHome, THREAD, clock, later, page as paged, settle } from "./canvas.ts";
 import { Page, page } from "./page.ts";
@@ -107,6 +108,7 @@ async function drawn(revision: Revision, nodes: NodeView[], assets: Asset[]) {
   home.asset = () => new Promise(() => {});
   const made = canvasView({
     port: home,
+    cards: new Cards(home, THREAD),
     thread: THREAD,
     shared: true,
     name: (person) => person,

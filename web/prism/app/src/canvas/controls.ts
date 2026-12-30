@@ -7,6 +7,7 @@
 // address: using one says what its person did, and nothing else. Who drew a
 // node and who sees it stand in a strip outside what the node itself says.
 
+import { type Cards, cardView } from "../cards.ts";
 import { type Child, button, el } from "../dom.ts";
 import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -19,6 +20,8 @@ import { ACTED, kindOf, propsOf } from "./types.ts";
 /** What the second layer is drawn with. */
 export interface Drawing {
   store: CanvasStore;
+  /** The thread's own cards: a node that shows one draws it as the thread does. */
+  cards: Cards;
   palette: Palette;
   /** What a person is called. */
   name(person: string): string;
@@ -60,6 +63,8 @@ export interface Mounted {
   attributed(): void;
   /** Says where someone else holds a slider, before they let go. */
   remote?(says: string): void;
+  /** It is drawn no more: what it read of the home is let go. */
+  end?(): void;
 }
 
 /** The kinds that are elements. The others are painted. */
@@ -136,12 +141,13 @@ function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outco
   return (came) => came === "over" || drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
 }
 
-function drawCard(card: Kinds["card"]): Child[] {
-  return [
-    card.title !== undefined && el("h3", {}, card.title),
-    card.text !== undefined && el("p", { class: "cv-text" }, card.text),
-    card.shows !== undefined && el("p", { class: "cv-placeholder" }, "A card of this thread is shown here. Answer it in the thread."),
-  ];
+/** A card of the canvas, and the card of the thread it shows: that one is the thread's, read and answered as it is there. */
+function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; end?: () => void } {
+  const shown = card.shows === undefined ? undefined : cardView(drawing.cards, card.shows, drawing.asks);
+  return {
+    content: [card.title !== undefined && el("h3", {}, card.title), card.text !== undefined && el("p", { class: "cv-text" }, card.text), shown?.element],
+    ...(shown?.end ? { end: shown.end } : {}),
+  };
 }
 
 function drawTable(view: NodeView, table: Kinds["table"], drawing: Drawing): Child[] {
@@ -352,11 +358,12 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   const held = el("span", { class: "cv-moving" });
   const tone = (propsOf(view, "card") ?? propsOf(view, "button") ?? propsOf(view, "annotation"))?.tone;
   let content: Child[];
+  let end: (() => void) | undefined;
   if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${called(view)} is not drawn: ${placeholder}`)];
   else {
     switch (kind) {
       case "card":
-        content = drawCard(propsOf(view, "card") ?? {});
+        ({ content, end } = drawCard(propsOf(view, "card") ?? {}, drawing));
         break;
       case "table":
         content = drawTable(view, propsOf(view, "table") ?? {}, drawing);
@@ -420,5 +427,5 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   let composing = false;
   element.addEventListener("compositionstart", () => (composing = true));
   element.addEventListener("compositionend", () => (composing = false));
-  return { element, body, inside, status, attributed, composing: () => composing, ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
+  return { element, body, inside, status, attributed, composing: () => composing, ...(end ? { end } : {}), ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
 }

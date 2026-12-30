@@ -57,6 +57,7 @@ export interface Card {
   made_at: Time;
   mark: "open" | "done" | "dropped";
   params?: Params;
+  question?: Question;
   revision: Revision;
   stands: "open" | "done" | "dropped";
   text: Text;

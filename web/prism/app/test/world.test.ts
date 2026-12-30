@@ -18,6 +18,7 @@ import type { Here, NodeView, Pointing } from "../src/canvas/types.ts";
 import { LOSSES, type Look, RESTORE_MS } from "../src/canvas/viewport3d.ts";
 import type { World, WorldId } from "../src/canvas/world.ts";
 import { Realm } from "../src/canvas/world3d.ts";
+import { Cards } from "../src/cards.ts";
 import { FakeHome, THREAD, batch, clock, later, page as paged, settle, view } from "./canvas.ts";
 import { FakeKernel } from "./home.ts";
 import { Page, page } from "./page.ts";
@@ -184,6 +185,7 @@ async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | World
   const messages = more.messages ?? says(2);
   const made: CanvasView = canvasView({
     port: home,
+    cards: new Cards(home, THREAD),
     thread: THREAD,
     shared: more.shared ?? true,
     name: (person) => (person === "per_ana" ? "Ana" : person),

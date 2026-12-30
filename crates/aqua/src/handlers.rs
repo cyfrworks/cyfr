@@ -489,7 +489,7 @@ const LISTED: usize = 15;
 
 /// A card as whoever lists it reads it.
 fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
-    let (question, labels) = (card.asks, card.labels());
+    let (asks, labels, question) = (card.asks, card.labels(), card.question());
     Card {
         after: card.follows,
         answer: card.answer.map(|answer| Answered {
@@ -497,7 +497,7 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
             picked: labels,
             words: answer.words,
         }),
-        asks: match question {
+        asks: match asks {
             Asks::None => CardAsks::None,
             Asks::One => CardAsks::One,
             Asks::Many => CardAsks::Many,
@@ -505,12 +505,13 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
         },
         card: card.id,
         card_kind: card.kind,
-        choices: question.picks().then_some(card.choices),
+        choices: asks.picks().then_some(card.choices),
         cut: None,
         closed_at: card.closed_at.map(|at| at.0),
         inside: card.inside,
         key: reach.key(stands),
         made_at: card.made_at.0,
+        question,
         mark: match card.mark {
             Mark::Open => CardMark::Open,
             Mark::Done => CardMark::Done,

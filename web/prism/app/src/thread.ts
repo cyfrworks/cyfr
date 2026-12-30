@@ -21,7 +21,7 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of a card that is that it was put there: its canvas draws the card itself. */
+/** What stands at a place in the thread. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
 export type Item = { place: number } & ({ said: Said } | { card: PlacedCard });
 
 export interface State {

@@ -47,7 +47,8 @@ async function shown(view: View): Promise<Page> {
   for (let turn = 0; turn < 5; turn++) await settle();
   return view.element as unknown as Page;
 }
-const threadTrouble = (on: Page) => on.classed("talk")[0]?.classed("trouble")[0]?.textContent ?? "";
+/** What the thread itself says was not done: a card says its own beside itself. */
+const threadTrouble = (on: Page) => (on.classed("talk")[0]?.children as Page[]).find((part) => part.classList.contains("trouble"))?.textContent ?? "";
 const form = (on: Page, title: string) => on.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === title) as Page;
 /** Fills a form in by its labels, and sends it. */
 async function fill(on: Page, title: string, values: Record<string, string | boolean>): Promise<void> {
@@ -262,23 +263,55 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
 });
 
-test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
-  const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
+test("a card its Aqua changed is read again when the turn ends, and a thread that is closed reads none", async () => {
+  const task = { card: "tcd_1", key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+  let held: Json = task;
+  const { ground: on, kernel } = await ground({ "card.list": () => ({ cards: { cards: [held] } }) });
+  const view = threadView(on, { known() {}, changed() {} }, THREAD);
+  const made = await shown(view);
+  kernel.says(THREAD, { card: { id: "tcd_1", card_kind: "task", title: "Move the blog", at: 1, author: { aqua: ME } } }, 1);
+  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
+  await settle();
+  const placed = () => made.classed("thread-card")[0]?.textContent;
+  assert.deepEqual([kernel.asked("card.list").length, placed()], [1, "task · C1Move the blogDismiss"]);
+  held = { ...task, revision: 2, mark: "done", stands: "done", closed_at: 2 };
+  kernel.says(THREAD, { turn: { id: "t", state: "answered" } }, 3);
+  await settle();
+  assert.deepEqual([kernel.asked("card.list").length, placed()], [2, "task · C1DoneMove the blogDismiss"]);
+  assert.equal(made.classed("thread-card")[0]?.classed("acts")[0]?.hidden, true);
+  // What is done is not read again, and nothing is once nobody looks.
+  kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 4);
+  view.end?.();
+  await settle();
+  assert.equal(kernel.asked("card.list").length, 2);
+});
+
+test("a thread is said in, its cards read and answered where they were put, its text copied by the kernel, and what was not said is not lost", async () => {
+  const move = { card: "tcd_1", key: "C1", revision: 1, card_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "card.list": { cards: { cards: [move] } }, "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
   const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
   const made = await shown(view);
   kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
-  kernel.says(SHARED, { card: { id: "tcd_1", card_kind: "task", title: "Move", at: 1, author: { aqua: ME } } }, 3);
+  kernel.says(SHARED, { card: { id: "tcd_1", card_kind: "question", title: "Move it?", at: 1, author: { aqua: ME } } }, 3);
+  await settle();
   const items = () => (made.classed("said")[0] as Page).children as Page[];
-  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aqua: taskMove"]]);
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aquaquestion · C1Waits for an answerMove it?YesNoAnswerDismiss"]]);
   const first = items()[0];
+  // The card is the home's: read where it was put, and answered there as the question that was read.
+  const placed = items()[2] as Page;
+  (placed.tagged("input")[0] as Page).checked = true;
+  placed.button("Answer").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([kernel.asked("card.list")[0], kernel.asked("card.act")], [{ thread: SHARED, card: "tcd_1" }, [{ thread: SHARED, acts: [{ answer: { card: "tcd_1", question: "3f9a0c1d2e4b5a69", picked: [0] } }] }]]);
+  assert.equal(placed.classed("tc-said")[0]?.textContent, "Answered here for everyone. Nobody’s Aqua was started.");
   (items()[1] as Page).button("Copy").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["copy", "**hi**"]]);
 
-  const body = made.tagged("textarea")[0] as Page;
+  const body = made.classed("composer")[0]?.tagged("textarea")[0] as Page;
   body.value = "hello all";
   body.dispatch("keydown", { key: "Enter", shiftKey: true });
   assert.deepEqual(kernel.asked("message.send"), []);

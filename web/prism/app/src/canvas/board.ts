@@ -10,6 +10,7 @@
 // Whoever chose to walk the canvas as a world has that on the stage instead.
 
 import type { Appearance } from "../appearance.ts";
+import type { Cards } from "../cards.ts";
 import { type View, button, el } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
@@ -36,6 +37,8 @@ import { type WorldLoad, WorldView } from "./world.ts";
 
 export interface CanvasOptions {
   port: CanvasPort;
+  /** The cards of the thread this is the canvas of. */
+  cards: Cards;
   thread: string;
   live?: boolean;
   /** Whether others are seated in this thread. */
@@ -243,6 +246,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   const drawing: Drawing = {
     store,
+    cards: options.cards,
     palette,
     name,
     shared,
@@ -591,6 +595,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (held) {
       made.inside.append(...held.made.inside.children);
       held.made.element.replaceWith(made.element);
+      held.made.end?.();
       viewports.hide(of.node);
     }
     mounted.set(of.node, { view: of, why, made });
@@ -666,6 +671,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       if (wanted.has(node)) continue;
       if (kindOf(mounted.get(node)?.view as NodeView) === "scene") viewports.hide(node);
       made.element.remove();
+      made.end?.();
       mounted.delete(node);
       old.delete(node);
     }
@@ -976,6 +982,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       store.end();
       presence.end();
       viewports.end();
+      for (const { made } of mounted.values()) made.end?.();
       for (const node of pictures.keys()) dropPicture(node);
     },
   };

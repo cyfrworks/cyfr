@@ -197,6 +197,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
   const journals = new Map<string, { seq: number; data: Json }[]>();
+  /** The cards an Aqua put in a thread, each as `card.list` says it. */
+  const threadCards = new Map<string, { thread: string; card: Json }>();
   const settled = new Map<string, (verdict: string) => void>();
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
   /** The credentials it holds, as it lists them. */
@@ -247,10 +249,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const journalOf = (of: string) => journals.get(of) ?? (journals.set(of, []), journals.get(of)!);
 
+  /** Puts a card in a thread, and answers what the thread says of it: the rest is read with `card.list`. */
+  function put(of: string, { card_kind, title, ...more }: Json): Json {
+    const [card, at] = [id("tcd"), Date.now()];
+    const asks = more.asks ?? "none";
+    const question = asks === "none" ? {} : { question: createHash("sha256").update(JSON.stringify([title, more.text ?? "", asks, more.choices ?? []])).digest("hex").slice(0, 16) };
+    threadCards.set(card, { thread: of, card: { card, key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
+    return { id: card, at, author: { aqua: ME }, card_kind, title };
+  }
+
   function say(data: Json, of = thread): number {
     const journal = journalOf(of);
     const seq = journal.length + 1;
-    const placed = data.card ? { card: { id: id("tcd"), at: Date.now(), author: { aqua: ME }, ...data.card } } : data;
+    const placed = data.card ? { card: put(of, data.card) } : data;
     journal.push({ seq, data: placed });
     publish("thread.events", seq, placed, of);
     return seq;
@@ -389,6 +400,28 @@ export async function stubHome(options: Options): Promise<StubHome> {
         settled.get(args.card)?.(args.verdict);
         settled.delete(args.card);
         return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
+      }
+      case "card.list": {
+        const held = [...threadCards.values()].filter((held) => held.thread === (args.thread ?? thread)).map(({ card }) => card);
+        const asked = held.filter((card) => (args.card ? card.card === args.card : (card.stands !== "open") === (args.closed ?? false)));
+        if (args.card && asked.length === 0) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
+        return { ok: { cards: { cards: asked.slice(0, 15) } } };
+      }
+      case "card.act": {
+        const acted: Json[] = [];
+        for (const [at, act] of (args.acts as Json[]).entries()) {
+          const held = threadCards.get((act.answer ?? act.dismiss ?? act.change).card);
+          if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
+          const { card } = held;
+          if (card.stands !== "open") return { refusal: refusal("conflict", "thread_card_closed", "This card is closed.", "handler") };
+          if (act.answer ? act.answer.question !== card.question : act.change && act.change.base !== card.revision) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
+          if (act.answer && card.answer) return { refusal: refusal("conflict", "thread_card_answered", "This was answered already.", "handler") };
+          if (act.answer) Object.assign(card, { waits: false, answer: { picked: (act.answer.picked ?? []).map((nth: number) => card.choices[nth]), words: act.answer.words ?? "", at: Date.now() } });
+          if (act.dismiss) Object.assign(card, { waits: false, stands: "dropped" });
+          if (act.change) Object.assign(card, act.change.set);
+          acted.push({ card: card.card, revision: ++card.revision });
+        }
+        return { ok: { acted: { cards: acted } } };
       }
       case "message.send": {
         const message = id("msg");

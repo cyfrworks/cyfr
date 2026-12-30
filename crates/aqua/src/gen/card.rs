@@ -488,6 +488,12 @@ pub mod card {
             skip_serializing_if = "Option::is_none"
         )]
         pub params: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub question: Option<String>,
         pub revision: u64,
         pub stands: CardStands,
         pub text: String,
@@ -537,6 +543,9 @@ pub mod card {
             )?;
             if let Some(value) = &self.params {
                 ::prima::op::check_text("params", value, 1, 4096)?;
+            }
+            if let Some(value) = &self.question {
+                ::prima::op::check_text("question", value, 16, 16)?;
             }
             ::prima::op::check_integer(
                 "revision",
