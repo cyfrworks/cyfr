@@ -43,6 +43,7 @@ services:
   # known by, to read alone, who it is, and what programs keep. Each is there
   # before it, with the mode that cyfr-hostd made it with, or it does not start.
   locus:
+    image: ${CYFR_LOCUS_IMAGE:?set it to the release's Locus image by digest}
     volumes:
       - type: tmpfs
         target: /srv/locus
