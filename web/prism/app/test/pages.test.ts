@@ -32,6 +32,9 @@ import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page, settle } from "./page.ts";
 
+/** What a thread's page asks of the list above it, where nothing is asked. */
+const update = async () => {};
+
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const WHERE = "Or a note in this thread of yours";
@@ -1849,7 +1852,7 @@ test("a card its Aqua changed is drawn as it is now once the home says the threa
   const task = { card: fixtureId("tcd", 1), by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
   let held: Json = task;
   const { ground: on, kernel } = await ground({ "card.list": () => ({ cards: { cards: [held] } }) });
-  const view = threadView(on, { known() {}, changed() {} }, THREAD);
+  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
   const made = await shown(view);
   kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Move the blog", at: 1, author: { aqua: ME } } }, 1);
   await settle();
@@ -1872,7 +1875,7 @@ test("a thread is said in, its cards read and answered where they were put, its 
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "card.list": { cards: { cards: [move] } }, "card.act": { acted: { cards: [{ card: fixtureId("tcd", 1), revision: 2 }] } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
-  const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
+  const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change), update: async (change) => void changes.push(change) }, SHARED);
   const made = await shown(view);
   kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
@@ -1921,7 +1924,7 @@ test("a thread is said in, its cards read and answered where they were put, its 
   await settle();
   await twice(manage, "Leave");
   await settle();
-  assert.deepEqual([kernel.asked("shared_thread.update"), kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, title: "New plans" }], [{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
+  assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
 });
@@ -1929,7 +1932,7 @@ test("a thread is said in, its cards read and answered where they were put, its 
 test("a name that comes late is said where the other was: in the lines drawn, the seats and the heading, and nothing typed is lost", async () => {
   const roster = { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON }] as { person: string; name?: string }[] } };
   const { ground: on, kernel } = await ground({ "shared_thread.everyone": () => roster });
-  const view = threadView(on, { with: OTHER_PERSON, known() {}, changed() {} }, SHARED);
+  const view = threadView(on, { with: OTHER_PERSON, known() {}, changed() {}, update }, SHARED);
   const made = await shown(view);
   const nameless = `Someone (…${OTHER_PERSON.slice(-4)})`;
   kernel.says(SHARED, { message: { id: "m1", body: "hello", at: 1, author: { person: OTHER_PERSON } } }, 1);
@@ -1954,7 +1957,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   assert.deepEqual([first?.textContent, put(), heading.textContent, seats(), body.value], ["@bobhello", "@bob’s Aqua", "@bob", ["You", "@bob"], "half a thought"]);
 
   // It stays between the two: nobody is added to it, and nothing offers to.
-  assert.equal(manage.tagged("button").some(({ textContent }) => textContent === "Add someone"), false);
+  assert.equal(manage.classed("acts").find(({ textContent }) => textContent === "Add someone"), undefined);
   assert.ok(manage.textContent.includes("This thread is between the two of you, and stays so."));
 
   // What two people's thread is called by is no title: it has none to send until someone writes one.
@@ -1966,7 +1969,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   // Whatever it is titled, it says under its title that it is two people's, and with whom.
   const kind = made.classed("with")[0] as Page;
   assert.deepEqual([kind.textContent, kind.getAttribute("class")], ["With @bob", "quiet with pair"]);
-  view.rename("Plans");
+  view.stands({ with: OTHER_PERSON, title: "Plans" });
   assert.deepEqual([heading.textContent, kind.textContent], ["Plans", "With @bob"]);
   view.end?.();
 });
@@ -1974,7 +1977,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
 test("whoever is seated or unseated by the person themselves is told to the list at once", async () => {
   const { ground: on, kernel } = await ground({ "shared_thread.remove": { unseated: { open: true, person: OTHER_PERSON, thread: SHARED } }, "shared_thread.add": { seated: { person: OTHER_PERSON, thread: SHARED } } });
   const changes: Json[] = [];
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change), update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   manage.open = true;
   manage.dispatch("toggle");
@@ -1995,7 +1998,7 @@ test("someone is added to a group by what they are called, of those who are not 
     "shared_thread.add": ({ person }: Json) => (sits.push(person), { seated: { person, thread: SHARED } }),
   });
   const changes: Json[] = [];
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change), update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const opens = async (open: boolean) => {
     manage.open = open;
@@ -2087,7 +2090,7 @@ test("whoever was chosen and cannot be any more is not added, and is asked for a
   const everyone = { more: false, people: here };
   const sits = [ME];
   const { ground: on, kernel } = await ground({ "shared_thread.everyone": () => ({ everyone }), "shared_thread.people": () => ({ people: { more: false, people: [...sits] } }), "shared_thread.add": { seated: { person: EVE, thread: SHARED } } });
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const opens = async () => {
     manage.open = true;
@@ -2126,7 +2129,7 @@ test("nobody is offered a seat before all who sit in a thread were read, and wha
     "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }, { person: EVE, name: "eve" }] } },
     "shared_thread.people": ({ after }: Json) => reads(after),
   });
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const rests = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
@@ -2165,7 +2168,7 @@ test("nobody is added while who sits in a thread is read again, and who was chos
     "shared_thread.people": () => reads(),
     "shared_thread.add": { seated: { person: EVE, thread: SHARED } },
   });
-  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED);
+  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED);
   const made = await shown(view);
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const rests = async () => {
@@ -2233,7 +2236,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   });
   // Opened by its address: which it is comes with the list of threads.
   const opened = async () => {
-    const view = threadView(on, { known() {}, changed() {} }, SHARED);
+    const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
     const made = await shown(view);
     const manage = made.classed("manage")[0] as Page & { open: boolean };
     manage.open = true;
@@ -2248,7 +2251,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   const [who, add, leave] = [pair.manage.tagged("select")[0] as Page, pair.manage.button("Add someone"), pair.manage.button("Leave")];
   who.value = EVE;
   who.dispatch("change");
-  pair.view.relist({ kind: "pair", with: OTHER_PERSON }, "known");
+  pair.view.stands({ kind: "pair", with: OTHER_PERSON });
   assert.deepEqual([pair.has(), pair.manage.classed("row").map((one) => one.textContent)], [[], ["You", "@bob"]]);
   assert.ok(pair.manage.textContent.includes("This thread is between the two of you, and stays so."));
   // A press that was on its way as the list came adds nobody.
@@ -2263,7 +2266,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   chosen.value = EVE;
   chosen.dispatch("change");
   group.manage.button("Leave").click();
-  for (let times = 0; times < 2; times++) group.view.relist({ kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2 } as Json, "known");
+  for (let times = 0; times < 2; times++) group.view.stands({ kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2 } as Json);
   assert.deepEqual([group.has(), chosen.value], [["Leave: press again", "Remove", "Add someone"], EVE]);
   group.manage.button("Leave: press again").click();
   await settle();
@@ -2308,7 +2311,7 @@ test("where who is here could not be read, nobody is said to have left, and an o
 
 test("nobody is offered a seat while the home is out of reach, and who is not seated is once it is back", async () => {
   const { ground: on } = await ground();
-  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED, false);
+  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED, false);
   const made = await shown(view);
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const words = async () => {
@@ -2325,7 +2328,7 @@ test("nobody is offered a seat while the home is out of reach, and who is not se
 
 test("a title is shown without what nobody sees in it, wherever a thread is named", async () => {
   const { ground: on } = await ground();
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED));
   assert.equal(made.tagged("h1")[0]?.textContent, "Plans");
   for (const [written, seen] of [["@b\u200bob", "@bob"], ["\u202esnalP", "snalP"], ["Pl\u00adans\n\tnow", "Plans now"], ["\u2060\u3164\u2800 ", undefined], ["Café ☕", "Café ☕"]] as const) assert.equal(titled(written), seen);
 });
@@ -2333,7 +2336,7 @@ test("a title is shown without what nobody sees in it, wherever a thread is name
 test("who is here to choose from is read again where it could not be", async () => {
   let everyone: unknown = refusal("unavailable", "No.");
   const { ground: on } = await ground({ "shared_thread.everyone": () => everyone });
-  const made = await shown(threadView(on, { kind: "group", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", known() {}, changed() {}, update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const words = async () => {
     manage.open = true;
@@ -2348,15 +2351,15 @@ test("who is here to choose from is read again where it could not be", async () 
 
 test("an open group that is titled as a pair is called never looks like the pair", async () => {
   const { ground: on } = await ground();
-  const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {} }, SHARED));
-  const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {} }, SHARED.replace(/.$/, "1")));
+  const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {}, update }, SHARED));
+  const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {}, update }, SHARED.replace(/.$/, "1")));
   const says = (made: Page) => [made.tagged("h1")[0]?.textContent, made.classed("with")[0]?.textContent];
   assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group"]]);
 });
 
 test("an Aqua that could not answer says why, and leads to where its person puts that right", async () => {
   const { ground: on, kernel, gone } = await ground();
-  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
@@ -2382,7 +2385,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
   const retired = { ...listed, retired: true };
   const reads: string[] = [];
-  const view = threadView(on, { listed: retired, known() {}, stale: () => void reads.push(THREAD), changed() {} }, THREAD);
+  const view = threadView(on, { listed: retired, known() {}, stale: () => void reads.push(THREAD), changed() {}, update }, THREAD);
   const made = await shown(view);
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const INSTEAD = "scout is retired: your Aqua answers what you say here.";
@@ -2394,7 +2397,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.equal(told(), `${INSTEAD} Your Aqua is working…`);
   kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 3);
   // They are brought back: that an Aqua gave the last answer says nothing of the next.
-  view.relist({ listed }, "known");
+  view.stands({ listed });
   assert.equal(told(), "");
   kernel.says(THREAD, { turn: { id: "v", state: "working", member: "scout" } }, 4);
   assert.equal(told(), "scout is working…");
@@ -2411,7 +2414,7 @@ test("what is attached is read here, no more and no larger than a message carrie
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
-  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   assert.equal(made.button("Send").disabled, true);
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   const pick = async (...files: File[]) => {
@@ -2444,7 +2447,7 @@ test("what is attached is read here, no more and no larger than a message carrie
 
 test("blank words and an empty file cannot make a message", async () => {
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
-  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   const body = made.tagged("textarea")[0] as Page;
   body.value = "\uFEFF\u0085\u200B";
   body.dispatch("input");
@@ -2479,7 +2482,7 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
     return name ? { piece: { name, media_type, size: whole.length, base64: whole.toString("base64") } } : refusal("no_such_attachment", "There is no such file there.", "not_found");
   };
   const { ground: on, kernel } = await ground({ "message.attachment": piece });
-  const view = threadView(on, { known() {}, changed() {} }, SHARED);
+  const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
   const made = await shown(view);
   const says = (id: string, seq: number, listed: [string, string][]) => kernel.says(SHARED, { message: { id, body: "", at: 1, author: { person: OTHER_PERSON }, attachments: listed.map(([name, media_type]) => ({ name, media_type, size: 3 })) } }, seq);
   says(first, 1, files[first]);

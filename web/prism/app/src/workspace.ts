@@ -5,7 +5,7 @@
 
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
-import { type Known, type ThreadView, threadView } from "./thread-view.ts";
+import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
 import { entries, entry } from "./entries.ts";
@@ -45,6 +45,8 @@ export function workspace(transport: Transport): void {
   let live = false;
   let shown: View | undefined;
   let threadShown: ThreadView | undefined;
+  /** Which thread that is, once it has a name. */
+  let threadHere: string | undefined;
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, page, restarted }) {
@@ -113,14 +115,11 @@ export function workspace(transport: Transport): void {
 
   /** The view of today's thread, while it is not known which that is. */
   let today: ThreadView | undefined;
-  /** Which thread is shown, where that is known by its address. */
-  let threadHere: string | undefined;
 
   function go(place: Place, focus = false): void {
     shown?.end?.();
     today = undefined;
-    threadShown = undefined;
-    threadHere = place.page === "thread" ? place.thread : undefined;
+    threadShown = threadHere = undefined;
     trouble.textContent = "";
     drawer(false);
     listed.hidden = place.page !== "thread";
@@ -139,7 +138,7 @@ export function workspace(transport: Transport): void {
   function view(place: Place): View {
     switch (place.page) {
       case "thread":
-        return (threadShown = thread(place.thread ?? threads.today, place.fresh));
+        return (threadShown = thread((threadHere = place.thread ?? threads.today), place.fresh));
       case "entries":
         return place.entry ? entry(ground, place.entry) : entries(ground);
       case "automation":
@@ -151,30 +150,23 @@ export function workspace(transport: Transport): void {
     }
   }
 
-  /** What the list has of `named` by now. */
-  function knows(named: string | undefined): Known {
-    const [of, sits] = [threads.listed(named), threads.shared(named)];
-    return {
-      ...(of && { listed: of }),
-      ...(sits?.title !== undefined && { title: sits.title }),
-      ...(sits?.with !== undefined && { with: sits.with }),
-      ...(sits?.kind !== undefined && { kind: sits.kind }),
-    };
-  }
-
   function thread(named: string | undefined, fresh?: true): ThreadView {
     const made = threadView(
       ground,
       {
-        ...knows(named),
+        ...threads.stands(named),
         ...(fresh && { fresh }),
         known: () => void threads.read(),
         stale: () => void threads.look(),
-        changed(change) {
+        async update(change) {
           if (!named) return;
-          threads.change(named, change);
-          if (change.gone) go({ page: "thread" });
-          else if (change.title !== undefined) made.rename(change.title);
+          await threads.change(named, change);
+          if (change.archived) leaves(named);
+        },
+        changed({ gone }) {
+          if (!gone || !named) return void threads.read();
+          threads.left(named);
+          leaves(named);
         },
       },
       named,
@@ -196,11 +188,16 @@ export function workspace(transport: Transport): void {
     return made;
   }
 
-  /** The list of threads was read: today's may be among them. */
+  /** `thread` is open no more, if it is still: its person may be elsewhere by now. */
+  function leaves(thread: string): void {
+    if (threadHere === thread) go({ page: "thread" });
+  }
+
+  /** The home said how the threads stand: today's may be among them, and the one that is open. */
   function known(): void {
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
-    if (threadHere !== undefined) threadShown?.relist(knows(threadHere), threads.answers);
+    if (threadHere !== undefined) threadShown?.stands(threads.stands(threadHere));
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */
