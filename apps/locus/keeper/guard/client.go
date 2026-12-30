@@ -443,9 +443,10 @@ func (l *link) await() bool {
 	return err == nil && raw.Read(func(uintptr) bool { return !l.isQuiet() }) == nil
 }
 
-// isQuiet is whether nothing waits on l unread, its end among it.
+// isQuiet is whether nothing waits on l unread, its end among it: nothing does
+// once the keeper's own side is closed.
 func (l *link) isQuiet() bool {
-	quiet := false
+	quiet := true
 	if raw, err := l.conn.SyscallConn(); err == nil {
 		_ = raw.Control(func(fd uintptr) {
 			_, _, err := unix.Recvfrom(int(fd), make([]byte, 1), unix.MSG_PEEK|unix.MSG_DONTWAIT)
