@@ -164,6 +164,42 @@ async fn a_run_that_ended_while_its_person_was_let_in_no_more_has_ended_once() {
     assert_eq!(two.home.run(run).await.unwrap().state, ended);
 }
 
+/// A run that was handed out, or that went on, as its person's account was
+/// closed does nothing once they have it back, though nobody heard of it
+/// meanwhile and no time of its own is over. What they start then goes on.
+#[tokio::test]
+async fn a_run_from_before_its_person_s_account_was_closed_goes_on_no_more() {
+    for is_attached in [false, true] {
+        let mut two = Two::new().await;
+        let run = two.asks().await.unwrap();
+        let started = two.worker.started.recv().await.unwrap();
+        let mut runner = Runner::of(&two.home.opus, &started, "run_one");
+        if is_attached {
+            runner.attach(&started).await.ok();
+        }
+        let sanctum = two.home.sanctum.clone();
+        let store = two.home.sanctum.store();
+        let closed = store.write(arca::Lane::Control, move |tx| {
+            sanctum::testing::closes_account(&sanctum, tx, &bob().identifier)
+        });
+        closed.await.unwrap();
+        two.theirs = signs_in(&two.home.sanctum, &bob()).await.0;
+        let late = if is_attached {
+            runner.call(Callback::TakeRate, RATE).await
+        } else {
+            runner.attach(&started).await
+        };
+        assert_eq!(late.refused().0, "lost", "{is_attached}");
+        let ended = two.home.run(run).await.unwrap().state;
+        let RunState::Ended(RunEnd::Failed(why)) = &ended else {
+            panic!("{ended:?}")
+        };
+        assert_eq!(why.reason.as_str(), "authority_ended");
+        let (_, mut runner) = two.runs().await;
+        runner.call(Callback::TakeRate, RATE).await.ok();
+    }
+}
+
 /// The other process: all of it in its order, from the run's own end on.
 #[tokio::test]
 async fn the_process_whose_person_comes_and_goes() {

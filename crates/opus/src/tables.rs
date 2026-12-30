@@ -74,7 +74,9 @@ arca::statements! { OpusTables;
         FROM opus_live l WHERE l.run_id = :run_id";
     ADD_LIVE = insert opus_live (run_id, athanor_id, person_id, standing_id, generation, opening,
         runner, claim_until, lease_until, deadline, settling, ended, refusal, written, closed_digest,
-        closed_answer, kill_owed, kept_until);
+        closed_answer, kill_owed, kept_until, record);
+    // What asked for a run that is open, by its place among the home's records.
+    ASKED_BY = query "SELECT l.record AS n FROM opus_live l WHERE l.run_id = :run_id";
     GIVE_OUT = update opus_live set "deadline = :deadline" where "run_id = :run_id AND ended IS NULL";
     CLAIM = update opus_live set "runner = :runner, lease_until = :lease_until"
         where "run_id = :run_id AND ended IS NULL AND runner IS NULL";

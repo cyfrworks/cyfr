@@ -29,7 +29,7 @@ impl ExecutionFences for OwnersFences {
         execution: Execution,
     ) -> Result<Option<Seq>, Refusal> {
         match execution {
-            Execution::Run { .. } => Ok(None),
+            Execution::Run { run, attempt } => opus::ports::Fences.asked_by(rows, run, attempt),
             Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
         }
     }

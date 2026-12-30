@@ -97,6 +97,19 @@ impl sanctum::ExecutionFences for RunFences {
         }
     }
 
+    fn asked_by(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: sanctum::Execution,
+    ) -> Result<Option<prima::Seq>, Refusal> {
+        match execution {
+            sanctum::Execution::Run { run, attempt } => {
+                opus::ports::Fences.asked_by(rows, run, attempt)
+            }
+            sanctum::Execution::Turn { .. } => Ok(None),
+        }
+    }
+
     fn place(
         &self,
         _: &arca::AthanorRead<'_, '_>,
