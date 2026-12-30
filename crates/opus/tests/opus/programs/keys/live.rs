@@ -5,14 +5,6 @@
 //! provider at the end of a real TLS connection: the key goes from its
 //! person's browser to the provider, and nobody between has it.
 
-#[path = "../../../../../sanctum/tests/live/teller.rs"]
-#[expect(
-    dead_code,
-    unreachable_pub,
-    reason = "it is the teller of every test that has a real one"
-)]
-mod teller;
-
 use std::net::{SocketAddrV4, TcpListener};
 
 use opus::EgressPolicy;
@@ -24,7 +16,7 @@ use sanctum::ops::{VaultHandlers, VaultPut};
 use sanctum::testing::recipient::seal_as_a_browser;
 
 use super::*;
-use teller::{Authority, Teller, UPSTREAM, own_address};
+use crate::live_teller::{Authority, Teller, UPSTREAM, own_address};
 
 const SECRET: &str = "sk-ant-canary/0123+456789";
 
