@@ -8,6 +8,7 @@ import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
+import { Drafts } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
 import { type SymbolName, aquaFace, symbol } from "./icons.ts";
@@ -18,7 +19,7 @@ import { People } from "./people.ts";
 import type { Place } from "./places.ts";
 import { run } from "./runs.ts";
 import { settings } from "./settings.ts";
-import { Draft, why } from "./thread.ts";
+import { why } from "./thread.ts";
 import { Threads } from "./threads.ts";
 
 const PAGES: [label: string, picture: SymbolName, place: Place][] = [
@@ -44,9 +45,9 @@ export function workspace(transport: Transport): void {
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
   let threadShown: ThreadView | undefined;
-  let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, restarted }) {
+      if (draft) drafts.restore(draft);
       live = home.state === "live";
       homeName.textContent = home.name;
       brand.setAttribute("title", home.name);
@@ -56,10 +57,6 @@ export function workspace(transport: Transport): void {
       appearance.reach(live, restarted);
       if (live) void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
-      if (draft !== undefined) {
-        if (threadShown) threadShown.restoreDraft(draft);
-        else keptDraft = draft;
-      }
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
@@ -68,7 +65,7 @@ export function workspace(transport: Transport): void {
     },
   });
   const appearance = new Appearance(kernel);
-  const drafts = new Draft(kernel);
+  const drafts = new Drafts(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
   const people = new People(kernel);
@@ -141,6 +138,8 @@ export function workspace(transport: Transport): void {
 
   function thread(named: string | undefined, fresh?: true): ThreadView {
     const [of, sits] = [threads.listed(named), threads.shared(named)];
+    // Today's is written in before it is known which thread it is, and once it is.
+    const desk = drafts.of(named === undefined || named === threads.today ? "today" : named);
     const made = threadView(
       ground,
       {
@@ -154,18 +153,16 @@ export function workspace(transport: Transport): void {
         changed(change) {
           if (!named) return;
           threads.change(named, change);
+          // Nothing is said any more in one that was left.
+          if (change.gone) desk.keep({ text: "", aside: false, files: [] });
           if (change.gone || change.archived) go({ page: "thread" });
           else if (change.title !== undefined) made.rename(change.title);
         },
       },
       named,
       live,
-      drafts,
+      desk,
     );
-    if (keptDraft !== undefined) {
-      made.restoreDraft(keptDraft);
-      keptDraft = undefined;
-    }
     if (named === undefined) today = made;
     const tools = el(
       "nav",

@@ -14,11 +14,12 @@ import { canvasPort } from "./canvas/port.ts";
 import { Cards, cardView } from "./cards.ts";
 import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
+import { type Desk, Drafts } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, offersPeople, picker, row, when } from "./parts.ts";
-import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
+import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { UNANSWERED } from "./unanswered.ts";
 
@@ -58,11 +59,10 @@ type Shown = View & { item: Item };
 export interface ThreadView extends View {
   adopt(thread: string): void;
   reach(live: boolean, restarted: boolean): void;
-  restoreDraft(draft: string): void;
   rename(title: string): void;
 }
 
-export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
+export function threadView(ground: Ground, kept: Kept, named?: string, live = true, desk: Desk = new Drafts(ground.kernel).of("")): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
   const blank = el("div", { class: "message-empty", hidden: "" }, symbol("threads"), el("strong", {}, "No messages yet"),
@@ -206,7 +206,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     canvas?.resize();
   }
 
-  const thread = new Thread(kernel, draw, named, people.me?.person, live, drafts);
+  const thread = new Thread(kernel, draw, named, people.me?.person, live);
   function updateSend(sending = thread.state.sending): void {
     send.disabled = sending || !hasMessage(body.value, attached);
   }
@@ -226,6 +226,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       : "Earlier messages are out of reach.";
   }
 
+  const written = desk.read();
+  if (written) {
+    body.value = written.text;
+    aside.checked = written.aside;
+  }
   audience();
 
   /** What goes with the next words is said above them, with the way to leave it out. */
@@ -293,6 +298,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         toWhom++;
         aside.checked = true;
         audience();
+        keeps();
         keepMessages(true);
         shows("talk");
         body.focus();
@@ -409,21 +415,28 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return { element, end: () => view.end?.() };
   }
 
+  /** What stands here is there when its person comes back to it. */
+  const keeps = () => desk.keep({ text: body.value, aside: aside.checked, files: attached });
+
   async function say(): Promise<void> {
     const text = body.value;
     const carried = attached;
     if (thread.state.sending || !hasMessage(text, carried)) return;
     const draft = composing;
+    keeps();
+    const ends = desk.sends();
     body.value = "";
     attach([]);
     const [to, with_] = [toWhom, withWhat];
     const id = await thread.send(text, carried, aside.checked, left ? undefined : pointed);
+    ends(id !== undefined);
     if (id !== undefined) {
       // What is said next is said to everyone again, with nothing of the canvas, unless its person says otherwise.
       // Where they have said so while these words were on their way, that is of the words to come, and stands.
       if (toWhom === to) {
         aside.checked = false;
         audience();
+        if (!over) keeps();
       }
       if (withWhat === with_) pointing(undefined);
       return void (carried.length > 0 && sentHere.set(id, carried));
@@ -432,14 +445,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (!over && composing === draft) body.value = text;
     if (attached.length === 0) attach(carried);
     else updateSend();
+    if (!over) keeps();
   }
   aside.addEventListener("change", () => {
     toWhom++;
     audience();
+    keeps();
   });
   body.addEventListener("input", () => {
     composing++;
-    thread.editDraft(body.value);
+    keeps();
     updateSend();
   });
   body.addEventListener("keydown", (event) => {
@@ -452,7 +467,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function attach(files: Attachment[]): void {
     attached = files;
     chosen.hidden = files.length === 0;
-    chosen.replaceChildren(...files.map((file) => button(`${file.name} ×`, () => attach(attached.filter((held) => held !== file)), { "aria-label": `Take ${file.name} off` })));
+    chosen.replaceChildren(...files.map((file) => button(`${file.name} ×`, () => {
+      attach(attached.filter((held) => held !== file));
+      keeps();
+    }, { "aria-label": `Take ${file.name} off` })));
     updateSend();
   }
   async function chooseFiles(): Promise<void> {
@@ -467,6 +485,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (attached.length + withBytes.length > FILES) return void (trouble.textContent = `A message carries ${FILES} files at most.`);
     const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
     attach([...attached, ...read]);
+    keeps();
     if (empty) trouble.textContent = `${empty.name} is empty. Choose a file with content.`;
   }
 
@@ -520,7 +539,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   keepMessages(true);
   shows("talk");
   showHistory(thread.state);
-  updateSend();
+  attach(written?.files ?? []);
   if (known) draws(known);
   addEventListener("resize", looked);
   // What the canvas says of who drew, used or spoke is said anew with their names.
@@ -540,12 +559,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       cards?.reach(live, restarted);
       thread.reach(live, restarted);
       showHistory(thread.state);
-    },
-    restoreDraft(draft) {
-      if (composing !== 0) return;
-      body.value = draft;
-      thread.restoreDraft(draft);
-      updateSend();
     },
     end() {
       over = true;
