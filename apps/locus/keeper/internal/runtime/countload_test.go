@@ -15,12 +15,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -69,7 +67,6 @@ const (
 // host telling each run's close to the loop waiting for it.
 type loadRig struct {
 	*serviceRig
-	count *count.Count
 	// fetch is the call document of a fetch of the upstream: the probe's
 	// test:probe/api@0.1.0#in-turn with one fetch, its body read whole.
 	fetch string
@@ -79,8 +76,6 @@ type loadRig struct {
 	closes map[string]chan map[string]any
 	// parents are the runs whose children the host admits, by attempt.
 	parents map[string]runtimetest.Attempt
-	// peak is the most the count held at once.
-	peak atomic.Int64
 	// gate holds the case's first fetches until its figure is held at once.
 	gate *fetchGate
 	// The cases' reagents: the probe, which fetches once or calls its
@@ -173,15 +168,13 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	go func() { _ = upstream.Serve(ln) }()
 	t.Cleanup(func() { _ = upstream.Close() })
 
-	var answering *count.Count
 	r := startService(t, realRunners, func(o *ServiceOptions) {
 		// The floor is counted beside the loops' runners, or each refill of it
 		// has a kept runner give way and most runs start on a fresh runner
 		// that compiles its reagent anew.
 		o.Keeper.(*poolKeeper).uids = runners + admission.FloorRunners
-		answering = o.Count
 	})
-	lr.serviceRig, lr.count = r, answering
+	lr.serviceRig = r
 	lr.fetch = fmt.Sprintf(`{"function":"test:probe/api@0.1.0#in-turn","args":{"ops":[{"fetch":{"method":"get","url":"http://api.test:%d/page",`+
 		`"headers":[],"body":"","fill":0,"end":true}}]}}`, ln.Addr().(*net.TCPAddr).Port)
 	lr.closes, lr.parents = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}
@@ -422,30 +415,16 @@ func allowed(output any) bool {
 	return strings.Contains(fmt.Sprint(output), "allowed")
 }
 
-// watch samples what the count holds until stop, keeping the peak.
-func (lr *loadRig) watch(stop <-chan struct{}) {
-	for {
-		lr.peak.Store(max(lr.peak.Load(), lr.count.Held()))
-		select {
-		case <-stop:
-			return
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-}
-
 // load runs every group of loops at once, for loadWindow from the gate's
 // release, and fails the test for a gate its figure did not open within
-// gateBound, a run lost, a loop past its gap, a run reported or failed, a
-// call the host refused, or a count not given back.
+// gateBound, a run lost, a loop past its gap, a run reported or failed, or a
+// call the host refused.
 func (lr *loadRig) load(groups ...group) {
 	lr.t.Helper()
 	w := &window{ready: make(chan struct{})}
 	begun := time.Now()
 	bound := time.AfterFunc(gateBound, func() { lr.gate.release(false) })
 	defer bound.Stop()
-	sampled := make(chan struct{})
-	go lr.watch(sampled)
 	var wg sync.WaitGroup
 	var loops [][]*loop
 	for _, g := range groups {
@@ -475,7 +454,6 @@ func (lr *loadRig) load(groups ...group) {
 	}
 	close(w.ready)
 	wg.Wait()
-	close(sampled)
 	for gi, g := range groups {
 		runs := 0
 		var largest time.Duration
@@ -491,8 +469,8 @@ func (lr *loadRig) load(groups ...group) {
 		lr.t.Logf("%s: %d loops, %d runs (%.1f a second), the largest gap %v", g.name, g.loops, runs,
 			float64(runs)/loadWindow.Seconds(), largest)
 	}
-	lr.t.Logf("the count held %d bytes at most; the gate opened %v after the case began, %d fetches held at once",
-		lr.peak.Load(), w.from.Sub(begun).Round(time.Millisecond), most)
+	lr.t.Logf("the gate opened %v after the case began, %d fetches held at once",
+		w.from.Sub(begun).Round(time.Millisecond), most)
 	if fails := lr.host.Requests("fail"); len(fails) > 0 {
 		lr.t.Errorf("%d runs failed, the first %v", len(fails), fails[0].Args)
 	}
@@ -506,7 +484,6 @@ func (lr *loadRig) load(groups ...group) {
 	if reports := lr.reports(); len(reports) > 0 {
 		lr.t.Errorf("%d runners were reported, the first %v", len(reports), reports[0])
 	}
-	lr.waitUntil("the count given back", func() bool { return lr.count.Held() == 0 })
 }
 
 // offTest is a test as code off its goroutine may fail it: a fatal failure

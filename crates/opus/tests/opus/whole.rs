@@ -64,7 +64,7 @@ impl Home {
             tasks: tasks.clone(),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             entries: Arc::new(compendium::ports::Facts),
-            fences: Arc::new(RunFences),
+            fences: Arc::new(RunFences::default()),
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);

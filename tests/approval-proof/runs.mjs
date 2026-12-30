@@ -12,7 +12,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 
 import { Refused } from "../lib/home.mjs";
 
-export const REAGENT = "r:local.openai:2.0.3";
+export const REAGENT = "r:local.openai:2.1.0";
 export const HOST = "api.openai.com";
 /** Where the reagent sends a key, as narrowly as may be said. */
 export const MODELS = { hosts: [HOST], scheme: "https", port: 443, methods: ["GET"], paths: ["/v1/models"] };
