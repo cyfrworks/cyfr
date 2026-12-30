@@ -8,6 +8,9 @@
 # over at once; and the runs and their places are kept in that folder too. Then what scripts/ci/command-needs.sh finds a command needs.
 set -euo pipefail
 
+# None of its waits is for ever: after ten minutes it says where it stands.
+[ -n "${GITHUB_CHECK_TEST_BOUND:-}" ] || GITHUB_CHECK_TEST_BOUND=yes exec timeout 600 bash "${BASH_SOURCE[0]}"
+
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-github-check-test.XXXXXX")
 S=$(cd "$S" && pwd -P)
@@ -15,7 +18,7 @@ S=$(cd "$S" && pwd -P)
 followers() { pgrep -f "^bash $root/scripts/lib/github-run.sh $S/kept/"; }
 started=()
 trap 'kill -KILL "${started[@]}" $(followers) 2>/dev/null || :; rm -rf "$S"' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'fail "it was ended, or took ten minutes: $(tail -qn 1 "$S"/said.* "$S/err" 2>/dev/null | sort | uniq -c)"' HUP INT TERM
 case_name=
 begin() { case_name=$1; echo "case $1"; }
 fail() { echo "FAIL: $case_name: $*" >&2; exit 1; }
