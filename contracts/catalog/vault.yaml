@@ -90,8 +90,16 @@ operations:
         kind: Kind
         provider: Provider
         client: Client
+        client.id: This CYFR is known there as
+        client.sign_in_url: People sign in at
+        client.exchange_url: Its tokens come from
         destination: Where it may be sent
-        placement: Sent as
+        destination.hosts: CYFR sends it only to
+        destination.scheme: Sent over
+        destination.port: At port
+        destination.methods: With these kinds of request
+        destination.paths: At these paths, and all below them
+        placement: Sent as, with {} for the secret
         disclosable: Whether code may see it
 
   # Where an account can be connected: the providers this home has a client
@@ -173,7 +181,12 @@ operations:
         name: Name
         provider: Provider
         destination: Where it may be sent
-        placement: Sent as
+        destination.hosts: CYFR sends it only to
+        destination.scheme: Sent over
+        destination.port: At port
+        destination.methods: With these kinds of request
+        destination.paths: At these paths, and all below them
+        placement: Sent as, with {} for the secret
         scopes: What it asks the provider for
 
   # What a secret is bound to is only ever narrowed. Sending it anywhere else,

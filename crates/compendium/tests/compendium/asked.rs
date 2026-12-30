@@ -22,6 +22,7 @@ use compendium::ops::{
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::digest::Digest;
 use prima::op::{CameTo, TurnApproval};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, Job};
@@ -41,7 +42,7 @@ use sanctum::{
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
-use crate::registry::{AT, OF, credential, head, published, takes};
+use crate::registry::{AT, OF, bundle, credential, head, published, signed_by, takes};
 use crate::seed::{EMPTY_WIT, component, release, tincture};
 use crate::support::{Home, entry, me};
 
@@ -80,7 +81,7 @@ fn another() -> EntryId {
 /// Has a source written at whichever revision it is at.
 const NOW: u64 = u64::MAX;
 /// Every entry a test touches.
-const ENTRIES: [&str; 15] = [
+const ENTRIES: [&str; 16] = [
     "r:local.kept",
     "r:local.other",
     "r:local.made",
@@ -94,6 +95,7 @@ const ENTRIES: [&str; 15] = [
     "t:local.built",
     "t:local.mine",
     "t:local.yours",
+    "t:local.longer",
     "s:local.kept",
     "s:local.pack",
 ];
@@ -121,9 +123,26 @@ fn builds() -> FakeBuilds {
             builds = builds.builds(sources, Ok(outputs));
         }
     }
-    let source = BUILT.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
     let page = vec![("dist/index.html".to_owned(), b"<p>".to_vec())];
-    builds.builds(FakeBuilds::sources(&source), Ok(page))
+    for source in [
+        BUILT.map(|(path, text)| (path, text.to_owned())).to_vec(),
+        full(),
+    ] {
+        let source = source.into_iter();
+        let source = source.map(|(path, text)| (path.to_owned(), text.into_bytes()));
+        let source: Vec<_> = source.collect();
+        builds = builds.builds(FakeBuilds::sources(&source), Ok(page.clone()));
+    }
+    builds
+}
+
+/// The same source with as much beside it as one holds, to the last byte.
+fn full() -> Vec<(&'static str, String)> {
+    let mut source = BUILT.map(|(path, text)| (path, text.to_owned())).to_vec();
+    source.push(("src/more.ts", "/".repeat(900_000)));
+    let bytes: usize = source.iter().map(|(_, text)| text.len()).sum();
+    source.push(("src/rest.ts", "/".repeat(1024 * 1024 - bytes)));
+    source
 }
 
 /// The source of a tincture that a tool builds.
@@ -1234,6 +1253,234 @@ async fn a_card_says_every_other_place_an_entry_would_send_to() {
             home.ships_sending(version, says).await;
         }
     }
+}
+
+/// An entry that is held to less than a pattern of hosts sends on to what is
+/// left of that, and its card says to which, beside what it sends to no more.
+#[tokio::test]
+async fn a_card_says_what_stays_of_a_pattern_that_is_narrowed() {
+    let (all, one, other) = ("*.fam.example", "x.fam.example", "y.other.example");
+    let any = "Any public host";
+    let versions = [
+        ("1.0.0", vec![all]),
+        ("1.1.0", vec![one]),
+        ("1.2.0", vec![one, other]),
+        ("1.3.0", vec!["*"]),
+        ("1.4.0", vec![other]),
+        ("1.5.0", vec!["*.x.fam.example", all]),
+    ];
+    let home = Turned::new().await;
+    for (version, hosts) in &versions {
+        let says = json!({ "caps": { "egress": { "domains": hosts } } });
+        home.ships_sending(version, &says).await;
+    }
+    let (sends_to, less, instead, stays) = (
+        "Sends requests to?",
+        "No longer sends to?",
+        "Instead of?",
+        "Still sends to?",
+    );
+    for (first, next, says) in [
+        ("1.0.0", "1.1.0", vec![(less, all), (stays, one)]),
+        (
+            "1.0.0",
+            "1.2.0",
+            vec![(sends_to, other), (instead, all), (stays, one)],
+        ),
+        // Of nothing that stays nothing is said, nor of what never went.
+        ("1.0.0", "1.4.0", vec![(sends_to, other), (instead, all)]),
+        ("1.2.0", "1.1.0", vec![(less, other)]),
+        ("1.5.0", "1.0.0", vec![]),
+        (
+            "1.3.0",
+            "1.1.0",
+            vec![("No longer sends to", any), (stays, one)],
+        ),
+    ] {
+        home.does("entry.activate", sends(first, None)).await;
+        let card = home.asked("entry.activate", &sends(next, None)).await;
+        let (_, _, facts) = home.shown(card).await;
+        let labels = [sends_to, "No longer sends to", less, instead, stays];
+        let places = facts.iter().filter(|(it, _)| labels.contains(&&**it));
+        let places: Vec<_> = places.map(|(it, value)| (&**it, &**value)).collect();
+        assert_eq!(places, says, "{first} {next}");
+        home.says(card, "deny").await.unwrap();
+    }
+
+    // However many stay, their person is asked as they were.
+    let part = "m".repeat(55);
+    let many: Vec<_> = (10..74)
+        .map(|nth| format!("x{nth}.{part}.{part}.{part}.fam.example"))
+        .collect();
+    let says = json!({ "caps": { "egress": { "domains": many } } });
+    home.ships_sending("2.0.0", &says).await;
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    let card = home.asked("entry.activate", &sends("2.0.0", None)).await;
+    let (_, _, facts) = home.shown(card).await;
+    let said: Vec<_> = facts.iter().filter(|(it, _)| it == stays).collect();
+    let more = "and 62 more that it could send to before";
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].1, format!("{}, {}, {more}", many[0], many[1]));
+}
+
+/// What stays is said where the card has a fact left for it, and keeps nobody
+/// from being asked where it has none.
+#[tokio::test]
+async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
+    let home = Turned::new().await;
+    for (version, host) in [("1.0.0", "*.fam.example"), ("2.0.0", "x.fam.example")] {
+        let says = json!({
+            "caps": { "egress": { "domains": [host] } },
+            "defaults": { "memo": "short" },
+        });
+        home.ships_sending(version, &says).await;
+    }
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    // What was changed fills so many facts, whole.
+    for (pieces, stays) in [(25, 1), (26, 0)] {
+        let memo = json!({ "memo": "a".repeat((pieces - 1) * 512 + 200) });
+        let next = sends("2.0.0", Some(memo.clone()));
+        let card = home.asked("entry.activate", &next).await;
+        let (_, _, facts) = home.shown(card).await;
+        let of = |label: &str| -> Vec<&str> {
+            let named = facts.iter().filter(|(it, _)| it == label);
+            named.map(|(_, value)| value.as_str()).collect()
+        };
+        assert_eq!(facts.len(), 32);
+        assert_eq!(of("Changed defaults?").len(), pieces);
+        assert_eq!(of("Changed defaults?").concat(), memo.to_string());
+        assert_eq!(of("No longer sends to?"), ["*.fam.example"]);
+        assert_eq!(of("Still sends to?"), vec!["x.fam.example"; stays]);
+        // The same asked again is the same question.
+        let again = home
+            .calls(&home.turn, "entry.activate", next)
+            .await
+            .unwrap();
+        assert_eq!(again["asked"]["card"], json!(card.to_string()));
+        home.says(card, "deny").await.unwrap();
+    }
+    // Of all else nothing is left out.
+    let memo = json!({ "memo": "a".repeat(26 * 512 + 200) });
+    let longer = sends("2.0.0", Some(memo));
+    let why = home.refused("entry.activate", &longer).await;
+    assert_eq!(why, "line_not_shown");
+}
+
+/// No card says that an entry sends to a place no more while a wider name of
+/// the version it would run has that in it: a run may go there all the same.
+#[tokio::test]
+async fn a_card_says_of_no_place_that_it_goes_while_it_may_be_sent_to() {
+    let (a, b) = ("https://a.example", "https://b.example");
+    let (x, x1) = ("https://x.fam.example", "https://x.fam.example/v1");
+    let (all, one) = ("*.fam.example", "x.fam.example");
+    let home = Turned::new().await;
+    for (version, hosts, at) in [
+        ("1.0.0", vec!["{at}", all], x),
+        ("1.1.0", vec![all], x),
+        ("2.0.0", vec!["{at}", one], a),
+        ("3.0.0", vec!["{at}", "*"], a),
+        ("3.1.0", vec!["*"], a),
+        ("4.0.0", vec!["{at}"], a),
+        ("4.1.0", vec!["{at}", "{to}"], a),
+        ("4.2.0", vec!["{to}"], a),
+    ] {
+        let says = json!({
+            "caps": { "egress": { "domains": hosts } },
+            "defaults": { "at": at, "to": x },
+        });
+        home.ships_sending(version, &says).await;
+    }
+    let (sends_to, less, instead, stays) = (
+        "Sends requests to?",
+        "No longer sends to?",
+        "Instead of?",
+        "Still sends to?",
+    );
+    let at = |at: &str| Some(json!({ "at": at }));
+    for (first, next, says) in [
+        // A pattern has it in it, its host is there by its own name, and any
+        // host is.
+        (sends("1.0.0", None), sends("1.1.0", None), vec![]),
+        (
+            sends("2.0.0", at(x1)),
+            sends("2.0.0", Some(json!({}))),
+            vec![(sends_to, a)],
+        ),
+        (
+            sends("3.0.0", at(x1)),
+            sends("3.0.0", at(b)),
+            vec![(sends_to, b)],
+        ),
+        (sends("3.0.0", at(x)), sends("3.1.0", None), vec![]),
+        // So it is with a wider one that is new itself.
+        (
+            sends("4.0.0", at(x1)),
+            sends("1.1.0", None),
+            vec![(sends_to, all)],
+        ),
+        // Another address of the same host stays, and is said to.
+        (
+            sends("4.1.0", at(x1)),
+            sends("4.2.0", None),
+            vec![(less, x1), (stays, x)],
+        ),
+        // Of what goes for good it is said as ever.
+        (
+            sends("4.0.0", at(x1)),
+            sends("4.0.0", at(b)),
+            vec![(sends_to, b), (instead, x1)],
+        ),
+    ] {
+        home.does("entry.activate", first.clone()).await;
+        let card = home.asked("entry.activate", &next).await;
+        let (_, _, facts) = home.shown(card).await;
+        let labels = [
+            sends_to,
+            less,
+            instead,
+            stays,
+            "No longer sends to",
+            "Instead of",
+        ];
+        let places = facts.iter().filter(|(it, _)| labels.contains(&&**it));
+        let places: Vec<_> = places.map(|(it, value)| (&**it, &**value)).collect();
+        assert_eq!(places, says, "{first} {next}");
+        home.says(card, "deny").await.unwrap();
+        home.does("entry.activate", sends("4.0.0", Some(json!({}))))
+            .await;
+    }
+}
+
+/// A version nobody was told the places of is not run by its name while the
+/// entry is switched off either, and says what helps then: it is chosen.
+#[tokio::test]
+async fn a_version_of_an_entry_that_is_switched_off_is_run_once_it_is_chosen() {
+    let home = Turned::new().await;
+    let (ships, changed) = ("https://gw.example/a", "https://gw.example/b");
+    home.ships_sending("1.0.0", &sending(&["gw.example"], "at", ships))
+        .await;
+    let changes = json!({ "at": changed });
+    home.does("entry.activate", sends("1.0.0", Some(changes)))
+        .await;
+    home.ships_sending("2.0.0", &sending(&["{at}"], "at", ships))
+        .await;
+    home.does("entry.deactivate", json!({ "entry": "r:local.sends" }))
+        .await;
+    let runs = async || {
+        let named = entry("r:local.sends:2.0.0");
+        let read = home.home.read(athanor_of(me()), move |compendium, rows| {
+            Ok(compendium.entries().runnable(rows, &named)?.addresses)
+        });
+        read.await
+    };
+    let why = runs().await.unwrap_err();
+    assert_eq!(why.reason.as_str(), "changes_do_not_fit");
+    // Its page has no form for the changes until a version is in use.
+    let helps = "Choose that version on its page under Entries, and it can be run. If a version \
+                 is in use, saving the changes there again does the same.";
+    assert!(why.message.ends_with(helps), "{}", why.message);
+    home.does("entry.activate", sends("2.0.0", None)).await;
+    assert_eq!(runs().await.unwrap(), [changed]);
 }
 
 /// Having an entry send somewhere else is asked about each time, whatever was
@@ -2377,6 +2624,33 @@ async fn what_is_copied_of_a_built_tincture_is_part_of_what_was_allowed() {
     home.says(anew, "allow_once").await.unwrap();
     assert_eq!(copied(&home).await, pages);
 
+    // One that its new name alone makes too large is said to be that, and
+    // not its pages, which are a few letters.
+    let home = Turned::new().await;
+    for (at, (path, text)) in [0, NOW, NOW, NOW].into_iter().zip(full()) {
+        let content = json!({ "text": text });
+        let file = json!({ "entry": "t:local.built", "at": at, "path": path, "content": content });
+        home.does("source.write", file).await;
+    }
+    home.does("build.compile", json!({ "entry": "t:local.built" }))
+        .await;
+    home.home.tasks.settle().await;
+    for (into, says) in [
+        ("t:local.mine", "The source it was built from"),
+        (
+            "t:local.longer",
+            "Its pages. The source it was built from is too large under its new name to be \
+             changed here",
+        ),
+    ] {
+        let forks = json!({ "entry": "t:local.built:1.0.0", "into": into });
+        let card = home.asked("entry.fork", &forks).await;
+        let (_, _, facts) = home.shown(card).await;
+        let copies = facts.iter().find(|(label, _)| label == "Copies");
+        assert_eq!(copies.unwrap().1, says, "{into}");
+        home.says(card, "deny").await.unwrap();
+    }
+
     // A copy of a reagent is of its version, whatever its source is by then.
     let home = Turned::new().await;
     home.does("build.compile", json!({ "entry": "r:local.made" }))
@@ -2397,9 +2671,6 @@ async fn a_card_shows_what_would_be_done() {
     let home = Turned::new().await;
     let publishes = home.publishes("r:alice.sky:1.0.0").await;
     let release = digest(&publishes);
-    let mut signed = publishes.clone();
-    signed["signature"] =
-        r#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{"signature":"nobody reads this"}}"#.into();
     let whole = "Always allows";
     let hidden = "src/a\\u{202e}b.rs";
     let cases = [
@@ -2532,19 +2803,6 @@ async fn a_card_shows_what_would_be_done() {
                 ("Registry", AT),
                 ("Version?", "1.0.0"),
                 ("Digest", release.as_str()),
-                ("Credential", "My registry"),
-            ],
-        ),
-        (
-            "entry.publish",
-            signed,
-            "Publish this",
-            vec![
-                ("Entry?", "r:alice.sky"),
-                ("Registry", AT),
-                ("Version?", "1.0.0"),
-                ("Digest", release.as_str()),
-                ("Signature", "114 bytes nobody checked, public beside it"),
                 ("Credential", "My registry"),
             ],
         ),
@@ -2939,6 +3197,45 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
         .await;
 }
 
+/// Under a key, a turn's release is asked about with its signature, which was
+/// checked before anybody is asked, and another signature is another asking.
+#[tokio::test]
+async fn a_turn_publishes_a_signed_release_under_the_key_its_namespace_is_held_to() {
+    let home = Turned::new().await;
+    compendium::testkit::places(&home.home.compendium, athanor_of(me()), signed_by(7)).await;
+    let unsigned = json!({ "entry": "r:alice.sky:1.0.0" });
+    let shown = home.goes("entry.publish", &unsigned).await;
+    let digest = shown["unpublished"]["digest"].as_str().unwrap().to_owned();
+    assert_eq!(shown["unpublished"]["to_sign"], true);
+    let call = |signature: Option<String>| {
+        let mut call = json!({ "entry": "r:alice.sky:1.0.0", "public": true, "digest": digest });
+        if let Some(signature) = signature {
+            call["signature"] = signature.into();
+        }
+        call
+    };
+    let of = Digest::parse(&digest).unwrap();
+    for (signature, reason) in [
+        (None, "signature_missing"),
+        (Some(bundle(8, of)), "signature_refused"),
+    ] {
+        assert_eq!(
+            home.refused("entry.publish", &call(signature)).await,
+            reason
+        );
+    }
+    let card = home
+        .asked("entry.publish", &call(Some(bundle(7, of))))
+        .await;
+    let (_, _, facts) = home.shown(card).await;
+    let signed = (
+        "Signature".to_owned(),
+        "Good, and public beside it".to_owned(),
+    );
+    assert!(facts.contains(&signed), "{facts:?}");
+    assert!(home.custody.asked().is_empty());
+}
+
 #[tokio::test]
 async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() {
     let home = Turned::new().await;
@@ -2947,12 +3244,16 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     assert!(home.custody.asked().is_empty());
     let card = home.asked("entry.publish", &publishes).await;
     home.says(card, "allow_once").await.unwrap();
-    // With a signature nobody saw it is another release that is public.
+    // What is put beside a release is its signature. A bundle is taken only
+    // where the namespace is held to a key that it can be checked by: with
+    // none, nobody is even asked.
     let mut signed = publishes.clone();
     signed["signature"] =
         r#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{"signature":"another"}}"#.into();
-    let other = home.asked("entry.publish", &signed).await;
-    assert_ne!(other, card);
+    assert_eq!(
+        home.refused("entry.publish", &signed).await,
+        "signature_unasked"
+    );
     // Nor is it sent with another credential than they were shown.
     home.uses(spare()).await;
     assert_ne!(home.asked("entry.publish", &publishes).await, card);

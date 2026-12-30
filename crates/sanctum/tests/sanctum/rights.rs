@@ -58,6 +58,7 @@ macro_rules! writes_a_note {
                 recorded: true,
                 resource: None,
                 labels: &[],
+                as_written: &[],
                 summary: "",
                 args_schema: None,
                 title: "Act",

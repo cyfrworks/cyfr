@@ -86,10 +86,18 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
-        "digest": "As it was looked at",
+        "digest": "Fingerprint of what you looked at",
         "sent": "Sent",
+        "sent.delivery": "Header that tells deliveries apart",
+        "sent.header": "Header with the signature",
+        "sent.prefix": "What stands before the signature",
         "signed_with": "Signed with",
         "starts": "Starts",
+        "starts.reagent.entry": "Starts the reagent",
+        "starts.reagent.function": "By its function",
+        "starts.reagent.input": "With",
+        "starts.thread.note": "What it writes there",
+        "starts.thread.thread": "Writes in the thread",
         "title": "Called"
       },
       "sentence": "Whoever can sign with this credential can start this under your name, until you end it.",

@@ -42,6 +42,7 @@ const fn of_a_canvas(name: &'static str, effect: Effect, replay: Replay) -> OpDe
         recorded: true,
         resource: None,
         labels: &[],
+        as_written: &[],
         summary: "Draw on a thread's canvas.",
         args_schema: Some(
             r#"{"type":"object","additionalProperties":false,"required":["thread","base"],"properties":{"thread":{"type":"string","minLength":40,"maxLength":40},"base":{"type":"integer","minimum":0}}}"#,

@@ -23,10 +23,11 @@ use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::Attach;
 use sanctum::cards::{Allowed, Fact, LineKind, To};
+use tokio::time::Instant;
 
 use super::{
     CALL_WITHIN, Guarded, LOST, Live, Of, Step, answered, by_number, decide, denied, once,
-    provider, standing_answer, unconnected, unplaced, unread,
+    provider, standing_answer, unplaced, unread,
 };
 use crate::core::egress::chosen;
 use crate::core::{self, Asked, Standing, Url};
@@ -90,9 +91,9 @@ fn blocked(addresses: &[(IpAddr, Verdict)]) -> &'static str {
     }
 }
 
-/// Has the `run` say that it was refused a request nobody was asked about, for
-/// where that would go, and counts the request as one of its rate.
-fn unasked(live: &Live<'_, '_>, run: &Of, runnable: &Runnable) -> Result<(), Refusal> {
+/// Has the `run` say that it was refused a request for where that would go,
+/// and counts the request as one of its rate, which nothing sent counts.
+fn astray(live: &Live<'_, '_>, run: &Of, runnable: &Runnable) -> Result<(), Refusal> {
     denied(live, "private_ip_blocked")?;
     let bucket = format!("http:{}", runnable.entry);
     rows::take(&live.rows, run.run, &bucket, &runnable.limits, now_ms())?;
@@ -150,12 +151,21 @@ fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Opti
     Some(Answer::guest(kind, &message))
 }
 
-/// What a guest is told of an account whose token could not be renewed.
-fn unrenewed(why: &Refusal) -> Answer {
-    if why.class == Class::SetupRequired {
-        unconnected(&why.message)
-    } else {
-        Answer::guest("request_failed", &why.message)
+/// What a guest is told of the request `call_id` that its person allowed and
+/// whose credential could not be used all the same. Their yes is used up by
+/// then, so it failed, as one that the teller did not send.
+fn unsent(call_id: &str, why: Refusal) -> Answer {
+    let kind = match why.class {
+        Class::SetupRequired | Class::NotFound => "setup_required",
+        _ => "request_failed",
+    };
+    Answer::Frames {
+        call_id: call_id.to_owned(),
+        sent: Err(NotSent {
+            kind,
+            message: why.message.into_owned(),
+        }),
+        until: Instant::now(),
     }
 }
 
@@ -288,7 +298,7 @@ impl Opus {
                 return answered(Answer::refused(why));
             }
             if let Some(why) = refused {
-                unasked(&live, &at, &runnable)?;
+                astray(&live, &at, &runnable)?;
                 return answered(Answer::refused(why));
             }
             let guarded = Guarded {
@@ -315,7 +325,16 @@ impl Opus {
         }
         let judged = self.judged(url.name()).await;
         let Some(address) = chosen(&judged) else {
-            return Answer::refused(blocked(&judged));
+            let why = blocked(&judged);
+            return self
+                .answered(move |tx| {
+                    let live = of.live(tx, false)?;
+                    if !judged.is_empty() {
+                        astray(&live, &of, &live.runnable(&of)?)?;
+                    }
+                    Ok(Answer::refused(why))
+                })
+                .await;
         };
         let Ok(id) = random::<9>() else {
             return Answer::refused("unavailable");
@@ -460,7 +479,7 @@ impl Opus {
                 return answered(Answer::guest("domain_blocked", message));
             }
             if let Some(why) = refused_at {
-                unasked(&live, &at, &runnable)?;
+                astray(&live, &at, &runnable)?;
                 return answered(not_sent_to(why));
             }
             let guarded = Guarded {
@@ -518,12 +537,21 @@ impl Opus {
             // An account's token that is about to end is renewed first, which
             // sends nothing of the run's.
             let renewed = self.renewed(allowed).await;
-            let allowed = renewed.map_err(|why| unrenewed(&why))?;
+            let allowed = renewed.map_err(|why| unsent(&call_id, why))?;
             // Allowed, and only now looked up. The teller dials what the home
             // pins: a public address, or a private one of a host the operator
             // listed.
             let judged = self.judged(url.name()).await;
-            let address = chosen(&judged).ok_or_else(|| not_sent_to(blocked(&judged)))?;
+            let Some(address) = chosen(&judged) else {
+                let (at, refused) = (of.clone(), not_sent_to(blocked(&judged)));
+                let said = self.answered(move |tx| {
+                    if !judged.is_empty() {
+                        denied(&at.live(tx, false)?, "private_ip_blocked")?;
+                    }
+                    Ok(refused)
+                });
+                return Err(said.await);
+            };
             let timeout = prima::locus::authority::parse_duration(&limits.timeout);
             let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
             let timeout_ms = timeout.unwrap_or(30_000);
@@ -551,16 +579,13 @@ impl Opus {
             // nobody can take it back: a home that goes away meanwhile finds
             // it so. The credential is held to be there still, as it was
             // allowed.
-            let (at, post) = (of.clone(), post.clone());
+            let (at, post, unsent_as) = (of.clone(), post.clone(), call_id.clone());
             let still = self.step(move |tx| {
                 let live = at.live(tx, false)?;
                 match at.sanctum.cards().stands(tx, &allowed) {
                     Ok(()) => {}
-                    Err(why) if why.class == Class::NotFound => {
-                        return answered(unconnected(&why.message));
-                    }
-                    Err(why) if why.class == Class::Stale => {
-                        return answered(Answer::guest("request_failed", &why.message));
+                    Err(why) if matches!(why.class, Class::NotFound | Class::Stale) => {
+                        return answered(unsent(&unsent_as, why));
                     }
                     Err(why) => return Err(why.into()),
                 }
@@ -583,7 +608,7 @@ impl Opus {
         // From here the request may be on its way. It is waited for as long
         // as it may take, and its body is read no longer than that.
         let within = Duration::from_millis(timeout_ms);
-        let until = tokio::time::Instant::now() + within;
+        let until = Instant::now() + within;
         let send = place.sends(allowed, attach);
         match handed_over(send, within, gone).await {
             Some(sent) => {
@@ -619,14 +644,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_request_the_teller_was_handed_and_never_answered_is_of_unknown_fate() {
         let within = Duration::from_secs(180);
-        let began = tokio::time::Instant::now();
+        let began = Instant::now();
         // The teller has the request, and its head never comes.
         let stalled = std::future::pending::<Result<sanctum::Attached, Refusal>>;
         let (leaves, there) = Token::new();
         assert!(handed_over(stalled(), within, &there).await.is_none());
         assert_eq!(began.elapsed(), within);
         // Or whoever asked is gone first, and it is waited for no longer.
-        let (began, later) = (tokio::time::Instant::now(), Duration::from_secs(7));
+        let (began, later) = (Instant::now(), Duration::from_secs(7));
         let gone = async {
             tokio::time::sleep(later).await;
             leaves.cancel();

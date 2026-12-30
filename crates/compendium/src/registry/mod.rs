@@ -20,7 +20,9 @@ mod signature;
 
 use std::sync::Arc;
 
-use arca::{HomeRead, HomeTx, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
+use arca::{
+    HomeRead, HomeTx, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Value, WriteTx,
+};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal, Revision};
 use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
@@ -84,7 +86,7 @@ const IN_USE: Refusal = Refusal::new(
 const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("registry_changed"),
-    "What is chosen for this registry was changed meanwhile, and nothing more was asked of it. Try again.",
+    "What is chosen for this registry, or the key its namespace is held to, was changed meanwhile, and nothing more was done. Try again.",
 );
 const FULL: Refusal = Refusal::new(
     Class::Conflict,
@@ -263,7 +265,21 @@ pub(crate) struct Place {
     /// What the person keeps for it. None is a registry that is asked
     /// without one.
     pub(crate) credential: Option<EntryId>,
+    /// The namespace that is asked for there, where it is one's entries.
+    pub(crate) namespace: Option<String>,
     pub(crate) signer: Option<Signer>,
+}
+
+impl Place {
+    /// What its requests are let out by.
+    pub(crate) fn chosen(&self) -> Chosen {
+        let held = self.namespace.clone();
+        Chosen {
+            address: self.address.to_string(),
+            credential: self.credential,
+            held: held.map(|namespace| (namespace, self.signer.clone())),
+        }
+    }
 }
 
 /// What the person keeps for the registry at `address`, in its one spelling,
@@ -276,19 +292,17 @@ fn chosen_for(own: &Settings, home: &Settings, address: &str) -> Result<Option<E
     Ok(used.and_then(|it| it.credential))
 }
 
-/// Fails unless a request to `address` may still go, decided where it is let
-/// out: that registry is one there is, and what was `chosen` for it before
-/// its name was looked up is chosen still.
+/// Fails unless a request may still go, decided where it is let out: its
+/// registry is one there is, and what was `chosen` before its name was looked
+/// up is chosen still.
 pub(crate) fn still_chosen<O: Operation>(
     tx: &ReadTx<'_>,
     call: &Admitted<O>,
-    address: &str,
-    chosen: Option<EntryId>,
+    chosen: &Chosen,
 ) -> Result<(), Refusal> {
     let (own, _) = own(&tx.athanor(&call.enter(tx)?))?;
     let (home, _) = defaults(&tx.home())?;
-    let now = chosen_for(&own, &home, address)?;
-    (now == chosen).then_some(()).ok_or(CHANGED)
+    chosen.stands(&own, &home)
 }
 
 /// Where `namespace` comes from: the registry `asked` for, if it is one that
@@ -310,13 +324,56 @@ pub(crate) fn place(
     let address = Address::parse(chosen.ok_or(NO_REGISTRY)?)?;
     let named = address.to_string();
     let credential = chosen_for(own, home, &named)?;
-    let signer = |of: Option<&Namespace>| of.and_then(|of| of.signer.clone());
-    let signer = signer(theirs).or(signer(mine));
     Ok(Place {
         address,
         credential,
-        signer: signer.as_deref().map(Signer::parse).transpose()?,
+        namespace: Some(namespace.to_owned()),
+        signer: held_to(own, home, namespace)?,
     })
+}
+
+/// The key `namespace` is held to: the home's, whatever its person chose, else
+/// their own, else none.
+fn held_to(own: &Settings, home: &Settings, namespace: &str) -> Result<Option<Signer>, Refusal> {
+    let signer = |of: Option<&Namespace>| of.and_then(|of| of.signer.clone());
+    let signer = signer(home.of(namespace)).or(signer(own.of(namespace)));
+    signer.as_deref().map(Signer::parse).transpose()
+}
+
+/// What the requests of one call are let out by, as it stood before the
+/// first of them: the registry, what its person keeps for it, and the key its
+/// namespace is held to, where it is of one.
+#[derive(Clone)]
+pub(crate) struct Chosen {
+    address: String,
+    credential: Option<EntryId>,
+    held: Option<(String, Option<Signer>)>,
+}
+
+impl Chosen {
+    /// Fails unless all of it is chosen still. A namespace that is held to
+    /// another key by now, or to one where it was held to none, is as a
+    /// registry that was given another credential: what was begun is not
+    /// gone on with.
+    fn stands(&self, own: &Settings, home: &Settings) -> Result<(), Refusal> {
+        let mut same = chosen_for(own, home, &self.address)? == self.credential;
+        if let Some((namespace, signer)) = &self.held {
+            same &= held_to(own, home, namespace)? == *signer;
+        }
+        same.then_some(()).ok_or(CHANGED)
+    }
+}
+
+/// The same as `still_chosen`, in the write that keeps what a pull brought:
+/// what was chosen may have changed after the last request went.
+pub(crate) fn chosen_as_kept(
+    tx: &WriteTx<'_>,
+    rows: &impl ScopedRead,
+    chosen: &Chosen,
+) -> Result<(), Refusal> {
+    let (own, _) = own(rows)?;
+    let Kept(home, _) = Kept::of_home(tx.home::<CompendiumTables>().one(DEFAULTS, ())?);
+    chosen.stands(&own, &home)
 }
 
 /// A row of settings, and the revision it is at.

@@ -146,6 +146,16 @@ test("what a kind's secret cannot be is said before anyone signs, as its teller 
   assert.equal(unfit("bundle", { a: "x".repeat(8192), b: "x".repeat(8192) }), "That is longer than a secret may be.");
 });
 
+test("whoever pasted a secret that was hidden already is told so, whichever kind it is for", () => {
+  // The same file, `no_credential_is_the_mask_itself`.
+  const hidden = "This secret was hidden where you copied it: [REDACTED] stands in its place. Copy it from where it is shown whole.";
+  const as = (kind: Credential["kind"], value: string) => (kind === "bundle" ? { id: "AKIA", key: value } : documentOf(kind, value));
+  for (const kind of ["api_key", "registry", "chat", "signing", "oauth_client", "bundle"] as const) {
+    for (const value of ["[REDACTED]", "Bearer [REDACTED]"]) assert.equal(unfit(kind, as(kind, value)), hidden, `${kind} ${value}`);
+  }
+  for (const value of ["REDACTED", "[REDACTED", "[REDACTED]x", "x[REDACTED]", "[REDACTED] x"]) assert.equal(unfit("signing", as("signing", value)), undefined, value);
+});
+
 test("a client's secret goes to the one address it is traded at, over HTTPS", () => {
   const at = { hosts: ["id.example"], scheme: "https", methods: ["POST"] };
   assert.deepEqual(tradedAt("https://id.example/token/"), { ...at, port: 443, paths: ["/token"] });
@@ -743,6 +753,26 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   assert.equal(dialog.open, false);
 });
 
+test("each field of a credential says what it holds it to, and what it means to leave one empty", () => {
+  const { forms, dialog, field, choose } = forms_();
+  void forms.secret();
+  const says = (label: string) => {
+    const id = field(label).getAttribute("aria-describedby");
+    const told = dialog.querySelectorAll("small").filter((one: Json) => one.getAttribute("id") === id);
+    assert.equal(told.length, 1, label);
+    return told[0]?.textContent ?? "";
+  };
+  assert.match(says("Hosts"), /^CYFR sends it to these servers and to no other\./);
+  assert.match(says("Paths"), /and not \/v10\. Left empty, or with \/ among them, it goes to every path on those servers\./);
+  assert.match(says("Methods"), /GET reads, POST sends something.* Name one at least\./);
+  assert.match(says("Sent as"), /one place in a request/);
+  assert.match(says("Provider"), /come before others that fit\. Left empty/);
+  for (const [kind, labels] of [["bundle", ["Provider"]], ["oauth", ["Hosts", "Paths", "Methods", "What to ask it for"]], ["oauth_client", ["Provider", "Client ID", "Its sign-in", "Where it trades"]]] as const) {
+    choose(kind);
+    for (const label of labels) assert.notEqual(says(label), "", `${kind} ${label}`);
+  }
+});
+
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {
   const { key, intake } = await teller();
   const goes = ["Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret"];
@@ -970,6 +1000,18 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   field("Code").dispatch("change");
   assert.equal(says(), "CYFR sends it to the addresses you name. Code that you allow on a card sees it, and can send it anywhere it may reach.");
   assert.equal((choose("chat"), says()), kept);
+  // The tick is made from the methods, whoever wrote them: taken out of them by hand, it is gone.
+  choose("registry");
+  const [tick, sent] = [field("It is a publishing key") as Json, field("Methods")];
+  tick.checked = true;
+  field("It is a publishing key").dispatch("change");
+  assert.deepEqual([sent.value, tick.checked], ["GET, HEAD, POST, PUT", true]);
+  for (const [typed, is] of [["GET, HEAD", false], ["get head put post", true], ["POST", false]] as const) {
+    sent.value = typed;
+    sent.dispatch("input");
+    assert.equal(tick.checked, is, typed);
+  }
+  choose("chat");
   // A registry's says which key gets entries and which publishes them.
   assert.equal((choose("registry"), says()), "CYFR sends it to the registry you name and nowhere else. One that only gets entries goes with GET and HEAD. A publishing key, which a registry makes for one namespace, goes with POST and PUT too: tick that below. Nobody can read it back.");
   for (const [kind, said] of [

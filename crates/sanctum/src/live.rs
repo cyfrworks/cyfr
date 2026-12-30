@@ -338,7 +338,7 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
     })
 }
 
-fn written(why: &Refusal) -> Option<String> {
+pub(crate) fn written(why: &Refusal) -> Option<String> {
     serde_json::to_string(why).ok()
 }
 
@@ -351,11 +351,13 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
         let at_work = core.at_work.has(RecordId(earlier.id));
         return Err(if at_work { STILL_AT_WORK } else { NOT_KNOWN }.into());
     }
+    // What was kept and does not read is not what was never kept.
     let read = earlier.read_scopes.as_deref();
-    let read: Option<ScopeSet> = read.and_then(|text| serde_json::from_str(text).ok());
+    let read = read.map(serde_json::from_str::<ScopeSet>).transpose();
+    let read = read.map_err(|_| NOT_KNOWN);
     match &earlier.refusal {
         None => {
-            let read = read.ok_or(NOT_KNOWN)?;
+            let read = read?.ok_or(NOT_KNOWN)?;
             Ok(Recorded::Again(RecordId(earlier.id), read))
         }
         // Another turn may have been asked elsewhere, and what this one was
@@ -365,7 +367,7 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
         // told from, which a refusal of before this was kept does not say.
         Some(why) => {
             let why: Refusal = serde_json::from_str(why).unwrap_or(NOT_KNOWN);
-            Err(GateRejection::from(why).told_from(read.unwrap_or_default()))
+            Err(GateRejection::from(why).told_from(read?.unwrap_or_default()))
         }
     }
 }

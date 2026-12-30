@@ -30,7 +30,7 @@ use tokio::time::{Instant, sleep};
 
 use super::oci::{self, BUNDLE, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::{MAX_BUNDLE_BYTES, NOT_SIGNED, is_published_as};
-use super::{Address, LOCAL, Place};
+use super::{Address, Chosen, LOCAL, Place};
 use crate::Core;
 use crate::asking::{Acted, about, goes_out, has_read};
 use crate::bundle;
@@ -141,7 +141,22 @@ const NOT_LET: Refusal = Refusal::new(
 const NOT_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("release_not_taken"),
-    "The registry does not take this version: it was taken down there.",
+    "The registry took this version down. It is not public there, and takes nothing more.",
+);
+const GONE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("release_not_there"),
+    "The registry took this version and says now that it has none such. Its signature was not added.",
+);
+const SIGNATURE_UNKNOWN: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("signature_unknown"),
+    "The registry took this version, and it is public. No answer came about its signature, so whether that is beside it is not known. Publish it again to make sure.",
+);
+const UNASKED: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("signature_unasked"),
+    "This namespace is held to no key here, so nobody could check a signature of it. Publish it without one, or hold the namespace to its key first.",
 );
 const SIGNATURES_FULL: Refusal = Refusal::new(
     Class::Conflict,
@@ -173,6 +188,9 @@ pub(super) const MET: &[Refusal] = &[
     NOT_TAKEN,
     SIGNATURES_FULL,
     SIGNATURE_NOT_PUBLISHED,
+    GONE,
+    SIGNATURE_UNKNOWN,
+    UNASKED,
     NEVER_LOCAL,
     NO_ADDRESS,
     ADDRESS_REFUSED,
@@ -289,9 +307,9 @@ pub(super) struct Client<O: Operation> {
     call: Arc<Admitted<O>>,
     address: Address,
     pinned: SocketAddr,
-    /// What its person chose for it, and what of that goes with a request: a
+    /// What its requests are let out by, and what of that goes with one: a
     /// list may be asked for without what is for the entries alone.
-    chosen: Option<EntryId>,
+    chosen: Chosen,
     credential: Option<EntryId>,
 }
 
@@ -318,7 +336,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
             call: call.clone(),
             address: place.address.clone(),
             pinned: SocketAddr::new(found.ok_or(NO_ADDRESS)?, port),
-            chosen: place.credential,
+            chosen: place.chosen(),
             credential,
         })
     }
@@ -382,9 +400,9 @@ impl<O: Operation<Args: Sync>> Client<O> {
         request: Unattached,
     ) -> Result<Attached, Refusal> {
         let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
-        let (address, chosen) = (self.address.to_string(), self.chosen);
+        let chosen = self.chosen.clone();
         let allowed = self.core.store().read(move |tx| {
-            super::still_chosen(tx, &call, &address, chosen)?;
+            super::still_chosen(tx, &call, &chosen)?;
             sanctum.cards().registry(tx, &call, credential, &bearer())
         });
         let allowed = allowed.await?;
@@ -401,9 +419,9 @@ impl<O: Operation<Args: Sync>> Client<O> {
     /// Sends `request` as it is, allowed the same way.
     async fn bare(&self, request: Unattached) -> Result<Attached, Refusal> {
         let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
-        let (address, chosen) = (self.address.to_string(), self.chosen);
+        let chosen = self.chosen.clone();
         let allowed = self.core.store().read(move |tx| {
-            super::still_chosen(tx, &call, &address, chosen)?;
+            super::still_chosen(tx, &call, &chosen)?;
             sanctum.cards().registry_bare(tx, &call)
         });
         allowed.await?;
@@ -501,6 +519,8 @@ impl<O: Operation<Args: Sync>> Repository<O> {
         let Some(listed) = self.referrers(image).await? else {
             return Ok((Vec::new(), false));
         };
+        // A list that does not read is not one that lists nothing.
+        let listed = oci::signatures(&listed, MAX_SIGNATURES).ok_or(ANSWER_UNKNOWN)?;
         // One that is not there, is not what it hashes to or does not read is
         // passed over: another beside it may be good. A registry that gives
         // no answer is not taken for one that has no signature.
@@ -514,11 +534,13 @@ impl<O: Operation<Args: Sync>> Repository<O> {
             .contains(why)
         };
         let (mut found, mut is_any_unread) = (Vec::new(), false);
-        for signature in oci::signatures(&listed, MAX_SIGNATURES) {
+        for signature in listed {
             let bundle = match self.manifest(signature.digest).await {
                 Ok(manifest) => match oci::bundle(&manifest, image) {
-                    Some(bundle) => self.part(bundle, MAX_BUNDLE_BYTES).await,
-                    None => continue,
+                    Ok(Some(bundle)) => self.part(bundle, MAX_BUNDLE_BYTES).await,
+                    // Of another release: no signature of this one.
+                    Ok(None) => continue,
+                    Err(()) => Err(ANSWER_UNKNOWN),
                 },
                 Err(why) => Err(why),
             };
@@ -576,7 +598,18 @@ impl<O: Operation<Args: Sync>> Repository<O> {
         match sent.await {
             Ok(201) => Ok(()),
             Ok(409) => Err(SIGNATURES_FULL),
-            _ => Err(SIGNATURE_NOT_PUBLISHED),
+            // What the registry said of the release is said as that. Where it
+            // answered and did not take the signature, that is not beside the
+            // release. Where no answer came, nobody here knows whether it is.
+            Ok(410) => Err(NOT_TAKEN),
+            Ok(404) => Err(GONE),
+            Ok(_) => Err(SIGNATURE_NOT_PUBLISHED),
+            Err(why) if why == NOT_TAKEN => Err(NOT_TAKEN),
+            Err(why) if why == NOT_THERE => Err(GONE),
+            Err(why) if [NOT_LET, BUSY, ANSWER_UNKNOWN].contains(&why) => {
+                Err(SIGNATURE_NOT_PUBLISHED)
+            }
+            Err(_) => Err(SIGNATURE_UNKNOWN),
         }
     }
 
@@ -839,8 +872,12 @@ pub(crate) async fn pull(
         return Ok(Acted::Done(pulled));
     }
     let staged = core.stage_version(athanor, &version, provenance).await?;
+    let chosen = place.chosen();
     let stored = core.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&op.enter(tx)?);
+        // Whose key it had to be signed by was asked before the first request
+        // and as each went. It is asked once more where the version is kept.
+        super::chosen_as_kept(tx, &rows, &chosen)?;
         // The same, of what came meanwhile.
         has_read(&op, &drew_on(&rows, &version.manifest.entry)?);
         // Which one it is was chosen from whatever a turn has read.
@@ -975,8 +1012,12 @@ pub(crate) async fn publish(
         return Err(NOT_AS_SHOWN);
     }
     let signature = op.args().signature.clone().map(String::into_bytes);
-    if let Some(signer) = &place.signer {
-        signer.verify(signature.as_deref().ok_or(UNSIGNED)?, digest)?;
+    match &place.signer {
+        Some(signer) => signer.verify(signature.as_deref().ok_or(UNSIGNED)?, digest)?,
+        // What is put beside a release is its signature, and one that nobody
+        // here could check is none.
+        None if signature.is_some() => return Err(UNASKED),
+        None => {}
     }
     // It is told to the registry as a bundle of one version, whoever checks it.
     if signature
@@ -989,15 +1030,8 @@ pub(crate) async fn publish(
         Fact::written("Version", &version),
         Fact::said("Digest", digest),
     ];
-    if let Some(bundle) = &signature {
-        facts.push(match &place.signer {
-            Some(_) => Fact::said("Signature", "Good, and public beside it"),
-            // Whatever it holds, it is public too.
-            None => Fact::said(
-                "Signature",
-                format!("{} bytes nobody checked, public beside it", bundle.len()),
-            ),
-        });
+    if signature.is_some() {
+        facts.push(Fact::said("Signature", "Good, and public beside it"));
     }
     let said = (&version, digest, signature.as_deref().map(Digest::of));
     let asks = about(&entry, Some(place.asked()), said, facts)?;
@@ -1006,9 +1040,13 @@ pub(crate) async fn publish(
     }
     let there = Repository::new(core, &op, &place, &entry).await?;
     // Where a signature would be found by nobody, the release it signs is not
-    // made public either.
-    if signature.is_some() && there.referrers(digest).await?.is_none() {
-        return Err(KEEPS_NO_SIGNATURES);
+    // made public either: the registry keeps a list of what refers to it, and
+    // what it answers is such a list.
+    if signature.is_some() {
+        let listed = there.referrers(digest).await?;
+        if listed.is_none_or(|it| oci::signatures(&it, MAX_SIGNATURES).is_none()) {
+            return Err(KEEPS_NO_SIGNATURES);
+        }
     }
     match there.resolve(&version).await? {
         Some(there) if there != digest => return Err(TAKEN),

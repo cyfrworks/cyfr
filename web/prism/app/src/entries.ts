@@ -20,8 +20,11 @@ import { why } from "./thread.ts";
 
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
-/** What is called local never leaves a home. */
-const isLocal = (entry: string) => entry.slice(2).startsWith("local.");
+/** What is called local never leaves a home: the namespace of that name, which is all before the last dot of an entry's name, and none that only begins so. */
+const isLocal = (entry: string) => {
+  const name = entry.slice(2).split(":")[0] ?? "";
+  return name.slice(0, name.lastIndexOf(".")) === "local";
+};
 /** Whether a version that came so is its person's to publish. */
 const isMine = (origin: Origin) => origin === "built" || origin === "forked";
 const LOCAL_STAYS = "What is called local never leaves this CYFR. To publish it, make a copy of your own under your namespace below: yourname.thing in the place of local.thing.";
@@ -210,29 +213,41 @@ export function entry(ground: Ground, named: string): View {
    */
   function publishes(named: string, version: string): HTMLElement {
     type Shown = { registry: string; digest: string; signature?: string };
-    let signature: HTMLTextAreaElement | undefined;
+    /** The release that is being signed, by its digest, and where its signature is pasted. */
+    let waits: { digest: string; field: HTMLTextAreaElement } | undefined;
+    /** Shows how the release of `digest` is signed, with a place for its signature, under what `says` why it is asked for. */
+    const asks = (digest: string, says: string) => {
+      const lines = signs(digest);
+      const field = el("textarea", { rows: "6", class: "source", spellcheck: "false", "aria-label": "Signature", placeholder: "What release.sigstore.json holds" });
+      waits = { digest, field };
+      signing.replaceChildren(
+        el("p", { role: "status" }, says),
+        el("p", {}, "Its digest, which is what you sign: ", el("code", {}, digest)),
+        el("div", { class: "code" }, el("pre", {}, el("code", {}, lines)), copyButton("Copy these lines", () => ground.asks.copy(lines))),
+        el("p", {}, "Paste what release.sigstore.json holds, then press Publish this again."),
+        field,
+      );
+      field.focus();
+    };
     const look = async (): Promise<Found<Shown>> => {
       const asked = await kernel.call("entry.publish", { entry: named }).catch((error: unknown) => ({ trouble: unpublished(error) }));
       if ("trouble" in asked) return asked;
       if (!("unpublished" in asked)) return { trouble: "That could not be read. Nothing was published." };
       const { registry, digest, to_sign } = asked.unpublished;
-      const pasted = signature?.isConnected ? signature.value.trim() : "";
-      if (to_sign && pasted === "") {
+      const signed = waits?.field.isConnected ? waits : undefined;
+      const pasted = signed?.field.value.trim() ?? "";
+      // What was being signed is no longer what would be public, or is signed no more: the step begins anew, and says what became of what was pasted.
+      if (signed && !to_sign) {
         return {
           instead() {
-            const lines = signs(digest);
-            signature = el("textarea", { rows: "6", class: "source", spellcheck: "false", "aria-label": "Signature", placeholder: "What release.sigstore.json holds" });
-            signing.replaceChildren(
-              el("p", {}, `Version ${version} is signed before it is published: this namespace is held to a key here. Sign its digest with that key, on your own machine:`),
-              el("div", { class: "code" }, el("pre", {}, el("code", {}, lines)), copyButton("Copy these lines", () => ground.asks.copy(lines))),
-              el("p", {}, "Paste what release.sigstore.json holds, then press Publish this again."),
-              signature,
-            );
-            signature.focus();
+            waits = undefined;
+            signing.replaceChildren(el("p", { role: "status" }, `This namespace is held to no key here any more, so version ${version} is published without a signature${pasted === "" ? "" : ", and what you pasted is not sent"}. Press Publish this again if that is what you want.`));
           },
         };
       }
-      const comes = `Version ${version} goes to ${registry}${to_sign ? ", with your signature beside it" : ""}. ${words("entry.publish").sentence}`;
+      if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is another release by now${pasted === "" ? "" : ", so what you pasted signs the one before and was taken out"}. Sign this one with the key the namespace is held to, on your own machine:`) };
+      if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} is signed before it is published: this namespace is held to a key here. Sign it with that key, on your own machine:`) };
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with your signature beside it" : ", unsigned"}. ${words("entry.publish").sentence}`;
       return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
     };
     const run = async ({ registry, digest, signature: signed }: Shown) => {
@@ -240,8 +255,9 @@ export function entry(ground: Ground, named: string): View {
       try {
         const done = await kernel.call("entry.publish", { entry: named, registry, public: true, digest, ...(signed === undefined ? {} : { signature: signed }) });
         if (!("published" in done)) return page.say("That could not be read. Look whether the registry has it before you publish it again.");
+        waits = undefined;
         signing.replaceChildren();
-        page.feedback(`Version ${version} is public at ${done.published.registry}${signed === undefined ? "" : ", signed"}.`);
+        page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${signed === undefined ? "" : ", signed"}.`);
       } catch (error) {
         page.say(unpublished(error));
       }

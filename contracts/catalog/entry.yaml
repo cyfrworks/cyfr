@@ -280,9 +280,12 @@ operations:
       - registry_unreachable
       - release_changed
       - release_not_taken
+      - release_not_there
       - signature_missing
       - signature_not_published
       - signature_refused
+      - signature_unasked
+      - signature_unknown
       - signature_version_refused
       - signatures_full
       - version_not_published
@@ -300,7 +303,8 @@ operations:
         # published. A release that is another by now is not.
         digest: { $ref: "#/$defs/Digest" }
         # A Sigstore bundle of version 0.3 over the digest the first asking
-        # named, made outside the home with a key of its person's own.
+        # named, made outside the home with a key of its person's own. Taken
+        # only where the namespace is held to that key.
         signature: { type: string, minLength: 2, maxLength: 65536 }
     answers:
       unpublished:

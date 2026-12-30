@@ -45,7 +45,7 @@ export interface EntryPublishArgs {
   signature?: string;
 }
 export type EntryPublishAnswer = { asked: { card: CardId } } | { published: { digest: Digest; entry: Entry; registry: Address } } | { unpublished: { digest: Digest; entry: Entry; notice: string; registry: Address; to_sign: boolean } };
-export type EntryPublishRefusal = "credentials_unavailable" | "local_stays_home" | "not_yours_to_publish" | "publishing_refused" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_changed" | "registry_credential_gone" | "registry_credential_missing" | "registry_keeps_no_signatures" | "registry_missing" | "registry_not_chosen" | "registry_unavailable" | "registry_unreachable" | "release_changed" | "release_not_taken" | "signature_missing" | "signature_not_published" | "signature_refused" | "signature_version_refused" | "signatures_full" | "version_not_published" | "version_published";
+export type EntryPublishRefusal = "credentials_unavailable" | "local_stays_home" | "not_yours_to_publish" | "publishing_refused" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_changed" | "registry_credential_gone" | "registry_credential_missing" | "registry_keeps_no_signatures" | "registry_missing" | "registry_not_chosen" | "registry_unavailable" | "registry_unreachable" | "release_changed" | "release_not_taken" | "release_not_there" | "signature_missing" | "signature_not_published" | "signature_refused" | "signature_unasked" | "signature_unknown" | "signature_version_refused" | "signatures_full" | "version_not_published" | "version_published";
 
 /** Get a version of a reagent, a tincture or a scroll from a registry. */
 export interface EntryPullArgs {

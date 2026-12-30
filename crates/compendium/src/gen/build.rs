@@ -75,6 +75,7 @@ pub mod build {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry"), ("libraries", "Built in")],
+            as_written: &[],
             summary: "Build a version of an entry from its source.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"libraries\":{\"description\":\"Built in\",\"items\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"maxItems\":2,\"minItems\":0,\"type\":\"array\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -146,6 +147,7 @@ pub mod build {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "What this CYFR can build with.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}",
@@ -213,6 +215,7 @@ pub mod build {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            as_written: &[],
             summary: "Whether an entry's source can be built.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",

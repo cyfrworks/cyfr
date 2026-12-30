@@ -440,7 +440,7 @@ async fn a_thread_says_whether_the_one_it_is_with_answers_there() {
 }
 
 /// A thread of `me`'s with Ada, who is of their crew.
-async fn with_ada(home: &Home) -> ThreadId {
+pub(super) async fn with_ada(home: &Home) -> ThreadId {
     sets(home, json!({ "name": "ada", "text": "You are Ada." })).await;
     let with = json!({ "title": "Sums", "member": "ada" });
     let made = admitted::<ThreadCreate>(home, me(), "t1", &with).await;

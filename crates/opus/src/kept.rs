@@ -16,10 +16,11 @@
 //!
 //! Where its person stores more than they may, the trees that ended first go
 //! before their time is up, as many as bring them back under it, and before
-//! anything else of theirs is looked at. What can go so takes no room from their
-//! files (`yields_bytes`), and what it was charged for goes once they need it.
-//! None goes that somebody read of late (`Lately`). A person with no such limit
-//! is touched by none of it.
+//! anything else of theirs is looked at. They ended in the order their first
+//! ends were written down in, whatever a clock said. What can go so takes no
+//! room from their files (`yields_bytes`), and what it was charged for goes
+//! once they need it. None goes that somebody read of late (`Lately`). A person
+//! with no such limit is touched by none of it.
 //!
 //! What an athanor ran before the list was there is taken up in the same way.
 //! Each person the home knows has their turn, a piece at a time: however much
@@ -48,9 +49,9 @@ use crate::runs::{Ending, RUN_ENDS, RunEnd, settle, undecided};
 use crate::tables::{
     ADD_KEPT, ADD_TREE, COUNTING, COUNTS_ON, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS,
     DROP_ITS_OCCURRENCES, DROP_KEPT, DROP_LINES, DROP_PINS, DROP_POSTS, DROP_RATES, DROP_RUN,
-    DUE_TREE, EVENT_BYTES, FORGOTTEN, GIVES_WAY, HISTORY, HISTORY_STANDS, HISTORY_WAITS, KEPT,
-    KEPT_UNTIL, KEPT_YIELDS, OpusTables, RUN_BYTES, TENDED, TENDS, TREE_ENDS, TREE_ROW, TREE_SAID,
-    TREE_STANDS, TREE_TOLD, TREES_AHEAD, TURNS,
+    DUE_TREE, ENDED_AT, EVENT_BYTES, FORGOTTEN, GIVES_WAY, HISTORY, HISTORY_STANDS, HISTORY_WAITS,
+    KEPT, KEPT_UNTIL, KEPT_YIELDS, OpusTables, RUN_BYTES, TENDED, TENDS, TREE_ENDS, TREE_ROW,
+    TREE_SAID, TREE_STANDS, TREE_TOLD, TREES_AHEAD, TURNS,
 };
 
 /// How long a tree is kept once nobody has its end to read any more: no
@@ -374,11 +375,13 @@ pub(crate) fn begins(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreE
     add(rows, (&root, rows.scope()), None)
 }
 
-/// The tree under `root` is over. One that was is as it was: how far the home
-/// is with it, and what of it gives way, is not begun anew.
+/// The tree under `root` is over, and has the place among its athanor's that its
+/// first end was given. One that was is as it was: how far the home is with it,
+/// and what of it gives way, is not begun anew.
 pub(crate) fn ended(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreError> {
     let id = root.to_string();
-    let ended_at = rows.now().0;
+    let ended_at: Option<Count> = HomeRows::one(rows, ENDED_AT, [("run_id", Value::Text(&id))])?;
+    let ended_at = ended_at.map_or(rows.now().0, |at| at.0);
     if has(rows, &id)?.is_none() {
         return add(rows, (&id, rows.scope()), Some(ended_at));
     }
@@ -955,9 +958,9 @@ impl Opus {
                 // How long each waits at the most, and until when it does now.
                 let (latest, due_at) = match stage {
                     Stage::Over | Stage::Going => (now + NOT_IN_MS, AT_ONCE),
-                    // One that could not be done waits longer than one that was
-                    // told.
-                    Stage::Told => (now + NOT_IN_MS, now + LATELY_MS),
+                    // Whatever put it off: one that ended before others goes
+                    // no later than they do.
+                    Stage::Told => (now + LATELY_MS, now + LATELY_MS),
                     Stage::Read => (now + KEPT_MS, now + KEPT_MS),
                 };
                 let ahead = [
