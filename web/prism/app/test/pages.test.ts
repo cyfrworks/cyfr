@@ -603,15 +603,24 @@ test("a choice keeps apart from others however any of them is called, a number o
   const choices = new Choices("You have none.");
   const made = picker("Thread", choices, { optional: true }).element as unknown as Page;
   const shows = () => made.tagged("option").map((option) => option.textContent);
-  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"]];
+  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"], ["g", "Caf\u00e9"], ["h", "Cafe\u0301"]];
   await choices.offer(Promise.resolve(listed));
   const words = shows();
-  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim())).size], [7, 7]);
+  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim().normalize("NFC"))).size], [9, 9]);
   // Each is called the same whatever order they come in.
   const called = Object.fromEntries(listed.map(([of], nth) => [of, words[nth + 1]]));
   await choices.offer(Promise.resolve([...listed].reverse()));
   assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
   assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
+});
+
+test("two threads whose titles are one word spelled in two ways are told apart as any two alike", async () => {
+  const [one, other] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false }, { thread: other, title: "Cafe\u0301", archived: false }] } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [{ person: ME, account: "me" }, ...(thread === one ? [{ person: OTHER_PERSON, account: "bob" }] : [])] } }),
+  });
+  assert.deepEqual((await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9, with bob", "Caf\u00e9"]);
 });
 
 test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {

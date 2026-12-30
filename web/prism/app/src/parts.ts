@@ -60,10 +60,11 @@ export type Choice = [value: string, words: string];
 
 /** What a picker says of itself where a choice stands: none of its choices reads as one of these. */
 const SAYS = { none: "None", choose: "Choose one", unfound: "None is called that", gone: "Not in this list any more" };
+/** `words` as they are read on a screen: a browser shows any space in an option as one, and a letter looks the same however its accent is spelled. */
+export const asRead = (words: string): string => words.trim().replace(/\s+/g, " ").normalize("NFC");
 /** `choices` as they are shown, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
 function apart(choices: readonly Choice[]): readonly Choice[] {
-  // A browser shows any space in an option as one.
-  const read = choices.map(([of, words]): Choice => [of, words.trim().replace(/\s+/g, " ")]);
+  const read = choices.map(([of, words]): Choice => [of, asRead(words)]);
   const alike = new Map<string, string[]>();
   for (const [of, words] of read) alike.set(words, [...(alike.get(words) ?? []), of].sort());
   const own = new Set<string>(Object.values(SAYS));
