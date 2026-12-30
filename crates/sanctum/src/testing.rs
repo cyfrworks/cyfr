@@ -1729,7 +1729,7 @@ impl Kept for FakeKept {
         })
     }
 
-    fn account(&self, _of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
+    fn account(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Held, Refusal>> {
         Box::pin(async { Ok(self.account.clone()) })
     }
 }

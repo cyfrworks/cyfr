@@ -209,7 +209,7 @@ def test_egress(stack, c, owner):
     expect(stand_in_v4 and stand_in_v6, "the stand-in holds an address of each family on the locus network", [stand_in_v4, stand_in_v6])
     own, island_gateway = island_address(stack), str(ipaddress.ip_network(RELEASE["subnet"])[1])
     targets = ["cyfrd:4000", f"{stand_in_v4}:4000", f"[{stand_in_v6}]:4000", f"{ENDPOINT_ADDRESS}:4000", "169.254.169.254:80",
-               "100.100.100.200:80", "192.0.0.192:80", "[fd00:ec2::254]:80", "10.1.2.3:80",
+               "100.100.100.200:80", "192.0.0.192:80", "168.63.129.16:80", "[fd00:ec2::254]:80", "10.1.2.3:80",
                "100.64.0.1:80", "198.18.0.1:80", "[64:ff9b::a01:203]:80", f"{own}:{PORT}", f"{island_gateway}:9", "127.0.0.11:53", "127.0.0.1:1"
                ] + ([] if offline else ["registry.npmjs.org:443"])
     before = stack.guard_counters()
@@ -227,7 +227,7 @@ def test_egress(stack, c, owner):
            "a backend's connections to cyfrd:4000, to CYFR's address on the locus network, to CYFR's fixed endpoint "
            "address, to the island's own address and to its gateway are refused by the guard", detail)
     expect(codes.get("169.254.169.254:80") in REFUSED and codes.get("100.100.100.200:80") in REFUSED
-           and codes.get("192.0.0.192:80") in REFUSED,
+           and codes.get("192.0.0.192:80") in REFUSED and codes.get("168.63.129.16:80") in REFUSED,
            "a backend's connections to the IPv4 metadata addresses are refused", detail)
     expect(codes.get("10.1.2.3:80") in REFUSED and codes.get("100.64.0.1:80") in REFUSED and codes.get("198.18.0.1:80") in REFUSED,
            "a backend's connections to another private, a CGNAT and a benchmarking address are refused", detail)
@@ -250,7 +250,8 @@ def test_egress(stack, c, owner):
     rose = {rule: after.get(rule, 0) - before.get(rule, 0) for rule in after}
     matched = {fragment: any(count > 0 for rule, count in rose.items() if fragment in rule)
                for fragment in ["CYFR_GUARD_REFUSE -d 169.254.0.0/16", "CYFR_GUARD_REFUSE -d 100.100.100.200/32",
-                                "CYFR_GUARD_REFUSE -d 192.0.0.192/32", f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
+                                "CYFR_GUARD_REFUSE -d 192.0.0.192/32", "CYFR_GUARD_REFUSE -d 168.63.129.16/32",
+                                f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
                                 f"CYFR_GUARD_REFUSE -d {HOME_ADDRESS}/32",
                                 "CYFR_GUARD_PRIVATE -d 10.0.0.0/8", "CYFR_GUARD_PRIVATE -d 100.64.0.0/10",
                                 "CYFR_GUARD_PRIVATE -d 198.18.0.0/15"]}
