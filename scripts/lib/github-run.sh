@@ -24,14 +24,15 @@ MACHINE_RUNS=24
 # And from one worktree: a mend, the same without it, and one thing more. With
 # all it may have, a worktree leaves room for seven others.
 WORKTREE_RUNS=3
-LOCK=${at%.check.*}
+# Where the places are kept.
+LOCK=${GITHUB_CHECK_LOCK:-/tmp/cyfr-github-check.lock}
 
 exec {held}<>"$at/follower" && flock -n -x "$held" && [ ! -e "$at/status" ] || exit 0
 workflow=one-check.yml
 actions='repos/{owner}/{repo}/actions'
 export GIT_TERMINAL_PROMPT=0
 command=$(cat "$at/command") commit=$(cat "$at/commit") tree=$(cat "$at/tree") ref=$(cat "$at/ref") arch=$(cat "$at/arch")
-ticket=''
+ticket='' run=$(cat "$at/run" 2>/dev/null) branch=$(cat "$at/branch" 2>/dev/null)
 
 # Without the locks, which it would hold for as long as it outlives this.
 pause() { sleep "$1" {held}>&- {held_ticket}>&-; }
@@ -39,7 +40,7 @@ tell() { echo "==> github-check: $*" >>"$at/said"; }
 # Leaves how it ended, with nothing of it left at GitHub or in the order.
 end() { # STATUS [WHY]
   [ -z "${2:-}" ] || tell "$2"
-  if [ -e "$at/branch" ]; then
+  if [ -n "$branch" ]; then
     git push --quiet origin ":refs/heads/$branch" 2>"$at/heard" ||
       git push --quiet origin ":refs/heads/$branch" 2>"$at/heard" ||
       grep -q 'remote ref does not exist' "$at/heard" ||
@@ -51,7 +52,7 @@ end() { # STATUS [WHY]
 }
 stopped() {
   [ -e "$at/stop" ] || return 0
-  [ -z "${run:-}" ] || gh api --silent -X POST "$actions/runs/$run/cancel" 2>/dev/null
+  [ -z "$run" ] || gh api --silent -X POST "$actions/runs/$run/cancel" 2>/dev/null
   end 125 'the run is stopped'
 }
 
@@ -98,7 +99,6 @@ turn() {
   return 1
 }
 
-run=$(cat "$at/run" 2>/dev/null) branch=$(cat "$at/branch" 2>/dev/null)
 said_at=''
 while [ -z "$branch" ]; do
   stopped
@@ -136,6 +136,9 @@ fi
 # this or to what followed the run before it, is found among this workflow's
 # by the branch, which no other of them is of.
 own=$(cat "$at/own")
+# A workflow from before there was a choice takes no word of it.
+machine=()
+[ "$arch" = x64 ] || machine=(-F "inputs[arm64]=true")
 for wait in 0 2 5 10; do
   [ -z "$run" ] || break
   pause "$wait"
@@ -143,7 +146,7 @@ for wait in 0 2 5 10; do
   run=$(gh api "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
     -q '.workflow_runs[0]|select(.)|"\(.id) \(.html_url)"' 2>"$at/heard") || run=''
   [ -n "$run" ] || run=$({ git push --quiet origin "$own:refs/heads/$branch" &&
-    gh api -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" -F "inputs[arm64]=$([ "$arch" = arm64 ] && echo true || echo false)" \
+    gh api -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" "${machine[@]}" \
       -F return_run_details=true -q '"\(.workflow_run_id) \(.html_url)"'; } 2>"$at/heard") || run=''
   [[ $run =~ ^[0-9]+\ http ]] || { run=''; continue; }
   tell "$ref ($commit) runs at ${run#* }"

@@ -43,10 +43,11 @@
 #
 # A run that GitHub has goes on when this is ended before it, by a signal or
 # outright: scripts/lib/github-run.sh follows it, in a process of its own, and
-# keeps its place. The same command, asked again of the same commit, takes that
-# run over, or its result for a day; one that somebody still waits for is
-# nobody else's, so that the same check can run twice at once. A check that
-# still waits here is over with whoever asked for it.
+# keeps its place. The same command, asked again of the same commit from the
+# same worktree, takes that run over, or its result for a day; one that did not
+# run or did not end has none, and is run again. A run that somebody still waits
+# for is nobody else's, so that the same check can run twice at once. A check
+# that still waits here is over with whoever asked for it.
 #
 # --stop stops the runs of this worktree: of the command, if one is given, on
 # REF, and else all of them. Whoever waits for one gets 125. Nothing else stops
@@ -64,11 +65,12 @@
 #   69                  a program it needs is not here
 set -uo pipefail
 
-# Where the runs are kept, each in a folder $LOCK.check.<key>.<pid>, whose key
-# is the repository's, the commit's, the machine's and the command's. Whoever waits for a run
-# holds the lock of the folder's `asker`, and whoever follows it that of its
-# `follower`.
-LOCK=${GITHUB_CHECK_LOCK:-/tmp/cyfr-github-check.lock}
+# Where the runs are kept, each in a folder $KEPT.<key>.<pid>, whose key is the
+# worktree's, the commit's, the machine's and the command's. Whoever waits for a
+# run holds the lock of the folder's `asker`, and whoever follows it that of its
+# `follower`. The places are kept elsewhere (scripts/lib/github-run.sh): this
+# machine has one order, whatever TMPDIR says.
+KEPT=${TMPDIR:-/var/tmp}/cyfr-github-check
 
 usage() {
   echo "usage: $0 [-a] [-r REF] [--] command [args]" >&2
@@ -91,8 +93,10 @@ done
 [ "$#" -gt 0 ] || $stop || usage
 workflow=one-check.yml
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || { echo "$ref is no commit here" >&2; exit 64; }
-$stop || git grep -q '^      arm64:$' "$commit" -- ".github/workflows/$workflow" ||
-  { echo "$ref has no .github/workflows/$workflow as this script starts it: merge main into it first" >&2; exit 64; }
+$stop || git cat-file -e "$commit:.github/workflows/$workflow" 2>/dev/null ||
+  { echo "$ref has no .github/workflows/$workflow: merge main into it first" >&2; exit 64; }
+$stop || [ "$arch" = x64 ] || git grep -q '^      arm64:$' "$commit" -- ".github/workflows/$workflow" ||
+  { echo "$ref has a .github/workflows/$workflow that knows no arm64 machine: merge main into it first" >&2; exit 64; }
 if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" = 4 ] && [ "${BASH_VERSINFO[1]}" -lt 1 ]; }; then
   echo "github-check needs Bash 4.1 or later, this is $BASH_VERSION (on macOS: brew install bash)" >&2
   exit 69
@@ -111,7 +115,7 @@ command=${command% }
 home=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || exit 69
 tree=$(git rev-parse --absolute-git-dir | cksum) || exit 69
 tree=${tree%% *}
-key=$(printf '%s\n' "$home" "$commit" "$arch" "$command" | git hash-object --stdin) || exit 69
+key=$(printf '%s\n' "$home" "$tree" "$commit" "$arch" "$command" | git hash-object --stdin) || exit 69
 
 # Whether nobody holds the lock of file $1.
 free() { flock -n -x "$1" true 2>/dev/null; }
@@ -127,9 +131,9 @@ asker=''
 
 if $stop; then
   found=0
-  for run in "$LOCK".check.*; do
+  for run in "$KEPT".[0-9a-f]*; do
     [ "$(cat "$run/tree" 2>/dev/null)" = "$tree" ] && [ ! -e "$run/status" ] || continue
-    [ -z "$command" ] || [[ ${run#"$LOCK".check.} == "$key".* ]] || continue
+    [ -z "$command" ] || [[ ${run#"$KEPT".} == "$key".* ]] || continue
     : >"$run/stop" && followed "$run"
     found=$((found + 1))
   done
@@ -143,7 +147,7 @@ finish() {
   if [ -n "$taken" ]; then
     rm -rf "$run"
   elif [ -e "$run/branch" ]; then
-    tell 'the run goes on: the same command on the same commit takes it over, and --stop stops it'
+    tell 'the run goes on: the same command on the same commit takes it over from this worktree, and --stop stops it'
   fi
   printf '_EXIT=%s %s\n' "$$" "$status"
 }
@@ -157,33 +161,32 @@ printf '_START=%s\n' "$$"
 [ "$commit" != "$(git rev-parse HEAD)" ] || [ -z "$(git status --porcelain)" ] ||
   tell 'what is not committed here is not in it'
 
-# A run of this command on this commit that nobody waits for. Another that
-# nobody waits for is followed to its end where what followed it was killed, and
-# goes a day after it.
-for each in "$LOCK".check.*; do
+# What nobody waits for: one that has no result, or whose result is a day old,
+# goes; this command's on this commit is taken over; and another is followed to
+# its end where what followed it was killed.
+for each in "$KEPT".[0-9a-f]*; do
   [ -e "$each/asker" ] || continue
   exec {asker}<>"$each/asker" || continue
   if flock -n -x "$asker" && [ -e "$each/asker" ]; then
-    if [[ ${each#"$LOCK".check.} == "$key".* ]] && [ -e "$each/branch" ] && [ ! -e "$each/stop" ]; then
+    if [ -e "$each/status" ] && { [ "$(cat "$each/status")" = 125 ] || [ -n "$(find "$each/status" -mmin +1440)" ]; }; then
+      rm -rf "$each"
+    elif [[ ${each#"$KEPT".} == "$key".* ]] && [ -e "$each/branch" ] && [ ! -e "$each/stop" ]; then
       run=$each
       tell "$ref ($commit) has a run of this command already, which nobody waits for"
       break
-    fi
-    if [ ! -e "$each/status" ]; then
+    elif [ ! -e "$each/status" ]; then
       followed "$each"
-    elif [ -n "$(find "$each/status" -mmin +1440)" ]; then
-      rm -rf "$each"
     fi
   fi
   exec {asker}>&-
   asker=''
 done
 if [ -z "$run" ]; then
-  new=$LOCK.new.$$
+  new=$KEPT.new.$$
   mkdir "$new" && printf '%s' "$command" >"$new/command" && echo "$commit" >"$new/commit" && echo "$tree" >"$new/tree" && echo "$home" >"$new/home" && echo "$arch" >"$new/arch" &&
     echo "$ref" >"$new/ref" && : >"$new/follower" && : >"$new/said" && exec {asker}<>"$new/asker" && flock -n -x "$asker" &&
-    mv "$new" "$LOCK.check.$key.$$" || { tell "no folder could be made beside $LOCK"; rm -rf "$new"; exit 125; }
-  run=$LOCK.check.$key.$$
+    mv "$new" "$KEPT.$key.$$" || { tell "no folder could be made at $KEPT"; rm -rf "$new"; exit 125; }
+  run=$KEPT.$key.$$
 fi
 
 told=0 started=0
