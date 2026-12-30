@@ -108,7 +108,7 @@ export function automation(ground: Ground): View {
     "New schedule",
   );
 
-  const kept = (is?: Reagent): Field[] => [{ name: "label" }, target(ground, { used, pins: true }, is), { name: "shape", kind: "json", value: '{"type": "json", "nullable": true}', about: SHAPES }, { name: "every_minutes", label: "How often", kind: "choice", options: MINUTES, value: 60 }];
+  const kept = (is?: Reagent): Field[] => [{ name: "label", most: 80 }, target(ground, { used, pins: true }, is), { name: "shape", kind: "json", value: '{"type": "json", "nullable": true}', about: SHAPES }, { name: "every_minutes", label: "How often", kind: "choice", options: MINUTES, value: 60 }];
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();

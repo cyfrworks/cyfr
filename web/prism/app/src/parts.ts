@@ -57,6 +57,8 @@ export interface Field {
   about?: string;
   /** What such a thing looks like. */
   like?: string;
+  /** The most characters it takes, where a person may well reach that. */
+  most?: number;
   /** Its text is read to the letter: the spaces at its ends are its own. */
   exact?: boolean;
   /** What is sent where nobody touched it: a control does not show every text, nor every document, as it is. */
@@ -835,7 +837,7 @@ export function offersPeople({ people }: Ground, choices: Choices, folded: HTMLD
   people.says(folded, () => void ((folded.open || choices.state === "whole") && choices.anew()));
 }
 
-function control({ kind = "text", value, options = [], choices, optional, like, exact, was, typed: tells, wrote, make }: Field, label: string): Control {
+function control({ kind = "text", value, options = [], choices, optional, like, most, exact, was, typed: tells, wrote, make }: Field, label: string): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
   if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
@@ -845,7 +847,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     return { element, read: () => element.checked, clear: () => void (element.checked = value === true) };
   }
   const element =
-    kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
+    kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", maxlength: most === undefined ? undefined : String(most), placeholder: like, autocomplete: "off" });
   if (tells) element.addEventListener("change", () => tells(element.value));
   if (wrote) element.addEventListener("input", wrote);
   const stands = holds(element, kind === "choice" ? first || (options[0]?.[0] ?? "") : first);
