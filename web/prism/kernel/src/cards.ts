@@ -318,6 +318,8 @@ export interface Answers {
   guard: Guard;
   /** A card is shown, now: who is signed in is read anew for it. */
   shown(): void;
+  /** Whether a call of this tab's own waits for `card`: such a card is not set aside. */
+  own(card: Card): boolean;
   /** How many cards its person set aside, and the soonest any of them runs out, where one does. */
   later(count: number, until: number | undefined): void;
 }
@@ -371,11 +373,6 @@ export class SystemLayer {
     return this.#waiting.size;
   }
 
-  /** Whether any card that waits, set aside or not, is one of which `is` says so. */
-  some(is: (card: Card) => boolean): boolean {
-    return [...this.#waiting.values()].some(is);
-  }
-
   /** Takes up again every card that was set aside, the first of them first. */
   resume(): void {
     this.#aside.clear();
@@ -426,10 +423,11 @@ export class SystemLayer {
     });
   }
 
-  /** `card` turned out to be asked in the place of one that was signed: it says so where it is shown already, and its approving answers wait anew. */
+  /** A call of this tab's own came to wait for `card`, the first for it or in the place of one that was signed. The card is set aside no more, and where it is shown already it is drawn as what it is now, its approving answers waiting anew. */
   anew(card: string): void {
-    if (this.#shown?.card !== card) return;
-    this.#shown = undefined;
+    const wasAside = this.#aside.delete(card);
+    if (this.#shown?.card === card) this.#shown = undefined;
+    else if (!wasAside) return;
     this.#draw();
   }
 
@@ -458,12 +456,16 @@ export class SystemLayer {
 
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
-    // Setting it aside answers nothing and stops no deadline: the card waits, out of the way, until it is taken up again or this page is loaded anew. It is said as a no is: once the card has stood, whoever is signed in.
-    const later = this.#answers.guard.button("Later", () => {
-      if (this.#busy || this.#shown !== first) return;
-      this.#aside.add(first.card);
-      this.#draw();
-    }, { class: "safe" }, "guard");
+    // Setting it aside answers nothing and stops no deadline: the card waits, out of the way, until it is taken up again or this page is loaded anew. It is said as a no is: once the card has stood, whoever is signed in. A card whose call waits in this very tab has none: its person has just asked for it here, and Cancel takes them back to what they asked it from.
+    const later = this.#answers.own(first)
+      ? []
+      : [
+          this.#answers.guard.button("Later", () => {
+            if (this.#busy || this.#shown !== first) return;
+            this.#aside.add(first.card);
+            this.#draw();
+          }, { class: "safe" }, "guard"),
+        ];
     // What approves waits until its person can see who is signed in. What says no does not.
     const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
@@ -477,7 +479,7 @@ export class SystemLayer {
       el("dl", {}, ...facts),
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,
-      el("div", { class: "answers" }, ...buttons, later),
+      el("div", { class: "answers" }, ...buttons, ...later),
       this.notice,
     ];
     // A card longer than its window is read from its beginning.
