@@ -75,6 +75,9 @@ export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replac
 
 const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
 const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
+const UNFOLLOWED = "This canvas is not being followed. Nothing was changed.";
+const CHANGED = "This canvas changed meanwhile, and your change was not made. Make it again.";
+const UNANSWERED = "Your CYFR did not say whether your change was made. Look whether it is there.";
 
 /** A day as a form writes one: a year, a month and a day there is. */
 function isDay(words: string): boolean {
@@ -108,7 +111,9 @@ function carried(picked: readonly number[], from: readonly string[], to: readonl
   const [still, lost]: [number[], string[]] = [[], []];
   for (const at of picked) {
     const words = from[at];
-    const now = words === undefined ? -1 : to.indexOf(words);
+    // Choices that say the same are told apart by their place among those that do: the second of them is the second of them still.
+    const nth = from.slice(0, at).filter((other) => other === words).length;
+    const now = to.flatMap((other, place) => (other === words ? [place] : []))[nth] ?? -1;
     if (now >= 0 && !still.includes(now)) still.push(now);
     else lost.push(words ?? `Choice ${at + 1}`);
   }
@@ -141,7 +146,12 @@ interface Folded {
   plain: boolean;
   /** Each node they change: which node of that name it was, and which holding showed the edit. */
   nodes: Map<NodeId, { made: Revision | undefined; nth: number }>;
+  /** Each writing that waits to hear how it ended, and the nodes it changes. */
+  waiting: { nodes: readonly NodeId[]; ends: (unkept?: string) => void }[];
 }
+
+/** Tells every writing of a batch how it ended: with nothing where it was written, or why it was not. */
+const conclude = (batch: Folded | undefined, unkept?: string): void => batch?.waiting.splice(0).forEach(({ ends }) => ends(unkept));
 
 /** Whether a `set` changes nothing of what its node's kind holds. */
 const plain = (op: Extract<Op, { set: unknown }>): boolean => op.set.to === undefined && op.set.without === undefined;
@@ -177,8 +187,8 @@ export class CanvasStore {
   #ended = false;
   #nth = 0;
   #next: Folded | undefined;
-  /** The reading whose batch is on its way, if one is. */
-  #flying: number | undefined;
+  /** The batch that is on its way, if one is. */
+  #flying: Folded | undefined;
 
   constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}) {
     this.#port = port;
@@ -238,6 +248,7 @@ export class CanvasStore {
     this.#stop?.();
     this.#stop = undefined;
     this.#held.clear();
+    for (const batch of [this.#flying, this.#next]) conclude(batch, UNANSWERED);
     this.#next = undefined;
     this.#flying = undefined;
     this.#reads = 0;
@@ -480,15 +491,19 @@ export class CanvasStore {
    * of its name each one was when the hand began; without it, the one there
    * is now. An edit of a node that is another by now, or gone, is not
    * written. One batch is on its way at a time, and what is written
-   * meanwhile goes in the next.
+   * meanwhile goes in the next. Resolves to nothing once the home has
+   * written all of `ops`, or to why as soon as any of them was not.
    */
-  write(ops: Op[], seen: ReadonlyMap<NodeId, Revision> = new Map()): void {
+  write(ops: Op[], seen: ReadonlyMap<NodeId, Revision> = new Map()): Promise<string | undefined> {
     const nodes = ops.flatMap((op) => target(op) ?? []);
     if (this.away || this.standing !== "live") {
       for (const node of nodes) this.#held.delete(node);
       this.#moved(...nodes);
-      return this.#noticed({ says: this.away ? AWAY : "This canvas is not being followed. Nothing was changed." });
+      const says = this.away ? AWAY : UNFOLLOWED;
+      this.#noticed({ says });
+      return Promise.resolve(says);
     }
+    let unkept: string | undefined;
     for (const op of ops) {
       const node = target(op);
       // A node that this batch adds itself is the batch's own to go on with: the home says what comes of it.
@@ -497,10 +512,11 @@ export class CanvasStore {
       if (node !== undefined && !added && (made === undefined || made !== (seen.get(node) ?? made))) {
         this.#held.delete(node);
         this.#moved(node);
-        this.#noticed({ node, says: `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.` });
+        unkept = `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.`;
+        this.#noticed({ node, says: unkept });
         continue;
       }
-      this.#next ??= { ops: [], base: this.revision, plain: true, nodes: new Map() };
+      this.#next ??= { ops: [], base: this.revision, plain: true, nodes: new Map(), waiting: [] };
       if ("remove" in op || "undo" in op || "bring" in op) this.#next.plain = false;
       // Where a node stands, what it is called and whether it is locked or hidden are each said whole: the newest replaces what waits. What a kind holds is laid on by its home, a write after another.
       const last = "set" in op && plain(op) ? this.#next.ops.findLast((queued) => target(queued) === node) : undefined;
@@ -509,15 +525,20 @@ export class CanvasStore {
       else this.#next.ops.push(op);
       if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
     }
+    const waiting = this.#next?.waiting;
+    const ended = unkept !== undefined || !waiting ? Promise.resolve(unkept) : new Promise<string | undefined>((ends) => waiting.push({ nodes, ends }));
     if (this.#flying === undefined) void this.#fly();
+    return ended;
   }
 
   /** Takes what is queued for a node out of the batch that waits. */
   #unqueue(node: NodeId): void {
     if (!this.#next?.nodes.delete(node)) return;
+    const says = `Your change was not kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.`;
+    for (const { nodes, ends } of this.#next.waiting) if (nodes.includes(node)) ends(says);
     this.#next.ops = this.#next.ops.filter((op) => target(op) !== node);
     if (this.#next.ops.length === 0) this.#next = undefined;
-    this.#noticed({ node, says: `Your change was not kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.` });
+    this.#noticed({ node, says });
   }
 
   async #fly(): Promise<void> {
@@ -525,17 +546,18 @@ export class CanvasStore {
     if (!batch) return;
     this.#next = undefined;
     const reading = this.#reading;
-    /** Takes back what this batch showed, where nothing newer is held there. */
-    const withdraw = () => {
+    /** Takes back what this batch showed, where nothing newer is held there, and says why to whoever wrote it. */
+    const withdraw = (unkept: string) => {
       for (const [node, { nth }] of batch.nodes) if (this.#held.get(node)?.nth === nth) this.#held.delete(node);
       this.#moved(...batch.nodes.keys());
+      conclude(batch, unkept);
     };
     // The home may have gone out of reach since the edit was made.
     if (this.away || this.standing !== "live") {
-      withdraw();
+      withdraw(AWAY);
       return this.#noticed({ says: AWAY });
     }
-    this.#flying = reading;
+    this.#flying = batch;
     try {
       const answer = await this.#port.call("canvas.apply", { thread: this.thread, base: batch.base, ops: batch.ops });
       if (reading !== this.#reading) return;
@@ -551,22 +573,25 @@ export class CanvasStore {
         const waits = this.#next as Folded | undefined;
         if (waits && batch.plain && waits.base === batch.base && answer.applied.revision === batch.base + 1) waits.base = answer.applied.revision;
         this.#merge(this.revision, [], [], []);
+        conclude(batch);
       } else if ("changed" in answer) {
-        withdraw();
+        withdraw(CHANGED);
         const { revision, newer, more } = answer.changed;
         for (const { node, what, by } of newer) this.#noticed({ node, by, says: `Your change was not kept: ${whyNot(what)}.` });
         if (more > 0) this.#noticed({ says: `${more} more of your changes were not kept.` });
         if (more > 0 || this.revision < revision) await this.#again(reading, [...new Set([...batch.nodes.keys(), ...newer.map(({ node }: Newer) => node)])]);
       } else {
-        withdraw();
-        this.#noticed({ says: "Your change was not made." });
+        const says = "Your change was not made.";
+        withdraw(says);
+        this.#noticed({ says });
       }
     } catch (error) {
       if (reading !== this.#reading) return;
-      withdraw();
-      this.#noticed({ says: why(error, "Your change could not be made.") });
+      const says = why(error, "Your change could not be made.");
+      withdraw(says);
+      this.#noticed({ says });
     } finally {
-      if (this.#flying === reading && reading === this.#reading) {
+      if (this.#flying === batch) {
         this.#flying = undefined;
         if (this.#next) void this.#fly();
       }
