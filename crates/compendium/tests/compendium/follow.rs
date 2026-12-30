@@ -893,7 +893,7 @@ fn first(more: &[arca::Statement]) -> DomainSpec {
 /// The table that a later migration makes, and what is in it.
 const LATER_TABLE: (&str, &str) = (
     "compendium_source_revisions",
-    "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id)",
+    "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id, revision)",
 );
 
 /// The columns that a later migration adds to the tables of the first, each
