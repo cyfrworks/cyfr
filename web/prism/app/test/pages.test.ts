@@ -2519,6 +2519,28 @@ test("a thread with one of the crew speaks of who answers there, in what is aske
   assert.equal(own.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder"), "Say something to your Aqua");
 });
 
+test("what came of a turn is signed by whoever answered that, as it is said and as the thread is read anew with the last change of each turn alone", async () => {
+  const says = (id: string, seq: number) => [{ message: { id, body: id, at: 1, author: { aqua: ME } } }, seq] as const;
+  const card = (seq: number) => [{ card: { id: fixtureId("tcd", seq), card_kind: "task", title: `C${seq}`, at: 1, author: { aqua: ME } } }, seq] as const;
+  const turn = (id: string, state: string, seq: number, member?: string) => [{ turn: { id, state, ...(member ? { member } : {}) } }, seq] as const;
+  // Scout answers, is retired, their person's Aqua answers, and scout is back and still at work.
+  const live = [turn("t1", "working", 1, "scout"), card(2), says("m1", 3), turn("t1", "answered", 4, "scout"), turn("t2", "working", 5), card(6), says("m2", 7), turn("t2", "answered", 8), turn("t3", "working", 9, "scout"), card(10), says("m3", 11)];
+  const held = live.filter(([, seq]) => seq !== 1 && seq !== 5);
+  const signed = ["scout", "scout", "Your Aqua", "Your Aqua", "scout", "scout"];
+  for (const [how, events, retired] of [["live", live, false], ["read anew", held, false], ["read anew as scout is retired again", [...held, turn("t3", "answered", 12, "scout")], true]] as const) {
+    const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+    const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1, ...(retired ? { retired } : {}) };
+    const made = await shown(threadView(on, { listed, known() {}, changed() {}, update }, THREAD));
+    const by = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
+    for (const [event, seq] of events) {
+      kernel.says(THREAD, event, seq);
+      // Whose a thing is that comes before its turn is heard of is said to be nobody's until then, and never another's.
+      by().forEach((who, nth) => assert.ok(who === signed[nth] || (who === "" && how !== "live"), `${how} ${seq}: ${who}`));
+    }
+    assert.deepEqual(by(), signed, how);
+  }
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
