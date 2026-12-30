@@ -30,6 +30,7 @@ operations:
         tools: { $ref: "#/$defs/Patterns" }
     answers:
       created: { $ref: "#/$defs/Kept" }
+    comes_to: { created: done }
     words:
       title: Connect this server
       sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
@@ -60,6 +61,7 @@ operations:
         tools: { $ref: "#/$defs/Patterns" }
     answers:
       updated: { $ref: "#/$defs/Kept" }
+    comes_to: { updated: done }
     words:
       title: Change this server
       sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
@@ -177,6 +179,7 @@ operations:
         required: [server]
         properties:
           server: { $ref: "#/$defs/Name" }
+    comes_to: { deleted: done }
     words:
       title: Disconnect this server
       labels: { server: Server }
@@ -232,6 +235,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { returned: { done_unless: failed }, asked: asked }
     words:
       title: Use this tool
       labels: { server: Server, tool: Tool, arguments: With, declared: Declared }

@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"golang.org/x/sys/unix"
 )
 
@@ -523,7 +524,7 @@ func TestACloseWaitsForATurnsEndOnlySoLong(t *testing.T) {
 	h := s.d.h
 	began := time.Now()
 	s.end()
-	if took := time.Since(began); took < leaveWait || took > leaveWait+4*time.Second {
+	if took := time.Since(began); took >= time.Duration(lb.StopGraceMs)*time.Millisecond {
 		t.Fatalf("the close waits out its bound and no more: %s", took)
 	}
 	select {

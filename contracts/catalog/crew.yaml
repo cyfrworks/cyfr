@@ -79,6 +79,7 @@ operations:
         required: [revision]
         properties:
           revision: { $ref: "#/$defs/Revision" }
+    comes_to: { set: done, changed: nothing }
     words:
       title: Change your crew
       labels: { name: Who, seen: Changed from, text: Told, tools: May use, brain: Thinks with, retired: Retired }

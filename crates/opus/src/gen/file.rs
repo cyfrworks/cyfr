@@ -67,6 +67,10 @@ pub mod file {
         };
         type Args = FileAcceptArgs;
         type Answer = FileAcceptAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -132,6 +136,10 @@ pub mod file {
         };
         type Args = FileDeclineArgs;
         type Answer = FileDeclineAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -226,6 +234,15 @@ pub mod file {
         };
         type Args = FileDeleteArgs;
         type Answer = FileDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -472,6 +489,15 @@ pub mod file {
         };
         type Args = FileMoveArgs;
         type Answer = FileMoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileMoveAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileMoveAnswer::Moved { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -550,6 +576,15 @@ pub mod file {
         };
         type Args = FileOfferArgs;
         type Answer = FileOfferAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileOfferAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileOfferAnswer::Offered { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -786,6 +821,10 @@ pub mod file {
         };
         type Args = FileWithdrawArgs;
         type Answer = FileWithdrawAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -890,6 +929,16 @@ pub mod file {
         };
         type Args = FileWriteArgs;
         type Answer = FileWriteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileWriteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FileWriteAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    FileWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
