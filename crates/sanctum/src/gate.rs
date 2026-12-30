@@ -15,7 +15,9 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::json::{self, Members};
-use prima::op::{Bounded, Fresh, IdempotencyKey, Misread, Replay, ScopeClass};
+use prima::op::{
+    Bound, Bounded, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Replay, ScopeClass,
+};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
@@ -1134,22 +1136,68 @@ pub(crate) const fn malformed() -> Refusal {
 }
 
 /// What a call is refused with whose arguments are none of its operation's:
-/// it names a member and never its value.
-pub(crate) fn misread(why: Misread) -> Refusal {
-    match why {
-        Misread::Malformed => malformed(),
-        Misread::OutOfBounds(out) => Refusal {
-            class: Class::InvalidArgument,
-            reason: OUT_OF_BOUNDS,
-            message: format!("{} is outside what it may be.", out.field).into(),
-            stage: Stage::Shaped,
-        },
+/// it says which argument, by its label among `labels` or else by its name,
+/// and what it may be, and never what it is.
+pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
+    let called = |argument: &str| {
+        let label = labels.iter().find(|(name, _)| *name == argument);
+        format!("“{}”", label.map_or(argument, |(_, label)| label))
+    };
+    let (reason, message) = match why {
+        Misread::Malformed => return malformed(),
+        Misread::Missing(argument) => (MALFORMED, format!("{} is missing.", called(argument))),
+        Misread::Unreadable(argument) => {
+            let message = format!("{} is not written as it has to be.", called(argument));
+            (MALFORMED, message)
+        }
+        Misread::OutOfBounds(out) => (OUT_OF_BOUNDS, bounded(&called(out.argument), out)),
+    };
+    Refusal {
+        class: Class::InvalidArgument,
+        reason,
+        message: message.into(),
+        stage: Stage::Shaped,
     }
 }
 
-/// The arguments `text` spells, held to their schema's bounds.
-fn shaped<A: DeserializeOwned + Bounded>(text: &RawValue) -> Result<A, Refusal> {
-    prima::op::read(text.get()).map_err(misread)
+/// How `argument`, or what is in it, is outside its bounds, and what they are.
+fn bounded(argument: &str, out: &OutOfBounds) -> String {
+    use Measure::{Bytes, Characters, Items, Number};
+    let what = if out.is_inside {
+        format!("Something in {argument}")
+    } else {
+        argument.to_owned()
+    };
+    let s = |count: i128| if count == 1 { "" } else { "s" };
+    match out.rule {
+        Bound::Least(Characters | Items, 1) => format!("{what} is empty."),
+        Bound::Least(Characters, n) => {
+            format!("{what} is too short: at least {n} character{}.", s(n))
+        }
+        Bound::Most(Characters, n) => format!("{what} is too long: at most {n} character{}.", s(n)),
+        Bound::Least(Items, n) => format!("{what} has too few: at least {n}."),
+        Bound::Most(Items, n) => format!("{what} has too many: at most {n}."),
+        Bound::Least(Bytes, n) => format!("{what} is too small: at least {n} byte{}.", s(n)),
+        Bound::Most(Bytes, n) => format!("{what} is too large: at most {n} byte{}.", s(n)),
+        Bound::Least(Number, n) => format!("{what} is too small: at least {n}."),
+        Bound::Most(Number, n) => format!("{what} is too large: at most {n}."),
+        Bound::NotObject => format!("{what} is no JSON object."),
+    }
+}
+
+/// The arguments `text` spells, held to their schema's bounds. A person is
+/// told of one by its label, which is what they filled in. What calls for
+/// them, or is a subscription, wrote its name.
+fn shaped<A: DeserializeOwned + Bounded>(
+    caller: &Caller,
+    labels: &[(&str, &str)],
+    text: &RawValue,
+) -> Result<A, Refusal> {
+    let labels = match caller.plane() {
+        Plane::External => labels,
+        Plane::Run | Plane::Turn => &[],
+    };
+    prima::op::read(text.get()).map_err(|why| misread(labels, &why))
 }
 
 /// Whether the home's catalog has it, answers it, and offers it where the
@@ -1273,7 +1321,7 @@ impl Gate {
         if raw.idem.is_some() && met.idem.is_none() {
             return Err(KEY_UNREADABLE.into());
         }
-        let args = shaped(&raw.args)?;
+        let args = shaped(&met.caller, O::DECL.labels, &raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);
         // Every step that reads the home's rows reads one snapshot of them.
@@ -1444,7 +1492,7 @@ impl Gate {
             S::DECL.planes,
             &met.caller,
         )?;
-        let subject: S::Subject = shaped(&subject.0)?;
+        let subject: S::Subject = shaped(&met.caller, &[], &subject.0)?;
         let reach = Reach::of(S::DECL.scope, S::thread(&subject))?;
         met.reach = Some(reach);
         let thread = match reach {

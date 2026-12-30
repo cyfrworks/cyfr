@@ -28,9 +28,14 @@ pub mod build {
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             if let Some(value) = &self.libraries {
                 ::prima::op::check_len("libraries", value.len(), 0, 2)?;
-                for item in value {
-                    ::prima::op::check_written("libraries", item, 5, 200)?;
-                }
+                ::prima::op::check_each(
+                    "libraries",
+                    value,
+                    |item| {
+                        ::prima::op::check_written("libraries", item, 5, 200)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
