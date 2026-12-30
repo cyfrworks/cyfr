@@ -132,8 +132,8 @@ export interface More<Name extends Operation> {
 interface Send {
   /** How it ended, once it did. */
   ended?: string;
-  /** Tell each form for the same that it ended. Each says whether it is on the screen. */
-  tells: Set<() => boolean>;
+  /** Tell each form for the same that it ended. Each says whether that is on the screen with it, and whether it is read there. */
+  tells: Set<() => { isShown: boolean; isRead: boolean }>;
 }
 /** What was sent from each home's pages, by what it does and to what. It is of the thing it is for: a form that is closed, or made anew, finds it here. */
 const sends = new WeakMap<Kernel, Map<string, Send>>();
@@ -255,7 +255,7 @@ export class Page implements View {
     let attempt = 0;
     /** An attempt of this form's own is going on, and it was not closed since. */
     let isLive = false;
-    /** Shows what is under way for the same, or how it ended, and says whether that is seen here. */
+    /** Shows what is under way for the same, or how it ended. */
     const tell = () => {
       const before = sent.get(key);
       const isUnderWay = before !== undefined && before.ended === undefined;
@@ -264,8 +264,7 @@ export class Page implements View {
       // What was said here stays until this form is sent again or closed.
       if (isLive) late.textContent = "";
       else if (before) late.textContent = isUnderWay ? "What you sent before you closed this is not answered yet. It can be sent again once it is." : `What you sent before you closed this: ${before.ended}`;
-      if (!isUnderWay && folded.open && folded.isConnected) sent.delete(key);
-      return folded.isConnected;
+      return { isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
     };
     let shown: number | undefined;
     /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
@@ -292,9 +291,11 @@ export class Page implements View {
         if (how === undefined) sent.delete(key);
         else sending.ended = how;
         sending = undefined;
-        const isSeen = [...tells].map((tell) => tell()).some(Boolean);
+        const told = [...tells].map((tell) => tell());
+        // Once it was read it is said by no form after these.
+        if (told.some(({ isRead }) => isRead)) sent.delete(key);
         // Another form took the place of this one, and none is there for the same: the page says it.
-        if (how !== undefined && !isSeen) this.feedback(`${title}: ${how}`);
+        if (how !== undefined && !told.some(({ isShown }) => isShown)) this.feedback(`${title}: ${how}`);
       };
       const filled: Filled = {};
       const done = await this.does(async () => {
